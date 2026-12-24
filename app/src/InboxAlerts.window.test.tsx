@@ -5,7 +5,9 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { listen } from "@tauri-apps/api/event";
 import App from "./App";
+import { YOUR_THEME_CHOSEN } from "./Extensions";
 import { InboxAlerts } from "./InboxAlerts";
 import { Notice, NoticeList } from "./Notice";
 import type { AlertRow, DoctorFixed, PlaneAlerts } from "./bindings";
@@ -487,6 +489,24 @@ describe("an old single-file theme, offered once a move into a theme folder (#23
     expect(calls("see_on_this_machine").map((one) => one.args)).toEqual([
       { cause: THEME_FOLDER_OFFERED },
     ]);
+  });
+
+  it("tells every window the moved theme may be your choice now (#10262)", async () => {
+    anOldThemeFile();
+    const told: unknown[] = [];
+    const stop = await listen(YOUR_THEME_CHOSEN, (said) => told.push(said.payload));
+    try {
+      const at = machineAlone();
+      await waitFor(() => expect(offer(at)).not.toBeNull());
+      await userEvent.click(
+        within(offer(at) as HTMLElement).getByRole("button", {
+          name: "Move it into a theme folder",
+        }),
+      );
+      await waitFor(() => expect(told).toEqual([{ from: "main" }]));
+    } finally {
+      stop();
+    }
   });
 
   it("is dismissed for good, moving nothing", async () => {

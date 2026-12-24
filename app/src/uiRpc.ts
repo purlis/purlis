@@ -2204,6 +2204,8 @@ export const commands = {
 	poolSetupInThePicker: __WINDOW_ONLY_RESULT,
 	poolSetupOpenDocker: __WINDOW_ONLY_RESULT,
 	addDockerPool: __WINDOW_ONLY_RESULT,
+	nativeHostKey: __WINDOW_ONLY_RESULT,
+	addNativeHost: __WINDOW_ONLY_RESULT,
 	removeDockerPool: __WINDOW_ONLY_RESULT,
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
@@ -2431,6 +2433,7 @@ export const commands = {
 	extensionPanels: () => typedError<PanelView[], string>(__TAURI_INVOKE("extension_panels")),
 	/**  Every vault the plane registers: name, provider, secret count and health. Never a value. */
 	vaultList: (plane: PlaneId) => typedError<VaultSummary[], string>(__TAURI_INVOKE("vault_list", { plane })),
+	vaultEntries: __WINDOW_ONLY_RESULT,
 	/**  One vault's secrets: names, size bands and when each was written. Never a value. */
 	vaultOpen: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_open", { plane, vault })),
 	/**
@@ -2439,11 +2442,7 @@ export const commands = {
 	 *  a keyring vault, so a refresh never makes the Keychain ask anything. Never a value.
 	 */
 	vaultRefresh: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_refresh", { plane, vault })),
-	/**
-	 *  Make a new vault on this plane, kept by `provider` — the keyring when `null` — and answer
-	 *  with it opened. No value crosses.
-	 */
-	vaultCreate: (plane: PlaneId, vault: string, provider: string | null, opVault: string | null) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_create", { plane, vault, provider, opVault })),
+	vaultCreate: __WINDOW_ONLY_RESULT,
 	vaultRemove: __WINDOW_ONLY_RESULT,
 	vaultSecretAdd: __WINDOW_ONLY_RESULT,
 	vaultSecretSet: __WINDOW_ONLY_RESULT,
@@ -10467,6 +10466,30 @@ export type MovedTo = {
 	label: string,
 };
 
+/**  A native SSH host as the person typed it (#10266). */
+export type NativeHostAdding = {
+	name: string,
+	/**  `ssh://[user@]host[:port]`. */
+	on: string,
+	/**  The fingerprint of its host key, as the person checked it there. */
+	trust: string,
+};
+
+/**  The key a machine shows, for the person to check there. */
+export type NativeHostKey = {
+	fingerprint: string,
+	algorithm: string,
+};
+
+/**  One native SSH host, as its row draws it. */
+export type NativeHostRow = {
+	name: string,
+	/**  The machine, spelled `ssh://[user@]host[:port]`. */
+	route: string,
+	/**  The fingerprint of the host key confirmed for it. */
+	fingerprint: string,
+};
+
 /**
  *  The branch the window's focus is on, by name, in the project a scope puts first. It only
  *  orders the scope: a name no branch of the project has moves nothing.
@@ -13646,6 +13669,8 @@ export type PoolsShown = {
 	width?: number | null,
 	/**  This machine's cluster pools (#3292), each with its runner in a team's cluster. */
 	clusters?: ClusterPoolRow[] | null,
+	/**  This machine's native SSH hosts (#10266), each a machine that runs chats without Docker. */
+	native?: NativeHostRow[] | null,
 };
 
 /**  One issue a draft may duplicate. */

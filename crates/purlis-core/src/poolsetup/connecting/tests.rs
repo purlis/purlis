@@ -530,6 +530,49 @@ fn files() -> crate::tlsroute::Files {
     .unwrap()
 }
 
+/// **A pasted token is never kept as the name of the key's vault entry** (#3186): refused by its
+/// kind, pointing at the vault, and never said back.
+#[test]
+fn a_tls_key_names_a_vault_entry_and_never_a_pasted_secret() {
+    let token = format!("ghp_{}", "a1B2c3D4e5F6g7H8i9J0k1L2m3N4o5P6q7R8");
+    let config = tempfile::tempdir().unwrap();
+    choose_machine(config.path(), Some("tcp://build-box:2376"), None).unwrap();
+    let kept = |vault: &str, key: &str| {
+        crate::tlsroute::Files::new(
+            "/home/me/.docker/ca.pem".into(),
+            "/home/me/.docker/cert.pem".into(),
+            crate::tlsroute::KeyFrom::Vault {
+                plane: "/plane".into(),
+                vault: vault.to_owned(),
+                key: key.to_owned(),
+            },
+        )
+        .and_then(|files| {
+            choose_tls_files(config.path(), Some(files)).map_err(|why| why.to_string())
+        })
+    };
+    // The last is no name at all, refused before anything is kept.
+    for (vault, key) in [
+        ("docker-box", token.clone()),
+        (token.as_str(), "TLS_KEY".to_owned()),
+        ("docker-box", format!("{token}\n")),
+    ] {
+        let why = kept(vault, &key).unwrap_err();
+        assert!(why.contains("looks like a secret"), "{why}");
+        assert!(why.contains("vault"), "points at the vault: {why}");
+        assert!(!why.contains(&token), "never said back: {why}");
+    }
+    kept("docker-box", "TLS_KEY").unwrap();
+    // Nor where the key's file is asked for.
+    let why = crate::tlsroute::Files::new(
+        "/home/me/.docker/ca.pem".into(),
+        "/home/me/.docker/cert.pem".into(),
+        crate::tlsroute::KeyFrom::File(token.clone().into()),
+    )
+    .unwrap_err();
+    assert!(!why.contains(&token), "never said back: {why}");
+}
+
 fn ca() -> crate::tlsroute::Fingerprint {
     crate::tlsroute::Fingerprint::of_der(b"the CA")
 }

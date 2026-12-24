@@ -7511,6 +7511,20 @@ nav.piece-files-head {
   background: var(--danger-surface);
 }
 
+/* A field that names a vault entry (#3186): its picker over what it holds or refused, and the way
+   to the vault. */
+.secret-field {
+  display: grid;
+  flex: 1 1 auto;
+  gap: var(--space-2);
+  justify-items: start;
+  min-width: 0;
+}
+
+.secret-field > p {
+  margin: 0;
+}
+
 /* What charter refuses in a level's files as they stand, above the chosen group. */
 .ui-settings-standing ul {
   margin: var(--space-1) 0 var(--space-4);
@@ -9440,6 +9454,7 @@ nav.piece-files-head {
   color: var(--text-primary);
   font-size: var(--font-size-base);
   font-weight: var(--font-weight-strong);
+  outline: none;
 }
 .pool-setup-choice {
   display: inline-flex;

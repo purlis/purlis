@@ -38,6 +38,9 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("sandboxing.rs", "list_grantable_folder"),
     ("sandboxing.rs", "unlist_grantable_folder"),
     ("yoursandbox.rs", "confirm_sandbox_level"),
+    // #10336: and the move of one of the project's plain-file vaults into the keychain, which
+    // only that page offers.
+    ("yoursandbox.rs", "move_vault_to_keychain"),
     // #10038: the Skill studio's and the Files tree's writes at project or workspace level.
     ("skillchange.rs", "skill_budget_set"),
     ("skillchange.rs", "skill_router_choose"),
@@ -60,9 +63,26 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dispatchgrants.rs", "lift_dispatch_never"),
     ("dispatchgrants.rs", "give_back_dispatch"),
     ("dispatchgrants.rs", "remove_dormant_dispatch"),
+    // #10322: a new secret in one of the project's vaults, which a Settings secret field's
+    // New secret… (#3186) writes as the Vaults view does.
+    ("vaults.rs", "vault_secret_add"),
+    // #10329: every other write of a vault, its secrets, their marks and how it signs in, which
+    // only the project's own views draw (the Vaults view, New vault…, Delete vault…).
+    ("vaults.rs", "vault_create"),
+    ("vaults.rs", "vault_remove"),
+    ("vaults.rs", "vault_secret_set"),
+    ("vaults.rs", "vault_secret_rename"),
+    ("vaults.rs", "vault_secret_delete"),
+    ("vaults.rs", "vault_secret_mark_no_seed"),
+    ("vaults.rs", "vault_secret_unmark_no_seed"),
+    ("vaults.rs", "vault_identity_put"),
+    ("vaults.rs", "vault_identity_remove_left"),
+    ("vaults.rs", "vault_identity_move"),
+    ("vaults.rs", "vault_setup_create"),
+    ("vaults.rs", "vault_setup_change"),
 ];
 
-/// The source of a file [`WINDOW_CHECKED_WRITES`] names.
+/// The source of a file [`WINDOW_CHECKED_WRITES`] or [`VAULT_MOVES_NAMING_NO_PROJECT`] names.
 fn source_of(file: &str) -> &'static str {
     match file {
         "settings.rs" => include_str!("../../settings.rs"),
@@ -75,10 +95,12 @@ fn source_of(file: &str) -> &'static str {
         "hibernation.rs" => include_str!("../../hibernation.rs"),
         "chatcard.rs" => include_str!("../../chatcard.rs"),
         "yoursandbox.rs" => include_str!("../../yoursandbox.rs"),
+        "vaultswaiting.rs" => include_str!("../../vaultswaiting.rs"),
         "skillchange.rs" => include_str!("../../skillchange.rs"),
         "skillstudio.rs" => include_str!("../../skillstudio.rs"),
         "piecefiles.rs" => include_str!("../../piecefiles.rs"),
         "dispatchgrants.rs" => include_str!("../../dispatchgrants.rs"),
+        "vaults.rs" => include_str!("../../vaults.rs"),
         other => panic!("the table names {other}, which this test does not read"),
     }
 }
@@ -1726,29 +1748,17 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "vaults.rs",
-        "vaults and secrets",
+        "reads a vault, or tries a sign-in before anything is written",
         &[
             "vault_list",
+            "vault_entries",
             "vault_open",
             "vault_refresh",
-            "vault_create",
-            "vault_remove",
-            "vault_secret_add",
-            "vault_secret_set",
-            "vault_secret_rename",
-            "vault_secret_delete",
-            "vault_secret_mark_no_seed",
-            "vault_secret_unmark_no_seed",
             "vault_secret_reveal",
-            "vault_identity_put",
-            "vault_identity_remove_left",
-            "vault_identity_move",
+            "vault_secret_copy",
             "vault_setup_accounts",
             "vault_setup_begin",
             "vault_setup_test",
-            "vault_setup_create",
-            "vault_setup_change",
-            "vault_secret_copy",
         ],
     ),
     (
@@ -1836,12 +1846,8 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "yoursandbox.rs",
-        "a read, or a vault's move",
-        &[
-            "plain_file_vaults",
-            "move_vault_to_keychain",
-            "sandbox_levels_waiting",
-        ],
+        "reads, and writes nothing",
+        &["plain_file_vaults", "sandbox_levels_waiting"],
     ),
     (
         "artifacts/history.rs",
@@ -1906,6 +1912,44 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         &["skill_policy", "skill_acts"],
     ),
 ];
+
+/// **The vault moves that name no project** (#10336), as (file under `src/`, command, why no
+/// window check). A window check asks whether the calling window shows the project a command
+/// names; these name none, so there is nothing to check. Each is held here to taking no project:
+/// one that comes to take one is caught, and is window-checked or listed in
+/// [`NOT_SETTINGS_WRITES`].
+const VAULT_MOVES_NAMING_NO_PROJECT: &[(&str, &str, &str)] = &[(
+    "vaultswaiting.rs",
+    "finish_moving_vaults",
+    "finishes, across every project on this machine, the keychain copy this launch began \
+     itself, over the list the launch left (no window chooses a project or a vault), and the \
+     system asks the person for each item; every window draws its Notice (#1306, #1311)",
+)];
+
+/// #10336: each vault move listed as naming no project is a command of the app, in its file,
+/// that takes no project.
+#[test]
+fn the_vault_moves_listed_as_naming_no_project_take_none() {
+    let sources: Vec<&str> = VAULT_MOVES_NAMING_NO_PROJECT
+        .iter()
+        .map(|(file, _, _)| source_of(file))
+        .collect();
+    let carrying = types_carrying_a_project(&sources);
+    let wrong: Vec<&str> = VAULT_MOVES_NAMING_NO_PROJECT
+        .iter()
+        .filter(|(file, name, _)| {
+            commands_in(source_of(file))
+                .into_iter()
+                .find(|(command, _)| command == name)
+                .is_none_or(|(_, params)| words(params).any(|word| carrying.contains(word)))
+        })
+        .map(|(_, name, _)| *name)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "these are not commands there, or they take a project: {wrong:?}"
+    );
+}
 
 /// Every command in this crate's sources that takes a project, a `PlaneId` or a type carrying
 /// one ([`types_carrying_a_project`]), as (file under `src/`, name). Test modules are left

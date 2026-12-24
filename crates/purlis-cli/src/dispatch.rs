@@ -627,7 +627,9 @@ pub(crate) fn may_cut_a_worktree(
 ) -> bool {
     use purlis_core::dispatchplace::{Where, asked, isolates};
     match asked(place) {
-        Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. })) => true,
+        Ok(Some(Where::Worktree(_) | Where::WorktreeThere { .. } | Where::WorktreeOn { .. })) => {
+            true
+        }
         Ok(None) => persona.is_some_and(|persona| isolates(root, persona)),
         Ok(Some(Where::Here | Where::Workspace(_))) | Err(_) => false,
     }

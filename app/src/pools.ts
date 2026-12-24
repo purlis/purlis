@@ -8,6 +8,9 @@ import {
   type ClusterPoolAdding,
   type ClusterPoolKey,
   type LimitRefused,
+  type NativeHostAdding,
+  type NativeHostKey,
+  type NativeHostRow,
   type OldHome,
   type PlaneId,
   type RunnerStage,
@@ -272,12 +275,26 @@ export function runnerWorkOf(
   };
 }
 
-/** Whether this machine keeps a pool of either kind, as last read: the palette offers Devices
+/** What a kept pool is: a runner on Docker, a claim in a cluster, or a machine that runs chats
+ *  without Docker (#10266). */
+export type KeptKind = "docker" | "cluster" | "native";
+
+/** Which kind pool `name` is, as last read: `docker` where no other kind names it. */
+export function kindOfPool({ read }: Pick<Held, "read">, name: string): KeptKind {
+  if (read.state !== "read") return "docker";
+  if ((read.shown.native ?? []).some((one) => one.name === name)) return "native";
+  return (read.shown.clusters ?? []).some((one) => one.name === name) ? "cluster" : "docker";
+}
+
+/** Whether this machine keeps a pool of any kind, as last read: the palette offers Devices
  *  only then. */
 export function anyPoolKept(): boolean {
   return (
     held.read.state === "read" &&
-    held.read.shown.pools.length + (held.read.shown.clusters ?? []).length > 0
+    held.read.shown.pools.length +
+      (held.read.shown.clusters ?? []).length +
+      (held.read.shown.native ?? []).length >
+      0
   );
 }
 
@@ -521,6 +538,24 @@ export async function addClusterPool(adding: ClusterPoolAdding): Promise<LimitRe
   set((was) => ({ ...was, adding: false, said: undefined }));
   await rereadPools();
   return undefined;
+}
+
+/** **The host key the machine at `on` shows** (#10266), for the person to check there, or why it
+ *  could not be read. Nothing is kept. */
+export async function readNativeHostKey(on: string): Promise<NativeHostKey | { trouble: string }> {
+  const said = await caught(commands.nativeHostKey(on));
+  return said.status === "error" ? { trouble: said.error } : said.data;
+}
+
+/** **Adds a machine that runs chats without Docker** (#10266), pinning the key the person checked:
+ *  the pool once it is added, else why not. */
+export async function addNativeHost(
+  adding: NativeHostAdding,
+): Promise<NativeHostRow | { trouble: string }> {
+  const said = await caught(commands.addNativeHost(adding));
+  if (said.status === "error") return { trouble: said.error };
+  await rereadPools();
+  return said.data;
 }
 
 /** Marks cluster pool `name` as the person's own, or takes the mark back (#4071): `undefined`
@@ -1054,11 +1089,12 @@ export type HeldRunners =
   | { state: "read"; held: readonly string[] }
   | { state: "trouble"; why: string };
 
-/** Reads pool `name`'s held runners, once for each name asked about; a cluster pool has none. */
-export function useHeldRunners(name: string, cluster: boolean): HeldRunners {
+/** Reads pool `name`'s held runners, once for each name asked about, but where it `holdsNone`,
+ *  as a cluster pool does. */
+export function useHeldRunners(name: string, holdsNone: boolean): HeldRunners {
   const [read, setRead] = useState<{ name: string; said: HeldRunners }>();
   useEffect(() => {
-    if (cluster) return;
+    if (holdsNone) return;
     let gone = false;
     void caught(commands.poolHeldRunners(name)).then((said) => {
       if (gone) return;
@@ -1075,8 +1111,8 @@ export function useHeldRunners(name: string, cluster: boolean): HeldRunners {
     return () => {
       gone = true;
     };
-  }, [name, cluster]);
-  if (cluster) return { state: "read", held: [] };
+  }, [name, holdsNone]);
+  if (holdsNone) return { state: "read", held: [] };
   return read?.name === name ? read.said : { state: "reading" };
 }
 

@@ -259,6 +259,32 @@ fn a_link_is_never_followed_and_one_named_as_a_name_is_told_as_itself() {
     assert_eq!(fix.look(), [".envrc"]);
 }
 
+/// #10320: a chat may write a protected name where cargo unpacks, so a link that puts such a folder
+/// at a path of the project's is told, through another link too. One that leads elsewhere is not.
+#[test]
+#[cfg(unix)]
+fn a_link_into_where_cargo_unpacks_is_told() {
+    use std::os::unix::fs::symlink;
+    let fix = Fixture::new();
+    let src = fix.plane.join("cargo/registry/src");
+    file(&src.join("index/a-crate-1.0.0/.envrc"), "x\n");
+    file(&fix.folder.join("sub/main.rs"), "fn main() {}\n");
+    symlink(&src, fix.folder.join("there-at-the-start")).expect("a link");
+    let watched = Watched {
+        unpacked: vec![src.clone()],
+        ..fix.watched()
+    };
+    arrived::begin(&fix.plane, CHAT, None, &watched).expect("a record");
+    assert_eq!(fix.look(), Vec::<String>::new());
+
+    fs::rename(fix.folder.join("sub"), fix.folder.join("sub-old")).expect("aside");
+    symlink(src.join("index/a-crate-1.0.0"), fix.folder.join("sub")).expect("a link");
+    symlink(src.join("index"), fix.plane.join("between")).expect("a link");
+    symlink(fix.plane.join("between"), fix.folder.join("through")).expect("a link");
+    symlink(&fix.plane, fix.folder.join("elsewhere")).expect("a link");
+    assert_eq!(fix.look(), ["sub", "through"]);
+}
+
 #[test]
 #[cfg(unix)]
 fn a_fifo_with_a_protected_name_holds_no_look() {

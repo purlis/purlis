@@ -10,7 +10,7 @@
  * seam test (`skills/source/tests.rs`).
  */
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { SkillStudioTab } from "./SkillStudioTab";
@@ -19,7 +19,7 @@ import { PLANE, STUDIO_HISTORY, forgetStudio, renderStudio } from "./SkillStudio
 import { AT_THE_ROOT, sourceKey } from "./skillStudio";
 import { openViewAt } from "./ui/panel/viewHistory";
 import { PROJECT } from "./skillChanges";
-import { pickIn } from "./ui/select/select.testkit";
+import { pickIn, selectNamed } from "./ui/select/select.testkit";
 import { hearSettingsShown, type SettingsAt } from "./settings/show";
 import { NO_SKILL_POLICY } from "./skillPolicy.testkit";
 
@@ -204,6 +204,8 @@ function core({
     const answer = answers[cmd];
     if (answer !== undefined) return answer(given);
     switch (cmd) {
+      case "vault_entries":
+        return [{ vault: "team", keys: ["GITHUB_TOKEN"] }];
       case "skill_studio":
         return {
           on: true,
@@ -489,8 +491,8 @@ describe("Add source…", () => {
     const more = within(dialog).getByRole("button", { name: "More: branch, folder, sign-in" });
     expect(more).toHaveAttribute("aria-expanded", "false");
     await user.click(more);
-    await user.type(within(dialog).getByLabelText("Signs in with vault"), "team");
-    await user.type(within(dialog).getByLabelText("Entry"), "GITHUB_TOKEN");
+    await user.click(selectNamed("Signs in with", dialog));
+    await user.click(await screen.findByRole("option", { name: "GITHUB_TOKEN" }));
     await user.click(within(dialog).getByRole("button", { name: "Add source" }));
     await waitFor(() => expect(did(asked, "skill_source_add")).toBe(true));
     expect(asked.find((one) => one.cmd === "skill_source_add")?.args.source).toMatchObject({
@@ -500,6 +502,91 @@ describe("Add source…", () => {
       kept: "shared",
     });
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("names a vault entry for its sign-in, and refuses a pasted token (#3186)", async () => {
+    core();
+    const user = userEvent.setup();
+    renderStudio(AT_THE_ROOT, "sources");
+    await user.click(await screen.findByRole("button", { name: "Add source…" }));
+    const dialog = await screen.findByRole("dialog", { name: "Add a source" });
+    await user.click(within(dialog).getByRole("button", { name: "More: branch, folder, sign-in" }));
+    expect(within(dialog).queryByLabelText("Entry")).toBeNull();
+
+    fireEvent.paste(selectNamed("Signs in with", dialog), {
+      clipboardData: { getData: () => "stand-in-literal-3186" },
+    });
+
+    expect(await within(dialog).findByRole("alert")).toHaveTextContent(
+      /names a vault entry and never holds a secret itself/,
+    );
+    expect(await within(dialog).findByRole("button", { name: "Open vault…" })).toBeVisible();
+    expect(document.body.innerHTML).not.toContain("stand-in-literal-3186");
+  });
+
+  it("keeps what was typed when the person goes to the vault, until it is cancelled (#3186)", async () => {
+    core();
+    const user = userEvent.setup();
+    renderStudio(AT_THE_ROOT, "sources");
+    const open = async () => {
+      await user.click(await screen.findByRole("button", { name: "Add source…" }));
+      return screen.findByRole("dialog", { name: "Add a source" });
+    };
+    const dialog = await open();
+    await user.type(within(dialog).getByLabelText("Repository"), "https://forge.example.com/a");
+    await user.click(within(dialog).getByRole("button", { name: "More: branch, folder, sign-in" }));
+    await user.type(within(dialog).getByLabelText("Branch"), "next");
+    fireEvent.paste(selectNamed("Signs in with", dialog), {
+      clipboardData: { getData: () => "stand-in-literal-3186" },
+    });
+    await user.click(await within(dialog).findByRole("button", { name: "Open vault…" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+
+    // Back from the vault, in a Settings drawn anew.
+    cleanup();
+    renderStudio(AT_THE_ROOT, "sources");
+    const back = await open();
+    expect(within(back).getByLabelText("Repository")).toHaveValue("https://forge.example.com/a");
+    expect(within(back).getByLabelText("Branch")).toHaveValue("next");
+
+    // Cancelled, it is let go.
+    await user.click(within(back).getByRole("button", { name: "Cancel" }));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(within(await open()).getByLabelText("Repository")).toHaveValue("");
+  });
+
+  it("steps aside while a new secret is asked for, and comes back as it was (#3186)", async () => {
+    const said = vi.spyOn(console, "error").mockImplementation(() => {});
+    core({ answers: { vault_secret_add: () => ({ name: "team", secrets: [] }) } });
+    const user = userEvent.setup();
+    renderStudio(AT_THE_ROOT, "sources");
+    await user.click(await screen.findByRole("button", { name: "Add source…" }));
+    const adding = await screen.findByRole("dialog", { name: "Add a source" });
+    await user.type(within(adding).getByLabelText("Repository"), "https://forge.example.com/a");
+    await user.click(within(adding).getByRole("button", { name: "More: branch, folder, sign-in" }));
+    const askNew = async (dialog: HTMLElement) => {
+      await user.click(selectNamed("Signs in with", dialog));
+      await user.click(await screen.findByRole("option", { name: "New secret…" }));
+      return screen.findByRole("dialog", { name: "New secret" });
+    };
+
+    // Cancelled, the form is back with what was typed, on the field it left from.
+    const asked = await askNew(adding);
+    expect(screen.queryByRole("dialog", { name: "Add a source" })).toBeNull();
+    await user.click(within(asked).getByRole("button", { name: "Cancel" }));
+    const back = await screen.findByRole("dialog", { name: "Add a source" });
+    expect(within(back).getByLabelText("Repository")).toHaveValue("https://forge.example.com/a");
+    await waitFor(() => expect(selectNamed("Signs in with", back)).toHaveFocus());
+
+    // Made, the field names it.
+    const again = await askNew(back);
+    await user.type(within(again).getByLabelText("Name"), "SOURCE_TOKEN");
+    await user.type(within(again).getByLabelText("Value"), "stand-in-literal-3186");
+    await user.click(within(again).getByRole("button", { name: "Add secret" }));
+    const made = await screen.findByRole("dialog", { name: "Add a source" });
+    expect(selectNamed("Signs in with", made)).toHaveTextContent("SOURCE_TOKEN");
+    expect(said.mock.calls.flat().join(" ")).not.toContain("a dialog was opened while another");
+    said.mockRestore();
   });
 
   it("fills in an offered source with one click, asks first, and only adds it", async () => {

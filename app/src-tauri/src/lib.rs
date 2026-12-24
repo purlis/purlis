@@ -107,6 +107,8 @@ mod doing;
 #[cfg(feature = "e2e")]
 mod e2eforge;
 mod editortab;
+#[cfg(unix)]
+mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
 // When the browser engine cannot make its sandbox here (#2835).

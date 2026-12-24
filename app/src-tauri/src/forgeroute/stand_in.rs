@@ -27,6 +27,9 @@ pub(crate) const SIGN_IN: &str = "StandInFORGEtoken-8288";
 /// The person's account on `github.com`.
 const ACCOUNT: &str = "01STANDINACCOUNT";
 
+/// The forge's id of `acme/app`.
+pub(crate) const REPO_ID: u64 = 41;
+
 /// What the stand-in forge refuses, where it refuses anything.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Refusing {
@@ -54,9 +57,49 @@ pub(crate) fn seams(
         credentials: Arc::new(SignedIn),
         recorded: Arc::new(OneRepo {
             clone: clone.to_path_buf(),
+            owned_under: None,
         }),
         runner_link: Arc::new(super::pairings::DesktopPairings::from_store(config)),
         ..Seams::stubs()
+    }
+}
+
+/// **[`seams`], with a chat's push let by** (#10313): the gate that reads a push for CI files
+/// passes every one, and a chat owns the branches the record under `config` says are its own, as
+/// the app reads it. For a test of what a runner's chat pushes, not of that gate.
+pub(crate) fn seams_that_push(
+    fake: &Arc<fake_forge::FakeForge>,
+    clone: &Path,
+    config: &Path,
+) -> Seams {
+    Seams {
+        recorded: Arc::new(OneRepo {
+            clone: clone.to_path_buf(),
+            owned_under: Some(config.to_path_buf()),
+        }),
+        held: Arc::new(LetsPushesBy),
+        ..seams(fake, Refusing::Nothing, clone, config)
+    }
+}
+
+/// A project that holds no acts, and whose pushes are not read for CI files.
+struct LetsPushesBy;
+
+impl super::HeldSinks for LetsPushesBy {
+    fn sink(
+        &self,
+        _: &Path,
+        _: Arc<dyn super::SessionOfRun>,
+    ) -> Option<Box<dyn purlis_core::forge::proxy::HeldSink>> {
+        None
+    }
+    fn push_gate(
+        &self,
+        _: &Path,
+        _: Arc<dyn super::SessionOfRun>,
+        _: Arc<purlis_core::forge::proxy::ForgeProxy>,
+    ) -> Option<Arc<dyn super::PushGate>> {
+        Some(Arc::new(purlis_core::forge::proxy::listener::ForwardAll))
     }
 }
 
@@ -68,6 +111,7 @@ pub(crate) fn seams_nothing_is_sent_through(clone: &Path) -> Seams {
         credentials: Arc::new(SignedIn),
         recorded: Arc::new(OneRepo {
             clone: clone.to_path_buf(),
+            owned_under: None,
         }),
         ..Seams::stubs()
     }
@@ -152,6 +196,8 @@ impl Credentials for SignedIn {
 /// workspace's clone, where the app reads its confirmed clones.
 struct OneRepo {
     clone: PathBuf,
+    /// The machine store whose record says which branches a chat owns: none, and no chat owns any.
+    owned_under: Option<PathBuf>,
 }
 
 impl Recorded for OneRepo {
@@ -161,7 +207,7 @@ impl Recorded for OneRepo {
                 AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
                     .expect("acme/app is a repo")
                     .with_node_id("R_acme_app")
-                    .with_forge_id(ForgeRepoId::for_a_test(41)),
+                    .with_forge_id(ForgeRepoId::for_a_test(REPO_ID)),
             ],
             left_out: Vec::new(),
         }
@@ -172,6 +218,24 @@ impl Recorded for OneRepo {
             "acme/app".to_owned(),
             self.clone.clone(),
         )]
+    }
+    fn own_tip(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
+        purlis_core::forge::createdbranches::owned_tip_for(
+            self.owned_under.as_deref()?,
+            &purlis_core::scaffold::planefile::id_to_hold_by(project).ok()?,
+            chat,
+            host,
+            repo_id,
+            branch,
+            &|_| false,
+        )
     }
     fn account(&self, _: &Path, host: &str) -> Option<String> {
         (host == "github.com").then(|| ACCOUNT.to_owned())

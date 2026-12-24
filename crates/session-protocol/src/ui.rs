@@ -504,6 +504,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "secret_ask_entries",
     // And a run's notice's fields (#5080): the same entries, and the same reason.
     "run_ask_entries",
+    // And a field of the person's that names one (#3186): the same names, and the same reason.
+    "vault_entries",
     // A chat's browser sites (#2018): the person's answer alone. No chat allows its own
     // browser a site.
     "allow_browser_sites",
@@ -670,6 +672,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "persona_remove",
     "vault_remove",
     "vault_secret_delete",
+    // Making a vault is a write to the project like the two above, so, as every write the window
+    // check covers is (#10329), it comes only from a window showing the project.
+    "vault_create",
     "todo_forget",
     "todo_forget_done",
     "clear_finished_tasks",
@@ -1178,6 +1183,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",
+    // A machine reached over SSH that runs chats without Docker (#10266): reading its key runs this
+    // machine's ssh, and adding it signs in there as the person, installs purlis and pins that
+    // key, so only their own press in their window does.
+    "native_host_key",
+    "add_native_host",
     "remove_docker_pool",
     // Forget it here, offered where Remove found the pool's machine doesn't answer: the person's
     // press alone.
@@ -1972,7 +1982,6 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "update_channel",
     "use_built_in_theme",
     "use_default_layout",
-    "vault_create",
     "vault_list",
     "vault_open",
     "vault_refresh",

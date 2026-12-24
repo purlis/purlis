@@ -205,21 +205,31 @@ pub fn fetch_remote(
 /// not descend from what it holds, so a plain fetch of a forge with many branches asks for nearly
 /// all of it, and took longer than [`git::NETWORK`] on a pool. A branch the remote does not have
 /// is left out, as it would have no remote-tracking branch after a whole fetch either.
+///
+/// Answers the branches it fetched one by one, or `None` where it fetched the whole remote.
 pub fn fetch_branches(
     root: &Path,
     clone: &Path,
     remote: &str,
     branches: &[&str],
     hosts: Option<&[String]>,
-) -> Result<(), String> {
+) -> Result<Option<Vec<String>>, String> {
     if !shallow(clone) {
-        return fetch_remote(root, clone, remote, hosts);
+        return fetch_remote(root, clone, remote, hosts).map(|()| None);
     }
     let (_, helper) = reach(root, clone, remote, hosts, false)?;
     crate::worktree::ref_records_refused(&clone.join(".git"))?;
     let refspecs = held_by(clone, helper.as_deref(), remote, branches)?;
     // The tips alone: the history below them is what the clone was cut without.
-    fetched_as(clone, helper.as_deref(), remote, &refspecs, "--depth=1")
+    fetched_as(clone, helper.as_deref(), remote, &refspecs, "--depth=1")?;
+    let prefix = format!(":refs/remotes/{remote}/");
+    Ok(Some(
+        refspecs
+            .iter()
+            .filter_map(|spec| spec.split_once(&prefix))
+            .map(|(_, branch)| branch.to_owned())
+            .collect(),
+    ))
 }
 
 /// **How far below their tips [`joined`] deepens a shallow clone's branches, step by step**, to

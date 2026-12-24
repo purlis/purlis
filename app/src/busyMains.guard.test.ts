@@ -39,7 +39,7 @@ const NOT_AT_WORK: readonly { file: string; action: string; name: string }[] = [
   { file: "UnsavedWorkQuestion.tsx", action: "Save and leave", name: "checking" },
   // A secret's value leaves its box at the press, so from then on it is in the call: what the
   // act has, not its busy flag, which its `"aria-disabled"` says (#9953).
-  { file: "VaultTab.tsx", action: "doing", name: "writing" },
+  { file: "SecretValueDialog.tsx", action: "doing", name: "writing" },
   // The studio's busy is another change at work, never this dialog's: Review and Remove source
   // close the dialog as they are pressed, and the tooltip says why while busy holds them.
   { file: "SkillSources.tsx", action: "Review", name: "busy" },

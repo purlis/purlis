@@ -663,6 +663,29 @@ pub(crate) fn list(ctx: &Ctx) -> Result<Vec<VaultSummary>, String> {
         .collect())
 }
 
+/// **The entries a field of the person's may name** (#3186), vault by vault: every key a program
+/// may be handed, a linked entry among them ([`links::nameable`]). A vault whose keys could not
+/// be listed is listed with why. Names only, never a value.
+pub(crate) fn entries(ctx: &Ctx) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
+    let handed = purlis_core::secrets::brokered::NoProgram::read(ctx);
+    Ok(links::nameable(ctx)
+        .map_err(message_of)?
+        .into_iter()
+        .map(|one| {
+            let (mut keys, unlisted) = match one.keys {
+                Ok(keys) => (keys, None),
+                Err(why) => (Vec::new(), Some(why)),
+            };
+            keys.retain(|key| handed.refuses(&one.vault, &[key.as_str()]).is_none());
+            crate::secretasks::EntriesOf {
+                vault: one.vault,
+                keys,
+                unlisted,
+            }
+        })
+        .collect())
+}
+
 /// One secret, as a vault's table shows it: its name, and what the keys index knows.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub(crate) struct VaultSecret {
@@ -1914,6 +1937,21 @@ pub(crate) async fn vault_list(
     blocking(ctx_of(&planes, &plane)?, list).await
 }
 
+/// **Every vault's entries, for a field that names one** (#3186): a private skill source's
+/// sign-in, a Docker machine's TLS key. Names only, never a value.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn vault_entries(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer("vault_entries", "listing the vaults' entries", move || {
+        entries(&ctx)
+    })
+    .await
+}
+
 /// One vault's secrets: names, size bands and when each was written. Never a value.
 #[tauri::command]
 #[specta::specta]
@@ -1940,15 +1978,19 @@ pub(crate) async fn vault_refresh(
 
 /// Make a new vault on this plane, kept by `provider` — the keyring when `null` — and answer
 /// with it opened. No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_create(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     provider: Option<String>,
     op_vault: Option<String>,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         create(ctx, &vault, provider.as_deref(), op_vault.as_deref())
     })
@@ -1957,26 +1999,35 @@ pub(crate) async fn vault_create(
 
 /// Delete a vault and, for a keyring vault, every secret it holds ([`remove`]). No value
 /// crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_remove(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
 ) -> Result<VaultRemoved, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| remove(ctx, &vault)).await
 }
 
 /// Store a new secret. The value comes in here and goes nowhere but the vault.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows adds to its vaults, from the Vaults view or a Settings secret field (#10322).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_add(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
     value: SecretValue,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         add(ctx, &vault, &key, &value)
     })
@@ -1984,15 +2035,19 @@ pub(crate) async fn vault_secret_add(
 }
 
 /// Replace a held secret's value. The value comes in here and goes nowhere but the vault.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_set(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
     value: SecretValue,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         set(ctx, &vault, &key, &value)
     })
@@ -2000,15 +2055,19 @@ pub(crate) async fn vault_secret_set(
 }
 
 /// Move a secret to a new name. No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_rename(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     from: String,
     to: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         rename(ctx, &vault, &from, &to)
     })
@@ -2016,14 +2075,18 @@ pub(crate) async fn vault_secret_rename(
 }
 
 /// Delete a secret. No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_delete(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         delete(ctx, &vault, &key)
     })
@@ -2031,14 +2094,18 @@ pub(crate) async fn vault_secret_delete(
 }
 
 /// Mark a key's value as no 2FA seed ([`mark_no_seed`]). No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_mark_no_seed(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         mark_no_seed(ctx, &vault, &key)
     })
@@ -2046,14 +2113,18 @@ pub(crate) async fn vault_secret_mark_no_seed(
 }
 
 /// Take the mark off a key ([`unmark_no_seed`]). No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_unmark_no_seed(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         unmark_no_seed(ctx, &vault, &key)
     })
@@ -2078,15 +2149,19 @@ pub(crate) async fn vault_secret_reveal(
 /// Put a token the operator pasted into the keyring for a vault's identity ([`put_identity`]).
 /// The token comes in here and goes straight to the keyring — never the app's environment, never
 /// the window, never an error. The preferred path (#271 review, U3).
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_identity_put(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     variable: Option<String>,
     token: SecretValue,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         put_identity(ctx, &vault, variable.as_deref(), &token)
     })
@@ -2095,15 +2170,19 @@ pub(crate) async fn vault_identity_put(
 
 /// Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
 /// Names cross, never a value, and only an item purlis wrote down is removed.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_identity_remove_left(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     service: String,
     account: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     let ctx = ctx_of(&planes, &plane)?;
     crate::answer(
         "vault_identity_remove_left",
@@ -2117,13 +2196,17 @@ pub(crate) async fn vault_identity_remove_left(
 /// ([`move_identity`]). No value crosses to the window. Kept beside the paste path for an app
 /// launched from a shell that exports the token; the answer's `identity_in_app_env` then warns to
 /// relaunch, because the app's process still carries the export (#271 review, U3).
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_identity_move(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         move_identity(ctx, &vault)
     })
@@ -2209,6 +2292,8 @@ pub(crate) async fn vault_setup_test(
 /// Make the vault `place` names, with its token in the keyring and its record, in one step
 /// ([`setup_create`]). `also` is the other vaults the person ticked, each with the digest they
 /// were shown; only those still matching are given the token. No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_setup_create(
@@ -2220,6 +2305,7 @@ pub(crate) async fn vault_setup_create(
     place: SetupNew,
     also: Vec<SetupTick>,
 ) -> Result<SetupDone, String> {
+    crate::settings::written_from(&window, &plane)?;
     let setups = std::sync::Arc::clone(&setups);
     let of = At::new(window.label(), plane.clone());
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
@@ -2231,6 +2317,8 @@ pub(crate) async fn vault_setup_create(
 /// Change how a registered vault signs in, to what a set-up was given ([`setup_change`]): a
 /// vault bound to an environment variable comes to keep its token in the keyring, with no
 /// restart. No value crosses.
+///
+/// Refused from a window that does not show the project (#10329).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_setup_change(
@@ -2242,6 +2330,7 @@ pub(crate) async fn vault_setup_change(
     vault: String,
     also: Vec<SetupTick>,
 ) -> Result<SetupDone, String> {
+    crate::settings::written_from(&window, &plane)?;
     let setups = std::sync::Arc::clone(&setups);
     let of = At::new(window.label(), plane.clone());
     blocking(ctx_of(&planes, &plane)?, move |ctx| {

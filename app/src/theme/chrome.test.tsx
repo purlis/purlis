@@ -91,6 +91,7 @@ import { NewPersona } from "../NewPersona";
 import { NewProject } from "../NewProject";
 import { PublishProject } from "../PublishProject";
 import { NewVault } from "../NewVault";
+import { SecretValueDialog } from "../SecretValueDialog";
 import { AddSourceDialog } from "../SkillSources";
 import { NewWorkspace } from "../NewWorkspace";
 import { Palette } from "../Palette";
@@ -822,11 +823,12 @@ const DIALOGS: Opened[] = [
         <ChatActs
           chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
           reached
+          waiting={0}
           act={() => new Promise(() => undefined)}
           unlock={() => new Promise(() => undefined)}
         />,
       );
-      await userEvent.click(screen.getByRole("button", { name: "Stop chat…" }));
+      await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
     },
   },
   {
@@ -1607,7 +1609,22 @@ const DIALOGS: Opened[] = [
     name: "add a skill source",
     file: "SkillSources.tsx",
     open: async () => {
-      render(<AddSourceDialog busy={false} onCancel={nothing} onAdd={nothing} />);
+      render(<AddSourceDialog plane={PLANE} busy={false} onCancel={nothing} onAdd={nothing} />);
+    },
+  },
+  {
+    name: "a new secret for a field that names a vault entry",
+    file: "SecretValueDialog.tsx",
+    open: async () => {
+      render(
+        <SecretValueDialog
+          title="New secret"
+          doing="Add secret"
+          vaults={["ops", "team"]}
+          onWrite={() => Promise.resolve(undefined)}
+          onCancel={nothing}
+        />,
+      );
     },
   },
   {

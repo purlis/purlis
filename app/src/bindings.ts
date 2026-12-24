@@ -1586,7 +1586,12 @@ export const commands = {
 	dispatchLimits: (plane: PlaneId) => typedError<DispatchLimits, string>(__TAURI_INVOKE("dispatch_limits", { plane })),
 	/**  The plain-file vaults the project registers. Never a value. */
 	plainFileVaults: (plane: PlaneId) => typedError<PlainFileVault[], string>(__TAURI_INVOKE("plain_file_vaults", { plane })),
-	/**  Moves plain-file vault `name` into the system keychain, or says why it was not moved. */
+	/**
+	 *  Moves plain-file vault `name` into the system keychain, or says why it was not moved.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows moves its vaults (#10336).
+	 */
 	moveVaultToKeychain: (plane: PlaneId, name: string) => typedError<string, string>(__TAURI_INVOKE("move_vault_to_keychain", { plane, name })),
 	/**  The levels of the project that wait for your Confirm. */
 	sandboxLevelsWaiting: (plane: PlaneId) => typedError<LevelWaiting[], string>(__TAURI_INVOKE("sandbox_levels_waiting", { plane })),
@@ -5076,6 +5081,16 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  window's alone, as a pool's add is.
+	 */
+	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	/**
+	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
+	 *  installed there, paired with this desktop and kept by the machine's service manager.
+	 */
+	addNativeHost: (adding: NativeHostAdding) => typedError<NativeHostRow, string>(__TAURI_INVOKE("add_native_host", { adding })),
+	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
 	 *  pool with them. What could not be removed is answered, with how to remove it; nothing when
@@ -5916,6 +5931,11 @@ export const commands = {
 	extensionPanels: () => typedError<PanelView[], string>(__TAURI_INVOKE("extension_panels")),
 	/**  Every vault the plane registers: name, provider, secret count and health. Never a value. */
 	vaultList: (plane: PlaneId) => typedError<VaultSummary[], string>(__TAURI_INVOKE("vault_list", { plane })),
+	/**
+	 *  **Every vault's entries, for a field that names one** (#3186): a private skill source's
+	 *  sign-in, a Docker machine's TLS key. Names only, never a value.
+	 */
+	vaultEntries: (plane: PlaneId) => typedError<EntriesOf[], string>(__TAURI_INVOKE("vault_entries", { plane })),
 	/**  One vault's secrets: names, size bands and when each was written. Never a value. */
 	vaultOpen: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_open", { plane, vault })),
 	/**
@@ -5927,41 +5947,76 @@ export const commands = {
 	/**
 	 *  Make a new vault on this plane, kept by `provider` — the keyring when `null` — and answer
 	 *  with it opened. No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultCreate: (plane: PlaneId, vault: string, provider: string | null, opVault: string | null) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_create", { plane, vault, provider, opVault })),
 	/**
 	 *  Delete a vault and, for a keyring vault, every secret it holds ([`remove`]). No value
 	 *  crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultRemove: (plane: PlaneId, vault: string) => typedError<VaultRemoved, string>(__TAURI_INVOKE("vault_remove", { plane, vault })),
-	/**  Store a new secret. The value comes in here and goes nowhere but the vault. */
+	/**
+	 *  Store a new secret. The value comes in here and goes nowhere but the vault.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows adds to its vaults, from the Vaults view or a Settings secret field (#10322).
+	 */
 	vaultSecretAdd: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_add", { plane, vault, key, value })),
-	/**  Replace a held secret's value. The value comes in here and goes nowhere but the vault. */
+	/**
+	 *  Replace a held secret's value. The value comes in here and goes nowhere but the vault.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
+	 */
 	vaultSecretSet: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_set", { plane, vault, key, value })),
-	/**  Move a secret to a new name. No value crosses. */
+	/**
+	 *  Move a secret to a new name. No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
+	 */
 	vaultSecretRename: (plane: PlaneId, vault: string, from: string, to: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_rename", { plane, vault, from, to })),
-	/**  Delete a secret. No value crosses. */
+	/**
+	 *  Delete a secret. No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
+	 */
 	vaultSecretDelete: (plane: PlaneId, vault: string, key: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_delete", { plane, vault, key })),
-	/**  Mark a key's value as no 2FA seed ([`mark_no_seed`]). No value crosses. */
+	/**
+	 *  Mark a key's value as no 2FA seed ([`mark_no_seed`]). No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
+	 */
 	vaultSecretMarkNoSeed: (plane: PlaneId, vault: string, key: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_mark_no_seed", { plane, vault, key })),
-	/**  Take the mark off a key ([`unmark_no_seed`]). No value crosses. */
+	/**
+	 *  Take the mark off a key ([`unmark_no_seed`]). No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
+	 */
 	vaultSecretUnmarkNoSeed: (plane: PlaneId, vault: string, key: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_unmark_no_seed", { plane, vault, key })),
 	/**
 	 *  Move a vault's identity token from the app's OWN environment into the keyring
 	 *  ([`move_identity`]). No value crosses to the window. Kept beside the paste path for an app
 	 *  launched from a shell that exports the token; the answer's `identity_in_app_env` then warns to
 	 *  relaunch, because the app's process still carries the export (#271 review, U3).
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultIdentityMove: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_move", { plane, vault })),
 	/**
 	 *  Put a token the operator pasted into the keyring for a vault's identity ([`put_identity`]).
 	 *  The token comes in here and goes straight to the keyring — never the app's environment, never
 	 *  the window, never an error. The preferred path (#271 review, U3).
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultIdentityPut: (plane: PlaneId, vault: string, variable: string | null, token: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_put", { plane, vault, variable, token })),
 	/**
 	 *  Remove again a keyring item a store replaced and could not remove ([`remove_left_item`]).
 	 *  Names cross, never a value, and only an item purlis wrote down is removed.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultIdentityRemoveLeft: (plane: PlaneId, vault: string, service: string, account: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_identity_remove_left", { plane, vault, service, account })),
 	/**
@@ -6764,12 +6819,16 @@ export const commands = {
 	 *  Make the vault `place` names, with its token in the keyring and its record, in one step
 	 *  ([`setup_create`]). `also` is the other vaults the person ticked, each with the digest they
 	 *  were shown; only those still matching are given the token. No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultSetupCreate: (plane: PlaneId, setup: number, place: SetupNew, also: SetupTick[]) => typedError<SetupDone, string>(__TAURI_INVOKE("vault_setup_create", { plane, setup, place, also })),
 	/**
 	 *  Change how a registered vault signs in, to what a set-up was given ([`setup_change`]): a
 	 *  vault bound to an environment variable comes to keep its token in the keyring, with no
 	 *  restart. No value crosses.
+	 * 
+	 *  Refused from a window that does not show the project (#10329).
 	 */
 	vaultSetupChange: (plane: PlaneId, setup: number, vault: string, also: SetupTick[]) => typedError<SetupDone, string>(__TAURI_INVOKE("vault_setup_change", { plane, setup, vault, also })),
 	/**
@@ -14324,6 +14383,30 @@ export type MovedTo = {
 	label: string,
 };
 
+/**  A native SSH host as the person typed it (#10266). */
+export type NativeHostAdding = {
+	name: string,
+	/**  `ssh://[user@]host[:port]`. */
+	on: string,
+	/**  The fingerprint of its host key, as the person checked it there. */
+	trust: string,
+};
+
+/**  The key a machine shows, for the person to check there. */
+export type NativeHostKey = {
+	fingerprint: string,
+	algorithm: string,
+};
+
+/**  One native SSH host, as its row draws it. */
+export type NativeHostRow = {
+	name: string,
+	/**  The machine, spelled `ssh://[user@]host[:port]`. */
+	route: string,
+	/**  The fingerprint of the host key confirmed for it. */
+	fingerprint: string,
+};
+
 /**
  *  The branch the window's focus is on, by name, in the project a scope puts first. It only
  *  orders the scope: a name no branch of the project has moves nothing.
@@ -17503,6 +17586,8 @@ export type PoolsShown = {
 	width?: number | null,
 	/**  This machine's cluster pools (#3292), each with its runner in a team's cluster. */
 	clusters?: ClusterPoolRow[] | null,
+	/**  This machine's native SSH hosts (#10266), each a machine that runs chats without Docker. */
+	native?: NativeHostRow[] | null,
 };
 
 /**  One issue a draft may duplicate. */

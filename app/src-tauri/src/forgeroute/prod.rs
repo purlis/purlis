@@ -1006,6 +1006,7 @@ mod tests {
                         repo: "app".into(),
                         piece: "work".into(),
                         branch: Some("task/work".into()),
+                        there_before: false,
                         removed: None,
                         kept: Vec::new(),
                     }),

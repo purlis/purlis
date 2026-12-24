@@ -261,6 +261,8 @@ export const OPEN_EXTENSIONS = "extensions.show";
 export const EXTENSIONS_LINK: GroupLink = { label: "Go to Extensions…", action: OPEN_EXTENSIONS };
 /** Opens the vault picker: Settings names "a vault", not one. */
 export const PICK_VAULT = "vault.pick";
+/** Asks for a new vault: where a project has none yet for a secret to be kept in (#3186). */
+export const NEW_VAULT = "vault.create";
 /** Opens the vault `vault`'s tab. */
 export const openVault = (vault: string) => `vault.open:${vault}`;
 /** Opens the persona `persona`'s tab. */

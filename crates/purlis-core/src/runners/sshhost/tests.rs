@@ -1,0 +1,132 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+use purlis_session_protocol::hostlink::LinkKey;
+
+use super::super::{Reached, lock, pool_names, pool_runner_paired, runner_of};
+use super::*;
+
+pub(crate) fn a_host_key() -> HostKey {
+    HostKey::parse(
+        "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+    )
+    .unwrap()
+}
+
+pub(crate) fn a_pool(name: &str) -> HostPool {
+    let route = Route::parse("ssh://ada@build-box:2222").unwrap();
+    HostPool::new(name, route, a_host_key()).unwrap()
+}
+
+pub(crate) fn a_runner(name: &str) -> HostKept {
+    HostKept {
+        name: name.to_owned(),
+        version: "1.2.3".into(),
+        binary: "/home/ada/.config/purlis/server/1.2.3/purlis".into(),
+        pinned: Pinned {
+            device: ulid::Ulid::generate().to_string(),
+            key: LinkKey::generate().unwrap().public(),
+        },
+        paired: 1_800_000_000,
+    }
+}
+
+pub(crate) fn a_desktop() -> Pinned {
+    Pinned {
+        device: "01JA0DESKT0P00000000000000".into(),
+        key: LinkKey::generate().unwrap().public(),
+    }
+}
+
+fn keep(config: &Path, pool: &HostPool, kept: &HostKept) -> Result<(), Refused> {
+    keep_host_locked(config, pool, kept, &a_desktop(), &lock(config))
+}
+
+#[test]
+fn a_native_host_is_kept_and_its_name_reaches_its_runner() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let (pool, kept) = (a_pool("box"), a_runner("box"));
+    keep(config.path(), &pool, &kept).unwrap();
+    assert_eq!(
+        host_pools(config.path()).unwrap(),
+        std::slice::from_ref(&pool)
+    );
+    assert_eq!(
+        runner_of(config.path(), "box").unwrap(),
+        Reached::Host(pool, kept)
+    );
+    assert_eq!(pool_names(config.path()).unwrap(), ["box"]);
+    assert!(pool_runner_paired(config.path(), "box"));
+}
+
+#[test]
+fn a_key_file_and_chosen_profiles_are_read_back_as_they_were_kept() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let route = Route::parse("ssh://build-box")
+        .unwrap()
+        .with_identity(Path::new("/home/ada/.ssh/box"))
+        .unwrap();
+    let mut pool = HostPool::new("box", route, a_host_key()).unwrap();
+    pool.profiles = Some(vec!["work".into()]);
+    keep(config.path(), &pool, &a_runner("box")).unwrap();
+    assert_eq!(host_pools(config.path()).unwrap(), [pool]);
+}
+
+#[test]
+fn a_name_another_pool_has_is_refused_and_what_is_kept_stays() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let first = a_runner("box");
+    keep(config.path(), &a_pool("box"), &first).unwrap();
+    assert!(keep(config.path(), &a_pool("box"), &a_runner("box")).is_err());
+    assert!(name_free(config.path(), "box").is_err());
+    assert_eq!(host_runners(config.path()).unwrap(), [first]);
+}
+
+#[test]
+fn a_machine_that_is_a_pool_already_is_not_added_under_a_second_name() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let first = a_runner("box");
+    keep(config.path(), &a_pool("box"), &first).unwrap();
+    let again = HostKept {
+        name: "again".into(),
+        ..first
+    };
+    let why = keep(config.path(), &a_pool("again"), &again).unwrap_err();
+    assert!(why.to_string().contains("already pool box"), "{why}");
+}
+
+#[test]
+fn a_removed_pool_takes_its_runner_with_it() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    keep(config.path(), &a_pool("box"), &a_runner("box")).unwrap();
+    super::super::forget_pool_locked(config.path(), "box", &lock(config.path())).unwrap();
+    assert!(host_pools(config.path()).unwrap().is_empty());
+    assert!(host_runners(config.path()).unwrap().is_empty());
+}
+
+#[test]
+fn a_row_whose_binary_could_mean_more_to_a_shell_is_not_read() {
+    let row = runner_to_row(&a_runner("box"));
+    assert!(runner_from_row(&row).is_some());
+    for binary in [
+        "/home/ada/server/1.2.3/purlis;id",
+        "/home/ada/$(id)/server/1.2.3/purlis",
+        "/usr/bin/purlis",
+        "server/1.2.3/purlis",
+    ] {
+        let mut row = row.clone();
+        row["binary"] = binary.into();
+        assert!(runner_from_row(&row).is_none(), "{binary}");
+    }
+}
+
+#[test]
+fn a_route_that_names_a_docker_socket_is_no_native_host() {
+    let route = Route::parse("ssh://build-box/var/run/docker.sock").unwrap();
+    assert!(HostPool::new("box", route, a_host_key()).is_err());
+}

@@ -5909,6 +5909,80 @@ fn the_toolchains_preset_gives_a_chat_its_projects_own_caches_and_only_with_it()
     }
 }
 
+/// #10320: a crate may ship a `.vscode`, an `.idea` or an `.envrc`, and a git dependency's checkout
+/// is a repository, so a chat purlis wraps on Linux writes those names where cargo unpacks, and
+/// nowhere else: not in its project, a branch folder, its temp folder, the rest of cargo's home or
+/// another tool's cache. No folder is moved out of there into any of those, or back.
+#[test]
+fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        let crates = [
+            "cargo/registry/src/index.crates.io-1949cf8c6b5b557f/bit-vec-0.9.1",
+            "cargo/git/checkouts/a-crate-0123456789abcdef/89abcde",
+        ];
+        for unpacked in crates {
+            for (name, kind) in shipped {
+                let path = home.join(unpacked).join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            StdPathBuf::from(PROJECT),
+            StdPath::new(PROJECT).join("workspaces/w/.worktrees/repo/branch"),
+            // A project's own folder of the same name is not cargo's.
+            StdPath::new(PROJECT).join("cargo/registry/src/index/a-crate-1.0.0"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("cargo/registry"),
+            home.join("cargo/registry/cache"),
+            home.join("cargo/registry/src-beside"),
+            home.join("npm"),
+            home.join("pnpm-store"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for unpacked in crates {
+                let (inside, outside) = (home.join(unpacked), held.join("a-folder"));
+                assert!(
+                    !profile.may_move(&inside, &outside) && !profile.may_move(&outside, &inside),
+                    "{harness:?}: a folder moves between {} and {}",
+                    inside.display(),
+                    outside.display()
+                );
+            }
+        }
+    }
+}
+
 #[test]
 fn a_cargo_bare_repository_is_written_inside_and_never_made_moved_or_run() {
     let machine = mac_with(&[]);

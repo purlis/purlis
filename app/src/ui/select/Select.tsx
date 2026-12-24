@@ -33,7 +33,9 @@
  * - **Options may stand in groups** (`group`, #5073): the list draws each group under its name,
  *   in the order the groups first appear, as the popover family's group and header (a name from
  *   data, written as given). A filter narrows within the groups, and a group nothing in matches
- *   is not drawn.
+ *   is not drawn. An option of no group stands where it is listed, under no name (#3186).
+ * - **A row that makes one** (`stays`, #3186): an option no filter leaves out, such as New secret…
+ *   under the entries it adds to.
  * - **Required** (`isRequired`, #9812): the button says "Required" in its description, after its
  *   own words. ARIA allows no `aria-required` on a button, and React Aria marks only its hidden
  *   native select.
@@ -85,23 +87,26 @@ export type SelectOption = {
   isDisabled?: boolean;
   tooltip?: string;
   group?: string;
+  /** Drawn whatever the list's filter holds: a row that makes an option rather than is one. */
+  stays?: boolean;
 };
 
-/** The options by their group, in the order each group first appears; `undefined` where none
- *  has a group. */
-function grouped(
-  options: readonly SelectOption[],
-): { name: string; options: SelectOption[] }[] | undefined {
-  if (!options.some((one) => one.group !== undefined)) return undefined;
-  const groups: { name: string; options: SelectOption[] }[] = [];
+/** The options by their group, in the order each group first appears, an option of no group
+ *  alone in its place. */
+function grouped(options: readonly SelectOption[]): (SelectOption | Group)[] {
+  const out: (SelectOption | Group)[] = [];
   for (const one of options) {
-    const name = one.group ?? "";
-    const group = groups.find((g) => g.name === name);
+    if (one.group === undefined) {
+      out.push(one);
+      continue;
+    }
+    const group = out.find((g): g is Group => "options" in g && g.name === one.group);
     if (group) group.options.push(one);
-    else groups.push({ name, options: [one] });
+    else out.push({ name: one.group, options: [one] });
   }
-  return groups;
+  return out;
 }
+type Group = { name: string; options: SelectOption[] };
 
 export type SelectProps = {
   /** The button's id, which a row's `<label for>` points at. */
@@ -132,6 +137,9 @@ export type SelectProps = {
   /** Filter its list whatever its length (`true`), or never (`false`); by its length when left
    *  out ({@link FILTERED_FROM}). */
   filtered?: boolean;
+  /** Whether its list is open, for a view that opens or closes it itself; its own when left out. */
+  isOpen?: boolean;
+  onOpenChange?: (open: boolean) => void;
   "aria-label"?: string;
   "aria-labelledby"?: string;
   "aria-describedby"?: string;
@@ -159,6 +167,8 @@ export function Select({
   tooltip,
   size = "md",
   filtered,
+  isOpen: open,
+  onOpenChange,
   ...rest
 }: SelectProps) {
   const held = options.some((one) => one.value === value);
@@ -198,6 +208,8 @@ export function Select({
         end();
         onValueChange(to);
       }}
+      isOpen={open}
+      onOpenChange={onOpenChange}
       isDisabled={isDisabled}
       isRequired={isRequired}
       isInvalid={invalid}
@@ -274,8 +286,13 @@ function FilteredList({ options }: { options: readonly SelectOption[] }) {
   const { contains } = useFilter({ sensitivity: "base" });
   const [typed, setTyped] = useState("");
   const list = useRef<HTMLDivElement>(null);
+  const stays = (key: Key) => options.some((one) => one.stays && into(one.value) === key);
   return (
-    <Autocomplete filter={contains} inputValue={typed} onInputChange={setTyped}>
+    <Autocomplete
+      filter={(words, sought, node) => stays(node.key) || contains(words, sought)}
+      inputValue={typed}
+      onInputChange={setTyped}
+    >
       <PopoverFilter>
         <TextField
           size="sm"
@@ -314,27 +331,31 @@ function OptionList({
         </span>
       )}
     >
-      {grouped(options)?.map((group) => (
-        <ListBoxSection
-          key={`group:${group.name}`}
-          id={`group:${group.name}`}
-          data-scope="popover"
-          data-part="group"
-        >
-          <AriaHeader
-            // A group named by data: the secondary, written as the name is (#1920).
-            className="ui-text-secondary"
+      {grouped(options).map((group) =>
+        "options" in group ? (
+          <ListBoxSection
+            key={`group:${group.name}`}
+            id={`group:${group.name}`}
             data-scope="popover"
-            data-part="header"
-            data-named=""
+            data-part="group"
           >
-            {group.name}
-          </AriaHeader>
-          {group.options.map((one) => (
-            <Option key={into(one.value)} one={one} />
-          ))}
-        </ListBoxSection>
-      )) ?? options.map((one) => <Option key={into(one.value)} one={one} />)}
+            <AriaHeader
+              // A group named by data: the secondary, written as the name is (#1920).
+              className="ui-text-secondary"
+              data-scope="popover"
+              data-part="header"
+              data-named=""
+            >
+              {group.name}
+            </AriaHeader>
+            {group.options.map((one) => (
+              <Option key={into(one.value)} one={one} />
+            ))}
+          </ListBoxSection>
+        ) : (
+          <Option key={into(group.value)} one={group} />
+        ),
+      )}
     </ListBox>
   );
 }

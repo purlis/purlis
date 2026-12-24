@@ -27,7 +27,7 @@ function UnderAQuestion() {
           main={{ children: "Delete persona", variant: "danger", onPress: () => setAsked(false) }}
         />
       )}
-      {asked && <OpensOnceClosed />}
+      <OpensOnceClosed waiting={asked} />
     </div>
   );
 }
@@ -57,6 +57,7 @@ export const OverADialog: Story = {
 
     await userEvent.keyboard("{Escape}");
     await waitFor(() => expect(screen.queryByRole("alertdialog")).toBeNull());
-    await waitFor(() => expect(screen.queryByRole("status")).toBeNull());
+    // The region stays, empty, so the next wait is announced as it arrives (#10262).
+    await waitFor(() => expect(screen.getByRole("status")).toBeEmptyDOMElement());
   },
 };

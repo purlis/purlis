@@ -11,9 +11,9 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { useState } from "react";
 import { expect, waitFor, within } from "storybook/test";
-import { ListFilter, Search } from "lucide-react";
+import { ArrowUp, ListFilter, Search } from "lucide-react";
 import { expectFocusInSight, untilFocused } from "../../stories.testkit";
-import { Button } from "../button/Button";
+import { Button, IconButton } from "../button/Button";
 import { Dialog } from "../dialog/Dialog";
 import { FIELD_SIZES, Form, TextArea, TextField, type PlainTextFieldProps } from "./Field";
 
@@ -402,6 +402,55 @@ export const TextareaStrip: Story = {
     await waitFor(() => expect(strip()).toHaveAttribute("data-rows", "3"));
     await userEvent.tab({ shift: true });
     await expect(box).toHaveValue("one\ntwo\nthree");
+  },
+};
+
+/** A phone's composer (#10104): one line at rest, as tall as the send button at its end, and as
+ *  many as its words need up to five, then it scrolls. */
+function Composer() {
+  const [value, setValue] = useState("");
+  return (
+    <div style={{ inlineSize: "24rem" }}>
+      <TextArea
+        composer
+        aria-label="Message"
+        placeholder="Message"
+        value={value}
+        onChange={setValue}
+        end={
+          <IconButton
+            aria-label="Send"
+            size="touch"
+            variant={value.trim() === "" ? "ghost" : "primary"}
+            icon={<ArrowUp />}
+            isDisabled={value.trim() === ""}
+          />
+        }
+      />
+    </div>
+  );
+}
+
+export const TextareaComposer: Story = {
+  args: { "aria-label": "Message" },
+  render: () => <Composer />,
+  play: async ({ canvas, canvasElement, userEvent }) => {
+    const box = canvas.getByRole("textbox", { name: "Message" });
+    const root = () => canvasElement.querySelector<HTMLElement>("[data-composer]");
+    const send = canvas.getByRole("button", { name: "Send" });
+    await expect(root()).toHaveAttribute("data-rows", "1");
+    // Its border apart, the box's one line is exactly as tall as Send.
+    await expect(root()?.clientHeight).toBe(send.getBoundingClientRect().height);
+    await userEvent.tab();
+    await expect(box).toHaveFocus();
+    await expect(root()).toHaveAttribute("data-rows", "1");
+    await userEvent.keyboard("one{Enter}two{Enter}three");
+    await waitFor(() => expect(root()).toHaveAttribute("data-rows", "3"));
+    await userEvent.keyboard("{Enter}four{Enter}five{Enter}six");
+    await waitFor(() => expect(root()).toHaveAttribute("data-rows", "5"));
+    await userEvent.tab();
+    await expect(send).toHaveFocus();
+    expectFocusInSight();
   },
 };
 
