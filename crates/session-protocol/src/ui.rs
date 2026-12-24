@@ -504,6 +504,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     "secret_ask_entries",
     // And a run's notice's fields (#5080): the same entries, and the same reason.
     "run_ask_entries",
+    // And a field of the person's that names one (#3186): the same names, and the same reason.
+    "vault_entries",
     // A chat's browser sites (#2018): the person's answer alone. No chat allows its own
     // browser a site.
     "allow_browser_sites",

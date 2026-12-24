@@ -1733,6 +1733,7 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
         "vaults and secrets",
         &[
             "vault_list",
+            "vault_entries",
             "vault_open",
             "vault_refresh",
             "vault_create",

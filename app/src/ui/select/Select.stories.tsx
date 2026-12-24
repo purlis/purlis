@@ -222,6 +222,34 @@ export const Grouped: Story = {
   },
 };
 
+/** **A row that makes an option** (`stays`, #3186): under the groups and in none, drawn whatever
+ *  the filter holds. */
+export const GroupedWithARowThatMakes: Story = {
+  args: {
+    "aria-label": "Entry",
+    options: [...ENTRIES, { value: "new", label: "New secret…", stays: true }],
+    start: "",
+    filtered: true,
+  },
+  play: async ({ canvas, userEvent }) => {
+    const select = theSelect(canvas, "Entry");
+    await userEvent.tab();
+    await untilFocused(() => select, "GroupedWithARowThatMakes: Tab onto the select");
+    await userEvent.keyboard("{Enter}");
+    const filter = await screen.findByRole("textbox", { name: "Filter" });
+    await untilFocused(() => filter, "GroupedWithARowThatMakes: the filter takes the keyboard");
+    const list = screen.getByRole("listbox");
+    await userEvent.keyboard("zzz");
+    await waitFor(() => expect(within(list).getAllByRole("option")).toHaveLength(1));
+    await expect(within(list).queryAllByRole("group")).toHaveLength(0);
+    await userEvent.keyboard("{ArrowDown}");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull(), CLOSES);
+    await expect(canvas.getByRole("status")).toHaveTextContent("Holds new");
+  },
+};
+
 /** Each size, one select to a row: sm 24, md 28, lg 32 and touch, at least 44 (#10100). */
 export const Sizes: Story = {
   render: () => (

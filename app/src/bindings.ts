@@ -5910,6 +5910,11 @@ export const commands = {
 	extensionPanels: () => typedError<PanelView[], string>(__TAURI_INVOKE("extension_panels")),
 	/**  Every vault the plane registers: name, provider, secret count and health. Never a value. */
 	vaultList: (plane: PlaneId) => typedError<VaultSummary[], string>(__TAURI_INVOKE("vault_list", { plane })),
+	/**
+	 *  **Every vault's entries, for a field that names one** (#3186): a private skill source's
+	 *  sign-in, a Docker machine's TLS key. Names only, never a value.
+	 */
+	vaultEntries: (plane: PlaneId) => typedError<EntriesOf[], string>(__TAURI_INVOKE("vault_entries", { plane })),
 	/**  One vault's secrets: names, size bands and when each was written. Never a value. */
 	vaultOpen: (plane: PlaneId, vault: string) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_open", { plane, vault })),
 	/**

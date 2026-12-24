@@ -551,4 +551,59 @@ describe("a select of groups (#5073)", () => {
     await user.keyboard("{Enter}");
     expect(picked).toHaveBeenLastCalledWith("team/DB_PASSWORD");
   });
+
+  it("keeps a row of no group last under no name, whatever the filter leaves (#3186)", async () => {
+    const user = userEvent.setup();
+    render(
+      <Select
+        aria-label="Entry"
+        value=""
+        options={[...ENTRIES, { value: "new", label: "New secret…", stays: true }]}
+        filtered
+        onValueChange={() => {}}
+      />,
+    );
+    act(() => selectNamed("Entry").focus());
+    await user.keyboard("{Enter}");
+    const words = () =>
+      within(screen.getByRole("listbox"))
+        .getAllByRole("option")
+        .map((one) => one.textContent);
+    await screen.findByRole("listbox");
+    expect(words().at(-1)).toBe("New secret…");
+    // Two named groups; the row stands after them, in none.
+    expect(within(screen.getByRole("listbox")).getAllByRole("group")).toHaveLength(2);
+    await user.keyboard("db");
+    await waitFor(() => expect(words()).toEqual(["DB_PASSWORD", "New secret…"]));
+    await user.keyboard("zzz");
+    await waitFor(() => expect(words()).toEqual(["New secret…"]));
+  });
+
+  it("picks the row the filter comes back to while the aim is still on its way (#3186)", async () => {
+    const user = userEvent.setup();
+    const onPick = vi.fn();
+    render(
+      <Select
+        aria-label="Entry"
+        value=""
+        options={[...ENTRIES, { value: "new", label: "New secret…", stays: true }]}
+        filtered
+        onValueChange={onPick}
+      />,
+    );
+    act(() => selectNamed("Entry").focus());
+    await user.keyboard("{Enter}");
+    const row = () => screen.getByRole("option", { name: "New secret…" });
+    const filter = await screen.findByRole("textbox", { name: "Filter" });
+    await user.keyboard("{End}");
+    await waitFor(() => expect(filter).toHaveAttribute("aria-activedescendant", row().id));
+    // "n" aims at the first entry with one, and "ne" leaves the row alone, aimed at again.
+    await user.keyboard("n");
+    await waitFor(() => expect(row()).not.toHaveAttribute("data-focused"));
+    await user.keyboard("ew");
+    await waitFor(() => expect(row()).toHaveAttribute("data-focused"));
+    await user.keyboard("{Enter}");
+    expect(onPick).toHaveBeenCalledExactlyOnceWith("new");
+    await waitFor(() => expect(screen.queryByRole("listbox")).toBeNull());
+  });
 });

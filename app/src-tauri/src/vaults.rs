@@ -663,6 +663,29 @@ pub(crate) fn list(ctx: &Ctx) -> Result<Vec<VaultSummary>, String> {
         .collect())
 }
 
+/// **The entries a field of the person's may name** (#3186), vault by vault: every key a program
+/// may be handed, a linked entry among them ([`links::nameable`]). A vault whose keys could not
+/// be listed is listed with why. Names only, never a value.
+pub(crate) fn entries(ctx: &Ctx) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
+    let handed = purlis_core::secrets::brokered::NoProgram::read(ctx);
+    Ok(links::nameable(ctx)
+        .map_err(message_of)?
+        .into_iter()
+        .map(|one| {
+            let (mut keys, unlisted) = match one.keys {
+                Ok(keys) => (keys, None),
+                Err(why) => (Vec::new(), Some(why)),
+            };
+            keys.retain(|key| handed.refuses(&one.vault, &[key.as_str()]).is_none());
+            crate::secretasks::EntriesOf {
+                vault: one.vault,
+                keys,
+                unlisted,
+            }
+        })
+        .collect())
+}
+
 /// One secret, as a vault's table shows it: its name, and what the keys index knows.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub(crate) struct VaultSecret {
@@ -1912,6 +1935,21 @@ pub(crate) async fn vault_list(
     plane: PlaneId,
 ) -> Result<Vec<VaultSummary>, String> {
     blocking(ctx_of(&planes, &plane)?, list).await
+}
+
+/// **Every vault's entries, for a field that names one** (#3186): a private skill source's
+/// sign-in, a Docker machine's TLS key. Names only, never a value.
+#[tauri::command]
+#[specta::specta]
+pub(crate) async fn vault_entries(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+) -> Result<Vec<crate::secretasks::EntriesOf>, String> {
+    let ctx = ctx_of(&planes, &plane)?;
+    crate::answer("vault_entries", "listing the vaults' entries", move || {
+        entries(&ctx)
+    })
+    .await
 }
 
 /// One vault's secrets: names, size bands and when each was written. Never a value.

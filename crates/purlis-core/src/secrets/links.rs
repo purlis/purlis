@@ -364,29 +364,52 @@ pub struct Pickable {
 /// persona's `mint` line, and, where `but` names it, the key a link is being made at. A vault
 /// whose keys cannot be listed is listed with why, so the picker can say so in its place.
 pub fn pickable(ctx: &Ctx, but: Option<&Target>) -> Result<Vec<Pickable>, VaultError> {
+    let index = load(ctx)?;
+    listed(ctx, cmd::stored_keys, |name, key| {
+        !is_link(&index, name, key) && but.is_none_or(|at| at.vault != name || at.key != key)
+    })
+}
+
+/// **Every entry a field of the person's may name** (#3186), vault by vault as [`pickable`]
+/// lists them, its linked entries among them. Left out is a key no raw read hands over: a GitHub
+/// App's, or a link that reads one.
+pub fn nameable(ctx: &Ctx) -> Result<Vec<Pickable>, VaultError> {
+    listed(ctx, cmd::keys, |_, _| true)
+}
+
+/// Each vault, in the order of their names, with those of the keys `keys` lists that `offered`
+/// takes and that are no GitHub App's.
+fn listed(
+    ctx: &Ctx,
+    keys: impl Fn(&Ctx, &Vault) -> Result<Vec<String>, VaultError>,
+    offered: impl Fn(&str, &str) -> bool,
+) -> Result<Vec<Pickable>, VaultError> {
     use crate::sandbox::tools::mint;
     let index = load(ctx)?;
     let registered = registry::vaults(&registry::load_registry(ctx)?);
     // Read once for every key (#5582), as `mint::raw` reads it for one: `None` where the file
     // can't be read, which keeps a key as `mint::raw` does (a raw read refuses it then).
     let marks = mint::marked(&ctx.root);
+    let an_apps = |vault: &str, key: &str| {
+        mint::reserved(key)
+            || marks
+                .as_ref()
+                .is_some_and(|marks| marks.iter().any(|(v, k)| v == vault && k == key))
+    };
     let mut names: Vec<&String> = registered.keys().collect();
     names.sort();
     Ok(names
         .into_iter()
         .map(|name| {
             let keys = registry::vault(ctx, name)
-                .and_then(|v| cmd::stored_keys(ctx, &v))
+                .and_then(|v| keys(ctx, &v))
                 .map(|keys| {
                     let mut keys: Vec<String> = keys
                         .into_iter()
-                        .filter(|key| !is_link(&index, name, key))
-                        .filter(|key| but.is_none_or(|at| at.vault != *name || at.key != *key))
-                        .filter(|key| !mint::reserved(key))
+                        .filter(|key| offered(name, key) && !an_apps(name, key))
                         .filter(|key| {
-                            !marks.as_ref().is_some_and(|marks| {
-                                marks.iter().any(|(v, k)| v == name.as_str() && k == key)
-                            })
+                            target_in(&index, name, key)
+                                .is_none_or(|to| !an_apps(&to.vault, &to.key))
                         })
                         .collect();
                     keys.sort();

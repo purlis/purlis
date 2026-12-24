@@ -7,8 +7,13 @@ use purlis_core::secrets::registry;
 /// A plane with a keyring vault `ops` and a plain-file vault `files`, both registered
 /// locally. A test build keeps the keyring in `<state>/keyring-stub.json`.
 fn plane() -> (tempfile::TempDir, Ctx) {
+    plane_in(Env::of(&[]))
+}
+
+/// [`plane`], its state folder where `env` says.
+fn plane_in(env: Env) -> (tempfile::TempDir, Ctx) {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = Ctx::new(dir.path(), Env::of(&[]));
+    let ctx = Ctx::new(dir.path(), env);
     registry::add_vault(
         &ctx,
         "ops",
@@ -53,6 +58,96 @@ fn the_list_names_each_vault_with_its_provider_and_how_many_secrets_it_holds() {
             ("ops", "keyring", Some(2), true)
         ]
     );
+}
+
+/// **What a field that names a vault entry offers** (#3186): each vault's keys by name and never
+/// a value.
+#[test]
+fn the_entries_a_field_may_name_are_every_vaults_keys_and_never_a_value() {
+    // The state folder named by `$PURLIS_HOME`: a folder no sandbox of the run holds back.
+    let home = tempfile::tempdir().unwrap();
+    let (_dir, ctx) = plane_in(Env::of(&[(
+        "PURLIS_HOME",
+        &home.path().join("home").to_string_lossy(),
+    )]));
+    for key in ["TOKEN", "A"] {
+        add(&ctx, "ops", key, &SecretValue::from("entries-value-3186")).unwrap();
+    }
+
+    let listed = entries(&ctx).unwrap();
+
+    assert_eq!(
+        named(&listed),
+        [("files", vec![]), ("ops", vec!["A", "TOKEN"])]
+    );
+    assert!(listed.iter().all(|one| one.unlisted.is_none()));
+    let told = serde_json::to_string(&listed).unwrap();
+    assert!(!told.contains("entries-value"), "{told}");
+}
+
+/// A key purlis hands no program is no entry a field may name (#3186): one it fills in a browser
+/// itself, and a GitHub App's, by a persona's `mint` line.
+#[test]
+fn the_entries_a_field_may_name_leave_out_a_key_no_program_is_handed() {
+    let home = tempfile::tempdir().unwrap();
+    let (_dir, ctx) = plane_in(Env::of(&[(
+        "PURLIS_HOME",
+        &home.path().join("home").to_string_lossy(),
+    )]));
+    for key in ["TOKEN", "SHOP_PASSWORD", "APP"] {
+        add(&ctx, "ops", key, &SecretValue::from("entries-value-3186")).unwrap();
+    }
+    std::fs::write(
+        purlis_core::names::manifest(&ctx.root),
+        r#"
+[sandbox.personas.qa.tools.shop]
+vault = "ops"
+browser = "https://shop.example.test/login"
+key = "SHOP_PASSWORD"
+[sandbox.personas.devops.tools.gh]
+vault = "ops"
+mint = "github-app"
+app = "Iv1.abc"
+key = "APP"
+"#,
+    )
+    .unwrap();
+
+    assert_eq!(
+        named(&entries(&ctx).unwrap()),
+        [("files", vec![]), ("ops", vec!["TOKEN"])]
+    );
+}
+
+/// Each vault listed, with its keys.
+fn named(listed: &[crate::secretasks::EntriesOf]) -> Vec<(&str, Vec<&str>)> {
+    listed
+        .iter()
+        .map(|one| {
+            (
+                one.vault.as_str(),
+                one.keys.iter().map(String::as_str).collect(),
+            )
+        })
+        .collect()
+}
+
+/// A vault of a kind this purlis does not know stands in the list, saying why it has no keys.
+#[test]
+fn a_vault_whose_entries_cannot_be_listed_says_why_beside_the_rest() {
+    let (_dir, ctx) = plane();
+    std::fs::write(
+        ctx.shared_registry(),
+        r#"{"vaults": {"newer": {"provider": "carrier-pigeon"}}}"#,
+    )
+    .unwrap();
+
+    let listed = entries(&ctx).unwrap();
+
+    let newer = listed.iter().find(|one| one.vault == "newer").unwrap();
+    assert!(newer.keys.is_empty());
+    assert!(newer.unlisted.as_deref().is_some_and(|why| !why.is_empty()));
+    assert!(listed.iter().any(|one| one.vault == "ops"));
 }
 
 /// The list marks what it cannot read as a vault, each by what is wrong with it, and goes

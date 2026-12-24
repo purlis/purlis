@@ -547,7 +547,7 @@ refuses all four (`purlis/select-family`, an error).
 
 | Member | Is |
 | --- | --- |
-| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`), `onValueChange`, `placeholder`, `isDisabled`, `isRequired` (said in its description, #9812), `error`, `isInvalid`, `tooltip`, `size` |
+| `Select` | a button that shows what is picked and opens the list to pick from; `value`, `options` (`value`, `label`, `isDisabled`, `tooltip`, `group`, `stays`), `onValueChange`, `isOpen` and `onOpenChange` (a view that opens or closes the list itself), `placeholder`, `isDisabled`, `isRequired` (said in its description, #9812), `error`, `isInvalid`, `tooltip`, `size` |
 | `ComboBox` | a box to type in with the suggestions that match in a list under it; what is typed is the value, and a suggestion picked writes its words (Add a skill) |
 | `ListComboBox` | the box over a list drawn in place under it, always shown, whose rows and aim are its owner's (the command palette): the field family's box with the combobox's ARIA, which only this family writes |
 
@@ -573,6 +573,9 @@ refuses all four (`purlis/select-family`, an error).
   list is filtered**: from `FILTERED_FROM` (10) options a select's list opens with the popover's
   filter row holding the keyboard, and what is typed narrows it while ↑ and ↓ still move in it;
   the filter never names an option the typing has filtered out (D-2906-14).
+- **Options may stand in groups** (`group`, #5073), each under its name; an option of no group
+  stands where it is listed, under none. **A row that makes an option** (`stays`, #3186: New
+  secret… under the vaults' entries) is drawn whatever the filter holds; its caller lists it last.
 - **Named by what it holds, then its own name**, as React Aria names it: a settings row's select
   by its row's label (`aria-labelledby`), one with no row by its `aria-label`, or by a hidden
   element of its own where one stands (Settings' Workspace select, #10161: with an `aria-label`

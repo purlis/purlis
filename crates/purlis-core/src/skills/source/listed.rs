@@ -190,6 +190,9 @@ fn names(table: &toml_edit::Table, remote: &Remote) -> bool {
 pub fn add(cx: &mut Ctx<'_>, source: &Source, which: Which) -> Result<bool, String> {
     source.check()?;
     source.remote.check(which == Which::Shared)?;
+    if let Some(why) = source.sign_in.as_ref().and_then(VaultEntry::pasted) {
+        return Err(why);
+    }
     let plane = cx.plane;
     crate::settings::writable(plane)?;
     if listed_as(plane, &source.remote)?.is_some() {
