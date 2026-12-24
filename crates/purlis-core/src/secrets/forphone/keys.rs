@@ -23,17 +23,17 @@ use regex::Regex;
 const BLANK: &str = r"[\s&&[^\n]]";
 
 /// The first or the last line of a private key kept between dashes, up to what closes it, `_` for
-/// each blank, which may be missing: PEM's, OpenSSH's, PGP's (and `SECRET` in its oldest), SSH2's
-/// (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
+/// each place blanks may stand ([`with_blanks`]): PEM's, OpenSSH's, PGP's (and `SECRET` in its
+/// oldest), SSH2's (four dashes and a blank), and OpenVPN's static and `tls-crypt` keys.
 const DASHED: &str = concat!(
     r"-{4,}_(?<dashed>BEGIN|END)_",
     r"(?:(?:[A-Z0-9]|_)*(?:PRIVATE|SECRET)_KEY",
     r"|OpenVPN_(?:[A-Za-z0-9-]+_){1,4}key)",
 );
 
-/// `pattern` with a blank that may be missing for each `_` in it.
+/// `pattern` with zero, one or more blanks for each `_` in it, for a text and a screen alike.
 fn with_blanks(pattern: &str) -> String {
-    pattern.replace('_', &format!("{BLANK}?"))
+    pattern.replace('_', &format!("{BLANK}*"))
 }
 
 /// The first or the last line of a private key: [`DASHED`], closed, or PuTTY's, which has no
@@ -42,11 +42,10 @@ fn with_blanks(pattern: &str) -> String {
 static EDGE: LazyLock<Regex> = LazyLock::new(|| {
     let dashed = with_blanks(DASHED);
     let closed = with_blanks(r"(?:_BLOCK|_V[0-9]+)?_-{4,5}");
-    let putty = concat!(
-        r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_*[0-9])",
-        r"|Private-(?:MAC|Hash):_*[0-9a-fA-F]{40,}",
-    )
-    .replace('_', BLANK);
+    let putty = with_blanks(concat!(
+        r"(?<putty>PuTTY-User-Key-File-[0-9]+:|Private-Lines:_[0-9])",
+        r"|Private-(?:MAC|Hash):_[0-9a-fA-F]{40,}",
+    ));
     Regex::new(&format!("{dashed}{closed}|{putty}")).expect("the pattern of a key's edge is valid")
 });
 
@@ -370,6 +369,34 @@ mod tests {
                     shown_without(&format!("one\n{begin}\n{body}\n{end}\ntwo"), &body),
                     format!("one\n{}\ntwo", masks(27)),
                     "{begin}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn a_keys_first_and_last_line_are_read_however_wide_their_blanks() {
+        let body = long_body();
+        for blank in ["  ", "\t ", "\u{a0}\u{a0}\u{a0}"] {
+            for (dashes, kind) in [
+                ("-----", ["RSA PRIVATE", " KEY"].concat()),
+                ("---- ", ["SSH2 ENCRYPTED PRIVATE", " KEY"].concat()),
+                ("-----", ["OpenVPN Static", " key V1"].concat()),
+            ] {
+                let line = |which: &str| {
+                    format!("{dashes}{which} {kind}{}", reversed(dashes)).replace(' ', blank)
+                };
+                let (begin, end) = (line("BEGIN"), line("END"));
+                assert_eq!(
+                    shown_without(&format!("one\n{begin}\n{body}\n{end}\ntwo"), &body),
+                    format!("one\n{}\ntwo", masks(27)),
+                    "{begin:?}"
+                );
+                let joined = format!("{begin}{end}");
+                assert_eq!(
+                    super::lines_on_a_screen(&joined),
+                    [true, false],
+                    "{begin:?}"
                 );
             }
         }

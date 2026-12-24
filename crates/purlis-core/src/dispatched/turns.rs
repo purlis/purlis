@@ -97,12 +97,13 @@ pub const CUT_MARK: &str = "\n… the rest is on your computer";
 /// whose first part carries a chain of certificates, and all that is then kept of it is from that
 /// part, which holds no secret.
 ///
-/// **It counts bytes as written, and only for a text with no backslash.** A shape is also read
-/// through a text's backslashes: through its escapes, two rounds deep, where one character can
-/// take over a hundred bytes, and across a backslash that ends a line, with any blanks and line
-/// breaks after it, which read as nothing ([`crate::secretshape`]). Either can stretch a shape
-/// that starts anywhere before the cut past any reach, so a reply that ran over and holds a
-/// backslash anywhere in what was gathered of it is withheld instead.
+/// **It counts bytes as the masks read them** ([`crate::secrets::forphone::fewest_bytes_from`]), and
+/// only for a text with no backslash: a reply that ran over and holds one anywhere in what was
+/// gathered of it is withheld.
+///
+/// **A private key's block is not held to it**: a message that a block runs into from the text
+/// before it is looked for over all of that text that was gathered
+/// ([`crate::secrets::forphone::a_key_runs_in_from`]).
 pub const SHAPE_REACH: usize = 1024;
 
 /// The most bytes of a level-3 reply gathered, whatever the longest value remembered.
@@ -634,8 +635,11 @@ impl Unmasked {
                 // What came before the message is gone from it, as what is cut off is: a value
                 // remembered later could run into it from there, so it counts as cut.
                 let lost_an_end = ran_over || !after.is_empty();
-                let too_far = !after.is_empty() && !keep_what_reaches(&mut after, known.longest);
-                let kind = if too_far || runs_in_from(&after, &text) {
+                // Looked for before what came before is cut, as a key is longer than any reach.
+                let runs_in = !after.is_empty()
+                    && (crate::secrets::forphone::a_key_runs_in_from(&after, &text)
+                        || !keep_what_reaches(&mut after, known.longest));
+                let kind = if runs_in || runs_in_from(&after, &text) {
                     Kind::Withheld
                 } else {
                     vouched_for(Kind::Answered { text }, ran_over, known)
