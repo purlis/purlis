@@ -857,6 +857,21 @@ mod tests {
     }
 
     #[test]
+    fn a_texts_fewest_bytes_are_counted_as_the_masks_read_it() {
+        let plain = "a".repeat(40);
+        for (more, read) in [("\u{200B}", 0), ("\r\n", 1), ("\u{3000}", 1)] {
+            assert_eq!(fewest_from(&format!("{plain}{more}"), 8), Some(32 + read));
+            // Before the place it is counted from, it takes nothing from the count.
+            let text = format!("{more}{plain}");
+            assert_eq!(fewest_from(&text, more.len() + 8), Some(32), "{more:?}");
+            // With a reading of it, and from inside a character.
+            let text = format!("{plain}{more}%41");
+            assert_eq!(fewest_from(&text, 8), Some(33 + read), "{more:?}");
+            assert_eq!(fewest_from(&text, 41), Some(1), "{more:?}");
+        }
+    }
+
+    #[test]
     fn what_is_left_of_each_reading_parts_what_stood_around_a_mask() {
         let read = Readings::of("ab%20cd &lt;", None);
         assert_eq!(

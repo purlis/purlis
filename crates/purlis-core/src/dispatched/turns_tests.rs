@@ -1306,6 +1306,63 @@ fn the_text_before_a_message_is_cut_to_what_reaches_it() {
 }
 
 #[test]
+fn the_text_before_a_message_is_cut_to_what_reaches_it_as_the_masks_read_it() {
+    for one in ["a\u{200B}", "a\r\n", "a\u{3000}"] {
+        let mut before = one.repeat(GATHER_MOST / one.len() / 2);
+        let all = before.len();
+        assert!(keep_what_reaches(&mut before, Some(20)));
+        assert!(before.len() < all, "it was not cut: {one:?}");
+        let read = before.replace("\r\n", "\n").replace('\u{200B}', "");
+        assert!(read.chars().count() >= reach(Some(20)), "{one:?}");
+    }
+}
+
+/// A made-up key's first and last line, built in halves so no scanner takes this file for a key,
+/// and a line of its body.
+fn a_keys_lines() -> [String; 3] {
+    let edge = |which: &str| ["-----", which, " PRIVATE", " KEY-----"].concat();
+    let line = "TWFkZSB1cCBrZXkgYm9keSBsaW5l\n";
+    [edge("BEGIN"), edge("END"), line.to_owned()]
+}
+
+/// What is kept of a turn that says `before`, calls a tool, and ends on `message`.
+fn kept_of(before: String, message: String) -> Vec<Kind> {
+    use crate::acp::Event;
+    let mut turns = Turns::default();
+    turns.hears_as(7, RUN, 1, &Event::Text(before), knows(None));
+    turns.hears_as(7, RUN, 2, &a_tool_call("Read a file"), knows(None));
+    turns.hears_as(7, RUN, 3, &Event::Text(message), knows(None));
+    let ended = Event::Said(Said::Turn(Turn::Ended));
+    turns.hears_as(7, RUN, 4, &ended, knows(None));
+    kinds(&turns)
+}
+
+#[test]
+fn at_level_3_a_message_that_goes_on_with_a_key_begun_far_before_it_is_withheld() {
+    let [begin, _, line] = a_keys_lines();
+    let before = format!("{begin}\n{}", line.repeat(2 * SHAPE_REACH / line.len()));
+    assert!(before.len() - begin.len() > SHAPE_REACH, "it is in reach");
+    assert_eq!(
+        kept_of(before, line.repeat(3)),
+        [ran("Read a file"), Kind::Withheld]
+    );
+}
+
+#[test]
+fn at_level_3_a_message_after_a_whole_key_or_one_that_ends_it_is_kept() {
+    let [begin, end, line] = a_keys_lines();
+    let open = format!("{begin}\n{}", line.repeat(2 * SHAPE_REACH / line.len()));
+    assert_eq!(
+        kept_of(format!("{open}{end}\n"), "It is done.".to_owned()),
+        [ran("Read a file"), answered("It is done.")]
+    );
+    assert_eq!(
+        kept_of(open, format!("{line}{end}\nIt is done.")),
+        [ran("Read a file"), answered("***\n***\nIt is done.")]
+    );
+}
+
+#[test]
 fn the_text_before_a_message_does_not_reach_where_a_value_is_longer_than_is_gathered() {
     let mut before = "a short text".to_owned();
     assert!(keep_what_reaches(&mut before, Some(20)));

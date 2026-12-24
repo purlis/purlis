@@ -375,6 +375,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn a_keys_first_and_last_line_are_read_however_wide_their_blanks() {
+        let body = long_body();
+        for blank in ["  ", "\t ", "\u{a0}\u{a0}\u{a0}"] {
+            for (dashes, kind) in [
+                ("-----", ["RSA PRIVATE", " KEY"].concat()),
+                ("---- ", ["SSH2 ENCRYPTED PRIVATE", " KEY"].concat()),
+                ("-----", ["OpenVPN Static", " key V1"].concat()),
+            ] {
+                let line = |which: &str| {
+                    format!("{dashes}{which} {kind}{}", reversed(dashes)).replace(' ', blank)
+                };
+                let (begin, end) = (line("BEGIN"), line("END"));
+                assert_eq!(
+                    shown_without(&format!("one\n{begin}\n{body}\n{end}\ntwo"), &body),
+                    format!("one\n{}\ntwo", masks(27)),
+                    "{begin:?}"
+                );
+                let joined = format!("{begin}{end}");
+                assert_eq!(
+                    super::lines_on_a_screen(&joined),
+                    [true, false],
+                    "{begin:?}"
+                );
+            }
+        }
+    }
+
     fn reversed(text: &str) -> String {
         text.chars().rev().collect()
     }
