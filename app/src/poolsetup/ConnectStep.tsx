@@ -37,7 +37,7 @@ import { WhoCanSignIn } from "./WhoCanSignIn";
 import { MergedFields, type Merged } from "./MergedFields";
 import { poolStateOf, type WithPoolState } from "./poolState";
 import { asked, type Adding } from "./PoolStep";
-import { readReleaseImage, type ReleaseImage } from "../pools";
+import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
 
 /**
  * **Connect, the step of a pool on another machine** (#6266, ADR 0123 §3 and §6), as the accepted
@@ -989,6 +989,8 @@ export function ConnectStep({
     void commands.poolSetupTrustAndCreate(plane, fingerprint, owned, wanted).then((answer) => {
       setPressing(undefined);
       if (answer.status === "error") return setTrouble(answer.error);
+      // The rest of the window lists the new pool too, a refused one that was kept included.
+      void rereadPools();
       onShown(answer.data.shown);
       if (answer.data.breaks.length > 0) {
         adding.set({ making: false, breaks: answer.data.breaks });

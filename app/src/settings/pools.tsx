@@ -1775,6 +1775,21 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
   help: "",
   useControl: function usePoolsList() {
     const now = usePools();
+    // Read again as the page opens and as the person comes back to the window: a pool is listed
+    // from the moment it is kept, whatever step its setup stopped at and wherever it was made, in
+    // another window or by `purlis pool add` in a terminal (#10265).
+    useEffect(() => {
+      const back = () => {
+        if (document.visibilityState === "visible") void rereadPools();
+      };
+      back();
+      window.addEventListener("focus", back);
+      document.addEventListener("visibilitychange", back);
+      return () => {
+        window.removeEventListener("focus", back);
+        document.removeEventListener("visibilitychange", back);
+      };
+    }, []);
     const notHeld = useProjectsNotHeld();
     // Put away until the runner says something else of the project.
     const [dismissed, setDismissed] = useState<ReadonlySet<string>>(new Set());

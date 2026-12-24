@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
@@ -430,6 +430,29 @@ describe("You › This machine › Pools", () => {
         width: null,
       }),
     );
+  });
+
+  it("lists a pool made in another window or a terminal once the person is back, its setup finished or not (#10265)", async () => {
+    const group = await poolsPage();
+    expect(await within(group).findByText(/No pool yet\./)).toBeInTheDocument();
+    pools = [{ ...a_pool("docker-2"), unfinished: true }];
+    fireEvent.focus(window);
+    expect(await within(group).findByRole("region", { name: "docker-2" })).toBeInTheDocument();
+    expect(inTheList(group, "docker-2")).toBeInTheDocument();
+    expect(within(group).getByText(/No chat has started on docker-2 yet\./)).toBeInTheDocument();
+  });
+
+  it("reads its pools again each time it is opened (#10265)", async () => {
+    render(<App />);
+    const nav = await yourSettings();
+    await userEvent.click(await within(nav).findByRole("button", { name: "Pools" }));
+    expect(await screen.findByText(/No pool yet\./)).toBeInTheDocument();
+    await userEvent.click(within(nav).getByRole("button", { name: "Density and fonts" }));
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Pools" })).toBeNull());
+    pools = [a_pool("docker-2")];
+    await userEvent.click(within(nav).getByRole("button", { name: "Pools" }));
+    const group = await screen.findByRole("region", { name: "Pools" });
+    expect(await within(group).findByRole("region", { name: "docker-2" })).toBeInTheDocument();
   });
 
   it("lists its pools with Add a pool… beside them", async () => {
