@@ -152,7 +152,7 @@ struct Waiting {
 pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSummary {
     let chats = held.chats();
     let open = chats.open_now();
-    let finished = finished(waiting(held, &open), first_seen, now);
+    let finished = finished(waiting_of(held, &open), first_seen, now);
     let about = told_about(held, &open);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
@@ -176,7 +176,7 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
 
 /// Those of `open` that a phone reads ([`is_read`]), said something and wait for the person with
 /// nothing asked.
-fn waiting(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
+fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
     open.iter()
         .filter(|one| is_read(held.chats(), one.session))
         .filter_map(|one| {
@@ -1267,7 +1267,7 @@ mod tests {
             (one.branch, one.line)
         };
         let finished = || {
-            let waiting = waiting(&held, &held.chats().open_now());
+            let waiting = waiting_of(&held, &held.chats().open_now());
             waiting.iter().any(|one| one.chat == task)
         };
 
