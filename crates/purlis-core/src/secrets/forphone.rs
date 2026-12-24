@@ -86,12 +86,43 @@ pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
     masked_with(text, &Process, Some(until))
 }
 
-/// **The fewest bytes `text` holds from `from` on, however it is read**: as it is written, or with
-/// what it spells decoded, which is shorter. `None` where that cannot be said, as past the bounds of
-/// what is read, or where it, or what it spells, holds a backslash. What asks how far a text goes on
-/// past a place, for a value that may be spelled there.
+/// **The fewest bytes `text` holds from `from` on, over the ways the masks read it**: with its line
+/// ends and characters as [`as_read`] gives them, as written and decoded, each blank counted as one
+/// byte. `None` where it is not counted: past the bounds of what is read, or with a backslash in any
+/// reading. It says how far a text goes on past a place.
 pub(crate) fn fewest_bytes_from(text: &str, from: usize) -> Option<usize> {
     spelled::fewest_from(text, from)
+}
+
+/// **Whether a private key's block runs from `before` into `text`**, which was written right after
+/// it, in any way the two are read together. Not where a block of `text` alone starts where `text`
+/// does, as one with only its last line does: `text` is then masked from its start on its own. True
+/// where the two cannot be read whole.
+pub(crate) fn a_key_runs_in_from(before: &str, text: &str) -> bool {
+    let place = as_read(before).len();
+    let both = as_read(&format!("{before}{text}"));
+    let read = Readings::of(&both, None);
+    if read.in_doubt() {
+        return true;
+    }
+    let runs_in = read
+        .found_by(keys::blocks)
+        .iter()
+        .any(|block| block.start < place && place < block.end);
+    runs_in && {
+        let alone = as_read(text);
+        let read = Readings::of(&alone, None);
+        !read.found_by(keys::blocks).iter().any(|one| one.start == 0)
+    }
+}
+
+/// `text` as the masks look at it: each line ended by a line feed alone, and no character in it that
+/// draws nothing.
+fn as_read(text: &str) -> String {
+    text.replace("\r\n", "\n")
+        .chars()
+        .filter(|one| !draws_nothing(*one))
+        .collect()
 }
 
 mod keys;
@@ -244,11 +275,7 @@ fn masked_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<
     if masks.blind() {
         return None;
     }
-    let text: String = text
-        .replace("\r\n", "\n")
-        .chars()
-        .filter(|one| !draws_nothing(*one))
-        .collect();
+    let text = as_read(text);
     let found = to_mask(&text, masks, until)?;
     Some(super::mcpstart::replaced(&text, found))
 }

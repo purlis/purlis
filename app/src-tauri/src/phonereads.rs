@@ -1385,7 +1385,9 @@ mod tests {
 
     #[test]
     fn changes_whose_time_passes_inside_a_file_are_too_large() {
-        let read = |head: &str, until: Instant, wait: Duration| {
+        // Whether the file was reached, which a slow machine may not do in the time there is.
+        let reached = std::cell::Cell::new(false);
+        let read = |head: &str, until: Instant, passes: bool| {
             let change = FileChange {
                 path: "a.txt".into(),
                 mark: ChangeMark::Changed,
@@ -1393,8 +1395,10 @@ mod tests {
                 uncommitted: false,
             };
             changes_for_a_phone("main".into(), vec![change], until, |_| {
-                assert!(Instant::now() <= until, "the time passed before the file");
-                std::thread::sleep(wait);
+                reached.set(true);
+                while passes && Instant::now() <= until {
+                    std::thread::sleep(until.saturating_duration_since(Instant::now()));
+                }
                 Some(FileDiff::Text {
                     base: "one\n".into(),
                     head: head.into(),
@@ -1402,18 +1406,21 @@ mod tests {
                 })
             })
         };
-        let soon = Duration::from_secs(2);
-        assert_eq!(
-            read("two\n", Instant::now() + soon, soon),
-            Some(PhoneRead::TooLarge {})
-        );
+        let mut soon = Duration::from_millis(100);
+        while !reached.get() {
+            assert_eq!(
+                read("two\n", Instant::now() + soon, true),
+                Some(PhoneRead::TooLarge {})
+            );
+            soon *= 2;
+        }
         // In time, the file is sent, and one that cannot be masked is not said to be too large.
         let later = Instant::now() + Duration::from_secs(600);
-        let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, Duration::ZERO) else {
+        let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, false) else {
             panic!("the changes are sent");
         };
         assert_eq!(files.len(), 1);
-        assert_eq!(read("t\u{1b}wo\n", later, Duration::ZERO), None);
+        assert_eq!(read("t\u{1b}wo\n", later, false), None);
     }
 
     #[test]
