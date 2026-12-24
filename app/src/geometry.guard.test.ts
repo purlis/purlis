@@ -184,6 +184,24 @@ const RESERVES: readonly { rule: string; property: string; written: string; why:
     written: "10px",
     why: "a phone's tab bar, whose words do not grow with the text, as iOS's do not (#10128)",
   },
+  {
+    rule: '[data-scope="tab-bar"][data-part="count"]',
+    property: "font-size",
+    written: "min(var(--font-size-xs), 15px)",
+    why: "the count on a phone's tab bar, which stays inside the bar at every text size (#10128)",
+  },
+  {
+    rule: ".phone",
+    property: "--phone-bar-title",
+    written: "min(var(--font-size-base), 19px)",
+    why: "a phone's navigation bar, whose words stop growing at 19 px, as iOS's do (#10128)",
+  },
+  {
+    rule: ".phone",
+    property: "--phone-bar-under",
+    written: "min(var(--font-size-xs), 15px)",
+    why: "the second line of a phone's navigation bar, which stops growing with the first (#10128)",
+  },
 ];
 
 /** A declaration's value with its own reserve, if it has one, read as the control it is

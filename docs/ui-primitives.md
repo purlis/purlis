@@ -530,7 +530,8 @@ the select family's (`purlis/select-family`, an error: [The select and combobox 
   variant: the strip keeps the box's colours and refused edge.
   With `composer` (`data-composer`; a phone's message box, #10104) it is a rounded box in the words'
   face, one line tall at rest and up to five as its lines need (`data-rows`), then it scrolls; its
-  one line is exactly as tall as the `touch` send button its `end` places inside it. A shape too.
+  one line is as tall as the `touch` send button its `end` places inside it is drawn, both smaller
+  than a finger and each pressed over 44 px (#10128). A shape too.
 - **Stories hold it** (`Field.stories.tsx`, `docs/component-stories.md`): a labelled field,
   inline validation on blur, a refusal, the three sizes with their glass, an unavailable box, a
   textarea and its strip, a form sent by ⌘⏎, and a filter that keeps its caret while its list redraws, each

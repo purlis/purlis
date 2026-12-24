@@ -1884,7 +1884,8 @@ goes to the smaller), and a px literal may become a rem token. Three more rules 
   `calc(var(--size-control) * 2.75)`), and the status bar's room for the Notices dot before the
   bell (`.status-notices`'s `padding-inline-start`, `max(0px, calc(20px - var(--space-3) -
   0.2em))`, #5889): a dot whose 24px target is px, placed against a bell the text size places.
-  The phone's tab bar words, fixed at 10px (#10128), pass there the same way.
+  The phone's tab bar words, fixed at 10px, and the most its navigation bar's words grow to
+  (`.phone`'s `--phone-bar-title` and `--phone-bar-under`), pass there the same way (#10128).
   The same expression anywhere else is a literal.
 - **An offset snaps as a margin does** (#2450): a `top`, `left` or `inset-inline-end` takes the
   nearest spacing token, as the pane's corners and the activity bar's count do.
