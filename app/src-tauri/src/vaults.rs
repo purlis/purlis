@@ -449,6 +449,70 @@ pub(crate) fn read_here_for_chat(
     said()
 }
 
+/// **Remembers the value a `purlis` command read, or stored, in a chat**
+/// ([`purlis_core::hookwire::Ask::VaultValueRead`], #9917), as one this app read itself: masked
+/// from now on wherever a chat's words are shown, and never kept as itself.
+///
+/// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
+/// be told (`purlis_core::secrets::tells::may_be_told`), and one more than
+/// [`VALUES_A_CHAT_TELLS`] different ones from one chat, which the app's log then says by its
+/// chat alone.
+pub(crate) fn value_read_in_chat(
+    held: &crate::planes::Held,
+    read: &purlis_core::hookwire::VaultValueReadAsk,
+) -> purlis_core::hookwire::Answer {
+    use purlis_core::secrets::seen;
+    let no = |why: &str| purlis_core::hookwire::Answer::No {
+        why: format!("purlis did not take this value: {why}"),
+    };
+    if !held
+        .chats()
+        .open_now()
+        .iter()
+        .any(|open| open.session == read.chat)
+    {
+        return no(&format!("chat {} is not open in this project", read.chat));
+    }
+    if !purlis_core::secrets::tells::may_be_told(&read.value) {
+        return no("it is too short, too long or blank");
+    }
+    if seen::knows(&read.value) {
+        return said();
+    }
+    if !held.values_told().takes(read.chat) {
+        tracing::warn!(
+            target: "purlis::vaults",
+            chat = read.chat,
+            "chat {} read more different vault values than purlis remembers of one chat",
+            read.chat,
+        );
+        return no("this chat has read more different values than purlis remembers of one chat");
+    }
+    said()
+}
+
+/// The most different values one chat may tell this app of (#9917): each is kept as digests for as
+/// long as the app runs, so a chat that reads in a loop must not fill its memory.
+const VALUES_A_CHAT_TELLS: usize = 512;
+
+/// How many values each chat of a project told this app of.
+#[derive(Default)]
+pub(crate) struct ValuesTold(std::sync::Mutex<std::collections::BTreeMap<u32, usize>>);
+
+impl ValuesTold {
+    /// Whether one more is taken of chat `chat`, and counts it.
+    fn takes(&self, chat: u32) -> bool {
+        let mut chats = self
+            .0
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let told = chats.entry(chat).or_default();
+        let takes = *told < VALUES_A_CHAT_TELLS;
+        *told += usize::from(takes);
+        takes
+    }
+}
+
 /// The answer to a line the app took: said, with nothing to say.
 fn said() -> purlis_core::hookwire::Answer {
     purlis_core::hookwire::Answer::Said {

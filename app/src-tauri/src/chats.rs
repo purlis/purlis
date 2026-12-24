@@ -8388,6 +8388,24 @@ impl Chats {
         }
     }
 
+    /// Chat `session` as though it was resumed, held to `confines` where they are given: for a test
+    /// of what a phone reads.
+    #[cfg(test)]
+    pub fn runs_so_for_tests(
+        &self,
+        session: u32,
+        resumed: bool,
+        confines: Option<purlis_core::sandbox::Confines>,
+    ) {
+        if let Some(running) = lock(&self.open).get_mut(&session) {
+            if resumed {
+                running.how =
+                    Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator);
+            }
+            running.confines = confines;
+        }
+    }
+
     /// Chat `session` runs on the runner `runner`, as a confinement held on another machine
     /// says: for a test of what is counted of a runner's chat, without a runner.
     #[cfg(test)]

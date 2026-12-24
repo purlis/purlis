@@ -9,8 +9,8 @@
 //! (`keys`).
 //!
 //! **Of every chat, in the run the phone saw** ([`may_read`]; ADR 0138 as amended 2026-12-24): how
-//! a chat runs hides none of it. The masks know the values this process read and the shapes of
-//! credentials. A value a chat came by in another way, with no such shape, is not known to them.
+//! a chat runs hides none of it. The masks know the values purlis has read since it started, those
+//! a `purlis` command read in a chat among them, and the shapes of credentials.
 //!
 //! **A long text is masked a line at a time** ([`masked_by_line_for_a_phone`]) and a screen a row
 //! at a time ([`screen`]), so what is in doubt hides itself and not what stands around it.
@@ -328,9 +328,13 @@ fn to_mask_by_line(
     let read = Readings::of(text, until);
     let found = masks.found_in(&read);
     let lines = lines_of(text);
+    // The lines are in order, so those a stretch touches are found and not looked for. None once
+    // the time has passed: the whole answer is then `None` below.
     let whole = |span: &Range<usize>| -> Vec<Range<usize>> {
-        lines
+        let first = lines.partition_point(|line| line.end <= span.start);
+        lines[first..]
             .iter()
+            .take_while(|line| line.start < span.end)
             .filter(|line| touch(span, line))
             .cloned()
             .collect()
@@ -556,6 +560,57 @@ mod tests {
         assert_eq!(
             by_line(&text, &[value]).as_deref(),
             Some("one\n***\n***\ntwo")
+        );
+    }
+
+    /// Masks that find each line's first byte, and count how often what is left is looked at.
+    #[derive(Default)]
+    struct Counting(std::cell::Cell<usize>);
+
+    impl Masks for Counting {
+        fn blind(&self) -> bool {
+            false
+        }
+
+        fn found_in(&self, read: &Readings<'_>) -> Vec<Range<usize>> {
+            lines_of(read.text())
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .map(|line| line.start..line.start + 1)
+                .collect()
+        }
+
+        fn find_in_what_is_left(&self, _: &str) -> bool {
+            self.0.set(self.0.get() + 1);
+            false
+        }
+
+        fn pieces_in(&self, _: &str) -> Vec<Range<usize>> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_text_whose_time_has_passed_is_looked_through_no_further() {
+        let text = "one\ntwo\nthree";
+        let masks = Counting::default();
+        assert_eq!(
+            by_line_with(text, &masks, None).as_deref(),
+            Some("***ne\n***wo\n***hree")
+        );
+        assert_eq!(masks.0.get(), 1, "what is left is looked at once");
+
+        assert_eq!(by_line_with(text, &masks, Some(Instant::now())), None);
+        assert_eq!(masks.0.get(), 1, "and not at all once the time has passed");
+    }
+
+    #[test]
+    fn a_stretch_over_several_lines_hides_the_empty_ones_among_them_and_no_other() {
+        let value = "first-of-it\n\nlast-of-it";
+        let text = format!("one\n\nkey {value}\n\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n\n***\n***\n***\n\ntwo")
         );
     }
 

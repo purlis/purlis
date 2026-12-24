@@ -418,34 +418,6 @@ fn a_message_refused_during_a_background_turn_says_the_chat_still_waits_for_the_
 }
 
 #[test]
-fn one_entry_of_a_long_chat_that_cannot_be_masked_is_withheld_alone() {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, chat) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let run = held.chats().run_of(chat).expect("a run");
-    for at in 1..=40 {
-        let text = if at == 25 {
-            "step 25\u{1b}[0m is done".to_owned()
-        } else {
-            format!("Step {at} is done: the pages on keys, masks and secrets are reworded.")
-        };
-        let words = purlis_core::dispatched::turns::Masked::of(Kind::Answered { text });
-        held.tasks()
-            .ledger()
-            .keep_turns(|turns| turns.keep(chat, &run, at, words));
-    }
-
-    let kept = kept(&held, chat);
-
-    assert_eq!(kept.len(), 40);
-    let withheld: Vec<usize> = (1..=kept.len())
-        .filter(|at| kept[at - 1] == Kind::Withheld)
-        .collect();
-    assert_eq!(withheld, [25], "every other entry is read");
-}
-
-#[test]
 fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();

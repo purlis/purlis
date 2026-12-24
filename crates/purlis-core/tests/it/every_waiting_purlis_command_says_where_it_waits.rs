@@ -103,7 +103,8 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::Prerequisites(_)
         | Ask::PoolStatus(_)
         | Ask::PoolStandings(_)
-        | Ask::VaultReadHere(_) => HookWait::NotOnThePerson,
+        | Ask::VaultReadHere(_)
+        | Ask::VaultValueRead(_) => HookWait::NotOnThePerson,
     }
 }
 

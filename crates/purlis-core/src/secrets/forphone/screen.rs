@@ -17,7 +17,9 @@
 //! nothing of that, and down each column ([`columns`]), where something else stands beside it.
 //! **A row that holds anything found there that no mask hides is hidden whole**, and so is each
 //! row of a private key, from its first line to its last or to the edge of what is read, and each
-//! row that looks like a key's body where neither line is there ([`keybody`]). What is left is
+//! row that looks like a key's body where neither line is there ([`keybody`]). A row that holds a
+//! control character is hidden whole too, and so are the rows beside a row in doubt that may be
+//! more of what stands on it ([`more_of_it`]). What is left is
 //! then looked at again as though those rows were blank, until nothing more is found. Nothing is
 //! shown where that has no end, or where a value read could not be remembered.
 //!
@@ -225,6 +227,30 @@ struct Looked {
     in_doubt: Vec<usize>,
 }
 
+/// Whether `row` holds a control character but a tab, which its cell may keep.
+fn holds_a_control(row: &Row) -> bool {
+    row.cells
+        .iter()
+        .flat_map(|cell| std::iter::once(cell.c).chain(cell.marks.iter().copied()))
+        .any(|one| one == '\0')
+}
+
+/// **The rows beside `row`, one in doubt, that may be more of what stands on it**: the row before
+/// it and each row after it, while they hold nothing but what a credential's body is written in
+/// ([`is_token_body`]).
+fn more_of_it(rows: &[Row], row: usize) -> Vec<usize> {
+    let may_be = |at: &usize| {
+        rows.get(*at)
+            .is_some_and(|one| is_token_body(&squeezed(&text_of(std::slice::from_ref(one)).0).0))
+    };
+    let before = row.checked_sub(1).filter(may_be);
+    before
+        .into_iter()
+        .chain((row + 1..rows.len()).take_while(may_be))
+        .filter(|at| *at == row)
+        .collect()
+}
+
 /// **Looks through `rows` once**: what a mask hides, and which rows hold something found that none
 /// does. `None` where the doubt has no rows to be kept to.
 fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
@@ -268,7 +294,11 @@ fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
         .into_iter()
         .flatten()
         .for_each(&mut doubts);
+    in_doubt.extend((0..rows.len()).filter(|row| holds_a_control(&rows[*row])));
+    in_doubt.sort_unstable();
+    in_doubt.dedup();
     // A key's every row, from its first line to its last, or to the edge of what is read.
+    let mut of_a_key = Vec::new();
     for block in keys::blocks_on_a_screen(&joined) {
         let row_at = |byte: usize| from.get(byte).and_then(|byte| row_of[*byte]);
         let first = if block.start == 0 {
@@ -281,9 +311,17 @@ fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
         } else {
             row_at(block.end - 1).map_or(rows.len(), |row| row + 1)
         };
-        in_doubt.extend(first..last);
+        of_a_key.extend(first..last);
     }
-    in_doubt.extend(keybody::runs(rows).into_iter().flatten());
+    of_a_key.extend(keybody::runs(rows).into_iter().flatten());
+    // Where a key ends is known, so its rows say nothing of those beside them.
+    let beside: Vec<usize> = in_doubt
+        .iter()
+        .filter(|row| !of_a_key.contains(row))
+        .flat_map(|row| more_of_it(rows, *row))
+        .collect();
+    in_doubt.extend(of_a_key);
+    in_doubt.extend(beside);
     Some(Looked {
         drawn,
         hidden,
@@ -556,6 +594,39 @@ mod tests {
         assert_eq!(hides(of(&mut terminal(40, end)), &[end]), ["***"]);
         let less = &VALUE[VALUE.len() - 7..];
         assert_eq!(rows(of(&mut terminal(40, less))), [less]);
+    }
+
+    #[test]
+    fn the_rows_beside_one_in_doubt_that_may_be_more_of_it_are_hidden_with_it() {
+        let part = &VALUE[..12];
+        let printed = format!("a note\r\nab12\r\n{part}\r\nQx7\r\ntail_9\r\nmore words\r\ndone");
+        let grid = grid_of(40, 8, &printed);
+        assert_eq!(
+            hides(masked_with(&grid, &Values::of(&[VALUE])), &["ab12", "Qx7"]),
+            ["a note", "***", "***", "***", "***", "more words", "done"]
+        );
+        // The same rows beside one that is in no doubt are shown.
+        let grid = grid_of(40, 8, &printed.replace(part, "nothing"));
+        assert_eq!(rows(shown_of(&grid)).len(), 7);
+        assert!(!rows(shown_of(&grid)).contains(&MASK.to_owned()));
+    }
+
+    #[test]
+    fn a_row_with_a_control_character_is_hidden_and_the_others_are_shown() {
+        let mut grid = grid_of(40, 6, "a line\r\nin doubt here\r\nanother line");
+        assert_eq!(rows(shown_of(&grid)).len(), 3);
+        for control in ['\u{1b}', '\u{8}', '\r', '\n', '\u{9b}'] {
+            grid.rows[1].cells[2].c = control;
+            assert_eq!(
+                rows(shown_of(&grid)),
+                ["a line", "***", "another line"],
+                "U+{:04X}",
+                control as u32
+            );
+        }
+        // A cell keeps the tab that was written into it.
+        grid.rows[1].cells[2].c = '\t';
+        assert!(!rows(shown_of(&grid)).contains(&MASK.to_owned()));
     }
 
     #[test]
@@ -899,11 +970,15 @@ mod tests {
             // Beside each other with no border.
             (format!("{first}   Sam"), format!("{rest}   Alex")),
         ] {
-            let grid = grid_of(60, 6, &format!("{above}\r\n{below}\r\nwords"));
+            let grid = grid_of(60, 6, &format!("{above}\r\n{below}\r\nmore words"));
             let shown = hides(shown_of(&grid), &[&first, &rest]);
             // With no border, the word under it may be more of it, and is hidden with it.
             if above.contains(['|', '\u{2502}']) {
-                assert_eq!(shown.last().map(String::as_str), Some("words"), "{above}");
+                assert_eq!(
+                    shown.last().map(String::as_str),
+                    Some("more words"),
+                    "{above}"
+                );
             }
         }
         // Two columns of words are shown.

@@ -17,9 +17,8 @@
 //!
 //! **It fails closed.** Where no key could be made, a value read cannot be remembered, so from
 //! then on every text is said to hold one ([`holds`]). A lock some thread poisoned is still
-//! read. What it does not know it cannot see: a value read by another process (a `purlis`
-//! command a chat ran itself), one read before this process started, and one a chat changed
-//! (encoded, split, reversed) on its way into a message.
+//! read. What it knows is what this process read since it started, and what a `purlis` command
+//! that runs in a chat told the app it read ([`super::tells`]), each as it was read.
 //!
 //! **A caller that shows a text masks what it holds** ([`found_in`], #1047): an ask's one line
 //! is drawn with each value found in it replaced, so a value the person revealed, copied or
@@ -172,6 +171,14 @@ impl Seen {
         })
     }
 
+    /// Whether `value` is remembered ([`knows`]).
+    fn knows(&self, keyed: Option<&Hmac<Sha256>>, value: &str) -> bool {
+        self.blind
+            || self.by_length.get(&value.len()).is_some_and(|digests| {
+                keyed.is_some_and(|keyed| digests.contains(&digest(keyed, value.as_bytes())))
+            })
+    }
+
     /// Where in `text` a remembered value stands ([`found_in`]); the whole of a text that is
     /// not empty once blind, or where a value was remembered and no key is at hand.
     fn found_in(&self, keyed: Option<&Hmac<Sha256>>, text: &str) -> Vec<Range<usize>> {
@@ -237,6 +244,12 @@ pub fn remember(value: &str) {
     if changed {
         told_remembered();
     }
+}
+
+/// **Whether `value` itself is one [`remember`] was given**: the whole of it, byte for byte. True of
+/// any value once one could not be remembered.
+pub fn knows(value: &str) -> bool {
+    seen().knows(keyed(), value)
 }
 
 /// What is told each time what [`remember`] holds changes ([`when_remembered`]).
@@ -320,6 +333,16 @@ mod tests {
         assert!(holds("plain words vault value 7f3a"));
         assert!(!holds("plain words vault value 7f3"));
         assert!(!holds("plain words vault value 7f3b"));
+    }
+
+    #[test]
+    fn a_value_is_known_whole_and_a_text_that_holds_it_is_not() {
+        let value = "known-whole-vault-value-3d18";
+        assert!(!knows(value));
+        remember(value);
+        assert!(knows(value));
+        assert!(!knows(&value[1..]));
+        assert!(!knows(&format!("{value} ")));
     }
 
     #[test]

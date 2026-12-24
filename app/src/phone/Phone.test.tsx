@@ -365,6 +365,21 @@ describe("the Chats tab", () => {
     ]);
   });
 
+  it("keeps a chat whose last line is hidden in the list and in the Inbox, with the mask as its line", async () => {
+    const hidden: Shown = {
+      ...GROUPED,
+      snapshot: {
+        ...GROUPED.snapshot,
+        chats: GROUPED.snapshot.chats.map((one) => ({ ...one, line: "***" })),
+        finished: (GROUPED.snapshot.finished ?? []).map((one) => ({ ...one, says: "***" })),
+      },
+    };
+    const { user } = phone({ shown: hidden });
+    expect(row(/^Footer links: \*\*\*/)).toBeInTheDocument();
+    await user.click(tab("Chats"));
+    expect(row(/^Order page/)).toHaveTextContent("***");
+  });
+
   it("marks the Inbox's rows by their chat's state only where the home sent it", () => {
     const { show } = phone({ shown: GROUPED });
     expect(row(/^Order page: Run this command/)).toHaveAccessibleName(/\. Waiting on you$/);

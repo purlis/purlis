@@ -11,13 +11,14 @@ held its whole program and kept every vault out. Most chats on a real computer a
 phone showed nothing of them.
 
 **The operator's ruling:** *"Show chats by default, mask vault secrets, no whole chat withheld."*
-The person opens the app with Face ID, and the computer is theirs. purlis is strict about what a
-phone does and loose about what it reads.
+The person opens the app with Face ID, and the computer is theirs. What a phone does is held to the
+same rules as before. What it reads is shown, masked.
 
 ## What a phone reads
 
 - **Every chat a harness runs, in the run the phone saw** (`forphone::may_read`): resumed, taken back
-  from the session host, on a runner, or outside a sandbox. A shell tab is still not read.
+  from the session host, on a runner, or outside a sandbox. A shell tab is still not read, and
+  nothing of what it says or where it works is told in a list either.
 - **Its report** is what it said last, in this run or in the one it goes on from.
 - **Its conversation** is what purlis heard of this run. Where the chat was resumed or taken back,
   the phone says that the earlier messages are on the computer. Where nothing was heard yet, the
@@ -31,9 +32,16 @@ phone does and loose about what it reads.
 - What a phone does still needs what it needed: this is about reading only.
 - A read of another run than the phone saw is refused.
 
+## What the masks know
+
+- **What the window read or stored**, as before.
+- **What a `purlis` command read or stored in a chat**, sandboxed or not: the command tells the
+  window the value over the chat's own hook socket (`VaultValueRead`,
+  `crates/purlis-core/src/secrets/tells.rs`) before it goes on. The window remembers it as it
+  remembers its own, as digests and never as itself, and nothing is written down on the way. The
+  command goes on whether or not the window took it, and waits for it at most two seconds.
+
 ## What this costs
 
-**The masks know the values purlis read since it started, and the shapes of credentials.** A value
-that a chat came by in another way, or before purlis was restarted, and that has no such shape, is
-shown as it stands. The old rule left out the chats where that could happen. The ruling accepts it
-for a phone the person has paired and unlocked.
+The masks hide the values purlis has read since it started and what has a credential's shape. The
+ruling accepts that bound for a phone the person has paired and unlocked.

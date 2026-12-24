@@ -52,6 +52,10 @@ const AT_THE_LATEST: Duration = Duration::from_millis(500);
 /// The least time between two screens sent: at most two a second.
 const BETWEEN_SCREENS: Duration = Duration::from_millis(500);
 
+/// How many times as long as a screen took to mask the next one waits at least: so a program that
+/// goes on writing over a screen that is slow to mask takes a fifth of one processor at most.
+const RESTS_FOR: u32 = 4;
+
 /// How often the chat, its run and its size are looked at again while nothing is written.
 const LOOKS_AGAIN: Duration = Duration::from_millis(250);
 
@@ -171,9 +175,9 @@ impl Drawn {
         self.moved = Some((first, now));
     }
 
-    /// When the screen is looked at, where it is `now` and the last one was sent at `sent`: none
-    /// while there is nothing new in it.
-    fn due(&self, now: Instant, sent: Option<Instant>) -> Option<Instant> {
+    /// When the screen is looked at, where it is `now` and it is looked at no sooner than
+    /// `not_before`: none while there is nothing new in it.
+    fn due(&self, now: Instant, not_before: Option<Instant>) -> Option<Instant> {
         if !self.whole || self.engine.is_none() {
             return None;
         }
@@ -183,7 +187,7 @@ impl Drawn {
         }
         let (first, last) = self.moved?;
         let due = (last + QUIET_FOR).min(first + AT_THE_LATEST);
-        Some(sent.map_or(due, |sent| due.max(sent + BETWEEN_SCREENS)))
+        Some(not_before.map_or(due, |not_before| due.max(not_before)))
     }
 
     /// The cells as they are now, with `history` rows above them, and how many values this process
@@ -287,8 +291,9 @@ impl Following {
         })
     }
 
-    /// Waits until there is something new to look at, and takes it with `history` rows above it.
-    fn waits(&self, sent: Option<Instant>, history: usize) -> Woke {
+    /// Waits until there is something new to look at, no sooner than `not_before`, and takes it with
+    /// `history` rows above it.
+    fn waits(&self, not_before: Option<Instant>, history: usize) -> Woke {
         let until = Instant::now() + LOOKS_AGAIN;
         let mut drawn = self.drawn();
         loop {
@@ -296,7 +301,7 @@ impl Following {
                 return Woke::Stopped;
             }
             let now = Instant::now();
-            let due = drawn.due(now, sent);
+            let due = drawn.due(now, not_before);
             if due.is_some_and(|due| due <= now) {
                 return drawn
                     .grid(history)
@@ -408,7 +413,7 @@ fn follow_masked_by(
     seen::when_remembered(&told);
     let mut view: Option<Open<'_>> = None;
     let mut shown: Option<PhoneScreen> = None;
-    let mut sent = None;
+    let mut not_before: Option<Instant> = None;
     let mut asked = Instant::now();
     loop {
         if let Some(why) = terminal.why_not() {
@@ -435,14 +440,19 @@ fn follow_masked_by(
             send(PhoneScreen::OpenOnYourComputer {});
             break;
         };
-        let screen = match following.waits(sent, ROWS_ABOVE) {
+        let screen = match following.waits(not_before, ROWS_ABOVE) {
             Woke::Stopped => break,
             // Drawn for a size it no longer has, or a chat no longer the one it was.
             Woke::Grid(..) if open.sized != terminal.size() || terminal.why_not().is_some() => {
                 continue;
             }
-            Woke::Grid(grid, learned) => settled(|| mask(grid.clone(), learned))
-                .unwrap_or(PhoneScreen::OpenOnYourComputer {}),
+            Woke::Grid(grid, learned) => {
+                let began = Instant::now();
+                let screen = settled(|| mask(grid.clone(), learned))
+                    .unwrap_or(PhoneScreen::OpenOnYourComputer {});
+                not_before = Some(Instant::now() + began.elapsed() / RESTS_FOR);
+                screen
+            }
             Woke::Nothing if !following.is_whole() && open.opened.elapsed() > WHOLE_WITHIN => {
                 PhoneScreen::OpenOnYourComputer {}
             }
@@ -455,7 +465,7 @@ fn follow_masked_by(
             break;
         }
         asked = Instant::now();
-        sent = Some(asked);
+        not_before = not_before.max(Some(asked + BETWEEN_SCREENS));
         shown = Some(screen);
     }
 }
@@ -477,6 +487,9 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
     grid.rows.drain(..grid.history - above);
     grid.history = above;
     match screen::masked(&grid) {
+        Screen::Shown(shown) if shown.rows.iter().any(|row| row == "***") => {
+            PhoneScreen::OpenOnYourComputer {}
+        }
         Screen::Shown(shown) => PhoneScreen::Shown {
             rows: shown.rows,
             columns: shown.columns,
@@ -796,6 +809,44 @@ mod tests {
         let times: Vec<Instant> = phone.sent.try_iter().map(|(at, _)| at).collect();
         assert!(times.len() >= 2, "it was shown while it wrote: {times:?}");
         at_most_twice_a_second(&times);
+    }
+
+    #[test]
+    fn a_screen_that_is_slow_to_mask_is_looked_at_less_often() {
+        let took = Duration::from_millis(300);
+        let terminal = Arc::new(Fake::default());
+        let following = Arc::new(Following::default());
+        let looked = Arc::new(Mutex::new(Vec::new()));
+        let watching = {
+            let (terminal, following) = (Arc::clone(&terminal), Arc::clone(&following));
+            let looked = Arc::clone(&looked);
+            std::thread::spawn(move || {
+                follow_masked_by(&*terminal, &following, &mut |_| true, &mut |grid, _| {
+                    // A value another test learns is looked for at once, and starts no wait.
+                    let knew = seen::generation();
+                    looked.lock().unwrap().push((Instant::now(), knew));
+                    std::thread::sleep(took);
+                    masked(grid, 0)
+                });
+            })
+        };
+
+        // Each write is seen by a look of its own, and none of them moves the screen.
+        let began = Instant::now();
+        while began.elapsed() < Duration::from_secs(5) {
+            terminal.writes("\ra line");
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        following.stop();
+        watching.join().unwrap();
+
+        let looked = looked.lock().unwrap();
+        assert!(looked.len() >= 2, "it was looked at as it wrote");
+        for two in looked.windows(2) {
+            if two[0].1 == two[1].1 {
+                assert!(two[1].0 - two[0].0 >= took * RESTS_FOR, "{looked:?}");
+            }
+        }
     }
 
     #[test]
