@@ -590,6 +590,14 @@ fn ready_given_on(
             if plane.unreadable() {
                 return Err(crate::sandbox::NotStarted::PlaneUnreadable.to_string());
             }
+            // A chat a phone started runs in a sandbox or not at all (#9914).
+            if start.made == crate::sandbox::Made::Phone && start.without_sandbox.is_none() {
+                return Err(crate::sandbox::NotStarted::FromAPhone(format!(
+                    "purlis cannot sandbox a {} chat yet.",
+                    crate::shown::short(&profile.kind)
+                ))
+                .to_string());
+            }
             // Its own sandbox, or the one an administrator's policy requires (D-1423-1).
             let locks = crate::sandbox::policy::Locks::of(root);
             if plane.in_force(&locks).is_some() {

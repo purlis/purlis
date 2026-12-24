@@ -4897,7 +4897,8 @@ pub(crate) fn profile_for_a_phones_chat(
             .unwrap_or_else(|| "this project has no harness profile".to_owned())),
         // No chat asked, so none is named in the reason.
         Err(Refused::NotApproved { profile, .. }) => Err(format!(
-            "you have not approved what the harness profile '{}' runs on this computer",
+            "the harness profile '{}' is not approved on your computer. Start a chat on it there \
+             once to approve it",
             purlis_core::shown::short(&profile)
         )),
         Err(refused) => Err(refused.say()),

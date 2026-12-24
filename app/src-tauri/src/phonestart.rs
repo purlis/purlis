@@ -9,8 +9,8 @@
 //!   the project's default one, at the project's root.
 //! - **Nobody is at the computer to answer**, so what would wait for the person refuses the start
 //!   instead: a prerequisite of the project still open, or a profile not approved.
-//! - **It is a peer's start** ([`Made::Unnamed`]): it never takes a level of `off`, so it runs in
-//!   the sandbox or not at all.
+//! - **It runs in the sandbox or not at all** ([`Made::Phone`]), at this start and at every later
+//!   one: its record says where it came from ([`Chat::from_a_phone`]).
 //! - **The message is the person's, quoted as data** under purlis's own line
 //!   ([`purlis_core::dispatchtalk::started_from_a_phone`]), so no word of it is read as an option
 //!   or a command of the harness's.
@@ -36,12 +36,7 @@ const REASON_WITHHELD: &str = "the reason is on your computer";
 /// **Starts the chat `asked` is for in the project `held`**, and what that came to, with the
 /// chat's number once it runs. The window files its tab as it files a handed-off chat's.
 pub(crate) fn start(held: &Held, asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
-    start_made(held, asked, Made::Unnamed)
-}
-
-/// [`start`], as a start made as `made` says: a test's, where the machine wraps a stand-in.
-fn start_made(held: &Held, asked: &StartForAPhone, made: Made) -> (AskOutcome, Option<u32>) {
-    match started(held, &asked.words, made) {
+    match started(held, &asked.words) {
         Ok(arrived) => {
             let session = arrived.session;
             tracing::info!("purlis: chat {session} was started from {}", asked.by);
@@ -65,7 +60,7 @@ fn said_to_a_phone(why: &str) -> String {
     )
 }
 
-fn started(held: &Held, words: &str, made: Made) -> Result<Arrived, String> {
+fn started(held: &Held, words: &str) -> Result<Arrived, String> {
     // Refused at once where the person has something to answer: they are not here to.
     let nobody_waits = std::sync::atomic::AtomicBool::new(true);
     crate::prerequisites::hold_start(held, &Made::Window, &nobody_waits)?;
@@ -76,29 +71,39 @@ fn started(held: &Held, words: &str, made: Made) -> Result<Arrived, String> {
     let root = held.root();
     let persona = purlis_core::start::persona_for_a_new_chat(root);
     let profile = crate::handoff::profile_for_a_phones_chat(root, persona.as_deref())?;
+    let readied = |name: &str| {
+        held.chats()
+            .ready_where_composed(
+                &purlis_core::start::Start {
+                    profile: Some(profile.clone()),
+                    persona: persona.clone(),
+                    name: name.to_owned(),
+                    cwd: Some(root.to_path_buf()),
+                    resume: None,
+                    show_footer: false,
+                    resuming: None,
+                    without_sandbox: None,
+                    held: None,
+                    grants: Default::default(),
+                    made: Made::Phone,
+                },
+                None,
+                None,
+            )
+            .map_err(|why| crate::asking::start_refused(held, why))
+            .and_then(|ready| crate::handoff::told_first(ready, &profile, &message))
+    };
+    // **Its number is dealt once it may start**, so a refused start uses none. It is named by the
+    // number it will be dealt, and readied again in the rare case another chat took that one.
+    let next = held.chats().sessions().dealt() + 1;
+    let ready = readied(&next.to_string())?;
     let number = held.chats().sessions().deal();
     let name = number.to_string();
-    let ready = held
-        .chats()
-        .ready_where_composed(
-            &purlis_core::start::Start {
-                profile: Some(profile.clone()),
-                persona: persona.clone(),
-                name: name.clone(),
-                cwd: Some(root.to_path_buf()),
-                resume: None,
-                show_footer: false,
-                resuming: None,
-                without_sandbox: None,
-                held: None,
-                grants: Default::default(),
-                made,
-            },
-            None,
-            None,
-        )
-        .map_err(|why| crate::asking::start_refused(held, why))
-        .and_then(|ready| crate::handoff::told_first(ready, &profile, &message))?;
+    let ready = if number == next {
+        ready
+    } else {
+        readied(&name)?
+    };
     let chat = Chat {
         program: ready.program.clone(),
         // The record keeps the profile's own words, and never the message: a relaunch resumes
@@ -110,6 +115,8 @@ fn started(held: &Held, words: &str, made: Made) -> Result<Arrived, String> {
         profile: Some(profile),
         persona: persona.clone(),
         number: Some(number),
+        // Every later start of it is made as this one is.
+        from_a_phone: true,
         ..Default::default()
     };
     let session = held.chats().start_ready(&chat, &ready, STARTING)?;
@@ -130,18 +137,18 @@ fn started(held: &Held, words: &str, made: Made) -> Result<Arrived, String> {
 
 #[cfg(all(test, unix))]
 mod tests {
-    use std::path::{Path, PathBuf};
+    use std::path::PathBuf;
     use std::sync::{Arc, Mutex};
 
     use super::*;
     use crate::planes::Planes;
 
     /// A project whose default persona is `ops` and whose default profile, `work`, runs a
-    /// stand-in for Claude Code that writes its arguments down.
+    /// stand-in for Claude Code. What a start that is not refused does is in
+    /// `handoff/tests/from_a_phone.rs`, beside the stand-in a sandboxed chat runs on Linux.
     struct Project {
         _dir: tempfile::TempDir,
         root: PathBuf,
-        said: PathBuf,
     }
 
     impl Project {
@@ -156,15 +163,8 @@ mod tests {
                 "---\nname: ops\nrole: R\nvault: none\ndelegate-when: w\n---\n\n# ops\n",
             )
             .unwrap();
-            let said = root.join("said");
-            let program = stand_in::claude_code(
-                dir.path(),
-                "claude-stand-in",
-                &format!(
-                    "#!/bin/sh\nprintf '%s\\n' \"$@\" > {0:?}.new\nmv {0:?}.new {0:?}\nexec cat\n",
-                    said
-                ),
-            );
+            let program =
+                stand_in::claude_code(dir.path(), "claude-stand-in", "#!/bin/sh\nexec cat\n");
             std::fs::write(
                 root.join(purlis_core::profiles::LOCAL_FILE),
                 format!(
@@ -184,22 +184,16 @@ mod tests {
                 )
                 .expect("approved");
             }
-            crate::sandboxing::no_claude_sandbox_here_for_tests(&root);
-            Self {
-                _dir: dir,
-                root,
-                said,
-            }
+            Self { _dir: dir, root }
         }
 
         fn open(&self) -> (Planes, Arc<Held>, Arc<Mutex<Vec<Arrived>>>) {
             let arrived = Arc::new(Mutex::new(Vec::new()));
             let planes = Planes::telling(Arc::new(|_| {}), crate::Shipped::default(), None);
-            let planes = crate::sandboxing::taking_events_where_claude_is_wrapped_for_tests(planes)
-                .telling_arrivals({
-                    let arrived = Arc::clone(&arrived);
-                    Arc::new(move |one| arrived.lock().unwrap().push(one))
-                });
+            let planes = planes.telling_arrivals({
+                let arrived = Arc::clone(&arrived);
+                Arc::new(move |one| arrived.lock().unwrap().push(one))
+            });
             let id = planes.open(&self.root);
             let held = planes.held(&id).expect("held");
             (planes, held, arrived)
@@ -218,53 +212,6 @@ mod tests {
         }
     }
 
-    fn written(path: &Path) -> String {
-        let until = std::time::Instant::now() + std::time::Duration::from_secs(20);
-        loop {
-            if let Ok(said) = std::fs::read_to_string(path) {
-                return said;
-            }
-            assert!(std::time::Instant::now() < until, "the chat never ran");
-            std::thread::sleep(std::time::Duration::from_millis(50));
-        }
-    }
-
-    #[test]
-    fn a_phones_chat_starts_as_the_projects_persona_and_profile_on_the_message_and_is_told() {
-        // On Linux a sandboxed Claude Code chat runs only on a sandbox-only profile, which a
-        // stand-in on the project's own profile is not. A phone's start never runs without the
-        // sandbox, so there the same start is made as the window's own.
-        let made = if crate::sandboxing::claude_is_wrapped_here_for_tests() {
-            Made::Window
-        } else {
-            Made::Unnamed
-        };
-        let project = Project::new(ONE_PERSONA, true);
-        let (_planes, held, arrived) = project.open();
-
-        let (outcome, chat) = start_made(&held, &asked("--help\n/clear the footer"), made);
-
-        assert_eq!(outcome, AskOutcome::Done {});
-        let chat = chat.expect("its number");
-        let opened = held
-            .chats()
-            .open_now()
-            .into_iter()
-            .find(|open| open.session == chat)
-            .expect("the app has it open");
-        assert_eq!(opened.profile.as_deref(), Some("work"));
-        assert_eq!(opened.persona.as_deref(), Some("ops"));
-        assert_eq!(opened.cwd.as_deref(), Some(held.root()));
-        let said = written(&project.said);
-        assert!(said.contains("\n> --help\n> /clear the footer\n"), "{said}");
-        let told = arrived.lock().unwrap();
-        assert_eq!(told.len(), 1, "the window is told once");
-        assert_eq!((told[0].session, told[0].announced), (chat, false));
-        assert_eq!(told[0].from, None);
-        drop(told);
-        held.close_chat(chat).unwrap();
-    }
-
     #[test]
     fn a_phones_chat_on_a_profile_not_approved_is_refused_and_nothing_opens() {
         let project = Project::new(ONE_PERSONA, false);
@@ -279,6 +226,7 @@ mod tests {
         assert!(!why.ends_with('.'), "{why}");
         assert_eq!(chat, None);
         assert!(held.chats().open_now().is_empty());
+        assert_eq!(held.chats().sessions().dealt(), 0, "and no number is used");
         assert!(arrived.lock().unwrap().is_empty());
     }
 

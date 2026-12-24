@@ -2219,6 +2219,11 @@ impl Home {
     /// the program first, then the word that it runs.
     async fn starts_a_chat(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
         let start = self.is_handed_a_start().await;
+        self.starts_the_chat_of(&start).await;
+        start
+    }
+
+    async fn starts_the_chat_of(&self, start: &purlis_session_protocol::phones::StartForAPhone) {
         self.window
             .start_program(StartProgram {
                 run: Some(RUN.into()),
@@ -2231,7 +2236,6 @@ impl Home {
             .phone_started(start.question, AskOutcome::Done {}, Some(STARTED))
             .await
             .unwrap();
-        start
     }
 
     async fn is_handed_a_start(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
@@ -2361,6 +2365,32 @@ async fn why_the_window_did_not_start_a_chat_is_what_the_phone_is_told() {
         .unwrap();
 
     assert_eq!(on.outcome(id).await, Outcome::Refused { why: why.into() });
+}
+
+#[tokio::test]
+async fn a_chat_that_starts_after_its_phone_was_told_its_end_is_not_known_is_recorded_as_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default())
+        .waiting_for_a_phones_start(Duration::from_millis(50));
+    let mut home = Home::of(folder, host, Vec::new()).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+
+    assert_eq!(on.does(sent.clone()).await, Outcome::NotKnown {});
+    let start = home.is_handed_a_start().await;
+    home.starts_the_chat_of(&start).await;
+
+    let chats = home.linked().await.reads().await.chats;
+    assert_eq!(chats[0].action.as_deref(), Some(sent.action.as_str()));
+    let started = format!("{PHONE} start_chat - {} Done", chats[0].chat);
+    let said = home.log.said();
+    assert!(said.contains(&started), "{said:?}");
+    assert!(!said.iter().any(|line| line.contains("footer")), "{said:?}");
 }
 
 #[tokio::test]

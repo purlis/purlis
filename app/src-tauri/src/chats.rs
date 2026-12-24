@@ -417,8 +417,9 @@ enum Why {
 }
 
 /// **How a start of `chat` is made** (#2071), from the app's own record of it: asked for by
-/// another chat (a dispatch or a handoff, at its first start and every later one), else the
-/// person's new chat in the window, else the app starting it again.
+/// another chat (a dispatch or a handoff, at its first start and every later one), or by the
+/// person from their paired phone (at every start too, #9914), else the person's new chat in the
+/// window, else the app starting it again.
 fn made_of(chat: &Chat, why: Why) -> purlis_core::sandbox::Made {
     use purlis_core::sandbox::{Asking, Made};
     if let Some(from) = chat.from.as_ref().filter(|from| !from.by_person) {
@@ -431,6 +432,9 @@ fn made_of(chat: &Chat, why: Why) -> purlis_core::sandbox::Made {
             // cannot say keeps none.
             above: from.above.clone(),
         };
+    }
+    if chat.from_a_phone {
+        return Made::Phone;
     }
     match why {
         Why::New => Made::Window,

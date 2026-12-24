@@ -7652,6 +7652,9 @@ pub enum NotStarted {
     /// this system (D-1423-1): the chat is not started, and never started unconfined.
     /// [`Self::said`] names the policy and who set it.
     RequiredWithoutBackend(Os),
+    /// A chat started from a paired phone would run without the sandbox, which it never does
+    /// ([`Made::Phone`]): why the sandbox was not applied.
+    FromAPhone(String),
 }
 
 impl NotStarted {
@@ -7891,6 +7894,16 @@ impl NotStarted {
                 }
             ),
             Self::OptOutLocked(why) => format!("{why} Nothing was started."),
+            Self::FromAPhone(why) => {
+                let why = why
+                    .strip_prefix("This chat runs with no sandbox: ")
+                    .unwrap_or(why);
+                format!(
+                    "A chat started from your phone runs only in the sandbox: {} Nothing was \
+                     started.",
+                    why.trim_end()
+                )
+            }
             // The Windows backend is M46, #565.
             Self::RequiredWithoutBackend(os) => format!(
                 "purlis has no sandbox backend on {} yet, and policy requires the sandbox for \
@@ -8931,8 +8944,14 @@ pub enum Made {
     Resume,
     /// The app, starting a chat again from its record: a relaunch, a restart, a start in the
     /// place of one that could not resume. A chat another chat asked for is [`Self::Asked`]
-    /// at every later start too.
+    /// at every later start too, and one a paired phone started is [`Self::Phone`].
     Relaunch,
+    /// The person, from their paired phone (#9914), at its first start and every later one, as
+    /// its record says ([`crate::reopen::Chat::from_a_phone`]). **It runs in the sandbox or does
+    /// not start** ([`decide_granted`]): no level of `off` is read for it, and where the sandbox
+    /// cannot be applied it is refused. Only the opt-out the person gives one start in the window
+    /// lifts it.
+    Phone,
     /// Another chat asked for it.
     Asked {
         how: Asking,
@@ -8957,6 +8976,7 @@ pub enum Via {
     Window,
     Resume,
     Relaunch,
+    Phone,
     Dispatch,
     Handoff,
 }
@@ -8968,6 +8988,7 @@ impl Via {
             Self::Window => "local-ui",
             Self::Resume => "resume",
             Self::Relaunch => "relaunch",
+            Self::Phone => "phone",
             Self::Dispatch => "dispatch",
             Self::Handoff => "handoff",
         }
@@ -8978,6 +8999,7 @@ impl Via {
     fn actor(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Window | Self::Resume => ("human", "operator", "local-ui"),
+            Self::Phone => ("human", "operator", "phone"),
             Self::Relaunch => ("host", "purlis", "relaunch"),
             Self::Dispatch | Self::Handoff => ("agent", "a chat", self.word()),
         }
@@ -8992,6 +9014,7 @@ impl Made {
             Self::Window => Some(Via::Window),
             Self::Resume => Some(Via::Resume),
             Self::Relaunch => Some(Via::Relaunch),
+            Self::Phone => Some(Via::Phone),
             Self::Asked {
                 how: Asking::Dispatch,
                 ..
@@ -9080,6 +9103,13 @@ pub fn your_level_read_as(
                 .unwrap_or(personal::Choice::On);
             Some(own.unwrap_or(unset).min(theirs))
         }
+        // Never `off`, and never below the project's own level: with neither read as "no
+        // level", so nothing after this falls back to a project that has no sandbox.
+        Made::Phone => Some(
+            own.unwrap_or(unset)
+                .min(personal::base_read_as(root, plane, locks))
+                .min(personal::Choice::Floor),
+        ),
         Made::Window | Made::Resume | Made::Relaunch => own,
     }
 }
@@ -9116,7 +9146,33 @@ fn yours_lifted(yours: Option<(personal::Choice, Via)>) -> Option<Lifted> {
 }
 
 /// [`decide`], for a chat a person let do `chat` besides (#1342).
+///
+/// **A chat a phone started is sandboxed or refused** ([`Made::Phone`], #9914), whatever the
+/// answer would have been: nobody is at the computer to read that it started without one.
 pub fn decide_granted(
+    harness: Harness,
+    root: &Path,
+    machine: &Machine,
+    has: &dyn Fn(&str) -> bool,
+    person: &Person<'_>,
+    persona: Option<&str>,
+    chat: &grant::Grants,
+) -> Result<Option<Decided>, NotStarted> {
+    let decided = decide_as_made(harness, root, machine, has, person, persona, chat)?;
+    if *person.made != Made::Phone || person.opt_out.is_some() {
+        return Ok(decided);
+    }
+    match decided {
+        Some(Decided::Sandboxed(_)) => Ok(decided),
+        Some(Decided::Floorless(why)) => Err(NotStarted::FromAPhone(why)),
+        Some(Decided::Unsandboxed(_)) | None => Err(NotStarted::FromAPhone(
+            "purlis could not apply the sandbox here.".to_owned(),
+        )),
+    }
+}
+
+/// [`decide_granted`], before a chat a phone started is held to the sandbox.
+fn decide_as_made(
     harness: Harness,
     root: &Path,
     machine: &Machine,

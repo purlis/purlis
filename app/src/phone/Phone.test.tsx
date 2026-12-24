@@ -10,6 +10,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
 import type { Acted, Ask, Home, KeptAnswer, ScreenSaid, Shown, Unlock, Unlocked } from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
@@ -994,6 +995,23 @@ describe("a new chat", () => {
     expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
   });
 
+  it("sends the person to Chats when the computer lists no chat it said it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user } = phone({ shown: STARTS });
+      await compose(user);
+      await user.click(button("Start chat"));
+      await screen.findByText(/^Started\./);
+      expect(screen.queryByRole("button", { name: "Go to Chats" })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(LISTED_WITHIN));
+      expect(screen.getByText(/hasn't listed it yet/)).toBeInTheDocument();
+      await user.click(button("Go to Chats"));
+      expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("opens the chat though its answer never came", async () => {
     const { user, show } = phone({
       shown: STARTS,
@@ -1028,7 +1046,7 @@ describe("a new chat", () => {
     });
     await compose(user);
     await user.click(button("Start chat"));
-    await screen.findByText(`Your computer didn't start it: ${why}. Start it on your computer.`);
+    await screen.findByText(`Your computer didn't start it: ${why}.`);
     expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
   });
 

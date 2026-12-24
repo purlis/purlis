@@ -1389,6 +1389,14 @@ fn a_start_is_made_as_the_record_says_and_a_dispatched_chat_names_its_asker() {
     );
     assert_eq!(made_of(&chat(None), Why::New), Made::Window);
     assert_eq!(made_of(&chat(None), Why::Relaunch), Made::Relaunch);
+    // From the person's phone, at its first start and at every later one.
+    let phones = Chat {
+        from_a_phone: true,
+        ..Chat::default()
+    };
+    for why in [Why::New, Why::Relaunch, Why::Upgrade, Why::Again, Why::Wake] {
+        assert_eq!(made_of(&phones, why), Made::Phone, "{why:?}");
+    }
 }
 
 const SIZE: Size = Size {

@@ -14,8 +14,14 @@ for #9914. Client protocol 1.7 and session protocol 1.126.
 - **Nothing waits for a person who is not at the computer.** Where the window would wait for their
   answer, for the project's policy or for a harness profile not approved, the start is refused and
   the phone is told why.
-- **It runs in the sandbox or not at all.** A project's sandbox set to `off` is the person's choice
-  at the computer, and a start from a phone does not take it.
+- **It runs in the sandbox or not at all**, at its first start and at every later one. A sandbox set
+  to `off`, by the person or by the project, is not read for it, and where the sandbox cannot be
+  applied it is refused, also where another chat would start at the basic level without one. Its
+  record says it came from a phone (`from_a_phone`), so a relaunch, a restart, a wake and its Reopen
+  read the sandbox as the first start did. The person may still restart it without the sandbox in
+  the window, as any chat. Resuming its session record there starts a chat of the window's own.
+- **A phone's starts are bounded**: two waited for at once and five in a minute. One past that is
+  refused with the reason.
 - **The message is quoted as data** under purlis's own line, as a message from a phone is, so no
   word of it is read as an option or a command of the harness's.
 - **The chat carries the action's id** (§2), so the phone opens the chat it started, also where
@@ -24,4 +30,5 @@ for #9914. Client protocol 1.7 and session protocol 1.126.
   home or a window before these versions is never asked.
 - **Once, as every action is.** A start whose end nobody knows is told as not known and is never
   tried again by the home. It is written in the event log with the phone, the action and the chat it
-  started, and never with the message.
+  started, and never with the message. A chat that starts after its phone was told its end is not
+  known is written there too, when its window says so, with the same phone and action.

@@ -1,0 +1,130 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! A chat the person starts from their paired phone (#9914), by the path the window takes for one
+//! ([`crate::phonestart::start`]): what it starts on, and that it is in the sandbox at that start
+//! and at every later one. On Linux on a sandbox-only profile, as a sandboxed chat runs there.
+//!
+//! On a pretend session host, so what is asked is the app's: what it compiled and recorded.
+
+use purlis_core::reopen::Choice;
+use purlis_session_protocol::asks::AskOutcome;
+use purlis_session_protocol::phones::StartForAPhone;
+
+use super::*;
+
+const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
+    columns: 80,
+    rows: 24,
+};
+
+/// A project on `ops` whose chats the person has set to run with no sandbox on this machine.
+fn a_project_with_no_sandbox() -> Plane {
+    let plane = Plane::new().a_persona("ops", "");
+    std::fs::write(
+        plane.root.join(purlis_core::plane::MANIFEST),
+        "[persona]\ndefault = \"ops\"\n",
+    )
+    .expect("charter.toml");
+    crate::sandboxing::no_sandbox_here_for_tests(&plane.root);
+    plane
+}
+
+fn asked(words: &str) -> StartForAPhone {
+    StartForAPhone {
+        question: 1,
+        project: "01J9PRJCT00000000000000000".into(),
+        by: "phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
+        action: "01JB2Z3V5K7M9P1R3T5W7Y9A1F".into(),
+        words: words.into(),
+    }
+}
+
+/// The sandbox level chat `chat` runs at, `None` where it runs with none.
+fn level_of(held: &Held, chat: u32) -> Option<purlis_core::sandbox::Level> {
+    held.chats()
+        .open_now()
+        .into_iter()
+        .find(|open| open.session == chat)
+        .expect("it is open")
+        .sandbox
+}
+
+#[test]
+fn a_phones_chat_starts_as_the_projects_persona_and_profile_on_the_message_and_is_told() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let arrived = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let planes = planes_on(&host).telling_arrivals({
+        let arrived = Arc::clone(&arrived);
+        Arc::new(move |one| arrived.lock().unwrap().push(one))
+    });
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+
+    let (outcome, chat) = crate::phonestart::start(&held, &asked("--help\n/clear the footer"));
+
+    assert_eq!(outcome, AskOutcome::Done {});
+    let chat = chat.expect("its number");
+    let open = held.chats().open_now().remove(0);
+    assert_eq!(open.session, chat);
+    assert_eq!(open.profile.as_deref(), Some("work"));
+    assert_eq!(open.persona.as_deref(), Some("ops"));
+    assert_eq!(open.cwd.as_deref(), Some(held.root()));
+    assert!(open.sandbox.is_some(), "it runs in the sandbox: {open:?}");
+    let args = host.openings().last().expect("its start").args.clone();
+    let said = args.last().expect("its first message");
+    assert!(said.contains("\n> --help\n> /clear the footer\n"), "{said}");
+    assert!(
+        args.contains(&chat.to_string()),
+        "named by its number: {args:?}"
+    );
+    let told = arrived.lock().unwrap();
+    assert_eq!(told.len(), 1, "the window is told once");
+    assert_eq!((told[0].session, told[0].announced), (chat, false));
+    assert!(told[0].from.is_none());
+}
+
+#[test]
+fn a_phones_chat_stays_in_the_sandbox_when_the_app_starts_it_again() {
+    if ran_on_a_sandbox_only_stand_in() {
+        return;
+    }
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let (outcome, chat) = crate::phonestart::start(&held, &asked("Fix the footer."));
+    assert_eq!(outcome, AskOutcome::Done {});
+    let chat = chat.expect("its number");
+    assert!(
+        level_of(&held, chat).is_some(),
+        "sandboxed at its first start"
+    );
+    let at_quit = held.chats().record();
+    assert!(at_quit.chats[0].from_a_phone, "its record says so");
+    purlis_core::reopen::write(held.root(), &at_quit).expect("the record is written");
+    let read = purlis_core::reopen::read_or_refusal(held.root());
+    bounded("the app that quit, closing its project", move || {
+        drop((host, planes, held));
+    });
+
+    let relaunched = Pretend::default();
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    held.reopen(A_SIZE, read, Choice::ReopenAll);
+
+    let opened = held.chats().open_now();
+    assert_eq!(opened.len(), 1, "it came back");
+    assert!(
+        opened[0].sandbox.is_some(),
+        "started again it runs in the sandbox too: {:?}",
+        opened[0]
+    );
+    assert!(
+        held.chats().record().chats[0].from_a_phone,
+        "and still says so"
+    );
+}

@@ -836,7 +836,11 @@ export const ANewChatNotStarted: Story = {
       act: () =>
         Promise.resolve({
           class: "nothing_done",
-          outcome: { refused: { why: "this project's profile isn't approved yet" } },
+          outcome: {
+            refused: {
+              why: "the harness profile 'work' is not approved on your computer. Start a chat on it there once to approve it",
+            },
+          },
         }),
     }),
   },

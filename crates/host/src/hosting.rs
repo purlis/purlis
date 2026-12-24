@@ -728,6 +728,9 @@ struct Inner {
     /// The longest a start on a relayed runner takes (#7187): [`START_WITHIN`] unless a test
     /// holds it shorter.
     start_within: OnceLock<std::time::Duration>,
+    /// How long a phone's start is waited for (#9914): `of_phone_starts::STARTED_WITHIN` unless a
+    /// test holds it shorter.
+    phone_start_within: OnceLock<std::time::Duration>,
     /// Until when a start waits for each runner asked to run again (#4403), by `<pool>/<runner>`:
     /// a wake is one word on its Claim, and every link's start waits for that one wake.
     waking: Mutex<HashMap<String, std::time::Instant>>,
@@ -1429,6 +1432,7 @@ impl Hosting {
                 runs_again: OnceLock::new(),
                 link_down_wait: OnceLock::new(),
                 start_within: OnceLock::new(),
+                phone_start_within: OnceLock::new(),
                 waking: Mutex::default(),
                 runners,
                 unattended: crate::unattended::Links::default(),
@@ -1679,6 +1683,22 @@ impl Hosting {
     pub fn starting_within(self, within: std::time::Duration) -> Hosting {
         let _ = self.inner.start_within.set(within);
         self
+    }
+
+    /// This host, a phone's start waited for `within` alone: a test's.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_a_phones_start(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.phone_start_within.set(within);
+        self
+    }
+
+    /// How long a phone's start is waited for (#9914).
+    fn start_for_a_phone_within(&self) -> std::time::Duration {
+        self.inner
+            .phone_start_within
+            .get()
+            .copied()
+            .unwrap_or(of_phone_starts::STARTED_WITHIN)
     }
 
     /// The longest a start on a relayed runner takes (#7187).
@@ -5472,11 +5492,19 @@ impl session::Host for Hosting {
                 outcome,
                 chat,
             } => {
-                self.state()
+                let late = self
+                    .state()
                     .phone_starts
                     .said(link_of(peer), question, outcome, chat);
                 // The phones' view names the action on its chat.
                 self.inner.changed.notify_one();
+                if let Some(late) = late {
+                    let hosting = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        hosting.records_a_late_start(&late);
+                    })
+                    .await;
+                }
                 Ok(Answer::Done)
             }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),

@@ -13,10 +13,12 @@
  *   where the answer was lost: what the computer lists is what happened.
  * - **The words are kept** until the chat starts, whatever came of the try. They are drawn nowhere
  *   else: the chat's conversation shows them as the computer masked them.
+ * - **It never waits for ever**: a chat the computer started and has not listed after a while is
+ *   looked for in Chats, one press away.
  */
 import { useEffect, useId, useRef, useState } from "react";
 import { ArrowUp } from "lucide-react";
-import { IconButton } from "../ui/button/Button";
+import { Button, IconButton } from "../ui/button/Button";
 import { TextArea } from "../ui/field/Field";
 import { Select } from "../ui/select/Select";
 import type { Doing, Home, Outcome, Project, Proof, Shown, Unlock } from "./home";
@@ -26,6 +28,12 @@ import { oneLine } from "./said";
 /** What is said where no one can say whether the chat started. */
 const START_NOT_KNOWN =
   "purlis can't tell whether the chat started. Look in Chats before you start it again.";
+
+/** How long a started chat is waited for before the person is sent to Chats, in ms. */
+export const LISTED_WITHIN = 15_000;
+
+/** What is said once a started chat has not been listed for {@link LISTED_WITHIN}. */
+const NOT_LISTED = "It started, but your computer hasn't listed it yet. Look for it in Chats.";
 
 /** The projects a phone may start a chat in now, as the computer lists them. */
 export const startable = ({ snapshot }: Shown): Project[] =>
@@ -39,13 +47,17 @@ export function startedSaid(outcome: Outcome): string {
   if ("gone" in outcome || "changed" in outcome)
     return "This project no longer takes a chat from your phone, so nothing was started.";
   if ("refused" in outcome)
-    return `Your computer didn't start it: ${oneLine(outcome.refused.why)}. Start it on your computer.`;
+    // The computer's reason says what to do about it.
+    return `Your computer didn't start it: ${oneLine(outcome.refused.why)}.`;
   return START_NOT_KNOWN;
 }
 
 /** Where the start is. */
 type At =
-  { is: "ready"; said?: string } | { is: "unlocking" } | { is: "starting" } | { is: "started" };
+  | { is: "ready"; said?: string }
+  | { is: "unlocking" }
+  | { is: "starting" }
+  | { is: "started"; late?: true };
 
 export function NewChat({
   shown,
@@ -86,6 +98,13 @@ export function NewChat({
   useEffect(() => {
     if (started !== undefined) opens.current(started);
   }, [started]);
+
+  const waits = at.is === "started" && at.late !== true;
+  useEffect(() => {
+    if (!waits) return;
+    const late = setTimeout(() => setAt({ is: "started", late: true }), LISTED_WITHIN);
+    return () => clearTimeout(late);
+  }, [waits]);
 
   const project = projects.find((one) => one.project === picked) ?? projects[0];
   const busy = at.is !== "ready";
@@ -161,9 +180,16 @@ export function NewChat({
                 : at.is === "starting"
                   ? "Starting it on your computer…"
                   : at.is === "started"
-                    ? startedSaid({ done: {} })
+                    ? at.late === true
+                      ? NOT_LISTED
+                      : startedSaid({ done: {} })
                     : at.said}
             </p>
+            {at.is === "started" && at.late === true && (
+              <Button size="touch" onPress={back.go}>
+                Go to Chats
+              </Button>
+            )}
           </section>
         </div>
       }

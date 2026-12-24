@@ -7983,6 +7983,61 @@ fn a_start_that_does_not_say_how_it_was_made_or_who_asked_never_turns_the_sandbo
 }
 
 #[test]
+fn a_chat_started_from_a_phone_is_sandboxed_whatever_level_the_person_or_the_project_chose() {
+    // The person's own `off`, and a project whose own level is no sandbox, once accepted.
+    let theirs = plane_with_local("[sandbox]\nlevel = \"off\"\n");
+    personal::set_by_you(theirs.path(), None, Some(personal::Choice::Off)).unwrap();
+    let projects = team_off_accepted("");
+    for plane in [&theirs, &projects] {
+        assert!(
+            matches!(
+                decided_made(plane.path(), None, &Made::Window),
+                Ok(Some(Decided::Unsandboxed(_)))
+            ),
+            "the window's start has no sandbox here"
+        );
+        let decided = decided_made(plane.path(), None, &Made::Phone);
+        assert!(sandboxed(&decided), "{decided:?}");
+    }
+}
+
+#[test]
+fn a_chat_started_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
+    // Neither the floor's "starts as before" nor a system with no backend starts it.
+    for said in ["schema = 1\n", "[sandbox]\nmode = \"on\"\n"] {
+        let plane = plane_saying(said);
+        let decided = |made: &Made| {
+            decide_granted(
+                Harness::ClaudeCode,
+                plane.path(),
+                &machine(Os::Windows),
+                &|_| false,
+                &Person {
+                    opt_out: None,
+                    level_as: None,
+                    made,
+                },
+                None,
+                &grant::Grants::default(),
+            )
+        };
+        assert!(
+            matches!(
+                decided(&Made::Window),
+                Ok(Some(Decided::Floorless(_) | Decided::Unsandboxed(_)))
+            ),
+            "{said}"
+        );
+        let Err(refused) = decided(&Made::Phone) else {
+            panic!("{said}: it started");
+        };
+        let why = refused.to_string();
+        assert!(why.contains("only in the sandbox"), "{why}");
+        assert!(why.ends_with("Nothing was started."), "{why}");
+    }
+}
+
+#[test]
 fn the_audit_says_how_a_start_your_level_lifted_was_made() {
     let body = |via| {
         Change::Off(Lifted {

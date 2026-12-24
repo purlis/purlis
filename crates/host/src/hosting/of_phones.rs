@@ -538,7 +538,7 @@ impl Hosting {
             why: why.to_owned(),
         };
         if let Err(why) = a_message_that_fits(words) {
-            return refused(why);
+            return refused(&format!("{why}, so nothing was sent"));
         }
         let place = self
             .state()
@@ -953,16 +953,16 @@ fn turn_word(epoch: &str, turns: u64) -> String {
 /// [`MOST_MESSAGE_BYTES`], and no control character but a line's end.
 pub(super) fn a_message_that_fits(words: &str) -> Result<(), &'static str> {
     if words.trim().is_empty() {
-        return Err("the message is empty, so nothing was sent");
+        return Err("the message is empty");
     }
     if words.len() > MOST_MESSAGE_BYTES {
-        return Err("the message is longer than a chat is sent at once, so nothing was sent");
+        return Err("the message is longer than a chat is sent at once");
     }
     if words
         .chars()
         .any(|c| (c.is_control() && c != '\n') || reorders_or_breaks(c))
     {
-        return Err("the message holds a character a chat is not sent, so nothing was sent");
+        return Err("the message holds a character a chat is not sent");
     }
     Ok(())
 }

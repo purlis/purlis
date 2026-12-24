@@ -202,6 +202,12 @@ pub struct Chat {
     /// chat, and every record written before this field — not a format change, for
     /// [`Self::pinned`]'s reason.
     pub held_from_clusters: bool,
+    /// **Whether the person started this chat from their paired phone** (#9914). Every start of
+    /// it, the first and each one after (a relaunch, a restart, a wake, its Reopen), is made as
+    /// [`crate::sandbox::Made::Phone`], so a later one reads the sandbox as the first did.
+    /// `false` is every other chat, and every record written before this field — not a format
+    /// change, for [`Self::pinned`]'s reason.
+    pub from_a_phone: bool,
     /// **Whether the chat's attendance fact says nobody is at it** (T1-18, #6409; Q271): the
     /// fact the app holds for it ([`crate::attendance::Fact`]), kept so a relaunch after the
     /// app's restart carries it forward ([`crate::attendance::Fact::resumed`]) and never starts
@@ -1985,6 +1991,9 @@ struct ChatOnDisk {
     /// a project that never asked Pool setup for help writes the record it always wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     held_from_clusters: bool,
+    /// [`Chat::from_a_phone`]: a chat started from a paired phone. Absent for every other chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    from_a_phone: bool,
     /// [`Chat::unattended`]: the chat's attendance fact says nobody is at it. Absent for every
     /// attended chat, so a project with none writes the record it always wrote.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -2397,6 +2406,7 @@ impl From<&Chat> for ChatOnDisk {
             unseen: chat.unseen,
             graded: chat.graded,
             held_from_clusters: chat.held_from_clusters,
+            from_a_phone: chat.from_a_phone,
             unattended: chat.unattended,
             shows: chat.shows.unwrap_or_default(),
             beside: chat.beside.unwrap_or_default(),
@@ -2485,6 +2495,7 @@ impl From<ChatOnDisk> for Chat {
             unseen: chat.unseen,
             graded: chat.graded,
             held_from_clusters: chat.held_from_clusters,
+            from_a_phone: chat.from_a_phone,
             unattended: chat.unattended,
             from,
             reopened: ReopenedTask::read(&chat.reopened),
