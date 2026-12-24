@@ -18,7 +18,7 @@ use super::pr::{
     AutoMerge, GITLAB_ACTIVE, GITLAB_NOT_MERGEABLE, Gate, Gated, HeadAt, Image, Landing, MergeAs,
     MergedAt, Opened, Pinned, Pr, Ready, Request, State, check_gate, commit_named,
     held_to_the_forges_clock, is_object_name, is_ours, is_proof_name, none_will_run,
-    not_queued_when, not_this_saves, own_mr, pr_of, unknown_state,
+    not_queued_when, not_this_saves, own_mr, pr_of, refused_as, unknown_state,
 };
 use super::transport::{Call, Field, Method, Reply};
 use super::{
@@ -371,9 +371,10 @@ impl GitLab {
 }
 
 /// Whether GitLab answered that no group has the name asked: a `404` by its status
-/// ([`Reply::refused_with`], #10232), never one the message of another failure quotes.
+/// ([`refusal`], #10232), never one the message of another failure quotes, nor `glab`'s bare
+/// `HTTP 404` (#10346).
 fn no_such_group(answer: &Reply) -> bool {
-    answer.refused_with() == Some(404)
+    refusal(answer) == Some(404)
 }
 
 /// **The status GitLab refused a read with** (#10232): the one the transport saw, else the one
@@ -383,11 +384,7 @@ fn no_such_group(answer: &Reply) -> bool {
 /// protection, so they fail on it. Only that last line is judged (#10261): an earlier line that
 /// quotes `(HTTP 404)` does not make a bare one GitLab's.
 fn refusal(answer: &Reply) -> Option<u16> {
-    answer.status.or_else(|| {
-        (!answer.ok())
-            .then(|| super::cli::status_said_after_words(&answer.err))
-            .flatten()
-    })
+    answer.refused_in_words()
 }
 
 /// Whether GitLab refused the sign-in a read of the project's protected branch rules (#9296):
@@ -1469,7 +1466,7 @@ impl Requests for GitLab {
         );
         let asked = not_queued_when(
             self.0.said(caller, &call),
-            &GITLAB_NOT_MERGEABLE,
+            |why| refused_as(why, &GITLAB_NOT_MERGEABLE),
             &format!("asking {path} to merge !{} when it passes", pr.number),
         )?;
         Ok(match asked {
@@ -2163,19 +2160,11 @@ impl GitLab {
                 Field::text("sha", head_sha),
             ],
         );
-        let asked = match self.0.said(caller, &call)? {
-            Err(why)
-                if super::cli::status_said_after_words(&why)
-                    .is_some_and(|status| GITLAB_TRAIN_REFUSED.contains(&status)) =>
-            {
-                AutoMerge::NotQueued(why)
-            }
-            said => not_queued_when(
-                Ok(said),
-                &[],
-                &format!("adding !{} of {path} to its merge train", pr.number),
-            )?,
-        };
+        let asked = not_queued_when(
+            self.0.said(caller, &call),
+            |why| refused_as(why, &GITLAB_TRAIN_REFUSED),
+            &format!("adding !{} of {path} to its merge train", pr.number),
+        )?;
         Ok(match asked {
             AutoMerge::Queued => AutoMerge::JoinedTrain,
             AutoMerge::NotQueued(why) => AutoMerge::NotQueued(format!(
