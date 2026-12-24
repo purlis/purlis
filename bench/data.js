@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798121700908,
+  "lastUpdate": 1798130637243,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85764,6 +85764,48 @@ window.BENCHMARK_DATA = {
             "value": 101.43629,
             "unit": "ms",
             "extra": "median of 5 runs: 99.977, 101.150, 101.436, 101.910, 101.963 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c901a21d530b97acd3f069b4c67bad2967120b73",
+          "message": "Forge route: key kept exits by the run the session number was dealt to (#10222) (#10388)\n\nA program's exit kept for a session number no run had committed yet was\nmatched by number alone, so a later start dealt that reused number took\nthe earlier start's exit and lost its route. The host now tells a start's\nroute the number it deals before the program exists, and commit takes\nonly exits filed under its own run when the number was dealt to it\nalone. A contested number, a put-back start, or one never dealt a number\nstill matches the whole session, so nothing loosens. commit also asserts,\nin debug builds, that its run isn't committed under another session.\n\nDocs: the reach of a GitLab group project's new-name Open, and the\nexisting-branch protected:false trust added to the #8842 live-fixture\nprobe list.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAKAPKZ0YC0RQ1XA562FANMZ\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T15:52:49Z",
+          "tree_id": "0863ec0871ebf0512819828605ddfce5fb616ec3",
+          "url": "https://github.com/purlis/purlis/commit/c901a21d530b97acd3f069b4c67bad2967120b73"
+        },
+        "date": 1798130614508,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.491801,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.481, 0.488, 0.492, 0.500, 0.503 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.439706,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.355, 16.408, 16.440, 16.678, 16.981 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.45012799999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.355, 102.297, 102.450, 102.517, 104.469 ms"
           }
         ]
       }
