@@ -580,6 +580,29 @@ fn folders_that_are_no_chats_are_emptied_over_a_few_reads_and_hold_up_no_chats_l
     );
 }
 
+/// #10395: names that are no chat's take no chat's place, however many there are and wherever the disk
+/// lists them: a chat's line is read, and its folder found and taken, among more than one read lists.
+#[test]
+fn a_chats_folder_is_found_among_more_names_than_one_read_lists() {
+    let project = project();
+    for n in 0..8 * NAMES_LOOKED_AT {
+        std::fs::write(project.project.join(format!("x{n}")), b"").unwrap();
+    }
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+    append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
+    let (heard, _) = drained(&project);
+    for chat in [7, 8] {
+        let claim = Heard::Claim(read(chat, &["TOKEN"]), StartedAs::As(None));
+        assert!(
+            heard.contains(&claim),
+            "chat {chat}'s line waits: {heard:?}"
+        );
+    }
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+    assert!(project.eights.is_dir(), "another chat's stays");
+}
+
 #[test]
 fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start_goes_on() {
     use std::os::unix::fs::PermissionsExt;

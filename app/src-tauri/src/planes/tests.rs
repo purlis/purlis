@@ -4131,6 +4131,53 @@ fn no_read_here_folder_goes_as_left_behind_while_the_chats_keys_do_not_read() {
     assert!(!folder.exists(), "with no key kept, it goes");
 }
 
+/// #10395: a key kept for a chat the reopen record does not hold keeps that chat's own read-here folder,
+/// and one of a start whose chat's number was never kept, and no other chat's.
+#[cfg(unix)]
+#[test]
+fn a_key_kept_for_a_chat_off_the_record_holds_up_that_chats_read_here_folder_alone() {
+    use purlis_core::hookwire::{ChatToken, spool};
+    use purlis_core::secrets::readherespool;
+    let dir = tempfile::tempdir().expect("a directory");
+    let socket = dir.path().join(".purlis/app/hooks.sock");
+    let keys = spool::dir_for(&socket);
+    let folders = crate::vaults::read_here_spool().expect("a spool");
+    let made = |chat: &str, number: Option<u32>| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
+        let folder = readherespool::ready(&folders, dir.path(), chat, &key).expect("made");
+        readherespool::keep_started_as(&keys, &folder, &key, None).expect("kept");
+        if let Some(number) = number {
+            let name = folder.file_name().unwrap().to_str().unwrap();
+            let record = keys
+                .join(readherespool::STARTED_AS)
+                .join(format!("{name}.json"));
+            let mut kept: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(&record).expect("read")).expect("JSON");
+            kept["chat"] = number.into();
+            std::fs::write(&record, kept.to_string()).expect("written");
+        }
+        let days_ago = std::time::Duration::from_secs(3 * 24 * 60 * 60);
+        std::fs::File::open(&folder)
+            .and_then(|folder| folder.set_modified(std::time::SystemTime::now() - days_ago))
+            .expect("aged");
+        folder
+    };
+    let ended = made("01J9CHAT000000000000000007", Some(7));
+    let running = made("01J9CHAT000000000000000008", Some(8));
+    let unnumbered = made("01J9CHAT000000000000000009", None);
+    let token = ChatToken::from("8b".repeat(32).as_str());
+    spool::remember(&keys, 8, &token).expect("chat 8's key is kept");
+
+    crate::vaults::read_here_left_behind(dir.path(), &socket);
+    assert!(!ended.exists(), "another chat's key held it up");
+    assert!(running.is_dir(), "its own key is kept");
+    assert!(unnumbered.is_dir(), "it may be the chat whose key is kept");
+
+    spool::forget_all_but(&keys, &[]).expect("forgotten");
+    crate::vaults::read_here_left_behind(dir.path(), &socket);
+    assert!(!running.exists() && !unnumbered.exists(), "no key is kept");
+}
+
 /// #9961: a chat that ended while no app ran left its folder behind. As the project opens, one of a
 /// chat the reopen record does not hold goes, with its record; one made lately stays, since a start
 /// elsewhere may not be on the record yet.

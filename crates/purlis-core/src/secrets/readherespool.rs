@@ -85,7 +85,8 @@ const FOLDERS_LOOKED_AT: usize = 4096;
 
 /// The most names one read goes past in the project's folder to find them: what is no chat's folder
 /// there takes none of [`FOLDERS_LOOKED_AT`].
-const NAMES_LOOKED_AT: usize = 256 * 1024;
+/// Fewer in the tests, one of which makes more than this.
+const NAMES_LOOKED_AT: usize = if cfg!(test) { 8 * 1024 } else { 256 * 1024 };
 
 /// The most names one read takes out of the project's folder that are no chat's folder, with what
 /// they hold: the rest goes over the reads after it.

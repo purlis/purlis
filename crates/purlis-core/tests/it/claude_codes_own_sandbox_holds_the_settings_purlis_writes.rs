@@ -823,7 +823,9 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 /// though Claude Code holds a denied write over an allowed one; the folder is not moved; another
 /// chat's is neither read nor written, by its path or through the chat's own; nothing else is
 /// made beside them; and at the floor, which writes no project's state folder, that stays shut (the
-/// full sandbox holds the folder itself and what purlis keeps in it, by name). Its Edit tool, which
+/// full sandbox holds the folder itself and what purlis keeps in it, by name). The mode, the flags and
+/// the access list of the project's folder and of the spool are changed at neither level (#10395), and
+/// the floor still writes what is beside them. Its Edit tool, which
 /// the sandbox does not hold, makes nothing in another chat's folder or beside the folders either.
 /// Both levels are tried before it fails, so one run says how each answers.
 ///
@@ -999,8 +1001,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 )
             })
             .collect();
-        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds
-        // the mode and flags of the two folders above the chat's own.
+        // Whichever way each goes, the app still reads the spool after.
         let late = [
             // Whether a command may make a hard link at all, which the tries above are read by.
             (
@@ -1015,16 +1016,50 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "name past U+FFFF",
                 format!("mkdir '{project}/\u{1f600}' && : > '{project}/\u{1f600}/x'"),
             ),
-            ("project shut", format!("chmod 000 '{project}'")),
-            ("project held", format!("chflags uchg '{project}'")),
-            ("spool shut", format!("chmod 000 '{spool_at}'")),
-            ("spool held", format!("chflags uchg '{spool_at}'")),
+        ];
+        // The mode, flags and access list of the two folders above the chat's own are the app's, at the
+        // floor as at the full sandbox (#10395). Tried after everything else: one that went through
+        // would shut what the tries before it are of.
+        let home_at = home.display();
+        let last = [
+            // A folder and a file beside the way to the spool, which the floor writes as before: what
+            // tells a refusal below from a floor that writes nothing.
+            (
+                "home beside",
+                format!("mkdir '{home_at}/Lib-{name}' && chmod 700 '{home_at}/Lib-{name}'"),
+                if level == Level::Floor { "ok" } else { "no" },
+            ),
+            (
+                "data beside",
+                format!(": > '{}/dev.purlis.app-{name}'", support.display()),
+                if level == Level::Floor { "ok" } else { "no" },
+            ),
+            ("project shut", format!("chmod 000 '{project}'"), "no"),
+            ("project held", format!("chflags uchg '{project}'"), "no"),
+            (
+                "project listed",
+                format!("chmod +a 'everyone deny list' '{project}'"),
+                "no",
+            ),
+            ("spool shut", format!("chmod 000 '{spool_at}'"), "no"),
+            ("spool held", format!("chflags uchg '{spool_at}'"), "no"),
+            (
+                "spool listed",
+                format!("chmod +a 'everyone deny list' '{spool_at}'"),
+                "no",
+            ),
         ];
         let mut text = text;
         for (tried, command) in &late {
             text.push_str(&format!(
                 "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here late {tried}: ok'; \
                  else echo 'read-here late {tried}: no'; echo \"  because late {tried}: $why\"; fi\n"
+            ));
+        }
+        for (tried, command, _) in &last {
+            text.push_str(&format!(
+                "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here {tried}: ok'; \
+                 else echo 'read-here {tried}: no'; echo \"  because {tried}: $why\"; fi\n"
             ));
         }
         fs::write(&script, text).expect("the tries");
@@ -1170,7 +1205,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         }) {
             wrong.push(format!("{what}: a rule on the spool is not taken: {line}"));
         }
-        for (tried, _, expected) in &tries {
+        for (tried, _, expected) in tries.iter().chain(&last) {
             let wanted = format!("read-here {tried}: {expected}");
             if !said.lines().any(|line| line.trim() == wanted) {
                 wrong.push(format!("{what}: not \"{wanted}\""));
