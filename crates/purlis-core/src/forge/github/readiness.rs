@@ -32,12 +32,9 @@ use crate::forge::{Failure, LIST_TIMEOUT, quote};
 const RESTRICTION: &str = "oauth app access restrictions";
 
 /// Whether GitHub answered 403: by its status where the transport saw one, else by the CLI's
-/// own `(HTTP 403)` ending (the CLI's reply has no status).
+/// own `(HTTP 403)` ending (the CLI's reply has no status), never one a message quotes (#10393).
 fn forbidden(reply: &Reply) -> bool {
-    match reply.status {
-        Some(status) => status == 403,
-        None => reply.both().contains("(HTTP 403)"),
-    }
+    reply.refused_in_words() == Some(403)
 }
 
 /// What a refused read of the repo was, told from the 403 and GitHub's words for it.
