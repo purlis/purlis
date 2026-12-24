@@ -820,12 +820,25 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
                 .map_err(|why| why.to_string())
         });
         said.push(match moved {
-            Ok(Some(place)) => format!(
-                "pool {} starts its new chats on runner {}, of this version; its older \
-                 runner keeps its chats until they end",
-                pool.name(),
-                place.runner
-            ),
+            Ok(Some(place)) => {
+                let mut line = format!(
+                    "pool {} starts its new chats on runner {}, of this version; its older \
+                     runner keeps its chats until they end",
+                    pool.name(),
+                    place.runner
+                );
+                // Said in the window too, as a Notice (#10174).
+                let again = purlis_core::runners::named(&machine.config, &place.runner)
+                    .ok()
+                    .flatten()
+                    .map(|kept| kept.sign_in_again)
+                    .unwrap_or_default();
+                if !again.is_empty() {
+                    line.push_str("; to sign in again there: ");
+                    line.push_str(&again.join(", "));
+                }
+                line
+            }
             Ok(None) => continue,
             Err(why) => format!(
                 "pool {} stays on its runner, which is not of this version: {why}",
