@@ -161,7 +161,7 @@ impl Masks for Process {
     }
 
     fn pieces_in(&self, text: &str) -> Vec<Range<usize>> {
-        let mut found = super::seen::found_in(text);
+        let mut found = super::seen::found_for_a_phone(text);
         found.extend(super::seen::pieces_in(text));
         found.extend(crate::secretshape::key_spans(text));
         found

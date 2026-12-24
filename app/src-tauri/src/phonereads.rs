@@ -60,6 +60,10 @@ const MOST_SIDE_BYTES: usize = 1 << 20;
 /// the host waits for it.
 const MOST_READ_TIME: Duration = Duration::from_secs(10);
 
+/// The most time the lines of a project's chats a list shows are masked in, all together: one there
+/// was no time for is a mask alone, until the next time the list is told.
+const MOST_LIST_TIME: Duration = Duration::from_secs(5);
+
 /// The lines of what did not change sent on each side of a hunk.
 const CONTEXT: usize = 3;
 
@@ -195,13 +199,21 @@ fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
 /// **What a phone's Chats tab is told of each of `open`** (#10098), in their order.
 pub(crate) fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
     let chats = held.chats();
-    open.iter().map(|one| about(held, chats, one)).collect()
+    let until = Instant::now() + MOST_LIST_TIME;
+    open.iter()
+        .map(|one| about(held, chats, one, until))
+        .collect()
 }
 
 /// **What a phone's Chats tab shows of the open chat `one` of `held`** (#10098). What is the
 /// plane's own is given for every chat, each name masked, and so are its branch and the first line
-/// of what it said last, for a chat a harness runs.
-fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> ChatAbout {
+/// of what it said last, masked by `until`, for a chat a harness runs.
+fn about(
+    held: &Held,
+    chats: &crate::chats::Chats,
+    one: &crate::chats::Open,
+    until: Instant,
+) -> ChatAbout {
     let workspace_name = one
         .workspace
         .as_deref()
@@ -241,7 +253,9 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         // every chat, as its board's state is.
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
-        line: said.as_deref().and_then(first_line_masked),
+        line: said
+            .as_deref()
+            .and_then(|said| first_line_masked(said, until)),
         persona: one
             .persona
             .as_deref()
@@ -450,6 +464,7 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut still = HashMap::new();
+    let until = Instant::now() + MOST_LIST_TIME;
     let mut finished: Vec<ChatFinished> = waiting
         .into_iter()
         .map(|one| {
@@ -457,7 +472,7 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
                 Some((was, at)) if *was == one.said => *at,
                 _ => now,
             };
-            let says = first_line_masked(&one.said);
+            let says = first_line_masked(&one.said, until);
             still.insert(one.chat, (one.said, at));
             ChatFinished {
                 chat: one.chat,
@@ -472,10 +487,11 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
 }
 
 /// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: a mask alone where that line is in
-/// doubt, or all of `said` is. None where it says nothing.
-fn first_line_masked(said: &str) -> Option<String> {
+/// doubt, or all of `said` is, or `until` passes first. None where it says nothing.
+fn first_line_masked(said: &str, until: Instant) -> Option<String> {
     let first = said.lines().any(|line| !line.trim().is_empty());
-    let Some(masked) = forphone::masked_by_line_for_a_phone(said, None) else {
+    let Some(masked) = forphone::masked_by_line_for_a_phone(said, Some(until + MOST_READ_TIME))
+    else {
         return first.then(|| forphone::MASK.to_owned());
     };
     let line = masked.lines().find(|line| !line.trim().is_empty())?.trim();
@@ -503,9 +519,10 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if let Some(not_read) = not_read(held.chats(), read.chat, &read.run) {
         return not_read;
     }
+    let until = Instant::now() + MOST_READ_TIME;
     let shown = match read.what {
-        PhoneReads::Report => report(held, read.chat),
-        PhoneReads::Changes => changes(held, read.chat, Instant::now() + MOST_READ_TIME),
+        PhoneReads::Report => report(held, read.chat, until),
+        PhoneReads::Changes => changes(held, read.chat, until),
         PhoneReads::Conversation => Some(conversation(held, read.chat, &read.run, read.page)),
         PhoneReads::History => crate::phonescreens::history(
             &crate::phonescreens::OfAChat {
@@ -515,6 +532,7 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
                 run: &read.run,
             },
             read.page,
+            until,
         ),
     };
     match shown {
@@ -536,7 +554,9 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer {})
+    let held_whole = chats.confines_of(chat).is_none_or(|one| one.whole);
+    let read = is_read(chats, chat) && held_whole && chats.began_its_conversation_here(chat);
+    (!read).then_some(PhoneRead::OpenOnYourComputer {})
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
@@ -614,12 +634,15 @@ fn fits(read: &PhoneRead) -> bool {
 }
 
 /// What chat `chat` said last, in this run or in an earlier one it goes on from: none where it has
-/// said nothing yet.
-fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
+/// said nothing yet. Not shown where it is not masked by `until`.
+fn report(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let said = held.tasks().ledger().last_said(chat).map(str::to_owned);
     Some(PhoneRead::Report {
         text: match said {
-            Some(said) => Some(forphone::masked_by_line_for_a_phone(&said, None)?),
+            Some(said) => Some(forphone::masked_by_line_for_a_phone(
+                &said,
+                Some(until + MOST_READ_TIME),
+            )?),
             None => None,
         },
     })
@@ -637,7 +660,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         return Some(PhoneRead::TooLarge {});
     }
     let base = match status.base {
-        Some(base) => name_masked(&base),
+        Some(base) => name_masked(&base, until),
         None => String::new(),
     };
     changes_for_a_phone(base, status.changes, until, |path| {
@@ -665,9 +688,9 @@ fn changes_for_a_phone(
             return Some(PhoneRead::TooLarge {});
         };
         let mut file = PhoneFileChanged {
-            path: name_masked(&change.path),
+            path: name_masked(&change.path, until),
             mark: mark_word(change.mark).to_owned(),
-            from: change.from.as_deref().map(name_masked),
+            from: change.from.as_deref().map(|from| name_masked(from, until)),
             diff,
         };
         let mut bytes = json_bytes(&file);
@@ -688,9 +711,11 @@ fn changes_for_a_phone(
     Some(PhoneRead::Changes { base, files })
 }
 
-/// `name`, a branch's or a file's, masked: a mask alone where it is in doubt.
-fn name_masked(name: &str) -> String {
-    forphone::masked_by_line_for_a_phone(name, None).unwrap_or_else(|| forphone::MASK.to_owned())
+/// `name`, a branch's or a file's, masked: a mask alone where it is in doubt, or not masked by
+/// `until`.
+fn name_masked(name: &str, until: Instant) -> String {
+    forphone::masked_by_line_for_a_phone(name, Some(until + MOST_READ_TIME))
+        .unwrap_or_else(|| forphone::MASK.to_owned())
 }
 
 /// The lines of `side`, masked: each a mask alone where the doubt is about no line more than another.
@@ -1114,7 +1139,7 @@ mod tests {
         let told = about.iter().find(|one| one.chat == task).expect("told");
         assert_eq!(told.line.as_deref(), Some("Checked: 3 errors."));
         assert_eq!(
-            report(&held, task),
+            report(&held, task, in_a_while()),
             Some(PhoneRead::Report {
                 text: Some("Checked: 3 errors.\nMore.".to_owned())
             })
@@ -1163,6 +1188,22 @@ mod tests {
 
         let lead = about.iter().find(|one| one.chat == lead).expect("told");
         assert_eq!((&lead.chat_state, lead.last), (&None, None));
+    }
+
+    /// A time no test reaches.
+    fn in_a_while() -> Instant {
+        Instant::now() + Duration::from_secs(600)
+    }
+
+    #[test]
+    fn what_is_not_masked_by_its_time_is_not_shown() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "All done.");
+        let now = Instant::now();
+        assert_eq!(first_line_masked("All done.", now).as_deref(), Some("***"));
+        assert_eq!(name_masked("fix-the-test", now), "***");
+        assert_eq!(report(&held, lead, now), None);
+        assert!(report(&held, lead, in_a_while()).is_some());
     }
 
     /// What a phone reads of chat `chat` in the run it is in. These chats run under no session host,
@@ -1229,11 +1270,7 @@ mod tests {
         let (answers, from_start) = conversation_read(&held, lead);
 
         assert_eq!(answers, ["The build is fixed."]);
-        assert_eq!(
-            from_start,
-            held.chats().began_its_conversation_here(lead),
-            "it says whether that is all of it"
-        );
+        assert!(from_start, "that is all of it");
     }
 
     #[test]
@@ -1366,7 +1403,7 @@ mod tests {
 
         let (newest, earlier, from_start) = read(None);
         assert_eq!((newest.len(), earlier), (50, Some(11)));
-        assert_eq!(from_start, held.chats().began_its_conversation_here(lead));
+        assert!(from_start);
         for one in &newest {
             let PhoneEntryKind::Answered { text } = &one.kind else {
                 panic!("{one:?}");
@@ -1420,11 +1457,11 @@ mod tests {
     #[test]
     fn the_first_line_said_is_shown_trimmed_and_cut_where_it_is_long() {
         assert_eq!(
-            first_line_masked("\n  All tests pass.  \nThen more.").as_deref(),
+            first_line_masked("\n  All tests pass.  \nThen more.", in_a_while()).as_deref(),
             Some("All tests pass.")
         );
         let long = "é".repeat(150);
-        let shown = first_line_masked(&long).expect("plain words are shown");
+        let shown = first_line_masked(&long, in_a_while()).expect("plain words are shown");
         assert!(shown.ends_with('…'), "{shown}");
         assert!(shown.len() <= MOST_SAYS_BYTES + '…'.len_utf8(), "{shown}");
     }
@@ -1432,13 +1469,20 @@ mod tests {
     #[test]
     fn a_first_line_in_doubt_is_a_mask_alone_and_a_later_one_changes_nothing_of_it() {
         for in_doubt in ["done\u{1b}[0m\nmore", "\n\ndone\u{1b}[2Aover"] {
-            assert_eq!(first_line_masked(in_doubt).as_deref(), Some("***"));
+            assert_eq!(
+                first_line_masked(in_doubt, in_a_while()).as_deref(),
+                Some("***")
+            );
         }
         assert_eq!(
-            first_line_masked("All done.\nred\u{1b}[31m words").as_deref(),
+            first_line_masked("All done.\nred\u{1b}[31m words", in_a_while()).as_deref(),
             Some("All done.")
         );
-        assert_eq!(first_line_masked(" \n\n"), None, "it says nothing");
+        assert_eq!(
+            first_line_masked(" \n\n", in_a_while()),
+            None,
+            "it says nothing"
+        );
     }
 
     #[test]

@@ -37,9 +37,16 @@ same rules as before. What it reads is shown, masked.
 - **What the window read or stored**, as before.
 - **What a `purlis` command read or stored in a chat**, sandboxed or not: the command tells the
   window the value over the chat's own hook socket (`VaultValueRead`,
-  `crates/purlis-core/src/secrets/tells.rs`) before it goes on. The window remembers it as it
-  remembers its own, as digests and never as itself, and nothing is written down on the way. The
-  command goes on whether or not the window took it, and waits for it at most two seconds.
+  `crates/purlis-core/src/secrets/tells.rs`) before it goes on, and waits for it at most two
+  seconds. The window keeps it as digests and never as itself, and nothing is written down on the
+  way.
+  - **`purlis secret get --reveal` prints a value in a chat only once the window took it.** It says
+    to try again otherwise. A command that hands a value on without printing it goes on either way.
+  - **What is told is masked on a phone and nowhere else.** The lines the window shows the person,
+    an ask's among them, are as they were without it.
+  - **It is bounded**: 256 values and 128 KiB from one chat, 512 KiB from all of them, 32 KiB each.
+    A told value is known by 16 bytes together of it, or whole where it is shorter, so a text is
+    gone over a fixed number of times however many there are.
 
 ## What this costs
 

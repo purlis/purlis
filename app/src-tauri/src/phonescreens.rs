@@ -56,6 +56,9 @@ const BETWEEN_SCREENS: Duration = Duration::from_millis(500);
 /// goes on writing over a screen that is slow to mask takes a fifth of one processor at most.
 const RESTS_FOR: u32 = 4;
 
+/// The most time one screen is masked in: one that takes longer is opened on the computer.
+const MASKED_WITHIN: Duration = Duration::from_secs(5);
+
 /// How often the chat, its run and its size are looked at again while nothing is written.
 const LOOKS_AGAIN: Duration = Duration::from_millis(250);
 
@@ -181,7 +184,7 @@ impl Drawn {
         if !self.whole || self.engine.is_none() {
             return None;
         }
-        // A value learned is masked at once.
+        // What a value learned may hide is not waited for to stop moving.
         if self.learned {
             return Some(now);
         }
@@ -486,7 +489,7 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
     };
     grid.rows.drain(..grid.history - above);
     grid.history = above;
-    match screen::masked(&grid) {
+    match screen::masked_by(&grid, Instant::now() + MASKED_WITHIN) {
         Screen::Shown(shown) => PhoneScreen::Shown {
             rows: shown.rows,
             columns: shown.columns,
@@ -501,9 +504,16 @@ fn masked(mut grid: Grid, learned: u64) -> PhoneScreen {
 }
 
 /// **The page `page` of `terminal`'s history**, masked together with the screen: none where it
-/// cannot be shown to a phone. Whether it may be read at all is the caller's to have asked.
-pub(crate) fn history(terminal: &dyn Terminal, page: Option<PhonePage>) -> Option<PhoneRead> {
-    history_masked_by(terminal, page, &mut screen::masked)
+/// cannot be shown to a phone, or is not masked by `until`. Whether it may be read at all is the
+/// caller's to have asked.
+pub(crate) fn history(
+    terminal: &dyn Terminal,
+    page: Option<PhonePage>,
+    until: Instant,
+) -> Option<PhoneRead> {
+    history_masked_by(terminal, page, &mut |grid| {
+        screen::masked_by(grid, until + MASKED_WITHIN)
+    })
 }
 
 /// [`history`], masked by `mask`: again where this process learned a value meanwhile, which the
@@ -819,7 +829,7 @@ mod tests {
             let looked = Arc::clone(&looked);
             std::thread::spawn(move || {
                 follow_masked_by(&*terminal, &following, &mut |_| true, &mut |grid, _| {
-                    // A value another test learns is looked for at once, and starts no wait.
+                    // A screen is masked again at once where another test learns a value as it is.
                     let knew = seen::generation();
                     looked.lock().unwrap().push((Instant::now(), knew));
                     std::thread::sleep(took);
@@ -838,12 +848,46 @@ mod tests {
         watching.join().unwrap();
 
         let looked = looked.lock().unwrap();
-        assert!(looked.len() >= 2, "it was looked at as it wrote");
-        for two in looked.windows(2) {
-            if two[0].1 == two[1].1 {
-                assert!(two[1].0 - two[0].0 >= took * RESTS_FOR, "{looked:?}");
-            }
+        let pairs: Vec<_> = looked
+            .windows(2)
+            .filter(|two| two[0].1 == two[1].1)
+            .collect();
+        assert!(
+            !pairs.is_empty(),
+            "it was looked at as it wrote: {looked:?}"
+        );
+        for two in pairs {
+            assert!(two[1].0 - two[0].0 >= took * RESTS_FOR, "{looked:?}");
         }
+    }
+
+    #[test]
+    fn a_screen_is_looked_at_no_sooner_for_a_value_learned_than_for_what_is_written() {
+        let size = Size {
+            columns: 80,
+            rows: 24,
+        };
+        let now = Instant::now();
+        let drawn = |learned| Drawn {
+            engine: Some(AlacrittyEngine::new(size, 0)),
+            whole: true,
+            moved: Some((now, now)),
+            learned,
+            ..Drawn::default()
+        };
+        let later = now + Duration::from_secs(60);
+        assert_eq!(drawn(false).due(now, Some(later)), Some(later));
+        assert_eq!(drawn(true).due(now, Some(later)), Some(later));
+        // With nothing to wait for, one is masked without waiting for the screen to be still.
+        assert_eq!(drawn(true).due(now, None), Some(now));
+        assert_eq!(drawn(false).due(now, None), Some(now + QUIET_FOR));
+    }
+
+    #[test]
+    fn a_history_not_masked_by_its_time_is_not_shown() {
+        let read = |until| history(&after_rows(10, "last"), None, until);
+        assert_eq!(read(Instant::now()), None);
+        assert!(read(Instant::now() + Duration::from_secs(600)).is_some());
     }
 
     #[test]
@@ -1165,7 +1209,7 @@ mod tests {
     }
 
     fn page(terminal: &Fake, page: Option<PhonePage>) -> (Vec<String>, Option<u64>) {
-        match history(terminal, page) {
+        match history(terminal, page, Instant::now() + Duration::from_secs(600)) {
             Some(PhoneRead::History { rows, earlier }) => (rows, earlier),
             other => panic!("no page: {other:?}"),
         }

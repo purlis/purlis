@@ -23,7 +23,8 @@ shown. In a long chat something is nearly always in doubt, so the phone showed n
 - **Nothing is shown** where eight looks do not reach that, where a column is more than is
   searched, or where purlis could not remember a value it read.
 - **A screen that is slow to look through is looked at less often**: the next look waits four times
-  as long as the last one took.
+  as long as the last one took, for a value learned meanwhile too. One not looked through in five
+  seconds, or a page of history in ten, is not shown.
 
 ## A report, and a file's change
 
@@ -34,7 +35,8 @@ shown. In a long chat something is nearly always in doubt, so the phone showed n
   find something in what is left. A report is then not shown. A file's change shows each of its lines
   as a mask, and the other files are shown.
 - **The changes are too large** where the time there is passes, and nothing is looked for after it.
-- **The one line a list shows of a chat** is a mask where that line is in doubt, and the chat stays
-  in the list.
+- **The one line a list shows of a chat** is a mask where that line is in doubt, or where the list's
+  lines took longer than five seconds together, and the chat stays in the list.
+- **A report** not masked in ten seconds is not shown.
 
 An entry of a conversation is still withheld alone, as ADR 0138 has it.

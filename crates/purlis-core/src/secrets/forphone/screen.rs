@@ -28,11 +28,13 @@
 
 use std::ops::Range;
 use std::sync::OnceLock;
+use std::time::Instant;
 
 use regex::Regex;
 
 use crate::engine::{Grid, Row};
 
+use super::spelled::is_past;
 use super::{
     MASK, Masks, Process, draws_nothing, keys, squeezed, squeezed_by, stands_at_a_words_edge,
     to_mask_by_line,
@@ -120,7 +122,13 @@ impl std::fmt::Debug for Shown {
 
 /// **`grid` masked for a phone**, its history and its screen together.
 pub fn masked(grid: &Grid) -> Screen {
-    masked_with(grid, &Process)
+    masked_with_by(grid, &Process, None)
+}
+
+/// **[`masked`], done by `until`**, or [`Screen::Withheld`]. The time is looked at between one pass
+/// over the rows and the next.
+pub fn masked_by(grid: &Grid, until: Instant) -> Screen {
+    masked_with_by(grid, &Process, Some(until))
 }
 
 /// One character of the text searched, and the cell it is drawn in.
@@ -252,10 +260,10 @@ fn more_of_it(rows: &[Row], row: usize) -> Vec<usize> {
 
 /// **Looks through `rows` once**: what a mask hides, and which rows hold something found that none
 /// does. `None` where the doubt has no rows to be kept to.
-fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
+fn look(rows: &[Row], masks: &dyn Masks, until: Option<Instant>) -> Option<Looked> {
     let (text, drawn) = text_of(rows);
     let mut hidden = vec![false; text.len()];
-    for span in to_mask_by_line(&text, masks, None)?
+    for span in to_mask_by_line(&text, masks, until)?
         .into_iter()
         .chain(web_tokens(&text))
     {
@@ -283,6 +291,9 @@ fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
         .chain(shapes_over_rows(&joined, &lines))
         .flatten()
         .for_each(|byte| doubts(from[byte]));
+    if is_past(until) {
+        return None;
+    }
     // Again without what a banner or a comment draws at a row's edges.
     let (edgeless, edgeless_from, edgeless_lines) = squeezed_by(&text, stands_at_a_words_edge);
     shapes_over_rows(&edgeless, &edgeless_lines)
@@ -293,6 +304,9 @@ fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
         .into_iter()
         .flatten()
         .for_each(&mut doubts);
+    if is_past(until) {
+        return None;
+    }
     in_doubt.extend((0..rows.len()).filter(|row| holds_a_control(&rows[*row])));
     in_doubt.sort_unstable();
     in_doubt.dedup();
@@ -328,7 +342,12 @@ fn look(rows: &[Row], masks: &dyn Masks) -> Option<Looked> {
     })
 }
 
+#[cfg(test)]
 pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
+    masked_with_by(grid, masks, None)
+}
+
+fn masked_with_by(grid: &Grid, masks: &dyn Masks, until: Option<Instant>) -> Screen {
     if grid.size.rows > MOST_ROWS || grid.size.columns > MOST_COLUMNS {
         return Screen::TooLarge;
     }
@@ -341,7 +360,7 @@ pub(super) fn masked_with(grid: &Grid, masks: &dyn Masks) -> Screen {
     let mut whole = vec![false; left.len()];
     let mut looks = 0;
     let (drawn, hidden) = loop {
-        let Some(looked) = look(&left, masks) else {
+        let Some(looked) = look(&left, masks, None.and(until)) else {
             return Screen::Withheld;
         };
         if looked.in_doubt.is_empty() {
@@ -626,6 +645,15 @@ mod tests {
         // A cell keeps the tab that was written into it.
         grid.rows[1].cells[2].c = '\t';
         assert!(!rows(shown_of(&grid)).contains(&MASK.to_owned()));
+    }
+
+    #[test]
+    fn a_grid_not_masked_by_its_time_is_not_shown() {
+        let grid = grid_of(40, 6, "a line\r\nanother line");
+        let by = |until| masked_with_by(&grid, &Values::of(&[VALUE]), Some(until));
+        assert_eq!(by(Instant::now()), Screen::Withheld);
+        let later = Instant::now() + std::time::Duration::from_secs(600);
+        assert_eq!(rows(by(later)), ["a line", "another line"]);
     }
 
     #[test]

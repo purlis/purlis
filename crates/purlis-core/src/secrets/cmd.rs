@@ -173,8 +173,8 @@ fn provider_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, V
     }
 }
 
-/// The value the vault's own provider holds under `key`, remembered as read, by the app too where
-/// this runs in a chat ([`super::tells`]).
+/// The value the vault's own provider holds under `key`, remembered as read, and told to the app
+/// where this runs in a chat ([`super::tells`]).
 fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, VaultError> {
     let value = match v.provider.as_str() {
         "keyring" => keyring::get(ctx, v, key),
@@ -565,6 +565,10 @@ pub fn get(ctx: &Ctx, vault: &str, key: &str, reveal: bool, force: bool, io: &mu
                 .into(),
         ));
         return 2;
+    }
+    if let Err(e) = super::tells::before_it_is_printed(ctx, &value) {
+        io.say(Say::Err(e.said()));
+        return 1;
     }
     trace_secret_use(
         ctx,

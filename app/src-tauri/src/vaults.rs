@@ -450,13 +450,13 @@ pub(crate) fn read_here_for_chat(
 }
 
 /// **Remembers the value a `purlis` command read, or stored, in a chat**
-/// ([`purlis_core::hookwire::Ask::VaultValueRead`], #9917), as one this app read itself: masked
-/// from now on wherever a chat's words are shown, and never kept as itself.
+/// ([`purlis_core::hookwire::Ask::VaultValueRead`], #9917): masked from now on in what a phone is
+/// shown (`purlis_core::secrets::seen::tell`), and never kept as itself.
 ///
 /// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
-/// be told (`purlis_core::secrets::tells::may_be_told`), and one more than
-/// [`VALUES_A_CHAT_TELLS`] different ones from one chat, which the app's log then says by its
-/// chat alone.
+/// be told (`purlis_core::secrets::tells::may_be_told`), and one past what is kept of one chat
+/// ([`VALUES_A_CHAT_TELLS`], [`BYTES_A_CHAT_TELLS`]) or of all of them, which the app's log then
+/// says by its chat alone.
 pub(crate) fn value_read_in_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultValueReadAsk,
@@ -479,38 +479,59 @@ pub(crate) fn value_read_in_chat(
     if seen::knows(&read.value) {
         return said();
     }
-    if !held.values_told().takes(read.chat) {
-        tracing::warn!(
-            target: "purlis::vaults",
-            chat = read.chat,
-            "chat {} read more different vault values than purlis remembers of one chat",
-            read.chat,
-        );
-        return no("this chat has read more different values than purlis remembers of one chat");
+    if held.values_told().takes(read.chat, read.value.len()) {
+        return said();
     }
-    seen::remember(&read.value);
-    said()
+    tracing::warn!(
+        target: "purlis::vaults",
+        chat = read.chat,
+        "chat {} read more vault values than purlis keeps to mask",
+        read.chat,
+    );
+    no("this chat has read more values than purlis keeps to mask, so read it in a new chat")
 }
 
 /// The most different values one chat may tell this app of (#9917): each is kept as digests for as
-/// long as the app runs, so a chat that reads in a loop must not fill its memory.
-const VALUES_A_CHAT_TELLS: usize = 512;
+/// long as the app runs.
+const VALUES_A_CHAT_TELLS: usize = 256;
 
-/// How many values each chat of a project told this app of.
+/// The most bytes the values one chat told are together. What is kept of a value grows with them.
+const BYTES_A_CHAT_TELLS: usize = 128 * 1024;
+
+/// How many values each chat of a project told this app of, and their bytes together.
 #[derive(Default)]
-pub(crate) struct ValuesTold(std::sync::Mutex<std::collections::BTreeMap<u32, usize>>);
+pub(crate) struct ValuesTold(std::sync::Mutex<std::collections::BTreeMap<u32, (usize, usize)>>);
 
 impl ValuesTold {
-    /// Whether one more is taken of chat `chat`, and counts it.
-    fn takes(&self, chat: u32) -> bool {
+    /// Whether one more, of `bytes`, is taken of chat `chat`, and counts it.
+    fn takes(&self, chat: u32, bytes: usize) -> bool {
         let mut chats = self
             .0
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let told = chats.entry(chat).or_default();
-        let takes = *told < VALUES_A_CHAT_TELLS;
-        *told += usize::from(takes);
+        let (values, together) = chats.entry(chat).or_default();
+        let takes = *values < VALUES_A_CHAT_TELLS * 1000
+            && together.saturating_add(bytes) <= BYTES_A_CHAT_TELLS * 1000;
+        if takes {
+            *values += 1;
+            *together += bytes;
+        }
         takes
+    }
+}
+
+#[cfg(test)]
+mod told_tests {
+    use super::*;
+
+    #[test]
+    fn a_chat_tells_so_many_values_and_so_many_bytes_and_another_chat_its_own() {
+        let told = ValuesTold::default();
+        assert!((0..VALUES_A_CHAT_TELLS).all(|_| told.takes(1, 20)));
+        assert!(!told.takes(1, 20), "one more value");
+        assert!(told.takes(2, BYTES_A_CHAT_TELLS));
+        assert!(!told.takes(2, 1), "one more byte");
+        assert!(told.takes(3, 20));
     }
 }
 

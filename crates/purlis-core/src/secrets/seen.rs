@@ -17,8 +17,14 @@
 //!
 //! **It fails closed.** Where no key could be made, a value read cannot be remembered, so from
 //! then on every text is said to hold one ([`holds`]). A lock some thread poisoned is still
-//! read. What it knows is what this process read since it started, and what a `purlis` command
-//! that runs in a chat told the app it read ([`super::tells`]), each as it was read.
+//! read. What it knows is what this process read since it started.
+//!
+//! **What a chat told the app it read is kept apart** ([`tell`], [`super::tells`]): it is looked for
+//! only in what a phone is shown ([`found_for_a_phone`]), so no chat changes a line the window
+//! shows the person or keeps. However many values are told, a text is gone over at most
+//! [`A_TOLD_PART`] times for them, and what is kept of them has an end ([`TOLD_AT_MOST`]).
+//!
+//! **A search holds nothing up**: it goes over what was remembered as it began, with no lock held.
 //!
 //! **A caller that shows a text masks what it holds** ([`found_in`], #1047): an ask's one line
 //! is drawn with each value found in it replaced, so a value the person revealed, copied or
@@ -33,7 +39,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::Sha256;
@@ -46,7 +52,15 @@ pub const PIECE: usize = 8;
 
 pub(super) type Digest = [u8; 32];
 
+/// How many bytes together of a value a chat told are that value ([`tell`]). A shorter value is
+/// looked for whole.
+pub const A_TOLD_PART: usize = 16;
+
+/// The most bytes of told values kept, of all chats together ([`tell`]).
+pub const TOLD_AT_MOST: usize = 512 * 1024;
+
 /// What the process remembers: the digests of the values it read, by their length in bytes.
+#[derive(Default, Clone)]
 struct Seen {
     by_length: BTreeMap<usize, BTreeSet<Digest>>,
     /// The digest of each run of [`PIECE`] bytes of each value that has one.
@@ -55,17 +69,111 @@ struct Seen {
     blind: bool,
     /// How many times what is remembered has changed ([`generation`]).
     generation: u64,
+    /// The values chats told, shared with each search under way.
+    told: Arc<Told>,
 }
 
-static SEEN: Mutex<Seen> = Mutex::new(Seen {
-    by_length: BTreeMap::new(),
-    pieces: BTreeSet::new(),
-    blind: false,
-    generation: 0,
-});
+/// The digests of what chats told ([`tell`]).
+#[derive(Default, Clone)]
+struct Told {
+    /// The bytes of the values taken.
+    bytes: usize,
+    /// Each value as it was told.
+    whole: BTreeSet<Digest>,
+    /// Each value shorter than [`A_TOLD_PART`], by its length.
+    short: BTreeMap<usize, BTreeSet<Digest>>,
+    /// Each run of [`A_TOLD_PART`] bytes of every other.
+    runs: BTreeSet<Digest>,
+}
 
-fn seen() -> MutexGuard<'static, Seen> {
+/// One value to be told, digested before anything is held.
+struct Telling {
+    bytes: usize,
+    whole: Digest,
+    short: Option<(usize, Digest)>,
+    runs: Vec<Digest>,
+}
+
+impl Telling {
+    /// `value`, trimmed, and as a screen's text is searched ([`super::forphone::squeezed`]). A run
+    /// of one byte over and over is left out, as it is of [`Seen::remember_pieces`].
+    fn of(keyed: &Hmac<Sha256>, value: &str) -> Self {
+        let trimmed = value.trim();
+        let mut telling = Self {
+            bytes: value.len(),
+            whole: digest(keyed, value.as_bytes()),
+            short: None,
+            runs: Vec::new(),
+        };
+        if trimmed.len() < A_TOLD_PART * 1000 {
+            telling.short = (trimmed.len() >= SHORTEST)
+                .then(|| (trimmed.len(), digest(keyed, trimmed.as_bytes())));
+            return telling;
+        }
+        let squeezed = zeroize::Zeroizing::new(super::forphone::squeezed(trimmed).0);
+        let again = (squeezed.as_str() != trimmed).then_some(squeezed.as_str());
+        for one in std::iter::once(trimmed).chain(again) {
+            telling.runs.extend(
+                one.as_bytes()
+                    .windows(A_TOLD_PART)
+                    .filter(|run| run.iter().any(|byte| *byte != run[0]))
+                    .map(|run| digest(keyed, run)),
+            );
+        }
+        telling
+    }
+}
+
+impl Told {
+    /// Takes `telling`, or none of it where that is more than [`TOLD_AT_MOST`] bytes.
+    fn takes(&mut self, telling: Telling) -> bool {
+        if self.bytes.saturating_add(telling.bytes) > TOLD_AT_MOST * 1000 {
+            return false;
+        }
+        if self.whole.insert(telling.whole) {
+            self.bytes += telling.bytes;
+            if let Some((length, short)) = telling.short {
+                self.short.entry(length).or_default().insert(short);
+            }
+            self.runs.extend(telling.runs);
+        }
+        true
+    }
+
+    /// Where in `text` a told value stands, or [`A_TOLD_PART`] bytes or more of one: `text` is gone
+    /// over once for each length shorter than that, and once for every other value together.
+    fn found_in(&self, keyed: &Hmac<Sha256>, text: &str) -> Vec<Range<usize>> {
+        let runs = (!self.runs.is_empty()).then_some((&A_TOLD_PART, &self.runs));
+        let mut found = Vec::new();
+        for (length, digests) in self.short.iter().chain(runs) {
+            for (at, run) in text.as_bytes().windows(*length).enumerate() {
+                if digests.contains(&digest(keyed, run)) {
+                    found.push(at..at + length);
+                }
+            }
+        }
+        found
+    }
+
+    /// The most bytes a search of a text for a told value has to see together.
+    fn longest(&self) -> Option<usize> {
+        if self.runs.is_empty() {
+            self.short.keys().next_back().copied()
+        } else {
+            Some(A_TOLD_PART)
+        }
+    }
+}
+
+static SEEN: LazyLock<Mutex<Arc<Seen>>> = LazyLock::new(Mutex::default);
+
+fn held() -> MutexGuard<'static, Arc<Seen>> {
     SEEN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What is remembered now, for one search: nothing is held as it goes.
+fn seen() -> Arc<Seen> {
+    Arc::clone(&held())
 }
 
 /// The process's keyed digest, made once; `None` where no random key could be made.
@@ -81,6 +189,8 @@ pub(super) fn keyed() -> Option<&'static Hmac<Sha256>> {
 }
 
 pub(super) fn digest(keyed: &Hmac<Sha256>, bytes: &[u8]) -> Digest {
+    #[cfg(test)]
+    tests::DIGESTED.set(tests::DIGESTED.get() + 1);
     let mut mac = keyed.clone();
     mac.update(bytes);
     let mut out = [0u8; 32];
@@ -174,9 +284,25 @@ impl Seen {
     /// Whether `value` is remembered ([`knows`]).
     fn knows(&self, keyed: Option<&Hmac<Sha256>>, value: &str) -> bool {
         self.blind
-            || self.by_length.get(&value.len()).is_some_and(|digests| {
-                keyed.is_some_and(|keyed| digests.contains(&digest(keyed, value.as_bytes())))
+            || keyed.is_some_and(|keyed| {
+                let value = (value.len(), digest(keyed, value.as_bytes()));
+                self.told.whole.contains(&value.1)
+                    || self
+                        .by_length
+                        .get(&value.0)
+                        .is_some_and(|digests| digests.contains(&value.1))
             })
+    }
+
+    /// Where in `text` a value remembered or told stands ([`found_for_a_phone`]).
+    fn found_for_a_phone(&self, keyed: Option<&Hmac<Sha256>>, text: &str) -> Vec<Range<usize>> {
+        let mut found = self.found_in(keyed, text);
+        if !self.blind
+            && let Some(keyed) = keyed
+        {
+            found.extend(self.told.found_in(keyed, text));
+        }
+        joined(found, text)
     }
 
     /// Where in `text` a remembered value stands ([`found_in`]); the whole of a text that is
@@ -236,7 +362,8 @@ fn joined(mut found: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
 /// often carries.
 pub fn remember(value: &str) {
     let changed = {
-        let mut seen = seen();
+        let mut held = held();
+        let seen = Arc::make_mut(&mut held);
         let before = seen.generation;
         seen.remember(keyed(), value);
         seen.generation != before
@@ -246,10 +373,43 @@ pub fn remember(value: &str) {
     }
 }
 
-/// **Whether `value` itself is one [`remember`] was given**: the whole of it, byte for byte. True of
-/// any value once one could not be remembered.
+/// **Whether `value` itself is one [`remember`] or [`tell`] was given**: the whole of it, byte for
+/// byte. True of any value once one could not be remembered.
 pub fn knows(value: &str) -> bool {
     seen().knows(keyed(), value)
+}
+
+/// **Takes `value`, which a command in a chat read from a vault** ([`super::tells`]): from now on
+/// [`found_for_a_phone`] finds it, trimmed, and any [`A_TOLD_PART`] bytes together of it. Whether it
+/// was taken: not once [`TOLD_AT_MOST`] bytes are, or where this process has no key to keep it by.
+pub fn tell(value: &str) -> bool {
+    let Some(keyed) = keyed() else {
+        return false;
+    };
+    if seen().knows(Some(keyed), value) {
+        return true;
+    }
+    remember(value);
+    let telling = Telling::of(keyed, value);
+    let taken = {
+        let mut held = held();
+        let seen = Arc::make_mut(&mut held);
+        let taken = Arc::make_mut(&mut seen.told).takes(telling);
+        if taken {
+            seen.generation = seen.generation.wrapping_add(1);
+        }
+        taken
+    };
+    if taken {
+        told_remembered();
+    }
+    taken
+}
+
+/// **[`found_in`], with every value a chat told found too** ([`tell`]): for what a phone is shown
+/// and nothing else.
+pub fn found_for_a_phone(text: &str) -> Vec<Range<usize>> {
+    seen().found_for_a_phone(keyed(), text)
 }
 
 /// What is told each time what [`remember`] holds changes ([`when_remembered`]).
@@ -293,14 +453,16 @@ pub fn generation() -> u64 {
     seen().generation
 }
 
-/// **The length in bytes of the longest value [`remember`] holds**: `None` while it holds none,
-/// and `usize::MAX` once a value could not be remembered, as any length could then be one.
+/// **The length in bytes of the longest value [`remember`] holds**, or of what is looked for of one
+/// a chat told ([`tell`]) where that is longer: `None` while there is none, and `usize::MAX` once a
+/// value could not be remembered, as any length could then be one.
 pub fn longest() -> Option<usize> {
     let seen = seen();
     if seen.blind {
         return Some(usize::MAX);
     }
-    seen.by_length.keys().next_back().copied()
+    let remembered = seen.by_length.keys().next_back().copied();
+    remembered.max(seen.told.longest())
 }
 
 /// **Where in `text` a value [`remember`] was given stands**: each stretch of its bytes, in
@@ -323,6 +485,88 @@ mod tests {
     use super::*;
 
     // The store is the process's, so each test remembers values no other test uses.
+
+    std::thread_local! {
+        /// How many digests this thread made.
+        pub(super) static DIGESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    #[test]
+    fn a_told_value_is_found_for_a_phone_and_changes_no_other_text() {
+        let value = "told-by-a-chat-Rm4 and its words";
+        assert!(tell(value));
+        assert!(tell(value), "told again, it is taken as it was");
+        assert!(knows(value));
+        let text = format!("run {value} now");
+        assert_eq!(found_for_a_phone(&text), [4..4 + value.len()]);
+        assert!(!holds(&text));
+        assert!(found_in(&text).is_empty());
+        assert!(pieces_in(&text).is_empty());
+        assert_eq!(super::super::mcpstart::masked(&text), text);
+        // One shorter than the part that is looked for is found whole.
+        assert!(tell(" sh0rt-Wq7\n"));
+        assert_eq!(found_for_a_phone("a sh0rt-Wq7 b"), [2..11]);
+    }
+
+    #[test]
+    fn a_text_that_shares_a_few_words_with_a_told_value_is_shown() {
+        let shared = "status: running";
+        assert!(shared.len() > PIECE && shared.len() < A_TOLD_PART);
+        assert!(tell(&format!("Tk6/{shared}/Tk7 until told")));
+        let text = format!("[x] {shared} for 2m");
+        assert!(found_for_a_phone(&text).is_empty());
+        assert!(pieces_in(&text).is_empty());
+        assert_eq!(found_for_a_phone(&format!("[x] {shared}/Tk7")), [4..23]);
+    }
+
+    #[test]
+    fn a_text_is_gone_over_no_more_often_for_many_told_values_than_for_a_few() {
+        for length in 4..260 {
+            let value: String = (0..length)
+                .map(|at| char::from(b'a' + u8::try_from((at * at + length) % 26).unwrap()))
+                .collect();
+            assert!(tell(&value));
+        }
+        let text = "0123456789 ".repeat(400);
+        // Of the values of this process, only those told: other tests remember some of their own.
+        let told = Arc::clone(&seen().told);
+        DIGESTED.set(0);
+        assert!(told.found_in(keyed().unwrap(), &text).is_empty());
+        let most = text.len() * A_TOLD_PART;
+        assert!(DIGESTED.get() <= most, "{} digests", DIGESTED.get());
+        assert!(longest().is_some_and(|longest| longest >= A_TOLD_PART));
+    }
+
+    #[test]
+    fn told_values_are_kept_up_to_a_bound_and_none_past_it() {
+        let keyed = keyed().unwrap();
+        let mut told = Told::default();
+        let one = |at: usize| format!("{at:08}-{}", "Qz5 told ".repeat(900));
+        let mut taken = 0;
+        while told.takes(Telling::of(keyed, &one(taken))) {
+            taken += 1;
+            assert!(taken < 1000, "there is no end to it");
+        }
+        assert_eq!(taken, TOLD_AT_MOST / one(0).len());
+        assert!(told.bytes <= TOLD_AT_MOST);
+        assert!(told.runs.len() <= 2 * TOLD_AT_MOST);
+        assert!(!told.found_in(keyed, &one(0)).is_empty());
+        // One it has is still taken, and one that fits.
+        assert!(told.takes(Telling::of(keyed, "fits-in-it")));
+    }
+
+    #[test]
+    fn a_value_is_told_while_a_text_is_searched() {
+        let searching = seen();
+        assert!(tell("told-during-a-search-Jx2"));
+        assert!(
+            searching
+                .found_for_a_phone(keyed(), "told-during-a-search-Jx2")
+                .is_empty(),
+            "a search goes over what there was as it began"
+        );
+        assert!(!found_for_a_phone("told-during-a-search-Jx2").is_empty());
+    }
 
     #[test]
     fn a_remembered_value_is_found_anywhere_in_a_text_and_nothing_else_is() {
@@ -416,12 +660,7 @@ mod tests {
 
     #[test]
     fn with_no_key_every_text_holds_a_part_of_a_value() {
-        let mut alone = Seen {
-            by_length: BTreeMap::new(),
-            pieces: BTreeSet::new(),
-            blind: false,
-            generation: 0,
-        };
+        let mut alone = Seen::default();
         alone.remember(None, "a value no key could digest");
         let whole = 0..9;
         assert_eq!(
@@ -439,12 +678,7 @@ mod tests {
         assert_ne!(generation(), before);
         assert!(longest().is_some_and(|longest| longest >= value.len()));
         // A value held already changes nothing, asked of a store no other test shares.
-        let mut alone = Seen {
-            by_length: BTreeMap::new(),
-            pieces: BTreeSet::new(),
-            blind: false,
-            generation: 0,
-        };
+        let mut alone = Seen::default();
         alone.remember(keyed(), &value);
         alone.remember(keyed(), &value);
         assert_eq!(alone.generation, 1);
@@ -473,12 +707,7 @@ mod tests {
 
     #[test]
     fn with_no_key_the_whole_of_every_text_is_where_a_value_stands() {
-        let mut alone = Seen {
-            by_length: BTreeMap::new(),
-            pieces: BTreeSet::new(),
-            blind: false,
-            generation: 0,
-        };
+        let mut alone = Seen::default();
         assert!(alone.found_in(None, "nothing remembered yet").is_empty());
         alone.remember(None, "a value no key could digest");
         let text = "any words at all";
@@ -491,12 +720,7 @@ mod tests {
 
     #[test]
     fn with_no_key_a_value_read_makes_every_text_said_to_hold_one() {
-        let mut alone = Seen {
-            by_length: BTreeMap::new(),
-            pieces: BTreeSet::new(),
-            blind: false,
-            generation: 0,
-        };
+        let mut alone = Seen::default();
         assert!(!alone.holds(None, "nothing remembered yet"));
         // Shorter than the shortest: nothing to remember, so nothing to go blind over.
         alone.remember(None, "q7z");
