@@ -62,6 +62,11 @@ impl Budget {
             until: now + within,
         }
     }
+
+    /// Whether its time has run out at `now`.
+    pub(crate) fn is_spent(&self, now: Instant) -> bool {
+        now >= self.until
+    }
 }
 
 /// What a failure does to its send: the design's §3.1.

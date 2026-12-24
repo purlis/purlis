@@ -1408,6 +1408,7 @@ fn a_moves_work_whose_link_ends_after_every_byte_has_gone_says_the_runner_may_ha
         ThisTry {
             named: None,
             left: Duration::MAX,
+            shown: None,
         },
     );
     host.released.store(true, Ordering::SeqCst);

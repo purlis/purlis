@@ -236,6 +236,8 @@ pub(crate) struct ThisTry {
     pub(crate) named: Option<Resumable>,
     /// How much of the time all the send's tries share is left.
     pub(crate) left: Duration,
+    /// Where it says how far it has got to the starts that wait on it (#10411), where any may.
+    pub(crate) shown: Option<crate::runnercode::Shown>,
 }
 
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
@@ -286,6 +288,13 @@ impl SendHeld {
             self.moved = named.moved;
         }
         self
+    }
+
+    /// This try, told to the starts that wait on its send (#10411).
+    fn is_shown(&self, shown: Option<&crate::runnercode::Shown>) {
+        if let Some(shown) = shown {
+            shown.goes(&self.moved, self.bytes, self.within);
+        }
     }
 
     /// A host's own bounds, which no limit moves: a moving chat's conversation.
@@ -2004,6 +2013,8 @@ pub(crate) struct NotSent {
     pub(crate) code: String,
     /// Every byte of it had gone to the host when it failed.
     pub(crate) went: bool,
+    /// The commits a runner that refused it said it lacks (`missing_base`, 1.109), if any.
+    pub(crate) lacks: Vec<String>,
 }
 
 impl NotSent {
@@ -2029,6 +2040,7 @@ impl From<String> for NotSent {
             reached: false,
             code: String::new(),
             went: false,
+            lacks: Vec::new(),
         }
     }
 }
@@ -2064,6 +2076,10 @@ fn code_not_sent(why: session::CallError) -> NotSent {
     let code = why
         .refusal()
         .map_or_else(String::new, |refusal| refusal.code.clone());
+    let lacks = why
+        .refusal()
+        .and_then(|refusal| refusal.data.as_ref())
+        .map_or_else(Vec::new, |data| data.oids.clone());
     // The link ended before the host answered (#8495).
     let ended = matches!(why, session::CallError::Closed(_));
     NotSent {
@@ -2074,6 +2090,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         reached: false,
         code,
         went: false,
+        lacks,
     }
 }
 
@@ -3165,6 +3182,18 @@ impl HostLink {
         was_cancelled() || self.has_ended() || self.shared.runner_gave_up.load(Ordering::SeqCst)
     }
 
+    /// **Why a start stops waiting on another chat's send over this link's runner** (#10411): the
+    /// person's Cancel of this thread's start, or this link's own end, as [`Self::no_send_goes_on`]
+    /// has it. `None` while it may wait on.
+    pub(crate) fn stops_a_wait(&self) -> Option<NotSent> {
+        if was_cancelled() {
+            return Some(NotSent::from(Cancelled::Midway));
+        }
+        self.no_send_goes_on().then(|| {
+            ended_said("the link to the runner ended while another chat was sending it".to_owned())
+        })
+    }
+
     /// Whether the host says the link to the runner is down.
     pub(crate) fn runner_link_is_down(&self) -> bool {
         self.shared.runner_down.load(Ordering::SeqCst)
@@ -3759,6 +3788,7 @@ impl HostLink {
         let whole = ThisTry {
             named: None,
             left: Duration::MAX,
+            shown: None,
         };
         self.send_code_within(project, repo, refs, checkout, bundle, Vec::new(), whole)
     }
@@ -3777,7 +3807,7 @@ impl HostLink {
         shallow: Vec<String>,
         this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
-        let ThisTry { named, left } = this;
+        let ThisTry { named, left, shown } = this;
         if self.version() < MOVES_CODE {
             return Err(moves_no_code().into());
         }
@@ -3798,6 +3828,7 @@ impl HostLink {
         // What the start's progress says of its time left (#9928): this try's share of the
         // pool's Code send time.
         step.gives_up_within(held.within);
+        held.is_shown(shown.as_ref());
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
@@ -3861,6 +3892,7 @@ impl HostLink {
             .held_for_a_send(bundle)?
             .named(this.named)
             .within_at_most(this.left);
+        held.is_shown(this.shown.as_ref());
         let given = held.given;
         self.write_on_a_stream(bundle, held, move |client, transfer| {
             Box::pin(async move {
@@ -5778,10 +5810,6 @@ pub struct HostedSessions {
     kept_on_the_runner: bool,
     /// What the runner held of each repository after the window last sent it (#2046).
     sent: Arc<crate::runnercode::Sent>,
-    /// **Held for the length of a code send, and never `held`** (#9612): one send of the project's
-    /// code at a time, where a start that comes meanwhile waits for it and sees it sent. Anything
-    /// else that asks for the link is answered meanwhile.
-    sending: Mutex<()>,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
@@ -5847,7 +5875,6 @@ impl HostedSessions {
             left_unread: std::sync::atomic::AtomicBool::new(false),
             kept_on_the_runner: false,
             sent: Arc::default(),
-            sending: Mutex::default(),
             skill_runs: Arc::default(),
             asks: Arc::default(),
         }
@@ -6039,12 +6066,24 @@ impl HostedSessions {
             return Ok(());
         }
         // **Never `held` across the send** (#9612): it is the lock every request for the link
-        // waits on, and a large send keeps it for minutes. Sends take turns on `sending`, and a
-        // start that waited there finds the code sent.
-        let _turn = lock(&self.sending);
-        if sent_on_it() {
-            return Ok(());
-        }
+        // waits on, and a large send keeps it for minutes. Sends of it take turns, and a start
+        // that waited for its own says how far the other's has got (#10411) and finds the code
+        // sent.
+        crate::runnercode::in_turn(link, project, "", crate::runnercode::not_sent, |turn| {
+            if sent_on_it() {
+                return Ok(());
+            }
+            self.sends_the_code_on(turn, link, project)
+        })
+    }
+
+    /// [`Self::sends_the_code`], on the turn of the project's own repository.
+    fn sends_the_code_on(
+        &self,
+        turn: &crate::runnercode::Turn,
+        link: &Arc<HostLink>,
+        project: &str,
+    ) -> Result<(), String> {
         // The hold the send is for. A hold made again on this link while it goes on
         // ([`held_on`]: a runner gone, or a start with the link down) forgets what was sent, and
         // the relay may hold the project on a runner that has none of it.
@@ -6061,7 +6100,7 @@ impl HostedSessions {
             // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds
             // may be the only copy of its task's work, which this machine's branches would move.
             if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
-                crate::runnercode::send(link, project, &self.root, "", &self.sent)?;
+                crate::runnercode::send_on(turn, link, project, &self.root, "", &self.sent)?;
             }
             match lock(&self.held).as_mut().filter(|on| on.on == link.id) {
                 Some(on) if Some(on.hold) == began_on => {

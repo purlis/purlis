@@ -54,6 +54,17 @@ fn committed(dir: &Path, file: &str, text: &str) -> String {
     git(dir, &["rev-parse", "HEAD"])
 }
 
+/// `bytes` bytes that do not compress, the same each time.
+fn noise(bytes: usize) -> Vec<u8> {
+    let mut seed: u64 = 9344;
+    (0..bytes)
+        .map(|_| {
+            seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (seed >> 56) as u8
+        })
+        .collect()
+}
+
 /// **The bytes of each bundle a runner took** (#7866), by the runner's own count: a send of
 /// nothing the runner lacks takes no bundle at all.
 #[derive(Clone, Default)]
@@ -673,14 +684,7 @@ impl World {
     /// **The project's own repository holds `bytes` that do not compress**, committed: its send
     /// carries at least that many.
     fn holds_bytes_that_do_not_compress(&self, bytes: usize) {
-        let mut seed: u64 = 9344;
-        let noise: Vec<u8> = (0..bytes)
-            .map(|_| {
-                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
-                (seed >> 56) as u8
-            })
-            .collect();
-        std::fs::write(self.root.join("noise.bin"), noise).unwrap();
+        std::fs::write(self.root.join("noise.bin"), noise(bytes)).unwrap();
         git(&self.root, &["add", "noise.bin"]);
         git(&self.root, &["commit", "-q", "-m", "noise"]);
     }
@@ -2109,6 +2113,7 @@ fn a_name_held_here_by_no_clone_work_moves_for_is_said_with_why() {
 #[test]
 fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first() {
     use crate::hostedsessions::NotSent;
+    use purlis_core::codelink::Cut;
     let have = vec!["953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned()];
     let refused = |why: &str| NotSent {
         refused: true,
@@ -2117,7 +2122,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     };
 
     let mut tries = Vec::new();
-    let here = super::whole_if_refused(&have, |have| {
+    let here = super::whole_if_refused(&have, Cut::Whole, |have, _| {
         tries.push(have.len());
         Err::<(), _>(NotSent::from("there is no room on this machine".to_owned()))
     });
@@ -2128,7 +2133,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     assert_eq!(tries, [1], "a failure here is not sent again");
 
     let mut tries = Vec::new();
-    let whole = super::whole_if_refused(&have, |have| {
+    let whole = super::whole_if_refused(&have, Cut::Whole, |have, _| {
         tries.push(have.len());
         if have.is_empty() {
             Ok(7)
@@ -2139,7 +2144,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     assert_eq!(whole, Ok(7));
     assert_eq!(tries, [1, 0], "left out, then whole");
 
-    let twice = super::whole_if_refused(&have, |have| {
+    let twice = super::whole_if_refused(&have, Cut::Whole, |have, _| {
         Err::<(), _>(refused(if have.is_empty() {
             "this runner takes no more code"
         } else {
@@ -2158,7 +2163,7 @@ fn only_a_refused_send_is_made_again_whole_and_a_second_refusal_keeps_the_first(
     );
 
     let mut tries = 0;
-    let nothing_left_out = super::whole_if_refused(&[], |_| {
+    let nothing_left_out = super::whole_if_refused(&[], Cut::Whole, |_, _| {
         tries += 1;
         Err::<(), _>(refused("this runner takes no more code"))
     });
@@ -2840,4 +2845,195 @@ async fn a_send_made_while_the_link_is_down_waits_for_link_back_and_is_taken() {
 
     sending.await.unwrap().expect("sent");
     assert!(world.taken.bundles() > before);
+}
+
+/// **A runner that refused a send for history below its own cut is sent it cut beside what it
+/// holds** (#10411), and whole only where that is refused too; one that lacks a commit it said it
+/// held is sent it whole at once.
+#[test]
+fn a_send_refused_for_history_below_a_cut_goes_beside_it_before_it_goes_whole() {
+    use crate::hostedsessions::NotSent;
+    use purlis_core::codelink::Cut;
+    let tip = "953ec40d20f02dbd1883899814e3e72e185f24b7".to_owned();
+    let below = "0d1d7fc32e5a947fbd92ee598033d85bfc445a50".to_owned();
+    let have = [tip.clone()];
+    let lacks = |oid: &String| NotSent {
+        refused: true,
+        code: "missing_base".to_owned(),
+        lacks: vec![oid.clone()],
+        ..NotSent::from("lacks a commit".to_owned())
+    };
+    let sends = |lacking: &String, lands: usize| {
+        let mut sent = Vec::new();
+        let answered = super::whole_if_refused(&have, Cut::Tips, |have, cut| {
+            sent.push((have.len(), cut));
+            if sent.len() == lands {
+                Ok(())
+            } else {
+                Err(lacks(lacking))
+            }
+        });
+        assert_eq!(answered, Ok(()));
+        sent
+    };
+
+    assert_eq!(
+        sends(&below, 2),
+        [(1, Cut::Tips), (1, Cut::TipsBesideHeld)]
+    );
+    assert_eq!(
+        sends(&below, 3),
+        [(1, Cut::Tips), (1, Cut::TipsBesideHeld), (0, Cut::Tips)]
+    );
+    assert_eq!(
+        sends(&tip, 2),
+        [(1, Cut::Tips), (0, Cut::Tips)],
+        "nothing is known of what it holds"
+    );
+}
+
+/// The bytes the clone's shared file holds in the tests of chats that start together: far past
+/// any difference between their branches, and past the two MiB a start says.
+const SHARED_BYTES: usize = 3 << 20;
+
+impl World {
+    /// **`many` branches of the clone `web`, each with a commit of its own**, cut from a `main`
+    /// that holds a large file, and one left behind at `main` itself: what dispatches started
+    /// together stand on. Each by its name and tip.
+    fn sibling_branches(&self, many: usize) -> Vec<(String, String)> {
+        let web = self.root.join("workspaces/app/web");
+        git(&web, &["checkout", "-q", "main"]);
+        std::fs::write(web.join("shared.bin"), noise(SHARED_BYTES)).unwrap();
+        git(&web, &["add", "shared.bin"]);
+        git(&web, &["commit", "-q", "-m", "shared"]);
+        let mut branches = Vec::new();
+        for at in 0..many {
+            let name = format!("task-{at}");
+            git(&web, &["checkout", "-q", "-b", &name, "main"]);
+            let tip = committed(&web, &format!("{name}.rs"), "fn work() {}\n");
+            branches.push((name, tip));
+        }
+        git(&web, &["checkout", "-q", "fix-login"]);
+        branches
+    }
+
+    /// **A chat's start that sends `branch` of `web`**, as its branch folder's is sent, on a thread
+    /// of its own and knowing nothing of what the runner holds: its Start, and what it said.
+    fn starts_sending(
+        self: &Arc<Self>,
+        branch: &str,
+    ) -> (
+        purlis_session_protocol::steps::StartId,
+        std::thread::JoinHandle<Result<(), String>>,
+    ) {
+        let start = purlis_session_protocol::steps::StartId::mint();
+        let (world, of, branch) = (Arc::clone(self), start.clone(), branch.to_owned());
+        let sending = std::thread::spawn(move || {
+            let _start = purlis_session_protocol::steps::starting(of);
+            let (link, project) = world.sessions.link_in_a_test()?;
+            super::send_branch(
+                &link,
+                &project,
+                &world.root,
+                "app",
+                "web",
+                &branch,
+                &Sent::default(),
+            )
+        });
+        (start, sending)
+    }
+}
+
+/// Where `start` has got to, once that `is` so.
+fn once_it(
+    start: &purlis_session_protocol::steps::StartId,
+    is: impl Fn(&purlis_session_protocol::steps::Now) -> bool,
+) -> purlis_session_protocol::steps::Now {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(9);
+    loop {
+        let now = purlis_session_protocol::steps::now_for(start);
+        if let Some(now) = now.filter(&is) {
+            return now;
+        }
+        assert!(std::time::Instant::now() < deadline, "it stands at {now:?}");
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+}
+
+/// #10411: **chats that start together on a runner without the project cause one whole send**,
+/// each on a branch of its own. While it goes, every other start says it waits on it and how far
+/// it has got; then each sends its difference alone, and the runner holds every branch.
+#[test]
+fn chats_that_start_together_on_a_fresh_runner_cause_one_whole_send() {
+    let world = Arc::new(World::new());
+    let mut branches = world.sibling_branches(3);
+    let web = world.root.join("workspaces/app/web");
+    // Behind the others: a commit in the history of whatever goes first, but no tip of it.
+    branches.push(("main".to_owned(), git(&web, &["rev-parse", "main"])));
+    world.sessions.hold_with_the_code().expect("held");
+    let before = world.taken.bundles();
+    world.taken.hold();
+
+    let (first, sending) = world.starts_sending(&branches[0].0);
+    let whole = once_it(&first, |now| {
+        now.name == "code_send" && now.moved.is_some_and(|(moved, of)| moved == of)
+    });
+    let waiting: Vec<_> = branches[1..]
+        .iter()
+        .map(|(branch, _)| world.starts_sending(branch))
+        .collect();
+    for (start, _) in &waiting {
+        let now = once_it(start, |now| now.name == "code_wait" && now.moved.is_some());
+        assert_eq!(now.moved, whole.moved, "it says how far the other's has got");
+        assert!(now.left.is_some(), "and when that gives up");
+    }
+    world.taken.let_go();
+
+    sending.join().unwrap().expect("sent whole");
+    for (_, sending) in waiting {
+        sending.join().unwrap().expect("sent its difference");
+    }
+    let there = world.kept().join("workspaces/app/web");
+    for (branch, tip) in &branches {
+        let held = git(&there, &["rev-parse", &format!("refs/heads/{branch}")]);
+        assert_eq!(&held, tip, "{branch}");
+    }
+    let went = world.taken.bundles.lock().unwrap()[before..].to_vec();
+    let (whole, differences): (Vec<u64>, Vec<u64>) =
+        went.iter().partition(|bytes| **bytes >= SHARED_BYTES as u64);
+    assert_eq!(whole.len(), 1, "one whole send: {went:?}");
+    assert!(
+        differences.iter().all(|bytes| *bytes < 64 << 10),
+        "each other sent its difference alone: {went:?}"
+    );
+}
+
+/// #10411: **the pool's Longest code send bounds a start's own send, never its wait** for another
+/// chat's: once it has its turn, its send has the whole of that time.
+#[test]
+fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
+    let world = Arc::new(World::new());
+    let branches = world.sibling_branches(1);
+    world.sessions.hold_with_the_code().expect("held");
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    let waited = std::time::Duration::from_secs(3);
+
+    let mut started = None;
+    super::in_turn(&link, &project, "workspaces/app/web", super::not_sent, |_| {
+        let (start, sending) = world.starts_sending(&branches[0].0);
+        once_it(&start, |now| now.name == "code_wait");
+        std::thread::sleep(waited);
+        world.taken.hold();
+        started = Some((start, sending));
+        Ok(())
+    })
+    .expect("the turn was free");
+    let (start, sending) = started.expect("it started");
+
+    let now = once_it(&start, |now| now.name == "code_send" && now.left.is_some());
+    let spent = link.code_send_time() - now.left.expect("its time left");
+    world.taken.let_go();
+    sending.join().unwrap().expect("sent");
+    assert!(spent < waited, "{spent:?} of its time was gone as it began");
 }

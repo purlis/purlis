@@ -22,13 +22,18 @@
 //! Q6): the branches and snapshots it holds there, which the send leaves out, so a reconnect
 //! sends nothing the runner kept. A wrong claim fails safe: a bundle names its prerequisites by
 //! hash, a runner that lacks one refuses it, and a send that left anything out and was refused
-//! is made again whole. The git calls are the core's ([`purlis_core::codelink`]).
+//! is made again: cut beside what the runner holds where only the history below it was missing
+//! (#10411), else whole. The git calls are the core's ([`purlis_core::codelink`]).
+//!
+//! **One send of a repository to a runner goes at a time** ([`in_turn`], #10411): chats that start
+//! together on a runner without the project cause one whole send, and each other then sends its
+//! difference.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use purlis_core::codelink::{self, Ref};
+use purlis_core::codelink::{self, Cut, Ref};
 use purlis_session_protocol::session::CodeRef;
 
 use crate::hostedsessions::{HostLink, NotSent, ThisTry};
@@ -37,11 +42,13 @@ mod forge;
 mod resume;
 mod toolarge;
 mod tries;
+mod turns;
 
 pub(crate) use forge::Asks as ForgeAsks;
 pub(crate) use toolarge::notices as too_large_to_fetch;
 #[cfg(test)]
 pub(crate) use toolarge::refused_for_tests;
+pub(crate) use turns::{Shown, Turn};
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -315,24 +322,117 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
     }
 }
 
+/// **`work`, as the one send of the repository at `rel` to `link`'s runner** (#10411): waited for
+/// where another chat's goes, as [`turns`] says. A wait that ends with no turn is worded by `said`,
+/// as a send that did not land is.
+pub(crate) fn in_turn<T>(
+    link: &HostLink,
+    project: &str,
+    rel: &str,
+    said: impl Fn(&str, &NotSent) -> String,
+    work: impl FnOnce(&Turn) -> Result<T, String>,
+) -> Result<T, String> {
+    let order = turns::order_of(turns::Of {
+        runner: link.kept_for().to_owned(),
+        project: project.to_owned(),
+        rel: rel.to_owned(),
+    });
+    match order.turn(|| link.stops_a_wait()) {
+        turns::Waited::Turn(turn) => work(&turn),
+        turns::Waited::Stopped(why) => Err(said(rel, &why)),
+        turns::Waited::OutOfTime(out) => {
+            // This start is refused on that limit as the send it waited on was.
+            if let Some(hit) = &out.hit {
+                purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
+            }
+            let why = format!(
+                "another chat was sending it, and that send ended: {}",
+                out.why
+            );
+            Err(said(rel, &NotSent::from(why)))
+        }
+    }
+}
+
+/// **[`whole_if_refused`], offering only the limits of the send that answers**, and told to those
+/// that waited on `turn` where it went whole and `budget` ran out.
+fn sent_in_turn<T>(
+    turn: &Turn,
+    budget: &std::cell::RefCell<Budget>,
+    have: &[String],
+    cut: Cut,
+    mut once: impl FnMut(&[String], Cut) -> Result<T, NotSent>,
+) -> Result<T, NotSent> {
+    let mut hit = None;
+    let mut whole = false;
+    let answered = whole_if_refused(have, cut, |have, cut| {
+        whole = have.is_empty();
+        let (answered, hit_by_it) = purlis_core::poollimits::attempt(|| once(have, cut));
+        hit = hit_by_it;
+        answered
+    });
+    if let Some(hit) = &hit {
+        purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
+    }
+    if let Err(why) = &answered
+        && whole
+        && !why.cancelled
+        && budget.borrow().is_spent(Instant::now())
+    {
+        turn.ran_out(turns::OutOfTime {
+            why: why.why.clone(),
+            hit,
+        });
+    }
+    answered
+}
+
 /// **`once` with what the runner holds left out, and again whole where the runner refused that
 /// for a base it lacks** (#7866, #9347): `missing_base`, or a runner before the typed refusals,
 /// which says only `not_started`. No runner's words are read, so a claim of what the runner holds
 /// that is wrong costs one send, never the send. A failure that is not the runner's (a bundle that could not be made
 /// here, a send out of its time) is not made again: whole, it would fail the same way. Where
 /// the send whole fails too, both are said.
+///
+/// **Cut beside what the runner holds before it goes whole** (#10411), where `cut` is by tips: a
+/// runner that holds a tip cut lacks the history a sibling branch shares with it, but not the
+/// files. Not where what it lacks is a commit it was said to hold: then nothing is known of it.
 fn whole_if_refused<T>(
     have: &[String],
-    mut once: impl FnMut(&[String]) -> Result<T, NotSent>,
+    cut: Cut,
+    mut once: impl FnMut(&[String], Cut) -> Result<T, NotSent>,
 ) -> Result<T, NotSent> {
-    match once(have) {
-        Err(first) if first.refused && !have.is_empty() && may_lack_a_base(&first) => once(&[]).map_err(|again| NotSent {
-            why: format!(
-                "{again}. Sent first with what the runner said it held left out, it said: {first}"
-            ),
-            ..again
-        }),
-        answered => answered,
+    let for_a_base = |refused: &NotSent| refused.refused && may_lack_a_base(refused);
+    let first = match once(have, cut) {
+        Err(first) if !have.is_empty() && for_a_base(&first) => first,
+        answered => return answered,
+    };
+    let and_first = |again: NotSent| NotSent {
+        why: format!(
+            "{again}. Sent first with what the runner said it held left out, it said: {first}"
+        ),
+        ..again
+    };
+    let holds_what_it_said = !first.lacks.iter().any(|oid| have.contains(oid));
+    if cut == Cut::Tips && holds_what_it_said {
+        match once(have, Cut::TipsBesideHeld) {
+            Err(again) if for_a_base(&again) => {}
+            answered => return answered.map_err(and_first),
+        }
+    }
+    once(&[], cut).map_err(and_first)
+}
+
+/// **A send of `refs` with no bundle that the runner did not allow** lacks those commits (#10411):
+/// here they are in the history of what it holds, which it may hold cut.
+fn lacks_if_unbundled(why: NotSent, refs: &[CodeRef], bundled: bool) -> NotSent {
+    if bundled || why.code != session::NOT_ALLOWED {
+        return why;
+    }
+    NotSent {
+        code: session::MISSING_BASE.to_owned(),
+        lacks: refs.iter().map(|one| one.oid.clone()).collect(),
+        ..why
     }
 }
 
@@ -548,64 +648,73 @@ pub(crate) fn send(
     rel: &str,
     sent: &Sent,
 ) -> Result<(), String> {
+    in_turn(link, project, rel, not_sent, |turn| {
+        send_on(turn, link, project, root, rel, sent)
+    })
+}
+
+/// [`send`], on the repository's `turn`.
+pub(crate) fn send_on(
+    turn: &Turn,
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    rel: &str,
+    sent: &Sent,
+) -> Result<(), String> {
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
     drops_pending(link);
     let mut have = have_of(link, project, rel, sent);
     forge::first(link, project, root, rel, &repo, None, &mut have);
-    let mut budget = budget_of(link);
+    let budget = std::cell::RefCell::new(budget_of(link));
     let mut carried = Vec::new();
-    let mut once = |have: &[String]| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
+    let once = |have: &[String], cut: Cut| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
         let mut not_sent = None;
-        let sent = codelink::send(
-            &repo,
-            &leave_out,
-            have,
-            scratch.path(),
-            link.cut(),
-            |sending| {
-                let refs = code_refs(sending.refs);
-                carried.clone_from(&refs);
-                let (checkout, bundle, shallow) =
-                    (sending.checkout, sending.bundle, sending.shallow);
-                // Kept for a later send of the same work: what it names, what it was cut against
-                // and what it leaves out.
-                let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
-                let (bundle_at, mut naming) = match (&keeping, bundle) {
-                    (Some(keeping), Some(bundle)) => {
-                        let (path, naming) =
-                            keeping.bundle(bundle, &carried_by(&refs, have, &leave_out, &shallow));
-                        (Some(path), naming)
-                    }
-                    _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
-                };
-                let bundle = bundle_at.as_deref();
-                let id = naming.as_ref().map(resume::Naming::id);
-                let landed = tried(link, project, rel, &mut budget, &refs, |left| {
-                    let checkout = Some(checkout.clone());
-                    let named = resume::next(&mut naming, link)?;
-                    let this = ThisTry { named, left };
-                    link.send_code_within(
-                        project,
-                        rel,
-                        refs.clone(),
-                        checkout,
-                        bundle,
-                        shallow.clone(),
-                        this,
-                    )
-                });
-                if let Some(keeping) = &keeping {
-                    keeping.ended(id, landed.as_ref().err());
+        let sent = codelink::send(&repo, &leave_out, have, scratch.path(), cut, |sending| {
+            let refs = code_refs(sending.refs);
+            carried.clone_from(&refs);
+            let (checkout, bundle, shallow) = (sending.checkout, sending.bundle, sending.shallow);
+            // Kept for a later send of the same work: what it names, what it was cut against
+            // and what it leaves out.
+            let keeping = Keeping::of(link, root, rel).filter(|_| bundle.is_some());
+            let (bundle_at, mut naming) = match (&keeping, bundle) {
+                (Some(keeping), Some(bundle)) => {
+                    let (path, naming) =
+                        keeping.bundle(bundle, &carried_by(&refs, have, &leave_out, &shallow));
+                    (Some(path), naming)
                 }
-                landed.map(core_refs).map_err(|why| {
-                    let said = why.why.clone();
-                    not_sent = Some(why);
-                    said
-                })
-            },
-        );
+                _ => (bundle.map(Path::to_path_buf), naming(link, bundle)),
+            };
+            let bundle = bundle_at.as_deref();
+            let id = naming.as_ref().map(resume::Naming::id);
+            let mut left = budget.borrow_mut();
+            let landed = tried(link, project, rel, &mut left, &refs, |left| {
+                let checkout = Some(checkout.clone());
+                let named = resume::next(&mut naming, link)?;
+                let shown = Some(turn.shown());
+                let this = ThisTry { named, left, shown };
+                link.send_code_within(
+                    project,
+                    rel,
+                    refs.clone(),
+                    checkout,
+                    bundle,
+                    shallow.clone(),
+                    this,
+                )
+            });
+            if let Some(keeping) = &keeping {
+                keeping.ended(id, landed.as_ref().err());
+            }
+            landed.map(core_refs).map_err(|why| {
+                let why = lacks_if_unbundled(why, &refs, bundle.is_some());
+                let said = why.why.clone();
+                not_sent = Some(why);
+                said
+            })
+        });
         // The host's own words, kept as its refusal where it was one: that alone decides a send
         // made again whole. Its cause and a Cancel are said already, on the step's line
         // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
@@ -616,23 +725,16 @@ pub(crate) fn send(
             NotSent {
                 refused: host.as_ref().is_some_and(|host| host.refused),
                 reached: host.as_ref().is_some_and(|host| host.reached),
+                cancelled: host.as_ref().is_some_and(|host| host.cancelled),
+                lacks: host.map(|host| host.lacks).unwrap_or_default(),
                 ..NotSent::from(why.to_string())
             }
         })
     };
     // A send that leaves out what the runner held last may be refused where the runner no
     // longer holds it: that send is made again whole, and what the runner held is not known
-    // after a send that failed, so the next one asks it ([`have_of`]). Only the send that
-    // answers offers what limits it hit.
-    let mut hit_by_it = None;
-    let answered = whole_if_refused(&have, |have| {
-        let (answered, hit) = purlis_core::poollimits::attempt(|| once(have));
-        hit_by_it = hit;
-        answered
-    });
-    if let Some(hit) = hit_by_it {
-        purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
-    }
+    // after a send that failed, so the next one asks it ([`have_of`]).
+    let answered = sent_in_turn(turn, &budget, &have, link.cut(), once);
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
         not_sent(rel, &why)
@@ -712,14 +814,31 @@ fn send_committed(
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    let mut have = have_of(link, project, &rel, sent);
-    forge::first(link, project, root, &rel, repo, Some(branch), &mut have);
-    let mut budget = budget_of(link);
+    in_turn(link, project, &rel, not_sent, |turn| {
+        send_committed_on(turn, link, project, root, repo, &rel, branch, sent)
+    })
+}
+
+/// [`send_committed`], on the repository's `turn`.
+#[allow(clippy::too_many_arguments)]
+fn send_committed_on(
+    turn: &Turn,
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    repo: &Path,
+    rel: &str,
+    branch: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let mut have = have_of(link, project, rel, sent);
+    forge::first(link, project, root, rel, repo, Some(branch), &mut have);
+    let budget = std::cell::RefCell::new(budget_of(link));
     let mut carried = Vec::new();
-    let held = whole_if_refused(&have, |have| {
+    let held = sent_in_turn(turn, &budget, &have, link.cut(), |have, cut| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
-        codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), link.cut())
+        codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), cut)
             .map_err(|why| NotSent::from(why.to_string()))
             .and_then(|bundled| {
                 let bundle =
@@ -728,12 +847,14 @@ fn send_committed(
                 carried.clone_from(&refs);
                 let shallow = bundled.shallow;
                 let mut naming = naming(link, bundle);
-                tried(link, project, &rel, &mut budget, &refs, |left| {
+                let mut left = budget.borrow_mut();
+                tried(link, project, rel, &mut left, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
-                    let this = ThisTry { named, left };
+                    let shown = Some(turn.shown());
+                    let this = ThisTry { named, left, shown };
                     link.send_code_within(
                         project,
-                        &rel,
+                        rel,
                         refs.clone(),
                         None,
                         bundle,
@@ -741,16 +862,17 @@ fn send_committed(
                         this,
                     )
                 })
+                .map_err(|why| lacks_if_unbundled(why, &refs, bundle.is_some()))
             })
     });
     match held {
         Ok(held) => {
-            landed(link, &rel, repo, sent, &carried, core_refs(held));
+            landed(link, rel, repo, sent, &carried, core_refs(held));
             Ok(())
         }
         Err(why) => {
-            lock(sent).remove(&rel);
-            Err(not_sent(&rel, &why))
+            lock(sent).remove(rel);
+            Err(not_sent(rel, &why))
         }
     }
 }
@@ -804,44 +926,64 @@ pub(crate) fn move_workspace_to(
     sent: &Sent,
 ) -> Result<(), String> {
     for rel in clones_of(root, workspace) {
-        let repo = folder_of(root, &rel)?;
-        let leave_out = leave_out_of(root, &rel)?;
-        let have = have_of(link, project, &rel, sent);
-        let mut budget = budget_of(link);
-        let mut carried = Vec::new();
-        let moved = whole_if_refused(&have, |have| {
-            let scratch = scratch()?;
-            let into = scratch.path().join("work.bundle");
-            codelink::work_of(&repo, scratch.path(), &leave_out)
-                .and_then(|work| {
-                    codelink::bundle_work(&repo, &work, have, &into).map(|bundled| (work, bundled))
-                })
-                .map_err(|why| NotSent::from(why.to_string()))
-                .and_then(|(work, (refs, bundled))| {
-                    let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
-                    let checkout = format!("{}{}", codelink::HEADS, work.branch);
-                    let refs = code_refs(refs);
-                    carried.clone_from(&refs);
-                    let mut naming = naming(link, bundle);
-                    let held = tried(link, project, &rel, &mut budget, &refs, |left| {
-                        let checkout = checkout.clone();
-                        let named = resume::next(&mut naming, link)?;
-                        let this = ThisTry { named, left };
-                        link.send_work(project, &rel, refs.clone(), checkout, bundle, this)
-                    })?;
-                    codelink::sent(&repo, &work).map_err(|why| NotSent::from(why.to_string()))?;
-                    Ok(held)
-                })
-        });
-        match moved {
-            Ok(held) => landed(link, &rel, &repo, sent, &carried, core_refs(held)),
-            Err(why) => {
-                lock(sent).remove(&rel);
-                return Err(not_moved(&rel, &why));
-            }
-        }
+        in_turn(link, project, &rel, not_moved, |turn| {
+            move_clone_on(turn, link, project, root, &rel, sent)
+        })?;
     }
     Ok(())
+}
+
+/// [`move_workspace_to`]'s move of the clone at `rel`, on its `turn`.
+fn move_clone_on(
+    turn: &Turn,
+    link: &HostLink,
+    project: &str,
+    root: &Path,
+    rel: &str,
+    sent: &Sent,
+) -> Result<(), String> {
+    let repo = folder_of(root, rel)?;
+    let leave_out = leave_out_of(root, rel)?;
+    let have = have_of(link, project, rel, sent);
+    let budget = std::cell::RefCell::new(budget_of(link));
+    let mut carried = Vec::new();
+    // A move's bundle is never cut: its work is taken over by its history.
+    let moved = sent_in_turn(turn, &budget, &have, Cut::Whole, |have, _| {
+        let scratch = scratch()?;
+        let into = scratch.path().join("work.bundle");
+        codelink::work_of(&repo, scratch.path(), &leave_out)
+            .and_then(|work| {
+                codelink::bundle_work(&repo, &work, have, &into).map(|bundled| (work, bundled))
+            })
+            .map_err(|why| NotSent::from(why.to_string()))
+            .and_then(|(work, (refs, bundled))| {
+                let bundle = (bundled == codelink::Bundled::Wrote).then_some(into.as_path());
+                let checkout = format!("{}{}", codelink::HEADS, work.branch);
+                let refs = code_refs(refs);
+                carried.clone_from(&refs);
+                let mut naming = naming(link, bundle);
+                let mut left = budget.borrow_mut();
+                let held = tried(link, project, rel, &mut left, &refs, |left| {
+                    let checkout = checkout.clone();
+                    let named = resume::next(&mut naming, link)?;
+                    let shown = Some(turn.shown());
+                    let this = ThisTry { named, left, shown };
+                    link.send_work(project, rel, refs.clone(), checkout, bundle, this)
+                })?;
+                codelink::sent(&repo, &work).map_err(|why| NotSent::from(why.to_string()))?;
+                Ok(held)
+            })
+    });
+    match moved {
+        Ok(held) => {
+            landed(link, rel, &repo, sent, &carried, core_refs(held));
+            Ok(())
+        }
+        Err(why) => {
+            lock(sent).remove(rel);
+            Err(not_moved(rel, &why))
+        }
+    }
 }
 
 /// **Moves the work tree of every clone of `workspace` back from the runner** (#2048), as its
