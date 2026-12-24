@@ -17,8 +17,9 @@ export const NATIVE_BARS = {
   "tab bar": 49,
   /** The line over the composer, whose Stop reaches past it. */
   "status line": 32,
-  /** The message box at one line, as Messages draws it. */
-  composer: 38,
+  /** The message box at one line: 17 px words in the tallest line a theme gives them (Purlis's
+   *  1.55, 26.4 px), its room and its edge, 38.8 px. */
+  composer: 39,
 } as const;
 
 type Bar = keyof typeof NATIVE_BARS;

@@ -245,10 +245,11 @@ Everything below holds only from two computers up.
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
     the interface font at the body size, "Message" in the quiet tier, no resize handle.
-  - **Send is round, inside the box's end**, on its last line. The box's one line is as
-    tall as Send is drawn (about 38 points, as Messages' box is), so the words and the arrow share a
-    centre. Each takes a press over 44 points, the rest of them in the room under the box. With nothing to send it stays where
-    it is, drawn off (the sunken ground, the faint tier), so nothing moves when you start typing.
+  - **Send is round, inside the box's end**, on its last line. The box's one line is as tall as
+    Send is drawn (about 39 points with its edge, near what Messages' box is), so the words and the
+    arrow share a centre. Each takes a press over 44 points, the rest of them in the room under the
+    box. With nothing to send it stays where it is, drawn off (the sunken ground, the faint tier),
+    so nothing moves when you start typing.
     Send and Stop keep the keyboard up; only leaving the composer lowers it.
   - Send needs the phone's unlock.
   - A chat that has ended, or one out of reach, says so in place of the box.
