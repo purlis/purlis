@@ -4145,16 +4145,9 @@ fn a_key_kept_for_a_chat_off_the_record_holds_up_that_chats_read_here_folder_alo
     let made = |chat: &str, number: Option<u32>| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
         let folder = readherespool::ready(&folders, dir.path(), chat, &key).expect("made");
-        readherespool::keep_started_as(&keys, &folder, &key, None).expect("kept");
+        readherespool::keep_started_as(&keys, &folder, &key, None, None).expect("kept");
         if let Some(number) = number {
-            let name = folder.file_name().unwrap().to_str().unwrap();
-            let record = keys
-                .join(readherespool::STARTED_AS)
-                .join(format!("{name}.json"));
-            let mut kept: serde_json::Value =
-                serde_json::from_slice(&std::fs::read(&record).expect("read")).expect("JSON");
-            kept["chat"] = number.into();
-            std::fs::write(&record, kept.to_string()).expect("written");
+            readherespool::numbered(&keys, &folder, number).expect("its number");
         }
         let days_ago = std::time::Duration::from_secs(3 * 24 * 60 * 60);
         std::fs::File::open(&folder)
@@ -4200,7 +4193,7 @@ fn a_read_here_folder_of_a_chat_that_ended_while_no_app_ran_goes_as_the_project_
     let made = |chat: &str| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
         let folder = readherespool::ready(&spool, held.root(), chat, &key).expect("made");
-        readherespool::keep_started_as(&keys, &folder, &key, Some("devops")).expect("kept");
+        readherespool::keep_started_as(&keys, &folder, &key, Some("devops"), None).expect("kept");
         folder
     };
     let (left, lately) = (

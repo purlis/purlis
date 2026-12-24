@@ -28,7 +28,7 @@ fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::Resu
 
 /// [`super::keep_started_as`], for the start whose folder it is.
 fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io::Result<()> {
-    super::keep_started_as(keys, folder, &key_of(folder), persona)
+    super::keep_started_as(keys, folder, &key_of(folder), persona, None)
 }
 
 /// [`super::ended`], of every folder the chat has now.
@@ -38,7 +38,7 @@ fn ended(
     chat: &str,
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
-    super::ended(project, keys, &folders_of(project, chat)?, each)
+    super::ended(project, keys, &folders_of(project, keys, chat)?, each)
 }
 
 /// A project whose hook socket is its own, `.purlis/app/hooks.sock`, with keys issued to chats
@@ -584,7 +584,7 @@ fn a_line_whose_start_the_app_kept_no_record_of_is_dropped_and_counted() {
     }
     // And no record is kept under a key that does not name the folder.
     let other = salt("8b");
-    assert!(super::keep_started_as(&project.keys, &project.sevens, &other, None).is_err());
+    assert!(super::keep_started_as(&project.keys, &project.sevens, &other, None, None).is_err());
 }
 
 #[test]
@@ -619,6 +619,59 @@ fn folders_that_are_no_chats_are_emptied_over_a_few_reads_and_hold_up_no_chats_l
         2,
         "the two chats' folders alone"
     );
+}
+
+/// #10395: the number a start is dealt goes in its record beside its persona and key, which stay, and
+/// clean-up is told it with the chat's id. No record is made for a folder that has none.
+#[test]
+fn a_starts_number_is_kept_in_its_record_and_told_as_its_folder_is_looked_at() {
+    let project = project();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    numbered(&project.keys, &project.sevens, 7).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+    assert_eq!(
+        drained(&project).0,
+        [Heard::Claim(
+            read(7, &["TOKEN"]),
+            StartedAs::As(Some("devops".into()))
+        )]
+    );
+
+    let told = std::cell::RefCell::new(Vec::new());
+    left_behind(&project.project, &project.keys, &|chat, number| {
+        told.borrow_mut().push((chat.to_owned(), number));
+        true
+    })
+    .unwrap();
+    let mut told = told.into_inner();
+    told.sort();
+    assert_eq!(
+        told,
+        [(SEVEN.to_owned(), Some(7)), (EIGHT.to_owned(), None)]
+    );
+
+    let unkept = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    assert!(numbered(&project.keys, &unkept, 7).is_err());
+    let name = unkept.file_name().unwrap().to_str().unwrap();
+    assert_eq!(started_as(&project.keys, name), StartedAs::Unknown);
+}
+
+/// #10395: a name that can't be removed, one its owner flagged, is counted apart, so the log can say it
+/// is the person's to remove. macOS alone: elsewhere only root holds a file so.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_name_that_cannot_be_removed_is_counted_as_left() {
+    use nix::sys::stat::FileFlag;
+    let project = project();
+    let (held, plain) = (project.project.join("held"), project.project.join("plain"));
+    for name in [&held, &plain] {
+        std::fs::write(name, b"").unwrap();
+    }
+    nix::unistd::chflags(&held, FileFlag::UF_IMMUTABLE).unwrap();
+    let (heard, _) = drained(&project);
+    nix::unistd::chflags(&held, FileFlag::empty()).unwrap();
+    assert_eq!(heard, [Heard::NoChats { count: 2, left: 1 }]);
+    assert!(held.exists() && !plain.exists());
 }
 
 /// #10395: names that are no chat's take no chat's place, however many there are and wherever the disk

@@ -84,8 +84,9 @@ pub const LOOKED_AT_IN_A_FOLDER: usize = 2 * A_CHAT_KEEPS_AT_MOST;
 /// The most chats' folders one read looks in, of the project's folder.
 const FOLDERS_LOOKED_AT: usize = 4096;
 
-/// The most names one read goes past in the project's folder to find them: what is no chat's folder
-/// there takes none of [`FOLDERS_LOOKED_AT`].
+/// The most names one read goes past in the project's folder for what is no chat's there, and for a
+/// folder of a start the app kept no record of. A start it has a record of is found by that record,
+/// however many names are there ([`project_held`]).
 /// Fewer in the tests, one of which makes more than this.
 const NAMES_LOOKED_AT: usize = if cfg!(test) { 8 * 1024 } else { 256 * 1024 };
 
@@ -431,6 +432,10 @@ struct StartedAsFile {
     persona: Option<String>,
     /// The start's key ([`StartKey`]), in hex.
     key: String,
+    /// The chat's number, which its spool key is kept under ([`spool::chats_with_keys`]): `None`
+    /// until it is dealt ([`numbered`]).
+    #[serde(default)]
+    chat: Option<u32>,
 }
 
 /// Where the hook spool `keys` keeps the record of the start whose folder is named `name`.
@@ -441,12 +446,14 @@ fn started_as_file(keys: &Path, name: &str) -> PathBuf {
 /// **Keeps that the start `key` was minted for, whose read-here folder is `folder`, runs as
 /// `persona`**, with the start's key its lines are checked under ([`StartKey`]): in the project's
 /// hook spool `keys`, which every sandboxed chat is denied, and never in the folder the chat writes. By whoever made the folder, before the chat
-/// runs. Refused where `keys` is no spool that denial reaches, or `folder` is not that start's.
+/// runs, with the chat's number where it is dealt already ([`numbered`] keeps it where it is not).
+/// Refused where `keys` is no spool that denial reaches, or `folder` is not that start's.
 pub fn keep_started_as(
     keys: &Path,
     folder: &Path,
     key: &PromptSalt,
     persona: Option<&str>,
+    chat: Option<u32>,
 ) -> io::Result<()> {
     let start = StartKey::of(key);
     let name = folder.file_name().and_then(|name| name.to_str());
@@ -456,11 +463,41 @@ pub fn keep_started_as(
             "the hook spool is not one a sandboxed chat is denied, or the folder is not this start's",
         ));
     };
+    let start = Start {
+        key: start,
+        persona: persona.map(str::to_owned),
+        chat,
+    };
+    keep(keys, name, &start)
+}
+
+/// **Keeps that the start whose read-here folder is `folder` was dealt the number `chat`** (#10395), in
+/// the record [`keep_started_as`] made of it: before its program exists, by whoever made the folder
+/// before the number was dealt. What says whose folder a kept spool key is for ([`left_behind`]).
+pub fn numbered(keys: &Path, folder: &Path, chat: u32) -> io::Result<()> {
+    let name = folder.file_name().and_then(|name| name.to_str());
+    let kept = name.and_then(|name| Some((name, start_kept(keys, name)?)));
+    let Some((name, start)) = kept else {
+        return Err(io::Error::new(
+            io::ErrorKind::NotFound,
+            "no start's record is kept for the folder",
+        ));
+    };
+    let start = Start {
+        chat: Some(chat),
+        ..start
+    };
+    keep(keys, name, &start)
+}
+
+/// Writes the record of `start`, whose folder is named `name`, in the hook spool `keys`, whole.
+fn keep(keys: &Path, name: &str, start: &Start) -> io::Result<()> {
     crate::secrets::make_private_dir(keys)?;
     let bytes = serde_json::to_vec(&StartedAsFile {
         v: VERSION,
-        persona: persona.map(str::to_owned),
-        key: crate::extension::hex(&start.0),
+        persona: start.persona.clone(),
+        key: crate::extension::hex(&start.key.0),
+        chat: start.chat,
     })?;
     purlis_same_user::PrivateDirectory::open(&keys.join(STARTED_AS))?
         .replace_file(&format!("{name}.json"), &bytes)
@@ -476,6 +513,22 @@ pub fn started_as(keys: &Path, name: &str) -> StartedAs {
 struct Start {
     key: StartKey,
     persona: Option<String>,
+    /// The chat's number, where the record has it.
+    chat: Option<u32>,
+}
+
+/// The names of the folders the app keeps a start's record of in `keys`, each with its chat's id.
+fn starts_kept(keys: &Path) -> Vec<(String, String)> {
+    let Ok(records) = std::fs::read_dir(keys.join(STARTED_AS)) else {
+        return Vec::new();
+    };
+    records
+        .filter_map(|record| {
+            let record = record.ok()?.file_name();
+            let name = record.to_str()?.strip_suffix(".json")?;
+            Some((name.to_owned(), chat_of(name)?.to_string()))
+        })
+        .collect()
 }
 
 /// The start whose folder is named `name`, by the record in `keys`: none where the key it holds is
@@ -487,6 +540,7 @@ fn start_kept(keys: &Path, name: &str) -> Option<Start> {
     Some(Start {
         key,
         persona: kept.persona,
+        chat: kept.chat,
     })
 }
 
@@ -517,15 +571,30 @@ struct Project {
 }
 
 /// [`Project`], its chats' folders only those of the chat whose id is `of` where one is given.
-fn project_held(held: &OwnedFd, of: Option<&str>) -> io::Result<Project> {
+///
+/// **The folders of the starts the app kept a record of in `keys` come first, each by its name**
+/// (#10395), wherever the disk lists it: no sandboxed chat writes those records, so nothing put beside
+/// the chats' folders, however much, keeps one from being found.
+fn project_held(held: &OwnedFd, keys: &Path, of: Option<&str>) -> io::Result<Project> {
     let mut found = Project::default();
+    let is_there = |name: &str| !matches!(at::entry_in(held, name), Ok(None));
+    found.chats = starts_kept(keys)
+        .into_iter()
+        .filter(|(name, chat)| of.is_none_or(|of| chat == of) && is_there(name))
+        .take(FOLDERS_LOOKED_AT)
+        .collect();
+    let by_record: std::collections::HashSet<String> =
+        found.chats.iter().map(|(name, _)| name.clone()).collect();
     for name in names_in(held, NAMES_LOOKED_AT)? {
         let chats = name
             .to_str()
             .ok()
             .and_then(|text| Some((text.to_owned(), chat_of(text)?.to_string())));
         if let Some(one) = chats {
-            if of.is_none_or(|of| one.1 == of) && found.chats.len() < FOLDERS_LOOKED_AT {
+            if of.is_none_or(|of| one.1 == of)
+                && !by_record.contains(&one.0)
+                && found.chats.len() < FOLDERS_LOOKED_AT
+            {
                 found.chats.push(one);
             }
         } else if found.others.len() < NO_CHATS_TAKEN_OUT_AT_ONCE {
@@ -679,8 +748,9 @@ pub enum Heard {
         why: &'static str,
     },
     /// The project's folder held `count` things that are no chat's folder, which this read took
-    /// out as far as it goes in one: said once for the read.
-    NoChats { count: usize },
+    /// out as far as it goes in one, but for `left` of them it could not: one held by a flag, or by
+    /// an access list that denies its removal (#10395). Said once for the read.
+    NoChats { count: usize, left: usize },
 }
 
 /// What [`drain`] did, counted.
@@ -757,7 +827,7 @@ fn drain_of(
     let Some(held) = held(project)? else {
         return Ok(drained);
     };
-    let Project { chats, others } = project_held(&held, of)?;
+    let Project { chats, others } = project_held(&held, keys, of)?;
     for (name, chat) in chats {
         let mut found = Found::default();
         let start = start_kept(keys, &name);
@@ -791,11 +861,16 @@ fn drain_of(
     // Only a chat no sandbox keeps out could have put these here.
     if !others.is_empty() {
         let mut most = NO_CHATS_TAKEN_OUT_AT_ONCE;
+        let mut left = 0;
         for name in &others {
-            take_out(&held, name, &mut most, None);
+            // What is there still once `most` ran out only waits for the next read.
+            if !take_out(&held, name, &mut most, None) && most > 0 {
+                left += 1;
+            }
         }
         each(Heard::NoChats {
             count: others.len(),
+            left,
         });
     }
     Ok(drained)
@@ -815,11 +890,12 @@ pub fn heard_from(
 
 /// The names of chat `chat`'s folders in `project` now, one for each of its starts: what a close
 /// takes with it, read before the chat closes, so a folder a later start makes is not among them.
-pub fn folders_of(project: &Path, chat: &str) -> io::Result<Vec<String>> {
+/// `keys` holds the starts' records, as in [`drain`].
+pub fn folders_of(project: &Path, keys: &Path, chat: &str) -> io::Result<Vec<String>> {
     let Some(opened) = opened(project)? else {
         return Ok(Vec::new());
     };
-    let chats = project_held(&opened, Some(chat))?.chats;
+    let chats = project_held(&opened, keys, Some(chat))?.chats;
     Ok(chats.into_iter().map(|(name, _)| name).collect())
 }
 
@@ -854,16 +930,21 @@ fn goes(held: &OwnedFd, keys: &Path, name: &str, most: &mut usize) {
 }
 
 /// **The folders of chats that ended while no app was there to hear it go**, each with the record of
-/// its start: every one whose chat's id `known` does not answer for, and which nothing was made in or
-/// taken from for [`LEFT_BEHIND_AFTER`]. As a project opens, after its last lines were read.
-pub fn left_behind(project: &Path, keys: &Path, known: &dyn Fn(&str) -> bool) -> io::Result<()> {
+/// its start: every one `known` does not answer for, by its chat's id and the number the start's record
+/// has ([`numbered`]), and which nothing was made in or taken from for [`LEFT_BEHIND_AFTER`]. As a
+/// project opens, after its last lines were read.
+pub fn left_behind(
+    project: &Path,
+    keys: &Path,
+    known: &dyn Fn(&str, Option<u32>) -> bool,
+) -> io::Result<()> {
     let Some(held) = held(project)? else {
         return Ok(());
     };
     let now = std::time::SystemTime::now();
     let mut most = TAKEN_OUT_AT_AN_END;
-    for (name, chat) in project_held(&held, None)?.chats {
-        if known(&chat) {
+    for (name, chat) in project_held(&held, keys, None)?.chats {
+        if known(&chat, start_kept(keys, &name).and_then(|start| start.chat)) {
             continue;
         }
         let modified = at::entry_in(&held, &name)?.and_then(|entry| entry.modified);

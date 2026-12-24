@@ -2882,7 +2882,7 @@ fn a_line_heard_from_one_chat_reads_its_read_here_folder_and_no_other_chats() {
     let started = |id: &str, key: &str| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
         let folder = readherespool::ready(&all, &root, id, &key).expect("made");
-        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None)
+        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None, None)
             .expect("kept");
         (folder, key)
     };
