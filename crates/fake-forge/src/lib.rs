@@ -30,7 +30,7 @@ pub mod scrub;
 pub mod serve;
 
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
-pub use github::model::MergeMethod;
+pub use github::model::{MergeMethod, REPO_ID};
 pub use github::queue::{MergeQueue, QueueEntry};
 
 use purlis_core::forge::proxy::listener::{
