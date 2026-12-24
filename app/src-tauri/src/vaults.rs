@@ -488,6 +488,7 @@ pub(crate) fn value_read_in_chat(
         );
         return no("this chat has read more different values than purlis remembers of one chat");
     }
+    seen::remember(&read.value);
     said()
 }
 

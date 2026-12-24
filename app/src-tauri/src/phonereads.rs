@@ -152,21 +152,7 @@ struct Waiting {
 pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSummary {
     let chats = held.chats();
     let open = chats.open_now();
-    let waiting = open
-        .iter()
-        .filter(|one| is_read(chats, one.session))
-        .filter_map(|one| {
-            let glance = held.board().glance(one.session);
-            if glance.in_its_turn() || glance.asking {
-                return None;
-            }
-            Some(Waiting {
-                chat: one.session,
-                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
-            })
-        })
-        .collect();
-    let finished = finished(waiting, first_seen, now);
+    let finished = finished(waiting(held, &open), first_seen, now);
     let about = told_about(held, &open);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
@@ -186,6 +172,24 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
         seen,
         about,
     }
+}
+
+/// Those of `open` that a phone reads ([`is_read`]), said something and wait for the person with
+/// nothing asked.
+fn waiting(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
+    open.iter()
+        .filter(|one| is_read(held.chats(), one.session))
+        .filter_map(|one| {
+            let glance = held.board().glance(one.session);
+            if glance.in_its_turn() || glance.asking {
+                return None;
+            }
+            Some(Waiting {
+                chat: one.session,
+                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
+            })
+        })
+        .collect()
 }
 
 /// **What a phone's Chats tab is told of each of `open`** (#10098), in their order.
@@ -532,9 +536,7 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    let held_whole = chats.confines_of(chat).is_none_or(|one| one.whole);
-    let read = is_read(chats, chat) && held_whole && chats.began_its_conversation_here(chat);
-    (!read).then_some(PhoneRead::OpenOnYourComputer {})
+    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer {})
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
@@ -1265,8 +1267,8 @@ mod tests {
             (one.branch, one.line)
         };
         let finished = || {
-            let summary = summary(&held, &FirstSeen::default(), 100);
-            summary.finished.iter().any(|one| one.chat == task)
+            let waiting = waiting(&held, &held.chats().open_now());
+            waiting.iter().any(|one| one.chat == task)
         };
 
         assert_eq!(told(), (None, None));
