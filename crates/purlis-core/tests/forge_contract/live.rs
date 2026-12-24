@@ -389,9 +389,10 @@ pub fn plan(kind: Kind, case: &str) -> Option<Plan> {
     };
     match case {
         "open_draft" => own("api", false, false),
-        "request_auto_merge" | "merge_when_ready" | "merge_at" | "comment" | "keep_images" => {
-            own("api", true, false)
-        }
+        "request_auto_merge" | "merge_when_ready" | "merge_at" | "comment" | "keep_images"
+        // Merges its own request, so the closed list it reads names one this run merged
+        // (run 51323144086: the fixture's own merged request had aged off the page).
+        | "recently_closed" => own("api", true, false),
         "enqueue_at" if kind == Kind::GitHub => own("queue", true, true),
         _ => None,
     }

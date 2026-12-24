@@ -36,7 +36,7 @@ use purlis_core::forge::backend::{
 use purlis_core::forge::checks::{Annotation, Checks, Ci, FailedCheck};
 use purlis_core::forge::pr::Asking;
 use purlis_core::forge::pr::{
-    AutoMerge, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
+    AutoMerge, Closed, Gate, MergeAs, MergedAt, Opened, Pinned, Polled, Pr, Ready, Request, State,
 };
 use purlis_core::forge::recorded::Recorded;
 use purlis_core::forge::{
@@ -1603,30 +1603,72 @@ mod cases {
 
     /// The closed list of a real page (R-601, R-212): each forge's recording is a page recorded
     /// from a real repo, not the scene's, so the recorded run asks that repo, and a merged
-    /// request of the page is in the list, as the repo's own. Live, the fixture's merged
-    /// request is.
+    /// request of the page is in the list, as the repo's own.
+    ///
+    /// Live, the case first merges its own per-run request, as `merge_at` does, and that request
+    /// is the one listed. The list is one page of the requests updated last, so a request the
+    /// run merged a moment ago is on it, however many requests earlier nights left; the
+    /// fixture's long-merged `charter/landed` request fell off GitHub's page once a hundred
+    /// later ones were closed (run 51323144086).
     pub fn recently_closed(kind: &str, how: How) {
         let Some(over) = over(kind, "recently_closed", how) else {
             return;
         };
         let (repo, merged) = match how {
-            How::Live => (over.scene.path("api"), over.scene.merged),
+            How::Live => (over.scene.target(), merged_here(&over, how)),
             _ => match kind {
                 "github" => ("purlis/purlis".to_string(), 8456),
                 _ => (GITLAB_PAGE.0.to_string(), GITLAB_PAGE.1),
             },
         };
-        let Ok(Polled::Changed(list)) =
-            over.backend
-                .recently_closed(&over.caller, &repo, Asking::IfChanged)
-        else {
-            panic!("{kind}: the closed list of {repo} is the page");
+        // A forge's list follows a merge only eventually: asked again, a bounded number of
+        // times, while the request is not on it.
+        let listed = |got: &Result<Polled<Vec<Closed>>, ForgeError>| match got {
+            Ok(Polled::Changed(list)) => list.iter().any(|c| c.number == merged),
+            _ => false,
+        };
+        let got = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend
+                    .recently_closed(&over.caller, &repo, Asking::IfChanged)
+            },
+            listed,
+        );
+        let Ok(Polled::Changed(list)) = got else {
+            panic!("{kind}: the closed list of {repo} is the page: {got:?}");
         };
         assert!(
             list.iter().any(|c| c.number == merged && c.own),
             "{kind}: #{merged} is listed as {repo}'s own: {list:?}"
         );
         spent(&over);
+    }
+
+    /// On a live forge, the case's own per-run request, merged now into its per-run base, as
+    /// `merge_at` merges it, and read back as merged: the request a closed list must name.
+    fn merged_here(over: &Over, how: How) -> u64 {
+        let scene = &over.scene;
+        base_is_live(scene, how);
+        // GitHub answers 405 while it has not yet worked out whether the request merges.
+        let merged = until(
+            how,
+            LIVE_ATTEMPTS,
+            || {
+                over.backend.merge_at(
+                    &over.caller,
+                    &scene.target(),
+                    &open(scene),
+                    &scene.head,
+                    &merge_as(scene),
+                )
+            },
+            Result::is_ok,
+        );
+        assert_eq!(merged, Ok(MergedAt::Now), "the per-run request merges");
+        landed_in_the_base(over, how);
+        scene.open
     }
 
     /// **The branch's CI word and the commit it is about, in one read** (#8855): what
@@ -2850,6 +2892,7 @@ fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks()
         "keep_images",
         "annotations",
         "enqueue_at",
+        "recently_closed",
     ] {
         assert!(CASES.contains(&case));
         assert_eq!(not_live(Kind::GitHub, case), None, "{case} is live");
@@ -2872,6 +2915,8 @@ fn github_leaves_out_eight_cases_and_runs_the_eight_the_per_run_scene_unblocks()
 /// mutating cases only `enqueue_at` stays out, with no `queue` and no merge train on the free
 /// tier. The three cases born since G2 run too (G3b): `list` and `milestone_progress` read
 /// whatever `api` holds, and `update` changes an issue and a milestone made per run.
+/// `recently_closed` runs on a per-run scene too, as on GitHub: it merges its own request, so
+/// the closed list it reads names one the run merged (run 51323144086).
 #[test]
 fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
     purlis_core::unsteered!();
@@ -2911,6 +2956,7 @@ fn gitlab_leaves_out_nine_cases_and_runs_the_six_its_per_run_scene_unblocks() {
         "merge_at",
         "keep_images",
         "comment",
+        "recently_closed",
     ] {
         assert_eq!(not_live(Kind::GitLab, case), None, "{case} is live");
         let plan = live::plan(Kind::GitLab, case);

@@ -297,14 +297,14 @@ export function Phone({
               {
                 id: "inbox",
                 label: TAB_SAID.inbox,
-                icon: <InboxIcon aria-hidden strokeWidth={1.75} />,
+                icon: <InboxIcon aria-hidden strokeWidth={1.5} />,
                 count: asks,
                 countSaid: waitingSaid(asks),
               },
               {
                 id: "chats",
                 label: TAB_SAID.chats,
-                icon: <MessagesSquare aria-hidden strokeWidth={1.75} />,
+                icon: <MessagesSquare aria-hidden strokeWidth={1.5} />,
               },
             ]}
           />
