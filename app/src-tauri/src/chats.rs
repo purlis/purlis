@@ -7180,7 +7180,16 @@ impl Chats {
         let announced = std::sync::atomic::AtomicU32::new(0);
         // Why what a profile's sign-in hands the chat could not be named for its kept screen.
         let sign_in_unnamed: Mutex<Option<std::io::Error>> = Mutex::new(None);
+        // What tells its route the number its program is dealt (#10222).
+        #[cfg(feature = "forge-wiring")]
+        let dealing = route.as_ref().map(crate::forgeroute::RouteGuard::dealing);
         let announce = |session: u32| {
+            // **Its route hears the number first** (#10222), before its program exists: an exit
+            // of the number from then on is its program's, and one from before is not.
+            #[cfg(feature = "forge-wiring")]
+            if let Some(dealing) = &dealing {
+                dealing.dealt(session);
+            }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.
             if let Some((named, known)) = &signed_in_with {

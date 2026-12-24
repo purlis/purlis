@@ -926,10 +926,15 @@ struct Live {
 #[derive(Default)]
 struct Sessions {
     of_run: HashMap<u32, String>,
-    /// Sessions that ended with an uncommitted route pending, each with how many starts had
-    /// begun by then ([`ForgeRoutes::starts_begun`]): an exit is only for a start that began
-    /// before it, and is kept only while one of those is still pending (#10047).
-    exited: HashMap<u32, u64>,
+    /// The session number the host dealt each pending start's program, with that start's run
+    /// ([`Dealing`], #10222). `None` where two runs were dealt the same number: an exit of it can
+    /// then be told to neither.
+    dealt: HashMap<u32, Option<String>>,
+    /// Sessions that ended with an uncommitted route pending, each with the run its number was
+    /// dealt to by then, if one was alone (#10222), and how many starts had begun by then
+    /// ([`ForgeRoutes::starts_begun`]): an exit is only for a start that began before it, and is
+    /// kept only while one of those is still pending (#10047).
+    exited: HashMap<(u32, Option<String>), u64>,
 }
 
 /// How long the app's git may sit idle on a relayed connection.
@@ -1780,6 +1785,7 @@ impl ForgeRoutes {
                 .filter_map(|(session, r)| (r == run).then_some(*session))
                 .collect();
             sessions.of_run.retain(|_, r| r != run);
+            sessions.dealt.retain(|_, r| r.as_deref() != Some(run));
             self.forget_stale_exits(&mut sessions);
             self.forget_told(&ended);
         }
@@ -1812,7 +1818,10 @@ impl ForgeRoutes {
             let run = sessions.of_run.remove(&session);
             self.forget_told(&[session]);
             if run.is_none() && self.oldest_pending(&sessions).is_some() {
-                sessions.exited.insert(session, begun);
+                // Told to the run its number was dealt to (#10222): a start dealt the number
+                // only after this exit, by a host that reused it, is not stopped by it.
+                let of = sessions.dealt.get(&session).cloned().flatten();
+                sessions.exited.insert((session, of), begun);
             }
             run
         };
@@ -1869,13 +1878,18 @@ impl ForgeRoutes {
 
     /// An exit is kept only while a start that began before it is still pending (#10047), or
     /// while a put-back chat's start (no number) is pending (#10116): one kept longer could stop
-    /// a later start whose chat is dealt the same session number again.
+    /// a later start whose chat is dealt the same session number again. With nothing pending, no
+    /// number dealt is kept either: a start that commits after that is matched by its session
+    /// alone, as one never dealt is (fail closed).
     fn forget_stale_exits(&self, sessions: &mut Sessions) {
-        if sessions.exited.is_empty() {
+        if sessions.exited.is_empty() && sessions.dealt.is_empty() {
             return;
         }
         match self.oldest_pending(sessions) {
-            None => sessions.exited.clear(),
+            None => {
+                sessions.exited.clear();
+                sessions.dealt.clear();
+            }
             Some(oldest) => sessions.exited.retain(|_, begun| oldest < Some(*begun)),
         }
     }
@@ -2436,13 +2450,41 @@ pub struct RouteGuard<'a> {
     unhanded: bool,
     /// When its start began ([`Starter::began`]): an exit remembered before it began is not of
     /// its chat (#10047). `None` where it made no start of its own, or its program was running
-    /// before it (a put-back chat's), so any exit kept for its session stops it.
+    /// before it (a put-back chat's), so any exit kept for its session stops it, whatever number
+    /// it was dealt ([`Dealing`], #10222).
     began: Option<u64>,
     /// **A chat put back from the session host** ([`ForgeRoutes::guard_reattached`], and a
     /// runner's, [`ForgeRoutes::guard_runner_reattached`]): its program may have ended before
     /// this start began, with nothing pending to keep that exit (#10201), so its route is kept
     /// only where its host says the program still runs ([`Self::commit_while_it_runs`]).
     put_back: bool,
+}
+
+/// **Which session number the host dealt a start's program** ([`RouteGuard::dealing`],
+/// #10222), told as the host announces the number, before the program exists. An exit of that
+/// number from then on is told to the start's run, so its commit is stopped by it; an exit of the
+/// number from before, of a program the host dealt it to earlier, is not that start's.
+///
+/// A start never dealt a number, a put-back chat's (its program ran before its start began), and
+/// one whose number was dealt to another run too, are matched by the session number alone, as
+/// before: each such case fails closed.
+pub struct Dealing {
+    sessions: Arc<Mutex<Sessions>>,
+    run: String,
+}
+
+impl Dealing {
+    /// The host dealt the start's program `session`.
+    pub fn dealt(&self, session: u32) {
+        let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
+        let to = sessions
+            .dealt
+            .entry(session)
+            .or_insert_with(|| Some(self.run.clone()));
+        if to.as_deref() != Some(self.run.as_str()) {
+            *to = None;
+        }
+    }
 }
 
 /// **Why a put-back chat's route was not kept** ([`RouteGuard::commit_while_it_runs`], #10230).
@@ -2473,6 +2515,14 @@ impl RouteGuard<'_> {
     /// Whether the run has a live route now: made by this start, or held already.
     pub fn holds_a_route(&self) -> bool {
         self.routes.is_live(&self.run)
+    }
+
+    /// What tells which session number the host dealt this start's program ([`Dealing`]).
+    pub fn dealing(&self) -> Dealing {
+        Dealing {
+            sessions: Arc::clone(&self.routes.sessions),
+            run: self.run.clone(),
+        }
     }
 
     /// [`Self::commit`], for a start that may be a put-back chat's: **its route is kept only
@@ -2522,17 +2572,41 @@ impl RouteGuard<'_> {
     /// (#10047), now stops with that session, by its close, its program's end or its project's.
     /// A run that holds neither commits nothing. A start that may be a put-back chat's commits
     /// with [`Self::commit_while_it_runs`].
+    ///
+    /// **An exit kept for `session` stops it** where it came after its start began, unless this
+    /// start, a numbered one, was dealt `session` alone ([`Dealing`], #10222): then only an exit
+    /// told to its own run does, and one from before the number was dealt is another program's.
     pub fn commit(mut self, session: u32) {
         self.armed = false;
         let ended = {
             let mut sessions = self.routes.sessions();
-            let ended = sessions
+            debug_assert!(
+                !sessions
+                    .of_run
+                    .iter()
+                    .any(|(other, run)| *other != session && *run == self.run),
+                "run {} is committed already under another session (#10222)",
+                self.run
+            );
+            let dealt_alone = self.began.is_some()
+                && sessions.dealt.get(&session).and_then(Option::as_deref)
+                    == Some(self.run.as_str());
+            let its: Vec<(u32, Option<String>)> = sessions
                 .exited
-                .get(&session)
-                .is_some_and(|begun| self.began < Some(*begun));
-            if ended {
-                sessions.exited.remove(&session);
-            } else if self.routes.is_live(&self.run) || self.routes.kept_left_out(&self.run) {
+                .iter()
+                .filter(|((exited, of), begun)| {
+                    *exited == session
+                        && self.began < Some(**begun)
+                        && (!dealt_alone || of.as_deref() == Some(self.run.as_str()))
+                })
+                .map(|(key, _)| key.clone())
+                .collect();
+            let ended = !its.is_empty();
+            for key in &its {
+                sessions.exited.remove(key);
+            }
+            sessions.dealt.remove(&session);
+            if !ended && (self.routes.is_live(&self.run) || self.routes.kept_left_out(&self.run)) {
                 sessions.of_run.insert(session, self.run.clone());
             }
             self.routes.forget_stale_exits(&mut sessions);
@@ -2561,6 +2635,11 @@ impl RouteGuard<'_> {
 
 impl Drop for RouteGuard<'_> {
     fn drop(&mut self) {
+        // A number dealt to a start that ends uncommitted is no longer its (#10222).
+        self.routes
+            .sessions()
+            .dealt
+            .retain(|_, run| run.as_deref() != Some(self.run.as_str()));
         if self.armed {
             self.routes.stop(&self.run);
         }
