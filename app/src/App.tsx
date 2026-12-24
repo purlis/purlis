@@ -49,6 +49,7 @@ import { EngineDownloadNotice } from "./EngineDownloadNotice";
 import { EngineSandboxNotice } from "./EngineSandboxNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
+import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
 import { HostFailingNotice, NotInTheBackgroundNotice } from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
@@ -3951,6 +3952,8 @@ function App() {
                 <EngineSandboxNotice />
                 {/* A cluster pool that began minting without asking: told once, blocking nothing (#4442). */}
                 <PoolMintingNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
+                {/* A runner made in another's place, and the profiles to sign in again there (#10174). */}
+                <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
                 {/* A pool on another machine whose pin no longer holds: Check and trust again is in
             the pool's own Settings (#6270, #10265). */}
                 <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />

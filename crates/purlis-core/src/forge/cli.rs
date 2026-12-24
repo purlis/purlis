@@ -107,6 +107,20 @@ fn listed_status(answer: &Result<Reply, NoAnswer>) -> Option<u16> {
 /// HTML 502, say) is said bare, as a line that is exactly `gh: HTTP 502` or `glab: HTTP 502`
 /// (#10062).
 pub(super) fn status_said(err: &str) -> Option<u16> {
+    said_last(err).map(|(status, _)| status)
+}
+
+/// As [`status_said`], but only a status said after the forge's own message, `(HTTP 404)`
+/// (#10261): where the last line that says a status is the bare `glab: HTTP 404`, none, whatever
+/// an earlier line quotes.
+pub(super) fn status_said_after_words(err: &str) -> Option<u16> {
+    said_last(err)
+        .filter(|&(_, bare)| !bare)
+        .map(|(status, _)| status)
+}
+
+/// The status the last line that says one says, and whether that line said it bare.
+fn said_last(err: &str) -> Option<(u16, bool)> {
     err.lines().rev().find_map(|line| {
         let line = line.trim();
         let bare = ["gh: HTTP ", "glab: HTTP "]
@@ -123,6 +137,7 @@ pub(super) fn status_said(err: &str) -> Option<u16> {
             .parse::<u16>()
             .ok()
             .filter(|status| (100..=599).contains(status))
+            .map(|status| (status, bare.is_some()))
     })
 }
 

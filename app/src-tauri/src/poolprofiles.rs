@@ -992,12 +992,15 @@ fn keep_on_as_told(
     let Some(said) = crate::runnerlinks::keep_profiles(&to, vec![kept.clone()])? else {
         return Ok(None);
     };
+    let name = kept.name.as_str();
     said.into_iter()
         .next()
         .unwrap_or_else(|| Err("the runner did not answer".into()))
         .map(|kept| {
+            let standing = onrunner::standing_on_the_wire(kept.standing);
+            answered_there(config, pool, name, standing);
             Some(kept_until_restart::KeptThere {
-                standing: onrunner::standing_on_the_wire(kept.standing),
+                standing,
                 held: kept.held,
             })
         })
@@ -1807,6 +1810,9 @@ pub async fn pool_profiles(
                             .map_err(|why| late_said(&pool, &limits, why)),
                     })
                 });
+                if let Ok(standing) = &standing {
+                    answered_there(&config, &pool, name, *standing);
+                }
                 match record {
                     Ok(record) => row(record, standing, refused),
                     Err(why) => PoolProfileRow {
@@ -2516,6 +2522,17 @@ fn carries_again_after_a_sign_in(pool: &str, name: &str) {
     });
     if let Err(why) = carries {
         tracing::warn!("purlis: a drain of pool {pool} will not carry {name}: {why}");
+    }
+}
+
+/// Pool `pool`'s runner answered `standing` for `name`: one signed in there, or whose harness
+/// cannot say, is no longer named to sign in again (#10174).
+fn answered_there(config: &Path, pool: &str, name: &str, standing: Standing) {
+    if !matches!(standing, Standing::SignedIn | Standing::CannotTell) {
+        return;
+    }
+    if let Err(why) = purlis_core::runners::no_sign_in_wanted(config, pool, name) {
+        tracing::warn!("purlis: {name} stays named to sign in again on pool {pool}: {why}");
     }
 }
 

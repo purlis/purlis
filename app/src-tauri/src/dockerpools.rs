@@ -381,6 +381,39 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
         .collect())
 }
 
+/// The event [`pools_sign_in_again`] may answer otherwise on (#10174).
+pub const POOL_SIGN_INS_WANTED: &str = "pool-sign-ins-wanted";
+
+/// **The profiles to sign in again on a pool's new runner** (#10174), by name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSignInAgain {
+    pub pool: String,
+    /// The profiles signed in on the runner it replaced.
+    pub profiles: Vec<String>,
+}
+
+/// **The pools whose runner took another's place, with the profiles to sign in again there**
+/// (#10174), as this machine keeps them: no runner is asked. The window's alone
+/// (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_sign_in_again() -> Result<Vec<PoolSignInAgain>, String> {
+    crate::answer(
+        "pools_sign_in_again",
+        "reading the profiles to sign in again",
+        move || {
+            let config = purlis_core::machine::config_root()
+                .ok_or_else(|| "this machine has no config folder".to_owned())?;
+            Ok(purlis_core::runners::sign_ins_wanted(&config)
+                .map_err(|why| why.to_string())?
+                .into_iter()
+                .map(|(pool, profiles)| PoolSignInAgain { pool, profiles })
+                .collect())
+        },
+    )
+    .await
+}
+
 /// **Pool `name`'s pin change, where its machine's pin no longer holds** (#6270): reached as a
 /// run for it is, so what it finds is kept for the window too.
 #[cfg(unix)]

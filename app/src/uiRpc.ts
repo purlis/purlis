@@ -2213,6 +2213,7 @@ export const commands = {
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
 	poolsPinChanged: __WINDOW_ONLY_RESULT,
+	poolsSignInAgain: __WINDOW_ONLY_RESULT,
 	dockerPoolsRemoved: __WINDOW_ONLY_RESULT,
 	dockerPoolMakeAgain: __WINDOW_ONLY_RESULT,
 	dockerPoolReplaceRunner: __WINDOW_ONLY_RESULT,
@@ -2956,6 +2957,8 @@ export const PERSONA_SCOPE_KEY = "persona/" as const;
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
+
+export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
 
 export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
 
@@ -13555,6 +13558,13 @@ export type PoolSetupTrustedAndCreated = {
 	breaks: string[],
 	/**  Why the add was refused, where it was: the pool is kept, Refused, with this reason. */
 	refused: string | null,
+};
+
+/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+export type PoolSignInAgain = {
+	pool: string,
+	/**  The profiles signed in on the runner it replaced. */
+	profiles: string[],
 };
 
 /**
