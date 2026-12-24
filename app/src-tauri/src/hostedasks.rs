@@ -364,9 +364,7 @@ impl AsksInTheHost {
         if lock(&self.unsaid).is_empty() {
             return;
         }
-        let Some(host) = host().filter(|_| false) else {
-            return;
-        };
+        let Some(host) = host() else { return };
         for said in std::mem::take(&mut *lock(&self.unsaid)) {
             // No code is a host that did not answer, or a link that ended.
             if host

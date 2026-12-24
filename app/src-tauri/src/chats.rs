@@ -7623,6 +7623,7 @@ impl Chats {
         // chat reattached is none: what it passed on was the app's memory of a run it held. Nor is
         // one that came from the person's phone, whose tasks start in the sandbox (#9914).
         if !reattaching
+            && !chat.from_a_phone
             && unsandboxed.is_some_and(|lifted| lifted.by == purlis_core::sandbox::By::Person)
         {
             self.pass_on.person_started(session, runs_as.as_deref());

@@ -3257,7 +3257,8 @@ fn dispatch_telling(
     let runs_unsandboxed = held.chats().started_unsandboxed(from);
     // A chat that came from a phone passes none on: each of its tasks starts in the sandbox, and
     // nobody is asked about it (#9914).
-    let may_pass_on = standing != purlis_core::sandbox::passon::Standing::Neither
+    let may_pass_on = !asking.from_a_phone
+        && standing != purlis_core::sandbox::passon::Standing::Neither
         && runs_unsandboxed;
     let held_by_policy = may_pass_on
         && purlis_core::sandbox::passon::held_by_policy(

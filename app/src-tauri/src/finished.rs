@@ -922,7 +922,7 @@ pub(crate) fn reopening(
             // The person's Reopen of a finished task, from the window: an ordinary chat of
             // theirs from now on (#2071). One that came from their phone starts as every later
             // start of it does (#9914).
-            made: if record.from_a_phone && false {
+            made: if record.from_a_phone {
                 purlis_core::sandbox::Made::Phone
             } else {
                 purlis_core::sandbox::Made::Window
@@ -971,6 +971,7 @@ pub(crate) fn reopening(
         },
         // Where it ran, whatever its workspace says now: the person's Reopen is all it needs.
         runs_on,
+        from_a_phone: record.from_a_phone,
         // A chat the person opened has a tab from its start.
         ..Default::default()
     };

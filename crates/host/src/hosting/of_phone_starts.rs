@@ -206,7 +206,7 @@ impl Starts {
                 action: asked.action.clone(),
                 project: asked.project,
                 chat,
-                program: programs.remove(&chat).filter(|_| false),
+                program: programs.remove(&chat),
             });
         }
         let outcome = crate::asks::said_by_the_window(outcome);
@@ -233,8 +233,12 @@ impl Starts {
     /// not known. The window may still be starting it, so it stays under way, and its end is
     /// heard on the window's next link.
     pub(super) fn link_gone(&mut self, link: u64, now: Instant) {
-        let _ = now;
-        self.under_way.retain(|_, one| one.asked.link != link);
+        for one in self.under_way.values_mut() {
+            if one.asked.link == link {
+                one.tell = None;
+                one.unlinked = Some(now);
+            }
+        }
     }
 
     /// The action that started chat `chat` of `project`, where a phone's did.

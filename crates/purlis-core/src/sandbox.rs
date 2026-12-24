@@ -9132,6 +9132,7 @@ pub fn your_level_read_as(
     Some(
         level
             .unwrap_or(unset)
+            .min(personal::base_read_as(root, plane, locks))
             .min(personal::Choice::Floor),
     )
 }

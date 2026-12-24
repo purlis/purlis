@@ -672,7 +672,8 @@ fn ready_given_on(
     // let a profile whose command switches the prompts off through (Q308b), those words are
     // dropped, so the chat still starts at its task's level, capped at auto (#3787), and its
     // tab says so. A declared harness's own words, added after the profile's, are read too
-    // (the re-review of #7104). **Nor does one the person started from their phone** (#9914).
+    // (the re-review of #7104). **A chat the person started from their phone starts the same
+    // way** (#9914).
     let phones = start.made == crate::sandbox::Made::Phone;
     if phones || matches!(start.made, crate::sandbox::Made::Asked { .. }) {
         let mut found = crate::dispatchunattended::bypass_all(&argv);
@@ -694,23 +695,33 @@ fn ready_given_on(
                 crate::shown::short(&profile.name),
                 named.join("; and with "),
             );
-            let whose = if phones {
-                "a chat started from your phone"
-            } else {
-                "a chat another chat asked for"
-            };
-            // A runner composes the chat from the profile as it is, words and all.
-            if composed == Composed::OnARunner && start.made.came_from_a_phone() {
+            // A pool's runner starts a chat on its profile as it is written (`hoststart`). So a
+            // chat that came from a phone starts there on a profile that keeps the prompts on, and
+            // the tab of one another chat asked for says what its runner starts it with.
+            let on_a_runner = composed == Composed::OnARunner;
+            if on_a_runner && start.made.came_from_a_phone() {
                 return Err(format!(
-                    "Profile '{profile}' starts its harness with {named}, and {whose} never runs \
-                     that way. Its runner would. Nothing was started. Start it on a profile that \
-                     asks."
+                    "Profile '{profile}' starts its harness with {named}, and a chat that came \
+                     from your phone starts with its prompts on. Nothing was started. Start it on \
+                     a profile that keeps them on."
                 ));
             }
-            notices.push(format!(
-                "Profile '{profile}' starts its harness with {named}, and {whose} never runs that \
-                 way, so it started without it."
-            ));
+            notices.push(if on_a_runner {
+                format!(
+                    "Profile '{profile}' starts its harness with {named}. Its pool's runner \
+                     starts this chat on the profile as it is written."
+                )
+            } else {
+                let whose = if phones {
+                    "a chat that came from your phone"
+                } else {
+                    "a chat another chat asked for"
+                };
+                format!(
+                    "Profile '{profile}' starts its harness with {named}, and {whose} never runs \
+                     that way, so it started without it."
+                )
+            });
         }
     }
     let standing = Standing::of(&here, root);

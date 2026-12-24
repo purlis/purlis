@@ -434,6 +434,17 @@ impl OnThePhone {
         }
     }
 
+    /// The next outcome from the home, whichever act it is of.
+    async fn next_outcome(&mut self) -> Outcome {
+        loop {
+            match self.hears().await {
+                Some(FromHome::Acted { acted, .. }) => return acted.outcome,
+                Some(_) => {}
+                None => panic!("the link ended before the outcome"),
+            }
+        }
+    }
+
     async fn does(&mut self, act: Act) -> Outcome {
         let id = self.asks_for(serde_json::to_value(act).unwrap()).await;
         self.outcome(id).await
@@ -2528,20 +2539,21 @@ async fn a_start_whose_windows_link_ended_is_recorded_and_opens_once_the_window_
     let mut starts = Vec::new();
     for _ in 0..2 {
         let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
-        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
-        starts.push((id, home.is_handed_a_start().await));
+        on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        starts.push(home.is_handed_a_start().await);
     }
 
     home.the_windows_link_ends().await;
-    for (id, _) in &starts {
-        assert_eq!(on.outcome(*id).await, Outcome::NotKnown {});
+    // Both are told at once, in either order.
+    for _ in &starts {
+        assert_eq!(on.next_outcome().await, Outcome::NotKnown {});
     }
     home.the_window_links_again().await;
 
     // The window is still starting both.
     let why = is_not_started(&mut on, &snapshot).await;
     assert!(why.contains("still starting"), "{why}");
-    let start = &starts[0].1;
+    let start = &starts[0];
     home.starts_the_chat_of(start).await;
 
     let chats = home.linked().await.reads().await.chats;
