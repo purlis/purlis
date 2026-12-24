@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798066862547,
+  "lastUpdate": 1798071301996,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85092,6 +85092,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8355645,
             "unit": "ms",
             "extra": "median of 5 runs: 101.445, 101.718, 101.836, 102.265, 102.557 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5d367c582c8fcce3e3b681d7c27b78fe727fb5ac",
+          "message": "Pin the hashed large-body verdict's cold reads exactly, and tidy small items (#10221) (#10330)\n\n* WIP #10221: exact cold-read counts, an unstarted forge CLI sent nothing, build-slot tests end their group\n\nThe pinned counts are confirmed only for the request body in bypassPermissions: the count test is red until the rest are settled.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n* The large-body counts are exact on lines the gate lets through (#10221)\n\nTwo of the old rows counted a commit message the branch guard refused before most arms read it. Each line is now asked from where the gate lets it through, which is asserted, and its cold reads are pinned per shape and mode.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n* A leftover of a build-slot test fails it, not hangs it (#10221)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n* The large-body counts take in the reading a doubtful # adds (#10221)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker, #10221)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker (#10221)\n\nIts run on 8a04ed7135 was clean at the whole list's size: 680 runs on 4 seeds, 46 floors\npinned.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAF1CEQE24X7Z0MMPNP9W5NW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-23T23:26:56Z",
+          "tree_id": "d95c08932e1cfe47947d9de6059b0d87030ea5a2",
+          "url": "https://github.com/purlis/purlis/commit/5d367c582c8fcce3e3b681d7c27b78fe727fb5ac"
+        },
+        "date": 1798071283003,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5241359999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.504, 0.519, 0.524, 0.534, 0.543 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.378957999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.332, 16.379, 16.385, 16.461 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9292115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.476, 101.812, 101.929, 102.066, 104.215 ms"
           }
         ]
       }
