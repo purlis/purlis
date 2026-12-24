@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798087410740,
+  "lastUpdate": 1798089017841,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85344,6 +85344,48 @@ window.BENCHMARK_DATA = {
             "value": 101.544597,
             "unit": "ms",
             "extra": "median of 5 runs: 100.859, 101.059, 101.545, 101.707, 102.363 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "9fc3a2b12c69e923245f13296f28d52356d02a1f",
+          "message": "Phone masks: a fourth round of correctness and robustness changes (#10338)\n\n* Tests for a fourth round of correctness changes to the phone masks\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAJW6PQXF2VZ90F5B06HZWNN\nPurlis-Persona: steward\n\n* The new turn record tests read their entries as cut\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAJW6PQXF2VZ90F5B06HZWNN\nPurlis-Persona: steward\n\n* A fourth round of correctness and robustness changes to the phone masks\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAJW6PQXF2VZ90F5B06HZWNN\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T04:23:01Z",
+          "tree_id": "ea2dac36c88d3f806c6ed5008fc9a677dcfee048",
+          "url": "https://github.com/purlis/purlis/commit/9fc3a2b12c69e923245f13296f28d52356d02a1f"
+        },
+        "date": 1798088956655,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.44607949999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.415, 0.430, 0.446, 0.450, 0.461 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.496215499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.470, 16.483, 16.496, 16.518, 16.898 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3679635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.534, 102.169, 102.368, 102.523, 103.089 ms"
           }
         ]
       }
