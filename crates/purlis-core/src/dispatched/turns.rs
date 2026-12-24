@@ -221,8 +221,7 @@ fn keep_what_reaches(before: &mut String, longest: Option<usize>) -> bool {
             from -= 1;
         }
         match crate::secrets::forphone::fewest_bytes_from(before, from) {
-            // Held off until the next commit.
-            None => return true,
+            None => return is_whole,
             Some(held) if held >= needed => {
                 before.drain(..from);
                 return true;
