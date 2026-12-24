@@ -93,13 +93,51 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     Some(out)
 }
 
+/// Whether `text` holds a `{` that a `,` or a `..` follows at its own depth before the `}`
+/// that closes it: only such a brace expands, in bash and in zsh (`${x:-y}` and `{}` do not).
+/// One pass, quotes not looked at but for two dots they split (`.''.`, `."".`, `.\.`), which
+/// zsh still reads as a range: so it says yes to more than expands and never no to one that
+/// does. Where it says no, the text is read as written and no reader is asked to lex it again
+/// for nothing (#10221's cold reads).
+fn may_expand_a_brace(text: &str) -> bool {
+    let chars: Vec<char> = text.chars().collect();
+    let mut open: Vec<bool> = Vec::new();
+    for (at, &c) in chars.iter().enumerate() {
+        match c {
+            '{' => open.push(false),
+            '}' => {
+                if open.pop() == Some(true) {
+                    return true;
+                }
+            }
+            ',' => {
+                if let Some(top) = open.last_mut() {
+                    *top = true;
+                }
+            }
+            '.' if !open.is_empty()
+                && chars[at + 1..]
+                    .iter()
+                    .find(|next| !matches!(next, '\'' | '"' | '\\' | '$'))
+                    == Some(&'.') =>
+            {
+                if let Some(top) = open.last_mut() {
+                    *top = true;
+                }
+            }
+            _ => {}
+        }
+    }
+    false
+}
+
 /// How many scripts deep, a script handed to a shell in one, a brace is still read.
 const MOST_LEVELS: usize = 4;
 
 /// **`cmd` with each word that holds a brace written out as the shell's words** (the module's
 /// doc).
 pub fn with_braces_expanded(cmd: &str) -> Expanded {
-    if !cmd.contains('{') {
+    if !may_expand_a_brace(cmd) {
         return Expanded::Same;
     }
     match expanded_text(cmd, 0) {
@@ -159,7 +197,7 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
         edits.extend(words);
         let (program, _, argv) = shellwrap::split_env(&reading.own);
         for script in shellwrap::scripts_handed_on(&program, &argv) {
-            if !script.contains('{') {
+            if !may_expand_a_brace(&script) {
                 continue;
             }
             if level >= MOST_LEVELS {
@@ -1064,6 +1102,34 @@ mod tests {
         ] {
             let filled = with_xargs_words_filled(cmd).expect("read");
             assert!(filled.is_empty(), "{cmd}: {filled:?}");
+        }
+    }
+
+    #[test]
+    fn only_a_brace_with_a_comma_or_a_range_at_its_depth_may_expand() {
+        for text in [
+            "a{b,c}",
+            "{1..3}",
+            "x{a,{b,c}}",
+            "{a,b",
+            "${x:-y} {p,q}",
+            "{{a,b}}",
+            "pu{s.''.s}h",
+            "pu{s.\"\".s}h",
+            "pu{s.\\.s}h",
+        ] {
+            let open_only = text == "{a,b";
+            assert_eq!(may_expand_a_brace(text), !open_only, "{text}");
+        }
+        for text in [
+            "${x:-y}",
+            "{}",
+            "f() { :; }",
+            "a{b}c",
+            "{a}, {b}",
+            "a.b {c} d..e",
+        ] {
+            assert!(!may_expand_a_brace(text), "{text}");
         }
     }
 }
