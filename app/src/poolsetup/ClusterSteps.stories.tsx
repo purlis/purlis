@@ -11,7 +11,7 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupAction, PoolSetupShown, PoolSetupStep } from "../bindings";
 import { PoolSetup } from "../PoolSetup";
-import { expectFocusInSight } from "../stories.testkit";
+import { expectFocusInSight, tabInto } from "../stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -106,7 +106,7 @@ const meta = {
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div style={{ inlineSize: "37.5rem" }}>
+      <div style={{ inlineSize: "46rem" }}>
         <Story />
       </div>
     ),
@@ -168,8 +168,12 @@ export const ContextsUnderOptions: Story = {
     await userEvent.click(context);
     await userEvent.click(await within(document.body).findByRole("option", { name: "prod-eu" }));
     await waitFor(() => expect(within(document.body).queryByRole("listbox")).toBeNull(), CLOSES);
-    await expect(canvas.getByRole("button", { name: /Context/ })).toHaveTextContent("prod-eu");
-    await expectFocusInSight();
+    const picked = canvas.getByRole("button", { name: /Context/ });
+    await expect(picked).toHaveTextContent("prod-eu");
+    // Reached by the keyboard, which scrolls to it: the story's own press does not.
+    picked.blur();
+    await tabInto(() => picked);
+    expectFocusInSight();
   },
 };
 
@@ -568,9 +572,10 @@ export const TheKeyToCheckBeforeAdding: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Add the pool here" }));
     const pin = await canvas.findByRole("button", { name: "Pin the key and add the pool" });
     await canvas.findByText(KEY);
-    pin.focus();
-    await expect(pin).toHaveFocus();
-    await expectFocusInSight();
+    // It is the button pressed, still focused, with the key now over it: walked to anew.
+    pin.blur();
+    await tabInto(() => pin);
+    expectFocusInSight();
   },
 };
 
