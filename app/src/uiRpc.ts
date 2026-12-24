@@ -2206,6 +2206,8 @@ export const commands = {
 	addDockerPool: __WINDOW_ONLY_RESULT,
 	nativeHostKey: __WINDOW_ONLY_RESULT,
 	addNativeHost: __WINDOW_ONLY_RESULT,
+	nativeHostForge: __WINDOW_ONLY_RESULT,
+	revokeNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	removeDockerPool: __WINDOW_ONLY_RESULT,
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
@@ -2928,6 +2930,7 @@ export const commands = {
 	vaultSetupChange: __WINDOW_ONLY_RESULT,
 	vaultSetupCancel: __WINDOW_ONLY_RESULT,
 	forgeSignInWithToken: __WINDOW_ONLY_RESULT,
+	giveNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	clipboardText: __WINDOW_ONLY_RESULT,
 };
 
