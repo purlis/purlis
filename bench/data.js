@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798107936451,
+  "lastUpdate": 1798112013326,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85554,6 +85554,48 @@ window.BENCHMARK_DATA = {
             "value": 101.33244250000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.874, 101.288, 101.332, 101.485, 103.034 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "cd6483f5007670731714b0d0e192b17ac6c5ffb3",
+          "message": "Design how a phone follows a conversation (#10351) (#10369)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPGN77YPZAVYW7NG8WMHWS\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T10:36:05Z",
+          "tree_id": "1b32d9d9ea297c86f141193122a7337270eec00f",
+          "url": "https://github.com/purlis/purlis/commit/cd6483f5007670731714b0d0e192b17ac6c5ffb3"
+        },
+        "date": 1798111988075,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3822295,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.359, 0.379, 0.382, 0.386, 0.394 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.514777000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.337, 16.433, 16.515, 16.531, 16.590 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.36202349999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.931, 101.112, 101.362, 101.531, 101.948 ms"
           }
         ]
       }
