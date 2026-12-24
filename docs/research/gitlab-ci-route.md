@@ -244,6 +244,16 @@ branch rule of its own; a rule `release/*` and a branch `release/v1/next` (does
 tag `a/b` under the tag rule `*`; and row 13a with `per_page=1` on a project with two rules,
 keeping the response headers (`curl -D`).
 
+One more read is trusted, not read the way that fails closed, and is on the same list for the
+live fixture (#8842, #10222): **an existing branch's own `protected: false`** where a group's
+rule list is unread. The push check then lets a push to that branch through on the branch's own
+flag (`open_unless_flagged` in `forge/gitlab/mod.rs`). That holds only if GitLab works the flag
+out from the group's protected branch rules as well as the project's, on every version purlis
+meets. To settle it, the probe records `GET /projects/:id/repository/branches/<branch>` for a
+branch that only a top-level group's rule covers, with no project rule naming it, on gitlab.com
+and on a self-managed instance, read by a sign-in that can't list the group's rules. Each should
+answer `protected: true`. Until then the trust stays, and a `false` there is the case to watch.
+
 ## Appendix A. Read-only probe
 
 The person runs it, **twice**: once with the fixture's owner token, once with its Developer user's
