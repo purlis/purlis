@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798072499803,
+  "lastUpdate": 1798074595585,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85176,6 +85176,48 @@ window.BENCHMARK_DATA = {
             "value": 102.15396150000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.275, 101.778, 102.154, 102.372, 103.198 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "85fbcf866bd9ff90191085acacd9c80abb7e5cc4",
+          "message": "Settings: a secret field names a vault entry through a picker, and a pasted literal is refused (#3186) (#10318)\n\n* A secret field names a vault entry through a picker, and a pasted literal is refused (#3186)\n\nThe Rust side is not yet compiled: builds are paused. The two core tests were seen failing before the fix.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA6M6XM9RW65QF9BMKYWW3\nPurlis-Persona: steward\n\n* vault_entries answers through the counted door (#3186)\n\nIt was the 318th command nothing counts, over the ceiling of 317.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA6M6XM9RW65QF9BMKYWW3\nPurlis-Persona: steward\n\n* New secret… answers Enter, and the field offers no key a read refuses (#3186)\n\nFrom the review of #10318. On the first open the filter's aim left New secret… and came\nback before React Aria's delayed move landed, so Enter went to a row already filtered out.\nThe filter now names no row the aim has left (HeldAim).\n\nAlso: the paste story pastes as a browser does; the field leaves out a GitHub App's key by\nits reserved name too; Add source… keeps what was typed while the person goes to a vault.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA6M6XM9RW65QF9BMKYWW3\nPurlis-Persona: steward\n\n* Pictures of the secret field, the select's row that makes and the TLS key in a vault (#3186)\n\nDrawn by this pull request's stories run 51454120330.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAFA6M6XM9RW65QF9BMKYWW3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T00:20:47Z",
+          "tree_id": "df70b4ed5018dab62f5d6d7e29ccbb19bf0a6657",
+          "url": "https://github.com/purlis/purlis/commit/85fbcf866bd9ff90191085acacd9c80abb7e5cc4"
+        },
+        "date": 1798074572458,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558208,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.537, 0.557, 0.558, 0.564, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.39009,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.224, 16.319, 16.390, 16.408, 16.685 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4611235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.019, 101.396, 101.461, 101.484, 102.572 ms"
           }
         ]
       }
