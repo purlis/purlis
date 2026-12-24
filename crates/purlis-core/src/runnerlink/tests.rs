@@ -310,6 +310,44 @@ fn the_paired_desktop_unpairing_leaves_a_runner_that_links_nobody_and_is_not_pai
 }
 
 #[test]
+fn a_native_host_is_paired_again_as_itself_by_its_desktop_and_after_it_unpaired() {
+    let folder = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    let first = pair_or_again(folder.path(), &ours).unwrap();
+    assert_eq!(pair_or_again(folder.path(), &ours).unwrap(), first);
+    unpair(folder.path(), &ours).unwrap();
+    assert!(answering(folder.path()).unwrap().is_none());
+    let next = desktop();
+    assert_eq!(pair_or_again(folder.path(), &next).unwrap(), first);
+    let (_, peer) = answering(folder.path()).unwrap().unwrap();
+    assert_eq!(peer, next);
+}
+
+#[test]
+fn a_native_host_paired_with_another_desktop_stays_that_desktops() {
+    let folder = tempfile::tempdir().unwrap();
+    let ours = desktop();
+    pair_or_again(folder.path(), &ours).unwrap();
+    // The same device id with another key is another desktop.
+    let refused = pair_or_again(folder.path(), &desktop()).unwrap_err();
+    assert!(refused.contains("another desktop"), "{refused}");
+    let (_, peer) = answering(folder.path()).unwrap().unwrap();
+    assert_eq!(peer, ours);
+}
+
+#[test]
+fn a_native_host_whose_account_used_purlis_before_keeps_its_device_id() {
+    let folder = tempfile::tempdir().unwrap();
+    let had = crate::machine::device_id(folder.path()).unwrap();
+    assert!(
+        pair(folder.path(), &desktop()).is_err(),
+        "a runner is refused"
+    );
+    let paired = pair_or_again(folder.path(), &desktop()).unwrap();
+    assert_eq!(paired.device, had);
+}
+
+#[test]
 fn another_desktop_cannot_unpair_a_runner() {
     let folder = tempfile::tempdir().unwrap();
     let ours = desktop();

@@ -37,6 +37,11 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
     where:
       "Pool setup's merged Connect (#7191): the pool's name, beside the key, on a view tab's page (.pane.view), the ground ConnectStep and PoolStep stand on",
   },
+  "poolsetup/NativeHost.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "Pool setup's first step, a Linux machine without Docker (#10266): its address, on a view tab's page (.pane.view)",
+  },
   "poolsetup/PoolStep.tsx": {
     grounds: ["surface.raised"],
     where:

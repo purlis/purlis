@@ -35,6 +35,7 @@ fn tree(f: &Fixture, piece: &str) -> Tree {
         repo: f.repo.clone(),
         piece: piece.to_owned(),
         branch: Some(piece.to_owned()),
+        there_before: false,
     }
 }
 

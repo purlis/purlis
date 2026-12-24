@@ -829,6 +829,41 @@ describe("Where, on a cluster (#4492)", () => {
     await waitFor(() => expect(sent.map((one) => one.cmd)).toContain("pool_setup_choose_docker"));
   });
 
+  it("offers a Linux machine without Docker, added in place (#10266)", async () => {
+    asking();
+    render(<PoolSetupTab plane="p" />);
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /A Linux machine without Docker/ }),
+    );
+    expect(screen.getByRole("textbox", { name: "The machine's address" })).toBeInTheDocument();
+    // The form's own Connect is the step's one main action.
+    expect(screen.getAllByRole("region", { name: "What to do next" })).toHaveLength(1);
+  });
+
+  it("offers no other place while a machine is being added, which would lose its answer", async () => {
+    mockIPC((cmd) => {
+      if (cmd === "pool_setup") return onACluster();
+      if (cmd === "native_host_key") return { fingerprint: "SHA256:abc", algorithm: "ssh-ed25519" };
+      if (cmd === "add_native_host") return new Promise(() => undefined);
+      return null;
+    });
+    render(<PoolSetupTab plane="p" />);
+    await userEvent.click(
+      await screen.findByRole("radio", { name: /A Linux machine without Docker/ }),
+    );
+    await userEvent.type(screen.getByRole("textbox", { name: "Pool name" }), "box");
+    await userEvent.type(
+      screen.getByRole("textbox", { name: "The machine's address" }),
+      "ada@build-box",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
+    const trust = await screen.findByRole("button", { name: "Trust and add" });
+    expect(screen.getByRole("radio", { name: /This machine/ })).toBeEnabled();
+    await userEvent.click(trust);
+    await screen.findByText(/Installing purlis on build-box/);
+    expect(screen.getByRole("radio", { name: /This machine/ })).toBeDisabled();
+  });
+
   it("reads the contexts of another kubeconfig file typed, and keeps that file with the context", async () => {
     const sent: { cmd: string; args: unknown }[] = [];
     mockIPC((cmd, args) => {

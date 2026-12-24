@@ -219,7 +219,7 @@ impl ToARunner {
     }
 
     /// **The place `place` of `driver`**, whichever driver that is (#10264).
-    fn at(
+    pub(crate) fn at(
         driver: &dyn Driver,
         place: &Place,
         asleep: Asleep,

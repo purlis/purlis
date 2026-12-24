@@ -1491,6 +1491,144 @@ pub fn readd(
     Ok(path)
 }
 
+/// **A piece on a branch that is there already** (#10313): branch `branch` as
+/// `refs/remotes/<remote>/<branch>` has it, checked out in a folder of its own. The clone's own
+/// branch of that name is made following it where there is none, and moved forward to it where it
+/// is only behind; one that holds commits the remote's does not is refused and left alone, as is
+/// one checked out in another folder. `base` is recorded as what it was cut from where nothing is
+/// recorded for it yet. `vet` judges the commit before anything is written.
+pub fn add_on(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    (remote, branch): (&str, &str),
+    base: &str,
+    vet: Vet<'_>,
+) -> Result<Added, Refusal> {
+    let stuck = |why: String| Refusal::Stuck {
+        what: "worktree add".to_owned(),
+        terminal: why.clone(),
+        window: why,
+    };
+    if !name::plain_branch(branch) {
+        return Err(Refusal::BadBranchName(branch.to_owned()));
+    }
+    let path = path_for(plane, ws, repo, piece)?;
+    let clone = clone_dir(plane, ws, repo)?;
+    let tracking = format!("refs/remotes/{remote}/{branch}");
+    let short = format!("{remote}/{branch}");
+    let theirs = fresh::commit_of(&clone, &tracking)?
+        .ok_or_else(|| stuck(format!("{repo} has no {short}")))?;
+    if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
+        return Err(stuck(format!(
+            "{branch} is checked out in {} already, and git checks a branch out in one folder at \
+             a time",
+            tree.display()
+        )));
+    }
+    let local_ref = name::as_ref(branch);
+    let ours = fresh::commit_of(&clone, &local_ref)?;
+    if let Some(ours) = &ours {
+        let behind = git::run(
+            &clone,
+            &["merge-base", "--is-ancestor", ours, &theirs],
+            git::READ,
+        )?;
+        if !behind.ok() {
+            return Err(stuck(format!(
+                "{repo}'s own branch {branch} holds commits {short} does not, so purlis did not \
+                 move it. Push them, or name another branch"
+            )));
+        }
+    }
+    vet(&clone, &theirs, &path).map_err(stuck)?;
+
+    // Moved only from the commit it was read at, and made only where there is still none.
+    let made = ours.is_none();
+    let placed = match &ours {
+        None => git::run(
+            &clone,
+            &["branch", "--quiet", "--track", branch, &tracking],
+            git::READ,
+        )?,
+        Some(ours) => git::run(
+            &clone,
+            &[
+                "update-ref",
+                "-m",
+                &format!("purlis: brought up to {short}"),
+                &local_ref,
+                &theirs,
+                ours,
+            ],
+            git::READ,
+        )?,
+    };
+    if !placed.ok() {
+        return Err(Refusal::GitRefused {
+            what: GitStep::Add,
+            name: branch.to_owned(),
+            err: placed.err,
+        });
+    }
+    let path = match readd(plane, ws, repo, piece, Readd::Branch(branch)) {
+        Ok(path) => path,
+        Err(refusal) => {
+            if made {
+                // Nothing stands on it: git's safe delete, of a branch its remote holds whole.
+                let _ = git::run(&clone, &["branch", "--quiet", "-d", branch], git::READ);
+            }
+            return Err(refusal);
+        }
+    };
+    if recorded_base_of(&clone, branch) == RecordedBase::None
+        && let Err(why) = record_base(&clone, branch, base)
+    {
+        return Err(Refusal::BaseNotRecorded {
+            branch: branch.to_owned(),
+            why,
+        });
+    }
+    let mut warnings = Vec::new();
+    let layered = crate::guest::wire(plane, &path);
+    if !layered.complete() {
+        warnings.push(Note::Unwired {
+            why: layered.refusal(&path),
+        });
+    }
+    if let Err(why) = crate::sandbox::arrived::made_by_the_app(plane, &path) {
+        tracing::debug!(
+            "purlis: {} was not recorded as made ({why})",
+            path.display()
+        );
+    }
+    let base = recorded_base(&clone, branch).unwrap_or_else(|| base.to_owned());
+    Ok(Added {
+        path,
+        branch: branch.to_owned(),
+        base: Base::Branch(base),
+        warnings,
+    })
+}
+
+/// Whether `repo`'s clone has a branch `branch` of its own.
+pub fn has_branch(plane: &Path, ws: &str, repo: &str, branch: &str) -> Result<bool, Refusal> {
+    let clone = clone_dir(plane, ws, repo)?;
+    Ok(fresh::commit_of(&clone, &name::as_ref(branch))?.is_some())
+}
+
+/// Deletes `repo`'s own branch `branch` where it is still at the very commit its remote-tracking
+/// branch has, so that nothing is lost with it (#10313); whether it went.
+pub fn drop_the_remotes_copy(plane: &Path, ws: &str, repo: &str, branch: &str) -> bool {
+    let theirs = || {
+        let clone = clone_dir(plane, ws, repo).ok()?;
+        let tracking = fresh::followed(&clone, branch).ok()??;
+        fresh::commit_of(&clone, &tracking).ok()?
+    };
+    theirs().is_some_and(|tip| standing::drop_at(plane, ws, repo, branch, &tip))
+}
+
 /// A piece, removed.
 #[derive(Debug, Clone)]
 pub struct Removed {

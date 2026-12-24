@@ -778,6 +778,8 @@ macro_rules! app_commands {
                 poolsetuptab::pool_setup_in_the_picker,
                 poolsetuptab::pool_setup_open_docker,
                 dockerpools::add_docker_pool,
+                dockerpools::native_host_key,
+                dockerpools::add_native_host,
                 dockerpools::remove_docker_pool,
                 dockerpools::forget_docker_pool,
                 dockerpools::docker_pool_link,
