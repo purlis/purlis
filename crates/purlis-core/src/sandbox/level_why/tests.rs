@@ -267,7 +267,12 @@ fn a_chat_that_came_from_a_phone_says_so_unless_a_chat_that_asked_is_as_strict()
         above: Some(vec![above.map(str::to_owned)]),
         from_a_phone: true,
     };
-    let dir = confirmed("", Choice::Off);
+    let dir = project(
+        "",
+        "[sandbox]\nlevel = \"off\"\n[sandbox.personas]\nsteward = \"floor\"\n",
+    );
+    personal::set_by_you(dir.path(), None, Some(Choice::Off)).expect("confirmed");
+    personal::set_by_you(dir.path(), Some("steward"), Some(Choice::Floor)).expect("confirmed");
     for made in [Made::Phone, from_a_phone(None)] {
         assert_eq!(
             next(dir.path(), None, &made),
@@ -277,7 +282,6 @@ fn a_chat_that_came_from_a_phone_says_so_unless_a_chat_that_asked_is_as_strict()
             }
         );
     }
-    personal::set_by_you(dir.path(), Some("steward"), Some(Choice::Floor)).expect("confirmed");
     assert_eq!(
         next(dir.path(), None, &from_a_phone(Some("steward"))),
         NextStart {
