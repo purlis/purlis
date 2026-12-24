@@ -1586,7 +1586,12 @@ export const commands = {
 	dispatchLimits: (plane: PlaneId) => typedError<DispatchLimits, string>(__TAURI_INVOKE("dispatch_limits", { plane })),
 	/**  The plain-file vaults the project registers. Never a value. */
 	plainFileVaults: (plane: PlaneId) => typedError<PlainFileVault[], string>(__TAURI_INVOKE("plain_file_vaults", { plane })),
-	/**  Moves plain-file vault `name` into the system keychain, or says why it was not moved. */
+	/**
+	 *  Moves plain-file vault `name` into the system keychain, or says why it was not moved.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows moves its vaults (#10336).
+	 */
 	moveVaultToKeychain: (plane: PlaneId, name: string) => typedError<string, string>(__TAURI_INVOKE("move_vault_to_keychain", { plane, name })),
 	/**  The levels of the project that wait for your Confirm. */
 	sandboxLevelsWaiting: (plane: PlaneId) => typedError<LevelWaiting[], string>(__TAURI_INVOKE("sandbox_levels_waiting", { plane })),
