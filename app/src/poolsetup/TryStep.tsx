@@ -156,8 +156,7 @@ export function TryStep({
   const [forge, setForge] = useState<PoolSetupCheck[]>([]);
   const stepChecks = step.checks;
   const passed = step.state === "done";
-  // The proof is kept now, so Pools, open in another tab or not, reads its rows again: the pool's
-  // offers no Finish setup (#9925).
+  // The proof is kept now, so Pools reads its rows again: the pool's no longer says that no chat has started on it (#9925).
   useEffect(() => {
     if (passed) void rereadPools();
   }, [passed]);

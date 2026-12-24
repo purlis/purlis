@@ -54,6 +54,17 @@ pub enum PoolMet {
 }
 
 #[cfg(unix)]
+impl From<&purlis_core::poolsetup::connecting::Met> for PoolMet {
+    fn from(met: &purlis_core::poolsetup::connecting::Met) -> PoolMet {
+        PoolMet::Key {
+            known: met.known.as_ref().map(|known| *known == met.key),
+            algorithm: met.key.algorithm().to_owned(),
+            fingerprint: met.key.fingerprint(),
+        }
+    }
+}
+
+#[cfg(unix)]
 fn config_root() -> Result<std::path::PathBuf, String> {
     purlis_core::machine::config_root()
         .ok_or_else(|| "There is no config home on this machine to keep a pool in.".to_owned())
@@ -70,13 +81,16 @@ fn docker_here() -> Result<purlis_core::dockerpool::Docker, String> {
 fn kept(config: &std::path::Path, name: &str) -> Result<PoolConnection, String> {
     use purlis_core::runners::RemoteEngine;
     use purlis_core::tlsroute::KeyFrom;
+    if let Some(native) = crate::nativehosts::connection(config, name)? {
+        return Ok(native);
+    }
     let pools = purlis_core::runners::pools(config).map_err(|why| why.to_string())?;
     let pool = pools
         .iter()
         .find(|pool| pool.name() == name)
         .ok_or_else(|| {
             format!(
-                "no Docker pool named {} is on this machine",
+                "no pool named {} on this machine has a connection to change",
                 purlis_core::shown::short(name)
             )
         })?;
@@ -167,6 +181,23 @@ fn chosen(
     })
 }
 
+/// `to`'s address and key file, for the native SSH host it is a change of (#10266): over SSH
+/// alone, as it has no Docker to reach over TLS.
+#[cfg(unix)]
+fn over_ssh(to: &purlis_core::poolsetup::Chosen) -> Result<(&str, Option<&str>), String> {
+    if to.tls.is_some() {
+        return Err(
+            "This pool runs chats without Docker, so it is reached over SSH. Write an address that \
+             starts with ssh://."
+                .to_owned(),
+        );
+    }
+    Ok((
+        &to.route,
+        to.identity.as_deref().and_then(|file| file.to_str()),
+    ))
+}
+
 /// **How pool `pool` is reached now.** It contacts nothing.
 #[tauri::command]
 #[specta::specta]
@@ -209,13 +240,13 @@ pub async fn pool_connection_meet(
                 // Refused where the pool is gone, or has no connection.
                 kept(&config, &pool)?;
                 let to = chosen(&to, &root)?;
+                if crate::nativehosts::is_one(&config, &pool)? {
+                    let (on, identity) = over_ssh(&to)?;
+                    return Ok(crate::nativehosts::met(on, identity));
+                }
                 Ok(
                     match poolsetup::connecting::meet_chosen(&config, &docker_here()?, &to) {
-                        Pressed::Met(met) => PoolMet::Key {
-                            known: met.known.as_ref().map(|known| *known == met.key),
-                            algorithm: met.key.algorithm().to_owned(),
-                            fingerprint: met.key.fingerprint(),
-                        },
+                        Pressed::Met(met) => PoolMet::from(&met),
                         Pressed::MetCa(met) => PoolMet::Ca {
                             fingerprint: met.fingerprint.shown(),
                             subject: met.subject,
@@ -255,9 +286,18 @@ pub async fn pool_connection_trust(
     {
         crate::answer("pool_connection_trust", "checking the machine", move || {
             use purlis_core::poolsetup;
-            let to = chosen(&to, held.root())?;
+            let (config, to) = (config_root()?, chosen(&to, held.root())?);
+            if crate::nativehosts::is_one(&config, &pool)? {
+                let (on, identity) = over_ssh(&to)?;
+                let reached =
+                    crate::nativehosts::reach_on(&config, &pool, on, identity, &fingerprint);
+                if reached.is_ok() {
+                    held.chats().sessions().link_pool_now(&pool);
+                }
+                return Ok(reached.err());
+            }
             let trusted = poolsetup::connecting::trust_pool_at(
-                &config_root()?,
+                &config,
                 &docker_here()?,
                 &pool,
                 &to,

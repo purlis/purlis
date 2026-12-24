@@ -200,8 +200,8 @@ export async function rereadPools() {
 let stopHearing: (() => void) | undefined;
 
 /** Hears a pool gain its proof, from any chat's start, and Add a pool in another window (#9952).
- *  That Add is said only where a Pool setup tab is open here ({@link usePoolSetupOpen}): it was
- *  that tab's setup it replaced. */
+ *  That Add is said only where a new pool's setup is open here ({@link usePoolSetupOpen}): it was
+ *  that setup it replaced. */
 function hear() {
   const stops = [
     untilStopped(listen(POOL_TRIED, () => void rereadPools())),
@@ -709,7 +709,8 @@ export async function trustPoolMachine(
   if (why !== undefined) return why;
   await rereadPools();
   void askLink(name);
-  void askVersion(name);
+  // A native host's version is not offered here yet (#10266).
+  if (kindOfPool(held, name) === "docker") void askVersion(name);
   return undefined;
 }
 

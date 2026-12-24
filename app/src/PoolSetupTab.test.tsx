@@ -829,7 +829,7 @@ describe("Where, on a cluster (#4492)", () => {
 
   it("offers a Linux machine without Docker, added in place (#10266)", async () => {
     asking();
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("radio", { name: /A Linux machine without Docker/ }),
     );
@@ -845,7 +845,7 @@ describe("Where, on a cluster (#4492)", () => {
       if (cmd === "add_native_host") return new Promise(() => undefined);
       return null;
     });
-    render(<PoolSetupTab plane="p" />);
+    render(<PoolSetup plane="p" />);
     await userEvent.click(
       await screen.findByRole("radio", { name: /A Linux machine without Docker/ }),
     );

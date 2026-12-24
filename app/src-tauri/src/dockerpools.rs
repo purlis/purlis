@@ -66,8 +66,8 @@ pub struct PoolRow {
     /// has it; left out for the rest, which have no forward to open.
     #[specta(optional)]
     pub warms_on_open: Option<bool>,
-    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
-    /// Finish setup. Left out once one has.
+    /// **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+    /// Overview says so. Left out once one has.
     #[specta(optional)]
     pub unfinished: Option<bool>,
     /// **Which of purlis's two images it uses** (#9610): left out for the runner image, which

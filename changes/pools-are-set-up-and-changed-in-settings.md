@@ -12,7 +12,8 @@
 - **A pool's price, how its browsers are watched, and how its machine is reached are changed in its
   Settings.** A machine is checked first, and the pool goes on as it was until you trust the key it
   shows. Check and trust again, from the Notice that a machine changed, is there too (#10265).
-
+- **A Linux machine without Docker takes another address or key file in its Settings**, or is
+  trusted again after its host key changed, and its chats stay (#10265).
 - **A pool can be moved to an image your team built, and back, in its Settings.** purlis checks the
   image first, and chats running now finish on the old runner (#10265).
 - **A cluster pool takes a changed kubeconfig, or another context, in its Settings**, where it

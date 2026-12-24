@@ -574,7 +574,7 @@ describe("You › This machine › Pools", () => {
       expect(within(group).getByRole("tab", { name: "Older runners" })).toHaveFocus(),
     );
     // Devices is a project's view, and no project is open here.
-    expect(within(group).queryByRole("button", { name: "Open Devices" })).toBeNull();
+    expect(within(group).queryByRole("button", { name: "Show devices" })).toBeNull();
     expect(
       await within(group).findByText(/purlis can't bring 2 items back on its own/),
     ).toHaveTextContent(/Let it go in Devices removes only that runner, and deletes the work/);
@@ -1640,6 +1640,15 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     expect(within(detail).getByText("SHA256:abc")).toBeInTheDocument();
     expect(await within(detail).findByText("Linked")).toBeInTheDocument();
     expect(profilesAsked).toEqual([]);
+  });
+
+  it("offers how it is reached in its Settings, to change in place (#10265)", async () => {
+    natives = [BOX];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    await userEvent.click(within(detail).getByRole("tab", { name: "Settings" }));
+    await within(detail).findByRole("textbox", { name: "The machine's address" });
+    expect(within(detail).getByText(/It has to be the same machine/)).toBeInTheDocument();
   });
 
   it("is removed once the person agrees, told that its chats stop and its files stay", async () => {

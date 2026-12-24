@@ -27,3 +27,16 @@ again.
 
 Its Pool, its namespace and its operator key are not changed: they say which runner is claimed, and
 another of any of them is another pool.
+
+## A machine without Docker
+
+**The person reaches a native SSH host (amended 2026-12-23) at another address, or with another key
+file, and trusts its host key again**, in the pool's settings. Until now that meant removing the
+pool, which ends its chats, and adding it again.
+
+1. The machine is met first and nothing is kept. The person confirms the key it shows, and it is met
+   again and held to that key.
+2. **It has to be the same machine.** purlis links to the pool's own purlis by the new way, held to
+   the device id and link key the pool pins, and only then keeps it. Another machine is refused, and
+   the page says to add it as a new pool.
+3. The runner, its chats and the profiles chosen for the pool stay as they are.

@@ -534,7 +534,7 @@ export const OlderRunnerHoldsWork: Story = {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(held).toHaveAttribute("aria-expanded", "true"));
     await within(detail).findByText("a commit on no branch in alpha: 4f2a91c");
-    await expect(within(detail).getByRole("button", { name: "Open Devices" })).toBeVisible();
+    await expect(within(detail).getByRole("button", { name: "Show devices" })).toBeVisible();
     expectFocusInSight();
   },
 };
@@ -560,6 +560,21 @@ export const AMachineWithoutDocker: Story = {
     await expect(within(detail).getByText("ssh://ada@build-box")).toBeVisible();
     const overview = within(detail).getByRole("tab", { name: "Overview" });
     await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
+/** **How such a machine is reached, changed in place** (#10265): over SSH alone, and always the
+ *  same machine. */
+export const ChangingAMachineWithoutDocker: Story = {
+  args: { plane: "p" },
+  parameters: { kept: { native: [BOX] } satisfies Kept },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await openTab(detail, /^Settings/);
+    const address = await within(detail).findByRole("textbox", { name: "The machine's address" });
+    await expect(within(detail).getByText(/It has to be the same machine/)).toBeVisible();
+    await tabInto(() => address);
     expectFocusInSight();
   },
 };

@@ -15,6 +15,7 @@ use purlis_core::poolsetup::native::{self, Native};
 use purlis_core::runners::{self, HostPool};
 
 use crate::dockerpools::{NativeHostAdding, NativeHostKey, NativeHostRow, PoolLink};
+use crate::poolconnection::{PoolConnection, PoolMet};
 use crate::runnerlinks::{ToARunner, here_in};
 
 /// Whether `name` is a native SSH host on `config`.
@@ -69,6 +70,72 @@ pub fn add_on(config: &Path, adding: &NativeHostAdding) -> Result<NativeHostRow,
         .ok_or_else(|| format!("pool {} was removed as it was added", asked.name))
 }
 
+/// How the native SSH host `name` is reached, or nothing where no pool of the name is one.
+pub fn connection(config: &Path, name: &str) -> Result<Option<PoolConnection>, String> {
+    let pools = runners::host_pools(config).map_err(|why| why.to_string())?;
+    Ok(pools
+        .iter()
+        .find(|pool| pool.name() == name)
+        .map(|pool| PoolConnection {
+            route: pool.route().spelled(),
+            identity: pool
+                .route()
+                .identity()
+                .map(|file| file.display().to_string()),
+            ..PoolConnection::default()
+        }))
+}
+
+/// The machine at `on` met for a pool that is there (#10265): the key it shows, and whether the
+/// person's own ssh knows it.
+pub fn met(on: &str, identity: Option<&str>) -> PoolMet {
+    match native::meet(on, identity) {
+        Ok(met) => PoolMet::from(&met),
+        Err(why) => PoolMet::NotMet {
+            why: why.to_string(),
+        },
+    }
+}
+
+/// **Reaches the native SSH host `name` at `on` from now on** (#10265), its machine held to
+/// `fingerprint`, the one the person confirmed. A link is made that way first, held to the key
+/// of the pool's own purlis: another machine never becomes this pool, whose purlis is not there.
+pub fn reach_on(
+    config: &Path,
+    name: &str,
+    on: &str,
+    identity: Option<&str>,
+    fingerprint: &str,
+) -> Result<(), String> {
+    let (pool, kept) = native::another_way(config, name, on, identity, fingerprint)
+        .map_err(|why| why.to_string())?;
+    let driver = driver::OnSshHost::of(here_in(config), name).reached_as(pool.clone());
+    let keyring = purlis_core::linkkey::this_builds_keyring(config);
+    let place = driver::Place::on_ssh_host(&kept);
+    let to = ToARunner::at(&driver, &place, Asleep::Leave, config, &*keyring)?;
+    let answers = crate::runnerlinks::link_state(&to)?;
+    if let Some(why) = not_its_own(pool.route().host(), name, &answers) {
+        return Err(why);
+    }
+    runners::sshhost::reach_at(config, &pool, &kept).map_err(|why| why.to_string())
+}
+
+/// Why the machine `host`, linked to as pool `name`'s, is not taken for it: nothing where the
+/// pool's own purlis `answers` there.
+fn not_its_own(host: &str, name: &str, answers: &PoolLink) -> Option<String> {
+    let why = match answers {
+        PoolLink::Linked => return None,
+        PoolLink::Down { why } | PoolLink::Refused { why } | PoolLink::HostKeyChanged { why } => {
+            format!(" {why}")
+        }
+        _ => String::new(),
+    };
+    Some(format!(
+        "pool {name}'s own purlis did not answer on {host}. To run chats on another machine, add \
+         it as a new pool.{why}"
+    ))
+}
+
 /// A link's way to the host of the pool `name`, as it is kept now.
 fn to(config: &Path, name: &str) -> Result<ToARunner, String> {
     let (driver, place) = driver::reach(&here_in(config), name)?;
@@ -93,4 +160,27 @@ pub fn remove_on(config: &Path, name: &str) -> Result<Option<String>, String> {
     let left = left.map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
     crate::notheld::recheck(config);
     Ok(crate::dockerpools::left_said(left))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_machine_is_the_pools_only_where_the_pools_own_purlis_answers() {
+        assert_eq!(not_its_own("lab", "box", &PoolLink::Linked), None);
+        let said = not_its_own("lab", "box", &PoolLink::KeyChanged).unwrap();
+        assert!(said.contains("add it as a new pool"), "{said}");
+        let down = PoolLink::Down {
+            why: "no answer".to_owned(),
+        };
+        let said = not_its_own("lab", "box", &down).unwrap();
+        assert!(said.ends_with("no answer"), "{said}");
+    }
+
+    #[test]
+    fn only_a_native_host_has_a_connection_here() {
+        let config = tempfile::tempdir().unwrap();
+        assert_eq!(connection(config.path(), "box").unwrap(), None);
+    }
 }

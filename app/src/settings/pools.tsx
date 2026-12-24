@@ -1219,7 +1219,7 @@ function PoolEntry({
       <HeldWork left={version?.left ?? []} />
       {holdsWork(version) && plane !== undefined && (
         <ButtonRow size="sm">
-          <Button onPress={() => askSettingsAction(plane, DEVICES_ID)}>Open Devices</Button>
+          <Button onPress={() => askSettingsAction(plane, DEVICES_ID)}>Show devices</Button>
         </ButtonRow>
       )}
     </>
@@ -1620,10 +1620,11 @@ function ClusterPoolEntry({
   );
 }
 
-/** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, and
- *  Remove. Nothing of this machine's is signed in there, and Profiles says so. */
+/** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, how it
+ *  is reached, changed in place (#10265), and Remove. Nothing of this machine's is signed in there, and Profiles says so. */
 function NativeHostEntry({
   pool,
+  plane,
   link,
   removing,
   tab,
@@ -1632,6 +1633,7 @@ function NativeHostEntry({
   notHeld,
 }: {
   pool: NativeHostRow;
+  plane: string | undefined;
   link: PoolLink | "asking" | undefined;
   removing: boolean;
   tab: PoolTabId;
@@ -1658,9 +1660,12 @@ function NativeHostEntry({
     >
       {(id) =>
         id === "settings" ? (
-          <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
-            <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
-          </PoolRemoveRow>
+          <>
+            <PoolConnection pool={pool.name} host={pool.route} plane={plane} native />
+            <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
+              <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
+            </PoolRemoveRow>
+          </>
         ) : id === "profiles" ? (
           <p className="ui-setting-help ui-text-secondary">{NATIVE_PROFILES_SAID}</p>
         ) : (
@@ -1939,6 +1944,7 @@ const poolsList = (plane: string | undefined, workspace: string | undefined): Li
                   <NativeHostEntry
                     key={native.name}
                     pool={native}
+                    plane={plane}
                     link={now.links[native.name]}
                     removing={now.removing === native.name}
                     tab={tab}

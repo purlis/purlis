@@ -291,6 +291,7 @@ export function PoolConnection({
   pool,
   host,
   plane,
+  native = false,
   children,
 }: {
   pool: string;
@@ -298,6 +299,8 @@ export function PoolConnection({
   host: string;
   /** Whose vaults can hold a certificate's key, and whose window asks. */
   plane: PlaneId | undefined;
+  /** It runs chats without Docker (#10266): over SSH alone, and always the same machine. */
+  native?: boolean;
   children?: ReactNode;
 }) {
   const [read, setRead] = useState<{ is?: Connection; trouble?: string }>({});
@@ -355,7 +358,7 @@ export function PoolConnection({
     setKept(false);
   };
   const wanted = { ...to, route: routed(to.route) };
-  const tls = overTls(to.route);
+  const tls = !native && overTls(to.route);
   const inVault = to.key_vault !== null;
   const meet = () => {
     if (plane === undefined || runs !== undefined) return;
@@ -389,7 +392,9 @@ export function PoolConnection({
   return (
     <PoolGroup title="Connection">
       <p className="ui-setting-help ui-text-secondary">
-        {`Nothing changes until you check the machine and trust it. On another machine than ${host}, the pool needs a new runner: its old one stays on ${host}.`}
+        {native
+          ? "Nothing changes until you check the machine and trust it. It has to be the same machine: to run chats on another one, add it as a new pool."
+          : `Nothing changes until you check the machine and trust it. On another machine than ${host}, the pool needs a new runner: its old one stays on ${host}.`}
       </p>
       <Form className="pool-kept-form" onSubmit={meet}>
         <TextField
@@ -397,7 +402,11 @@ export function PoolConnection({
           value={to.route}
           onChange={(route) => set({ route })}
           placeholder="ssh://me@build-box"
-          help="ssh:// for a machine you sign in to over SSH, tcp:// for Docker over TLS."
+          help={
+            native
+              ? "The machine you sign in to over SSH."
+              : "ssh:// for a machine you sign in to over SSH, tcp:// for Docker over TLS."
+          }
         />
         {tls ? (
           <>
@@ -515,7 +524,9 @@ export function PoolConnection({
       )}
       <p className="ui-setting-help ui-text-secondary" role="status">
         {runs === "trusting"
-          ? "Checking Docker there. It can take a few minutes where the runner image isn't there yet."
+          ? native
+            ? "Checking that this pool's purlis answers there."
+            : "Checking Docker there. It can take a few minutes where the runner image isn't there yet."
           : kept
             ? "Saved. purlis reaches the pool there from now on."
             : ""}
