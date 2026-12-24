@@ -348,6 +348,10 @@ pub struct Hooks {
     /// A slot filled after the fact, for `answering`'s reason; until it is, a chat waits on
     /// nothing and every end of turn is the person's.
     waits: Arc<Mutex<Option<WaitsOf>>>,
+    /// Asked the lasting id of a chat heard from, whose read-here folders are named by it (#10234).
+    /// A slot filled after the fact, for `answering`'s reason; until it is, no folder is read as a
+    /// chat is heard from, and its lines wait for its end or the project's next open.
+    ids: Arc<Mutex<Option<IdsOf>>>,
     /// Told each session record a chat's `charter session record` says it saved (ADR 0064) — a
     /// slot filled after the fact, for `answering`'s reason.
     saved: Arc<Mutex<Option<SavedHeard>>>,
@@ -2437,6 +2441,9 @@ pub type Heard = Arc<dyn Fn(&Report) + Send + Sync + 'static>;
 /// The second argument says the report is that turn's end, and not the nudge after one.
 pub type WaitsOf = Arc<dyn Fn(u32, bool) -> purlis_core::state::Waits + Send + Sync + 'static>;
 
+/// The lasting id of chat `session` (ADR 0066), where it is open and has one.
+pub type IdsOf = Arc<dyn Fn(u32) -> Option<String> + Send + Sync + 'static>;
+
 /// What is told that chat `session` is now in conversation `id`: the id its own harness
 /// reported, that the board adopted or followed — and, where the move began a run (`/clear`,
 /// ADR 0066), that run's id, which is the chat's current run from now on.
@@ -2534,6 +2541,7 @@ impl Hooks {
             calls: Arc::new(Mutex::new(None)),
             all_reports: Arc::new(Mutex::new(None)),
             waits: Arc::new(Mutex::new(None)),
+            ids: Arc::new(Mutex::new(None)),
             saved: Arc::new(Mutex::new(None)),
             events: Arc::new(Mutex::new(None)),
             secret_ask_steps: crate::secretasksteps::Steps::default(),
@@ -2637,6 +2645,7 @@ impl Hooks {
         let calls: Arc<Mutex<Option<Called>>> = Arc::new(Mutex::new(None));
         let all_reports: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
         let waits: Arc<Mutex<Option<WaitsOf>>> = Arc::new(Mutex::new(None));
+        let ids: Arc<Mutex<Option<IdsOf>>> = Arc::new(Mutex::new(None));
         let saved: Arc<Mutex<Option<SavedHeard>>> = Arc::new(Mutex::new(None));
         let events: Arc<Mutex<Option<Events>>> = Arc::new(Mutex::new(None));
         let asks = Arc::new(HookAsks::new(Arc::new(Asks::new())));
@@ -2678,12 +2687,18 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
-            let socket = socket.clone();
+            #[cfg(unix)]
+            let (socket, ids) = (socket.clone(), Arc::clone(&ids));
             watching_spools(move |chat| {
-                // And the chats' read-here lines, kept while no app listened (#9961): this
-                // app's log, not the event log, so read whoever holds that.
+                // And the chat's own read-here lines, kept while no app listened (#9961, #10234):
+                // this app's log, not the event log, so read whoever holds that.
                 #[cfg(unix)]
-                crate::vaults::read_here_kept(&root, &socket);
+                {
+                    let ids = ids.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                    if let Some(id) = ids.and_then(|ids| ids(chat)) {
+                        crate::vaults::read_here_heard(&root, &socket, &id);
+                    }
+                }
                 let held = events
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -3099,6 +3114,7 @@ impl Hooks {
             calls,
             all_reports,
             waits,
+            ids,
             saved,
             events,
             secret_ask_steps: crate::secretasksteps::Steps::default(),
@@ -3775,6 +3791,11 @@ impl Hooks {
     /// Who says, from now on, what a chat waits on as the end of its turn is applied (#1491).
     pub fn waits_by(&self, waits: WaitsOf) {
         *self.waits.lock().unwrap_or_else(PoisonError::into_inner) = Some(waits);
+    }
+
+    /// Who says, from now on, the lasting id of a chat heard from (#10234).
+    pub fn ids_by(&self, ids: IdsOf) {
+        *self.ids.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids);
     }
 
     /// Applies `report` as the socket's listener does, with what its chat waits on read first,

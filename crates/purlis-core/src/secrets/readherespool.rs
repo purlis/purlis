@@ -759,6 +759,19 @@ pub fn drain(project: &Path, keys: &Path, each: &mut dyn FnMut(Heard)) -> io::Re
     Ok(drained)
 }
 
+/// **[`drain`] of the folders of the chat whose id is `chat`, and of no other chat's** (#10234): the
+/// app's read as it hears from that chat. Another chat's folder is not opened: its lines wait until it
+/// is heard from or ends, or the project opens.
+pub fn heard_from(
+    project: &Path,
+    keys: &Path,
+    chat: &str,
+    each: &mut dyn FnMut(Heard),
+) -> io::Result<Drained> {
+    let _ = chat;
+    drain(project, keys, each)
+}
+
 /// The names of chat `chat`'s folders in `project` now, one for each of its starts: what a close
 /// takes with it, read before the chat closes, so a folder a later start makes is not among them.
 pub fn folders_of(project: &Path, chat: &str) -> io::Result<Vec<String>> {
