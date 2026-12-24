@@ -6,6 +6,7 @@ import { CircleCheck, Circle, Loader2 } from "lucide-react";
 import { useNow } from "../stateClock";
 import type {
   ClusterPoolRow,
+  NativeHostRow,
   PoolChange,
   PoolImageKind,
   PoolLink,
@@ -25,6 +26,7 @@ import {
   markRemotePoolOwned,
   makeRunnerAgain,
   moveRunnerToThisVersion,
+  namesSaid,
   removedSaid,
   removePool,
   profilesHeld,
@@ -32,7 +34,9 @@ import {
   runnerWorkOf,
   setPoolImageKind,
   setPoolWarmsOnOpen,
+  signedInThere,
   forgetPool,
+  kindOfPool,
   dismissUnreachable,
   openSetupOf,
   startAddingAPool,
@@ -44,6 +48,7 @@ import {
   useRunnerChange,
   underWay,
   type HeldRunners,
+  type KeptKind,
   type NamedBy,
   type PoolProfiles as ProfilesAsked,
   type Unreachable,
@@ -142,9 +147,17 @@ export const removeSays = (machine: string | undefined): string =>
 const CLUSTER_REMOVE_SAYS =
   "Removing the pool releases its claim in the cluster, and deletes its runner with everything chats left there. There is no undo.";
 
+/** What Remove does to a machine that runs chats without Docker (#10266). */
+const NATIVE_REMOVE_SAYS =
+  "Removing the pool stops purlis on the machine, and every chat running there. Files chats left there stay. There is no undo.";
+
+/** Why such a pool has no profiles to sign in: nothing of this machine's is sent there. */
+const NATIVE_PROFILES_SAID =
+  "Chats here use the sign-ins the machine already has. purlis sends none of yours there.";
+
 /** What the group says while this machine keeps no pool: what a pool is. */
 const NO_POOL_YET =
-  "No pool yet. A pool is a runner on your Docker, or one claimed in your team's cluster, that chats and browsers can move to. Add a pool… adds the first.";
+  "No pool yet. A pool is a runner on your Docker, one claimed in your team's cluster, or a Linux machine you reach over SSH, that chats and browsers can move to. Add a pool… adds the first.";
 
 /** Memory as a person says it: whole gigabytes where it is, else to a tenth, else in MiB. */
 export function memorySaid(mib: number): string {
@@ -411,15 +424,16 @@ function untrustedOf(link: PoolLink | "asking" | undefined): string | undefined 
  */
 export function RemovePool({
   name,
-  cluster = false,
+  kind = "docker",
   elsewhere = false,
   untrusted,
   onRemove,
   onCancel,
 }: {
   name: string;
-  /** A cluster pool's (#3292): its claim is deleted, and its runner with it. */
-  cluster?: boolean;
+  /** A cluster pool's claim is deleted, and its runner with it (#3292). On a machine that runs
+   *  chats without Docker purlis stops, and its files stay (#10266). */
+  kind?: KeptKind;
   /** Its runner is on a Docker engine that Docker no longer reaches (#4325): nothing there goes. */
   elsewhere?: boolean;
   /** **Its machine, which isn't the one trusted any more** (#6270): nothing is sent there, so the
@@ -430,7 +444,7 @@ export function RemovePool({
 }) {
   const named = useNamedBy(name);
   // Nothing is read of a machine no longer trusted: its runners stay there, discarded by none.
-  const held = useHeldRunners(name, cluster || untrusted !== undefined);
+  const held = useHeldRunners(name, kind !== "docker" || untrusted !== undefined);
   const [again, setAgain] = useState(false);
   const discarding = held.state === "read" ? held.held : [];
   // Each ask is a dialog of its own, so the second opens with the keyboard on its Cancel and not
@@ -473,9 +487,11 @@ export function RemovePool({
               ? `${untrusted} isn't the machine you trusted any more, so purlis sends nothing to ${untrusted}: its runner's container and home stay there, with everything chats left in them. purlis forgets the pool here, and says how to remove them on ${untrusted}. There is no undo.`
               : elsewhere
                 ? "Its runner is on another Docker engine, which Docker doesn't reach now, so its container and home stay there, with everything chats left in them. purlis forgets the pool, and says what to remove once Docker points back. There is no undo."
-                : cluster
-                  ? "Its runner's claim is deleted from your team's cluster, and its runner with it, with everything chats left there, and this machine is taken out of the runner's peers. There is no undo."
-                  : "Its runner's container and home are removed from your Docker, with everything chats left in them, and this machine is taken out of the runner's peers. There is no undo."}
+                : kind === "native"
+                  ? "purlis stops on that machine, with every chat running there, and this machine is taken out of its peers. Files chats left there stay. If the machine doesn't answer, the pool is forgotten here and purlis says what to run there. There is no undo."
+                  : kind === "cluster"
+                    ? "Its runner's claim is deleted from your team's cluster, and its runner with it, with everything chats left there, and this machine is taken out of the runner's peers. There is no undo."
+                    : "Its runner's container and home are removed from your Docker, with everything chats left in them, and this machine is taken out of the runner's peers. There is no undo."}
           </p>
           <HeldLine held={held} elsewhere={elsewhere} />
           <NamedByLine named={named} />
@@ -640,6 +656,7 @@ export function PoolImageChoice({
   onChange: (kind: PoolImageKind) => void;
 }) {
   const now: PoolImageKind = builds ? "dev_lane" : "runner";
+  const signedIn = signedInThere(usePools().profiles[name]);
   const runs = underWay(change);
   // The kind picked and not changed to yet: kept as the person looks at another tab or pool.
   const [picked, pick] = useKept<PoolImageKind | undefined>(name, "image.picked", undefined);
@@ -667,8 +684,10 @@ export function PoolImageChoice({
       {wanted !== now && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            New chats start on a new runner, where they ask you to sign in. Chats running now finish
-            on the old one.
+            {signedIn.length === 0
+              ? "New chats start on a new runner, where they ask you to sign in."
+              : `New chats start on a new runner, where you sign in again: ${namesSaid(signedIn)}.`}{" "}
+            Chats running now finish on the old one.
           </p>
           <ButtonRow size="sm">
             <Button
@@ -1526,6 +1545,63 @@ function ClusterPoolEntry({
   );
 }
 
+/** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, and
+ *  Remove. Nothing of this machine's is signed in there, and Profiles says so. */
+function NativeHostEntry({
+  pool,
+  link,
+  removing,
+  tab,
+  onTab,
+  onAsk,
+  notHeld,
+}: {
+  pool: NativeHostRow;
+  link: PoolLink | "asking" | undefined;
+  removing: boolean;
+  tab: PoolTabId;
+  onTab: (tab: PoolTabId) => void;
+  /** Asks whether to remove it. */
+  onAsk: () => void;
+  /** The marks of projects whose chats run on it. */
+  notHeld: ReactNode;
+}) {
+  return (
+    <PoolDetail
+      name={pool.name}
+      where={`Linux machine without Docker, ${pool.route}`}
+      tabs={tabsOf(0)}
+      tab={tab}
+      onTab={onTab}
+      standing={
+        <>
+          <KeyChangedNotice name={pool.name} link={link} removing={removing} onRemove={onAsk} />
+          <LinkWhy link={link} />
+          {notHeld}
+        </>
+      }
+    >
+      {(id) =>
+        id === "settings" ? (
+          <PoolRemoveRow says={NATIVE_REMOVE_SAYS}>
+            <RemoveButton name={pool.name} removing={removing} onAsk={onAsk} />
+          </PoolRemoveRow>
+        ) : id === "profiles" ? (
+          <p className="ui-setting-help ui-text-secondary">{NATIVE_PROFILES_SAID}</p>
+        ) : (
+          <Facts aria-label={`About pool ${pool.name}`}>
+            <Fact label="Link">{linkSaid(link)}</Fact>
+            <Fact label="Machine">{pool.route}</Fact>
+            <Fact label="Its key">
+              <code>{pool.fingerprint}</code>
+            </Fact>
+          </Facts>
+        )
+      }
+    </PoolDetail>
+  );
+}
+
 /** **A Docker pool's line in the list**, which watches a change of its runner to its end (#10241),
  *  whichever pool is shown. */
 function DockerPoolInList({
@@ -1581,9 +1657,10 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
     const [remakeSaid, setRemakeSaid] = useState<string | undefined>();
     const shown = notHeld.filter((one) => !dismissed.has(`${one.root}\u0000${one.why}`));
     const clusters = now.read.state === "read" ? (now.read.shown.clusters ?? []) : [];
+    const natives = now.read.state === "read" ? (now.read.shown.native ?? []) : [];
     const pools =
       now.read.state === "read"
-        ? [...now.read.shown.pools.map((one) => one.name), ...clusters.map((one) => one.name)]
+        ? [...now.read.shown.pools, ...clusters, ...natives].map((one) => one.name)
         : [];
     // The pool shown, the first until one is picked, and its tab. A sign-in that runs is come back
     // to (#10005): the page opens on the pool it is on, at Profiles, where its strip is.
@@ -1614,7 +1691,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
       ));
     const names = now.read.state === "read" ? now.read.shown.pools.map((one) => one.name) : [];
     const asked = names.join("\u0000");
-    const clustersAsked = clusters.map((one) => one.name).join("\u0000");
+    const linksAsked = [...clusters, ...natives].map((one) => one.name).join("\u0000");
     // Each runner is asked once, as the group comes on screen or a pool is added.
     useEffect(() => {
       for (const name of asked === "" ? [] : asked.split("\u0000")) {
@@ -1622,12 +1699,13 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
         void askVersion(name);
       }
     }, [asked]);
-    // A cluster pool's runner runs the cluster's version, which purlis does not move (#3292).
+    // A cluster pool's runner runs the cluster's version, which purlis does not move (#3292), and a
+    // native host's version is not offered here yet (#10266).
     useEffect(() => {
-      for (const name of clustersAsked === "" ? [] : clustersAsked.split("\u0000")) {
+      for (const name of linksAsked === "" ? [] : linksAsked.split("\u0000")) {
         void askLink(name);
       }
-    }, [clustersAsked]);
+    }, [linksAsked]);
     // Each pool's profiles too, whichever tab is shown: its line says a sign-in is needed. A
     // cluster pool's are asked only once it is marked as the person's own (#3819).
     const profilesOf = [...names, ...clusters.filter((one) => one.owned).map((one) => one.name)];
@@ -1642,6 +1720,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
         ? now.read.shown.pools.find((one) => one.name === shownPool)
         : undefined;
     const cluster = clusters.find((one) => one.name === shownPool);
+    const native = natives.find((one) => one.name === shownPool);
     return {
       grouped: true,
       error:
@@ -1698,6 +1777,19 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                         onPick={() => pick(pool.name)}
                       />
                     ))}
+                    {natives.map((pool) => (
+                      <PoolInList
+                        key={pool.name}
+                        name={pool.name}
+                        state={stateOf({
+                          link: now.links[pool.name],
+                          work: runnerWorkOf(now, pool.name),
+                          removing: now.removing === pool.name,
+                        })}
+                        current={pool.name === shownPool}
+                        onPick={() => pick(pool.name)}
+                      />
+                    ))}
                   </>
                 }
               >
@@ -1722,6 +1814,17 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
                     unreachable={now.unreachable[docker.name]}
                     onForget={() => void forgetPool(docker.name)}
                     onDismissUnreachable={() => dismissUnreachable(docker.name)}
+                  />
+                ) : native !== undefined ? (
+                  <NativeHostEntry
+                    key={native.name}
+                    pool={native}
+                    link={now.links[native.name]}
+                    removing={now.removing === native.name}
+                    tab={tab}
+                    onTab={setTab}
+                    onAsk={() => setAsking(native.name)}
+                    notHeld={marks(shown.filter((one) => rowOf(one) === native.name))}
                   />
                 ) : (
                   cluster !== undefined && (
@@ -1758,7 +1861,7 @@ const poolsList = (plane: string | undefined): LiveSetting => ({
           {asking !== undefined && (
             <RemovePool
               name={asking}
-              cluster={clusters.some((one) => one.name === asking)}
+              kind={kindOfPool(now, asking)}
               elsewhere={linkOnAnotherEngine(now.links[asking])}
               untrusted={untrustedOf(now.links[asking])}
               onCancel={() => setAsking(undefined)}

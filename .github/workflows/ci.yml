@@ -1400,7 +1400,7 @@ jobs:
         run: >-
           tools/no-orphans.sh --reap --
           cargo nextest run --locked -p purlis-core --profile ci --retries 0 --no-tests fail
-          --test it -E 'test(/^(a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back|a_chat_moves_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite)::/)'
+          --test it -E 'test(/^(a_docker_pool_runner_is_linked_through_docker_exec|a_killed_docker_exec_closes_what_it_ran_on_a_runner|code_crosses_to_a_docker_pools_runner_and_back|a_chat_moves_to_a_docker_pools_runner_and_back|every_driver_passes_one_conformance_suite::on_docker)::/)'
       # **A whole first send, cell by cell** (#9340, D9.3 and D9.4): purlis's whole history to a
       # fresh runner, a generated repository to it and its successor at the default and half memory,
       # a runner home filled until the send does not fit, a container stopped, a `docker exec`
@@ -1667,6 +1667,17 @@ jobs:
           cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
             --profile ci --retries 0 --no-tests fail \
             --test-threads 1 -E 'test(/^an_ssh_runner_host_outlives_the_sign_out_and_a_restart::/)'
+      # **The drivers' conformance suite on a native SSH host** (#10266): the cases a Docker pool
+      # passes in `parity`, on that same machine: this build's purlis installed there, its host kept
+      # by the account's systemd, and a chat started in a scope of its own. Run whatever the step
+      # above found, so each step's result is its own.
+      - name: The drivers' conformance suite on a native SSH host
+        if: ${{ !cancelled() && steps.systemd.outcome == 'success' }}
+        run: |
+          # shellcheck disable=SC2086 # the archive flags are several words, on purpose.
+          cargo nextest run --archive-file "$RUNNER_TEMP/remote-parity/core-it.tar.zst" $FROM_ARCHIVE \
+            --profile ci --retries 0 --no-tests fail \
+            --test-threads 1 -E 'test(/^every_driver_passes_one_conformance_suite::on_an_ssh_host::/)'
       - name: What the other machines ran and said, if a test failed
         if: failure()
         run: |

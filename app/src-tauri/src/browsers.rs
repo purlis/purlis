@@ -501,6 +501,13 @@ mod hosted {
                 Err(_) => format!("cluster context {}", cluster.context()),
             };
         }
+        if let Ok(Some((host, _))) = purlis_core::runners::host_runner_for(config, pool) {
+            return format!(
+                "machine {} key {}",
+                host.route().spelled(),
+                host.host_key().fingerprint()
+            );
+        }
         format!("pool {pool}")
     }
 

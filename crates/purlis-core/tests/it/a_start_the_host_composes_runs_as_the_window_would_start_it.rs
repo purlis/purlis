@@ -923,6 +923,7 @@ fn a_start_that_names_a_branch_folder_runs_in_it_on_its_branch() {
             name: None,
             email: None,
             origin: None,
+            base: None,
         });
     });
     let host = Host {

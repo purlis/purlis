@@ -133,6 +133,74 @@ pub struct PoolsShown {
     /// This machine's cluster pools (#3292), each with its runner in a team's cluster.
     #[specta(optional)]
     pub clusters: Option<Vec<crate::clusterpools::ClusterPoolRow>>,
+    /// This machine's native SSH hosts (#10266), each a machine that runs chats without Docker.
+    #[specta(optional)]
+    pub native: Option<Vec<NativeHostRow>>,
+}
+
+/// One native SSH host, as its row draws it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeHostRow {
+    pub name: String,
+    /// The machine, spelled `ssh://[user@]host[:port]`.
+    pub route: String,
+    /// The fingerprint of the host key confirmed for it.
+    pub fingerprint: String,
+}
+
+/// A native SSH host as the person typed it (#10266).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize, specta::Type)]
+pub struct NativeHostAdding {
+    pub name: String,
+    /// `ssh://[user@]host[:port]`.
+    pub on: String,
+    /// The fingerprint of its host key, as the person checked it there.
+    pub trust: String,
+}
+
+/// The key a machine shows, for the person to check there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeHostKey {
+    pub fingerprint: String,
+    pub algorithm: String,
+}
+
+/// **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+/// window's alone, as a pool's add is.
+#[tauri::command]
+#[specta::specta]
+pub async fn native_host_key(on: String) -> Result<NativeHostKey, String> {
+    #[cfg(unix)]
+    {
+        crate::answer("native_host_key", "reading a machine's key", move || {
+            crate::nativehosts::key_shown(&on)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = on;
+        Err(NOT_HERE.to_owned())
+    }
+}
+
+/// **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
+/// installed there, paired with this desktop and kept by the machine's service manager.
+#[tauri::command]
+#[specta::specta]
+pub async fn add_native_host(adding: NativeHostAdding) -> Result<NativeHostRow, String> {
+    #[cfg(unix)]
+    {
+        crate::answer("add_native_host", "adding a machine", move || {
+            crate::nativehosts::add_on(&config_root()?, &adding)
+        })
+        .await
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = adding;
+        Err(NOT_HERE.to_owned())
+    }
 }
 
 /// A pool as the person typed it: each limit left empty takes the default.
@@ -293,6 +361,39 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
         .into_iter()
         .map(PoolPinChanged::from)
         .collect())
+}
+
+/// The event [`pools_sign_in_again`] may answer otherwise on (#10174).
+pub const POOL_SIGN_INS_WANTED: &str = "pool-sign-ins-wanted";
+
+/// **The profiles to sign in again on a pool's new runner** (#10174), by name.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct PoolSignInAgain {
+    pub pool: String,
+    /// The profiles signed in on the runner it replaced.
+    pub profiles: Vec<String>,
+}
+
+/// **The pools whose runner took another's place, with the profiles to sign in again there**
+/// (#10174), as this machine keeps them: no runner is asked. The window's alone
+/// (`ui::WINDOW_ONLY`).
+#[tauri::command]
+#[specta::specta]
+pub async fn pools_sign_in_again() -> Result<Vec<PoolSignInAgain>, String> {
+    crate::answer(
+        "pools_sign_in_again",
+        "reading the profiles to sign in again",
+        move || {
+            let config = purlis_core::machine::config_root()
+                .ok_or_else(|| "this machine has no config folder".to_owned())?;
+            Ok(purlis_core::runners::sign_ins_wanted(&config)
+                .map_err(|why| why.to_string())?
+                .into_iter()
+                .map(|(pool, profiles)| PoolSignInAgain { pool, profiles })
+                .collect())
+        },
+    )
+    .await
 }
 
 /// **Pool `name`'s pin change, where its machine's pin no longer holds** (#6270): reached as a
@@ -597,6 +698,7 @@ pub fn pools_on(config: &std::path::Path) -> Result<PoolsShown, String> {
                 .map(crate::clusterpools::row)
                 .collect(),
         ),
+        native: Some(crate::nativehosts::rows(config)?),
     })
 }
 
@@ -705,6 +807,8 @@ pub async fn remove_docker_pool(
             // A cluster pool's runner is its claim, deleted through kubectl (#3292).
             let removed = if is_a_cluster_pool(&config, &name)? {
                 crate::clusterpools::remove_on(&config, &name)
+            } else if crate::nativehosts::is_one(&config, &name)? {
+                crate::nativehosts::remove_on(&config, &name)
             } else {
                 // On a machine no longer trusted, nothing is sent there: the pool is forgotten
                 // here, as the person was told, and its runner stays there (#6270). Whether it
@@ -1003,12 +1107,8 @@ fn links_end_once_gone(
     name: &str,
     forgotten: bool,
 ) {
-    let read = purlis_core::runners::pools(config)
-        .map(|pools| pools.iter().any(|pool| pool.name() == name))
-        .and_then(|docker| {
-            purlis_core::runners::cluster_pools(config)
-                .map(|clusters| docker || clusters.iter().any(|pool| pool.name() == name))
-        });
+    let read =
+        purlis_core::runners::pool_names(config).map(|pools| pools.iter().any(|pool| pool == name));
     match read {
         Ok(true) => {}
         Ok(false) => {
@@ -1063,6 +1163,9 @@ pub async fn docker_pool_link(name: String) -> Result<PoolLink, String> {
             let config = config_root()?;
             if is_a_cluster_pool(&config, &name)? {
                 return crate::clusterpools::link_on(&config, &name);
+            }
+            if crate::nativehosts::is_one(&config, &name)? {
+                return crate::nativehosts::link_on(&config, &name);
             }
             let machine = Machine::here(&config)?;
             let kept = purlis_core::runners::runner_for(&machine.config, &name)

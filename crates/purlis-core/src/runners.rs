@@ -6,7 +6,8 @@
 //! "pools": [{"name", "kind", "image", "imageKind"?, "cpus", "memory", "processes", "tmp",
 //! "suspendAfter", "frames", "width", "profiles"}], "runners":
 //! [{"name", "pool", "container", "image", "user", "home", "device", "key", "paired", "of"?,
-//! "draining"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?, "home_volume"?}]}`.
+//! "draining"?, "sign_in_again"?, "last_stop"?, "engine"?, "home_created"?, "desktop"?,
+//! "home_volume"?}]}`.
 //!
 //! - **A pool is named and defined only here** ([`Pool`]): a Docker pool's name, the runner
 //!   image by digest, and the limits the person set, each left out where purlis's default
@@ -116,6 +117,9 @@ fn write_not_warmed(
 }
 
 pub mod left;
+pub mod sshhost;
+
+pub use sshhost::{HostKept, HostPool, SSH_HOST, host_pools, host_runner_for, host_runners};
 
 /// Why a runner was not kept, or the runners could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -658,6 +662,10 @@ pub struct Kept {
     /// terminal: their sign-ins here are never carried, even where the sign-out could not reach
     /// it.
     pub signed_out: Vec<String>,
+    /// **The profiles to sign in again on it** (#10174): signed in on the runner it replaced, whose
+    /// sign-ins stay there until it drains. Names alone. One goes as it is signed in or out here,
+    /// and all go once a drain carries the sign-ins here.
+    pub sign_in_again: Vec<String>,
     /// When its container last stopped as its drain began, in seconds since the epoch, `0` where
     /// it never had: any other stop Docker says since is one its drain did not expect, so it
     /// is held ([`crate::pools::drain_look`]). `None` where this was not read, a row from before
@@ -714,6 +722,10 @@ struct Held {
     /// Each chat's own fresh runner of a cluster pool (#3709): never the pool's own runner, so
     /// nothing that asks for a pool's runner finds one.
     fresh_runners: Vec<ClusterKept>,
+    /// The native SSH hosts, after the cluster pools in the file (#10266).
+    hosts: Vec<HostPool>,
+    /// The native SSH hosts' runners, after the cluster pools'.
+    host_runners: Vec<HostKept>,
 }
 
 impl Held {
@@ -723,6 +735,8 @@ impl Held {
             || self.runners.iter().any(|kept| kept.name() == name)
             || self.clusters.iter().any(|kept| kept.name() == name)
             || self.cluster_runners.iter().any(|kept| kept.name == name)
+            || self.hosts.iter().any(|kept| kept.name() == name)
+            || self.host_runners.iter().any(|kept| kept.name == name)
     }
 
     /// Every runner's pin, of either kind.
@@ -734,6 +748,11 @@ impl Held {
                 self.cluster_runners
                     .iter()
                     .chain(&self.fresh_runners)
+                    .map(|kept| (kept.name.as_str(), &kept.pinned)),
+            )
+            .chain(
+                self.host_runners
+                    .iter()
                     .map(|kept| (kept.name.as_str(), &kept.pinned)),
             )
     }
@@ -777,17 +796,33 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
                 .ok_or_else(unreadable),
         }
     };
-    let kind = |row: &serde_json::Value, key: &str| {
-        row.get(key).and_then(serde_json::Value::as_str) == Some(CLUSTER)
+    let of_kind = |row: &serde_json::Value, key: &str, kind: &str| {
+        row.get(key).and_then(serde_json::Value::as_str) == Some(kind)
     };
+    let kind = |row: &serde_json::Value, key: &str| of_kind(row, key, CLUSTER);
+    let (host_runners, runners): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) =
+        rows("runners")?
+            .iter()
+            .partition(|row| of_kind(row, "pool", SSH_HOST));
+    let (hosts, pools): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) = rows("pools")?
+        .iter()
+        .partition(|row| of_kind(row, "kind", SSH_HOST));
+    let host_runners = host_runners
+        .into_iter()
+        .map(|row| sshhost::runner_from_row(row).ok_or_else(unreadable))
+        .collect::<Result<Vec<_>, _>>()?;
+    let hosts = hosts
+        .into_iter()
+        .map(|row| sshhost::pool_from_row(row).ok_or_else(unreadable))
+        .collect::<Result<Vec<_>, _>>()?;
     let (cluster_runners, runners): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) =
-        rows("runners")?.iter().partition(|row| kind(row, "pool"));
+        runners.into_iter().partition(|row| kind(row, "pool"));
     let (fresh_runners, cluster_runners): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) =
         cluster_runners
             .into_iter()
             .partition(|row| row.get("chat").is_some());
     let (clusters, pools): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) =
-        rows("pools")?.iter().partition(|row| kind(row, "kind"));
+        pools.into_iter().partition(|row| kind(row, "kind"));
     let runner_rows = runners;
     let mut runners = runner_rows
         .iter()
@@ -830,6 +865,7 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
         .iter()
         .map(Pool::name)
         .chain(clusters.iter().map(ClusterPool::name))
+        .chain(hosts.iter().map(HostPool::name))
         .collect();
     names.sort_unstable();
     if names.windows(2).any(|two| two[0] == two[1]) {
@@ -840,6 +876,16 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
         .iter()
         .chain(&fresh_runners)
         .any(|kept| !clusters.iter().any(|pool| pool.name() == kept.name))
+    {
+        return Err(unreadable());
+    }
+    // A native host has one runner, under its pool's name.
+    let mut of_hosts: Vec<&str> = host_runners.iter().map(|kept| kept.name.as_str()).collect();
+    of_hosts.sort_unstable();
+    if of_hosts.windows(2).any(|two| two[0] == two[1])
+        || of_hosts
+            .iter()
+            .any(|name| !hosts.iter().any(|pool| pool.name() == *name))
     {
         return Err(unreadable());
     }
@@ -855,6 +901,8 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
         clusters,
         cluster_runners,
         fresh_runners,
+        hosts,
+        host_runners,
     })
 }
 
@@ -1060,6 +1108,9 @@ pub fn reachable(config_root: &Path, name: &str) -> Result<(Kept, bool), Refused
 #[must_use]
 pub fn pool_runner_paired(config_root: &Path, pool: &str) -> bool {
     if let Ok(Some(_)) = cluster_runner_for(config_root, pool) {
+        return true;
+    }
+    if let Ok(Some(_)) = host_runner_for(config_root, pool) {
         return true;
     }
     runner_for(config_root, pool).is_ok_and(|kept| !kept.unpaired)
@@ -1286,6 +1337,9 @@ fn change_pool_profiles(
     } else if let Some(at) = held.clusters.iter().position(|pool| pool.name() == name) {
         let profiles = change(held.clusters[at].profiles());
         held.clusters[at].profiles = profiles;
+    } else if let Some(at) = held.hosts.iter().position(|pool| pool.name() == name) {
+        let profiles = change(held.hosts[at].profiles());
+        held.hosts[at].profiles = profiles;
     } else {
         return Err(no_pool_keeps_profiles(name));
     }
@@ -1636,7 +1690,7 @@ pub fn forget_pool(config_root: &Path, name: &str) -> Result<(), Refused> {
 /// [`forget_pool`], under `_locked`.
 pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> Result<(), Refused> {
     let mut held = load(config_root)?;
-    let before = held.pools.len() + held.clusters.len();
+    let before = held.pools.len() + held.clusters.len() + held.hosts.len();
     // What this process holds for a pool over Docker's TLS API goes with it (#6267).
     for kept in held.pools.iter().filter(|kept| kept.name() == name) {
         if let Some(RemoteEngine::Tls(remote)) = kept.remote_engine() {
@@ -1645,7 +1699,9 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     }
     held.pools.retain(|kept| kept.name() != name);
     held.clusters.retain(|kept| kept.name() != name);
-    if held.pools.len() + held.clusters.len() != before {
+    held.hosts.retain(|kept| kept.name() != name);
+    held.host_runners.retain(|kept| kept.name != name);
+    if held.pools.len() + held.clusters.len() + held.hosts.len() != before {
         write(config_root, &held)?;
     }
     // A pool added again under the name warms, as a new one does (#7866). Kept, the name warms
@@ -1839,6 +1895,7 @@ fn keep_in(
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -2081,6 +2138,93 @@ pub fn note_locked(
     Ok(())
 }
 
+/// What tells the window that the profiles to sign in again moved (#10174).
+static TOLD_OF_SIGN_INS: std::sync::OnceLock<Box<dyn Fn() + Send + Sync>> =
+    std::sync::OnceLock::new();
+
+/// Tells the window with `tell` each time [`sign_ins_wanted`] may answer otherwise (#10174). What
+/// it answers is kept in `runners.json`, so a window opened later reads it there.
+pub fn telling_of_sign_ins(tell: Box<dyn Fn() + Send + Sync>) {
+    let _ = TOLD_OF_SIGN_INS.set(tell);
+}
+
+fn tell_of_sign_ins() {
+    if let Some(tell) = TOLD_OF_SIGN_INS.get() {
+        tell();
+    }
+}
+
+/// **Names `profiles`, and no others, as the ones to sign in again on the runner `name`**
+/// (#10174), under `locked`, and tells the window.
+pub(crate) fn note_sign_ins_wanted(
+    config_root: &Path,
+    name: &str,
+    profiles: Vec<String>,
+    locked: &Locked,
+) -> Result<(), Refused> {
+    note_locked(
+        config_root,
+        name,
+        |kept| kept.sign_in_again = profiles,
+        locked,
+    )?;
+    tell_of_sign_ins();
+    Ok(())
+}
+
+/// Takes `profile` off the ones to sign in again on pool `pool`'s runner: whether it was one.
+fn no_longer_to_sign_in(held: &mut Held, pool: &str, profile: &str) -> bool {
+    let mut named = false;
+    for kept in held.runners.iter_mut().filter(|kept| kept.pool() == pool) {
+        let before = kept.sign_in_again.len();
+        kept.sign_in_again.retain(|name| name != profile);
+        named |= kept.sign_in_again.len() != before;
+    }
+    named
+}
+
+/// **`profile` needs no new sign-in on pool `pool`'s runner** (#10174), as that runner answered:
+/// it is named no more, however it came to be signed in there. Nothing is written where it was
+/// not named, so each answer may be told here.
+pub fn no_sign_in_wanted(config_root: &Path, pool: &str, profile: &str) -> Result<(), Refused> {
+    let named = |held: &Held| {
+        held.runners
+            .iter()
+            .any(|kept| kept.pool() == pool && kept.sign_in_again.iter().any(|one| one == profile))
+    };
+    if !named(&load(config_root)?) {
+        return Ok(());
+    }
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    if no_longer_to_sign_in(&mut held, pool, profile) {
+        write(config_root, &held)?;
+        tell_of_sign_ins();
+    }
+    Ok(())
+}
+
+/// **The profiles to sign in again on each pool's runner, since it took another's place**
+/// (#10174), by the pool's name. A pool with none is left out, and so is a profile taken off its
+/// pool since.
+pub fn sign_ins_wanted(config_root: &Path) -> Result<Vec<(String, Vec<String>)>, Refused> {
+    let held = load(config_root)?;
+    let mut wanted = Vec::new();
+    for kept in held.runners.iter().filter(|kept| !kept.draining) {
+        let Some(pool) = held.pools.iter().find(|pool| pool.name() == kept.pool()) else {
+            continue;
+        };
+        let mut names = kept.sign_in_again.clone();
+        if let Some(chosen) = pool.profiles() {
+            names.retain(|name| chosen.contains(name));
+        }
+        if !names.is_empty() {
+            wanted.push((pool.name().to_owned(), names));
+        }
+    }
+    Ok(wanted)
+}
+
 /// **Notes on every runner of `pool` that `profile` is being signed out of the pool**, so no drain
 /// carries its sign-in while the person's own sign-out waits in a terminal: taken back by
 /// [`carries_again`] when it is signed in there again.
@@ -2104,8 +2248,12 @@ pub fn hold_every_runner_from_carrying(
             changed = true;
         }
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
+    }
+    if named {
+        tell_of_sign_ins();
     }
     Ok(())
 }
@@ -2125,9 +2273,13 @@ pub fn carries_again(config_root: &Path, pool: &str, profile: &str) -> Result<()
         kept.signed_out.retain(|name| name != profile);
         changed |= kept.signed_out.len() != before;
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
     }
+    // Told each time: `purlis profile sign-in` may have taken the name off in its own process,
+    // which tells no window.
+    tell_of_sign_ins();
     Ok(())
 }
 
@@ -2160,8 +2312,12 @@ pub fn hold_from_carrying(
         }
         draining.push(kept.clone());
     }
-    if changed {
+    let named = no_longer_to_sign_in(&mut held, pool, profile);
+    if changed || named {
         write(config_root, &held)?;
+    }
+    if named {
+        tell_of_sign_ins();
     }
     Ok(draining)
 }
@@ -2198,14 +2354,16 @@ fn write(config_root: &Path, held: &Held) -> Result<(), Refused> {
                 .chain(&held.fresh_runners)
                 .map(cluster_runner_to_row),
         )
+        .chain(held.host_runners.iter().map(sshhost::runner_to_row))
         .collect();
     let mut text = serde_json::json!({ "version": 1, "runners": rows });
-    if !held.pools.is_empty() || !held.clusters.is_empty() {
+    if !held.pools.is_empty() || !held.clusters.is_empty() || !held.hosts.is_empty() {
         text["pools"] = held
             .pools
             .iter()
             .map(pool_to_row)
             .chain(held.clusters.iter().map(cluster_pool_to_row))
+            .chain(held.hosts.iter().map(sshhost::pool_to_row))
             .collect();
     }
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
@@ -2248,6 +2406,9 @@ fn to_row(kept: &Kept) -> serde_json::Value {
     }
     if !kept.signed_out.is_empty() {
         row["signed_out"] = kept.signed_out.clone().into();
+    }
+    if !kept.sign_in_again.is_empty() {
+        row["sign_in_again"] = kept.sign_in_again.clone().into();
     }
     if let Some(last_stop) = kept.last_stop {
         row["last_stop"] = last_stop.into();
@@ -2323,6 +2484,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         "carry_failed",
         "unpaired",
         "signed_out",
+        "sign_in_again",
         "last_stop",
         "held",
         "engine",
@@ -2374,8 +2536,8 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         Some(_) => return None,
     };
     // Each a profile's name, which goes to the carry's shell as a word of its own.
-    let signed_out = match fields.get("signed_out") {
-        None => Vec::new(),
+    let names = |key: &str| match fields.get(key) {
+        None => Some(Vec::new()),
         Some(names) => names
             .as_array()?
             .iter()
@@ -2384,8 +2546,10 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
                     .filter(|name| crate::profiles::name_ok(name))
                     .map(str::to_owned)
             })
-            .collect::<Option<Vec<_>>>()?,
+            .collect::<Option<Vec<_>>>(),
     };
+    let signed_out = names("signed_out")?;
+    let sign_in_again = names("sign_in_again")?;
     // Left out where nothing was noted; anything else that is not usable is a file of another shape.
     let noted = |key: &str| match fields.get(key) {
         None => Some(None),
@@ -2427,6 +2591,7 @@ fn from_row(row: &serde_json::Value) -> Option<Kept> {
         carry_failed,
         unpaired,
         signed_out,
+        sign_in_again,
         last_stop,
         held,
         engine,
@@ -3209,6 +3374,8 @@ impl ClusterKept {
 pub enum Reached {
     Docker(Kept),
     Cluster(ClusterPool, ClusterKept),
+    /// A native SSH host with its runner (#10266).
+    Host(HostPool, HostKept),
 }
 
 /// The cluster pools added under `config_root`, in the order they were added (#3292).
@@ -3235,6 +3402,8 @@ pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, 
     let held = load(config_root)?;
     let kind = if held.clusters.iter().any(|kept| kept.name() == pool) {
         "cluster"
+    } else if held.hosts.iter().any(|kept| kept.name() == pool) {
+        SSH_HOST
     } else {
         match held.pools.iter().find(|kept| kept.name() == pool) {
             Some(kept) if kept.on_another_machine() => "remote-docker",
@@ -3249,7 +3418,8 @@ pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, 
                 .cluster_runners
                 .iter()
                 .chain(&held.fresh_runners)
-                .any(|kept| kept.name == runner),
+                .any(|kept| kept.name == runner)
+            || held.host_runners.iter().any(|kept| kept.name == runner),
         successor: held
             .runners
             .iter()
@@ -3340,6 +3510,9 @@ pub fn runner_of(config_root: &Path, pool: &str) -> Result<Reached, Refused> {
     if let Some((cluster, kept)) = cluster_runner_for(config_root, pool)? {
         return Ok(Reached::Cluster(cluster, kept));
     }
+    if let Some((host, kept)) = host_runner_for(config_root, pool)? {
+        return Ok(Reached::Host(host, kept));
+    }
     runner_for(config_root, pool).map(Reached::Docker)
 }
 
@@ -3352,6 +3525,7 @@ pub fn pool_names(config_root: &Path) -> Result<Vec<String>, Refused> {
         .iter()
         .map(|pool| pool.name().to_owned())
         .chain(held.clusters.iter().map(|pool| pool.name().to_owned()))
+        .chain(held.hosts.iter().map(|pool| pool.name().to_owned()))
         .collect())
 }
 

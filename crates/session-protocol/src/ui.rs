@@ -1127,6 +1127,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_check_and_trust_again",
     "pool_setup_trust_again",
     "pools_pin_changed",
+    // The profiles to sign in again on a pool's new runner (#10174): the Notice is the
+    // person's, who alone signs in there.
+    "pools_sign_in_again",
     // Naming a tcp:// machine's TLS files, a vault entry among them, is the person's too (#6267).
     "pool_setup_tls_files",
     "pool_setup_name",
@@ -1180,6 +1183,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     "pool_setup_trust_and_create",
     "pool_setup_plugin_folder",
     "add_docker_pool",
+    // A machine reached over SSH that runs chats without Docker (#10266): reading its key runs this
+    // machine's ssh, and adding it signs in there as the person, installs purlis and pins that
+    // key, so only their own press in their window does.
+    "native_host_key",
+    "add_native_host",
     "remove_docker_pool",
     // Forget it here, offered where Remove found the pool's machine doesn't answer: the person's
     // press alone.

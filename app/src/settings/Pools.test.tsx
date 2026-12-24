@@ -8,6 +8,7 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
 import type {
   ClusterPoolRow,
+  NativeHostRow,
   PoolChangeAt,
   PoolLink,
   PoolNamedBy,
@@ -72,6 +73,7 @@ const a_cluster_pool = (name: string): ClusterPoolRow => ({
 
 let pools: PoolRow[];
 let clusters: ClusterPoolRow[];
+let natives: NativeHostRow[];
 let clustersAdded: unknown[];
 /** What `add_cluster_pool` refuses with, where a test says. */
 let addRefused: unknown;
@@ -127,6 +129,7 @@ beforeEach(() => {
   pools = [];
   calls = [];
   clusters = [];
+  natives = [];
   clustersAdded = [];
   addRefused = undefined;
   opened = [];
@@ -186,6 +189,7 @@ beforeEach(() => {
           frames: 15,
           width: 1280,
           clusters: structuredClone(clusters),
+          native: structuredClone(natives),
         } satisfies PoolsShown;
       if (cmd === "cluster_contexts")
         return { kubeconfig: "/home/op/.kube/config", contexts: ["team", "kind"], current: "team" };
@@ -282,6 +286,7 @@ beforeEach(() => {
         if (removeCame !== undefined) return removeCame;
         pools = pools.filter((one) => one.name !== a.name);
         clusters = clusters.filter((one) => one.name !== a.name);
+        natives = natives.filter((one) => one.name !== a.name);
         return { state: "removed", left: null };
       }
       if (cmd === "forget_docker_pool") {
@@ -346,7 +351,7 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     expect(
       await within(group).findByText(
-        /No pool yet\. A pool is a runner on your Docker, or one claimed in your team's cluster, that chats and browsers can move to/,
+        /No pool yet\. A pool is a runner on your Docker, one claimed in your team's cluster, or a Linux machine you reach over SSH, that chats and browsers can move to/,
       ),
     ).toBeInTheDocument();
     expect(within(group).queryByText(/There is no undo/)).toBeNull();
@@ -1552,6 +1557,8 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
     const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
     expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
+    // The profiles the new runner asks for are named before the press (#10174).
+    await waitFor(() => expect(asked).toHaveTextContent(/Signed in there now: claude\./));
     expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
 
     await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
@@ -1586,6 +1593,38 @@ describe("The guide to setting a pool up on a cluster (#4537)", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await within(group).findByRole("button", { name: "Add a cluster pool…" });
     expect(within(group).queryByRole("button", { name: "Here's how" })).toBeNull();
+  });
+});
+
+describe("A machine that runs chats without Docker (#10266)", () => {
+  const BOX: NativeHostRow = {
+    name: "box",
+    route: "ssh://ada@build-box",
+    fingerprint: "SHA256:abc",
+  };
+
+  it("is listed with where it is, its key and whether it answers", async () => {
+    natives = [BOX];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(within(detail).getByText("ssh://ada@build-box")).toBeInTheDocument();
+    expect(within(detail).getByText("SHA256:abc")).toBeInTheDocument();
+    expect(await within(detail).findByText("Linked")).toBeInTheDocument();
+    expect(profilesAsked).toEqual([]);
+  });
+
+  it("is removed once the person agrees, told that its chats stop and its files stay", async () => {
+    natives = [BOX];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    await userEvent.click(within(detail).getByRole("tab", { name: "Settings" }));
+    await userEvent.click(within(detail).getByRole("button", { name: "Remove pool box" }));
+    const asked = await screen.findByRole("alertdialog", { name: "Remove pool box?" });
+    expect(within(asked).getByText(/Files chats left there stay/)).toBeInTheDocument();
+    const remove = within(asked).getByRole("button", { name: "Remove pool" });
+    await waitFor(() => expect(remove).toBeEnabled());
+    await userEvent.click(remove);
+    await waitFor(() => expect(natives).toEqual([]));
   });
 });
 
@@ -1735,6 +1774,21 @@ describe("A cluster pool (#3292)", () => {
     expect(marks()[0]?.args).toEqual({ name: "build-box", owned: true, pin: PIN });
     await waitFor(() => expect(within(group).getByRole("radio", { name: MINE })).toBeChecked());
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
+  });
+
+  it("names the profiles to sign in again before a change of image makes a new runner (#10174)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    // Its runner has said where each stands: claude is signed in there, and work is not.
+    await openTab(group, "Profiles");
+    await within(group).findByText(/^Signed in on pool build-box\.$/);
+    await openTab(group, "Settings");
+    await userEvent.click(
+      await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    expect(
+      within(group).getByText(/New chats start on a new runner, where you sign in again: claude\./),
+    ).toBeInTheDocument();
   });
 
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {

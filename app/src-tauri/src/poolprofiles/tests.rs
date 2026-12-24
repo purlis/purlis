@@ -653,6 +653,7 @@ fn a_runner_in(container: char, device: &str) -> purlis_core::runners::Kept {
         carry_failed: false,
         unpaired: false,
         signed_out: Vec::new(),
+        sign_in_again: Vec::new(),
         last_stop: None,
         held: false,
         engine: None,
@@ -1588,4 +1589,46 @@ fn the_code_groups_control_sets_and_resets_a_code_setting() {
     assert_eq!(in_force().value, serde_json::json!(6));
     code_setting_set_on(config.path(), "builds", "codeTries", None).unwrap();
     assert_eq!(in_force().from, purlis_core::poolcode::Source::Default);
+}
+
+/// **A native SSH host is sent no sign-in** until #10267 settles what may go to one.
+#[test]
+fn a_native_ssh_host_is_sent_no_sign_in() {
+    use purlis_core::runners::{HostKept, HostPool, sshhost};
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    let config = tempfile::tempdir().unwrap();
+    let pinned = |device: &str| Pinned {
+        device: device.to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let pool = HostPool::new(
+        "box",
+        purlis_core::sshroute::Route::parse("ssh://ada@build-box").unwrap(),
+        purlis_core::sshroute::HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let kept = HostKept {
+        name: "box".to_owned(),
+        version: "1.2.3".to_owned(),
+        binary: "/srv/ada/.config/purlis/server/1.2.3/purlis".to_owned(),
+        pinned: pinned("01JB0RUNNER0000000000000000"),
+        paired: 1,
+    };
+    let locked = purlis_core::runners::lock(config.path());
+    sshhost::keep_host_locked(
+        config.path(),
+        &pool,
+        &kept,
+        &pinned("01JA0DESKT0P00000000000000"),
+        &locked,
+    )
+    .unwrap();
+    drop(locked);
+    let Err(why) = yours(config.path(), "box") else {
+        panic!("a native SSH host was shown to be one a sign-in may go to");
+    };
+    assert!(why.contains("sends no sign-in"), "{why}");
 }

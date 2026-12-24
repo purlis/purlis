@@ -5081,6 +5081,16 @@ export const commands = {
 	 */
 	addDockerPool: (adding: PoolAdding) => typedError<PoolRow, string>(__TAURI_INVOKE("add_docker_pool", { adding })),
 	/**
+	 *  **The host key the machine at `on` shows** (#10266), read by ssh signing in with nothing. The
+	 *  window's alone, as a pool's add is.
+	 */
+	nativeHostKey: (on: string) => typedError<NativeHostKey, string>(__TAURI_INVOKE("native_host_key", { on })),
+	/**
+	 *  **Adds a machine reached over SSH that runs chats without Docker** (#10266): purlis is
+	 *  installed there, paired with this desktop and kept by the machine's service manager.
+	 */
+	addNativeHost: (adding: NativeHostAdding) => typedError<NativeHostRow, string>(__TAURI_INVOKE("add_native_host", { adding })),
+	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
 	 *  pool with them. What could not be removed is answered, with how to remove it; nothing when
@@ -5114,6 +5124,12 @@ export const commands = {
 	 *  (`ui::WINDOW_ONLY`).
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
+	/**
+	 *  **The pools whose runner took another's place, with the profiles to sign in again there**
+	 *  (#10174), as this machine keeps them: no runner is asked. The window's alone
+	 *  (`ui::WINDOW_ONLY`).
+	 */
+	poolsSignInAgain: () => typedError<PoolSignInAgain[], string>(__TAURI_INVOKE("pools_sign_in_again")),
 	/**
 	 *  **The Docker pools whose runner was removed outside purlis** (#4149): Docker has no
 	 *  container of its id. What a refused start's Notice offers to make again; a pool whose Docker
@@ -6851,6 +6867,8 @@ export const PERSONA_SCOPE_KEY = "persona/" as const;
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
 export const POOL_PIN_CHANGED = "pool-pin-changed" as const;
+
+export const POOL_SIGN_INS_WANTED = "pool-sign-ins-wanted" as const;
 
 export const POOL_SIGN_IN_NEXT_WITHIN_SECS = 60 as const;
 
@@ -14365,6 +14383,30 @@ export type MovedTo = {
 	label: string,
 };
 
+/**  A native SSH host as the person typed it (#10266). */
+export type NativeHostAdding = {
+	name: string,
+	/**  `ssh://[user@]host[:port]`. */
+	on: string,
+	/**  The fingerprint of its host key, as the person checked it there. */
+	trust: string,
+};
+
+/**  The key a machine shows, for the person to check there. */
+export type NativeHostKey = {
+	fingerprint: string,
+	algorithm: string,
+};
+
+/**  One native SSH host, as its row draws it. */
+export type NativeHostRow = {
+	name: string,
+	/**  The machine, spelled `ssh://[user@]host[:port]`. */
+	route: string,
+	/**  The fingerprint of the host key confirmed for it. */
+	fingerprint: string,
+};
+
 /**
  *  The branch the window's focus is on, by name, in the project a scope puts first. It only
  *  orders the scope: a name no branch of the project has moves nothing.
@@ -17376,6 +17418,13 @@ export type PoolSetupTrustedAndCreated = {
 	refused: string | null,
 };
 
+/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+export type PoolSignInAgain = {
+	pool: string,
+	/**  The profiles signed in on the runner it replaced. */
+	profiles: string[],
+};
+
 /**
  *  **One step of a sign-in on a pool's runner** that purlis drives with no terminal (#4042), as
  *  the window's sign-in strip shows it ([`driven::Event`]).
@@ -17537,6 +17586,8 @@ export type PoolsShown = {
 	width?: number | null,
 	/**  This machine's cluster pools (#3292), each with its runner in a team's cluster. */
 	clusters?: ClusterPoolRow[] | null,
+	/**  This machine's native SSH hosts (#10266), each a machine that runs chats without Docker. */
+	native?: NativeHostRow[] | null,
 };
 
 /**  One issue a draft may duplicate. */
