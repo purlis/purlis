@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **What a chat's branch changed, on a phone** (#9763): its files, then one file's change in the
- * window's own diff, in one column. Read only.
+ * **What a chat's branch changed, on a phone** (#9763): its files, in the Changes tab of the
+ * chat's page, then one file's change in the window's own diff, in one column. Read only.
  */
 import { lazy, Suspense, useCallback } from "react";
 import { EmptyState } from "../ui/empty-state/EmptyState";
@@ -26,54 +26,48 @@ const MARK_SAID: Record<ChangedFile["mark"], string> = {
   renamed: "Renamed",
 };
 
-export function ChangesPage({
+/** The files `chat`'s branch changed: what the Changes tab of its page holds. */
+export function ChangesView({
   chat,
-  back,
   changes,
   onFile,
 }: {
   chat: string;
-  back: Back;
   changes: Home["changes"];
   onFile: (file: ChangedFile) => void;
 }) {
   const read = useCallback(() => changes(chat), [changes, chat]);
   return (
-    <PhonePage title="What changed" back={back}>
-      <Reading read={read} what="list of changes">
-        {({ base, files }) =>
-          files.length === 0 ? (
-            <EmptyState
-              variant="panel"
-              headline={`Nothing changed compared with ${oneLine(base)}`}
-            />
-          ) : (
-            <>
-              <p className="ui-text-secondary">{`Compared with ${oneLine(base)}`}</p>
-              <List
-                aria-label="Changed files"
-                size="touch"
-                onAction={(key) => {
-                  const file = files.find((one) => one.path === key);
-                  if (file !== undefined) onFile(file);
-                }}
-              >
-                {files.map((file) => {
-                  const path = oneLine(file.path);
-                  const mark = MARK_SAID[file.mark];
-                  return (
-                    <ListRow key={file.path} id={file.path} textValue={`${path}, ${mark}`}>
-                      <RowLabel className="phone-path">{path}</RowLabel>
-                      <RowTrail>{mark}</RowTrail>
-                    </ListRow>
-                  );
-                })}
-              </List>
-            </>
-          )
-        }
-      </Reading>
-    </PhonePage>
+    <Reading read={read} what="list of changes">
+      {({ base, files }) =>
+        files.length === 0 ? (
+          <EmptyState variant="panel" headline={`Nothing changed compared with ${oneLine(base)}`} />
+        ) : (
+          <>
+            <p className="ui-text-secondary">{`Compared with ${oneLine(base)}`}</p>
+            <List
+              aria-label="Changed files"
+              size="touch"
+              onAction={(key) => {
+                const file = files.find((one) => one.path === key);
+                if (file !== undefined) onFile(file);
+              }}
+            >
+              {files.map((file) => {
+                const path = oneLine(file.path);
+                const mark = MARK_SAID[file.mark];
+                return (
+                  <ListRow key={file.path} id={file.path} textValue={`${path}, ${mark}`}>
+                    <RowLabel className="phone-path">{path}</RowLabel>
+                    <RowTrail>{mark}</RowTrail>
+                  </ListRow>
+                );
+              })}
+            </List>
+          </>
+        )
+      }
+    </Reading>
   );
 }
 

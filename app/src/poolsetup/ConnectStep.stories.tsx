@@ -702,7 +702,8 @@ export const TlsKeyInAVault: Story = {
     await userEvent.click(options);
     const vault = await canvas.findByRole("radio", { name: /In a vault entry/ });
     await expect(vault).toBeChecked();
-    await expect(canvas.getByRole("textbox", { name: "Vault" })).toHaveValue("docker-lab");
+    await expect(canvas.getByRole("button", { name: /Vault entry/ })).toHaveTextContent("TLS_KEY");
+    await expect(canvas.getByText("In vault docker-lab.")).toBeVisible();
     const go = canvas.getByRole("button", { name: "Connect to lab.example.internal" });
     go.focus();
     await expect(go).toHaveFocus();

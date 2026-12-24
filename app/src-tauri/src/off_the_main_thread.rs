@@ -747,6 +747,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "unlist_grantable_folder",
             "unwatch_browser",
             "use_this_machines_chrome",
+            "vault_entries",
             "vault_identity_remove_left",
             "wake_inbox_asks",
             "watch_browser",

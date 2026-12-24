@@ -60,6 +60,23 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dispatchgrants.rs", "lift_dispatch_never"),
     ("dispatchgrants.rs", "give_back_dispatch"),
     ("dispatchgrants.rs", "remove_dormant_dispatch"),
+    // #10322: a new secret in one of the project's vaults, which a Settings secret field's
+    // New secret… (#3186) writes as the Vaults view does.
+    ("vaults.rs", "vault_secret_add"),
+    // #10329: every other write of a vault, its secrets, their marks and how it signs in, which
+    // only the project's own views draw (the Vaults view, New vault…, Delete vault…).
+    ("vaults.rs", "vault_create"),
+    ("vaults.rs", "vault_remove"),
+    ("vaults.rs", "vault_secret_set"),
+    ("vaults.rs", "vault_secret_rename"),
+    ("vaults.rs", "vault_secret_delete"),
+    ("vaults.rs", "vault_secret_mark_no_seed"),
+    ("vaults.rs", "vault_secret_unmark_no_seed"),
+    ("vaults.rs", "vault_identity_put"),
+    ("vaults.rs", "vault_identity_remove_left"),
+    ("vaults.rs", "vault_identity_move"),
+    ("vaults.rs", "vault_setup_create"),
+    ("vaults.rs", "vault_setup_change"),
 ];
 
 /// The source of a file [`WINDOW_CHECKED_WRITES`] names.
@@ -79,6 +96,7 @@ fn source_of(file: &str) -> &'static str {
         "skillstudio.rs" => include_str!("../../skillstudio.rs"),
         "piecefiles.rs" => include_str!("../../piecefiles.rs"),
         "dispatchgrants.rs" => include_str!("../../dispatchgrants.rs"),
+        "vaults.rs" => include_str!("../../vaults.rs"),
         other => panic!("the table names {other}, which this test does not read"),
     }
 }
@@ -1726,29 +1744,17 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
     ),
     (
         "vaults.rs",
-        "vaults and secrets",
+        "reads a vault, or tries a sign-in before anything is written",
         &[
             "vault_list",
+            "vault_entries",
             "vault_open",
             "vault_refresh",
-            "vault_create",
-            "vault_remove",
-            "vault_secret_add",
-            "vault_secret_set",
-            "vault_secret_rename",
-            "vault_secret_delete",
-            "vault_secret_mark_no_seed",
-            "vault_secret_unmark_no_seed",
             "vault_secret_reveal",
-            "vault_identity_put",
-            "vault_identity_remove_left",
-            "vault_identity_move",
+            "vault_secret_copy",
             "vault_setup_accounts",
             "vault_setup_begin",
             "vault_setup_test",
-            "vault_setup_create",
-            "vault_setup_change",
-            "vault_secret_copy",
         ],
     ),
     (

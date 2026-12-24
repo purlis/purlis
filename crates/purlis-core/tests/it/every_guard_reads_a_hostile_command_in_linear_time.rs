@@ -1290,6 +1290,17 @@ struct Ground {
     chat_dir: String,
 }
 
+/// Where a whole verdict is asked from.
+#[derive(Clone, Copy, Debug)]
+enum Asked {
+    /// A chat of the project, in its sandbox: every arm is asked.
+    InASandbox,
+    /// A chat of the project without one: every arm but those there because of the sandbox.
+    InTheProject,
+    /// Outside any project: the arms that read a project are not asked.
+    OutsideAProject,
+}
+
 impl Ground {
     fn new() -> Self {
         let dir = tempfile::tempdir().expect("a directory");
@@ -1323,10 +1334,15 @@ impl Ground {
     /// for one shape below (#8925). A hook reads each command in a process of its own, cold, and
     /// a thread of its own reads it the same way.
     fn verdict_time(&self, cmd: &str, mode: &str) -> Taken {
-        self.on_a_thread_of_its_own(cmd, mode, |verdict| {
+        self.verdict_time_asked(Asked::InASandbox, cmd, mode)
+    }
+
+    /// [`Ground::verdict_time`], asked from `asked`.
+    fn verdict_time_asked(&self, asked: Asked, cmd: &str, mode: &str) -> Taken {
+        self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
             let (began, began_on_the_cpu) = (Instant::now(), on_the_cpu());
             let began_split = Split::now();
-            verdict();
+            let _ = verdict();
             Taken {
                 wall: began.elapsed(),
                 cpu: on_the_cpu().saturating_sub(began_on_the_cpu),
@@ -1337,22 +1353,26 @@ impl Ground {
         })
     }
 
-    /// What the whole verdict on `cmd` asked in `mode` reads of large texts from the start, on a
-    /// thread of its own, cold, as [`Ground::verdict_time`] times it
-    /// ([`shellseg::large_texts_read_cold`]).
-    fn cold_readings(&self, cmd: &str, mode: &str) -> shellseg::ColdReadings {
-        self.on_a_thread_of_its_own(cmd, mode, |verdict| {
-            verdict();
-            shellseg::large_texts_read_cold()
-        })
+    /// What the whole verdict on `cmd` asked from `asked` in `mode` reads of large texts from the
+    /// start, on a thread of its own, cold, as [`Ground::verdict_time`] times it
+    /// ([`shellseg::large_texts_read_cold`]). The gate has to let `cmd` through: a refusal ends
+    /// the verdict before every arm has read it, so its count would hold only the first few.
+    fn cold_readings(&self, asked: Asked, cmd: &str, mode: &str) -> shellseg::ColdReadings {
+        let (refused, read) = self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
+            (verdict(), shellseg::large_texts_read_cold())
+        });
+        assert_eq!(refused, None, "{asked:?}, {mode}: {cmd:.60}");
+        read
     }
 
-    /// `around` on a new thread, handed the whole verdict on `cmd` asked in `mode`.
+    /// `around` on a new thread, handed the whole verdict on `cmd` asked from `asked` in `mode`:
+    /// why the gate refuses it, or none.
     fn on_a_thread_of_its_own<T: Send>(
         &self,
+        asked: Asked,
         cmd: &str,
         mode: &str,
-        around: impl FnOnce(&dyn Fn()) -> T + Send,
+        around: impl FnOnce(&dyn Fn() -> Option<String>) -> T + Send,
     ) -> T {
         std::thread::scope(|scope| {
             scope
@@ -1362,7 +1382,7 @@ impl Ground {
                         forges: &self.forges,
                         session_dir: &self.root,
                         launched: Launched {
-                            sandboxed: true,
+                            sandboxed: matches!(asked, Asked::InASandbox),
                             chat_dir: Some(&self.chat_dir),
                             attendance: None,
                         },
@@ -1377,9 +1397,8 @@ impl Ground {
                             permission_mode: Some(mode),
                         },
                     };
-                    around(&|| {
-                        let _ = toolgate::verdict(&call, Some(&plane));
-                    })
+                    let plane = (!matches!(asked, Asked::OutsideAProject)).then_some(&plane);
+                    around(&|| toolgate::verdict(&call, plane).map(|refused| refused.denial))
                 })
                 .join()
                 .expect("the verdict's thread")
@@ -1845,26 +1864,59 @@ const ORDINARY_PARAGRAPH: &str = "## Why\n\nThe guard didn't read `\"$(cat <<'EO
                                   substitutions.\n\n- 1) the reader (shellseg)\n- 2) the \
                                   floor's \"eval\" walk\n\n";
 
-/// What a body is sent as, and the command that sends it.
-type OrdinaryLine = (&'static str, String);
+/// A paragraph of an ordinary commit message that names substitutions and holds no quote: read as
+/// commands too, as bash 3.2 may run a body (#7131), it is still a line every arm can read to its
+/// end. The branch guard refuses one it reads as ending inside a quote, as it does
+/// [`ORDINARY_PARAGRAPH`]'s in a commit message, before most arms read it (#10221).
+const UNQUOTED_PARAGRAPH: &str = "The guard reads `$((1+2))`, `<(sort a)` and `${x:-y}` as bash \
+                                  does (see #917).\n\n";
 
-/// A pull request body and a commit message of about `bytes`, each `paragraph` over and over in
-/// a quoted heredoc. An odd count of paragraphs, as at 64 KB: each leaves a quote open, so the
-/// commit message's body is read as commands too, as bash 3.2 may run it (#7131), the slower
-/// reading.
-fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
-    let body = paragraph.repeat((bytes / paragraph.len()) | 1);
+/// What a body is sent as, where the command that sends it is let through, and the command.
+type OrdinaryLine = (&'static str, Asked, String);
+
+/// Ordinary lines that carry a text of about `bytes` in a quoted heredoc, each asked from where
+/// the gate lets it through, so that every arm asked there reads it:
+///
+/// - a pull request body, from a chat in its sandbox;
+/// - a commit message, from a chat of the project without one: in a sandbox `git commit` is
+///   refused, whatever its message;
+/// - the commit message of #10053, outside a project. It has an odd count of paragraphs, each
+///   leaving a quote open, so its body is read as commands too, the slower reading.
+///
+/// `hashed` keeps the issue number's `#` in the text.
+fn ordinary_lines(hashed: bool, bytes: usize) -> [OrdinaryLine; 3] {
+    let text = |paragraph: &str| {
+        let paragraph = if hashed {
+            paragraph.to_owned()
+        } else {
+            paragraph.replace('#', "")
+        };
+        paragraph.repeat((bytes / paragraph.len()) | 1)
+    };
+    let (open, unquoted) = (text(ORDINARY_PARAGRAPH), text(UNQUOTED_PARAGRAPH));
+    let commit = |body: &str| format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\"");
     [
         (
             "a pull request body",
-            format!("gh pr create --title t --body-file - <<'EOF'\n{body}EOF"),
+            Asked::InASandbox,
+            format!("gh pr create --title t --body-file - <<'EOF'\n{open}EOF"),
         ),
+        ("a commit message", Asked::InTheProject, commit(&unquoted)),
         (
-            "a commit message",
-            format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\""),
+            "a commit message outside a project",
+            Asked::OutsideAProject,
+            commit(&open),
         ),
     ]
 }
+
+/// How many large texts one whole verdict on each of [`ordinary_lines`] reads from the start, in
+/// each of [`MODES`]: with a `#` in its body, then without one. The same at both sizes. Exact, so
+/// a guard that reads one text more moves it (#10221). In a project, `default` asks fewer arms
+/// than `bypassPermissions` does. A body that holds quotes is read a third way where a quote cuts
+/// a piece of it short: there the `#` of `(see #917)` is in doubt, and is taken for text (#9844).
+const COLD_READINGS: [[(usize, usize); 2]; 3] =
+    [[(6, 4), (30, 8)], [(14, 8), (42, 22)], [(11, 4), (11, 4)]];
 
 /// **An issue number in an ordinary large body costs the whole verdict no second reading of a
 /// text it has read** (#10053). A `#` is in nearly every commit message and pull request body,
@@ -1878,10 +1930,10 @@ fn ordinary_lines(paragraph: &str, bytes: usize) -> [OrdinaryLine; 2] {
 ///
 /// What a verdict reads from the start is counted, not timed (`shellseg::large_texts_read_cold`),
 /// so how fast the runner is and how loaded it is do not move it (#10129): no text is read from
-/// the start twice on one reading, and a body with a `#` reads at most each text the same body
-/// without one reads, on each of the four readings the `#` and comment rules ask for. At
-/// [`SMALL`] and at the 64 KB the hook's tests send; the hook's budget behind it is
-/// `purlis-cli`'s.
+/// the start twice on one reading, and each body reads exactly the texts [`COLD_READINGS`]
+/// counts, with a `#` and without one. At [`SMALL`] and at the 64 KB the hook's tests send; the
+/// time the 64 KB lines take is held to the hook's budget each night, in an optimised build
+/// (`the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget`).
 ///
 /// It holds only the two kept readings that note what they read from the start (those of
 /// `shellseg::segment_readings` and of the heredoc layout), not what each guard costs on a call:
@@ -1892,13 +1944,15 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
     let ground = Ground::new();
     let mut wrong = Vec::new();
     for bytes in [SMALL, SMALL * GROWTH] {
-        let hashed = ordinary_lines(ORDINARY_PARAGRAPH, bytes);
-        let plain = ordinary_lines(&ORDINARY_PARAGRAPH.replace('#', ""), bytes);
-        for ((what, hashed), (_, plain)) in hashed.iter().zip(&plain) {
+        let hashed = ordinary_lines(true, bytes);
+        let plain = ordinary_lines(false, bytes);
+        for (((what, asked, hashed), (_, _, plain)), counts) in
+            hashed.iter().zip(&plain).zip(COLD_READINGS)
+        {
             assert_eq!(guardcaps::refusal(hashed), None, "{what}");
-            for mode in MODES {
-                let with = ground.cold_readings(hashed, mode);
-                let without = ground.cold_readings(plain, mode);
+            for (mode, counts) in MODES.into_iter().zip(counts) {
+                let with = ground.cold_readings(*asked, hashed, mode);
+                let without = ground.cold_readings(*asked, plain, mode);
                 let at = format!("{what}, {mode}, {} KB", hashed.len() / 1024);
                 if with.again > 0 || without.again > 0 {
                     wrong.push(format!(
@@ -1907,12 +1961,11 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
                         with.again, with.read, without.again, without.read
                     ));
                 }
-                if with.read - with.again > 4 * (without.read - without.again) {
+                if (with.read, without.read) != counts {
                     wrong.push(format!(
-                        "{at}: {} texts read from the start with a `#`, more than four readings \
-                         of the {} without one",
-                        with.read - with.again,
-                        without.read - without.again
+                        "{at}: {} texts read from the start with a `#` and {} without one, not \
+                         the {} and {} counted before",
+                        with.read, without.read, counts.0, counts.1
                     ));
                 }
             }
@@ -1950,6 +2003,9 @@ const KNOWN_OVER_BUDGET: [(&str, &str); 2] = [
 /// runs it each night in `dev-release`, optimised as the shipped build is. It names every shape
 /// over the bound, and fails for one [`KNOWN_OVER_BUDGET`] does not name; one it names that is
 /// no longer over is reported in the job's summary.
+///
+/// The ordinary 64 KB request body and commit messages with an issue number in them
+/// ([`ordinary_lines`]) are held to the same bound: #10053 took one of them to 3.4 s.
 #[test]
 #[ignore = "an optimised build's time: cargo test -p purlis-core --profile dev-release --test it -- --ignored the_whole_verdict_at_the_largest"]
 fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_budget() {
@@ -1961,24 +2017,40 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
     // Just under the size cap, so every shape is read rather than refused for its size.
     let size = guardcaps::MAX_COMMAND_BYTES - 4 * 1024;
     let mut over: Vec<(&str, String)> = Vec::new();
-    for (deep, (shape, line)) in both_depths(size, &[BACKQUOTED_HEREDOC]) {
-        let cmd = line(size);
+    let hostile =
+        both_depths(size, &[BACKQUOTED_HEREDOC])
+            .into_iter()
+            .map(|(deep, (shape, line))| {
+                (
+                    shape,
+                    format!("{shape}, {deep} deep"),
+                    Asked::InASandbox,
+                    line(size),
+                )
+            });
+    let ordinary = ordinary_lines(true, SMALL * GROWTH)
+        .into_iter()
+        .map(|(shape, asked, cmd)| (shape, format!("{shape}, ordinary"), asked, cmd))
+        .inspect(|(_, _, asked, cmd)| {
+            for mode in MODES {
+                // Let through, so the time below is every arm's.
+                ground.cold_readings(*asked, cmd, mode);
+            }
+        });
+    for (shape, named, asked, cmd) in hostile.chain(ordinary) {
         assert!(cmd.len() <= guardcaps::MAX_COMMAND_BYTES, "{shape}");
         for mode in MODES {
             // The faster of two cold runs, so a moment of load on the machine is not the
             // measure. The faster is inside the bound exactly when either is, so the second runs
             // only when the first is not.
-            let first = ground.verdict_time(&cmd, mode).wall;
+            let first = ground.verdict_time_asked(asked, &cmd, mode).wall;
             let took = if first < WHOLE_VERDICT {
                 first
             } else {
-                first.min(ground.verdict_time(&cmd, mode).wall)
+                first.min(ground.verdict_time_asked(asked, &cmd, mode).wall)
             };
             if took >= WHOLE_VERDICT {
-                over.push((
-                    shape,
-                    format!("{shape}, {deep} deep, {mode}, took {took:?}"),
-                ));
+                over.push((shape, format!("{named}, {mode}, took {took:?}")));
             }
         }
     }

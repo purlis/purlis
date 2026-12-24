@@ -2359,6 +2359,12 @@ pub fn choose_tls_files(
     config: &Path,
     files: Option<crate::tlsroute::Files>,
 ) -> Result<(), Refused> {
+    if let Some(crate::tlsroute::KeyFrom::Vault { vault, key, .. }) =
+        files.as_ref().map(|files| &files.key)
+        && let Some(why) = crate::secrets::pasted(&[vault, key])
+    {
+        return Err(Refused::Other(why));
+    }
     let _locked = runners::lock(config);
     let mut choices = read_choices(config)?;
     let Some(chosen) = choices.connect.as_mut() else {

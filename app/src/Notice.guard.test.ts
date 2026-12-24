@@ -683,6 +683,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     count: 2,
     why: "the Sources page's updates still being read (#3687), and Install all's review that is more than one read, with its first part to review in place (#4024)",
   },
+  "SecretField.tsx": {
+    count: 2,
+    why: "a pasted literal refused under the field it was pasted in, with the way to the vault beside it, and the field's own line: the vault its entry is in, or why the vaults could not be listed",
+  },
+  "SecretValueDialog.tsx": {
+    count: 1,
+    why: "a vault's refusal inside the dialog that asks for a secret's value",
+  },
   "SessionPane.tsx": {
     count: 1,
     why:
@@ -757,7 +765,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "(#9850), not a standing line: the answers themselves are its way out",
   },
   "VaultTab.tsx": {
-    count: 9,
+    count: 8,
     why: VAULT,
   },
   "Views.tsx": {
@@ -856,6 +864,14 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
       "beside the field and buttons that send again",
+  },
+  "phone/Conversation.tsx": {
+    count: 3,
+    why:
+      "a chat's conversation on a phone (#10104), in its own column: that older messages could " +
+      "not be read, under the button that asks for them again, and that newer ones could not or " +
+      "the computer is not reached, which the page reads again by itself, and that the chat has " +
+      "ended, so it is read on the computer",
   },
   "phone/Reading.tsx": {
     count: 4,

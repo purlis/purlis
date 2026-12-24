@@ -19,7 +19,9 @@ const SRC = join(process.cwd(), "src");
  *  field: a Secret ask's (#5068) and each a run's notice asks for (#5242, #5080). Agent identity's and
  *  GitLab access's boxes went with their setup (#8244). */
 const SECRET_BOXES: Record<string, number> = {
-  "VaultTab.tsx": 2,
+  "VaultTab.tsx": 1,
+  // A secret's value, from its vault's tab or a field that names an entry (#3186).
+  "SecretValueDialog.tsx": 1,
   // The token of one variable of several (#1528).
   "VaultVariables.tsx": 1,
   "VaultSignIn.tsx": 1,
