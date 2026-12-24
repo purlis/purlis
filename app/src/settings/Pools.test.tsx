@@ -1557,6 +1557,8 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
     const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
     expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
+    // The profiles the new runner asks for are named before the press (#10174).
+    await waitFor(() => expect(asked).toHaveTextContent(/Signed in there now: claude\./));
     expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
 
     await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
@@ -1772,6 +1774,21 @@ describe("A cluster pool (#3292)", () => {
     expect(marks()[0]?.args).toEqual({ name: "build-box", owned: true, pin: PIN });
     await waitFor(() => expect(within(group).getByRole("radio", { name: MINE })).toBeChecked());
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
+  });
+
+  it("names the profiles to sign in again before a change of image makes a new runner (#10174)", async () => {
+    pools = [a_pool("build-box")];
+    const group = await poolsGroup();
+    // Its runner has said where each stands: claude is signed in there, and work is not.
+    await openTab(group, "Profiles");
+    await within(group).findByText(/^Signed in on pool build-box\.$/);
+    await openTab(group, "Settings");
+    await userEvent.click(
+      await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    expect(
+      within(group).getByText(/New chats start on a new runner, where you sign in again: claude\./),
+    ).toBeInTheDocument();
   });
 
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {

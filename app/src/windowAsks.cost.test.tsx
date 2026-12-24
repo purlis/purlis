@@ -227,6 +227,7 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "pool-setup-ready": 1,
     "pool-setup-started": 1,
     "pool-sign-in-confirm": 1,
+    "pool-sign-ins-wanted": 1,
     "pool-tried": 1,
     "queued-merges-unread": 1,
     "prerequisites-changed": 1,
