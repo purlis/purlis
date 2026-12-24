@@ -1388,17 +1388,9 @@ fn a_claude_code_chat_writes_its_own_read_here_folder_and_nothing_else_at_either
         for key in ["allowRead", "allowWrite"] {
             let (had, has) = (listed(&before, key), listed(&after, key));
             let gained: Vec<&String> = has.iter().filter(|one| !had.contains(one)).collect();
+            assert_eq!(gained[0], &own.display().to_string(), "{level:?} {key}");
             assert!(
-                gained.contains(&&own.display().to_string()),
-                "{level:?} {key}"
-            );
-            // The floor's one entry for every folder is written as globs for the names beside the
-            // way to the spool (#10395): `read_here_rules` asks what they let through.
-            let beside = level == Level::Floor && key == "allowWrite";
-            assert!(
-                gained
-                    .iter()
-                    .all(|one| one.ends_with(&*name) || beside && one.contains('[')),
+                gained.iter().all(|one| one.ends_with(&*name)),
                 "{level:?} {key}: {gained:?}"
             );
         }
