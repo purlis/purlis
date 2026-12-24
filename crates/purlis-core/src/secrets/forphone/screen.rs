@@ -886,7 +886,7 @@ mod tests {
     #[test]
     fn a_token_wrapped_beside_another_column_is_hidden() {
         let (first, rest) = a_token_in_two();
-        for (first, rest) in [
+        for (above, below) in [
             // Between borders, on either side, with room and with none.
             (
                 format!("\u{2502} {first} \u{2502} Sam  \u{2502}"),
@@ -899,8 +899,9 @@ mod tests {
             // Beside each other with no border.
             (format!("{first}   Sam"), format!("{rest}   Alex")),
         ] {
-            let grid = grid_of(60, 6, &format!("{first}\r\n{rest}\r\nwords"));
-            assert_eq!(rows(shown_of(&grid)), ["***", "***", "words"], "{first}");
+            let grid = grid_of(60, 6, &format!("{above}\r\n{below}\r\nwords"));
+            let shown = hides(shown_of(&grid), &[&first, &rest]);
+            assert_eq!((shown.len(), shown[2].as_str()), (3, "words"), "{above}");
         }
         // Two columns of words are shown.
         let words = "| hf_transfer | 0.1.9 |\r\n| huggingface_hub | 0.34 |\r\n| numpy | 2.1 |";

@@ -1001,7 +1001,6 @@ mod tests {
         );
     }
 
-    /// A chat this process started whole in a sandbox of its own, in the run `R1`.
     /// A project with two chats in its workspace `alpha`: the first as `steward`, and a task it
     /// started working in a branch folder of its own.
     fn two_chats() -> (tempfile::TempDir, std::sync::Arc<Held>, u32, u32) {
@@ -1081,6 +1080,8 @@ mod tests {
     #[test]
     fn a_chat_outside_a_sandbox_that_went_on_from_an_earlier_run_has_its_line_told() {
         let (_dir, held, _lead, task) = two_chats();
+        held.chats()
+            .runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
         // As a chat resumed or taken back keeps what it said: with nothing of when it was heard.
         held.tasks()
             .ledger()
@@ -1146,8 +1147,14 @@ mod tests {
     fn a_chat_is_read_in_the_run_the_phone_saw_however_it_runs() {
         let (_dir, held, _lead, task) = two_chats();
         let chats = held.chats();
-        // Neither in a sandbox nor started by this process.
         let run = chats.run_of(task).expect("it is in a run");
+        assert_eq!(
+            not_read(chats, task, &run),
+            Some(PhoneRead::OpenOnYourComputer {}),
+            "a shell tab is not read"
+        );
+        // In no sandbox.
+        chats.runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
         assert_eq!(not_read(chats, task, &run), None);
         assert_eq!(not_read(chats, task, "R0"), Some(PhoneRead::Gone {}));
         assert_eq!(not_read(chats, 999, &run), Some(PhoneRead::Gone {}));

@@ -8379,6 +8379,15 @@ impl Chats {
         }
     }
 
+    /// Chat `session` as though a harness ran in it: for a test of what a phone reads, whose
+    /// chats run a plain program.
+    #[cfg(test)]
+    pub fn runs_a_harness_for_tests(&self, session: u32, harness: Harness) {
+        if let Some(running) = lock(&self.open).get_mut(&session) {
+            running.harness = Some(harness);
+        }
+    }
+
     /// Chat `session` runs on the runner `runner`, as a confinement held on another machine
     /// says: for a test of what is counted of a runner's chat, without a runner.
     #[cfg(test)]
