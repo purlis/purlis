@@ -11,7 +11,7 @@ use std::os::unix::net::UnixStream;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use purlis_core::forge::hostroute::desk::{DesktopRoute, WAITS};
+use purlis_core::forge::hostroute::desk::{DesktopRoute, UNREAD, WAITS};
 use purlis_core::forge::proxy::ChatId;
 use purlis_core::forge::proxy::listener::{
     ChatCa, PushGate, PushRead, PushVerdict, serve_terminated,
@@ -22,6 +22,16 @@ use crate::support::forge_listener::{Answer, Reply, World, basic, pkt, plain};
 
 fn authority() -> ChatCa {
     ChatCa::new(&["github.com".to_owned(), "api.github.com".to_owned()]).unwrap()
+}
+
+/// The head of what `from` is sent, or what of it came before its end.
+fn head_of(from: &mut impl Read) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") && matches!(from.read(&mut byte), Ok(1)) {
+        head.push(byte[0]);
+    }
+    String::from_utf8(head).unwrap()
 }
 
 /// The desktop's route for the run, and how many connections the host opened to it.
@@ -53,16 +63,10 @@ impl Desktop {
             let (host, mut desktop) = UnixStream::pair()?;
             let (world, ca) = (world.clone(), ca.clone());
             std::thread::spawn(move || {
-                let mut head = Vec::new();
-                let mut byte = [0u8; 1];
-                while !head.ends_with(b"\r\n\r\n") {
-                    if desktop.read(&mut byte).unwrap_or(0) == 0 {
-                        return;
-                    }
-                    head.push(byte[0]);
-                }
-                let head = String::from_utf8(head).unwrap();
-                let target = head.split(' ').nth(1).unwrap().to_owned();
+                let head = head_of(&mut desktop);
+                let Some(target) = head.split(' ').nth(1) else {
+                    return;
+                };
                 let (name, port) = target.rsplit_once(':').unwrap();
                 desktop.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
                 serve_terminated(&world.wiring, &ca, name, port.parse().unwrap(), desktop);
@@ -174,6 +178,42 @@ fn with_the_link_down_a_merge_and_a_push_of_ci_files_are_told_they_wait_and_noth
 
     assert!(merge(&host).text().contains(WAITS));
     assert!(push(&host, MADE).text().contains("no link to it now"));
+    assert!(host.fake.requests().is_empty());
+}
+
+/// The desktop is there and hears the read of the branches, then ends the connection.
+#[test]
+fn a_push_whose_branches_the_desktop_did_not_finish_reading_is_not_handed_over() {
+    purlis_core::unsteered!();
+    let desktop = Desktop::new();
+    let (ca, opened) = (desktop.ca.clone(), desktop.opened.clone());
+    let (heard, hears) = std::sync::mpsc::channel();
+    let quiet: Opens = Arc::new(move |_| {
+        opened.fetch_add(1, Ordering::SeqCst);
+        let (host, mut desktop) = UnixStream::pair()?;
+        let (ca, heard) = (ca.clone(), heard.clone());
+        std::thread::spawn(move || {
+            head_of(&mut desktop);
+            desktop.write_all(b"HTTP/1.1 200 OK\r\n\r\n").unwrap();
+            let session =
+                rustls::ServerConnection::new(ca.server_config_for("github.com").unwrap()).unwrap();
+            let mut route = rustls::StreamOwned::new(session, desktop);
+            heard.send(head_of(&mut route)).unwrap();
+        });
+        Ok(host)
+    });
+    let desk = DesktopRoute::new(&desktop.forwarded(&desktop.ca), quiet).unwrap();
+    let host = host(desk, PushVerdict::OnTheDesktop);
+
+    let reply = push(&host, MOVED);
+
+    let asked = hears.try_recv().unwrap();
+    assert!(
+        asked.starts_with("GET /acme/app.git/info/refs?service=git-receive-pack "),
+        "{asked}"
+    );
+    assert!(reply.text().contains(UNREAD), "{}", reply.text());
+    assert_eq!(desktop.opened.load(Ordering::SeqCst), 1, "no push after it");
     assert!(host.fake.requests().is_empty());
 }
 

@@ -47,7 +47,9 @@ forge only through its person's desktop, over the link. With the desktop off, it
     without the sandbox, or one held by its egress proxy alone, since it runs as the user the file
     is readable to. What the chat runs in is read from its own command line, whoever composed it.
     The host refuses the start where it cannot forget them. It records that such a chat ran and
-    takes no token from any desktop after, until the person deletes that record on the machine. The
+    takes no token from any desktop after, until the person deletes that record on the machine. A
+    machine paired with a desktop also refuses the start where it cannot write that record, such as
+    with its disk full, since it could be given a token while the chat runs. The
     desktop marks the host too, for its sign-ins and vault values, and keeps the mark when the pool
     is removed and added again. The person's own shell there is not counted, as on their desktop.
 12. **Removing the pool revokes them first** (D-10267-12). Where the machine does not answer, the
@@ -71,4 +73,5 @@ forge only through its person's desktop, over the link. With the desktop off, it
   the host, goes to whatever repo the forge has at the confirmed path.
 - A chat without the sandbox runs as the person, so it can delete the host's record that it ran. The
   desktop that started it still marks the host; one paired later does not know. A chat that an older
-  purlis started leaves no record.
+  purlis started leaves no record. Nor does one started before the machine was ever paired, where
+  the record could not be written.

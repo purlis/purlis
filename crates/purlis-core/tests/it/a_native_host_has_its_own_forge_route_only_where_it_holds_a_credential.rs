@@ -16,6 +16,7 @@ use purlis_core::forge::hostroute::desk::WAITS;
 use purlis_core::forge::hostroute::route::{HostRoute, Run};
 use purlis_core::forge::proxy::listener::{ForwardAll, Wiring};
 use purlis_core::forgewire::Inputs;
+use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 use purlis_session_protocol::session::{ProgramKind, RunSandbox};
 
 use crate::support::forge_listener::{Answer, Fake};
@@ -221,26 +222,59 @@ fn a_machine_that_never_held_a_credential_starts_such_a_chat_where_it_cannot_rec
     }
 }
 
+/// A start of a chat without the sandbox, which the machine forgets its credentials before.
+fn started_unheld(host: &Host) -> Result<(), String> {
+    credential::forgotten_unless_held(Some(&host.config), ProgramKind::Harness, &RunSandbox::Off)
+}
+
+/// From here no record that such a chat ran can be written: its name is taken by what no file can
+/// replace.
+fn nothing_can_be_recorded(host: &Host) {
+    let mark = credential::path(&host.config).with_file_name(credential::RAN_UNHELD);
+    let _ = std::fs::remove_file(&mark);
+    std::fs::create_dir(&mark).unwrap();
+    std::fs::write(mark.join("x"), "").unwrap();
+}
+
 /// Any machine a person starts such chats on, with its disk full since the first.
 #[test]
 fn a_machine_that_holds_no_credential_keeps_starting_such_chats_when_nothing_can_be_written() {
     purlis_core::unsteered!();
     let host = Host::new();
-    let start = || {
-        credential::forgotten_unless_held(
-            Some(&host.config),
-            ProgramKind::Harness,
-            &RunSandbox::Off,
-        )
-    };
-    start().unwrap();
-    let folder = credential::path(&host.config).parent().unwrap().to_owned();
-    std::fs::remove_file(folder.join(credential::RAN_UNHELD)).unwrap();
-    // The record's name is taken by what no record can replace.
-    std::fs::create_dir(folder.join(credential::RAN_UNHELD)).unwrap();
-    std::fs::write(folder.join(credential::RAN_UNHELD).join("x"), "").unwrap();
+    started_unheld(&host).unwrap();
+    nothing_can_be_recorded(&host);
 
-    start().unwrap();
+    started_unheld(&host).unwrap();
+}
+
+/// Another desktop could give it one while that chat still runs, and nothing would say it ran.
+#[test]
+fn a_machine_paired_with_a_desktop_starts_no_such_chat_where_it_cannot_record_it() {
+    purlis_core::unsteered!();
+    let host = Host::new();
+    let desktop = Pinned {
+        device: "01JA0DESKT0P00000000000000".to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    purlis_core::runnerlink::pair_or_again(&host.config, &desktop).unwrap();
+    started_unheld(&host).unwrap();
+    nothing_can_be_recorded(&host);
+
+    let why = started_unheld(&host).unwrap_err();
+
+    assert!(why.contains("not started"), "{why}");
+}
+
+#[test]
+fn a_machine_that_holds_a_credential_starts_no_such_chat_where_it_cannot_record_it() {
+    purlis_core::unsteered!();
+    let host = Host::new();
+    give(&host.config);
+    nothing_can_be_recorded(&host);
+
+    let why = started_unheld(&host).unwrap_err();
+
+    assert!(why.contains("not started"), "{why}");
 }
 
 #[test]

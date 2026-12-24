@@ -391,8 +391,10 @@ fn all_removed(config_root: &Path) -> Result<(), String> {
 ///
 /// **It is recorded first, under the lock [`set`] takes** ([`RAN_UNHELD`]), on a machine that holds
 /// none too: a token given while that program starts, runs, or after it, by a desktop that never
-/// heard of it, is not kept. This runs at every such start on any machine, so one that holds no
-/// token starts its chats whether or not the record is written.
+/// heard of it, is not kept. **A machine paired with a desktop may be given one at any time**, so it
+/// refuses the start where the record or the removal fails, whatever it holds now. This runs at
+/// every such start on any machine: one that is paired with none and holds none starts its chats
+/// whether or not the record is written.
 pub fn forgotten_unless_held(
     config_root: Option<&Path>,
     kind: ProgramKind,
@@ -419,17 +421,23 @@ pub fn forgotten_unless_held(
         Err(why) => Err(why.clone()),
     };
     match done {
-        Err(why) if holds_none(config_root) => {
+        Err(why) if !paired(config_root) && holds_none(config_root) => {
             tracing::warn!("purlis: a chat starts without the sandbox and is not recorded ({why})");
             Ok(())
         }
         done => done.map_err(|why| {
             format!(
-                "this machine may hold a forge token that a chat without the sandbox could read, \
-                 and it could not be removed ({why}), so the chat was not started"
+                "a chat without the sandbox could read the forge tokens this machine is given, \
+                 and purlis could not make sure there is none ({why}), so the chat was not started"
             )
         }),
     }
+}
+
+/// Whether a desktop is paired with this machine, so may give it a credential: so too where that
+/// cannot be told.
+fn paired(config_root: &Path) -> bool {
+    !matches!(crate::runnerlink::answering(config_root), Ok(None))
 }
 
 /// Whether no credential is here, nor what a write of one left: not where that cannot be told.
