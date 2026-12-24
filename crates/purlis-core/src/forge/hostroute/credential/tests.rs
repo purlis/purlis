@@ -25,6 +25,8 @@ fn given(token: &str) -> Given {
         repos: vec![HostRepo {
             path: "acme/site".to_owned(),
             repo_id: 7,
+            default_branch: "main".to_owned(),
+            node_id: None,
         }],
     }
 }
@@ -173,12 +175,19 @@ fn a_credential_with_no_repo_an_unusable_one_or_no_forge_id_is_refused() {
     let repo = |path: &str, repo_id| HostRepo {
         path: path.to_owned(),
         repo_id,
+        default_branch: "main".to_owned(),
+        node_id: None,
+    };
+    let branchless = HostRepo {
+        default_branch: String::new(),
+        ..repo("acme/site", 7)
     };
     for repos in [
         vec![],
         vec![repo("acme", 7)],
         vec![repo("Acme/Site", 7)],
         vec![repo("acme/site", 0)],
+        vec![branchless],
         vec![repo("acme/site", 7), repo("acme/site", 8)],
     ] {
         assert!(set(config.path(), with(repos)).is_err());

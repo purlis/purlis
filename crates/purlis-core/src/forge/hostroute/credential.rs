@@ -35,6 +35,7 @@ use crate::forge::proxy::{
     self, AllowedRepo, Credential, CredentialError, CredentialRequest, CredentialSource, TokenKind,
 };
 use crate::machine::FORGE_HOST_DIR;
+use crate::mergehold::Base;
 use crate::secrets::keyring::Secret;
 
 /// The file, in [`FORGE_HOST_DIR`].
@@ -51,13 +52,19 @@ pub const MOST_REPOS: usize = 256;
 /// The longest a project's id is.
 const MOST_PROJECT: usize = 128;
 
-/// A repo a credential is given for: its path on the forge and the forge's own id for it, as the
-/// person's desktop read them with that credential.
+/// A repo a credential is given for, as the person's desktop read it from the forge with that
+/// credential: a chat's route is made from it with no forge asked ([`super::route`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct HostRepo {
     pub path: String,
+    /// The forge's own id for it.
     pub repo_id: u64,
+    /// Its default branch then, which no push moves. The host's gate reads it again at each push.
+    pub default_branch: String,
+    /// GitHub's GraphQL id for it, where the forge gives one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub node_id: Option<String>,
 }
 
 /// A token in a [`Given`]: wiped as it is dropped, and in no `Debug` line.
@@ -161,14 +168,26 @@ fn refused(given: &Given) -> Result<(), String> {
     }
     let mut paths = std::collections::BTreeSet::new();
     for repo in &given.repos {
-        let allowed = AllowedRepo::new(proxy_kind(kind), &host, port, &repo.path, "main")
-            .map_err(|bad| format!("the credential names a repo purlis cannot reach: {bad}"))?;
+        let allowed = AllowedRepo::new(
+            proxy_kind(kind),
+            &host,
+            port,
+            &repo.path,
+            &repo.default_branch,
+        )
+        .map_err(|bad| format!("the credential names a repo purlis cannot reach: {bad}"))?;
         // Kept as a request's path is compared, so a repo spelled otherwise is never kept and
         // then never served.
         if allowed.path() != repo.path || allowed.host() != host {
             return Err(format!(
                 "the credential names {} on {} in a spelling purlis does not keep",
                 repo.path, given.host
+            ));
+        }
+        if Base::try_from(repo.default_branch.as_str()).is_err() {
+            return Err(format!(
+                "the credential names no default branch for {}",
+                repo.path
             ));
         }
         if repo.repo_id == 0 {
@@ -181,7 +200,7 @@ fn refused(given: &Given) -> Result<(), String> {
     Ok(())
 }
 
-fn proxy_kind(kind: Kind) -> proxy::Kind {
+pub(super) fn proxy_kind(kind: Kind) -> proxy::Kind {
     match kind {
         Kind::GitHub => proxy::Kind::GitHub,
         Kind::GitLab => proxy::Kind::GitLab,

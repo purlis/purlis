@@ -951,6 +951,68 @@ fn not_there_of(not: crate::skills::NotHere) -> session::SkillsNotThere {
     }
 }
 
+/// **The forge route a chat started on a runner is wired to**: this machine's own, where the
+/// person gave it a credential for the project (a native SSH host, #10267), and otherwise the
+/// desktop's, carried over the link ([`forwarded_route`]). Held by its host with the chat's
+/// confinement.
+#[cfg(unix)]
+fn forge_route(
+    starting: &Starting<'_>,
+    sandboxed: bool,
+    beside: &dyn Beside,
+) -> Option<crate::forgewire::Inputs> {
+    if sandboxed {
+        match own_route(starting, beside) {
+            Ok(Some((route, inputs))) => {
+                beside.hold(Box::new(route));
+                return Some(inputs);
+            }
+            Ok(None) => {}
+            // The desktop's route holds a chat to no less, so it is what the chat has instead.
+            Err(why) => tracing::warn!(
+                "purlis: a chat's forge route from this machine did not open ({why}); it goes \
+                 over the link"
+            ),
+        }
+    }
+    forwarded_route(starting.start, sandboxed, beside)
+}
+
+/// This machine's own forge route for the start, where it holds a credential for its project.
+#[cfg(unix)]
+fn own_route(
+    starting: &Starting<'_>,
+    beside: &dyn Beside,
+) -> Result<
+    Option<(
+        crate::forge::hostroute::route::HostRoute,
+        crate::forgewire::Inputs,
+    )>,
+    String,
+> {
+    use crate::forge::hostroute::route::{HostRoute, Run};
+    let start = starting.start;
+    // A chat with no id owns no branch, and one with no run has no route to be told apart by.
+    let (Some(chat), Some(run)) = (start.program.as_deref(), start.run.as_deref()) else {
+        return Ok(None);
+    };
+    let Some(config_root) = crate::machine::config_root_if_there() else {
+        return Ok(None);
+    };
+    let routes = crate::forgewire::route_root(&crate::sandbox::Machine::this())
+        .ok_or("this machine has no forge route folder")?;
+    HostRoute::open(Run {
+        config_root: &config_root,
+        project: &start.project,
+        root: starting.root,
+        chat,
+        run,
+        desktop: start.forge.as_ref().zip(beside.forge_streams()),
+        exe: std::env::current_exe().map_err(|why| why.to_string())?,
+        routes: &routes,
+    })
+}
+
 /// **The forge route of a chat started on a runner** (#8734): its doors opened in this machine's
 /// forge route root, held by its host, and what its sandbox is wired from; `None` where its start
 /// carried none, it has no sandbox to wire, its host opens no forge streams, or its doors could
@@ -1285,9 +1347,10 @@ pub fn compose_ready(
     }
     // **A chat started on a runner with its forge route on the desktop** (#8734): its doors here,
     // which carry each of its forge connections to the window, held with its confinement, and
-    // its sandbox wired to them as a desktop chat's is to the desktop's.
+    // its sandbox wired to them as a desktop chat's is to the desktop's. On a native SSH host with
+    // a credential for the project, the route itself is here (#10267).
     #[cfg(unix)]
-    if let Some(inputs) = forwarded_route(start, ready.sandbox.is_some(), beside) {
+    if let Some(inputs) = forge_route(starting, ready.sandbox.is_some(), beside) {
         ready.sandbox = ready
             .sandbox
             .take()

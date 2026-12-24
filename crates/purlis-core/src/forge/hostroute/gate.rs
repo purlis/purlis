@@ -6,10 +6,12 @@
 //!
 //! 1. It is read as the window reads one ([`crate::heldact::read_update`]): in a quarantine no chat
 //!    writes, against what the forge has now, asked with the host's own credential.
-//! 2. **What it would publish is scanned for secrets and personal data**, over the quarantine's
+//! 2. A push of the default branch, as the forge names it now, is refused: the name the credential
+//!    came with may be an old one.
+//! 3. **What it would publish is scanned for secrets and personal data**, over the quarantine's
 //!    objects, under the project's policy. The chat's own `pre-push` hook makes the same scan in
 //!    the chat's clone; this one holds whatever the chat did with its hooks.
-//! 3. A push that changes CI files is the person's to let by, and they are asked on their desktop
+//! 4. A push that changes CI files is the person's to let by, and they are asked on their desktop
 //!    ([`PushVerdict::OnTheDesktop`]). It is scanned first: a secret is not sent there either.
 //!
 //! **It fails closed**: a push that cannot be read or scanned is refused, with nothing sent.
@@ -181,9 +183,26 @@ impl HostGate {
         let parent = quarantines(&self.config_root);
         match read_update(&parent, forge.as_ref(), from.as_ref(), repo, &one) {
             Reading::Refuse(why) => Err(why),
-            Reading::Clean(read) => self.scan(&read, from.as_ref(), &one).map(|()| false),
-            Reading::ChangesCi(read) => self.scan(&read, from.as_ref(), &one).map(|()| true),
+            Reading::Clean(read) => self.held(&read, from.as_ref(), &one).map(|()| false),
+            Reading::ChangesCi(read) => self.held(&read, from.as_ref(), &one).map(|()| true),
         }
+    }
+
+    /// Refuses an update of the default branch, and what [`Self::scan`] refuses.
+    fn held(
+        &self,
+        read: &ReadUpdate,
+        from: &dyn BaseObjects,
+        update: &PushedUpdate<'_>,
+    ) -> Result<(), String> {
+        if *update.branch == read.default_branch {
+            return Err(format!(
+                "purlis did not send this push: {} is the repo's default branch, which no chat \
+                 pushes to. Push a branch of your own and open a request.",
+                update.branch.as_str()
+            ));
+        }
+        self.scan(read, from, update)
     }
 
     /// **Refuses an update that would publish a secret or personal data**, as the project's policy

@@ -43,6 +43,8 @@ pub struct ReadUpdate {
     pub quarantine: Quarantine,
     /// The branch's tip on the forge, or the default branch's where the push makes the branch.
     pub base: HeadSha,
+    /// The default branch, as the forge named it with its tip.
+    pub default_branch: Base,
     /// The default branch's tip.
     pub default_tip: HeadSha,
 }
@@ -179,6 +181,7 @@ fn read(
     let whole = Box::new(ReadUpdate {
         quarantine,
         base,
+        default_branch: default_name.clone(),
         default_tip,
     });
     match checked {
