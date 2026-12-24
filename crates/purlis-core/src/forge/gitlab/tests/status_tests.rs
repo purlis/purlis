@@ -14,7 +14,7 @@ use super::GitLab;
 use crate::forge::backend::{
     Asker, BranchRules, Caller, Fixed, ForkPlace, MadeRepo, Making, Owner, Repos, Requests,
 };
-use crate::forge::pr::{Landing, Pr};
+use crate::forge::pr::{AutoMerge, Landing, Pr};
 use crate::forge::transport::{Call, Endpoint, NoAnswer, Reply, Transport};
 use crate::forge::{Forge, ForgeError, ForgeRef, Kind};
 
@@ -272,5 +272,73 @@ fn a_made_project_is_gone_only_where_gitlab_says_so() {
         };
         assert_eq!(asked(404, "404 Project Not Found"), Ok(()), "{over:?}");
         failed(asked(502, QUOTES_404), over);
+    }
+}
+
+/// **A bare final status is judged by its own line** (#10261): `glab: HTTP 404` last, after a
+/// line that quotes GitLab's `(HTTP 404)`, is still the status `glab` says of an answer that
+/// names no message of GitLab's, so none of these reads takes it for a refusal.
+#[test]
+fn a_bare_final_status_is_no_refusal_though_an_earlier_line_quotes_one() {
+    let after = |status: u16| {
+        Reply::of(
+            1,
+            String::new(),
+            format!(
+                "glab: upstream said 404 File Not Found (HTTP {status})\nglab: HTTP {status}\n"
+            ),
+        )
+    };
+    assert!(!super::no_branch(&after(404)));
+    assert!(!super::no_file(&after(404)));
+    assert!(!super::group_rules_unread(&after(404)));
+    assert!(!super::rules_refused(&after(403)));
+}
+
+/// **A request stays off the train only by the train's own 400 or 404** (#10261), the status
+/// last on the refusal's line: a failure whose message quotes one is an error, and so is a
+/// bare `glab: HTTP 404`, as it was before.
+#[test]
+fn join_train_reads_only_the_line_final_status_as_not_joining() {
+    let pr = Pr {
+        number: 7,
+        url: String::new(),
+    };
+    for over in BOTH {
+        let asked = |status, message: &'static str| {
+            gitlab(over, move |path| {
+                assert_eq!(path, "projects/acme%2Fapi/merge_trains/merge_requests/7");
+                said(status, message)
+            })
+            .join_train(&Caller::command(), "acme/api", &pr, "abc", "true", true)
+        };
+        for status in [400, 404] {
+            let got = asked(status, "refused");
+            assert!(
+                matches!(got, Ok(AutoMerge::NotQueued(_))),
+                "{over:?} {status}: {got:?}"
+            );
+        }
+        failed(asked(502, QUOTES_404), over);
+        failed(asked(502, "the train said (HTTP 400)"), over);
+    }
+    let bare = GitLab(Asker {
+        forge: Forge::default_of(Kind::GitLab),
+        transports: Arc::new(Fixed(Arc::new(Bare))),
+    });
+    let got = bare.join_train(&Caller::command(), "acme/api", &pr, "abc", "true", true);
+    assert!(got.is_err(), "{got:?}");
+}
+
+/// A host that answers every call with `glab`'s bare `HTTP 404`.
+struct Bare;
+
+impl Transport for Bare {
+    fn send(&self, _: &Forge, _: &Call) -> Result<Reply, NoAnswer> {
+        Ok(Reply::of(1, String::new(), "glab: HTTP 404\n".to_owned()))
+    }
+
+    fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+        Ok(())
     }
 }
