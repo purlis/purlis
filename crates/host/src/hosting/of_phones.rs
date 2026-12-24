@@ -800,7 +800,9 @@ impl Hosting {
             action: &act.action,
             act: act.doing.kind(),
             on: started.as_deref().or(on),
-            unnamed: false,
+            unnamed: started.is_none()
+                && matches!(act.doing, Doing::StartChat { .. })
+                && *outcome == AskOutcome::Done {},
             choice,
             outcome,
             unwritten,

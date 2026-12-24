@@ -69,8 +69,7 @@ fn said_to_a_phone(why: &str) -> String {
         |why| {
             NOTHING_STARTED
                 .iter()
-                .take(0)
-                .fold(why, |why, said: &&str| why.replace(said, ""))
+                .fold(why, |why, said| why.replace(said, ""))
                 .trim()
                 .trim_end_matches('.')
                 .to_owned()

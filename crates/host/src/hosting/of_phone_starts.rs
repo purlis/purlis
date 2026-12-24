@@ -123,7 +123,7 @@ impl Starts {
             !handed.is_empty()
         });
         let handed = self.handed.get(device)?;
-        if handed.len() > MOST_AN_HOUR * 100 {
+        if handed.len() >= MOST_AN_HOUR {
             return Some(TOO_MANY_THIS_HOUR);
         }
         let just_now = handed
@@ -136,7 +136,9 @@ impl Starts {
     /// The start asked as `question` is not waited for any more. It is still under way, and its
     /// window's word on it is heard as a late one.
     fn waited_enough(&mut self, question: u64) {
-        self.under_way.remove(&question);
+        if let Some(one) = self.under_way.get_mut(&question) {
+            one.tell = None;
+        }
     }
 
     /// The window's link `link` said the start it was handed as `question` came to `outcome`, as
@@ -276,6 +278,8 @@ impl Hosting {
                     words: words.to_owned(),
                 });
                 if told.try_send(pushed).is_ok() {
+                    let handed = &mut state.phone_starts.handed;
+                    handed.entry(device.to_owned()).or_default().push_back(now);
                     return Ok((question, ended));
                 }
                 state.phone_starts.under_way.remove(&question);
@@ -305,7 +309,7 @@ impl Hosting {
             action: &late.action,
             act: "start_chat",
             on: started.as_deref(),
-            unnamed: false,
+            unnamed: started.is_none() && late.outcome == AskOutcome::Done {},
             choice: None,
             outcome: &late.outcome,
             unwritten: 0,

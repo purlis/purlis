@@ -9019,6 +9019,10 @@ impl Made {
         matches!(
             self,
             Self::Phone
+                | Self::Asked {
+                    from_a_phone: true,
+                    ..
+                }
         )
     }
 

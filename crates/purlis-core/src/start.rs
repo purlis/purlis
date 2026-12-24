@@ -552,9 +552,7 @@ fn ready_given_on(
             // Nor does this machine's want of a sandbox refuse a phone's chat its runner
             // sandboxes (#9914).
             .or_else(|refused| match refused {
-                crate::sandbox::NotStarted::FromAPhone(why)
-                    if composed == Composed::OnARunner && why.is_empty() =>
-                {
+                crate::sandbox::NotStarted::FromAPhone(why) if composed == Composed::OnARunner => {
                     Ok(Some(crate::sandbox::Decided::Floorless(why)))
                 }
                 refused => Err(refused),
@@ -675,7 +673,7 @@ fn ready_given_on(
     // dropped, so the chat still starts at its task's level, capped at auto (#3787), and its
     // tab says so. A declared harness's own words, added after the profile's, are read too
     // (the re-review of #7104). **Nor does one the person started from their phone** (#9914).
-    let phones = false;
+    let phones = start.made == crate::sandbox::Made::Phone;
     if phones || matches!(start.made, crate::sandbox::Made::Asked { .. }) {
         let mut found = crate::dispatchunattended::bypass_all(&argv);
         found.extend(crate::dispatchunattended::bypass_all(&added));
