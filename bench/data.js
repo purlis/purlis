@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798145971423,
+  "lastUpdate": 1798152563535,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85890,6 +85890,48 @@ window.BENCHMARK_DATA = {
             "value": 100.39309449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.087, 100.373, 100.393, 100.569, 103.087 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fc25d1d803368ab645784697de5d836198759171",
+          "message": "Forge route: an exit of a number dealt to several starts stops them all (#10376) (#10398)\n\n* Forge route: key kept exits by the run the session number was dealt to (#10222)\n\nA program's exit kept for a session number no run had committed yet was\nmatched by number alone, so a later start dealt that reused number took\nthe earlier start's exit and lost its route. The host now tells a start's\nroute the number it deals before the program exists, and commit takes\nonly exits filed under its own run when the number was dealt to it\nalone. A contested number, a put-back start, or one never dealt a number\nstill matches the whole session, so nothing loosens. commit also asserts,\nin debug builds, that its run isn't committed under another session.\n\nDocs: the reach of a GitLab group project's new-name Open, and the\nexisting-branch protected:false trust added to the #8842 live-fixture\nprobe list.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKAPKZ0YC0RQ1XA562FANMZ\nPurlis-Persona: steward\n\n* An exit of a session number dealt to several starts stops them all (#10376)\n\nA number dealt to more than one pending start was marked as nobody's, so an\nexit of it stopped only the first start that committed as it. The number now\nkeeps every run it was dealt to, an exit is told to all of them, and it is\nkept until each has committed or gone. A number is forgotten with the last\nstart dealt it.\n\nTests also pin that a chat put back with no number is dealt a new one and\nopens as a new run, which commit's assertion relies on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMC7E7CF7FFBGWFPFXFRVY8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-24T21:51:35Z",
+          "tree_id": "b8b4960f9e60596a9c5cbbc97a571d25346f8f51",
+          "url": "https://github.com/purlis/purlis/commit/fc25d1d803368ab645784697de5d836198759171"
+        },
+        "date": 1798152548221,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.561286,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.560, 0.560, 0.561, 0.569, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.249699,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.148, 16.246, 16.250, 16.301, 16.531 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.0057415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.541, 100.612, 101.006, 102.465, 102.782 ms"
           }
         ]
       }
