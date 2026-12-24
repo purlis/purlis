@@ -17,6 +17,7 @@ import {
   PHONE_BODIES,
   untilFocused,
 } from "../stories.testkit";
+import { expectNativeBars } from "./bars.testkit";
 import type { Home, Shown } from "./home";
 import { Phone } from "./Phone";
 import {
@@ -67,7 +68,11 @@ async function expectFingersTargets() {
   for (const one of document.querySelectorAll<HTMLElement>(pressed)) {
     const box = one.getBoundingClientRect();
     if (box.width === 0) continue;
-    await expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+    // A control drawn smaller than a finger takes a press over the room its `::after` covers.
+    const past = getComputedStyle(one, "::after");
+    const height = Math.max(box.height, parseFloat(past.blockSize) || 0);
+    const width = Math.max(box.width, parseFloat(past.inlineSize) || 0);
+    await expect(Math.min(height, width)).toBeGreaterThanOrEqual(44);
   }
 }
 
@@ -84,6 +89,9 @@ async function openOrderPage(keys: Keys) {
   await keys.tab();
   await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "then its tabs");
 }
+
+/** What stands around a chat's conversation, over and under it. */
+const CHAT_BARS = ["navigation bar", "chat tabs", "status line", "composer"] as const;
 
 const messages = () => screen.findByRole("list", { name: "Messages" });
 
@@ -107,6 +115,7 @@ export const Running: Story = {
     await expect(all[10]).toHaveTextContent(/waits for the chat$/);
     await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
     await expectFingersTargets();
+    expectNativeBars(CHAT_BARS);
     const box = canvas.getByRole("textbox", { name: "Message" });
     box.focus();
     await untilFocused(() => box, "the composer");
@@ -272,6 +281,7 @@ const atTheSize = (body: number, tabsFit = true): Story => ({
     const all = within(await messages()).getAllByRole("listitem");
     await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
     await expectFingersTargets();
+    expectNativeBars(CHAT_BARS, { isLarger: true });
     if (tabsFit) expectReadableAtTwiceTheText(all);
     await expect(scroller().scrollWidth).toBe(scroller().clientWidth);
     expectFocusInSight();
