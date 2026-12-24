@@ -5928,7 +5928,12 @@ export const commands = {
 	 *  crosses.
 	 */
 	vaultRemove: (plane: PlaneId, vault: string) => typedError<VaultRemoved, string>(__TAURI_INVOKE("vault_remove", { plane, vault })),
-	/**  Store a new secret. The value comes in here and goes nowhere but the vault. */
+	/**
+	 *  Store a new secret. The value comes in here and goes nowhere but the vault.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its
+	 *  tab windows adds to its vaults, from the Vaults view or a Settings secret field (#10322).
+	 */
 	vaultSecretAdd: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_add", { plane, vault, key, value })),
 	/**  Replace a held secret's value. The value comes in here and goes nowhere but the vault. */
 	vaultSecretSet: (plane: PlaneId, vault: string, key: string, value: SecretValue) => typedError<VaultContents, string>(__TAURI_INVOKE("vault_secret_set", { plane, vault, key, value })),

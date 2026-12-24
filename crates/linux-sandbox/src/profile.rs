@@ -318,6 +318,29 @@ impl Profile {
         allowed
     }
 
+    /// **Whether what is at `from` may be moved whole to `to`**, as far as the names held at any
+    /// depth go (#10320). A move is judged by the entry's own two names, and a folder brings what
+    /// it holds with it. So where a rule holds a name everywhere but in one folder (`require-all`
+    /// of a `regex` and a `require-not` of a `subpath`: where cargo unpacks, and a folder a person
+    /// lifted at the floor), nothing is moved across that folder's edge. A file neither, since
+    /// another chat may put a folder at its name between the judging and the move.
+    pub fn may_move(&self, from: &Path, to: &Path) -> bool {
+        let held = self.rules.iter().filter(|rule| !rule.allow);
+        !held.flat_map(|rule| &rule.filters).any(|filter| {
+            let Filter::All(all) = filter else {
+                return false;
+            };
+            all.iter().any(|it| matches!(it, Filter::Regex(_)))
+                && all.iter().any(|it| match it {
+                    Filter::Not(not) => matches!(
+                        &**not,
+                        Filter::Subpath(free) if from.starts_with(free) != to.starts_with(free)
+                    ),
+                    _ => false,
+                })
+        })
+    }
+
     /// **Whether a chat's server may be bound at `path`** (#2019): an absolute path the profile
     /// names to serve on (`local unix-socket (path-literal …)`, never `default` alone), where it
     /// may make and take away a socket. The one unix bind the supervisor makes for a chat.

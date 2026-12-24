@@ -194,7 +194,13 @@ export interface TextAreaProps extends Omit<Common<HTMLTextAreaElement>, "value"
   strip?: boolean;
   /** A strip's hint, small at its foot, shown only while it holds the caret. */
   hint?: string;
-  /** What stands at a strip's end, inside it: its send button. */
+  /**
+   * **A composer** (#10104): a phone's message box, rounded, in the words' face. One line tall at
+   * rest, as tall as the send button at its `end`, and up to {@link COMPOSER_MOST_ROWS} as its
+   * lines need, whether or not it holds the caret.
+   */
+  composer?: boolean;
+  /** What stands at a strip's or a composer's end, inside it: its send button. */
   end?: ReactNode;
   inputRef?: Ref<HTMLTextAreaElement>;
   /** The element typed in, as a group that wraps the field (`asChild`) asks for it. */
@@ -925,17 +931,28 @@ export function stripRows(value: string, holds: boolean, drawn: number): number 
   return Math.min(STRIP_MOST_ROWS, Math.max(2, lines));
 }
 
+/** The most lines a composer grows to before it scrolls (#10104). */
+export const COMPOSER_MOST_ROWS = 5;
+
+/** How many lines a composer is tall: as many as its words take, from one. */
+export const composerRows = (value: string, drawn: number): number =>
+  Math.min(COMPOSER_MOST_ROWS, Math.max(1, value.split("\n").length, drawn));
+
 /** The lines `element`'s words take as laid out: measured at no height, its own transition
- *  held, then given back its height at once. 0 where nothing is laid out. */
+ *  held, then given back its height at once. The box around it keeps its height meanwhile, so
+ *  what scrolls beside it is not moved. 0 where nothing is laid out. */
 function linesLaidOut(element: HTMLTextAreaElement): number {
   const line = Number.parseFloat(getComputedStyle(element).lineHeight);
   if (!(line > 0)) return 0;
   const { style } = element;
   const { transition, blockSize } = style;
+  const around = element.parentElement;
+  around?.style.setProperty("min-block-size", `${around.getBoundingClientRect().height}px`);
   style.transition = "none";
   style.blockSize = "0px";
   const height = element.scrollHeight;
   style.blockSize = blockSize;
+  around?.style.removeProperty("min-block-size");
   void element.offsetHeight;
   style.transition = transition;
   return height > 0 ? Math.round(height / line) : 0;
@@ -962,6 +979,8 @@ function useStripLines(
 export function TextArea(given: TextAreaProps) {
   const { described: props, reason } = useReason(given);
   const { rows, grows = false, inputRef, ref, strip = false, hint, end } = props;
+  const { composer = false } = props;
+  const fits = strip || composer;
   const box = useRef<HTMLTextAreaElement>(null);
   const element = useCallback(() => box.current, []);
   const { said, left } = useInline(props.value, props.validate, props.error, element);
@@ -971,7 +990,7 @@ export function TextArea(given: TextAreaProps) {
   const hintId = `${own}-hint`;
   const error = refusable(props) ? <ErrorLine id={errorId} said={said} /> : null;
   const [holds, setHolds] = useState(false);
-  const drawn = useStripLines(strip ? box : undefined, props.value, holds);
+  const drawn = useStripLines(fits ? box : undefined, props.value, holds);
   const inner = elementProps(props, left);
   const field = fieldProps(props, said, errorId);
   return (
@@ -989,7 +1008,14 @@ export function TextArea(given: TextAreaProps) {
           data-part="root"
           data-foot-strip={strip ? "" : undefined}
           data-grows={grows ? "" : undefined}
-          data-rows={strip ? stripRows(props.value, holds, drawn) : undefined}
+          data-composer={composer ? "" : undefined}
+          data-rows={
+            strip
+              ? stripRows(props.value, holds, drawn)
+              : composer
+                ? composerRows(props.value, drawn)
+                : undefined
+          }
           onMouseDown={intoTheBox}
         >
           <Tooltip tip={props.tooltip}>
@@ -1004,7 +1030,7 @@ export function TextArea(given: TextAreaProps) {
                 inner.onBlur(event);
               }}
               ref={refs}
-              rows={strip ? 1 : rows}
+              rows={fits ? 1 : rows}
             />
           </Tooltip>
           {strip && hint !== undefined && (
@@ -1019,7 +1045,7 @@ export function TextArea(given: TextAreaProps) {
               {hint}
             </span>
           )}
-          {strip && end}
+          {fits && end}
         </Group>
         {reason}
       </Around>

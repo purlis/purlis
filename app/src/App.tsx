@@ -4197,7 +4197,7 @@ function App() {
             </main>
           </div>
 
-          {waitSaid && <OpensOnceClosed />}
+          <OpensOnceClosed waiting={waitSaid} />
 
           {/* What opening a project puts in force, and the question about it (ADR 0035).
           Nothing has been attached and nothing has been started while this is up: cancelling

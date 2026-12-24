@@ -1968,15 +1968,20 @@ pub(crate) async fn vault_remove(
 }
 
 /// Store a new secret. The value comes in here and goes nowhere but the vault.
+///
+/// Refused from a window that does not show the project: only its own window or one of its
+/// tab windows adds to its vaults, from the Vaults view or a Settings secret field (#10322).
 #[tauri::command]
 #[specta::specta]
 pub(crate) async fn vault_secret_add(
+    window: tauri::Window,
     planes: tauri::State<'_, Planes>,
     plane: PlaneId,
     vault: String,
     key: String,
     value: SecretValue,
 ) -> Result<VaultContents, String> {
+    crate::settings::written_from(&window, &plane)?;
     blocking(ctx_of(&planes, &plane)?, move |ctx| {
         add(ctx, &vault, &key, &value)
     })

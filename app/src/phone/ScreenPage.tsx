@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **A chat's terminal screen, on a phone** (#9763, #9918): followed while this page is open, as
+ * **A chat's terminal screen, on a phone** (#9763, #9918): followed while this tab is open, as
  * text the home masked, and drawn by the window's read-only terminal. It takes no input, and there
- * is none to send: the phone never types into a terminal.
+ * is none to send: the phone never types into a terminal. It is what the Screen tab of the chat's
+ * page holds.
  *
  * - **Each screen takes the place of the one before it.** One the home could not mask is not
  *   shown, and nor is the one before it: the page says to open it on the computer, or to try
  *   again, since the home may have stopped following it.
- * - **It is followed only while it is open here.** Leaving the page ends it, and so does a link
+ * - **It is followed only while it is open here.** Leaving the tab ends it, and so does a link
  *   that went or the app leaving the front. It never starts again by itself: the person asks.
  * - **What scrolled off is read when it is asked for**, a page at a time, and stands above the
  *   screen as it was when it was read. A value the home learns afterwards was not masked in them,
@@ -21,7 +22,6 @@ import { DEFAULT_TEXT } from "../textDefaults";
 import { Button } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import type { Home, ScreenSaid } from "./home";
-import { PhonePage, type Back } from "./Page";
 
 /** What the screen and the lines above it say of themselves. */
 const NOTE = "Read-only. The secrets purlis gave this chat are masked.";
@@ -109,17 +109,15 @@ function EarlierLines({
   );
 }
 
-export function ScreenPage({
+export function ScreenView({
   chat,
   name,
-  back,
   screen,
   history,
 }: {
   chat: string;
   /** The chat's name. */
   name: string;
-  back: Back;
   screen: Home["screen"];
   history: Home["history"];
 }) {
@@ -137,15 +135,13 @@ export function ScreenPage({
   }, [screen, chat, asked]);
   const said = heard?.asked === asked ? heard.said : undefined;
   return (
-    <PhonePage title="Screen" back={back}>
-      <Said
-        said={said}
-        chat={chat}
-        name={name}
-        history={history}
-        onAgain={() => setAsked((was) => was + 1)}
-      />
-    </PhonePage>
+    <Said
+      said={said}
+      chat={chat}
+      name={name}
+      history={history}
+      onAgain={() => setAsked((was) => was + 1)}
+    />
   );
 }
 
@@ -215,7 +211,7 @@ function Said({
           role="status"
           variant="panel"
           headline="This chat has ended or started again"
-          body="Go back to the chat to see it as it is now."
+          body="The conversation shows it as it is now."
         />
       );
     case "ended":

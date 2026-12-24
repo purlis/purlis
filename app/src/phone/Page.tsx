@@ -15,6 +15,9 @@
  * - **The heading takes the keyboard** as the screen opens, so a reader starts at its top. Back
  *   is drawn at phone width, and on a screen opened from another one at every width
  *   (`phone.css`).
+ * - **A second line in the bar** (`under`) says a chat's state and where it is, and **a foot**
+ *   (`foot`) stands under what scrolls, in reach of a thumb: a chat's composer. A screen whose
+ *   own part scrolls (`fills`), a chat's chosen tab, takes the room between them.
  * - **The bar's end** holds what the screen offers there (the computer button on a tab's first
  *   screen). Every target in the bar is the button family's `touch` size.
  */
@@ -129,19 +132,28 @@ function useEdgeSwipe(back: Back | undefined) {
 
 export function PhonePage({
   title,
+  under,
   back,
   large = false,
+  fills = false,
   end,
+  foot,
   heading: headingRef,
   children,
 }: {
   title: string;
+  /** What the bar says under the title, on a pushed screen. */
+  under?: ReactNode;
   /** Where Back goes; a tab's first screen has none. */
   back?: Back;
   /** A tab's first screen: the large title, which gives way to the small one on scroll. */
   large?: boolean;
+  /** What it holds fills the room under the bar and scrolls by itself. */
+  fills?: boolean;
   /** What stands at the bar's end: the computer button. */
   end?: ReactNode;
+  /** What stands under what scrolls: a chat's composer. */
+  foot?: ReactNode;
   /** Its heading, for an owner that puts the keyboard there again (a tab's first screen). */
   heading?: (element: HTMLHeadingElement | null) => void;
   children: ReactNode;
@@ -196,20 +208,30 @@ export function PhonePage({
           <p className="phone-title ui-text-heading" aria-hidden="true">
             {title}
           </p>
-        ) : (
+        ) : under === undefined ? (
           headingElement
+        ) : (
+          <div className="phone-titles">
+            {headingElement}
+            <p className="phone-under ui-text-meta">{under}</p>
+          </div>
         )}
         <div className="phone-head-end">{end}</div>
       </header>
-      <div
-        className="phone-scroll"
-        onScroll={
-          large ? (event) => setScrolled(event.currentTarget.scrollTop > LARGE_GONE) : undefined
-        }
-      >
-        {large && headingElement}
-        {children}
-      </div>
+      {fills ? (
+        <div className="phone-fill">{children}</div>
+      ) : (
+        <div
+          className="phone-scroll"
+          onScroll={
+            large ? (event) => setScrolled(event.currentTarget.scrollTop > LARGE_GONE) : undefined
+          }
+        >
+          {large && headingElement}
+          {children}
+        </div>
+      )}
+      {foot}
     </section>
   );
 }

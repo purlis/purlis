@@ -2,7 +2,7 @@
 /* SPDX-License-Identifier: Apache-2.0 */
 
 /* **The phone layout's places** (#9763, #10099): where its screens and the families in them
-   stand, never a look. It answers to its own width, not the window's, so one layout serves a
+   stand, never a look but the bubble around what you sent. It answers to its own width, not the window's, so one layout serves a
    phone and a wide screen: one screen at a time, or a tab's list beside what is open. */
 
 .phone {
@@ -63,7 +63,8 @@
    leaves the rest to the swipe back, which it would otherwise cancel. What scrolls says it too,
    since a scroller does not take it from the page around it. */
 .phone-page,
-.phone-scroll {
+.phone-scroll,
+.phone-chat [data-scope="page-tabs"][data-part="panel"] {
   touch-action: pan-y pinch-zoom;
 }
 
@@ -180,6 +181,197 @@ p.phone-title {
 
 .phone-scroll > section > h3 {
   margin-block: 0 var(--space-3);
+}
+
+/* **A second line in the bar** (#10104): a chat's state and where it is, cut where it must be. */
+.phone-titles {
+  min-inline-size: 0;
+}
+
+.phone-under {
+  --chat-mark-size: 0.875rem;
+
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.phone-under > span:last-child {
+  overflow: hidden;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* **A chat's tabs** fill the room between the bar and the composer, and the chosen one's panel
+   scrolls under them. (React Aria's `template` beside them is never drawn, so it takes none.) */
+.phone-fill,
+.phone-chat,
+.phone-chat > :not(template) {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-inline-size: 0;
+  min-block-size: 0;
+}
+
+.phone-chat [data-scope="page-tabs"][data-part="list"] {
+  flex: none;
+  padding-inline: var(--space-5);
+}
+
+/* Its place as it grows is kept by hand (`useItsPlace`), so the browser's own is off. */
+.phone-chat [data-scope="page-tabs"][data-part="panel"] {
+  flex: 1 1 auto;
+  min-block-size: 0;
+  overflow-y: auto;
+  overflow-anchor: none;
+}
+
+.phone-part {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-block: var(--space-4) calc(env(safe-area-inset-bottom, 0px) + var(--space-6));
+  padding-inline: var(--space-5);
+}
+
+.phone-part > * {
+  flex: none;
+  min-inline-size: 0;
+}
+
+/* **The conversation**: its words in one column, yours at the end of it. */
+.phone-talk {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding-block: var(--space-4) var(--space-5);
+  padding-inline: var(--space-5);
+}
+
+.phone-talk p {
+  margin: 0;
+}
+
+.phone-about {
+  text-align: center;
+}
+
+.phone-messages {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.phone-messages > li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  min-inline-size: 0;
+  overflow-wrap: anywhere;
+}
+
+.phone-messages > li[data-by="you"] {
+  align-items: flex-end;
+}
+
+.phone-bubble {
+  box-sizing: border-box;
+  max-inline-size: 80%;
+  padding-block: var(--space-3);
+  padding-inline: var(--space-4);
+  border-radius: var(--radius-xl);
+  background-color: var(--accent-wash);
+  white-space: pre-wrap;
+}
+
+/* A command is one quiet line; those that ran one after another stand together. */
+.phone-messages > li[data-by="ran"] {
+  flex-direction: row;
+  align-items: center;
+  color: var(--text-muted);
+}
+
+.phone-messages > li[data-by="ran"] + li[data-by="ran"] {
+  margin-block-start: calc(var(--space-2) - var(--space-5));
+}
+
+.phone-messages > li[data-by="ran"] > :not(code) {
+  flex: none;
+}
+
+.phone-messages > li[data-by="ran"] > code {
+  overflow: hidden;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+/* A line that is heard when it comes, and takes no room before it does. */
+.phone-line {
+  margin: 0;
+}
+
+.phone-line:empty {
+  display: none;
+}
+
+/* **The composer** at the foot of a chat, over the safe area. */
+.phone-foot {
+  flex: none;
+  padding-block: var(--space-2) calc(env(safe-area-inset-bottom, 0px) + var(--space-3));
+  padding-inline: var(--space-4);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+.phone-foot[hidden] {
+  display: none;
+}
+
+.phone-foot > section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.phone-closed {
+  margin: 0;
+  padding-block: var(--space-3);
+  text-align: center;
+}
+
+.phone-doing {
+  --chat-mark-size: 0.875rem;
+
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding-inline-start: var(--space-2);
+}
+
+.phone-doing-said {
+  flex: 1 1 auto;
+  overflow: hidden;
+  min-inline-size: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.phone-doing > [data-scope="button"] {
+  flex: none;
 }
 
 /* **Search and the project filter** (#9916): search the whole width, the filter under it, as wide

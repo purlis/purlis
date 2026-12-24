@@ -4772,7 +4772,17 @@ impl Compiled {
         }
         Self {
             level: Level::Floor,
-            held: floor_held(root, machine, &writable),
+            // And on Linux every project's cache home, which a chat at the floor is given none of:
+            // a chat at the full sandbox may write a later-code name where cargo unpacks
+            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            held: floor_held(root, machine, &writable)
+                .into_iter()
+                .chain(
+                    caches::homes(machine)
+                        .filter(|_| machine.os == Os::Linux)
+                        .map(|homes| real(&homes)),
+                )
+                .collect(),
             widened,
             denied,
             hosts: Vec::new(),
@@ -5505,6 +5515,12 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            unpacked: caches::root_of(machine, &self.root)
+                .filter(|_| machine.os == Os::Linux)
+                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
+                .into_iter()
+                .flatten()
+                .collect(),
             home: machine.home.clone().filter(|_| floor),
             // Weighed only where a chat's sandbox let it write a name already there: Claude
             // Code's own on Linux, which no chat started now runs in (ADR 0067 as amended
