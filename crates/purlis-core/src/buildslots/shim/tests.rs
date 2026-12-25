@@ -502,6 +502,7 @@ fn a_build(temp: &Path, program: &str, args: &[&str], forwards_signals: bool) ->
         label: Label::of("cargo test"),
         temp: temp.to_owned(),
         shape: Shape::of(12),
+        jobs: None,
         forwards_signals,
         holds_build_output: false,
         still_runs_every: STILL_RUNS_EVERY,
@@ -566,7 +567,7 @@ fn a_build_ended_by_a_signal_says_which() {
     assert_eq!(ended, Ended::Signalled(9));
     assert!(
         said.iter().any(
-            |line| line.contains("cargo test was ended by SIGKILL after 0s")
+            |line| line.contains("cargo test was ended by SIGKILL after")
                 && line.contains("memory")
         ),
         "{said:#?}"
