@@ -7,8 +7,11 @@
 //   node tools/story-baselines.mjs check <index> [<report> ...]
 //                                                   every baseline is one that image drew, of a
 //                                                   story the index has, in a pictured cell of
-//                                                   the matrix, that takes a picture (the
-//                                                   stories job, after the stories ran)
+//                                                   the matrix, that takes a picture, and the
+//                                                   shards' reports, named as `stories.yml`
+//                                                   names them, ran every story file once in
+//                                                   every cell (the stories job, after the
+//                                                   stories ran)
 //   node tools/story-baselines.mjs gather <index> <out> [<report> ...]
 //                                                   copy the baseline of every such story to
 //                                                   <out>, under its path in `app/` (the
@@ -405,6 +408,10 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
       picturedCells(app),
       unpictured(reports),
     );
+    // Loaded only here: the labelled job takes baselines with this file alone checked out
+    // (`stories-baselines.yml`).
+    const { problemsOfRun } = await import("./story-once.mjs");
+    found.push(...problemsOfRun(app, json(index), reports));
     for (const line of found) console.error(`::error::${line}`);
     if (found.length > 0) process.exit(1);
     console.log(
