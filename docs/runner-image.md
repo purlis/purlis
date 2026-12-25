@@ -76,7 +76,10 @@ own, as long as it keeps the contract below.
   container writes only into a folder of its own under the new runner's data home, and the new
   runner takes each sign-in in as it keeps the profile. One the new runner was signed in with
   meanwhile is kept over it. One that cannot be carried is signed in again, and the old runner is
-  removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30).
+  removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30). When the person changes
+  which image a pool runs, the old runner is looked at as the last step of the change, so one with
+  nothing left to finish or bring back has handed on the sign-ins that can be carried before the
+  change is said to be done (#10410).
 - **Tags:** `sha-<commit>` for the commit it was built from, and `main` for the image of
   the latest commit. `main` only moves forward: when an older commit's run finishes after
   a newer one's, its image gets only its `sha-<commit>` tag. Tags can move, so a pool names
