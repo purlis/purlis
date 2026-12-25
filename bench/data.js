@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798205009371,
+  "lastUpdate": 1798205231138,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86478,6 +86478,48 @@ window.BENCHMARK_DATA = {
             "value": 102.013205,
             "unit": "ms",
             "extra": "median of 5 runs: 100.814, 101.438, 102.013, 102.370, 102.517 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "64ea8caeb5dd50e5bb055242853c6cad58756b19",
+          "message": "A native SSH host on an older kernel is sandboxed, and says which rules are off (#10268) (#10431)\n\n* WIP: a native SSH host on an older kernel is sandboxed (#10268)\n\nThe sandbox crate's unit tests pass. The core, the CLI and the app are not\ntype-checked yet, and the wrapped-chat tests have not run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Add the signal judging, its tests, the ADR amendment and the changelog (#10268)\n\nThe commit before this one left these new files out and does not build without\nthem. With them, the sandbox crate, the core and the CLI type-check with their\ntests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix macOS dead code and a test's formatting (#10268)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Read a thread's own sockets wherever the kernel can, and report every Landlock version (#10268)\n\nA server started after its process's first thread ended could not listen at an\nolder Landlock, though kernels from Linux 6.9 can find its socket. Also\nformats two files, and expects the first Landlock to refuse a move between\nfolders, as the ADR says it does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Say what a native host needs in two lines (#10268)\n\nThe three-line wording stretched every card of the setup screen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native SSH host's chat is refused what purlis runs on, and the desktop hears of it (#10268)\n\nThe conformance suite's policy-refusal row on the SSH driver (#721): the\ninstalled purlis, the host's unit, git's config and hooks, and the switch that\nends the host's control group.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Story pictures of a machine on an older kernel and the setup wording (#10268)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Say that an update reads the machine's Landlock version again (#10268)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T12:41:46Z",
+          "tree_id": "376fd0a30dc1f38c8bd0d6823fa1242b365a9b6c",
+          "url": "https://github.com/purlis/purlis/commit/64ea8caeb5dd50e5bb055242853c6cad58756b19"
+        },
+        "date": 1798205212200,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33628250000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.314, 0.323, 0.336, 0.356, 0.359 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.445134,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.075, 16.435, 16.445, 16.493, 16.839 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.283609,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.831, 101.211, 101.284, 101.821, 102.235 ms"
           }
         ]
       }
