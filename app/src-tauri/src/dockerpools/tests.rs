@@ -975,7 +975,7 @@ fn a_pool_whose_image_is_changed_while_a_chat_runs_names_the_profiles_to_sign_in
     assert_eq!(new.sign_in_again, ["claude"]);
 }
 
-/// **A change of image never ends a sign-in the person is doing** (#10410): it runs on the old
+/// **A change of image never ends a sign-in the window drives** (#10410): it runs on the old
 /// runner, which does not count it as a chat, so the runner stays until it ends.
 #[cfg(unix)]
 #[test]
