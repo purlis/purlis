@@ -27,6 +27,8 @@ const WORDS: Record<Exclude<PairingEnded, "refused" | "went_away">, string> = {
   unlock_cancelled: "Pairing needs this phone's unlock. Scan the code again and unlock when asked.",
   keys_failed:
     "This phone could not make or keep its keys for your computer. Restart the phone, then pair again.",
+  other_key:
+    "This computer is already paired with a different key. Remove it first, then add it again.",
   not_a_code: "This is not a purlis pairing code. On your computer, choose Pair a phone.",
   not_private:
     "This code names an address outside a private network, and purlis pairs only on your own network. Choose that network for phones on your computer, then make a new code.",
