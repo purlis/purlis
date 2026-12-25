@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798226454859,
+  "lastUpdate": 1798227864278,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86856,6 +86856,48 @@ window.BENCHMARK_DATA = {
             "value": 101.732618,
             "unit": "ms",
             "extra": "median of 5 runs: 100.257, 100.593, 101.733, 102.456, 102.734 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "0f670469d03bb399c1fee27ff1e7241f4e52bc48",
+          "message": "Forge refusals are read by their own status and kind (#10421) (#10482)\n\n* Tests: forge refusals are read by their own status and kind (#10421)\n\nThe tests alone, before the fix, so CI shows them red.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEJ339TBKF3XKXB00N7486\nPurlis-Persona: steward\n\n* Read forge refusals by their own status and kind (#10421)\n\nA 403 on a branch's protection falls back to the branch's own protected only\nwhen its message says the protection is not this sign-in's to read; any other\n403 is a failed read. An owner is no organisation only by a 404 whose status is\nsaid, and GitLab's \"already taken\" counts only with its own 400.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEJ339TBKF3XKXB00N7486\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T18:55:38Z",
+          "tree_id": "4488279e254ca7741574ade21f2626af1b9c518e",
+          "url": "https://github.com/purlis/purlis/commit/0f670469d03bb399c1fee27ff1e7241f4e52bc48"
+        },
+        "date": 1798227840505,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5697805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.569, 0.570, 0.574, 0.584 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.407802500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.246, 16.310, 16.408, 16.468, 16.475 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.581145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.875, 100.179, 100.581, 101.220, 101.472 ms"
           }
         ]
       }
