@@ -179,17 +179,106 @@ fn a_hooks_folder_or_config_a_package_ships_never_runs_where_a_chat_writes_it() 
         "[core]\n\thooksPath = node_modules/x/.husky/_\n",
         "[include]\n\tpath = ../node_modules/@org/x/.gitconfig\n",
         "[core]\n\thooksPath = node_modules/x/node_modules/y/.githooks\n",
+        // Filled in the outer one under another name, then renamed.
+        "[core]\n\thooksPath = node_modules/x/.husky/node_modules/y\n",
     ] {
         git_folder(&clone.join(".git"), config);
         let judged = place.judged(&clone, false);
         assert_eq!(judged.is_err(), cfg!(target_os = "linux"), "{config}");
     }
-    for config in [
+    git_folder(
+        &clone.join(".git"),
         "[core]\n\thooksPath = .husky/node_modules/x\n",
-        "[core]\n\thooksPath = node_modules/x/.husky/node_modules/y\n",
+    );
+    assert_eq!(place.judged(&clone, false), Ok(()));
+}
+
+/// #10344: a held name that is a link is judged by what it leads to as well, since git reads that.
+/// One that leads to another held name still runs.
+#[cfg(unix)]
+#[test]
+fn a_held_name_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let linux = cfg!(target_os = "linux");
+    let husky = "[core]\n\thooksPath = .husky\n";
+    let githooks = "[core]\n\thooksPath = .githooks\n";
+    let include = "[include]\n\tpath = ../.gitconfig\n";
+    for (link, target, config, refused) in [
+        (".husky", "node_modules/@org/x/.husky", husky, linux),
+        (".githooks", "tools/hooks", githooks, true),
+        (".git/hooks", "../node_modules/x/.githooks", "", linux),
+        (".gitconfig", "node_modules/x/.gitconfig", include, linux),
+        (".git/hooks/pre-commit", "../../tools/run", "", true),
+        (".husky", ".githooks", husky, false),
+        (
+            ".git/hooks/pre-commit",
+            "../../.husky/pre-commit",
+            "",
+            false,
+        ),
     ] {
+        let place = Place::new();
+        let clone = place.root.join("ws/repo");
         git_folder(&clone.join(".git"), config);
-        assert_eq!(place.judged(&clone, false), Ok(()), "{config}");
+        let at = clone.join(link);
+        fs::create_dir_all(at.parent().expect("parent")).expect("mkdir");
+        symlink(target, &at).expect("link");
+        let judged = place.judged(&clone, false);
+        assert_eq!(judged.is_err(), refused, "{link} -> {target}: {judged:?}");
+    }
+}
+
+/// The same of a repository out of every chat's reach that links into what a chat writes. What it
+/// links to need not be there yet: a chat could make it once the run is judged.
+#[cfg(unix)]
+#[test]
+fn a_repository_elsewhere_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let hooks = place.outside.join("hooks");
+    let end = place.outside.join("end");
+    fs::create_dir_all(&end).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    symlink(place.root.join("ws/run"), &hooks).expect("link");
+    assert!(place.judged(&bare, false).is_err(), "the folder is a link");
+
+    fs::remove_file(&hooks).expect("unlink");
+    symlink(&end, place.scratch.join("way")).expect("link");
+    symlink(place.scratch.join("way"), &hooks).expect("link");
+    assert!(place.judged(&bare, false).is_err(), "a link on the way");
+
+    fs::remove_file(&hooks).expect("unlink");
+    symlink(&end, &hooks).expect("link");
+    assert_eq!(place.judged(&bare, false), Ok(()));
+}
+
+/// And of a hook in a hooks folder that is a link, one that goes round for ever too.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let hooks = place.outside.join("hooks");
+    fs::create_dir_all(&hooks).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    let hook = hooks.join("pre-commit");
+    for (target, refused) in [
+        (place.root.join("ws/run"), true),
+        (PathBuf::from("pre-commit"), true),
+        (place.outside.join("run"), false),
+    ] {
+        symlink(&target, &hook).expect("link");
+        let judged = place.judged(&bare, false);
+        assert_eq!(judged.is_err(), refused, "{}: {judged:?}", target.display());
+        fs::remove_file(&hook).expect("unlink");
     }
 }
 

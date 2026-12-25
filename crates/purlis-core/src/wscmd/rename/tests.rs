@@ -1025,6 +1025,26 @@ fn a_rename_left_by_a_sandboxed_chat(old: &str, new: &str, moved: bool) -> tempf
     dir
 }
 
+/// #10344: a rename to a name purlis no longer makes, begun before it was refused, is still
+/// finished: its folder has the name already.
+#[test]
+fn a_rename_to_node_modules_that_already_moved_is_finished() {
+    let dir = a_rename_left_by_a_sandboxed_chat("alpha", "node_modules", true);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let plane = Plane {
+        _dir: dir,
+        root,
+        config,
+    };
+    let (code, said) = run(&plane, "alpha", "node_modules");
+    assert_eq!(code, 0, "{said:?}");
+    assert!(plane.root.join("workspaces/node_modules").is_dir());
+    assert!(read_journal(&plane.root).is_none());
+}
+
 #[test]
 fn the_app_moves_the_reports_kept_for_a_workspace_a_sandboxed_chat_renamed() {
     let plane = a_rename_left_by_a_sandboxed_chat("alpha", "beta", true);

@@ -46,7 +46,12 @@ On Linux, where purlis's own wrap holds the chat:
   rename read the `node_modules` pattern once a name.
 - **A declared tool's run trusts no hooks folder or git config a package ships.** Where git's settings
   name one in a `node_modules`, the run is refused on Linux, as for any file a chat may write. One
-  below a held folder is still trusted.
+  in a `node_modules` below a held folder (`.husky/node_modules/x`) is still trusted, unless that
+  folder is itself in a `node_modules`: a chat may fill one there under another name, then rename it.
+- **Such a run judges links as git reads them**, on every system: each link on the way to git's
+  settings, a hooks folder, a hook in one or an included config, and where the last one leads. So a
+  hook that links to a script a chat may write (`.git/hooks/pre-commit` to `scripts/pre-commit`) now
+  stops a run with a secret, as a hooks folder there already did.
 - **macOS is unchanged**, for the reason given on 2026-12-23: Seatbelt cannot keep a folder from
   being moved out whole.
 
@@ -76,7 +81,8 @@ project's own settings and those of its branch folders, is held as before.
   a transfer from another machine or without purlis.
 - A held name that is itself a link into a `node_modules` (`.vscode`, linked to a settings package's
   own) is written through that link, by what it leads to. A link there before the chat started is
-  not named by the Inbox, as nothing there then is; one made or changed after is.
+  not named by the Inbox, as nothing there then is; one made or changed after is. A
+  declared tool's run with a secret does not trust such a link.
 - The look reads nothing in a `node_modules`. A chat in a project below one, granted a folder above
   both, is told of no link in that project.
 - A package that ships a `node_modules` below one of the held names (`.claude/skills/s/node_modules`)

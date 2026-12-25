@@ -2425,13 +2425,13 @@ pub(crate) fn is_planted(path: &Path) -> bool {
 /// Whether `path` is held by its name from every chat of the project at `project`. As
 /// [`is_planted`], but where `packages` says a chat writes, in a `node_modules`, the names a
 /// package ships ([`crate::sandbox::seatbelt::packages_on`]), such a name there is held only by a
-/// held folder above the `node_modules` (#10344). The project's own place is not looked at: one that
-/// lies below a `node_modules` keeps its names held.
+/// held folder above the first `node_modules` (#10344): in that one a chat may fill a folder under
+/// another name, then give it a held one. The project's own place is not looked at: one that lies
+/// below a `node_modules` keeps its names held.
 pub(crate) fn is_held_by_name(project: &Path, path: &Path, packages: bool) -> bool {
     let parts = named_parts(path.strip_prefix(project).unwrap_or(path));
-    let inside = parts
-        .iter()
-        .rposition(|part| *part == crate::sandbox::seatbelt::NODE_MODULES);
+    let is_packages = |part: &&str| *part == crate::sandbox::seatbelt::NODE_MODULES;
+    let inside = parts.iter().position(is_packages);
     match inside {
         Some(at) if packages => {
             under_a_planted_name(&parts, |planted| !planted.is_shipped())

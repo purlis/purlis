@@ -3060,6 +3060,8 @@ fn a_name_a_package_ships_is_not_held_where_a_chat_writes_packages() {
         "repo/node_modules/@org/x/.githooks/pre-commit",
         "repo/node_modules/x/.husky/_",
         "repo/node_modules/x/node_modules/y/.vscode/settings.json",
+        // Filled in the outer one under another name, then renamed.
+        "repo/node_modules/x/.husky/node_modules/y",
     ] {
         assert!(!held(ROOT, path, true), "{path}");
         assert!(held(ROOT, path, false), "{path}");
@@ -3067,7 +3069,6 @@ fn a_name_a_package_ships_is_not_held_where_a_chat_writes_packages() {
     for path in [
         "repo/.husky/_",
         "repo/.husky/node_modules/x",
-        "repo/node_modules/x/.husky/node_modules/y",
         "repo/node_modules/x/.git/hooks/pre-commit",
     ] {
         assert!(held(ROOT, path, true), "{path}");

@@ -12,12 +12,18 @@
 //! and never in a temporary folder, where nothing holds them. And git is then held to the
 //! repository judged ([`Pin`]): a folder a chat swaps, or a `.git` it plants, after the
 //! judgement is never the one git reads. Judged before any value is read, as a run's arguments
-//! are ([`super::allows`]).
+//! are ([`super::allows`]). Each is judged by the path git is given, by every link on the way to it
+//! and by where the last one leads ([`as_the_kernel_reads`]), since that is what git reads.
 
+use std::collections::VecDeque;
+use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 
 /// The deepest a config's includes are followed, as git's own limit.
 const DEEPEST: usize = 10;
+
+/// The most links followed on the way to one file, as the kernel's own limit.
+const MOST_LINKS: usize = 40;
 
 /// The files of a git folder git reads settings or code from, which class 5 holds.
 const SETTINGS: &[&str] = &[
@@ -82,6 +88,7 @@ pub fn held(folder: &Path, root: &Path, writable: &[PathBuf], glab: bool) -> Res
         for file in SETTINGS {
             reach.held(&git.join(file), "the repository's settings", false)?;
         }
+        reach.hooks(&git.join("hooks"))?;
         if glab && git.join("glab-cli").exists() {
             return Err(refused(
                 &git.join("glab-cli"),
@@ -111,7 +118,63 @@ impl Reach<'_> {
     /// project, out of the temporary folders, where class 5 holds it. A git folder (`folder`)
     /// in the project is held where it is held itself or its settings are ([`SETTINGS`], each
     /// judged in turn by the caller).
+    ///
+    /// Then the same of each link the kernel follows on the way to it, and of where the last one
+    /// leads: a held name that is a link to what a chat may write is no more held than that is.
     fn held(&self, path: &Path, what: &str, folder: bool) -> Result<(), String> {
+        self.held_as_written(path, what, folder)?;
+        let Some((links, end)) = as_the_kernel_reads(path) else {
+            return Err(refused(path, "is a link that leads nowhere git can read"));
+        };
+        if links.is_empty() {
+            return Ok(());
+        }
+        for link in &links {
+            self.out_of_reach(link, what, false)?;
+        }
+        self.out_of_reach(&end, what, folder)
+    }
+
+    /// Whether `path`, as the kernel names it, is out of a chat's reach by where it lies.
+    fn out_of_reach(&self, path: &Path, what: &str, folder: bool) -> Result<(), String> {
+        let root = crate::sandbox::real(self.root);
+        let below = |dirs: &[PathBuf]| {
+            dirs.iter()
+                .any(|dir| path.starts_with(crate::sandbox::real(dir)))
+        };
+        let in_project = path.starts_with(&root);
+        let in_temps = below(&super::temp_folders());
+        if !in_temps && !in_project && !below(self.writable) {
+            return Ok(());
+        }
+        if !in_temps
+            && in_project
+            && (held_by_class_5(&root, path)
+                || (folder && held_by_class_5(&root, &path.join("config"))))
+        {
+            return Ok(());
+        }
+        Err(refused(
+            path,
+            &format!("is {what}, or a link on the way to it, in a folder a chat may write"),
+        ))
+    }
+
+    /// Each hook in `folder` that is a link, held ([`Self::held`]): git runs what it leads to.
+    fn hooks(&self, folder: &Path) -> Result<(), String> {
+        let Ok(entries) = std::fs::read_dir(folder) else {
+            return Ok(());
+        };
+        for entry in entries.flatten() {
+            if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+                self.held(&entry.path(), "a hook of the repository's", false)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// [`Self::held`], of `path` as it is written.
+    fn held_as_written(&self, path: &Path, what: &str, folder: bool) -> Result<(), String> {
         let path = lexical(path);
         let temps = super::temp_folders();
         let mut written: Vec<PathBuf> = vec![self.root.to_path_buf()];
@@ -178,7 +241,9 @@ impl Reach<'_> {
                 self.held(&included, "a config the repository's includes", false)?;
                 self.config(&included, top, depth + 1)?;
             } else if section == "core" && key == "hookspath" {
-                self.held(&top.join(&value), "the repository's hooks folder", false)?;
+                let hooks = top.join(&value);
+                self.held(&hooks, "the repository's hooks folder", false)?;
+                self.hooks(&hooks)?;
             }
         }
         Ok(())
@@ -358,6 +423,42 @@ fn lexical(path: &Path) -> PathBuf {
         }
     }
     out
+}
+
+/// **How the kernel reads `path`**: each link it follows on the way, by where that link lies, and
+/// the path it ends at. What is not there is kept as written, so a link to nothing yet still says
+/// where it leads. None past [`MOST_LINKS`].
+fn as_the_kernel_reads(path: &Path) -> Option<(Vec<PathBuf>, PathBuf)> {
+    let parts = |path: &Path| -> Vec<OsString> {
+        path.components()
+            .map(|part| part.as_os_str().to_owned())
+            .collect()
+    };
+    let mut left: VecDeque<OsString> = parts(path).into();
+    let (mut at, mut links) = (PathBuf::new(), Vec::new());
+    while let Some(part) = left.pop_front() {
+        if part == "." {
+            continue;
+        }
+        if part == ".." {
+            at.pop();
+            continue;
+        }
+        let next = at.join(&part);
+        let Ok(target) = std::fs::read_link(&next) else {
+            at = next;
+            continue;
+        };
+        links.push(next);
+        if links.len() > MOST_LINKS {
+            return None;
+        }
+        // A target from the root starts there again: joining a root leaves nothing before it.
+        for part in parts(&target).into_iter().rev() {
+            left.push_front(part);
+        }
+    }
+    Some((links, at))
 }
 
 /// A config value without its quotes and any comment after it.
