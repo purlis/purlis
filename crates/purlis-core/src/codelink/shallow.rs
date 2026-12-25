@@ -10,6 +10,12 @@
 //! each tip with its files whole and none of its history. The commits git cut there, its own
 //! `shallow` file, go with the send ([`Sent::shallow`]).
 //!
+//! **A cut beside what is held** (#10411). A runner that holds one branch's tip cut holds none of
+//! the history a sibling branch shares with it, so a bundle of the sibling that stands on that
+//! history is refused, and a cut of it alone carries every file again. [`Cut::TipsBesideHeld`]
+//! cuts the sibling's tip and leaves out the files of the tips the runner holds
+//! ([`beside_held`]).
+//!
 //! **The runner's record.** Before it takes a bundle that names a cut, the runner's host adds
 //! each named commit it does not hold yet to the repository's `shallow` file, as git writes it:
 //! under git's own lock, `shallow.lock`, made new so it never opens a link, and renamed into
@@ -43,6 +49,9 @@ pub enum Cut {
     Whole,
     /// Each tip with its files and none of its history, cut by git at depth 1.
     Tips,
+    /// [`Cut::Tips`], less the files of the commits the runner holds, whether or not the send
+    /// stands on their history: for a runner that refused a send for history below its own cut.
+    TipsBesideHeld,
 }
 
 /// [`super::bundle_branch`], cut as `cut` says where it stands on nothing the runner holds.
@@ -80,11 +89,143 @@ pub(super) fn bundle_as(
     scratch: &Path,
     cut: Cut,
 ) -> Result<(Bundled, Vec<String>), Refused> {
-    let stands_on_nothing = !have.iter().any(|oid| super::a_held_commit(repo, oid));
-    if cut == Cut::Tips && stands_on_nothing {
-        return tips(repo, refs, into, scratch);
+    let whole = || Ok((bundle(repo, refs, have, into)?, Vec::new()));
+    if cut == Cut::Whole {
+        return whole();
     }
-    Ok((bundle(repo, refs, have, into)?, Vec::new()))
+    let held: Vec<&str> = have
+        .iter()
+        .filter(|oid| super::a_held_commit(repo, oid))
+        .map(String::as_str)
+        .collect();
+    match cut {
+        _ if held.is_empty() => tips(repo, refs, into, scratch),
+        // What this clone cannot be cut from so (one whose own objects are borrowed in a way git
+        // does not follow twice) still goes, cut from its tips alone.
+        Cut::TipsBesideHeld => beside_held(repo, refs, &held, into, scratch).or_else(|why| {
+            tracing::warn!("purlis: the tips are cut with all their files: {why}");
+            tips(repo, refs, into, scratch)
+        }),
+        _ => whole(),
+    }
+}
+
+/// [`Cut::TipsBesideHeld`]'s bundle: `refs`' tips cut, less every file of the commits `held`.
+///
+/// Made in a bare repository apart that **borrows the clone's objects** (git's `alternates`), so
+/// nothing of a large clone is copied, and whose `shallow` file names each tip and each held
+/// commit, so git reads all of them as commits with no parents. A held commit's tree is left out
+/// by name beside it: git leaves out the files of a commit it is told of only where what it packs
+/// descends from it, and these do not. The bundle then names no prerequisite, and a runner that
+/// lacks a held commit's files refuses it as it takes it, with nothing moved.
+fn beside_held(
+    repo: &Path,
+    refs: &[&str],
+    held: &[&str],
+    into: &Path,
+    scratch: &Path,
+) -> Result<(Bundled, Vec<String>), Refused> {
+    in_a_repository_apart(scratch, |apart| {
+        beside_held_in(repo, apart, refs, held, into)
+    })
+}
+
+/// `cuts`, in a bare repository made in `scratch` and removed after.
+fn in_a_repository_apart<T>(
+    scratch: &Path,
+    cuts: impl FnOnce(&Path) -> Result<T, Refused>,
+) -> Result<T, Refused> {
+    let apart = scratch.join("tips.git");
+    let _ = std::fs::remove_dir_all(&apart);
+    let made = run(scratch, &["init", "--quiet", "--bare", &text_of(&apart)?])?;
+    if !made.ok() {
+        return Err(git_failed("make a repository to cut the tips in", &made));
+    }
+    let answer = cuts(&apart);
+    let _ = std::fs::remove_dir_all(&apart);
+    answer
+}
+
+/// [`beside_held`], in the repository made at `apart`.
+fn beside_held_in(
+    repo: &Path,
+    apart: &Path,
+    refs: &[&str],
+    held: &[&str],
+    into: &Path,
+) -> Result<(Bundled, Vec<String>), Refused> {
+    let objects = run(
+        repo,
+        &[
+            "rev-parse",
+            "--path-format=absolute",
+            "--git-path",
+            "objects",
+        ],
+    )?;
+    if !objects.ok() {
+        return Err(git_failed("find the clone's objects", &objects));
+    }
+    let kept = |why: std::io::Error| Refused::Git(format!("the tips could not be cut: {why}"));
+    let info = apart.join("objects").join("info");
+    std::fs::create_dir_all(&info).map_err(kept)?;
+    std::fs::write(info.join("alternates"), format!("{}\n", objects.line())).map_err(kept)?;
+
+    let git_dir = format!("--git-dir={}", text_of(apart)?);
+    let mut tips: Vec<String> = Vec::new();
+    for name in refs {
+        let at = run(
+            repo,
+            &[
+                "rev-parse",
+                "--verify",
+                "--quiet",
+                &format!("{name}^{{commit}}"),
+            ],
+        )?;
+        if !at.ok() {
+            return Err(git_failed(&format!("read {name}"), &at));
+        }
+        let oid = at.line().to_owned();
+        let ran = run(apart, &[&git_dir, "update-ref", name, &oid])?;
+        if !ran.ok() {
+            return Err(git_failed(&format!("name {name} to cut it"), &ran));
+        }
+        if !tips.contains(&oid) {
+            tips.push(oid);
+        }
+    }
+    let cut: Vec<String> = tips
+        .into_iter()
+        .filter(|oid| !held.contains(&oid.as_str()))
+        .collect();
+    let ends = held.iter().copied().chain(cut.iter().map(String::as_str));
+    std::fs::write(apart.join(SHALLOW), joined(None, ends)).map_err(kept)?;
+
+    let into_text = text_of(into)?;
+    let mut args = vec![
+        git_dir.clone(),
+        "bundle".to_owned(),
+        "create".to_owned(),
+        "--quiet".to_owned(),
+        into_text,
+    ];
+    args.extend(refs.iter().map(|name| (*name).to_owned()));
+    args.push("--not".to_owned());
+    for oid in held {
+        args.push((*oid).to_owned());
+        args.push(format!("{oid}^{{tree}}"));
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let ran = git::run_untimed(apart, &args).map_err(git_missing)?;
+    if ran.ok() {
+        return Ok((Bundled::Wrote, cut));
+    }
+    if ran.err.contains("empty bundle") {
+        let _ = std::fs::remove_file(into);
+        return Ok((Bundled::Nothing, Vec::new()));
+    }
+    Err(git_failed("bundle the tips", &ran))
 }
 
 /// [`bundle_as`]'s cut: the repository apart is made, filled, bundled and removed.
@@ -94,15 +235,7 @@ fn tips(
     into: &Path,
     scratch: &Path,
 ) -> Result<(Bundled, Vec<String>), Refused> {
-    let apart = scratch.join("tips.git");
-    let _ = std::fs::remove_dir_all(&apart);
-    let made = run(scratch, &["init", "--quiet", "--bare", &text_of(&apart)?])?;
-    if !made.ok() {
-        return Err(git_failed("make a repository to cut the tips in", &made));
-    }
-    let answer = tips_in(repo, &apart, refs, into);
-    let _ = std::fs::remove_dir_all(&apart);
-    answer
+    in_a_repository_apart(scratch, |apart| tips_in(repo, apart, refs, into))
 }
 
 /// [`tips`], in the repository made at `apart`.
@@ -184,20 +317,22 @@ pub(super) struct Recorded {
     before: Option<Vec<u8>>,
 }
 
-/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet, after what
-/// the file holds, written under `shallow.lock` and renamed into place. Refused where `repo`'s
-/// git folder is not a folder of its own, or the lock is held.
+/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with all its
+/// parents, after what the file holds. A commit held without them is one a refused bundle left
+/// behind, as git keeps what it unpacked (#10411). It is written under `shallow.lock` and renamed
+/// into place. Refused where `repo`'s git folder is not a folder of its own, or the lock is held.
 pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
-    let added: Vec<String> = cut
+    let nothing = Recorded {
+        dir: None,
+        before: None,
+    };
+    let mut added: Vec<&str> = cut
         .iter()
-        .filter(|oid| !holds_commit(repo, oid))
-        .cloned()
+        .map(String::as_str)
+        .filter(|oid| !(holds_commit(repo, oid) && cuts_nothing_in(repo, oid)))
         .collect();
     if added.is_empty() {
-        return Ok(Recorded {
-            dir: None,
-            before: None,
-        });
+        return Ok(nothing);
     }
     let dir = GitDir::open(&repo.join(".git")).map_err(|_| {
         not_allowed(
@@ -207,7 +342,12 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     })?;
     let lock = dir.lock().map_err(not_recorded)?;
     let before = lock.read().map_err(not_recorded)?;
-    let text = joined(before.as_deref(), added.iter().map(String::as_str));
+    let there = String::from_utf8_lossy(before.as_deref().unwrap_or_default()).into_owned();
+    added.retain(|oid| !there.lines().any(|one| one == *oid));
+    if added.is_empty() {
+        return Ok(nothing);
+    }
+    let text = joined(before.as_deref(), added.into_iter());
     lock.commit(Some(&text)).map_err(not_recorded)?;
     Ok(Recorded {
         dir: Some(dir),
