@@ -258,7 +258,15 @@ fn draws_nothing(one: char) -> bool {
     )
 }
 
+#[cfg(test)]
+std::thread_local! {
+    /// How many texts this thread handed to the masks whole ([`masked_for_a_phone`]).
+    pub(crate) static MASKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 fn masked_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<String> {
+    #[cfg(test)]
+    MASKED.set(MASKED.get() + 1);
     if masks.blind() {
         return None;
     }
