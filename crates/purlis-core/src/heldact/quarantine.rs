@@ -91,6 +91,10 @@ pub trait BaseObjects {
     fn cache(&self) -> Option<Arc<ObjectCache>> {
         None
     }
+
+    /// Starts reading the repo into [`Self::cache`] ahead of a push, and answers at once. The
+    /// default does nothing.
+    fn warm(&self) {}
 }
 
 /// **The forge's own objects**, fetched over HTTPS with the person's credential and no other
@@ -367,14 +371,12 @@ impl BaseObjects for FromForge {
     fn cache(&self) -> Option<Arc<ObjectCache>> {
         self.cache.as_ref().map(|cache| cache.cache().clone())
     }
-}
 
-impl FromForge {
     /// **Starts the object cache's first fill now** (#7532), as a chat opens on the repo, so that a
     /// push does not meet an empty cache: the default branch with its history, on the cache's own
     /// thread and within [`super::FILL`]. Nothing where there is no cache or it is filled or
     /// filling already. It answers at once.
-    pub fn warm(&self) {
+    fn warm(&self) {
         let Some(cache) = &self.cache else { return };
         if self.url.contains('@') {
             return;

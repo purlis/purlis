@@ -59,3 +59,80 @@ fn a_host_that_ended_mid_push_leaves_no_quarantine_to_the_next_and_a_live_one_st
     gate();
     assert!(left.exists(), "another run's of this host");
 }
+
+/// Says which repo is read ahead.
+struct Ahead(&'static str, std::sync::mpsc::Sender<&'static str>);
+
+impl BaseObjects for Ahead {
+    fn fetch(&self, _: &Path, _: &HeadSha) -> Result<(), String> {
+        Err("no push is read here".to_owned())
+    }
+
+    fn warm(&self) {
+        self.1.send(self.0).unwrap();
+    }
+}
+
+struct Unasked;
+
+impl WorkflowTransports for Unasked {
+    fn with(&self, _: &Forge, _: &Secret) -> Result<Arc<dyn Transport>, String> {
+        Err("no CI file is sent here".to_owned())
+    }
+}
+
+/// Until a repo is read once, each push to it is refused. One the token no longer reads is passed.
+#[test]
+fn a_gate_reads_each_repo_of_the_token_ahead_of_any_push() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let repo = |path: &str, repo_id| credential::HostRepo {
+        path: path.to_owned(),
+        repo_id,
+        default_branch: "main".to_owned(),
+        node_id: None,
+    };
+    let given = credential::Given {
+        project: "01JGFJJZ000000000000000000".to_owned(),
+        kind: "github".to_owned(),
+        host: "github.com".to_owned(),
+        // Of a fine-grained token's shape, and worth nothing.
+        token: credential::Token::new(format!("{}{}", "github_pat_", "a".repeat(82))),
+        repos: vec![
+            repo("acme/app", 7),
+            repo("acme/gone", 8),
+            repo("acme/site", 9),
+        ],
+    };
+    let project = given.project.clone();
+    credential::set(config.path(), given).unwrap();
+    let (says, heard) = std::sync::mpsc::channel();
+    let says = Mutex::new(says);
+    let gate = HostGate::reaching(
+        config.path(),
+        &project,
+        config.path(),
+        "a-chat",
+        Arc::new(move |served, _| {
+            let path = match served.repo_id {
+                7 => "acme/app",
+                9 => "acme/site",
+                _ => return Err("the forge has no such repo".to_owned()),
+            };
+            let forge = Forge {
+                kind: served.kind,
+                host: served.host.clone(),
+            };
+            let api = Arc::new(Now(served.repo_id));
+            let held = held_forge(forge, api, Arc::new(NoClone), Arc::new(Unasked), None);
+            let ahead = Ahead(path, says.lock().unwrap().clone());
+            Ok((held, Box::new(ahead)))
+        }),
+    );
+
+    gate.warm();
+
+    let next = || heard.recv_timeout(Duration::from_secs(10));
+    assert_eq!(next(), Ok("acme/app"));
+    assert_eq!(next(), Ok("acme/site"));
+}

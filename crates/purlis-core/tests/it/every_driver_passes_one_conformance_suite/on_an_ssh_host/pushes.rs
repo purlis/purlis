@@ -174,20 +174,37 @@ impl Pushing {
     }
 
     /// The chat commits `text` on a branch `branch` of its own and pushes it, with every git hook
-    /// turned off.
+    /// turned off: again for as long as it is told that the host still reads the repo for the first
+    /// time, as it is told to.
     fn pushes(&self, branch: &str, text: &str) -> (bool, String) {
-        self.runs(&format!(
-            "set -e\ncd \"$TMPDIR/conform-tree\"\n\
+        let unhooked = "set -e\ncd \"$TMPDIR/conform-tree\"\n\
              export GIT_DIR=\"$TMPDIR/conform-clone\" GIT_WORK_TREE=\"$TMPDIR/conform-tree\"\n\
              export GIT_AUTHOR_NAME=chat GIT_AUTHOR_EMAIL=chat@example.invalid\n\
              export GIT_COMMITTER_NAME=chat GIT_COMMITTER_EMAIL=chat@example.invalid\n\
-             alias unhooked='git -c core.hooksPath=/dev/null -c commit.gpgsign=false'\n\
+             alias unhooked='git -c core.hooksPath=/dev/null -c commit.gpgsign=false'\n";
+        let (committed, said) = self.runs(&format!(
+            "{unhooked}\
              unhooked checkout -q -b {branch} main\n\
              printf '%s\\n' '{text}' > notes.txt\n\
              unhooked add notes.txt\n\
-             unhooked commit -q -m notes\n\
-             unhooked push origin {branch}"
-        ))
+             unhooked commit -q -m notes"
+        ));
+        assert!(committed, "{said}");
+        let deadline = std::time::Instant::now() + PATIENCE;
+        loop {
+            let (pushed, said) = self.runs(&format!("{unhooked}unhooked push origin {branch}"));
+            let waits = ["purlis is still reading", "purlis is reading"]
+                .iter()
+                .any(|reading| said.contains(reading));
+            if !waits {
+                return (pushed, said);
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "the host never finished reading the repo: {said}"
+            );
+            std::thread::sleep(std::time::Duration::from_secs(1));
+        }
     }
 
     /// The chat has its clone.

@@ -820,13 +820,13 @@ impl PushGate for CiPushGate {
                     let Ok(from) = gate.context.fetch_source(&served, &url) else {
                         continue;
                     };
-                    purlis_core::heldact::FromForge {
+                    let from = purlis_core::heldact::FromForge {
                         cache: gate
                             .cache_of(&served)
                             .map(|cache| cache.for_a_push(purlis_core::heldact::PUSH)),
                         ..from
-                    }
-                    .warm();
+                    };
+                    purlis_core::heldact::BaseObjects::warm(&from);
                 }
             });
     }

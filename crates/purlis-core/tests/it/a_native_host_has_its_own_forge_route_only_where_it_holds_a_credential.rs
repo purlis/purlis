@@ -14,7 +14,8 @@ use std::time::Duration;
 use purlis_core::forge::hostroute::credential::{self, Given, HostRepo, Token};
 use purlis_core::forge::hostroute::desk::WAITS;
 use purlis_core::forge::hostroute::route::{HostRoute, Run};
-use purlis_core::forge::proxy::listener::{ForwardAll, Wiring};
+use purlis_core::forge::proxy::ChatId;
+use purlis_core::forge::proxy::listener::{ForwardAll, PushGate, PushRead, PushVerdict, Wiring};
 use purlis_core::forgewire::Inputs;
 use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 use purlis_session_protocol::session::{ProgramKind, RunSandbox};
@@ -275,6 +276,42 @@ fn a_machine_that_holds_a_credential_starts_no_such_chat_where_it_cannot_record_
     let why = started_unheld(&host).unwrap_err();
 
     assert!(why.contains("not started"), "{why}");
+}
+
+/// A push is refused until its repo has been read once, so that starts with the chat.
+#[test]
+fn a_run_that_opens_has_its_repos_read_ahead_of_its_first_push() {
+    #[derive(Default)]
+    struct Warmed(std::sync::atomic::AtomicUsize);
+    impl PushGate for Warmed {
+        fn check(&self, _: &ChatId, _: &PushRead) -> PushVerdict {
+            PushVerdict::Forward
+        }
+        fn warm(&self) {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+    purlis_core::unsteered!();
+    let host = Host::new();
+    let gate = Arc::new(Warmed::default());
+    let opens = || {
+        let run = Run {
+            config_root: &host.config,
+            project: PROJECT,
+            root: &host.project,
+            chat: "a-chat",
+            run: "a-run",
+            desktop: None,
+            exe: "/usr/bin/purlis".into(),
+            routes: &host.routes,
+        };
+        let _route = HostRoute::open_with(run, gate.clone(), |wiring| wiring);
+        gate.0.load(std::sync::atomic::Ordering::SeqCst)
+    };
+
+    assert_eq!(opens(), 0, "a host with no credential reads nothing");
+    give(&host.config);
+    assert_eq!(opens(), 1);
 }
 
 #[test]

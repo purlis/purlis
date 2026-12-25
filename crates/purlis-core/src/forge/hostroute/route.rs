@@ -117,6 +117,8 @@ impl HostRoute {
             },
             None => None,
         };
+        // Until a repo has been read once, every push to it is refused.
+        gate.warm();
         let id = ChatId::new(run.run);
         let proxy = Arc::new(proxy(&run, &id, &repos).with_pin(pin));
         let sentinel = proxy.enrol(&id, repos.clone());

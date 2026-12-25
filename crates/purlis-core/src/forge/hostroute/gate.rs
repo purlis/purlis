@@ -27,6 +27,7 @@ use crate::diffscan::{self, Stopped};
 use crate::forge::confirmed::{address_of, read_with};
 use crate::forge::held::{WorkflowTransports, held_forge};
 use crate::forge::http::TokenSource;
+use crate::forge::pin::{PolicyPin, pinned_forge};
 use crate::forge::proxy::listener::{PushGate, PushRead, PushUpdate, PushVerdict};
 use crate::forge::proxy::{self, ChatId, CredentialRequest, CredentialSource};
 use crate::forge::transport::Transport;
@@ -83,6 +84,7 @@ pub type Sources = (Box<dyn HeldForge>, Box<dyn BaseObjects>);
 pub type Reaches = Arc<dyn Fn(&Served, Duration) -> Result<Sources, String> + Send + Sync>;
 
 /// **The gate of one run's route** on a native host.
+#[derive(Clone)]
 pub struct HostGate {
     config_root: PathBuf,
     /// The project's id, as its starts name it: whose credential is used.
@@ -128,6 +130,28 @@ impl HostGate {
             chat: chat.to_owned(),
             reaches,
         }
+    }
+
+    /// Every repo the host's credentials are given for now, but on a forge an administrator pinned.
+    fn all_served(&self) -> Result<Vec<Served>, String> {
+        let pin = PolicyPin::of(&self.root);
+        let held = credential::status_of(&self.config_root, &self.project)?;
+        Ok(held
+            .into_iter()
+            .filter_map(|held| {
+                let kind = Kind::parse(&held.kind)?;
+                let (host, port) = address_of(&held.host);
+                pinned_forge(&pin, &host, port).is_none().then_some(())?;
+                Some(held.repos.into_iter().map(move |repo| Served {
+                    kind,
+                    host: held.host.clone(),
+                    port,
+                    path: repo.path,
+                    repo_id: repo.repo_id,
+                }))
+            })
+            .flatten()
+            .collect())
     }
 
     /// The repo `push` goes to, where the host's credential is given for it now.
@@ -232,6 +256,22 @@ impl HostGate {
 }
 
 impl PushGate for HostGate {
+    /// Starts the first read of each repo, on a thread of its own: asking the forge which repo it
+    /// has there is not the chat's start to wait for. One that cannot be read now is left to its
+    /// first push, which says why.
+    fn warm(&self) {
+        let gate = self.clone();
+        let _ = std::thread::Builder::new()
+            .name("object-cache-warm".to_owned())
+            .spawn(move || {
+                for served in gate.all_served().unwrap_or_default() {
+                    if let Ok((_, from)) = (gate.reaches)(&served, PUSH) {
+                        from.warm();
+                    }
+                }
+            });
+    }
+
     fn check(&self, _: &ChatId, push: &PushRead) -> PushVerdict {
         let served = match self.served(push) {
             Ok(served) => served,
