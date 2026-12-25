@@ -472,6 +472,21 @@ describe("the Chats tab", () => {
     ]);
   });
 
+  it("keeps a chat whose last line is hidden in the list and in the Inbox, with the mask as its line", async () => {
+    const hidden: Shown = {
+      ...GROUPED,
+      snapshot: {
+        ...GROUPED.snapshot,
+        chats: GROUPED.snapshot.chats.map((one) => ({ ...one, line: "***" })),
+        finished: (GROUPED.snapshot.finished ?? []).map((one) => ({ ...one, says: "***" })),
+      },
+    };
+    const { user } = phone({ shown: hidden });
+    expect(row(/^Footer links: \*\*\*/)).toBeInTheDocument();
+    await user.click(tab("Chats"));
+    expect(row(/^Order page/)).toHaveTextContent("***");
+  });
+
   it("marks the Inbox's rows by their chat's state only where the home sent it", () => {
     const { show } = phone({ shown: GROUPED });
     expect(row(/^Order page: Run this command/)).toHaveAccessibleName(/\. Waiting on you$/);
@@ -1116,6 +1131,18 @@ describe("a running chat", () => {
     await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
     await user.click(button("Send"));
     await screen.findByText(/moved on since you read it, so nothing was sent/);
+  });
+
+  it("says why the computer sent nothing in its words alone, and keeps yours", async () => {
+    const why = "this chat is at work, so nothing was sent. Send it once the chat waits for you";
+    const refused = () =>
+      Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } });
+    const { user } = phone({ shown: running(), home: { act: refused } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText(`Your computer didn't send it: ${why}.`);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
   });
 
   it("stops the chat in the run it showed, once asked twice, with no unlock", async () => {

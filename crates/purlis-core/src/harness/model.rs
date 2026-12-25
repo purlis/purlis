@@ -121,6 +121,32 @@ pub struct Ask {
     /// for an edit whose source names only its path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub writes: Option<Writes>,
+    /// The text [`Self::summary`] was made from, where that is not what the action says
+    /// ([`Self::summed_up`]): an agent's own title. It is not masked, so it is never drawn or
+    /// written down, and an ask read back has none.
+    #[serde(skip)]
+    pub summed_from: String,
+}
+
+impl Ask {
+    /// This ask with its one line made from `text`, in place of what its action says.
+    #[must_use]
+    pub fn summed_by(self, text: &str) -> Self {
+        Self {
+            summary: Summary::of(text),
+            summed_from: text.to_owned(),
+            ..self
+        }
+    }
+
+    /// The whole text its one line was made from.
+    pub fn summed_up(&self) -> String {
+        if self.summed_from.is_empty() {
+            self.action.said()
+        } else {
+            self.summed_from.clone()
+        }
+    }
 }
 
 /// **What an edit would write, as the window shows it before it may be allowed** (#1146).
