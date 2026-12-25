@@ -1629,7 +1629,7 @@ impl Connection {
                         )
                     })?
                     .with_pools_in(self.runners_config())
-                    .keeping_code(kept_code_here())
+                    .keeping_code(kept_code_here().map(purlis_core::codelink::kept::Store::at))
                     .named(self.link_name())
             }
             None => {
@@ -2560,7 +2560,7 @@ pub struct HostLink {
     /// whose link ended under it asks first. None asks nothing, as a link of no pool's does.
     stands: Option<RunnerStands>,
     /// Where bundles of sends to its runner are kept (#9356).
-    keeps_code: Option<PathBuf>,
+    keeps_code: Option<purlis_core::codelink::kept::Store>,
     /// The name the window keeps for the runner it reaches, `<pool>` or `<pool>/<runner>`
     /// ([`Connection::link_name`]), whose kinds each transfer's line names (#9338).
     named: Option<String>,
@@ -3356,18 +3356,19 @@ impl HostLink {
         self.end();
     }
 
-    /// This link, keeping the bundles of its sends in `root`.
-    pub(crate) fn keeping_code(mut self, root: Option<PathBuf>) -> HostLink {
-        self.keeps_code = root;
+    /// This link, keeping the bundles of its sends in `store`.
+    pub(crate) fn keeping_code(
+        mut self,
+        store: Option<purlis_core::codelink::kept::Store>,
+    ) -> HostLink {
+        self.keeps_code = store;
         self
     }
 
     /// Where this link keeps the bundles of sends to its runner (#9356): none on a link to no
     /// pool.
     pub(crate) fn kept_code(&self) -> Option<purlis_core::codelink::kept::Store> {
-        self.keeps_code
-            .clone()
-            .map(purlis_core::codelink::kept::Store::at)
+        self.keeps_code.clone()
     }
 
     /// The runner a kept bundle is kept for.
@@ -6185,12 +6186,20 @@ impl HostedSessions {
         // waits on, and a large send keeps it for minutes. Sends of it go one at a time, and a
         // start that waited says how far the other's has got (#10411) and finds the code
         // sent.
-        crate::runnercode::in_its_slot(link, project, "", crate::runnercode::not_sent, |slot| {
-            if sent_on_it() {
-                return Ok(());
-            }
-            self.sends_the_code_on(slot, link, project)
-        })
+        let sends = crate::runnercode::Sends::WithCheckout;
+        crate::runnercode::in_its_slot(
+            link,
+            project,
+            "",
+            sends,
+            crate::runnercode::not_sent,
+            |slot| {
+                if sent_on_it() {
+                    return Ok(());
+                }
+                self.sends_the_code_on(slot, link, project)
+            },
+        )
     }
 
     /// [`Self::sends_the_code`], in the slot of the project's own repository.
