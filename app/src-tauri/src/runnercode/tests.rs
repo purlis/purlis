@@ -2978,6 +2978,39 @@ impl World {
         })
     }
 
+    /// **Its links keep the bundles of their sends**, `most` bytes of them where a test says, as one
+    /// to a pool does.
+    fn keeps_code(&self, most: Option<u64>) {
+        let store = purlis_core::codelink::kept::Store::at(self.root.join("../kept-code"));
+        self.faults.keeps_code_in(match most {
+            Some(most) => store.at_most(most),
+            None => store,
+        });
+    }
+
+    /// **The clone `web`'s send with its checkout runs out of its time**, a start that `waits`
+    /// begins having waited on it: what each said.
+    fn runs_out_under_web(
+        self: &Arc<Self>,
+        waits: impl FnOnce(
+            &Arc<Self>,
+        ) -> (
+            purlis_session_protocol::steps::StartId,
+            std::thread::JoinHandle<Result<(), String>>,
+        ),
+    ) -> (Result<(), String>, Result<(), String>) {
+        self.taken.hold();
+        let (first, sending) = self.starts_sending_web();
+        once_it(&first, |now| {
+            now.name == "code_send" && now.moved.is_some_and(|(moved, of)| moved == of)
+        });
+        let (second, waiting) = waits(self);
+        once_it(&second, |now| now.name == "code_wait");
+        self.taken.runs_out_next();
+        self.taken.let_go();
+        (sending.join().unwrap(), waiting.join().unwrap())
+    }
+
     /// A start on a thread of its own, sending as `sends` does.
     fn starts(
         self: &Arc<Self>,
@@ -3160,7 +3193,7 @@ fn a_start_waiting_on_a_whole_send_that_hits_the_limit_ends_with_it_and_offers_t
 fn a_branchs_send_out_of_its_time_ends_the_start_that_waited_on_it() {
     let world = Arc::new(World::of_pool("builds"));
     let branches = world.sibling_branches(2);
-    world.faults.keeps_code_in(world.root.join("../kept-code"));
+    world.keeps_code(None);
     world.sessions.hold_with_the_code().expect("held");
     let before = world.taken.bundles();
     world.taken.hold();
@@ -3184,28 +3217,65 @@ fn a_branchs_send_out_of_its_time_ends_the_start_that_waited_on_it() {
 }
 
 /// #10411: a real send of a clone with its checkout keeps its bundle, so one out of its time
-/// hands the slot on, and the start that waited goes on from what is kept and lands.
+/// hands the slot on, and the start that waited goes on from what is kept and lands: the code
+/// goes to the runner once between them.
 #[test]
 fn a_clones_send_out_of_its_time_hands_the_slot_on_as_its_bundle_is_kept() {
     let world = Arc::new(World::of_pool("builds"));
     world.sibling_branches(1);
     git(&world.root.join(WEB), &["checkout", "-q", "task-0"]);
-    world.faults.keeps_code_in(world.root.join("../kept-code"));
+    world.keeps_code(None);
+    world.sessions.hold_with_the_code().expect("held");
+    let (before, went) = (world.taken.bundles(), world.faults.went());
+
+    let (first, second) = world.runs_out_under_web(World::starts_sending_web);
+
+    let first = first.expect_err("it ran out");
+    assert!(first.contains("Longest code send"), "{first}");
+    second.expect("it sent what was left");
+    assert_eq!(world.taken.bundles() - before, 2);
+    let went = world.faults.went() - went;
+    assert!(
+        went < 2 * SHARED_BYTES as u64,
+        "the second went on from what the first left there: {went} bytes went"
+    );
+}
+
+/// #10463: a branch's send cannot use the bundle a clone's send with its checkout keeps, so where
+/// that one runs out of its time, the start that waited to send a branch ends with it.
+#[test]
+fn a_clones_send_out_of_its_time_ends_the_start_that_waited_to_send_a_branch() {
+    let world = Arc::new(World::of_pool("builds"));
+    let branches = world.sibling_branches(2);
+    git(&world.root.join(WEB), &["checkout", "-q", "task-0"]);
+    world.keeps_code(None);
     world.sessions.hold_with_the_code().expect("held");
     let before = world.taken.bundles();
-    world.taken.hold();
 
-    let (first, sending) = world.starts_sending_web();
-    once_it(&first, |now| {
-        now.name == "code_send" && now.moved.is_some_and(|(moved, of)| moved == of)
-    });
-    let (second, waiting) = world.starts_sending_web();
-    once_it(&second, |now| now.name == "code_wait");
-    world.taken.runs_out_next();
-    world.taken.let_go();
+    let (first, second) = world.runs_out_under_web(|world| world.starts_sending(&branches[1].0));
 
-    let first = sending.join().unwrap().expect_err("it ran out");
-    assert!(first.contains("Longest code send"), "{first}");
-    waiting.join().unwrap().expect("it sent what was left");
-    assert_eq!(world.taken.bundles() - before, 2);
+    first.expect_err("it ran out");
+    let second = second.expect_err("it would run out too");
+    assert!(second.contains("another chat was sending it"), "{second}");
+    assert!(second.contains("Longest code send"), "{second}");
+    assert_eq!(world.taken.bundles() - before, 1, "the second sent nothing");
+}
+
+/// #10463: a bundle over what this machine keeps at most is not there to go on from, so a send of
+/// it that runs out of its time ends the start that waited on it.
+#[test]
+fn a_bundle_too_large_to_keep_out_of_its_time_ends_the_start_that_waited_on_it() {
+    let world = Arc::new(World::of_pool("builds"));
+    world.sibling_branches(1);
+    git(&world.root.join(WEB), &["checkout", "-q", "task-0"]);
+    world.keeps_code(Some(SHARED_BYTES as u64 / 2));
+    world.sessions.hold_with_the_code().expect("held");
+    let before = world.taken.bundles();
+
+    let (first, second) = world.runs_out_under_web(World::starts_sending_web);
+
+    first.expect_err("it ran out");
+    let second = second.expect_err("it would run out too");
+    assert!(second.contains("another chat was sending it"), "{second}");
+    assert_eq!(world.taken.bundles() - before, 1, "the second sent nothing");
 }

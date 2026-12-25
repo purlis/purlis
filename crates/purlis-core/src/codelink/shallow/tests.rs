@@ -344,6 +344,68 @@ fn a_cut_beside_what_the_runner_lacks_is_refused_and_nothing_moves() {
     assert_eq!(git(&empty, &["rev-list", "--count", "sibling"]), "1");
 }
 
+impl World {
+    /// The runner refused `sibling` cut beside what it lacks, and git kept that tip there without
+    /// its parent: the runner's repository, and the tip.
+    fn a_tip_a_refused_send_left(&self) -> (PathBuf, String) {
+        let (have, tip) = self.a_sibling_of_the_cut_tip();
+        let (sent, into) = self.beside("sibling", &have);
+        let runner = repo_in(&self.project, "workspaces/app/refused").unwrap();
+        let bundle = sent_bundle(&sent, &into);
+        let refused = receive_cut(&runner, bundle.as_deref(), &sent.refs, None, &sent.shallow);
+        assert!(refused.is_err(), "{refused:?}");
+        git(&runner, &["cat-file", "-e", &tip]);
+        let parent = git(&self.desktop, &["rev-parse", "main"]);
+        assert!(git_fails(&runner, &["cat-file", "-e", &parent]));
+        (runner, tip)
+    }
+
+    /// `branch` sent to `runner` as a first send is, cut to its tip.
+    fn sends_cut(&self, branch: &str, runner: &Path) {
+        let scratch = self.scratch("again");
+        let into = scratch.join("again.bundle");
+        let sent = bundle_branch_cut(&self.desktop, None, branch, &[], &into, &scratch, Cut::Tips)
+            .unwrap();
+        receive_cut(runner, Some(&into), &sent.refs, None, &sent.shallow).unwrap();
+    }
+}
+
+/// #10463: a commit made on a tip a refused send left behind stays cut where it lands: the tip's
+/// own history is not there, so nothing joins the commit to it.
+#[test]
+fn a_cut_commit_on_a_tip_a_refused_send_left_stays_cut() {
+    let world = World::new();
+    let (runner, _) = world.a_tip_a_refused_send_left();
+    let next = commit(&world.desktop, "sibling.txt", "beside it again\n");
+
+    world.sends_cut("sibling", &runner);
+
+    assert_eq!(git(&runner, &["log", "--format=%H", "sibling"]), next);
+    git(&runner, &["fsck", "--strict"]);
+    // Sent once more, held by now: it is still not joined to what is not there.
+    world.sends_cut("sibling", &runner);
+    assert_eq!(git(&runner, &["log", "--format=%H", "sibling"]), next);
+}
+
+/// #10463: no branch is moved onto a commit a refused send left behind without its history.
+#[test]
+fn a_branch_is_never_moved_onto_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (runner, tip) = world.a_tip_a_refused_send_left();
+    let named = Ref {
+        name: "refs/heads/sibling".into(),
+        oid: tip.clone(),
+    };
+
+    let refused = receive(&runner, None, std::slice::from_ref(&named), None);
+
+    assert!(
+        matches!(&refused, Err(Refused::MissingBase { oids, .. }) if *oids == [tip]),
+        "{refused:?}"
+    );
+    assert_eq!(git(&runner, &["for-each-ref"]), "");
+}
+
 #[test]
 fn a_cut_bundle_taken_without_its_cut_named_is_refused_and_nothing_moves() {
     let world = World::new();
