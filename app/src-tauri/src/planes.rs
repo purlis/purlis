@@ -5582,6 +5582,12 @@ impl Planes {
                     })
             })
         });
+        // A chat's read-here folders are named by its lasting id, and its hooks' lines carry its
+        // number (#10234). Weak for the handoff's reason.
+        held.hooks.ids_by({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |chat| held.upgrade()?.chats.id_of(chat))
+        });
         held.hooks.when_heard({
             let held = Arc::downgrade(&held);
             Arc::new(move |report| {
