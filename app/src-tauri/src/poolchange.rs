@@ -44,6 +44,7 @@ pub enum PoolChangeAt {
     /// The pool's engine is getting the image.
     Pulling,
     /// It holds the image, and the new runner is being made, checked and paired.
+    // Then an old runner nothing keeps hands it its code and sign-ins, and goes (#10410).
     Making,
     /// New chats start on the new runner.
     Done,

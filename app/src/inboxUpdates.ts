@@ -59,6 +59,7 @@ import {
 } from "./bindings";
 import { ROOT_UPDATE_REFUSED_SAID, type Noticed } from "./chatState";
 import { qualifierOf, shownOf } from "./finished";
+import { KEPT_FOR_MS } from "./inboxRules";
 import { finishedBucketOf } from "./taskBuckets";
 import type { SentDraft } from "./ReportDraftNotices";
 
@@ -70,9 +71,6 @@ export const secondsOf = (ms: number) => Math.floor(ms / 1000);
 
 /** The event the core sends a project's windows once it kept an update of its own (#9491). */
 export const INBOX_UPDATE_KEPT = "inbox-update-kept";
-
-/** How long an update is kept: a day (I-6), as the core keeps it. */
-export const KEPT_FOR_MS = 24 * 60 * 60 * 1000;
 
 /** The kinds drawn only while their source still lists them: each is answered there. */
 export const LIVE: ReadonlySet<UpdateKind> = new Set([

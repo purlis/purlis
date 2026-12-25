@@ -15,7 +15,7 @@
  *   count is): heard as its sentence after the name. Past 99 it says 99+, and no count is drawn
  *   at 0.
  * - **It does not grow with the text**, as iOS's own bar does not: 49 px over the safe area under
- *   it, a 26 px icon, words of 10 px and a count at least 20 px high. Each place is a target of
+ *   it, a 30 px icon whose strokes are 25 across, words of 10 px and a count at least 20 px high. Each place is a target of
  *   its whole share of those 49 px.
  * - **A tab's fill is a capsule about its icon and words** (#10128), inside the 49 px: never the
  *   whole of its place, and never the safe area, which is the bar's own and stays empty.
@@ -34,7 +34,7 @@ import { countShown } from "../tabs/PageTabs";
 export interface BarTab {
   id: string;
   label: string;
-  /** Its icon, 26 px, hidden from a reader: the words are its name. */
+  /** Its icon, 30 px, hidden from a reader: the words are its name. */
   icon: ReactNode;
   /** How many wait there (the Inbox's asks), on its icon; nothing is drawn at 0. */
   count?: number;

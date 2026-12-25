@@ -4910,6 +4910,18 @@ impl Chats {
         }
     }
 
+    /// Whether chat `session`, whose id is `id`, is being started again and its new run may not be
+    /// open yet, though its read-here folder may be made already (#9961).
+    pub(crate) fn starting_again(&self, session: u32, id: &str) -> bool {
+        lock(&self.restarting).contains(&session) || lock(&self.reopening).contains(id)
+    }
+
+    /// [`Self::claim`], as a restart holds chat `session` from before it makes its folder.
+    #[cfg(test)]
+    pub(crate) fn claim_for_test(&self, session: u32) {
+        self.claim(session).expect("claimed");
+    }
+
     fn unclaim(&self, session: u32) {
         lock(&self.restarting).remove(&session);
         // Its program ended under the claim (#9842): a restart that took its place ended its
@@ -5811,6 +5823,7 @@ impl Chats {
             git_hooks: self.git_hooks_for(harness),
             skill_sets: purlis_core::hoststart::skill_sets_here(),
             chat_settings: purlis_core::hoststart::chat_settings_here(),
+            read_here: crate::vaults::read_here_spool(),
         }
     }
 
@@ -7053,6 +7066,40 @@ impl Chats {
             hooks.extend(start.words);
             late.extend(start.said);
         }
+        // **Its prompt key** (#3369): the one its host kept, for a chat reattached; the one the
+        // runner mints, for a chat it composes (answered below); a fresh one for a harness chat
+        // this window composes. Never on its line and never in a record.
+        let mut prompt_key = match (reattaching, chat.number) {
+            (true, Some(number)) => self.sessions.prompt_key_left(number),
+            _ if on_the_runner || harness.is_none() => None,
+            _ => Some(purlis_core::skillspan::PromptSalt::mint().map_err(|why| {
+                format!(
+                    "purlis could not make this chat's prompt key ({why}), so it was not started"
+                )
+            })?),
+        };
+        // Its own read-here folder (#9961), as the host makes one for a start it composes.
+        let read_here = sandbox
+            .filter(|_| !reattaching && !on_the_runner)
+            .map(|applied| (applied, self.kit(harness).read_here))
+            .filter(|(applied, spool)| {
+                applied.keeps_reads_here(
+                    spool.as_deref(),
+                    chat.cwd.as_deref(),
+                    &hooks,
+                    identity.id.as_deref(),
+                )
+            })
+            .and_then(|(_, spool)| {
+                purlis_core::hoststart::read_here_folder(
+                    spool.as_deref(),
+                    &self.project,
+                    identity.id.as_deref(),
+                    prompt_key.as_ref(),
+                    socket.as_deref(),
+                    chat.persona.as_deref(),
+                )
+            });
         // A chat reattached starts nothing: no line is built for it, so none refuses it (#2006).
         let (program, all, wrapped) = match sandbox.filter(|_| !reattaching) {
             Some(applied) => {
@@ -7066,6 +7113,7 @@ impl Chats {
                     &purlis_core::sandbox::At {
                         cwd: chat.cwd.as_deref(),
                         hook_socket: socket.as_deref(),
+                        read_here: read_here.as_deref(),
                         confinement: confinement.as_ref(),
                         no_opt_out: false,
                         // purlis's own program as the start checked it (#1040).
@@ -7180,7 +7228,16 @@ impl Chats {
         let announced = std::sync::atomic::AtomicU32::new(0);
         // Why what a profile's sign-in hands the chat could not be named for its kept screen.
         let sign_in_unnamed: Mutex<Option<std::io::Error>> = Mutex::new(None);
+        // What tells its route the number its program is dealt (#10222).
+        #[cfg(feature = "forge-wiring")]
+        let dealing = route.as_ref().map(crate::forgeroute::RouteGuard::dealing);
         let announce = |session: u32| {
+            // **Its route hears the number first** (#10222), before its program exists: an exit
+            // of the number from then on is its program's, and one from before is not.
+            #[cfg(feature = "forge-wiring")]
+            if let Some(dealing) = &dealing {
+                dealing.dealt(session);
+            }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.
             if let Some((named, known)) = &signed_in_with {
@@ -7253,23 +7310,11 @@ impl Chats {
                 );
             }
         };
-        // **Its prompt key** (#3369): the one its host kept, for a chat reattached; the one the
-        // runner mints, for a chat it composes (answered below); a fresh one for a harness chat
-        // this window composes. Never on its line and never in a record.
         // **The skills its runner armed it with, as the runner said** (SK-15h, #4218): its host
         // kept them for a chat reattached; a start its runner composes answers them below.
         let mut armed_skills = match (reattaching, chat.number) {
             (true, Some(number)) if armed_by_its_runner => self.sessions.armed_skills_left(number),
             _ => None,
-        };
-        let mut prompt_key = match (reattaching, chat.number) {
-            (true, Some(number)) => self.sessions.prompt_key_left(number),
-            _ if on_the_runner || harness.is_none() => None,
-            _ => Some(purlis_core::skillspan::PromptSalt::mint().map_err(|why| {
-                format!(
-                    "purlis could not make this chat's prompt key ({why}), so it was not started"
-                )
-            })?),
         };
         // A runner chat's workspace clones as it starts (#2053), read before any lock is taken.
         let mut clones_at_start = (on_the_runner && !reattaching)

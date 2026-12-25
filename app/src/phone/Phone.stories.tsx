@@ -21,6 +21,7 @@ import {
   PHONE_BODIES,
   untilFocused,
 } from "../stories.testkit";
+import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { Phone } from "./Phone";
 import {
@@ -33,6 +34,7 @@ import {
   sampleHome,
   sampleUnlock,
   SHOWN,
+  TROUBLED,
   withAsks,
 } from "./sample";
 
@@ -634,6 +636,30 @@ export const InboxWithMarks: Story = {
   },
 };
 
+/**
+ * **Chats that are stuck or failed** (#10103) stand between the asks and the finished work, each a
+ * row as Chats draws it, and open the chat.
+ */
+export const InboxStuckOrFailed: Story = {
+  args: { shown: TROUBLED },
+  play: async ({ canvas, userEvent }) => {
+    const trouble = within(canvas.getByRole("grid", { name: "Stuck or failed" }));
+    const [stuck, failed] = trouble.getAllByRole("row");
+    await expect(stuck).toHaveAccessibleName(/^Round prices to 0\.05, Chat, Stuck\?/);
+    await expect(failed).toHaveAccessibleName(/^Footer colours, Chat, Failed/);
+    await expectFingersTargets();
+    await openRow(userEvent, "Stuck or failed", /^Footer colours/, "Footer colours");
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => canvas.getByRole("button", { name: "Back to Inbox" }), "Back");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Footer colours/ }),
+      "Back returns to the row that was opened",
+    );
+    expectFocusInSight();
+  },
+};
+
 /** A name no phone has room for on one line, nor on two at the accessibility sizes. */
 const LONG = "Move the opening hours and the holiday closures into one shared settings page";
 
@@ -921,6 +947,7 @@ const atTheSize = (body: number): Story => ({
   decorators: [atAPhonesTextSize(body)],
   play: async ({ canvas, userEvent }) => {
     await expectFingersTargets();
+    expectNativeBars(["navigation bar", "tab bar"]);
     const rows = within(canvas.getByRole("grid", { name: "Waiting for you" })).getAllByRole("row");
     expectReadableAtTwiceTheText(rows);
     await userEvent.tab();

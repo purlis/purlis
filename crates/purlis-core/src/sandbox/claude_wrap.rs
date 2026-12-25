@@ -295,15 +295,22 @@ fn owned_here(_found: &std::fs::Metadata) -> bool {
 }
 
 /// The profile for a chat in `cwd`, with its own temp directory `tmp`, reaching the network
-/// through its own proxy's `proxy_ports` and reporting on `hook_socket`.
+/// through its own proxy's `proxy_ports`, reporting on `hook_socket`, and writing its own
+/// read-here folder `read_here` alone of the read-here spool (#9961,
+/// [`seatbelt::spooling_reads_here`]).
 pub fn profile(
     wrap: &Wrap,
     cwd: &Path,
     tmp: &Path,
     proxy_ports: &[u16],
     hook_socket: Option<&Path>,
+    read_here: Option<&Path>,
 ) -> Result<String, &'static str> {
-    let own = own(wrap)?;
+    let mut own = own(wrap)?;
+    // The chat's own read-here folder (#9961), given back after every denial.
+    if let Some(folder) = read_here {
+        seatbelt::spooling_reads_here(&mut own, folder)?;
+    }
     if wrap.level == super::Level::Floor {
         return seatbelt::floor_profile(
             &wrap.denied_here(),

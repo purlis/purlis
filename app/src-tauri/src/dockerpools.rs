@@ -1713,7 +1713,11 @@ pub async fn set_docker_pool_image_kind(
 /// stays as it is and its row says what is missing. The window's alone: no chat reaches it.
 #[tauri::command]
 #[specta::specta]
-pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<(), String> {
+pub async fn set_docker_pool_own_image(
+    app: tauri::AppHandle,
+    name: String,
+    image: String,
+) -> Result<(), String> {
     #[cfg(unix)]
     {
         use crate::poolchange::{Changing, Told};
@@ -1730,12 +1734,12 @@ pub async fn set_docker_pool_own_image(name: String, image: String) -> Result<()
             },
         )
         .await?;
-        tauri::async_runtime::spawn(own_image_changed(config, name, image, changing));
+        tauri::async_runtime::spawn(own_image_changed(app, config, name, image, changing));
         Ok(())
     }
     #[cfg(not(unix))]
     {
-        let _ = (name, image);
+        let _ = (app, name, image);
         Err(NOT_HERE.to_owned())
     }
 }
@@ -1759,33 +1763,49 @@ fn teams_image(typed: &str) -> Result<purlis_core::dockerpool::Image, String> {
 /// and the pool's row says how it ended.
 #[cfg(unix)]
 async fn own_image_changed(
+    app: tauri::AppHandle,
     config: std::path::PathBuf,
     name: String,
     image: purlis_core::dockerpool::Image,
     changing: crate::poolchange::Changing,
 ) {
     let changing = std::sync::Arc::new(changing);
-    let (on, pool) = (changing.clone(), name.clone());
+    let (on, pool, root) = (changing.clone(), name.clone(), config.clone());
     let done = crate::off_the_window_background(
         "pool_image_changed",
         "changing the pool's image",
-        move || own_image_on(&Machine::here(&config)?, &pool, &image, &on),
+        move || {
+            let machine = Machine::here(&root)?;
+            own_image_on(
+                &machine,
+                &pool,
+                &image,
+                &on,
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+                &crate::runnerlinks::repos_held_on,
+            )
+        },
     )
     .await;
     if let Err(why) = &done {
         tracing::warn!("purlis: pool {name} was not moved to a team's image: {why}");
     }
+    crate::poolfollow::links_to_gone_runners_end(&app, &config);
     changing.ended(done);
 }
 
 /// [`set_docker_pool_own_image`]'s work on `machine`: `image` is held to the runner contract, then
-/// the pool is moved to it.
+/// the pool is moved to it as [`change_kind_on`] moves one, its old runner drained the same way.
 #[cfg(unix)]
 fn own_image_on(
     machine: &Machine,
     name: &str,
     image: &purlis_core::dockerpool::Image,
     changing: &crate::poolchange::Changing,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) -> Result<(), String> {
     let problems = machine
         .for_pool(name)?
@@ -1804,6 +1824,9 @@ fn own_image_on(
         PoolImageKind::Runner,
         image.as_str(),
         changing,
+        chats_on,
+        left_on,
+        held_on,
     )
 }
 
@@ -1820,11 +1843,23 @@ async fn kind_changed(
     let changing = std::sync::Arc::new(changing);
     let done = match image_of_kind(&app, kind).await {
         Ok(image) => {
-            let (on, pool) = (changing.clone(), name.clone());
+            let (on, pool, config) = (changing.clone(), name.clone(), config.clone());
             crate::off_the_window_background(
                 "pool_kind_changed",
                 "changing the pool's image",
-                move || change_kind_on(&Machine::here(&config)?, &pool, kind, &image, &on),
+                move || {
+                    let machine = Machine::here(&config)?;
+                    change_kind_on(
+                        &machine,
+                        &pool,
+                        kind,
+                        &image,
+                        &on,
+                        &|to| crate::runnerlinks::chats_on(to),
+                        &|to| crate::runnerlinks::left_on(to, &machine.config),
+                        &crate::runnerlinks::repos_held_on,
+                    )
+                },
             )
             .await
         }
@@ -1833,6 +1868,7 @@ async fn kind_changed(
     if let Err(why) = &done {
         tracing::warn!("purlis: what pool {name} runs was not changed: {why}");
     }
+    crate::poolfollow::links_to_gone_runners_end(&app, &config);
     changing.ended(done);
 }
 
@@ -1848,13 +1884,19 @@ async fn image_of_kind(app: &tauri::AppHandle, kind: PoolImageKind) -> Result<St
 }
 
 /// [`set_docker_pool_image_kind`]'s work on `machine`, to `image`, each step told to `changing`.
+/// The old runner is asked what keeps it through `chats_on`, `left_on` and `held_on`, as
+/// [`crate::poolfollow::drain_pool`] asks it.
 #[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
 fn change_kind_on(
     machine: &Machine,
     name: &str,
     kind: PoolImageKind,
     image: &str,
     changing: &crate::poolchange::Changing,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) -> Result<(), String> {
     let image = purlis_core::dockerpool::Image::pinned(image).map_err(|why| why.0)?;
     let desktop = machine.desktop()?.pinned();
@@ -1872,8 +1914,13 @@ fn change_kind_on(
         &image,
         &desktop,
     )
-    .map(|_| ())
-    .map_err(|why| refused_said(&why.to_string()))
+    .map_err(|why| refused_said(&why.to_string()))?;
+    // Before the change is done, so a chat started then finds its sign-in there (#10410). What
+    // keeps the old runner is the next look's to ask again, and fails no change.
+    for line in crate::poolfollow::drain_pool(machine, name, chats_on, left_on, held_on) {
+        tracing::warn!("purlis: {line}");
+    }
+    Ok(())
 }
 
 /// Why a pool can't be moved to the image of `kind`: this build's release names none.

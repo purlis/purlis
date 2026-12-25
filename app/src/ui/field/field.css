@@ -236,10 +236,14 @@
 }
 
 /* **A composer** (#10104): a phone's message box, rounded, in the words' face, with its send
-   button inside its end on the last line. One line tall at rest, which is as tall as that button,
-   and up to five as its lines need (`data-rows`, set by its wrapper), then it scrolls. A shape and
-   not a variant: it keeps the box's colours, its ring and its refused edge. */
+   button inside its end on the last line. One line tall at rest, as Messages' box is, which is as
+   tall as that button is drawn, and up to five as its lines need (`data-rows`, set by its wrapper),
+   then it scrolls. **Both are drawn smaller than a finger and pressed as one** (#10128): each takes
+   a press over 44 px, the rest of them in the room under the box. A shape and not a variant: it
+   keeps the box's colours, its ring and its refused edge. */
 [data-scope="textarea"][data-part="root"][data-composer] {
+  position: relative;
+  isolation: isolate;
   align-items: flex-end;
   gap: var(--space-2);
   min-block-size: 0;
@@ -252,7 +256,7 @@
 [data-scope="textarea"][data-part="root"][data-composer] > textarea {
   align-self: center;
   block-size: 1lh;
-  margin-block: var(--space-3);
+  margin-block: var(--space-2);
   overflow-y: hidden;
   resize: none;
 }
@@ -274,11 +278,37 @@
   overflow-y: auto;
 }
 
-/* Its send button is round, as the box's end is. */
+/* Its send button is round, as the box's end is, and drawn as tall as the box's one line. */
 [data-scope="textarea"][data-part="root"][data-composer]
   > [data-scope="button"][data-part="root"][data-icon-only] {
+  position: relative;
   flex: none;
+  min-block-size: calc(var(--font-size-base) * var(--line-height-body) + var(--space-2) * 2);
+  min-inline-size: 0;
+  padding-block: 0;
   border-radius: var(--radius-full);
+}
+
+/* **Where a finger presses** the box and its send button: 44 px at least, from their top down.
+   The box's lies under what it holds, and a press on it goes into the box (`intoTheBox`). */
+[data-scope="textarea"][data-part="root"][data-composer]::before,
+[data-scope="textarea"][data-part="root"][data-composer]
+  > [data-scope="button"][data-part="root"][data-icon-only]::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  block-size: max(44px, 100%);
+}
+
+[data-scope="textarea"][data-part="root"][data-composer]::before {
+  z-index: -1;
+  inset-inline: 0;
+}
+
+[data-scope="textarea"][data-part="root"][data-composer]
+  > [data-scope="button"][data-part="root"][data-icon-only]::after {
+  inset-inline-end: 0;
+  inline-size: max(44px, 100%);
 }
 
 /* Its hint, small and quiet at its foot's start, inside it: seen only while it holds the caret,

@@ -762,10 +762,11 @@ export function PoolImageChoice({
       {other && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            {signedIn.length === 0
-              ? "New chats start on a new runner, where they ask you to sign in."
-              : `New chats start on a new runner, where you sign in again: ${namesSaid(signedIn)}.`}{" "}
-            Chats running now finish on the old one.
+            New chats start on a new runner. Chats running now finish on the old one. Sign-ins
+            {signedIn.length === 0 ? "" : ` (${namesSaid(signedIn)})`} move once nothing on the old
+            runner is left to finish or bring back. Until then, new chats ask you to sign in,
+            because only one runner holds a sign-in at a time. If a chat ran without the sandbox,
+            sign-ins don&apos;t move, and you sign in again.
           </p>
           <ButtonRow size="sm">
             <Button variant="primary" aria-disabled={!ready} onPress={go}>
@@ -816,7 +817,7 @@ export function changeRunsSaid(name: string, { kind, image: own, at }: PoolChang
   const step =
     at.state === "pulling"
       ? `getting ${image}. This can take a few minutes.`
-      : "making the new runner.";
+      : "making the new runner and moving the pool to it. This can take a few minutes.";
   return `Changing pool ${name}'s runner: ${step} It goes on if you close Settings. Update runner waits until it ends.`;
 }
 
@@ -849,7 +850,7 @@ function RunnerChangeSaid({
     <NotChangedNotice name={name} why={change.at.why} onTryAgain={onTryAgain} onDismiss={putAway} />
   ) : (
     <Notice cause={`pool-image-changed:${name}`} tone="news" onDismiss={putAway}>
-      {`Pool ${name} now ${RUNS_SAID[runsOf(change)]}. New chats start on its new runner, where they ask you to sign in.`}
+      {`Pool ${name} now ${RUNS_SAID[runsOf(change)]}. New chats start on its new runner.`}
     </Notice>
   );
 }
