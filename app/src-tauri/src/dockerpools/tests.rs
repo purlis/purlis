@@ -802,8 +802,20 @@ const BUILDS: &str = "ghcr.io/purlis/purlis-runner@sha256:fedcba9876543210fedcba
 /// it is asked to, and makes one runner of [`BUILDS`], which it prints as it was made.
 #[cfg(unix)]
 fn a_machine_that_makes_a_runner_that_builds(config: &std::path::Path, pool: &str) -> Machine {
+    a_machine_that_makes_a_runner_of(config, pool, BUILDS, 1024)
+}
+
+/// [`a_machine_that_makes_a_runner_that_builds`], the runner it makes of `image`, held to `pids`
+/// processes, whatever name it is given.
+#[cfg(unix)]
+fn a_machine_that_makes_a_runner_of(
+    config: &std::path::Path,
+    pool: &str,
+    image: &str,
+    pids: u32,
+) -> Machine {
     use purlis_core::dockerpool::{
-        ContainerId, Docker, Image, Made, Runner, SECCOMP_PROFILE, User, device_tag, successor_name,
+        ContainerId, Docker, Image, Made, Runner, SECCOMP_PROFILE, User, device_tag,
     };
     use purlis_core::runners;
     use purlis_session_protocol::hostlink::{LinkKey, Pinned};
@@ -823,15 +835,15 @@ fn a_machine_that_makes_a_runner_that_builds(config: &std::path::Path, pool: &st
         key: LinkKey::generate().unwrap().public(),
     };
 
-    let builds = Image::pinned(BUILDS).unwrap();
-    let successor = successor_name(pool, &builds);
+    // The name it is made by, which the script puts in: one made again draws its own.
+    let successor = "SUCCESSOR";
     let container = format!("purlis-runner-{successor}-{}", device_tag(&ours.device));
     let profile: serde_json::Value = serde_json::from_str(SECCOMP_PROFILE).unwrap();
     let made = serde_json::json!([{
         "Id": "c".repeat(64),
         "Name": format!("/{container}"),
         "State": { "Running": true },
-        "Image": BUILDS.rsplit_once('@').unwrap().1,
+        "Image": image.rsplit_once('@').unwrap().1,
         "AppArmorProfile": "", "ProcessLabel": "", "MountLabel": "",
         "HostConfig": {
             "Privileged": false,
@@ -842,7 +854,7 @@ fn a_machine_that_makes_a_runner_that_builds(config: &std::path::Path, pool: &st
             "ReadonlyRootfs": true,
             "Tmpfs": { "/tmp": "rw,nosuid,nodev,noexec,size=1024m" },
             "NanoCpus": 2_000_000_000u64, "Memory": 4_294_967_296u64,
-            "MemorySwap": 4_294_967_296u64, "PidsLimit": 1024, "OomKillDisable": null,
+            "MemorySwap": 4_294_967_296u64, "PidsLimit": pids, "OomKillDisable": null,
             "Runtime": "runc", "PortBindings": {}, "PublishAllPorts": false
         },
         "NetworkSettings": { "Networks": { "bridge": {} } },
@@ -851,7 +863,7 @@ fn a_machine_that_makes_a_runner_that_builds(config: &std::path::Path, pool: &st
             "Destination": "/home/purlis", "Driver": "local", "RW": true
         }],
         "Config": {
-            "User": "10001:10001", "Image": BUILDS, "Labels": { "purlis.runner": successor }
+            "User": "10001:10001", "Image": image, "Labels": { "purlis.runner": successor }
         }
     }]);
     std::fs::write(config.join("made.json"), made.to_string()).unwrap();
@@ -865,9 +877,10 @@ case "$*" in *_no-namespaces*)
 esac
 for last in "$@"; do :; done
 case "$1 $2" in
-'run --detach') echo MADE ;;
+'run --detach') for a in "$@"; do case $a in purlis.runner=*) echo "${a#purlis.runner=}" > 'AT/name' ;; esac; done
+  echo MADE ;;
 'run --rm') case "$*" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; esac ;;
-'container inspect') [ "$last" = MADE ] && cat 'AT/made.json' ;;
+'container inspect') [ "$last" = MADE ] && sed "s/SUCCESSOR/$(cat 'AT/name')/g" 'AT/made.json' ;;
 'container ls') for a in "$@"; do case $a in id=*) echo "${a#id=}" ;; esac; done ;;
 'image inspect') echo '[{"Config":{"User":"10001:10001","Env":["HOME=/home/purlis"]}}]' ;;
 'info --format') case "$*" in *.ID*) echo engine-a ;;
@@ -990,4 +1003,140 @@ fn a_pool_whose_image_is_changed_during_a_sign_in_keeps_the_runner_it_runs_on() 
 
     assert_eq!(kept.len(), 2, "the runner it runs on stays: {kept:?}");
     assert!(!log.contains("-copy "), "{log}");
+}
+
+/// What a test says a press leaves: the pool's old runner gone, its sign-ins carried to the new one
+/// first, and nothing to sign in again.
+#[cfg(unix)]
+fn its_sign_ins_followed(machine: &Machine) {
+    let log = std::fs::read_to_string(machine.config.join("log")).unwrap();
+    let kept = purlis_core::runners::read(&machine.config).unwrap();
+    assert_eq!(kept.len(), 1, "the old runner went: {kept:?}\n{log}");
+    assert!(!kept[0].draining, "{kept:?}");
+    let carried = log.find("-copy ").unwrap_or_else(|| panic!("{log}"));
+    let gone = format!("container rm --force --volumes {}", "a".repeat(64));
+    assert!(carried < log.find(&gone).expect("removed"), "{log}");
+    assert!(kept[0].sign_in_again.is_empty(), "{kept:?}");
+}
+
+/// The pool's old runner stays, with its sign-ins, and the new one names them to sign in again.
+#[cfg(unix)]
+fn its_old_runner_keeps_its_sign_ins(machine: &Machine) {
+    let log = std::fs::read_to_string(machine.config.join("log")).unwrap();
+    let kept = purlis_core::runners::read(&machine.config).unwrap();
+    assert_eq!(kept.len(), 2, "the old runner stays: {kept:?}");
+    assert!(!log.contains("-copy "), "{log}");
+    let new = kept.iter().find(|one| !one.draining).unwrap();
+    assert_eq!(new.sign_in_again, ["claude"]);
+}
+
+/// **Update runner keeps a pool's sign-ins** (#10425): once it is done, an old runner nothing runs
+/// on has drained, its sign-ins on the new one. They waited for the next look, up to five minutes.
+#[cfg(unix)]
+#[test]
+fn update_runner_keeps_an_idle_pools_sign_ins_and_leaves_a_busy_ones_where_they_are() {
+    use crate::poolchange::{Changing, Told};
+    let kind = purlis_core::runnerimage::Kind::Runner;
+    for chats in [0, 1] {
+        let config = tempfile::tempdir().unwrap();
+        let machine = a_machine_that_makes_a_runner_of(config.path(), "updated", BUILDS, 1024);
+        let changing =
+            Changing::begin(config.path(), "updated", kind.into(), Told::Caller).unwrap();
+
+        crate::poolsetuptab::move_on(
+            &machine,
+            "updated",
+            kind,
+            &purlis_core::dockerpool::Image::pinned(BUILDS).unwrap(),
+            &changing,
+            &|_| Ok(chats),
+            &|_| Ok(Vec::new()),
+            &|_| Ok(None),
+        )
+        .unwrap();
+
+        if chats == 0 {
+            its_sign_ins_followed(&machine);
+        } else {
+            its_old_runner_keeps_its_sign_ins(&machine);
+        }
+    }
+}
+
+/// **Replace runner keeps a pool's sign-ins** (#10425), as Update runner does.
+#[cfg(unix)]
+#[test]
+fn replace_runner_keeps_an_idle_pools_sign_ins_and_leaves_a_busy_ones_where_they_are() {
+    for chats in [0, 1] {
+        let config = tempfile::tempdir().unwrap();
+        let machine = a_machine_that_makes_a_runner_of(config.path(), "replaced", IMAGE, 2048);
+        let more = purlis_core::poollimits::LimitId::Processes;
+        purlis_core::runners::set_pool_limit(config.path(), "replaced", more, Some(2048)).unwrap();
+
+        replace_on(
+            &machine,
+            "replaced",
+            &|_| Ok(chats),
+            &|_| Ok(Vec::new()),
+            &|_| Ok(None),
+        )
+        .unwrap();
+
+        if chats == 0 {
+            its_sign_ins_followed(&machine);
+        } else {
+            its_old_runner_keeps_its_sign_ins(&machine);
+        }
+    }
+}
+
+/// **No change of a pool's runner ends a sign-in done in a terminal** (#10428): it runs on the old
+/// runner, which stays until it ends. A tab left open after it keeps nothing: the look after its
+/// end carries the sign-ins and removes the runner.
+#[cfg(unix)]
+#[test]
+fn a_pool_whose_image_is_changed_during_a_sign_in_in_a_terminal_keeps_the_runner_it_runs_on() {
+    let config = tempfile::tempdir().unwrap();
+    let pool = "in-a-terminal";
+    let machine = a_machine_that_makes_a_runner_that_builds(config.path(), pool);
+    let running = purlis_core::terminalsignin::begin(config.path(), pool).unwrap();
+
+    changed_to_build(&machine, pool, 0);
+    its_old_runner_keeps_its_sign_ins(&machine);
+
+    drop(running);
+    crate::poolfollow::drain_pool(
+        &machine,
+        pool,
+        &|_| Ok(0),
+        &|_| Ok(Vec::new()),
+        &|_| Ok(None),
+    );
+    its_sign_ins_followed(&machine);
+}
+
+/// **One Notice for a pool, whatever it has to say** (#10438): its new runner's profiles and those
+/// whose sign-in ended there, a profile named once.
+#[test]
+fn a_pools_profiles_to_sign_in_again_are_one_answer() {
+    let names = |names: &[&str]| -> Vec<String> { names.iter().map(|&n| n.to_owned()).collect() };
+    let answer = super::sign_in_again(
+        vec![("builds".to_owned(), names(&["claude"]))],
+        [
+            ("builds".to_owned(), names(&["claude", "work"])),
+            ("team".to_owned(), names(&["work"])),
+        ]
+        .into(),
+    );
+    let said: Vec<_> = answer
+        .into_iter()
+        .map(|one| (one.pool, one.profiles, one.ended))
+        .collect();
+    assert_eq!(
+        said,
+        [
+            ("builds".to_owned(), names(&["claude"]), names(&["work"])),
+            ("team".to_owned(), Vec::new(), names(&["work"])),
+        ]
+    );
 }

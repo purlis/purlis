@@ -338,6 +338,7 @@ pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
 pub mod template;
+pub mod terminalsignin;
 pub mod tlsroute;
 // Public, and not `cfg(test)`: the integration tests of every crate copy the fixture planes
 // through it (#2089). Nothing in the product calls it.

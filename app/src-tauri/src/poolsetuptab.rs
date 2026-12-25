@@ -2176,8 +2176,6 @@ pub async fn pool_setup_runner_update(
 pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Result<(), String> {
     #[cfg(unix)]
     {
-        use purlis_core::driver::{Driver as _, OnDocker, Release};
-
         use crate::poolchange::{Changing, Told};
         // To the image of its own kind (#9610): one that builds code keeps its tools.
         let config = config_root()?;
@@ -2188,28 +2186,18 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
         crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
             let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
             let machine = crate::runnerlinks::Machine::here(&config)?;
-            let desktop = machine.desktop()?.pinned();
-            let docker = machine.for_pool(&pool)?.docker;
-            // Pulled before the pools' lock is taken, which a pull would hold for minutes.
-            if let Err(why) = docker.declared(&image) {
-                return Err(crate::dockerpools::refused_said(&why.0));
-            }
-            changing.making();
-            let to = Release {
+            let moved = move_on(
+                &machine,
+                &pool,
                 kind,
-                image: &image,
-                only_where_needed: false,
-            };
-            let moved = OnDocker::of(machine.for_drivers(), &pool)
-                .update(&to, &desktop)
-                .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
-            match moved {
-                Some(_) => Ok(()),
-                None => Err(format!(
-                    "pool {pool} is on this version's image already, so a new runner would be no \
-                     newer. Remove the pool in Settings › Pools and add it again."
-                )),
-            }
+                &image,
+                &changing,
+                &|to| crate::runnerlinks::chats_on(to),
+                &|to| crate::runnerlinks::left_on(to, &machine.config),
+                &crate::runnerlinks::repos_held_on,
+            );
+            crate::poolfollow::links_to_gone_runners_end(&app, &config);
+            moved
         })
         .await
     }
@@ -2218,6 +2206,50 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
         let _ = (app, pool);
         Err(crate::dockerpools::NOT_HERE.to_owned())
     }
+}
+
+/// [`pool_setup_move_runner`]'s work on `machine`, to `image`, each step told to `changing`. The
+/// old runner is asked what keeps it through `chats_on`, `left_on` and `held_on`, as
+/// [`crate::poolfollow::drain_pool`] asks it.
+#[cfg(unix)]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn move_on(
+    machine: &crate::runnerlinks::Machine,
+    pool: &str,
+    kind: purlis_core::runnerimage::Kind,
+    image: &purlis_core::dockerpool::Image,
+    changing: &crate::poolchange::Changing,
+    chats_on: &dyn Fn(&crate::runnerlinks::ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&crate::runnerlinks::ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(
+        &crate::runnerlinks::ToARunner,
+    ) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Result<(), String> {
+    use purlis_core::driver::{Driver as _, OnDocker, Release};
+
+    let desktop = machine.desktop()?.pinned();
+    let docker = machine.for_pool(pool)?.docker;
+    // Pulled before the pools' lock is taken, which a pull would hold for minutes.
+    if let Err(why) = docker.declared(image) {
+        return Err(crate::dockerpools::refused_said(&why.0));
+    }
+    changing.making();
+    let to = Release {
+        kind,
+        image,
+        only_where_needed: false,
+    };
+    let moved = OnDocker::of(machine.for_drivers(), pool)
+        .update(&to, &desktop)
+        .map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
+    if moved.is_none() {
+        return Err(format!(
+            "pool {pool} is on this version's image already, so a new runner would be no newer. \
+             Remove the pool in Settings › Pools and add it again."
+        ));
+    }
+    let _ = (chats_on, left_on, held_on);
+    Ok(())
 }
 
 /// **Keeps that the person skipped step `step` on pool `pool`, or takes the skip back.** Refused

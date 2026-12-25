@@ -507,6 +507,70 @@ fn its_config_folder_is_written_only_where_a_turn_writes_at_either_level() {
     }
 }
 
+/// **What Claude Code makes in its config folder to renew its sign-in** (#10438), as 2.1.357 was
+/// seen to, and nothing wider: a renewal refused its lock sends no request, and every chat on the
+/// profile is signed out as its token ends.
+#[test]
+fn its_sign_in_is_renewed_under_the_locks_claude_code_takes_at_either_level() {
+    for manifest in [FULL, FLOOR] {
+        let place = place(manifest, true);
+        let home = place.home.join("work");
+        let applied = started(&place, &home);
+        let cwd = crate::sandbox::real(place.plane.path());
+        let tmp = place.home.join("tmp");
+        let socket = place.home.join("run/hooks.sock");
+        let profile = profile_of(&wrap_of(&applied), &cwd, &tmp, &socket);
+        let made = |name: &str, kind: Kind| {
+            [FileOp::Create, FileOp::Unlink].into_iter().all(|what| {
+                profile.allows(&Op::File {
+                    what,
+                    path: &home.join(name),
+                    kind,
+                })
+            })
+        };
+        for lock in [".oauth_refresh.lock", ".storage-write.lock"] {
+            assert!(made(lock, Kind::Directory), "{lock}");
+            assert!(!made(lock, Kind::Symlink), "{lock}");
+            assert!(!writes(&profile, &home.join(lock).join("inside")), "{lock}");
+        }
+        for file in [
+            ".oauth_refresh.lock.owner",
+            ".oauth_refresh.lock.owner.tmp.e20bfb1d",
+            ".credentials.json.tmp.c52d4150",
+        ] {
+            assert!(writes(&profile, &home.join(file)), "{file}");
+            assert!(!made(file, Kind::Symlink), "{file}");
+        }
+        for held in [
+            ".credentials.json.tmp.",
+            ".credentials.json.tmp.c52d4150.sh",
+            ".credentials.json.tmp.c52d4150/inside",
+            ".credentials.json.bak",
+            ".oauth_refresh.lock.owner.tmp.x",
+            ".claude.json.lock",
+            ".claude.json.tmp.c52d4150",
+            "settings.json.tmp.c52d4150",
+            "skills/.credentials.json.tmp.c52d4150",
+        ] {
+            assert!(!writes(&profile, &home.join(held)), "{held}");
+        }
+    }
+}
+
+/// The renewed sign-in waits in a file of its own before it takes the old one's place, and one
+/// left behind by a chat that was ended holds a sign-in too: its tools are denied it as well.
+#[test]
+fn its_tools_are_denied_a_renewed_sign_in_not_yet_in_its_place() {
+    let place = place(FULL, true);
+    let home = place.home.join("work");
+    let deny = wrap_of(&started(&place, &home)).settings().deny;
+    for tool in ["Read", "Edit"] {
+        let rule = format!("{tool}(/{}/.credentials.json.tmp.*)", home.display());
+        assert!(deny.contains(&rule), "{rule}: {deny:?}");
+    }
+}
+
 /// Below `plugins/data`, the one place under `plugins` a turn writes, what the floor holds by name
 /// everywhere stays held: the allow that lets a plugin's data be written gives back no planted
 /// name, no link, and at the floor no project's state folder.

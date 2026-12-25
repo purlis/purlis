@@ -5081,6 +5081,9 @@ fn pool_sign_in(
         ));
     }
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let _running = noted_as_running(config, pool);
     if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5217,6 +5220,9 @@ fn pool_sign_in_in_terminal(
         Typed::InATerminal
     };
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let _running = noted_as_running(config, pool);
     let standing = if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5277,6 +5283,23 @@ fn pool_sign_in_in_terminal(
         "pool {pool}'s runner does not say '{name}' is signed in there. Run this again to try \
          once more."
     ))
+}
+
+/// Notes that a sign-in runs on pool `pool` from here, for as long as what this answers is held, so
+/// the window removes no runner of the pool under it (#10428). One that cannot be noted is said, and
+/// goes on all the same.
+fn noted_as_running(
+    config: &std::path::Path,
+    pool: &str,
+) -> Option<purlis_core::terminalsignin::Running> {
+    purlis_core::terminalsignin::begin(config, pool)
+        .map_err(|why| {
+            eprintln!(
+                "purlis could not note that this sign-in runs: {why}. If pool {pool}'s runner is \
+                 replaced before it ends, sign in again."
+            );
+        })
+        .ok()
 }
 
 /// The person's yes, in their running window, to signing `name` in on pool `pool` from here.

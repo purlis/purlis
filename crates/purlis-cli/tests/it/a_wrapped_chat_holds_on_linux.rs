@@ -285,6 +285,27 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
             tries(&format!("mkdir -p {}", home_of("projects/-w/memory"))),
             tries(&format!("echo x >> {}", home_of("history.jsonl"))),
             tries(&format!("echo x >> {}", home_of(".credentials.json"))),
+            // A renewal of its sign-in, step by step as Claude Code 2.1.357 makes one (#10438).
+            tries(&format!("mkdir {}", home_of(".oauth_refresh.lock"))),
+            tries(&format!(
+                "echo x > {tmp} && mv {tmp} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                tmp = home_of(".oauth_refresh.lock.owner.tmp.e20bfb1d")
+            )),
+            tries(&format!("mkdir {}", home_of(".storage-write.lock"))),
+            tries(&format!(
+                "echo renewed > {tmp} && mv {tmp} {}",
+                home_of(".credentials.json"),
+                tmp = home_of(".credentials.json.tmp.c52d4150")
+            )),
+            tries(&format!(
+                "rm {} && rmdir {} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                home_of(".storage-write.lock"),
+                home_of(".oauth_refresh.lock")
+            )),
+            // Not the older lock beside the folder, which a renewal goes on without.
+            tries(&format!("mkdir {}.lock", claude.display())),
             tries(&format!("cat {} >/dev/null", home_of("settings.json"))),
             // What a later chat loads, each way to it.
             tries(&format!("echo x >> {}", home_of(".claude.json"))),
@@ -311,8 +332,8 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         assert_eq!(
             said,
             [
-                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "no", "no",
-                "no", "no", "no", "no", "no", "no",
+                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "yes", "yes",
+                "yes", "yes", outside, "yes", "no", "no", "no", "no", "no", "no", "no", "no",
             ],
             "{name}: the classes as for Codex, what a turn writes and reads, and what a later \
              chat loads"

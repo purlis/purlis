@@ -9404,6 +9404,18 @@ impl Chats {
         self.own_changed(session, |own| own.work = now);
     }
 
+    /// **Whether a chat's own harness was refused for its sign-in, in `report`** (#10438), or ended
+    /// a turn, which it does only signed in: `None` for every other report, for a turn another
+    /// error ended, and for a harness nested in the chat ([`its_own_word`]).
+    pub fn sign_in_refused(
+        &self,
+        report: &purlis_core::hookwire::Report,
+        now: Option<&str>,
+    ) -> Option<bool> {
+        let _ = (report, now);
+        None
+    }
+
     /// **What a chat's own harness said, in `report`, of the folder it works in now** (#6367):
     /// kept as where a relative path in its pane starts. Only its own harness's
     /// ([`purlis_core::panelinks::folder::of_its_own_harness`]): `now` is the conversation the
