@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798227864278,
+  "lastUpdate": 1798232075046,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86898,6 +86898,48 @@ window.BENCHMARK_DATA = {
             "value": 100.581145,
             "unit": "ms",
             "extra": "median of 5 runs: 99.875, 100.179, 100.581, 101.220, 101.472 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1bf2bdcdf9b2b8efc985d3818cdc38e9f2f5bcb8",
+          "message": "A runner's branch never stands on history that is not there, and a kept bundle's slot goes to who can use it (#10463) (#10479)\n\n* Tests, red: a refused send's tip is taken as held with its history, and a branch's send takes a kept clone's slot (#10463)\n\nA commit cut on a tip a refused send left loses its cut, a branch is moved onto such a tip, and a\nstart that waits to send a branch begins again after a clone's send whose bundle is kept. The kept\nbundle's bound can be set by a test, and the faults count the bytes that went toward the runner.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A cut commit is joined, and a branch moved, only where the history under it is there (#10463)\n\ngit keeps what a refused bundle carried, without what it stood on, so a commit being held said\nnothing of its history. A take now asks git's own connectivity check of a commit's parents before it\ndrops the cut, and of a commit no bundle carried before it moves a ref onto it.\n\nA clone's send out of its time whose bundle is kept hands its slot to a start of the same work alone:\none that waited to send a branch ends with it, as it would send the same code from the beginning. A\nsend is whole where it left nothing out, whatever the runner said it holds (#10440).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes: a kept bundle is only for the send that begins with it, and every take asks for the history (#10463)\n\nA bundle kept of a send made again whole is not the one the next start sends first, so it ends that\nstart too. The forge's take, its choice of what to bundle and the desktop's take of a runner's\nbranches no longer read a tip a refused bundle left as held. The history is read before the shallow\nlock is taken. A move onto such a tip, and a forge ref at one, have a test.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The move's test brings work that does not complete the tip's history (#10463)\n\nIts bundle carried main, the parent the tip lacked, so the move was right to be taken.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A clone that brought nothing is refused for its history (#10463)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes: an update never drops the cut of a commit on its way, and only a commit has a history (#10463)\n\nAn update of a clone runs beside takes, and read a cut commit that was not there yet as one that\ncuts nothing. The history check also passed a file or a folder, which git's walk does not refuse.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T19:53:49Z",
+          "tree_id": "8645fe91f44e6729ad2020f7031438e1b42e7fb6",
+          "url": "https://github.com/purlis/purlis/commit/1bf2bdcdf9b2b8efc985d3818cdc38e9f2f5bcb8"
+        },
+        "date": 1798232055496,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6959265000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.668, 0.689, 0.696, 0.696, 0.703 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5386315,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.457, 16.508, 16.539, 16.579, 16.603 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.629787,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.609, 101.615, 101.630, 102.494, 102.530 ms"
           }
         ]
       }
