@@ -483,3 +483,30 @@ fn only_a_scope_that_answers_asks_is_an_answerer() {
         assert!(answerer(other).is_none(), "{other}");
     }
 }
+
+/// What the window says a start for a phone came to.
+fn a_start_ended(question: u64) -> Command {
+    Command::PhoneStarted {
+        question,
+        action: format!("action {question}"),
+        outcome: AskOutcome::Done {},
+        chat: Some(9),
+    }
+}
+
+#[test]
+fn what_a_start_for_a_phone_came_to_is_said_on_the_next_link_until_the_host_answers_it() {
+    let asks = showing(Vec::new());
+    asks.says_later(a_start_ended(1));
+    asks.says_later(a_start_ended(2));
+
+    asks.says_what_was_unsaid(|| None::<Scripted>);
+    let quiet = Scripted::new(vec![refused(""), refused("unknown_command")]);
+    asks.says_what_was_unsaid(|| Some(quiet.clone()));
+    let answers = Scripted::new(vec![Ok(Answer::Done)]);
+    asks.says_what_was_unsaid(|| Some(answers.clone()));
+    asks.says_what_was_unsaid(|| -> Option<Scripted> { panic!("nothing is left to say") });
+
+    assert_eq!(quiet.sent(), [a_start_ended(1), a_start_ended(2)]);
+    assert_eq!(answers.sent(), [a_start_ended(1)], "the one not answered");
+}

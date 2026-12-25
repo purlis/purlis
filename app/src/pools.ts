@@ -7,6 +7,8 @@ import {
   type ClusterContexts,
   type ClusterPoolAdding,
   type ClusterPoolKey,
+  type HostForgeGiven,
+  type HostForgeRow,
   type LimitRefused,
   type NativeHostAdding,
   type NativeHostKey,
@@ -556,6 +558,41 @@ export async function addNativeHost(
   if (said.status === "error") return { trouble: said.error };
   await rereadPools();
   return said.data;
+}
+
+/** **The forge tokens the machine of pool `pool` holds for project `plane`** (#10267), forge by
+ *  forge, or why it could not be asked. */
+export async function readHostForge(
+  pool: string,
+  plane: string,
+): Promise<HostForgeRow[] | { trouble: string }> {
+  const said = await caught(commands.nativeHostForge(pool, plane));
+  return said.status === "error" ? { trouble: said.error } : said.data;
+}
+
+/** Gives the machine of pool `pool` the pasted `token` for project `plane`'s repos on `forge`, or
+ *  says why not. The window's alone; the token is in no answer. */
+export async function giveHostForgeToken(
+  pool: string,
+  plane: string,
+  forge: Pick<HostForgeRow, "kind" | "host">,
+  token: string,
+): Promise<HostForgeGiven | { trouble: string }> {
+  const said = await caught(
+    commands.giveNativeHostForgeToken(pool, plane, forge.kind, forge.host, token),
+  );
+  return said.status === "error" ? { trouble: said.error } : said.data;
+}
+
+/** Has the machine of pool `pool` forget its token for project `plane` on `host`, or says why it
+ *  may still hold it. The window's alone. */
+export async function revokeHostForgeToken(
+  pool: string,
+  plane: string,
+  host: string,
+): Promise<HostForgeRow[] | { trouble: string }> {
+  const said = await caught(commands.revokeNativeHostForgeToken(pool, plane, host));
+  return said.status === "error" ? { trouble: said.error } : said.data;
 }
 
 /** Marks cluster pool `name` as the person's own, or takes the mark back (#4071): `undefined`

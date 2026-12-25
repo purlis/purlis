@@ -20,6 +20,7 @@ import type {
   Unlock,
   Unlocked,
 } from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
@@ -27,6 +28,7 @@ import {
   FOOTER_COLOURS,
   GROUPED,
   GROUPED_TODAY,
+  STARTS,
   INSTALL,
   NOT_WHOLE,
   NOW,
@@ -1133,5 +1135,153 @@ describe("a running chat", () => {
     await openChat(user, /^Order page/);
     await screen.findByText(/You can send a message when your computer is back in reach/);
     expect(screen.queryByRole("button", { name: "Stop…" })).toBeNull();
+  });
+});
+
+describe("a new chat", () => {
+  /** What the home sends once the chat the act `action` started is listed. */
+  const withStarted = (action: string, shown: Shown = STARTS): Shown => ({
+    ...shown,
+    snapshot: {
+      ...shown.snapshot,
+      chats: [
+        ...shown.snapshot.chats,
+        { chat: "new-1", project: "p-shop", number: 40, state: "running", name: "Chat 40", action },
+      ],
+    },
+  });
+  const compose = async (user: ReturnType<typeof userEvent.setup>, words = "Fix the footer") => {
+    await user.click(tab("Chats"));
+    await user.click(button("New chat"));
+    await screen.findByRole("heading", { level: 2, name: "New chat" });
+    if (words !== "") await user.type(screen.getByRole("textbox", { name: "Message" }), words);
+  };
+  /** The New chat screen: with room, the Chats list and its own filter stand beside it. */
+  const onPage = () => within(screen.getByRole("region", { name: "New chat" }));
+  const [first, second] = STARTS.snapshot.projects ?? [];
+
+  it("is offered only where the computer says a project takes a start", async () => {
+    const { user, show } = phone({ shown: GROUPED });
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    show(STARTS);
+    expect(button("New chat")).toBeInTheDocument();
+  });
+
+  it("starts only once the phone is unlocked, in the project picked, with the first message", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ shown: STARTS, unlock });
+    await compose(user);
+    await user.click(onPage().getByRole("button", { name: /Project/ }));
+    await user.click(await screen.findByRole("option", { name: second?.name }));
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    const doing = { start_chat: { project: second?.project, words: "Fix the footer" } };
+    expect(unlock).toHaveBeenCalledWith(doing);
+    expect(acts).toHaveBeenCalledWith(doing, "sample");
+    expect(acts).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no choice of project where only one takes a start", async () => {
+    const only: Shown = {
+      ...STARTS,
+      snapshot: {
+        ...STARTS.snapshot,
+        projects: (STARTS.snapshot.projects ?? []).map((one) =>
+          one === first ? one : { project: one.project, name: one.name },
+        ),
+      },
+    };
+    const { act: acts, user } = phone({ shown: only });
+    await compose(user);
+    expect(onPage().queryByRole("button", { name: /Project/ })).toBeNull();
+    await user.click(button("Start chat"));
+    await waitFor(() =>
+      expect(acts).toHaveBeenCalledWith(
+        { start_chat: { project: first?.project, words: "Fix the footer" } },
+        "sample",
+      ),
+    );
+  });
+
+  it("opens the chat its act started once the computer lists it, and Back goes to Chats", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    show(withStarted("another act"));
+    expect(screen.getByRole("heading", { level: 2, name: "New chat" })).toBeInTheDocument();
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+    await user.click(button("Back to Chats"));
+    expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+  });
+
+  it("sends the person to Chats when the computer lists no chat it said it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user } = phone({ shown: STARTS });
+      await compose(user);
+      await user.click(button("Start chat"));
+      await screen.findByText(/^Started\./);
+      expect(screen.queryByRole("button", { name: "Go to Chats" })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(LISTED_WITHIN));
+      expect(screen.getByText(/hasn't listed it yet/)).toBeInTheDocument();
+      await user.click(button("Go to Chats"));
+      expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the chat though its answer never came", async () => {
+    const { user, show } = phone({
+      shown: STARTS,
+      home: { act: () => Promise.reject(new Error("no answer")) },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/can't tell whether the chat started/);
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+  });
+
+  it("starts nothing when the phone was not unlocked, and keeps the words", async () => {
+    const { act: acts, user } = phone({
+      shown: STARTS,
+      unlock: () => Promise.resolve<Unlocked>({ is: "declined" }),
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    expect(acts).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("says why the computer did not start it, and keeps the words", async () => {
+    const why = "the profile isn't approved. Approve it there";
+    const { user } = phone({
+      shown: STARTS,
+      home: {
+        act: () => Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } }),
+      },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(
+      "Your computer didn't start it. The profile isn't approved. Approve it there.",
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("starts nothing with no message, or while the computer is not reached", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user, "");
+    expect(button("Start chat")).toHaveAttribute("aria-disabled", "true");
+    show({ ...STARTS, reached: false });
+    expect(screen.queryByRole("button", { name: "Start chat" })).toBeNull();
+    expect(
+      screen.getByText("You can start a chat when your computer is back in reach."),
+    ).toBeInTheDocument();
   });
 });

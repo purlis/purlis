@@ -78,12 +78,13 @@ use purlis_core::forge::proxy::{
 };
 use purlis_core::secrets::keyring::Secret;
 
+// Asked by a native host's own route too (#10267), so they are the core's.
+pub use purlis_core::forge::{runobjects as objects, runprotection as protection};
+
 pub mod forwarded;
-pub mod objects;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
-pub mod protection;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]

@@ -214,13 +214,14 @@ impl Reads {
     }
 
     /// **Each project a window said what it shows of** (#10098), with or without a chat now, by
-    /// its id and the name its window gave it.
-    pub(super) fn projects(&self) -> Vec<client::ProjectShown> {
+    /// its id, the name its window gave it and whether it `starts` a chat for a phone.
+    pub(super) fn projects(&self, starts: impl Fn(&str) -> bool) -> Vec<client::ProjectShown> {
         self.summaries
             .iter()
             .map(|(project, (_, summary))| client::ProjectShown {
                 project: project.clone(),
                 name: summary.name.clone(),
+                starts: starts(project),
             })
             .collect()
     }
@@ -417,6 +418,7 @@ impl Hosting {
             screens: false,
             at_a_phone: true,
             marks: false,
+            starts: false,
         });
     }
 

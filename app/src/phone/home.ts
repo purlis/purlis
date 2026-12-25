@@ -93,6 +93,8 @@ export interface Chat {
   branch?: string;
   /** How much that branch changed (protocol 1.4). */
   changed?: { files: number; added: number; removed: number };
+  /** The act of a phone that started it, by its id (#9914): none for any other chat. */
+  action?: string;
 }
 
 /** A project a window of the home shows (protocol 1.4). */
@@ -100,6 +102,8 @@ export interface Project {
   project: string;
   /** Its name, masked. */
   name?: string;
+  /** Whether a phone may start a chat in it now (#9914): none from a home that takes no start. */
+  starts?: boolean;
 }
 
 /** What the home holds, at one revision. */
@@ -180,7 +184,10 @@ export type Doing =
   | { answer: { project: string; chat: number; ask: string; digest: string; answer: string } }
   | { send: { chat: string; run: string; last_turn: string; words: string } }
   | { stop: { chat: string; run: string } }
-  | { mark: { project: string; item: string; digest: string; mark: Mark } };
+  | { mark: { project: string; item: string; digest: string; mark: Mark } }
+  /** Starts a chat in a project the home lists as one that takes it, on its first message. The
+   *  home picks everything else (#9914). */
+  | { start_chat: { project: string; words: string } };
 
 /** **How an ask is marked** (protocol 1.3, #9757): seen, or put away until a time of the home's
  *  clock, or until its chat asks something new if that comes first. It answers nothing. */
@@ -202,7 +209,8 @@ export interface Acted {
   outcome: Outcome;
 }
 
-/** The phone's proof that the person unlocked it for one act: the link's to make and read. */
+/** The phone's proof that the person unlocked it for one act: the link's to make and read. It is
+ *  the act's own id, which the home puts on the chat the act started ({@link Chat.action}). */
 export type Proof = string;
 
 /** What came of asking the phone for its own unlock. */

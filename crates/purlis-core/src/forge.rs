@@ -59,6 +59,8 @@ mod github;
 mod gitlab;
 pub mod gitlabaccess;
 pub mod held;
+#[cfg(unix)]
+pub mod hostroute;
 pub mod http;
 mod itemlist;
 pub mod lock;
@@ -81,6 +83,8 @@ pub mod registered;
 pub mod registration;
 pub mod revoke;
 pub mod route;
+pub mod runobjects;
+pub mod runprotection;
 pub mod signin;
 pub mod signingkeys;
 pub mod transport;

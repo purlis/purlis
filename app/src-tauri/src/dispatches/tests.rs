@@ -73,6 +73,7 @@ fn a_record() -> Record {
         undelivered: None,
         earlier: Vec::new(),
         asker_last_record: None,
+        from_a_phone: false,
     }
 }
 
