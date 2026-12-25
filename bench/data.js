@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798154751037,
+  "lastUpdate": 1798161580764,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -85974,6 +85974,48 @@ window.BENCHMARK_DATA = {
             "value": 101.176657,
             "unit": "ms",
             "extra": "median of 5 runs: 100.176, 100.470, 101.177, 101.264, 101.283 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "49d5f19bc96f8f462df4f30bd20086706f3d8315",
+          "message": "GitHub's refusals are read by their line-final status, never one a message quotes (#10393) (#10420)\n\n* Tests: a GitHub refusal that quotes a status is not that status (#10393)\n\nRed on the readers as they are: each matches a status anywhere in the text.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMS01CZVH5NDR4SNK2B1SC0\nPurlis-Persona: steward\n\n* GitHub's refusals are read by their line-final status, never one a message quotes (#10393)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMS01CZVH5NDR4SNK2B1SC0\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T00:30:55Z",
+          "tree_id": "f05bf51f87cacac4802c99428e7681fdec79f9af",
+          "url": "https://github.com/purlis/purlis/commit/49d5f19bc96f8f462df4f30bd20086706f3d8315"
+        },
+        "date": 1798161556806,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4494235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.436, 0.441, 0.449, 0.451, 0.465 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6893475,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.611, 16.664, 16.689, 16.743, 16.878 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.544175,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.450, 101.523, 101.544, 102.378, 103.126 ms"
           }
         ]
       }
