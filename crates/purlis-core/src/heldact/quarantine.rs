@@ -123,7 +123,9 @@ pub type Leave = Arc<dyn Fn() -> Result<InUse, String> + Send + Sync>;
 pub struct InUse {
     /// Raised when the credential is taken back: that git is ended.
     pub called_off: Arc<AtomicBool>,
-    /// What says to others that the credential is in use.
+    /// Its `flock` says that the credential is in use. That git, and all it starts, hold it too.
+    pub lock: std::fs::File,
+    /// Dropped with this.
     pub until: Box<dyn std::any::Any + Send>,
 }
 
@@ -146,17 +148,20 @@ impl Remote {
         watch: Option<git::Watch>,
     ) -> Result<git::Run, String> {
         let in_use = self.leave.as_ref().map(|leave| leave()).transpose()?;
-        let called_off = in_use.as_ref().map(|one| one.called_off.as_ref());
+        let loan = in_use.as_ref().map(|one| git::OnLoan {
+            called_off: &one.called_off,
+            lock: &one.lock,
+        });
         let run = git::run_network_stalling(
             dir,
             self.helper.as_deref(),
             args,
             timeout,
             stall,
-            (watch, called_off),
+            (watch, loan),
         )
         .map_err(|why| why.to_string())?;
-        if !run.ok() && called_off.is_some_and(|off| off.load(Ordering::Acquire)) {
+        if !run.ok() && loan.is_some_and(|loan| loan.called_off.load(Ordering::Acquire)) {
             return Err("the token it was read with is no longer here".to_owned());
         }
         Ok(run)

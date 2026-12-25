@@ -214,21 +214,39 @@ fn a_run_past_its_size_budget_is_refused_with_the_reason() {
     assert!(why.contains("MiB beyond the base"), "{why}");
 }
 
-/// A forge that takes the request and never answers: git would wait on it for minutes.
+/// Set on the run of the test below that keeps its gits in its own group, as `purlis serve` does.
+#[cfg(unix)]
+const AS_THE_HOST: &str = "A_GIT_ON_LOAN_IS_ENDED_AS_THE_HOST";
+
+/// A forge that takes the request and never answers: git's own `git-remote-http`, which has the
+/// token, would wait on it for minutes. Its lock is free only once that has gone too.
+#[cfg(unix)]
 #[test]
-fn a_git_whose_credential_is_taken_back_is_ended_while_it_waits_on_the_forge() {
+fn a_git_whose_credential_is_taken_back_is_ended_with_all_it_started() {
     purlis_core::unsteered!();
+    if std::env::var_os(AS_THE_HOST).is_none() {
+        purlis_core::testrun::rerun_steered(
+            &[
+                "the_forges_tips_are_fetched_into_refs_within_limits::a_git_whose_credential_is_taken_back_is_ended_with_all_it_started",
+            ],
+            &[(AS_THE_HOST, "1".as_ref())],
+        );
+        return;
+    }
+    purlis_core::worktree::git::stay_in_the_callers_group();
     let dir = tempfile::tempdir().unwrap();
     git(dir.path(), &["init", "-q", "."]);
     let forge = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let called_off = Arc::new(AtomicBool::new(false));
-    let (asked, asks) = std::sync::mpsc::channel();
+    let at = dir.path().join("reading.lock");
     let leave: purlis_core::heldact::Leave = {
-        let (called_off, asked) = (called_off.clone(), std::sync::Mutex::new(asked));
+        let (called_off, at) = (called_off.clone(), at.clone());
         Arc::new(move || {
-            asked.lock().unwrap().send(()).unwrap();
+            let lock = std::fs::File::create(&at).unwrap();
+            lock.try_lock_shared().unwrap();
             Ok(purlis_core::heldact::InUse {
                 called_off: called_off.clone(),
+                lock,
                 until: Box::new(()),
             })
         })
@@ -240,11 +258,10 @@ fn a_git_whose_credential_is_taken_back_is_ended_while_it_waits_on_the_forge() {
         cache: None,
     };
     let taken_back = std::thread::spawn(move || {
-        asks.recv().unwrap();
-        // Until git is there, so it is a git that waits that is ended.
-        let there = forge.accept().unwrap();
+        // Once it is asked, so what git started is there and waits.
+        let asked = forge.accept().unwrap();
         called_off.store(true, Ordering::Release);
-        there
+        asked
     });
     let base = HeadSha::try_from("a".repeat(40).as_str()).unwrap();
 
@@ -252,6 +269,13 @@ fn a_git_whose_credential_is_taken_back_is_ended_while_it_waits_on_the_forge() {
     let why = from.fetch(dir.path(), &base).unwrap_err();
 
     assert!(why.contains("no longer here"), "{why}");
-    assert!(started.elapsed() < Duration::from_secs(30));
+    let lock = std::fs::File::options().write(true).open(&at).unwrap();
+    while lock.try_lock().is_err() {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "what git started still runs"
+        );
+        std::thread::sleep(Duration::from_millis(50));
+    }
     drop(taken_back.join().unwrap());
 }

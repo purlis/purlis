@@ -52,8 +52,9 @@ forge only through its person's desktop, over the link. With the desktop off, it
     is readable to. For a chat the host composes, that is
     judged by the sandbox the host put it in; for one started by the window's own command line, by
     that line.
-    A git of the host's that reads with a token is ended once that token is revoked, replaced or
-    forgotten, and such a chat starts only when none reads any more: the chat could look into it.
+    A git of the host's that reads from the forge with a token is ended, with all it started, once
+    that token is revoked, replaced or forgotten. Such a chat starts only when none is left: the
+    chat could look into it.
     The host refuses the start where it cannot forget them. It records that such a chat ran and
     takes no token from any desktop after, until the person deletes that record on the machine. A
     machine paired with a desktop also refuses the start where it cannot write that record, such as
@@ -83,4 +84,5 @@ forge only through its person's desktop, over the link. With the desktop off, it
   desktop that started it still marks the host; one paired later does not know. A chat that an older
   purlis starts leaves no record, and the tokens stay. Nor does one leave a record that started
   while the machine was not paired, before a first pairing or after one was removed, where the
-  record could not be written.
+  record could not be written. What a sandboxed chat's request or push has under way as such a chat
+  starts is not ended, and could be looked into while it lasts.

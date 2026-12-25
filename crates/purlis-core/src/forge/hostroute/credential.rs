@@ -33,6 +33,7 @@ use std::time::{Duration, Instant};
 use purlis_same_user::PrivateDirectory;
 use purlis_session_protocol::session::{ProgramKind, RunSandbox};
 use rustix::fs::FlockOperation;
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -389,8 +390,13 @@ pub(super) fn leave_to_read(config_root: &Path, project: &str, host: &str, repo_
         let lock = crate::machine::locks_dir(&config_root)
             .and_then(|dir| std::fs::File::create(dir.join(READING)))
             .map_err(not_told)?;
-        rustix::fs::flock(&lock, FlockOperation::NonBlockingLockShared)
-            .map_err(|_| "this machine's forge tokens are being removed".to_owned())?;
+        rustix::fs::flock(&lock, FlockOperation::NonBlockingLockShared).map_err(|why| {
+            if why == Errno::WOULDBLOCK {
+                "this machine's forge tokens are being removed".to_owned()
+            } else {
+                not_told(why.into())
+            }
+        })?;
         // Looked at under the lock: a token removed before this is not read with, and one removed
         // after it is waited for.
         let token = held().ok_or("this machine holds no token for this repo now")?;
@@ -410,7 +416,8 @@ pub(super) fn leave_to_read(config_root: &Path, project: &str, host: &str, repo_
             .map_err(not_told)?;
         Ok(InUse {
             called_off,
-            until: Box::new((lock, until)),
+            lock,
+            until: Box::new(until),
         })
     })
 }
@@ -419,8 +426,12 @@ pub(super) fn leave_to_read(config_root: &Path, project: &str, host: &str, repo_
 /// others from starting until the answer is dropped. Called once the tokens are gone, which ends
 /// each within [`LOOKS`]: what it had read, and the token, are in its memory until then.
 fn reads_ended(config_root: &Path) -> Result<Option<std::fs::File>, String> {
+    let not_told =
+        |why: io::Error| format!("whether git still reads with a token could not be told: {why}");
     let at = crate::machine::charterd(config_root).join(READING);
-    let lock = match std::fs::File::open(at) {
+    // For writing too: some file systems lock no other for one alone.
+    let opened = std::fs::File::options().read(true).write(true).open(at);
+    let lock = match opened {
         Ok(lock) => lock,
         // No git ever read here.
         Err(why)
@@ -431,14 +442,13 @@ fn reads_ended(config_root: &Path) -> Result<Option<std::fs::File>, String> {
         {
             return Ok(None);
         }
-        Err(why) => {
-            return Err(format!(
-                "whether git still reads with a token could not be told: {why}"
-            ));
-        }
+        Err(why) => return Err(not_told(why)),
     };
     let deadline = Instant::now() + READS_END;
-    while rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+    while let Err(why) = rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive) {
+        if why != Errno::WOULDBLOCK {
+            return Err(not_told(why.into()));
+        }
         if Instant::now() >= deadline {
             return Err("git still reads a repo with a token this machine held".to_owned());
         }
