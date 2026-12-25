@@ -8,14 +8,16 @@
 //! is its **Allow** and [`keep_chat_push_blocked`] its **Keep blocked**. Allow records the chat as
 //! the branch's owner at the commit the forge shows the person when they press
 //! ([`crate::forgewiring::branch_tip_as_the_person`]), never one the chat claimed, and the tip rule
-//! applies from there. Both are the window's alone (`WINDOW_ONLY`): a recorded owner is what lets
-//! a chat move a branch, so no link, no chat and no command line may press it.
+//! applies from there. Either press tells the chat its answer on its next turn, and wakes it if it
+//! waits ([`crate::chats::Chats::tell_outcome`], #10516). Both are the window's alone
+//! (`WINDOW_ONLY`): a recorded owner is what lets a chat move a branch, so no link, no chat and no
+//! command line may press it.
 //!
 //! [`PushAsks`]: purlis_core::windowonly::PushAsks
 
 use std::path::{Path, PathBuf};
 
-use purlis_core::askoutcome::Outcome;
+use purlis_core::askoutcome::{About, Answer, Outcome, Scope};
 use purlis_core::forge::route::HostScope;
 use purlis_core::windowonly::Control;
 
@@ -95,7 +97,9 @@ type TellTheChat<'a> = &'a dyn Fn(u32, Outcome);
 
 /// **The Allow press, given the window's proof** `scope` ([`HostScope::claim`], which no chat's
 /// process tree can make): without it nothing is read or recorded, and the ask still waits.
-/// With it, the core records the chat at the tip `tip` reads as the person.
+/// With it, the core records the chat at the tip `tip` reads as the person, and the chat is told
+/// it may push again (#10516). A refused press tells the chat nothing: its ask still waits, or
+/// was answered already.
 fn allowed(
     scope: Option<HostScope>,
     config_root: Option<PathBuf>,
@@ -105,7 +109,6 @@ fn allowed(
     tip: TipAsThePerson<'_>,
     tell: TellTheChat<'_>,
 ) -> Result<String, String> {
-    let _ = tell;
     let scope = scope.ok_or_else(|| "A chat is let push from the window alone.".to_owned())?;
     let config_root = config_root
         .ok_or_else(|| "purlis found no home directory to record the branch in".to_owned())?;
@@ -113,19 +116,32 @@ fn allowed(
         host,
         repo,
         repo_id,
+        branch,
         ..
     } = control
     else {
         return Err("This ask does not let a chat push.".to_owned());
     };
-    purlis_core::windowonly::let_chat_push(
+    let recorded = purlis_core::windowonly::let_chat_push(
         &scope,
         &config_root,
         root,
         session,
         control,
         &|_, _, branch| tip(&config_root, host, repo, *repo_id, branch),
-    )
+    )?;
+    tell(
+        session,
+        Outcome {
+            about: About::BranchPush {
+                repo: repo.clone(),
+                branch: branch.clone(),
+            },
+            // The record names this one chat.
+            answer: Answer::Allowed { scope: Scope::Chat },
+        },
+    );
+    Ok(recorded)
 }
 
 /// **Keep blocked**: the push stays refused, and the chat is not asked again.
@@ -149,15 +165,24 @@ pub async fn keep_chat_push_blocked(
     })
 }
 
-/// **The Keep blocked press**: the core puts the ask away for the chat's life.
+/// **The Keep blocked press**: the core puts the ask away for the chat's life, and the chat is
+/// told not to push the branch again (#10516). A refused press tells it nothing.
 fn kept_blocked(
     root: &Path,
     session: u32,
     control: &Control,
     tell: TellTheChat<'_>,
 ) -> Result<(), String> {
-    let _ = tell;
-    purlis_core::windowonly::keep_push_blocked(root, session, control)
+    purlis_core::windowonly::keep_push_blocked(root, session, control)?;
+    // The core keeps only a Let this chat push ask blocked, so this always matches.
+    if let Control::LetChatPush { repo, branch, .. } = control {
+        let about = About::BranchPush {
+            repo: repo.clone(),
+            branch: branch.clone(),
+        };
+        tell(session, crate::askoutcome::kept(about, None));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
