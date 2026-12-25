@@ -151,7 +151,7 @@ mod tests {
 
     #[test]
     fn a_chat_on_a_desktop_keeps_the_systems_temporary_folder() {
-        let here = place(Path::new("/home/op"), Path::new("/tmp"));
+        let here = place(Path::new("/nonexistent-home"), Path::new("/tmp"));
         assert_eq!(here.base(), Path::new("/tmp"));
     }
 
@@ -168,9 +168,9 @@ mod tests {
     fn a_chat_is_given_no_temporary_folder_its_programs_cannot_run_in() {
         let here = Place {
             runs_programs: false,
-            ..place(Path::new("/home/op"), Path::new("/tmp"))
+            ..place(Path::new("/nonexistent-home"), Path::new("/tmp"))
         };
-        assert_eq!(here.base(), Path::new("/home/op/.purlis-tmp"));
+        assert_eq!(here.base(), Path::new("/nonexistent-home/.purlis-tmp"));
     }
 
     #[test]

@@ -5492,7 +5492,7 @@ pub fn run() {
                 .telling_noticed({
                     let batches = batches.clone();
                     std::sync::Arc::new(move |told: stuck::ChatNoticed| {
-                        batches.tell(chatevents::ChatEvent::Noticed(told));
+                        batches.tell(chatevents::ChatEvent::Noticed(Box::new(told)));
                     })
                 })
                 // Each chat's router extension is asked with the app's one executor (SK-15b),

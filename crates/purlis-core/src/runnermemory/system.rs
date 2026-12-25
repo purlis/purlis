@@ -396,7 +396,8 @@ mod tests {
     fn this_machine_is_read() {
         let here = System::this();
         let memory = here.memory().unwrap();
-        assert!(memory.used > 0 && memory.used < memory.limit);
+        // Nothing is used where the free swap would hold all that is.
+        assert!(memory.used < memory.limit);
         let me = here
             .processes()
             .into_iter()

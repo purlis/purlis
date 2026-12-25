@@ -108,6 +108,7 @@ fn held(processes: &[Process], chats: &[(Owner, u32)]) -> u64 {
 
 #[test]
 fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_run_on() {
+    purlis_core::unsteered!();
     // 1 GiB keeps 256 MiB back, so three chats share 256 MiB each.
     let runner = Runner::of(1024 * MIB);
     let greedy = Chat::building(1, 25, 60);
@@ -154,11 +155,12 @@ fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_
     assert!(said.contains(&format!("pid {}", one.process.pid)), "{said}");
 }
 
-/// **The looks cost little** (#10429): said on stderr, so a CI log keeps the numbers, and held to
+/// **The looks cost little** (#10429): said on stderr, for one who runs it alone, and held to
 /// more than they take. In a sandboxed chat every file opened is checked first, which costs far more
 /// than reading it, and the host pays none of that: the room left here is for a chat that runs this.
 #[test]
 fn the_looks_cost_a_small_part_of_one_cpu() {
+    purlis_core::unsteered!();
     let cpu = || {
         use rustix::time::{ClockId, clock_gettime};
         let spent = clock_gettime(ClockId::ThreadCPUTime);
