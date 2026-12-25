@@ -70,6 +70,10 @@ fn every_doing() -> Vec<Doing> {
             workspace: word(),
             persona: word(),
         },
+        Doing::StartChat {
+            project: word(),
+            words: word(),
+        },
         Doing::Mark {
             project: word(),
             item: word(),
@@ -574,6 +578,27 @@ fn a_client_before_1_6_is_sent_nothing_of_a_screen() {
     assert_eq!(history.clone().known_at(6), Some(history));
 }
 
+/// The project that takes a start and the chat an action started are sent to a client of 1.7 whole,
+/// and to one before without what says so.
+#[test]
+fn a_client_before_1_7_is_sent_nothing_of_a_start() {
+    let recorded = |has: &str| -> FromHome {
+        let line = RECORDED
+            .lines()
+            .find(|line| line.starts_with("{\"change\"") && line.contains(has))
+            .unwrap_or_else(|| panic!("no recorded {has}"));
+        serde_json::from_str(line).expect(line)
+    };
+    for (field, kept) in [("\"starts\"", "\"purlis\""), ("\"action\"", "\"running\"")] {
+        let frame = recorded(field);
+        assert_eq!(frame.clone().known_at(7), Some(frame.clone()));
+        let at_1_6 = frame.known_at(6).expect("a 1.6 phone knows its kind");
+        let at_1_6 = serde_json::to_string(&at_1_6).unwrap();
+        assert!(!at_1_6.contains(field), "{at_1_6}");
+        assert!(at_1_6.contains(kept), "{at_1_6}");
+    }
+}
+
 /// **A client has no way to type into a terminal** (ADR 0139 §2, step one). Every frame it can
 /// send and every action it can ask for is named here, with whether its words reach a terminal: a
 /// kind added does not compile until it is, and one that types is the decision of another ADR.
@@ -582,7 +607,7 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
     fn types(doing: &Doing) -> bool {
         match doing {
             // Words the home hands the chat as a message, never keys on its terminal.
-            Doing::Reply { .. } | Doing::Send { .. } => false,
+            Doing::Reply { .. } | Doing::Send { .. } | Doing::StartChat { .. } => false,
             Doing::Answer { .. }
             | Doing::Stop { .. }
             | Doing::StartAgain { .. }
