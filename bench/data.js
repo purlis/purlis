@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798238963167,
+  "lastUpdate": 1798239901126,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87024,6 +87024,48 @@ window.BENCHMARK_DATA = {
             "value": 101.99884750000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.959, 101.648, 101.999, 102.177, 102.321 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d5a4ce2ece95b981dd04f09df161eacc38ec466c",
+          "message": "Keep a phone conversation's masked text until a new value is learned (#10349) (#10476)\n\n* Tests first: a page read again asks the masks nothing (#10349)\n\nThe counter says how many texts were handed to the masks. A page read twice with no new value asks them again today, and a value remembered while a page is being masked is not masked in the entries already gone over.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEHBFZ6XQMHZKN8N2ZY41Z\nPurlis-Persona: steward\n\n* Keep a conversation's masked text until a new value is learned (#10349)\n\nA read keeps what the masks made of each entry with the generation it was made under, and the next read takes it only while that generation stands. The masks always go over the entry's own text. A page is of one generation: it is masked afresh where that moves meanwhile. Masked text kept beside an entry is never longer than the entry, and at most 4 MiB over all chats.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEHBFZ6XQMHZKN8N2ZY41Z\nPurlis-Persona: steward\n\n* Tests: each way what the masks know changes has a phone's page masked again (#10349)\n\nA value a chat tells, a chat that closes, a closed chat's values let go of, and a value that could\nnot be remembered each move the generation. Entries already read are masked again by the generation\nthat really stands, and what a slower read keeps under an older one is not read under a newer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPTHERKJTG6V48WVGRV61G6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T22:13:28Z",
+          "tree_id": "b8f3ce4e89311fa7145b9580ff565fb2428ede54",
+          "url": "https://github.com/purlis/purlis/commit/d5a4ce2ece95b981dd04f09df161eacc38ec466c"
+        },
+        "date": 1798239881745,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.37127999999999994,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.357, 0.365, 0.371, 0.373, 0.404 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.401579,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.264, 16.392, 16.402, 16.479, 16.831 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.582626,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.117, 101.262, 101.583, 101.726, 101.822 ms"
           }
         ]
       }
