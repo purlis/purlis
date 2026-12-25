@@ -10,14 +10,13 @@ use super::*;
 /// What a chat of `harness` on Linux is started with, and its confinement.
 fn started_line(harness: Harness, program: &str) -> (Line, Confinement) {
     let mut it = started_as(harness, Os::Linux, Some("dev"));
-    // Claude Code starts only on a profile's folder purlis can hold.
+    // Each starts only on a profile's folder purlis can hold, and Codex on a sandbox-only one.
     let config = tempfile::tempdir().expect("a profile's folder");
-    if harness == Harness::ClaudeCode {
-        it.applied.on_profile(&signin::ProfileFolders {
-            config: Some(config.path().canonicalize().expect("a real path")),
-            ..signin::ProfileFolders::default()
-        });
-    }
+    it.applied.on_profile(&signin::ProfileFolders {
+        config: Some(config.path().canonicalize().expect("a real path")),
+        sandbox_only: (harness == Harness::Codex).then(|| "dev".to_owned()),
+        ..signin::ProfileFolders::default()
+    });
     let confinement = it.applied.confine().expect("confined").expect("a proxy");
     let line = it
         .applied

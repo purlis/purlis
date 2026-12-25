@@ -1380,7 +1380,8 @@ fn each_home_purlis_keeps_moved_outside_the_runners_home_keeps_no_runner() {
 }
 
 /// A pool's chats have their temporary folders in its runner's home (#10429): as temporary there as
-/// in `/tmp`, so what one holds keeps no runner, and a file beside that folder still does.
+/// in `/tmp`, so what one holds keeps no runner, as nothing hidden in the home does. A file the
+/// person would look for there still does.
 #[cfg(unix)]
 #[test]
 fn a_chats_temporary_folder_in_the_home_keeps_no_runner() {
@@ -1403,8 +1404,8 @@ fn a_chats_temporary_folder_in_the_home_keeps_no_runner() {
     };
     assert_eq!(looked_through(), Vec::<String>::new());
 
-    std::fs::write(home.join(".purlis-tmp-notes"), "written\n").unwrap();
-    assert!(says(&looked_through(), ".purlis-tmp-notes"));
+    std::fs::write(home.join("notes.md"), "written\n").unwrap();
+    assert!(says(&looked_through(), "notes.md"));
 }
 
 /// Makes each of `folders` in `root` one the runner's user can't write in, and gives them back.
