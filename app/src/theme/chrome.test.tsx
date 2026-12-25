@@ -836,9 +836,7 @@ const DIALOGS: Opened[] = [
           onLook={nothing}
         />,
       );
-      await userEvent.click(
-        screen.getByRole("button", { name: "Remove pairing with Studio Mac…" }),
-      );
+      await userEvent.click(screen.getByRole("button", { name: "Remove pairing…" }));
     },
   },
   {
