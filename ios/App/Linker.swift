@@ -49,16 +49,24 @@ final class Linker {
     }
 
     /// **What the page has yet to take of the conversation it follows** (#10351): every batch
-    /// matters, so each is held until the page asks for what is after it.
+    /// matters, so each is held until the page asks for what is after it. Past `most` they are let
+    /// go of, and the conversation is followed afresh once the page asks: its new start takes the
+    /// place of them all.
     struct Conversation {
         /// The most batches held for a page that takes none.
         static let most = 32
 
         /// Which follow it is: none is 0.
         var follow = 0
+        var chat = ""
         var version = 0
-        /// The page's `FollowSaid`s, oldest first: the last is number `version`.
-        var said: [[String: Any]] = []
+        /// The page's `FollowSaid`s not taken yet, oldest first, each with its number: the last ever
+        /// said is number `version`.
+        var waiting: [(number: Int, said: [String: Any])] = []
+        /// Whether batches were let go of, and no start has taken their place yet.
+        var lacksSome = false
+
+        var said: [[String: Any]] { waiting.map(\.said) }
 
         static var ended: [String: Any] { ["is": "ended"] }
     }
@@ -301,7 +309,7 @@ final class Linker {
     /// number: what it says is heard by `nextOf`.
     func converse(chat: String, since: String?) -> Int {
         conversations += 1
-        conversation = Conversation(follow: conversations)
+        conversation = Conversation(follow: conversations, chat: chat)
         if let client {
             took(client.follow(chat: chat, since: since))
         } else {
@@ -314,6 +322,10 @@ final class Linker {
     /// What the follow `follow` said past `after`, once it has said something. The page has taken
     /// what is before it. A follow replaced or over says it ended.
     func nextOf(follow: Int, after: Int) async -> Conversation {
+        if follow == conversation.follow, conversation.lacksSome, let client {
+            conversation.lacksSome = false
+            took(client.follow(chat: conversation.chat, since: nil))
+        }
         if let now = batches(past: after, of: follow) { return now }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated { readers.append((follow, after, continuation)) }
@@ -330,24 +342,40 @@ final class Linker {
 
     private func batches(past after: Int, of follow: Int) -> Conversation? {
         guard follow == conversation.follow else {
-            return Conversation(follow: follow, version: after + 1, said: [Conversation.ended])
+            return Conversation(
+                follow: follow, version: after + 1, waiting: [(after + 1, Conversation.ended)])
         }
-        let new = conversation.version - after
-        guard new > 0 else { return nil }
-        conversation.said = Array(conversation.said.suffix(new))
-        return conversation
+        conversation.waiting.removeAll { $0.number <= after }
+        return conversation.waiting.isEmpty ? nil : conversation
     }
 
     /// Takes what the conversation followed says next.
     func converses(_ said: [String: Any]) {
         guard conversation.follow != 0 else { return }
-        // A new start, and word that nothing may be shown, replace whatever the page has yet to
-        // take: it is not to be drawn any more.
-        if let kind = said["is"] as? String, kind == "start" || kind == "withheld" {
-            conversation.said = []
+        var said = said
+        switch said["is"] as? String {
+        case "start", "withheld":
+            // They replace whatever the page has yet to take: it is not to be drawn any more.
+            conversation.waiting = []
+            conversation.lacksSome = false
+        case "moved":
+            if conversation.lacksSome { return }
+            let rest = conversation.waiting.filter { $0.said["is"] as? String != "moved" }
+            if conversation.waiting.count - rest.count >= Conversation.most {
+                // A start not taken yet stays: what the page draws is to go.
+                conversation.waiting = rest
+                conversation.lacksSome = true
+                return
+            }
+        case let kind:
+            // The follow is over. A chat gone is told as whole, which it is not where some of it
+            // was let go of: the page then reads it by page.
+            if conversation.lacksSome, kind == "gone" { said = ["is": "refused"] }
+            conversation.lacksSome = false
         }
-        conversation.version += 1
-        conversation.said.append(said)
+        let number = conversation.version + 1
+        conversation.version = number
+        conversation.waiting.append((number: number, said: said))
         tellReaders()
     }
 

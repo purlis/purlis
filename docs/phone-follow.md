@@ -71,6 +71,9 @@ is none is left out. An entry of a kind the phone does not know is left out as i
 | `refused` | Keeps them, marked as not live, and [reads by page](#7-older-phones-homes-and-windows) | over |
 | `gone` | Keeps them, and says the chat has ended | over |
 
+After `forget_conversations`, `refused` and `gone` drop them where no `start` came since
+([section 3](#3-when-the-home-learns-a-value)).
+
 - **A follow is always answered**, if only by a `moved` with no entries. That first answer is when the
   phone stops saying that what it shows is not live.
 - **`id` is the phone's**, never used twice on a link. The phone passes over a frame for another `id`,
@@ -139,8 +142,9 @@ does not wait for the batch before to be taken.
 | A conversation the phone keeps in memory and does not follow | Dropped at `forget_conversations` |
 
 **`forget_conversations`** is an ordinary change of the snapshot's stream, with a revision, so a phone
-that comes back from its cursor is sent it. It drops every conversation held but the one followed. A
-new snapshot does the same. **After ten minutes without a link the phone lets go of what it holds of
+that comes back from its cursor is sent it. It drops every conversation held but the one followed, whose
+words stand until the `start` that takes their place. Where that follow is over (`gone`, `refused`)
+before a `start` or `open_on_your_computer` came, they are dropped then. A new snapshot does the same. **After ten minutes without a link the phone lets go of what it holds of
 conversations**, as ruled that day. The phone keeps conversations in the page's memory only (#10350): none is
 written on the phone, as ruled on 2026-12-24, and #10366 waits.
 
@@ -185,6 +189,7 @@ takes its place. The host refuses a second `moved`, as it would lose the first.
 | Follows a phone may begin | 60 in a minute over all its links, then `refused` |
 | One batch | 50 entries and 64 KiB of text, as a page |
 | Batches held by the host for a link | 1, and the one being written |
+| Batches the app holds for a page that takes none | 32, then it follows afresh once the page asks |
 | Read slots taken | 0. The two stay for earlier pages, reports, changes and history |
 | Actions at work taken | 0 of 8 |
 
@@ -193,7 +198,7 @@ the snapshot, then the conversation, then the screen. The link looks again after
 waits behind one batch at most.
 
 **A quiet window is still there.** With nothing sent for 5 seconds the window says so to the host,
-which sends the phone nothing. A window silent for 15 seconds is taken as gone, and the phone is told
+which sends the phone nothing. It says so too each time it makes a batch again. A window silent for 15 seconds is taken as gone, and the phone is told
 `refused`. That clock stands still while the host holds a batch, as then the window waits on the host.
 These are the screen's numbers (ADR 0139).
 

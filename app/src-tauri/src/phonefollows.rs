@@ -24,7 +24,8 @@
 //! **It only reads.** Nothing here writes to a chat, answers it or types into it.
 //!
 //! A conversation where nothing moves still asks whether it is followed ([`ASKS_AGAIN`]), as a
-//! screen does (`phonescreens`).
+//! screen does (`phonescreens`). So does a batch each time it is made again, as the host takes a
+//! window that is silent for long as gone.
 
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::{Duration, Instant};
@@ -324,7 +325,13 @@ fn follow_masked_by(
             },
         }
         knew = seen::generation();
-        let made = makes(conversation, at.as_ref(), mask);
+        let made = makes(conversation, at.as_ref(), mask, &|| {
+            // The host's answer to this would be taken for the answer to a batch before it, and
+            // while that waits on the phone's link the host counts no silence.
+            if !following.waits_for_an_answer() {
+                following.sends(sends, PhoneConversation::Unchanged {});
+            }
+        });
         // Asked as the batch is ready, so none is sent of a chat no phone reads by then.
         if let Some(why) = conversation.why_not() {
             if why == (PhoneConversation::Gone {}) {
@@ -367,11 +374,13 @@ fn follow_masked_by(
 const NOT_TAKEN: &str = "purlis's window on your computer could not send this chat";
 
 /// The next batch for a reader at `since`, taken and masked: made again where this process learned a
-/// value meanwhile, at most [`MADE_AT_MOST`] times.
+/// value meanwhile, at most [`MADE_AT_MOST`] times. `at_work` is called before each time but the
+/// first: all of them may take longer than the host waits for a word from a window.
 fn makes(
     conversation: &dyn Conversation,
     since: Option<&Cursor>,
     mask: &mut dyn FnMut(TakenToFollow, Instant) -> Batch,
+    at_work: &dyn Fn(),
 ) -> Made {
     for _ in 0..MADE_AT_MOST {
         let Some(taken) = conversation.takes(since) else {
@@ -379,7 +388,7 @@ fn makes(
         };
         match mask(taken, Instant::now() + MASKED_WITHIN) {
             Batch::Whole(followed) => return batch(conversation, followed),
-            Batch::Learned => {}
+            Batch::Learned => at_work(),
             Batch::TooSlow => return Made::Withheld,
         }
     }
