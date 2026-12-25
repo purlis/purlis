@@ -300,14 +300,17 @@ fn a_move_onto_a_commit_whose_history_is_not_there_is_refused_and_nothing_moves(
     receive(&world.runner, Some(&cut), &sent.refs, None).expect_err("its cut is not named");
     git(&world.runner, &["cat-file", "-e", &tip]);
 
-    let root = git(&world.desktop, &["rev-parse", "main"]);
+    // Work that brings nothing the tip stands on: `main` would, and the move would be right to go.
+    let identity = ["-c", "user.name=Test", "-c", "user.email=test"];
+    let alone = ["commit-tree", "-m", "alone", "main^{tree}"];
+    let alone = git(&world.desktop, &[&identity[..], &alone[..]].concat());
     let snapshot = format!("{SNAPSHOTS}fix");
-    git(&world.desktop, &["update-ref", &snapshot, &root]);
+    git(&world.desktop, &["update-ref", &snapshot, &alone]);
     let work = scratch.join("work.bundle");
     let into = work.to_str().unwrap();
     git(&world.desktop, &["bundle", "create", "-q", into, &snapshot]);
 
-    for (bundle, work) in [(None, &tip), (Some(work.as_path()), &root)] {
+    for (bundle, work) in [(None, &tip), (Some(work.as_path()), &alone)] {
         let named =
             [(format!("{HEADS}fix"), &tip), (snapshot.clone(), work)].map(|(name, oid)| Ref {
                 name,
