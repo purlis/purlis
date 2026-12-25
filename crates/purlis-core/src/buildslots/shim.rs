@@ -74,6 +74,15 @@ pub const FIRST_ANSWER_WITHIN: Duration = Duration::from_secs(10);
 /// uncounted (#9579's re-review).
 pub const QUIET_AT_MOST: Duration = Duration::from_secs(5 * 60);
 
+/// How often a waiting build whose place has not changed says that it still waits, and for how
+/// long (#10468): its log then tells a long wait from a build that is gone.
+pub const STILL_WAITS_EVERY: Duration = Duration::from_secs(10 * 60);
+
+/// How often a running build says that it still runs, and for how long (#10468): cargo prints
+/// nothing while it compiles one large crate, which took over an hour on a machine out of
+/// memory, and a chat that read its quiet log as a hang stopped a build that was working.
+pub const STILL_RUNS_EVERY: Duration = Duration::from_secs(30 * 60);
+
 /// The mark, in the chat's temp folder, that it was told once already that it builds unslotted.
 pub const TOLD_UNSLOTTED: &str = "purlis-build-slot.unslotted";
 
@@ -429,6 +438,9 @@ pub struct Asking<'a> {
     pub first_answer_within: Duration,
     /// How long it waits with the host silent, from the host's last line ([`QUIET_AT_MOST`]).
     pub quiet_at_most: Duration,
+    /// How often a build whose place has not changed says that it still waits
+    /// ([`STILL_WAITS_EVERY`]).
+    pub still_waits_every: Duration,
 }
 
 /// **What the asking came to**: how wide to build and how, why where it is unslotted, and the
@@ -650,6 +662,8 @@ pub struct Build {
     /// held back, and shown only where the build fails, because the run half prints every
     /// message again.
     pub holds_build_output: bool,
+    /// How often the build half says that it still runs ([`STILL_RUNS_EVERY`]).
+    pub still_runs_every: Duration,
 }
 
 /// **How a build ended**, for the process that ran it to end the same way.
@@ -1000,6 +1014,7 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
         shape: Shape::of_this_machine(),
         forwards_signals: true,
         holds_build_output: json,
+        still_runs_every: STILL_RUNS_EVERY,
     };
     let socket = env(crate::hookwire::SOCKET_ENV).filter(|socket| !socket.is_empty());
     let chat = env(crate::hookwire::CHAT_ENV)
@@ -1017,6 +1032,7 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
                 reconnects_for: RECONNECTS_FOR,
                 first_answer_within: FIRST_ANSWER_WITHIN,
                 quiet_at_most: QUIET_AT_MOST,
+                still_waits_every: STILL_WAITS_EVERY,
             };
             run(&build, Some(&mut asking), &mut say)
         }
