@@ -11,7 +11,7 @@
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { expect, fn, screen, waitFor, within } from "storybook/test";
+import { expect, fn, screen, spyOn, waitFor, within } from "storybook/test";
 import { Button } from "../ui/button/Button";
 import {
   atAPhonesTextSize,
@@ -23,6 +23,7 @@ import {
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { Phone } from "./Phone";
 import {
   GROUPED,
@@ -34,6 +35,7 @@ import {
   sampleHome,
   sampleUnlock,
   SHOWN,
+  STARTS,
   TROUBLED,
   withAsks,
 } from "./sample";
@@ -80,7 +82,11 @@ async function expectFingersTargets() {
   for (const one of document.querySelectorAll<HTMLElement>(pressed)) {
     const box = one.getBoundingClientRect();
     if (box.width === 0) continue;
-    await expect(Math.min(box.height, box.width)).toBeGreaterThanOrEqual(44);
+    // A control drawn smaller than a finger takes a press over the room its `::after` covers.
+    const past = getComputedStyle(one, "::after");
+    const height = Math.max(box.height, parseFloat(past.blockSize) || 0);
+    const width = Math.max(box.width, parseFloat(past.inlineSize) || 0);
+    await expect(Math.min(height, width)).toBeGreaterThanOrEqual(44);
   }
 }
 
@@ -811,6 +817,109 @@ export const Settings: Story = {
       () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
       "Settings opens again",
     );
+  },
+};
+
+/** Opens New chat from the Chats tab by the keyboard, and writes its first message. */
+async function writeANewChat(keys: Keys) {
+  await toChats(keys);
+  const start = screen.getByRole("button", { name: "New chat" });
+  start.focus();
+  await untilFocused(() => start, "the New chat button");
+  await keys.keyboard("{Enter}");
+  await untilFocused(
+    () => screen.getByRole("heading", { level: 2, name: "New chat" }),
+    "New chat opens with the keyboard on its heading",
+  );
+  const page = within(screen.getByRole("region", { name: "New chat" }));
+  await keys.tab();
+  await untilFocused(
+    () => page.getByRole("button", { name: /Project/ }),
+    "the project comes first",
+  );
+  expectFocusInSight();
+  await keys.tab();
+  await untilFocused(() => page.getByRole("textbox", { name: "Message" }), "then the message");
+  await keys.keyboard("Fix the broken links in the footer");
+  await keys.tab();
+  await untilFocused(() => page.getByRole("button", { name: "Start chat" }), "then Start chat");
+  expectFocusInSight();
+  return page;
+}
+
+/**
+ * **Starting a chat** (#9914): New chat is on the Chats tab where the computer takes a start from
+ * a phone. The project, then the first message, then Start chat. Drawn ready to start.
+ */
+export const ANewChat: Story = {
+  args: { shown: STARTS },
+  play: async ({ userEvent }) => {
+    await writeANewChat(userEvent);
+    await expectFingersTargets();
+  },
+};
+
+/** A start the computer refused: why, under the message, which is kept. */
+export const ANewChatNotStarted: Story = {
+  args: {
+    shown: STARTS,
+    home: sampleHome({
+      act: () =>
+        Promise.resolve({
+          class: "nothing_done",
+          outcome: {
+            refused: {
+              why: "the harness profile 'work' is not approved on your computer. Start a chat on it there once to approve it",
+            },
+          },
+        }),
+    }),
+  },
+  play: async ({ userEvent }) => {
+    const page = await writeANewChat(userEvent);
+    await userEvent.keyboard("{Enter}");
+    await page.findByText(/^Your computer didn't start it/);
+    await expect(page.getByRole("textbox", { name: "Message" })).toHaveValue(
+      "Fix the broken links in the footer",
+    );
+  },
+};
+
+/**
+ * A chat the computer started and has not listed yet, once it was waited for: what the screen
+ * says, and Go to Chats. Its wait is let pass at once, so its picture is of this alone.
+ */
+export const ANewChatNotListedYet: Story = {
+  args: { shown: STARTS },
+  play: async ({ userEvent }) => {
+    const page = await writeANewChat(userEvent);
+    const later = window.setTimeout.bind(window);
+    const waits = spyOn(window, "setTimeout").mockImplementation(((
+      run: () => void,
+      ms?: number,
+      ...rest: unknown[]
+    ) => later(run, ms === LISTED_WITHIN ? 0 : ms, ...rest)) as typeof window.setTimeout);
+    try {
+      await userEvent.keyboard("{Enter}");
+      await page.findByText(/hasn't listed it yet/);
+    } finally {
+      waits.mockRestore();
+    }
+    const go = page.getByRole("button", { name: "Go to Chats" });
+    go.focus();
+    await untilFocused(() => go, "Go to Chats takes the keyboard");
+    expectFocusInSight();
+    await expectFingersTargets();
+  },
+};
+
+/** New chat at an accessibility text size: nothing is cut, and Start chat stays in reach. */
+export const ANewChatAtAnAccessibilityText: Story = {
+  args: { shown: STARTS },
+  decorators: [atAPhonesTextSize(PHONE_BODIES.accessibility)],
+  play: async ({ userEvent }) => {
+    await writeANewChat(userEvent);
+    await expectFingersTargets();
   },
 };
 

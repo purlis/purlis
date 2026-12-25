@@ -5624,6 +5624,42 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                         .await;
                 });
             }
+            // A chat a phone asks for (#9914): started off the runtime, since it reads the
+            // project and starts a program.
+            Told::Pushed(Pushed::StartForAPhone(asked)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&asked.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let client = Arc::clone(&client);
+                tokio::spawn(async move {
+                    use purlis_session_protocol::asks::AskOutcome;
+                    let (question, action) = (asked.question, asked.action.clone());
+                    let (outcome, chat) = match here.clone() {
+                        Some(here) => crate::off_the_window_background(
+                            "a_start_from_a_phone",
+                            "starting a chat the person asked for on their phone",
+                            move || Ok(here.start_for_a_phone(&asked)),
+                        )
+                        .await
+                        .unwrap_or((AskOutcome::NotKnown {}, None)),
+                        None => (AskOutcome::Gone {}, None),
+                    };
+                    let said = Command::PhoneStarted {
+                        question,
+                        action,
+                        outcome,
+                        chat,
+                    };
+                    // This link may have ended while the chat was starting: said on the next.
+                    let unsaid = client
+                        .call(said.clone())
+                        .await
+                        .is_err_and(|why| why.refusal().is_none());
+                    if let (true, Some(here)) = (unsaid, here) {
+                        here.says_later(said);
+                    }
+                });
+            }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
             // The paired phones: the window asks for them where it shows them (#9758).

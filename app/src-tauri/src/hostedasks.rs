@@ -21,7 +21,8 @@ use purlis_session_protocol::asks::{
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, WatchForAPhone,
+    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, StartForAPhone,
+    WatchForAPhone,
 };
 use purlis_session_protocol::session::{self, Answer, Command};
 
@@ -89,6 +90,12 @@ pub(crate) trait AsksHere: Send + Sync {
     /// is gone.
     fn mark_for_a_phone(&self, _mark: &MarkForAPhone, _asks_of_its_chat: &[String]) -> AskOutcome {
         AskOutcome::Gone {}
+    }
+
+    /// **Starts the chat a phone asks for** in the project (#9914), and says its number once it
+    /// runs. A side that starts none says the project is gone.
+    fn start_for_a_phone(&self, _asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        (AskOutcome::Gone {}, None)
     }
 }
 
@@ -164,6 +171,9 @@ pub(crate) struct AsksInTheHost {
     summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
     /// Whether the host said a phone is paired, and when it said so.
     paired: Mutex<Option<(bool, std::time::Instant)>>,
+    /// What starts for phones came to that the host was not told, as the link they were handed
+    /// over ended first (#9914): each said on the next link to it.
+    unsaid: Mutex<Vec<Command>>,
 }
 
 impl AsksInTheHost {
@@ -247,6 +257,7 @@ impl AsksInTheHost {
                     let Some(asks) = summaries.upgrade() else {
                         return;
                     };
+                    asks.says_what_was_unsaid(|| reach_now(&asks));
                     asks.give_summary(|| reach_now(&asks));
                 }
             });
@@ -340,6 +351,33 @@ impl AsksInTheHost {
         }
     }
 
+    /// Keeps `said`, what a start for a phone came to, for the host's next link: the link it was
+    /// handed over ended before the host took it.
+    pub(crate) fn says_later(&self, said: Command) {
+        lock(&self.unsaid).push(said);
+    }
+
+    /// **Tells the host what each start for a phone came to that it was not told** (#9914), so the
+    /// start ends in its event log and the phone finds its chat. Kept again where the host is not
+    /// reached; one it refuses is kept no more.
+    pub(crate) fn says_what_was_unsaid<H: Host>(&self, host: impl FnOnce() -> Option<H>) {
+        if lock(&self.unsaid).is_empty() {
+            return;
+        }
+        let Some(host) = host() else { return };
+        // Taken before the loop, so the list is not held while the host is asked or one is kept again.
+        let unsaid = std::mem::take(&mut *lock(&self.unsaid));
+        for said in unsaid {
+            // No code is a host that did not answer, or a link that ended.
+            if host
+                .call(said.clone(), TAKEN_WITHIN)
+                .is_err_and(|refused| refused.code.is_empty())
+            {
+                self.says_later(said);
+            }
+        }
+    }
+
     /// Whether `host` said a phone is paired with it, asked again once what it said is old.
     fn a_phone_is_paired<H: Host>(&self, host: &H) -> bool {
         let mut paired = lock(&self.paired);
@@ -390,6 +428,15 @@ impl AsksInTheHost {
         match self.here() {
             Some(here) => here.mark_for_a_phone(mark, &asks),
             None => AskOutcome::Gone {},
+        }
+    }
+
+    /// **Starts the chat for a phone the host handed this window** (#9914), on the project's own
+    /// side ([`AsksHere::start_for_a_phone`]).
+    pub(crate) fn start_for_a_phone(&self, asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        match self.here() {
+            Some(here) => here.start_for_a_phone(asked),
+            None => (AskOutcome::Gone {}, None),
         }
     }
 

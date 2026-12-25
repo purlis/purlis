@@ -54,6 +54,7 @@
 
 mod of_phone_reads;
 mod of_phone_screens;
+mod of_phone_starts;
 mod of_phones;
 #[cfg(target_os = "linux")]
 mod taking_over;
@@ -800,6 +801,9 @@ struct Inner {
     /// The longest a start on a relayed runner takes (#7187): [`START_WITHIN`] unless a test
     /// holds it shorter.
     start_within: OnceLock<std::time::Duration>,
+    /// How long a phone's start is waited for (#9914): `of_phone_starts::STARTED_WITHIN` unless a
+    /// test holds it shorter.
+    phone_start_within: OnceLock<std::time::Duration>,
     /// Until when a start waits for each runner asked to run again (#4403), by `<pool>/<runner>`:
     /// a wake is one word on its Claim, and every link's start waits for that one wake.
     waking: Mutex<HashMap<String, std::time::Instant>>,
@@ -867,6 +871,8 @@ struct State {
     /// The phones' reads handed to a window and not yet answered, and what each window says a
     /// phone's screens show of its projects (#9913).
     phone_reads: of_phone_reads::Reads,
+    /// The chats phones start, handed to a window (#9914).
+    phone_starts: of_phone_starts::Starts,
     /// The screens phones watch (#9918).
     phone_screens: of_phone_screens::Watches,
     /// The window that started this host, if one did.
@@ -921,6 +927,8 @@ struct Subscriber {
     at_a_phone: bool,
     /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
     marks: bool,
+    /// Whether its link starts a chat a phone asks for (1.126, #9914): a window's.
+    starts: bool,
 }
 
 /// A chat's confinement the host holds (#1999), whose it is, and who may act on it (#2444).
@@ -1526,6 +1534,7 @@ impl Hosting {
                 runs_again: OnceLock::new(),
                 link_down_wait: OnceLock::new(),
                 start_within: OnceLock::new(),
+                phone_start_within: OnceLock::new(),
                 waking: Mutex::default(),
                 runners,
                 unattended: crate::unattended::Links::default(),
@@ -1776,6 +1785,22 @@ impl Hosting {
     pub fn starting_within(self, within: std::time::Duration) -> Hosting {
         let _ = self.inner.start_within.set(within);
         self
+    }
+
+    /// This host, a phone's start waited for `within` alone: a test's.
+    #[cfg(test)]
+    pub(crate) fn waiting_for_a_phones_start(self, within: std::time::Duration) -> Hosting {
+        let _ = self.inner.phone_start_within.set(within);
+        self
+    }
+
+    /// How long a phone's start is waited for (#9914).
+    fn start_for_a_phone_within(&self) -> std::time::Duration {
+        self.inner
+            .phone_start_within
+            .get()
+            .copied()
+            .unwrap_or(of_phone_starts::STARTED_WITHIN)
     }
 
     /// The longest a start on a relayed runner takes (#7187).
@@ -3284,6 +3309,7 @@ impl Hosting {
             }
             // Its window went while it was being started: ended once it is listed, below.
             let windowless = ends_with_its_window && state.windows.is_empty();
+            state.phone_starts.began(&at.project, number, &program);
             state.programs.insert(
                 program.clone(),
                 Hosted {
@@ -5688,6 +5714,27 @@ impl session::Host for Hosting {
                     .marked(link_of(peer), question, outcome);
                 Ok(Answer::Done)
             }
+            Command::PhoneStarted {
+                question,
+                action,
+                outcome,
+                chat,
+            } => {
+                let late = self
+                    .state()
+                    .phone_starts
+                    .said(question, &action, outcome, chat);
+                // The phones' view names the action on its chat.
+                self.inner.changed.notify_one();
+                if let Some(late) = late {
+                    let hosting = self.clone();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        hosting.records_a_late_end(&late);
+                    })
+                    .await;
+                }
+                Ok(Answer::Done)
+            }
             Command::FollowAsks { since } => self.follow_asks(since.as_ref(), peer),
             Command::Phones => self.phones_now().await,
             Command::RemovePhone { device } => self.remove_phone(device, peer.scope()).await,
@@ -5781,6 +5828,8 @@ impl session::Host for Hosting {
             state.deliveries.link_gone(link_of(peer));
             // A read it took and did not answer, and what it said of its projects (#9913).
             state.phone_reads.link_gone(link_of(peer));
+            // A chat it was starting for a phone: it says that end on its next link (#9914).
+            state.phone_starts.link_gone(link_of(peer), Instant::now());
             // A screen it showed a phone: nothing shows it now (#9918).
             state.phone_screens.link_gone(link_of(peer));
         }
@@ -5858,6 +5907,8 @@ impl session::Host for Hosting {
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),
                 marks: peer.version() >= session::KEEPS_PHONE_MARKS
+                    && peer.scope().may(Power::HoldAsks),
+                starts: peer.version() >= session::STARTS_FOR_PHONES
                     && peer.scope().may(Power::HoldAsks),
             });
             // What it is told from now on is what moved: so first, where it is not the default.

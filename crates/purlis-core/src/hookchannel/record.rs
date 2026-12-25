@@ -108,7 +108,8 @@ impl purlis_host::Record for EventLog {
 
     /// **What a paired phone did** (#9758, ADR 0136 §6): the phone's device id, as its keys proved
     /// it, and, for an action, its id, its kind, the id of what it names, what it chose and the
-    /// class of what it came to. Never a word the phone sent, nor a pairing's code or number. The
+    /// class of what it came to. A chat it started that the host cannot name is said to be
+    /// `unnamed`, never guessed at. Never a word the phone sent, nor a pairing's code or number. The
     /// person is this machine's own.
     fn phone(&self, event: &purlis_host::PhoneEvent<'_>) -> Result<(), String> {
         use purlis_host::PhoneEvent;
@@ -134,6 +135,7 @@ impl purlis_host::Record for EventLog {
                 action,
                 act,
                 on,
+                unnamed,
                 choice,
                 outcome,
                 unwritten,
@@ -145,6 +147,7 @@ impl purlis_host::Record for EventLog {
                     "action": action,
                     "act": act,
                     "on": on,
+                    "unnamed": unnamed,
                     "choice": choice.map(purlis_host::Choice::word),
                     "came_to": outcome.class(),
                     "unwritten": unwritten,

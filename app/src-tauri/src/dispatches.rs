@@ -106,14 +106,14 @@ pub(crate) fn folder(root: &Path, cwd: &Path) -> String {
 pub(crate) fn opened(held: &Held, id: Option<String>, opening: Opening) {
     let now = jiff::Timestamp::now();
     let brief = opening.brief.clone();
-    let on = where_it_runs(held, opening.worker.chat.chat);
-    let written = match id {
-        Some(id) => dispatchrecord::open_on(held.root(), id, opening, Some(&on), now),
-        None => {
-            let id = dispatchrecord::mint();
-            dispatchrecord::open_on(held.root(), id, opening, Some(&on), now)
-        }
-    };
+    let started = opening.worker.chat.chat;
+    let on = where_it_runs(held, started);
+    let from_a_phone = held
+        .chats()
+        .recorded_chat(started)
+        .is_some_and(|chat| chat.from_a_phone);
+    let id = id.unwrap_or_else(dispatchrecord::mint);
+    let written = dispatchrecord::open_on(held.root(), id, opening, Some(&on), from_a_phone, now);
     match written {
         // An open Activity tab hears of the dispatch as it starts (#1495). And the brief the
         // chat was started on is kept, as a digest in this app's memory, for a start of it
