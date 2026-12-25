@@ -45,11 +45,13 @@ same rules as before. What it reads is shown, masked.
   - **What is told is masked on a phone and nowhere else.** The lines the window shows the person,
     an ask's among them, are as they were without it.
   - **An ask that holds one is allowed at the computer.** The window's host is given the ask's line
-    masked, so a phone shows it so and offers a deny. As for any line not shown whole, Allow is
+    masked, so a phone shows it so and offers a deny. Where the value does not stand whole on
+    that one line, the line is a mask alone. As for any line not shown whole, Allow is
     given in the window, which draws it.
   - **It is bounded**: 256 values and 128 KiB from one chat, 512 KiB from all of them, 32 KiB each.
-    Each open chat has room for 32 KiB of its own past that. What a closed chat told is kept until
-    an open one needs its room.
+    Each open chat has room for 32 KiB of its own past that. What closed chats told is kept while
+    there is room, of 64 of them at most, and goes first when an open one needs it: that of the
+    one that began to tell first goes first. A chat resumed from a closed one is another, and tells its own.
     A told value is known by 16 bytes together of it, or whole where it is shorter, so a text is
     gone over a fixed number of times however many there are.
 

@@ -685,7 +685,7 @@ pub(crate) fn may_carry(
 fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> Option<AskShown> {
     let whole = shown_whole(&raised);
     let ask = raised.id.to_string();
-    let whole_text = raised.ask.action.said();
+    let (action, whole_text) = (raised.ask.action.said(), raised.ask.summed_up());
     // When it was raised is in its id, so it is the same each time the ask is given.
     let since = purlis_core::eventlog::written_at_ms(&ask).map(|at| at / 1000);
     let ends = since
@@ -698,8 +698,7 @@ fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> O
         .iter()
         .map(|option| AskChoice {
             id: option.id.clone(),
-            // The harness's words, masked and drawn inertly as the ask's own line is.
-            label: masked_for_a_client(&crate::asking::said_inertly(&option.label), &option.label),
+            label: label_for_a_client(option, &action),
             allows: option.kind == ChoiceKind::Allow,
             in_the_window: in_the_window(option, whole),
         })
@@ -732,9 +731,34 @@ fn in_the_window(option: &Choice, whole: bool) -> bool {
 const LOOKED_THROUGH: usize = 8 * 1024;
 
 /// **`line`, which an ask shows of `text`, as a client other than this window is shown it**: with
-/// each value a chat told masked too ([`seen::found_for_a_phone`]), and a mask alone where one that
-/// `text` holds may still stand on it in part. What this window draws is not changed.
+/// each value a chat told masked too ([`seen::found_for_a_phone`]).
+///
+/// It is a mask alone unless each told value `text` holds, as written and with its escapes read,
+/// stands on `line` as it does there, and so is masked whole: one that was cut, put on one line or
+/// written otherwise does not. A value this process read itself is masked in `line` already
+/// ([`purlis_core::harness::model::Summary::of`]). What this window draws is not changed.
 fn masked_for_a_client(line: &str, text: &str) -> String {
+    let read = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
+    let stands = |text: &str| {
+        let own = seen::found_in(text);
+        seen::found_for_a_phone(text).into_iter().all(|span| {
+            let held = &text[span.clone()];
+            own.iter()
+                .any(|own| own.start <= span.start && span.end <= own.end)
+                || line.matches(held).count() >= text.matches(held).count()
+        })
+    };
+    // Of a longer text, what is read has to be all that `line` can show of it.
+    let reaches = read.len() == text.len()
+        || read
+            .split_whitespace()
+            .map(|word| word.len() + 1)
+            .sum::<usize>()
+            > line.len();
+    let plain = purlis_core::secretshape::unescaped(read);
+    if !reaches || !stands(read) || plain.is_some_and(|plain| !stands(&plain)) {
+        return forphone::MASK.to_owned();
+    }
     let mut out = String::with_capacity(line.len());
     let mut at = 0;
     for span in seen::found_for_a_phone(line) {
@@ -743,17 +767,19 @@ fn masked_for_a_client(line: &str, text: &str) -> String {
         at = span.end;
     }
     out.push_str(&line[at..]);
-    let text = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
-    let cut = line.ends_with('…');
-    let still = seen::found_for_a_phone(text).into_iter().any(|span| {
-        let held = text[span].split_whitespace().collect::<Vec<_>>().join(" ");
-        cut || (!held.is_empty() && out.contains(&crate::asking::said_inertly(&held)))
-    });
-    if still {
-        forphone::MASK.to_owned()
+    out
+}
+
+/// The label of `option`, the harness's words, masked and drawn inertly as the ask's own line is.
+/// One that was cut as it was read names what the ask would do, which `action` says whole.
+fn label_for_a_client(option: &Choice, action: &str) -> String {
+    let label = option.label.as_str();
+    let text = if label.ends_with('…') {
+        action
     } else {
-        out
-    }
+        label
+    };
+    masked_for_a_client(&crate::asking::said_inertly(label), text)
 }
 
 /// Whether the ask's one line is the whole of the command it would run, as every client is shown
@@ -764,6 +790,7 @@ fn shown_whole(raised: &Raised) -> bool {
         && raised.ask.summary.as_str() == said
         && crate::asking::said_inertly(&said) == said
         && seen::found_for_a_phone(&said).is_empty()
+        && masked_for_a_client(&said, &said) == said
 }
 
 fn risk_said(risk: Risk) -> Option<&'static str> {

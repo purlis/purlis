@@ -73,7 +73,8 @@ pub const VALUES_A_CHAT_TELLS: usize = 256;
 /// as any may be.
 pub const A_CHATS_OWN: usize = crate::hookwire::A_VALUE_TOLD_IS_AT_MOST;
 
-/// How many closed chats' values are kept at most, while there is room for them.
+/// How many closed chats' values are kept at most, while there is room for them. Past it, those of
+/// the one that began to tell first go first.
 const CLOSED_KEPT: usize = 64;
 
 /// What the process remembers: the digests of the values it read, by their length in bytes.
@@ -94,7 +95,7 @@ struct Seen {
 #[derive(Default, Clone)]
 struct Told {
     chats: BTreeMap<u64, Arc<OfAChat>>,
-    /// Those that closed. Their values make room for those of the open ones.
+    /// Those that closed, [`CLOSED_KEPT`] at most. Their values make room for those of the open ones.
     closed: BTreeSet<u64>,
 }
 
@@ -478,8 +479,8 @@ pub fn knows(value: &str) -> bool {
 }
 
 /// **One chat, as it tells this process the values its commands read from a vault**
-/// ([`super::tells`]). Once this is let go of the chat is closed, and what it told makes room for
-/// what the open ones tell.
+/// ([`super::tells`]). Once this is let go of the chat is closed: what it told is kept while there
+/// is room and no more than `CLOSED_KEPT` closed chats' are, and goes before any open chat's.
 #[derive(Debug)]
 pub struct Teller(u64);
 
