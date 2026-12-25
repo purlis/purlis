@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798182944674,
+  "lastUpdate": 1798185580480,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -48510,6 +48510,126 @@ window.BENCHMARK_DATA = {
             "value": 127,
             "unit": "ms",
             "extra": "median of 10 switches: 127, 124, 128, 127, 122, 127, 129, 128, 145, 123 ms; worst 145 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3",
+          "message": "Start a chat from the phone, shown in the window (#9914) (#10436)\n\n* Phone: a New chat screen, drawn only where the computer takes a start (Refs #9914)\n\nThe Chats tab has a New chat button where the computer says a project takes a start\nfrom a phone. Its screen asks for the project, only where two or more take one, and\nthe first message, and starts the chat after the phone's unlock. The chat opens by\nitself once the computer lists it with the act's id. No home says so yet, so nothing\nis drawn until the protocol does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Start a chat from the phone, started by the window (Refs #9914)\n\nClient protocol 1.7 has a phone start a chat in a project on a first message, tells\nwhich projects take a start, and puts the action's id on the chat it started. Session\nprotocol 1.126 has the host hand the start to one window that holds the project. The\nwindow picks the persona, profile and folder, starts the chat by its own gates, in the\nsandbox, and says its number. A retried start starts one chat, and each is recorded with\nits phone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Phone: the New chat screen's story pictures, as the stories run drew them (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* A phone's chat keeps where it came from, and its starts are bounded (Refs #9914)\n\nIts record says it was started from a phone, so a relaunch, a restart and a wake read the\nsandbox as its first start did, and it is refused where the sandbox cannot be applied. The\nhost waits for two starts of a phone at once and hands over five a minute, lets go of one\nit stopped waiting for, and records the chat of a late one with its phone. A number is\ndealt only once the chat may start. New chat sends the person to Chats when the started\nchat is not listed after a while, and says a refusal's remedy once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* A phone's start is tested on the sandbox-only profile Linux needs, and its refusal redrawn (Refs #9914)\n\nThe test project's persona names its own profile, so on Linux the start and the relaunch run\non the profile a sandboxed chat takes there. The refused start's story pictures are the ones\nthe stories run drew.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Tests for what a phone's chat asks for, its prompts, its start limits and its late ends, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* What a phone's chat asks for keeps its sandbox and its prompts, and a phone's starts are counted until they end (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* The pictures of a start that failed and of one not listed yet, and a level test on the setup it needs (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* Tests for a phone's chat reopened, restarted and started over a second link, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The test of a phone's chat restarted without the sandbox runs on every system, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* A reopened task keeps its phone's origin, a start outlives its window's link, and a phone's tasks start in the sandbox (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The phone's stories measure a control by what a finger presses, as the conversation's do (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* Baselines from the stories run: New chat with the bars at iOS's heights (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The window lets go of its unsaid starts before it says them, so one kept again never waits on itself (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* Wording of a phone's start, and a test of the dispatch's own rule for its tasks, before that rule (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MANQ4VNZ6B8M3H35V8FGWF67\nPurlis-Persona: steward\n\n* A dispatch of a phone's chat starts its task in the sandbox and asks nobody, by its own rule (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MANQ4VNZ6B8M3H35V8FGWF67\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T06:37:03Z",
+          "tree_id": "354780959aa901b71c793c793efa63651aac3a7c",
+          "url": "https://github.com/purlis/purlis/commit/1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3"
+        },
+        "date": 1798185562841,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 44, 39, 42, 38, 43, 43, 45, 41 ms; worst 46 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 45, 44, 44, 43, 42, 44, 45, 42, 45 ms; worst 55 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 56, 48, 50, 50, 51, 50, 49, 51, 50 ms; worst 56 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 56, 50, 50, 50, 50, 47, 46, 52, 45 ms; worst 56 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 43, 53, 40, 31, 52, 49, 42, 46 ms; worst 53 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 308, 314, 300, 320, 310, 307, 307, 305, 343 ms; worst 343 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 46, 41, 40, 40, 50, 50, 41, 50, 52 ms; worst 52 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 126, 118, 114, 115, 119, 137, 129, 123, 128 ms; worst 137 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 39, 40, 42, 44, 39, 40, 39, 47 ms; worst 47 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 40, 39, 40, 39, 39, 40, 36, 41 ms; worst 41 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 42, 42, 40, 43, 40, 43, 41, 44 ms; worst 44 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 35, 43, 39, 44, 43, 40, 42, 45, 41 ms; worst 45 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 37, 53, 45, 43, 42, 45, 39, 51, 38 ms; worst 53 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 268, 262, 279, 258, 264, 284, 253, 256, 281 ms; worst 284 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 42, 53, 47, 40, 50, 46, 53, 40, 53 ms; worst 53 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 142, 120, 126, 124, 106, 129, 134, 125, 134 ms; worst 142 ms; commit 1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
