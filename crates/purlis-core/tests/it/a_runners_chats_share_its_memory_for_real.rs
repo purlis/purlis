@@ -8,6 +8,7 @@
 
 #![cfg(target_os = "linux")]
 
+use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -15,6 +16,9 @@ use std::time::{Duration, Instant};
 use purlis_core::runnermemory::{End, Ended, Event, Owner, Process, System, Watch, told};
 
 const MIB: u64 = 1024 * 1024;
+
+/// How many looks a cost is taken over: five seconds of them near the end, twenty-five with room.
+const LOOKS: u32 = 50;
 
 /// A chat: a shell that stays, with a build under it that takes `step` MiB `times` times over.
 struct Chat {
@@ -29,14 +33,14 @@ impl Chat {
              push @held, chr(65 + $n % 26) x ({step} * 1048576); \
              select(undef, undef, undef, 0.05) }} sleep 120' & wait; sleep 120"
         );
-        let shell = Command::new("sh")
+        let mut shell = Command::new("sh");
+        shell
             .args(["-c", &build])
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()
-            .unwrap();
+            .process_group(0);
+        let shell = purlis_core::forklock::spawn(&mut shell).unwrap();
         Chat {
             owner: Owner { house: 1, chat },
             shell,
@@ -148,13 +152,13 @@ fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_
     let said = told(one);
     assert!(said.contains("`perl`"), "{said}");
     assert!(said.contains(&format!("pid {}", one.process.pid)), "{said}");
-    eprintln!("most held {} MiB; the chat is told: {said}", most / MIB);
 }
 
-/// What the looks cost here, on this machine as it is: run by hand, and read the numbers.
+/// **The looks cost little** (#10429): said on stderr, so a CI log keeps the numbers, and held to
+/// more than they take. In a sandboxed chat every file opened is checked first, which costs far more
+/// than reading it, and the host pays none of that: the room left here is for a chat that runs this.
 #[test]
-#[ignore = "a measurement of the machine it runs on: run by hand with --ignored --nocapture"]
-fn what_the_looks_cost() {
+fn the_looks_cost_a_small_part_of_one_cpu() {
     let cpu = || {
         use rustix::time::{ClockId, clock_gettime};
         let spent = clock_gettime(ClockId::ThreadCPUTime);
@@ -172,23 +176,27 @@ fn what_the_looks_cost() {
     std::thread::sleep(Duration::from_secs(2));
     let runner = Runner::of(1024 * MIB);
     let listed = runner.system.processes().len();
-    // With room; near the end; and short, where every chat's process is measured exactly and,
-    // since the process is never really ended, one is chosen each time.
-    for (case, holds, every) in [
-        ("with room", 0, Duration::from_millis(500)),
-        ("near its end", 600 * MIB, Duration::from_millis(100)),
-        ("short", 1000 * MIB, Duration::from_millis(100)),
+    // With room; near the end; and short, which lasts only until one is ended: every chat's
+    // process is measured exactly then, and here one is chosen each time and never ended.
+    for (case, holds, every, most) in [
+        ("with room", 0, Duration::from_millis(500), 0.05),
+        ("near its end", 600 * MIB, Duration::from_millis(100), 0.25),
+        ("short", 1000 * MIB, Duration::from_millis(100), 1.0),
     ] {
         runner.holds(holds);
         let mut watch = Watch::new(runner.system.clone());
         let (wall, spent) = (Instant::now(), cpu());
-        for look in 0..100_u32 {
+        for look in 0..LOOKS {
             watch.look(&runs, wall + every * look, &mut |_| false);
         }
-        let (wall, spent) = (wall.elapsed() / 100, (cpu() - spent) / 100);
-        eprintln!(
+        let (wall, spent) = (wall.elapsed() / LOOKS, (cpu() - spent) / LOOKS);
+        let part = spent.as_secs_f64() / every.as_secs_f64();
+        writeln!(
+            std::io::stderr(),
             "{case}, {listed} processes: a look takes {wall:?}, {spent:?} of a CPU: {:.3}% of one",
-            spent.as_secs_f64() / every.as_secs_f64() * 100.0
-        );
+            part * 100.0
+        )
+        .unwrap();
+        assert!(part < most, "{case}: {spent:?} of a CPU every {every:?}");
     }
 }

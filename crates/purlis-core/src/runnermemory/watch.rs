@@ -18,6 +18,10 @@ pub const LOOKS_EVERY_WHILE_NEAR: Duration = Duration::from_millis(100);
 /// How often the processes are listed while there is room: what names one the kernel ends.
 pub const LISTS_EVERY: Duration = Duration::from_secs(5);
 
+/// How often they are listed near the end. Listing is most of what a look costs, and only a short
+/// runner needs it at every one.
+pub const LISTS_EVERY_WHILE_NEAR: Duration = Duration::from_millis(500);
+
 /// How long an ended process may take to go before another is ended.
 pub const GOES_WITHIN: Duration = Duration::from_secs(2);
 
@@ -113,11 +117,16 @@ impl Watch {
             self.seen = None;
             return events;
         }
+        let every = if self.near {
+            LISTS_EVERY_WHILE_NEAR
+        } else {
+            LISTS_EVERY
+        };
         let stale = self
             .seen
             .as_ref()
-            .is_none_or(|seen| now.duration_since(seen.at) >= LISTS_EVERY);
-        if !self.near && !stale {
+            .is_none_or(|seen| now.duration_since(seen.at) >= every);
+        if !memory.is_short() && !stale {
             return events;
         }
         let processes = self.system.processes();
@@ -431,6 +440,36 @@ mod tests {
         assert_eq!(ended.chat, 12 * GB * 1024);
         assert_eq!(runner.look(), vec![], "said once");
         assert_eq!(runner.ended, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn a_runner_only_near_its_end_is_not_listed_at_every_look() {
+        let mut runner = Runner::new();
+        runner.process(110, 101, "rustc", 12 * GB);
+        runner.uses(37 * GB);
+        runner.look();
+        // Not listed again so soon, so the one the kernel is said to have ended is the one that was.
+        runner.gone(110);
+        runner.process(111, 101, "ld", 13 * GB);
+        runner.look_after(LOOKS_EVERY_WHILE_NEAR);
+        runner.gone(111);
+        runner.kernel_killed(1);
+        let events = runner.look_after(LOOKS_EVERY_WHILE_NEAR);
+        let [Event::Ended(ended)] = events.as_slice() else {
+            panic!("one was ended: {events:?}");
+        };
+        assert_eq!(ended.process.pid, 110);
+    }
+
+    #[test]
+    fn a_runner_that_runs_short_is_listed_at_once() {
+        let mut runner = Runner::new();
+        runner.uses(37 * GB);
+        runner.look();
+        runner.process(110, 101, "rustc", 25 * GB);
+        runner.uses(42 * GB);
+        runner.look_after(LOOKS_EVERY_WHILE_NEAR);
+        assert_eq!(runner.ended, vec![110]);
     }
 
     #[test]
