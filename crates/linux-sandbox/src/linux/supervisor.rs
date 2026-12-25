@@ -1249,22 +1249,24 @@ impl Supervisor {
     }
 
     /// The calling thread's own socket at its descriptor `fd`, taken from its own descriptor
-    /// table (`pidfd_open` with `PIDFD_THREAD`, or its process's below Landlock
-    /// [`crate::MIN_ABI`], then `pidfd_getfd`) and checked to be the one
+    /// table (`pidfd_open` with `PIDFD_THREAD`, or its process's before Linux 6.9,
+    /// then `pidfd_getfd`) and checked to be the one
     /// the descriptor names; with the thread's pidfd. None where the call is gone.
     fn take(&self, chat: &Chat<'_>, id: u64, fd: i32) -> Result<Option<(OwnedFd, OwnedFd)>, Errno> {
-        // The calling thread's own table (Linux 6.9). A chat held at an older Landlock may be on a
-        // kernel before that, so there it is its process's first thread's: a thread with a table
-        // of its own, or one that outlived the first, finds another socket or none below, and is
-        // refused.
-        let (table, flags) = if self.landlock >= crate::MIN_ABI {
-            (chat.tid, libc::PIDFD_THREAD)
-        } else {
-            (chat.tgid, 0)
+        let open = |task: i32, flags: u32| {
+            let task = rustix::process::Pid::from_raw(task).ok_or(rustix::io::Errno::SRCH)?;
+            let flags = rustix::process::PidfdFlags::from_bits_retain(flags);
+            rustix::process::pidfd_open(task, flags)
         };
-        let thread = rustix::process::Pid::from_raw(table).ok_or(REFUSED)?;
-        let flags = rustix::process::PidfdFlags::from_bits_retain(flags);
-        let caller = match rustix::process::pidfd_open(thread, flags) {
+        // The calling thread's own table. A kernel before Linux 6.9, which only a chat held at an
+        // older Landlock may be on, does not know the flag (`EINVAL`): there it is its process's
+        // first thread's, and a thread with a table of its own, or one that outlived the first,
+        // finds another socket or none below, and is refused.
+        let caller = match open(chat.tid, libc::PIDFD_THREAD) {
+            Err(rustix::io::Errno::INVAL) => open(chat.tgid, 0),
+            opened => opened,
+        };
+        let caller = match caller {
             Ok(caller) => caller,
             // The thread ended, and its call with it.
             Err(rustix::io::Errno::SRCH) if !self.alive(id) => return Ok(None),

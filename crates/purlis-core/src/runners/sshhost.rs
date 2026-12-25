@@ -110,7 +110,9 @@ impl HostKept {
         }
         .to_owned();
         if version == 1 {
-            said.push_str(" Moving a file to another folder is refused, and most programs copy it instead.");
+            said.push_str(
+                " Moving a file to another folder is refused, and most programs copy it instead.",
+            );
         }
         Some(said)
     }

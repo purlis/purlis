@@ -278,7 +278,8 @@ fn a_kernel_that_scopes_signals_judges_them_itself() {
 /// is a process as any other.
 #[test]
 fn a_program_whose_name_is_no_text_is_found_as_any_other() {
-    let status = b"Name:\tname\xd0\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t41\nPid:\t42\nPPid:\t7\n";
+    let status =
+        b"Name:\tname\xd0\nUmask:\t0002\nState:\tS (sleeping)\nTgid:\t41\nPid:\t42\nPPid:\t7\n";
     assert_eq!(walk::number_in(status, "Tgid:"), Some(41));
     assert_eq!(walk::number_in(status, "PPid:"), Some(7));
     // A name may hold a bracket and what looks like the numbers after it.

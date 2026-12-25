@@ -48,7 +48,9 @@ seccomp filter's, which those kernels have.
 5. **Before version 4 the supervisor makes a bind itself** (D-10268-5). A netlink, abstract or unnamed
    bind went on in the kernel, which was safe because the chat's Landlock layer binds no TCP port,
    whatever another thread makes of the address meanwhile. Without that layer's port rules the
-   supervisor binds the chat's own socket to the address it read.
+   supervisor binds the chat's own socket to the address it read. It takes that socket from the
+   calling thread's table, or before Linux 6.9 from its process's first thread's, so there a server
+   started after that thread has ended can't bind or listen.
 6. **The pool says which rules are off** (D-10268-6), in Settings and as `purlis pool add` ends, in
    one sentence of the core's: its network rules or its signal rules. What else the table lists is
    said here alone. The version is kept in the runner's row of `runners.json`, only where

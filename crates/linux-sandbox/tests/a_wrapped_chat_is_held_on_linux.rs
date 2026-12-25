@@ -49,18 +49,21 @@ fn every_test_here_holds_at_each_older_landlock() {
     if std::env::var_os(AT).is_some() {
         return;
     }
+    let mut failed = String::new();
     for older in 1..purlis_linux_sandbox::MIN_ABI {
         let out = Command::new(std::env::current_exe().expect("this test"))
             .env(AT, older.to_string())
             .output()
             .expect("it ran");
-        assert!(
-            out.status.success(),
-            "at Landlock version {older}:\n{}{}",
-            String::from_utf8_lossy(&out.stdout),
-            String::from_utf8_lossy(&out.stderr)
-        );
+        if !out.status.success() {
+            failed.push_str(&format!(
+                "at Landlock version {older}:\n{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
     }
+    assert!(failed.is_empty(), "{failed}");
 }
 
 struct Project {
@@ -532,9 +535,11 @@ fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
     assert_eq!(p.run(&["rename", "sub", "sub-b"]), "ok");
     assert_eq!(p.run(&["write", "unpacked/b/notes"]), "ok");
     assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "EXDEV");
+    // The first Landlock refuses every move from one folder to another, and a tool copies.
+    let to_another_folder = if version() == 1 { "EXDEV" } else { "ok" };
     assert_eq!(
         p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
-        "ok"
+        to_another_folder
     );
 }
 
