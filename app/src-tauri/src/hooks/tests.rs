@@ -4017,7 +4017,11 @@ fn a_report_heard_in_order_knows_the_runner_its_link_reached() {
     let old = Some("builds/old".to_owned());
     builds.take_reached(2, old.clone(), 1, report(), Arc::new(|_| {}));
     builds.take_reached(2, None, 2, report(), Arc::new(|_| {}));
-    let next = || heard.recv_timeout(Duration::from_secs(10)).expect("heard");
+    let next = || {
+        heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("heard")
+    };
     assert_eq!(next(), (7, pool.clone(), old));
     assert_eq!(next(), (7, pool, None));
 }
