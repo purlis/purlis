@@ -32,12 +32,9 @@ use crate::forge::{Failure, LIST_TIMEOUT, quote};
 const RESTRICTION: &str = "oauth app access restrictions";
 
 /// Whether GitHub answered 403: by its status where the transport saw one, else by the CLI's
-/// own `(HTTP 403)` ending (the CLI's reply has no status).
+/// own `(HTTP 403)` ending (the CLI's reply has no status), never one a message quotes (#10393).
 fn forbidden(reply: &Reply) -> bool {
-    match reply.status {
-        Some(status) => status == 403,
-        None => reply.both().contains("(HTTP 403)"),
-    }
+    reply.refused_in_words() == Some(403)
 }
 
 /// What a refused read of the repo was, told from the 403 and GitHub's words for it.
@@ -335,6 +332,29 @@ mod tests {
             refusal(&refused(None, &[], "gh: Forbidden (HTTP 403)")),
             Refusal::Plain
         ));
+    }
+
+    /// **Only the status the refusal ends with is a 403** (#10393): a 502 that quotes one, and
+    /// `gh`'s bare `HTTP 403`, say nothing about the organization.
+    #[test]
+    fn a_failure_that_quotes_a_403_says_nothing_about_the_organization() {
+        let mut wrong = Vec::new();
+        for said in [
+            "OAuth App access restrictions",
+            "organization SAML enforcement",
+            "Forbidden",
+        ] {
+            for err in [
+                format!("gh: upstream said {said} (HTTP 403) (HTTP 502)"),
+                format!("gh: {said} (HTTP 403)\ngh: HTTP 502\n"),
+                format!("{said}\ngh: HTTP 403\n"),
+            ] {
+                if !matches!(refusal(&refused(None, &[], &err)), Refusal::Other) {
+                    wrong.push(err);
+                }
+            }
+        }
+        assert!(wrong.is_empty(), "{wrong:#?}");
     }
 
     #[test]
