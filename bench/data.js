@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798237380625,
+  "lastUpdate": 1798238963167,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86982,6 +86982,48 @@ window.BENCHMARK_DATA = {
             "value": 102.235531,
             "unit": "ms",
             "extra": "median of 5 runs: 101.405, 101.884, 102.236, 102.677, 103.240 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bb304e864309f46fc0b3711a782a7f3b516cf6de",
+          "message": "Forge routes are kept by project and session number (#10400) (#10493)\n\nThe content of #10488 at 5d9d38b46c, on its merge base with main, and one fix:\nthe pool child's push test, which came in with main, commits its run to a\nChatSession of the project it works in instead of a bare number.\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQ8T899X5PJAKJ1PRKQBAAB\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T21:58:11Z",
+          "tree_id": "3cbc7c39123220a7ae85be3d3ec329b951d2ee0e",
+          "url": "https://github.com/purlis/purlis/commit/bb304e864309f46fc0b3711a782a7f3b516cf6de"
+        },
+        "date": 1798238941887,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.691573,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.659, 0.690, 0.692, 0.699, 0.709 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.510641,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.461, 16.478, 16.511, 16.689, 16.735 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.99884750000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.959, 101.648, 101.999, 102.177, 102.321 ms"
           }
         ]
       }
