@@ -2026,3 +2026,112 @@ fn masked_text_is_kept_only_where_there_is_room_and_gives_its_room_back() {
     assert_eq!(other.under(3, &answered("abcd")), None);
     assert_eq!(taken(), 0);
 }
+
+/// Chat 7's entries as a phone reads them, under the generation that stands, and how many texts
+/// were handed to the masks for it.
+fn reads_as_it_stands(turns: &Turns) -> (usize, Vec<Kind>) {
+    counting_masks(|| {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        let read = taken.masked();
+        read.entries.into_iter().map(|entry| entry.kind).collect()
+    })
+}
+
+/// A ring of one answer, `said`, read twice: masked at the first read and not at the second.
+fn read_and_kept(said: &str) -> Turns {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(said));
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![answered(said)]));
+    assert_eq!(reads_as_it_stands(&turns), (0, vec![answered(said)]));
+    turns
+}
+
+#[test]
+fn a_value_a_chat_tells_between_two_reads_is_masked_in_the_second_and_once_it_closes() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let value = format!("{}-{}", "told between two reads", "k8r2");
+    let turns = read_and_kept(&format!("the key is {value}"));
+    let hidden = vec![answered("the key is ***")];
+
+    let teller = crate::secrets::seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+    assert_eq!(reads_as_it_stands(&turns), (1, hidden.clone()));
+    assert_eq!(reads_as_it_stands(&turns), (0, hidden.clone()));
+
+    // What a closed chat told is kept while there is room, and the entry is masked again.
+    drop(teller);
+    assert_eq!(reads_as_it_stands(&turns), (1, hidden));
+}
+
+#[test]
+fn an_entry_already_read_is_withheld_once_a_value_could_not_be_remembered() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let turns = read_and_kept("They pass.");
+
+    crate::secrets::seen::remember_with_no_key("a value no key could digest");
+
+    assert_eq!(reads_as_it_stands(&turns).1, [Kind::Withheld]);
+}
+
+#[test]
+fn an_entry_the_masks_withheld_is_masked_again_once_the_generation_moves() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    // Hiding a value of two lines would move every line after it, so its entry is withheld.
+    let value = format!("{}\n{}", "the first line of it", "the second line of it");
+    let turns = read_and_kept(&format!("the key is {value}"));
+    let teller = crate::secrets::seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![Kind::Withheld]));
+    assert_eq!(reads_as_it_stands(&turns), (0, vec![Kind::Withheld]));
+
+    assert_eq!(teller.tell("a value that is in no entry"), Ok(()));
+
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![Kind::Withheld]));
+}
+
+#[test]
+fn what_a_slower_read_keeps_under_an_older_generation_is_not_read_under_a_newer_one() {
+    let value = format!("{}-{}", "two reads at once words", "g7v3");
+    let said = format!("the key is {value}");
+    let hidden = [answered("the key is ***")];
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&said));
+    let kept = |turns: &Turns| {
+        let held = turns.rings[&7].held[0].as_read.held();
+        held.as_ref().map(|(under, _)| *under)
+    };
+    let slower = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+
+    // The slower read masks the entry under 1. Before it keeps what that made, a value is
+    // remembered and another read keeps its own under 2.
+    let looks = std::cell::Cell::new(0);
+    let read = slower.masked_under(|| {
+        looks.set(looks.get() + 1);
+        match looks.get() {
+            1 => 1,
+            2 => {
+                crate::secrets::seen::remember(&value);
+                assert_eq!(reads_at(&turns, 2), hidden);
+                assert_eq!(kept(&turns), Some(2));
+                1
+            }
+            3 => {
+                assert_eq!(kept(&turns), Some(1), "the slower read kept its own last");
+                // Another read under 2 while that is what is kept.
+                assert_eq!(reads_at(&turns, 2), hidden);
+                2
+            }
+            _ => 2,
+        }
+    });
+
+    assert!(looks.get() > 3, "the slower read was not masked afresh");
+    assert_eq!(read.entries[0].kind, hidden[0]);
+    assert_eq!(reads_at(&turns, 2), hidden);
+}

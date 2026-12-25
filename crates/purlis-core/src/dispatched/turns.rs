@@ -1056,9 +1056,10 @@ impl fmt::Debug for Taken {
 }
 
 impl Taken {
-    /// **The page, each entry masked with every value remembered as this returns**: again, unless a
-    /// read did so and nothing was remembered since. An entry that was cut is withheld once a value
-    /// was remembered since.
+    /// **The page, each entry masked with every value remembered as this last looked at the
+    /// generation**, once the whole page was masked: again, unless a read did so under that same
+    /// generation. A value remembered after that look, though before this returns, is masked in the
+    /// next read. An entry that was cut is withheld once a value was remembered since.
     pub fn masked(self) -> Read {
         self.masked_under(crate::secrets::seen::generation)
     }
