@@ -124,7 +124,8 @@ impl View {
             moved.push((Moved::Marks(marks.clone()), Some(was)));
         }
         if projects != self.projects {
-            moved.push((Moved::Projects(projects.clone()), None));
+            let was = Moved::Projects(self.projects.clone());
+            moved.push((Moved::Projects(projects.clone()), Some(was)));
         }
         self.chats = chats;
         self.asks = asks;

@@ -149,7 +149,7 @@ fn setup_with(gate: Option<Arc<dyn PushGate>>) -> Setup {
 }
 
 /// **Which repo a GraphQL node id is in, asked of the fake forge** with the query the app's own
-/// lookup sends (`app/src-tauri/src/forgeroute/objects.rs`, `QUERY`), its answer read as that
+/// lookup sends (`crates/purlis-core/src/forge/runobjects.rs`, `QUERY`), its answer read as that
 /// lookup reads it: a lower-case `owner/name`. Without it the proxy can place no node id, and
 /// `gh pr checks` (gh 2.106 reads the checks by `node(id:)`) was refused as another repo's
 /// (`GraphqlOtherRepo`), which the app's proxy does not do (#9040).
@@ -1308,7 +1308,7 @@ fn glab_creates_and_updates_a_merge_request_on_its_own_project() {
 /// `main`, the default branch, so neither its retry nor its job's reaches the forge. The carried
 /// retry on the chat's own branch is
 /// `a_chats_forge_proxy_retries_a_gitlab_job_or_pipeline_only_on_a_branch_it_owns`'s, and the
-/// app's lookup of the ref is `forgeroute/objects/gitlab_tests.rs`'s.
+/// app's lookup of the ref is `forge/runobjects/gitlab_tests.rs`'s.
 #[test]
 fn glab_lists_pipelines_reads_a_job_log_and_retries_nothing_on_the_default_branch() {
     purlis_core::unsteered!();

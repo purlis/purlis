@@ -4672,6 +4672,16 @@ impl crate::hostedasks::AsksHere for AsksOf {
             None => purlis_session_protocol::asks::AskOutcome::Gone {},
         }
     }
+
+    fn start_for_a_phone(
+        &self,
+        asked: &purlis_session_protocol::phones::StartForAPhone,
+    ) -> (purlis_session_protocol::asks::AskOutcome, Option<u32>) {
+        match self.0.upgrade() {
+            Some(held) => crate::phonestart::start(&held, asked),
+            None => (purlis_session_protocol::asks::AskOutcome::Gone {}, None),
+        }
+    }
 }
 
 impl Planes {

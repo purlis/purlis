@@ -113,11 +113,11 @@ impl Machine {
     }
 }
 
-fn no_env(_: &str) -> Option<String> {
+pub(crate) fn no_env(_: &str) -> Option<String> {
     None
 }
 
-fn asked(protocol: &str, host: &str) -> String {
+pub(crate) fn asked(protocol: &str, host: &str) -> String {
     format!("protocol={protocol}\nhost={host}\n\n")
 }
 

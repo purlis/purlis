@@ -280,6 +280,9 @@ fn the_keychain_holding_the_token_is_denied_to_every_chat() {
 /// purlis's git credential helper (#752): it neither serves it nor names it for its own git. Nor
 /// does it import a forge CLI's login (#1376), nor sign in through the browser or refresh what
 /// that granted (#729).
+///
+/// The one git helper it serves is a native SSH host's (#10267), which reads none of that
+/// ([`the_git_helper_the_purlis_binary_serves_a_native_host_reads_no_account`]).
 #[test]
 fn the_purlis_binary_never_signs_in_or_out_of_a_forge_account() {
     purlis_core::unsteered!();
@@ -313,4 +316,28 @@ fn the_purlis_binary_never_signs_in_or_out_of_a_forge_account() {
         }
     }
     assert!(read > 0, "no purlis-cli source was read");
+}
+
+/// The `purlis` binary answers the git a native SSH host's own push gate runs (#10267) from the
+/// token that host was given alone: neither that helper nor the store it reads names the person's
+/// accounts, their keyring or the window's helper's way to them.
+#[test]
+fn the_git_helper_the_purlis_binary_serves_a_native_host_reads_no_account() {
+    purlis_core::unsteered!();
+    let of_the_host = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/forge/hostroute");
+    for file in ["githelper.rs", "credential.rs"] {
+        let text = std::fs::read_to_string(of_the_host.join(file)).unwrap();
+        for word in [
+            "accounts::",
+            "ForgeAccount",
+            "keyring_at",
+            "keyring::Store",
+            "OsStore",
+            "as_the_window",
+            "helper_for_account",
+            "Refresher",
+        ] {
+            assert!(!text.contains(word), "{file} names {word}");
+        }
+    }
 }

@@ -21,6 +21,14 @@ use crate::session::Spec;
 /// systemd's own way to start a program in a transient unit.
 const SYSTEMD_RUN: &str = "systemd-run";
 
+/// The system's own way to start a program without a variable (`env(1)`).
+const ENV: &str = "env";
+
+/// What a program would find in its environment only because it was started in a unit: where
+/// `systemd-run` finds the user manager, and the unit's id, which systemd may set. A chat's
+/// sandbox starts nothing in an environment purlis did not build (#10267).
+const OF_THE_UNIT: [&str; 2] = ["XDG_RUNTIME_DIR", "INVOCATION_ID"];
+
 /// What each chat's scope is named first: `purlis-chat-<its host's version>-`, so one host's chats
 /// are told from another version's beside it. The key's length is fixed, so none begins another.
 fn prefix(service: &super::Service) -> String {
@@ -52,6 +60,8 @@ pub struct ChatUnits {
     prefix: String,
     /// `systemd-run` as this host found it: a chat's own `PATH` never picks another.
     program: PathBuf,
+    /// `env`, found as `program` is.
+    env: PathBuf,
     /// `XDG_RUNTIME_DIR`, where `systemd-run` finds the user manager.
     runtime: PathBuf,
     systemd: u32,
@@ -75,11 +85,23 @@ impl ChatUnits {
         let printed = String::from_utf8_lossy(&said.stdout);
         let systemd =
             version_in(&printed).ok_or_else(|| not_there(crate::shown::short(printed.trim())))?;
+        // `env`, which starts every program here ([`Self::named`]), takes such a word for a variable.
+        if service.binary.to_string_lossy().contains('=') {
+            return Err(format!(
+                "purlis can't start chats on this machine from {}, whose path has a \"=\" in it. \
+                 Move purlis to a folder without one.",
+                service.binary.display()
+            ));
+        }
+        let found = |name: &str| {
+            crate::secrets::run::which(name, std::env::var("PATH").ok().as_deref())
+                .unwrap_or_else(|| name.into())
+        };
         Ok(Some(ChatUnits {
             host: service.unit_name(),
             prefix: prefix(service),
-            program: crate::secrets::run::which(SYSTEMD_RUN, std::env::var("PATH").ok().as_deref())
-                .unwrap_or_else(|| SYSTEMD_RUN.into()),
+            program: found(SYSTEMD_RUN),
+            env: found(ENV),
             runtime: runtime.clone(),
             systemd,
         }))
@@ -118,6 +140,14 @@ impl ChatUnits {
             args.push("--expand-environment=no".into());
         }
         args.push("--".into());
+        // `env` becomes the program in turn, so the process stays the one the host started.
+        if spec.env_clear {
+            let its_own = |name: &str| spec.env.iter().any(|(own, _)| own == name);
+            args.push(self.env.clone().into());
+            for name in OF_THE_UNIT.into_iter().filter(|name| !its_own(name)) {
+                args.extend(["-u".into(), name.into()]);
+            }
+        }
         args.push(std::mem::take(&mut spec.program));
         args.append(&mut spec.args);
         spec.program = self.program.clone().into();

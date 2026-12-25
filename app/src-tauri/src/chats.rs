@@ -417,8 +417,9 @@ enum Why {
 }
 
 /// **How a start of `chat` is made** (#2071), from the app's own record of it: asked for by
-/// another chat (a dispatch or a handoff, at its first start and every later one), else the
-/// person's new chat in the window, else the app starting it again.
+/// another chat (a dispatch or a handoff, at its first start and every later one), or by the
+/// person from their paired phone (at every start too, #9914), else the person's new chat in the
+/// window, else the app starting it again.
 fn made_of(chat: &Chat, why: Why) -> purlis_core::sandbox::Made {
     use purlis_core::sandbox::{Asking, Made};
     if let Some(from) = chat.from.as_ref().filter(|from| !from.by_person) {
@@ -430,7 +431,11 @@ fn made_of(chat: &Chat, why: Why) -> purlis_core::sandbox::Made {
             // The whole chain above it, nearest first, as the record keeps it; a record that
             // cannot say keeps none.
             above: from.above.clone(),
+            from_a_phone: chat.from_a_phone,
         };
+    }
+    if chat.from_a_phone {
+        return Made::Phone;
     }
     match why {
         Why::New => Made::Window,
@@ -7660,8 +7665,10 @@ impl Chats {
         drop(open);
         // **A root** (#7612 part 2): this run starts without the sandbox on the person's own word
         // (the picker, or a restart without it). A task that inherited it is never one, and a
-        // chat reattached is none: what it passed on was the app's memory of a run it held.
+        // chat reattached is none: what it passed on was the app's memory of a run it held. Nor is
+        // one that came from the person's phone, whose tasks start in the sandbox (#9914).
         if !reattaching
+            && !chat.from_a_phone
             && unsandboxed.is_some_and(|lifted| lifted.by == purlis_core::sandbox::By::Person)
         {
             self.pass_on.person_started(session, runs_as.as_deref());
@@ -9225,6 +9232,11 @@ impl Chats {
     /// from a chat's tab ([`purlis_core::reopen::HandedFrom::by_person`]) is the window's, and
     /// attended. A later start reads its own record, which kept the fact (Q275), and never the
     /// asker again, which may be gone by then.
+    ///
+    /// **One the person starts from their paired phone is theirs too** ([`Begun::Person`], #9914).
+    /// Attended says a person reads the chat and answers its asks, wherever they are, and not that
+    /// they sit at the computer: they read this one on the phone, where its asks reach them. A
+    /// task it asks for is [`Begun::Task`], as any task is.
     fn began_attended_or_not(
         &self,
         session: u32,

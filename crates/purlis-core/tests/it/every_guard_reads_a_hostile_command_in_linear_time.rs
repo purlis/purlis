@@ -43,6 +43,15 @@ fn fill(unit: &str, bytes: usize) -> String {
 fn shapes(deep: usize) -> Vec<Shape> {
     vec![
         (
+            // An xargs that places a git verb, again and again: what the gate writes out for each
+            // is held to one budget for the whole line (#10225).
+            "a run of xargs that each place a git verb",
+            Box::new(|b| {
+                let unit = "echo x|xargs -I% git %;";
+                format!("{}\n", unit.repeat(b / unit.len()))
+            }),
+        ),
+        (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",
             Box::new(|b| {
@@ -953,6 +962,13 @@ fn families(root: &Path) -> Vec<Family<'_>> {
             }),
         ),
         (
+            // What every arm reads again where the shell expands a word (#10225).
+            "the line with its words expanded",
+            Box::new(|c| {
+                let _ = purlis_core::shellexpand::readings(c);
+            }),
+        ),
+        (
             "the one-credential guard",
             Box::new(move |c| {
                 let _ = credguard::single_credential_hit(c, &forges);
@@ -1100,6 +1116,7 @@ fn every_guard_family_has_a_linear_time_test_of_its_own() {
 one_linear_time_test_a_family! {
     the_leak_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the leak guard",
     the_line_with_its_defaults_taken_is_read_in_time_proportional_to_its_length => "the line with its defaults taken",
+    the_line_with_its_words_expanded_is_read_in_time_proportional_to_its_length => "the line with its words expanded",
     the_one_credential_guard_reads_a_hostile_command_in_time_proportional_to_its_length => "the one-credential guard",
     the_project_root_guards_read_a_hostile_command_in_time_proportional_to_its_length => "the project-root guards",
     the_release_floor_reads_a_hostile_command_in_time_proportional_to_its_length => "the release floor",

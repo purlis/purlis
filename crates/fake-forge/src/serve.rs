@@ -50,12 +50,29 @@ pub fn serve(fake: &Arc<FakeForge>, listener: &TcpListener) {
 
 /// **One exchange**: the request on `reader` answered on `writer`, which is then done with.
 /// A request that does not parse is answered `400`.
-pub fn exchange(fake: &FakeForge, reader: &mut impl BufRead, mut writer: impl Write) {
-    let answer = match read(reader) {
-        Some(request) => answer(fake, request),
-        None => Answer::text(400, "the fake forge could not read the request"),
-    };
-    answer.write(&mut writer);
+pub fn exchange(fake: &FakeForge, reader: &mut impl BufRead, writer: impl Write) {
+    let request = read(reader);
+    written(request.map(|request| answer(fake, request)), writer);
+}
+
+/// **[`exchange`], for a client that was sent here in the forge's own place**: the forge is the one
+/// the request's `Host` names, as a machine whose `github.com` is this fake asks it. No control
+/// surface is served.
+pub fn exchange_as_the_host(fake: &FakeForge, reader: &mut impl BufRead, writer: impl Write) {
+    let answer = read(reader).map(|request| {
+        let host = request.header("host").unwrap_or_default();
+        match forge_url(&format!("/{host}{}", request.target)) {
+            Some(url) => sent(fake, request, url),
+            None => Answer::text(404, "the request names no host of a forge"),
+        }
+    });
+    written(answer, writer);
+}
+
+fn written(answer: Option<Answer>, mut writer: impl Write) {
+    answer
+        .unwrap_or_else(|| Answer::text(400, "the fake forge could not read the request"))
+        .write(&mut writer);
     let _ = writer.flush();
 }
 
@@ -235,6 +252,11 @@ fn answer(fake: &FakeForge, request: Request) -> Answer {
             "the fake forge is asked at /<host>/<path>, such as /api.github.com/user",
         );
     };
+    sent(fake, request, url)
+}
+
+/// What the fake answers `request` as one for `url`.
+fn sent(fake: &FakeForge, request: Request, url: String) -> Answer {
     let headers = request
         .headers
         .into_iter()
