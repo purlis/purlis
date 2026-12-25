@@ -5597,7 +5597,15 @@ impl Applied {
             .collect();
         match &mut *self.form {
             Form::ClaudeCode(settings) => *settings = settings.denying(&more),
-            Form::ClaudeWrapped(wrap) => wrap.rules = wrap.rules.denying(&more),
+            Form::ClaudeWrapped(wrap) => {
+                wrap.rules = wrap.rules.denying(&more);
+                // And a renewed sign-in not yet in its place, or left behind there (#10438).
+                if let Some(config) = &folders.config {
+                    wrap.rules = wrap
+                        .rules
+                        .denying_the_tools(config, claude_wrap::RENEWED_SIGN_INS);
+                }
+            }
             Form::Codex(_) | Form::Opencode(_) => {}
         }
         self.confines.denied.extend(more.iter().cloned());

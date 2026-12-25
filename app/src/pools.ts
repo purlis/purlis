@@ -1184,3 +1184,11 @@ export async function makeRunnerAgain(name: string, plane?: string): Promise<str
   await Promise.all([askLink(name), askVersion(name), askProfiles(name, plane)]);
   return undefined;
 }
+
+/**
+ * **When a pool's sign-ins move to its new runner, and why not sooner** (#10410, #10425), said before
+ * each press that makes one: Change runner, Update runner and Replace runner. `signedIn` names the
+ * profiles signed in there now.
+ */
+export const signInsMoveSaid = (signedIn: readonly string[]): string =>
+  `Sign-ins${signedIn.length === 0 ? "" : ` (${namesSaid(signedIn)})`} move once nothing on the old runner is left to finish or bring back. Until then, new chats ask you to sign in, because only one runner holds a sign-in at a time. If a chat ran without the sandbox, sign-ins don't move, and you sign in again.`;

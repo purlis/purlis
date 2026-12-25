@@ -1343,6 +1343,35 @@ fn a_notification_says_which_prompt_its_terminal_shows_or_that_it_only_informs()
 }
 
 #[test]
+fn only_a_refused_sign_in_says_so_and_an_older_line_says_nothing_of_it() {
+    // #10438: by the same category, on the event that ends a turn alone.
+    let env = env_of(&[(SOCKET_ENV, "/tmp/s.sock"), (CHAT_ENV, "7")]);
+    let detail = |event: Event, error: &str| {
+        let payload = serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "error": error,
+        });
+        Report::read(event, &payload.to_string(), &env)
+            .expect("a report")
+            .detail
+    };
+    let refused = detail(Event::StopFailure, "authentication_failed");
+    assert!(refused.sign_in_refused);
+    assert_eq!(refused.failed, Some(crate::state::Failed::Other));
+    for error in ["rate_limit", "server_error", "billing_error"] {
+        assert!(!detail(Event::StopFailure, error).sign_in_refused, "{error}");
+    }
+    assert!(!detail(Event::Stop, "authentication_failed").sign_in_refused);
+
+    let line = serde_json::to_value(&refused).unwrap();
+    assert_eq!(line["sign_in_refused"], true);
+    let mut older = line;
+    older.as_object_mut().unwrap().remove("sign_in_refused");
+    let read: crate::state::Detail = serde_json::from_value(older).unwrap();
+    assert!(!read.sign_in_refused);
+}
+
+#[test]
 fn a_turn_an_error_ended_says_which_kind_by_the_harnesses_own_category() {
     // #5718: Claude Code's `StopFailure` names its error's category in `error`; what it printed
     // (`error_details`) is never read.

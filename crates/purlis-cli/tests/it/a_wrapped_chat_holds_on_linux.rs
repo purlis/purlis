@@ -217,7 +217,10 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         purlis_linux_sandbox::MIN_ABI
     );
     let scratch = tempfile::tempdir().expect("a folder");
-    let out = scratch.path().canonicalize().expect("a real folder");
+    let kept = std::env::var_os("PURLIS_LINUX_PROFILES_OUT").map(std::path::PathBuf::from);
+    let out = kept.unwrap_or_else(|| scratch.path().to_path_buf());
+    fs::create_dir_all(&out).expect("the folder written to");
+    let out = out.canonicalize().expect("a real folder");
     let home = out.join("home");
     let bin = out.join("bin");
     let config = out.join("config");
@@ -273,6 +276,7 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
         let profile = sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None, None)
             .expect("a profile");
+        fs::write(out.join(format!("claude-code-{name}.sb")), &profile).expect("the profile");
         let home_of = |what: &str| format!("{}/{what}", claude.display());
         let script = [
             tries("head -c 1 .purlis/vaults/ops.json >/dev/null"),

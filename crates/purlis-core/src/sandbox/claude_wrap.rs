@@ -28,7 +28,7 @@
 //!   ([`super::claude::Settings::is_off`]). A deny or an ask still outranks it, and every hook
 //!   runs as before.
 //! - **Its config folder is written only where a turn writes** ([`HOME_DIRS`], [`HOME_FILES`]),
-//!   at the floor too, and its settings, hooks, skills, commands, agents, plugins and
+//!   and where renewing its sign-in writes ([`RENEWAL_NAMES`]), at the floor too; and its settings, hooks, skills, commands, agents, plugins and
 //!   `.claude.json` never are. `.claude.json` is where user-scoped MCP servers and each folder's
 //!   trust are kept, and a chat that wrote it would choose what a later chat on the profile
 //!   runs, so it is held like Codex's config: only purlis writes it, before the wrap
@@ -113,12 +113,36 @@ pub const HOME_DIRS: [&str; 16] = [
 ];
 
 /// The files in Claude Code's config folder a turn writes: its history, its usage figures, and
-/// its sign-in, which a refresh rewrites.
+/// its sign-in, which a renewal rewrites ([`RENEWAL_NAMES`]).
 pub const HOME_FILES: [&str; 3] = [
     "history.jsonl",
     "stats-cache.json",
     super::signin::CLAUDE_CODE_CREDENTIALS,
 ];
+
+/// **What Claude Code makes in its config folder to renew its sign-in** (#10438), as regular
+/// expressions of whole names, as 2.1.357 was seen to: the renewal's lock, a folder; the file that
+/// says whose it is, and the one it is moved from; the lock its sign-in is saved under, a folder;
+/// and the renewed sign-in before it takes the old one's place. Refused any of them it sends no
+/// request, and every chat on the profile stops at a sign-in prompt as its token ends. The lock is
+/// what makes chats on one profile share one renewal. It also tries a lock beside the folder, for
+/// older versions, and goes on where that is refused, so that one stays refused.
+const RENEWAL_NAMES: [&str; 5] = [
+    r"\.oauth_refresh\.lock",
+    r"\.oauth_refresh\.lock\.owner",
+    r"\.oauth_refresh\.lock\.owner\.tmp\.HEX",
+    r"\.storage-write\.lock",
+    r"\.credentials\.json\.tmp\.HEX",
+];
+
+/// `HEX` in [`RENEWAL_NAMES`]: eight hexadecimal digits, each written out, since Seatbelt's
+/// expressions are not known to count.
+fn eight_hex_digits() -> String {
+    "[0-9a-f]".repeat(8)
+}
+
+/// The names of a renewed sign-in before it takes the old one's place, as a tool's rule has them.
+pub(super) const RENEWED_SIGN_INS: &str = ".credentials.json.tmp.*";
 
 /// The file Claude Code keeps its account, its user-scoped MCP servers and each folder's trust
 /// in: in its config folder where `CLAUDE_CONFIG_DIR` names one, else in the home.
@@ -391,6 +415,7 @@ fn written_in(home: &Path) -> String {
     let files: Vec<String> = HOME_FILES
         .iter()
         .map(|file| seatbelt::escaped(file))
+        .chain(RENEWAL_NAMES.map(|name| name.replace("HEX", &eight_hex_digits())))
         .collect();
     under(
         home,

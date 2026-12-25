@@ -319,6 +319,9 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // And whether that was its sign-in (#10438).
+                sign_in_refused: event == Event::StopFailure
+                    && field("error").as_deref() == Some("authentication_failed"),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
