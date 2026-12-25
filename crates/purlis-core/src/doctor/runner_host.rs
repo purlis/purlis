@@ -42,6 +42,7 @@ pub(super) fn look_here() -> Option<runnerhost::Look> {
         version: crate::runnerinstall::version_of_binary(&config, &binary),
         binary,
         config_home: Some(config.clone()),
+        landlock: None,
     };
     let here = runnerhost::Here::this(
         crate::machine::host_folder(&config).join("serve.log"),

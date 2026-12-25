@@ -96,21 +96,27 @@ impl World {
 }
 
 /// The parent of process `pid`, from its status.
-fn parent(pid: i32) -> Option<i32> {
-    let status = std::fs::read_to_string(format!("/proc/{pid}/status")).ok()?;
-    status
+pub(super) fn parent(pid: i32) -> Option<i32> {
+    status_number(pid, "PPid:")
+}
+
+/// The number the status of `pid` gives for `field`.
+fn status_number(pid: i32, field: &str) -> Option<i32> {
+    number_in(&std::fs::read(format!("/proc/{pid}/status")).ok()?, field)
+}
+
+/// The number `status` gives for `field`. Bytes, not text: it holds the program's name as the
+/// kernel cut it, at 15 bytes and in the middle of a letter if that is where they end.
+pub(super) fn number_in(status: &[u8], field: &str) -> Option<i32> {
+    String::from_utf8_lossy(status)
         .lines()
-        .find_map(|line| line.strip_prefix("PPid:"))
+        .find_map(|line| line.strip_prefix(field))
         .and_then(|it| it.trim().parse().ok())
 }
 
 /// The thread group (process) of thread `tid`.
 pub(super) fn tgid(tid: i32) -> Option<i32> {
-    let status = std::fs::read_to_string(format!("/proc/{tid}/status")).ok()?;
-    status
-        .lines()
-        .find_map(|line| line.strip_prefix("Tgid:"))
-        .and_then(|it| it.trim().parse().ok())
+    status_number(tid, "Tgid:")
 }
 
 pub(super) fn path_flags() -> OFlag {
