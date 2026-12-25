@@ -76,6 +76,7 @@ impl Sandbox {
             tid: self.inside[0],
             tgid: self.inside[0],
             world: &self.world,
+            resolve: super::super::walk::Resolve::default(),
         };
         judge(&chat, nr, &[a, b, c, d, 0, 0])
     }
@@ -228,6 +229,7 @@ fn a_signal_through_a_descriptor_is_judged_by_the_process_it_holds() {
             tid: me,
             tgid: me,
             world: &it.world,
+            resolve: super::super::walk::Resolve::default(),
         };
         let args = [fd as u64, raw, info, flags, 0, 0];
         said(&judge(&chat, libc::SYS_pidfd_send_signal, &args))
@@ -258,6 +260,7 @@ fn a_signal_through_a_descriptor_is_judged_by_the_process_it_holds() {
         tid: me,
         tgid: me,
         world: &it.world,
+        resolve: super::super::walk::Resolve::default(),
     };
     let args = [outside.fd.as_raw_fd() as u64, 15, 0, 0, 0, 0];
     assert_eq!(
