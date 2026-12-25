@@ -298,12 +298,17 @@ fn the_settings_went_whole_to(runner: &OnTheRunner, folder: &Path) {
 
 /// The test's sign-in on `runner`: a credentials file as Claude Code's own login writes it,
 /// of a token no service would take. See the module's words.
+///
+/// It holds nothing to renew with: a wrapped Claude Code renews a token the service refuses
+/// (#10438), and one whose renewal is refused too empties this file, as 2.1.357 was seen to. The
+/// journey's chats would then sign the profile out, and it follows that sign-in from runner to
+/// runner.
 fn signed_in_on(runner: &OnTheRunner) {
     let there = the_settings_on(runner);
     runner.runs(
         false,
         &format!("umask 077 && cat > '{there}/.credentials.json'"),
-        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":"parity-not-a-token","expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
+        br#"{"claudeAiOauth":{"accessToken":"parity-not-a-token","refreshToken":null,"expiresAt":4102444800000,"scopes":["user:inference","user:profile"],"subscriptionType":"max"}}"#,
     );
 }
 
