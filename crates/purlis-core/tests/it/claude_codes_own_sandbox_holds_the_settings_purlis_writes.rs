@@ -44,6 +44,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+#[cfg(target_os = "macos")]
+mod a_locked_read_here_spool;
+
 /// What Claude Code is given as its API key: a literal, not a credential. Only the stand-in
 /// below reads it, and it accepts anything.
 const NOT_A_CREDENTIAL: &str = "stand-in";
@@ -1042,7 +1045,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         // floor holds: refused at the full sandbox, said at the floor. The project's folder first, since
         // the spool shut leaves nothing in it to be named. So that all three are really on it, the flag is
         // last, since a held folder takes no list, and the list leaves the folder's attributes, which
-        // `chmod` and `chflags` read first: `readherespool`'s own tests try one that denies them.
+        // `chmod` and `chflags` read first: `a_locked_read_here_spool` tries one that denies them.
         let deny = "everyone deny list,search,add_file,delete_child";
         let locks = [
             ("project shut", format!("chmod 000 '{project}'")),

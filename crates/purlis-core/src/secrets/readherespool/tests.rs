@@ -656,24 +656,6 @@ fn a_starts_number_is_kept_in_its_record_and_told_as_its_folder_is_looked_at() {
     assert_eq!(started_as(&project.keys, name), StartedAs::Unknown);
 }
 
-/// #10395: a name that can't be removed, one its owner flagged, is counted apart, so the log can say it
-/// is the person's to remove. macOS alone: elsewhere only root holds a file so.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_name_that_cannot_be_removed_is_counted_as_left() {
-    use nix::sys::stat::FileFlag;
-    let project = project();
-    let (held, plain) = (project.project.join("held"), project.project.join("plain"));
-    for name in [&held, &plain] {
-        std::fs::write(name, b"").unwrap();
-    }
-    nix::unistd::chflags(&held, FileFlag::UF_IMMUTABLE).unwrap();
-    let (heard, _) = drained(&project);
-    nix::unistd::chflags(&held, FileFlag::empty()).unwrap();
-    assert_eq!(heard, [Heard::NoChats { count: 2, left: 1 }]);
-    assert!(held.exists() && !plain.exists());
-}
-
 /// #10395: names that are no chat's take no chat's place, however many there are and wherever the disk
 /// lists them: a chat's line is read, and its folder found and taken, among more than one read lists.
 #[test]
@@ -713,99 +695,6 @@ fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start
         ready(&project.spool, &project.root, EIGHT, &salt("9c")).expect("a later start's folder");
         assert_eq!(mode_of(folder), 0o700);
     }
-}
-
-/// Puts the access list entry `list` on `folder`, as a chat's own `chmod` does.
-#[cfg(target_os = "macos")]
-fn listed(folder: &Path, list: &str) {
-    let mut chmod = std::process::Command::new("/bin/chmod");
-    let status = chmod.args(["+a", list]).arg(folder).status().unwrap();
-    assert!(status.success(), "{list}");
-}
-
-/// #10395: a Claude Code chat at the sandbox's floor can shut the spool and the project's folder by
-/// their mode, their flags and an access list, each alone and all at once. The app opens them again as
-/// it next reads and as it next makes a chat's folder: the line kept there is read, and the new folder
-/// opens. macOS alone has such flags and lists, and Claude Code's own sandbox.
-#[cfg(target_os = "macos")]
-#[test]
-fn the_apps_own_folders_a_chat_locked_are_opened_again_by_the_next_read_and_the_next_start() {
-    use nix::sys::stat::FileFlag;
-    use std::os::macos::fs::MetadataExt;
-    use std::os::unix::fs::PermissionsExt;
-    let no_look = "everyone deny list,search,add_file,add_subdirectory,delete_child,readattr,\
-                   writeattr,readsecurity,writesecurity";
-    let what_is_made = "everyone deny list,search,add_file,readattr,file_inherit,\
-                        directory_inherit,only_inherit";
-    let no_line_made = "everyone deny add_file,directory_inherit,only_inherit";
-    let (none, held, appended) = (
-        FileFlag::empty(),
-        FileFlag::UF_IMMUTABLE,
-        FileFlag::UF_APPEND,
-    );
-    let locks = [
-        ("", 0o000, none),
-        ("", 0o700, held),
-        ("", 0o700, appended),
-        ("everyone deny list", 0o700, none),
-        (no_look, 0o700, none),
-        (what_is_made, 0o700, none),
-        (no_line_made, 0o700, none),
-        (no_look, 0o000, held),
-    ];
-    // The list first, since a folder held by a flag takes none; and then by calls, since the system's
-    // own programs look at the folder first, which a list may deny them.
-    let lock = |folder: &Path, (list, mode, flags): (&str, u32, FileFlag)| {
-        if !list.is_empty() {
-            listed(folder, list);
-        }
-        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
-        nix::unistd::chflags(folder, flags).unwrap();
-    };
-    let project = project();
-    let mut start = 0_u8;
-    for folder in [&project.project, &project.spool] {
-        for with in locks {
-            let what = format!("{} locked with {with:?}", folder.display());
-            append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
-            lock(folder, with);
-            let read = drain(&project.project, &project.keys, &mut |_| {});
-            assert_eq!(read.map(|read| read.claims).ok(), Some(1), "{what}");
-
-            start += 1;
-            lock(folder, with);
-            let made = ready(
-                &project.spool,
-                &project.root,
-                EIGHT,
-                &salt(&format!("{start:02x}")),
-            )
-            .unwrap_or_else(|why| panic!("{what}: no later start's folder: {why}"));
-            std::fs::write(made.join("x"), b"").unwrap_or_else(|why| panic!("{what}: {why}"));
-            assert_eq!(files_in(&made), 1, "{what}");
-            assert_eq!(mode_of(folder), 0o700, "{what}");
-            let flags = std::fs::metadata(folder).unwrap().st_flags();
-            assert_eq!(flags & (held | appended).bits(), 0, "{what}: still held");
-        }
-    }
-}
-
-/// #10395: an access list that denies only removing what the project's folder holds shuts no read, so
-/// nothing shows it until a removal fails: it is taken off then, and both what is no chat's and an
-/// ended chat's folder go.
-#[cfg(target_os = "macos")]
-#[test]
-fn a_list_that_denies_only_removals_keeps_no_ended_chats_folder() {
-    let project = project();
-    std::fs::write(project.project.join("planted"), b"").unwrap();
-    listed(&project.project, "everyone deny delete_child");
-    let (heard, _) = drained(&project);
-    assert_eq!(heard, [Heard::NoChats { count: 1, left: 0 }]);
-    assert!(!project.project.join("planted").exists());
-
-    listed(&project.project, "everyone deny delete_child");
-    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
-    assert!(!project.sevens.exists());
 }
 
 /// #10395: a folder locked again now and then, as one is put back, keeps no start from having its own:
