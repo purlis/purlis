@@ -181,7 +181,9 @@ const meta = {
     // name another story's faked core answered for is asked again here, so its profiles' line is
     // this core's.
     await Promise.all(
-      [...(kept.pools ?? []), ...(kept.clusters ?? [])].map((one) => askProfiles(one.name)),
+      [...(kept.pools ?? []), ...(kept.clusters ?? []), ...(kept.native ?? [])].map((one) =>
+        askProfiles(one.name),
+      ),
     );
     return () => {
       stopAddingAPool();

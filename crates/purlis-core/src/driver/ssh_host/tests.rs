@@ -70,6 +70,7 @@ impl Machine {
              if [ -e \"$HOME/of-another\" ]; then echo 'paired with another desktop' >&2; exit 1; fi; \
              echo '{}';;\n\
              '_landlock') echo {abi};;\n\
+             'bridge --forge-credential') cat > \"$HOME/asked\"; echo '[]';;\n\
              'serve --install') mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
              echo 'no user manager' >&2; exit {installs};;\n\
              'serve --remove') rm -f \"$units/{unit}\";;\nesac\n",
@@ -352,4 +353,64 @@ fn a_desktop_named(device: &str) -> Pinned {
         device: device.to_owned(),
         ..a_desktop()
     }
+}
+
+/// The token is on the command's standard input alone: what a machine runs is read there by every
+/// other program of the account, and logged by some.
+#[test]
+fn a_forge_token_reaches_the_machine_on_standard_input_and_in_no_argument() {
+    use crate::forge::hostroute::credential::{Ask, Given, HostRepo, Token};
+    crate::unsteered!();
+    let machine = Machine::new();
+    let (desktop, runner) = (a_desktop(), a_desktop_named("01JB0RUNNER0000000000000000"));
+    machine.adding(&runner, 0).prepare(&desktop).unwrap();
+    let driver = machine.through(OnSshHost::of(machine.here(), "box"));
+    let token = format!("{}{}", "github_pat_", "a".repeat(82));
+
+    let held = driver
+        .forge_credential(&Ask::Set {
+            given: Given {
+                project: "01JGFJJZ000000000000000000".to_owned(),
+                kind: "github".to_owned(),
+                host: "github.com".to_owned(),
+                token: Token::new(token.clone()),
+                repos: vec![HostRepo {
+                    path: "acme/app".to_owned(),
+                    repo_id: 7,
+                    default_branch: "main".to_owned(),
+                    node_id: None,
+                }],
+            },
+        })
+        .unwrap();
+
+    assert!(held.is_empty(), "what the machine said it holds");
+    assert!(machine.said_to("asked").contains(&token));
+    assert!(
+        machine
+            .said_to("purlis.log")
+            .contains("bridge --forge-credential")
+    );
+    for log in ["ssh.log", "purlis.log"] {
+        assert!(!machine.said_to(log).contains(&token), "{log}");
+    }
+}
+
+#[test]
+fn a_profile_is_signed_out_by_the_purlis_on_the_machine() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let (desktop, runner) = (a_desktop(), a_desktop_named("01JB0RUNNER0000000000000000"));
+    machine.adding(&runner, 0).prepare(&desktop).unwrap();
+
+    machine
+        .through(OnSshHost::of(machine.here(), "box"))
+        .sign_out("work")
+        .unwrap();
+
+    assert!(
+        machine
+            .said_to("purlis.log")
+            .ends_with("profile sign-out work\n")
+    );
 }

@@ -175,6 +175,8 @@ fn a_walk_that_crosses_no_mount_stops_at_one() {
     };
     let (_dir, top) = laid_out();
     assert_eq!(walked(&top, "a/f", none), Ok("top/a/f".into()));
+    // Even where `/` is on the mount the walk started on: Linux 7.0 answers it so.
+    assert_eq!(walked(&top, "a/from-root", none), Err(Errno::EXDEV));
     assert_eq!(
         walked(Path::new("/"), "proc/version", none),
         Err(Errno::EXDEV)

@@ -38,4 +38,4 @@ No answer is kept from one call to the next, so there is none to go stale.
 The plain reading, each rule in turn, stays in the code for the tests, which hold the two to the same
 answers on a share of the paths each harness's profile is about, at both levels, on patterns written to
 mislead the index, and on rules in random order. A test run by hand tries every later-code name in every
-folder a chat writes, by every operation.
+folder a chat writes.
