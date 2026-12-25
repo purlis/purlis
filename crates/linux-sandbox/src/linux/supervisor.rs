@@ -43,6 +43,7 @@ use nix::sys::uio::{RemoteIoVec, process_vm_readv};
 use nix::unistd::{Pid, UnlinkatFlags, linkat, symlinkat, unlinkat};
 
 use super::notify;
+use super::scheduling;
 use super::signal::{self, Judged, Sending};
 use super::terminal::OwnTerminals;
 use super::walk::{self, Chat, Found, World, named, named_in};
@@ -297,6 +298,20 @@ impl Supervisor {
                 libc::SYS_connect => self.connect(&chat, id, int(0), a[1], a[2] as usize),
                 libc::SYS_listen => self.listen(&chat, id, int(0), int(1)),
                 libc::SYS_bind => self.bind(&chat, id, int(0), a[1], a[2] as usize),
+                nr if super::filter::SCHEDULING_CALLS.contains(&nr) => {
+                    let mask = if nr == libc::SYS_sched_setaffinity {
+                        read_bytes(tid, a[2], scheduling::mask_len(&a))?
+                    } else {
+                        Vec::new()
+                    };
+                    if !self.alive(id) {
+                        return Ok(Answer::Gone);
+                    }
+                    scheduling::judge(&chat, nr, &a, &mask).map(|judged| match judged {
+                        scheduling::Judged::Own => Answer::GoOn,
+                        scheduling::Judged::Made => Answer::Value(0),
+                    })
+                }
                 // Handed over only where Landlock has no scope for signals.
                 nr if nr == libc::SYS_fcntl || super::filter::SIGNAL_CALLS.contains(&nr) => {
                     signal::judge(&chat, nr, &a).map(|judged| match judged {
@@ -456,7 +471,7 @@ impl Supervisor {
                 &folder,
                 ".",
                 oflag | OFlag::O_CLOEXEC,
-                Mode::from_bits_truncate(mode & !umask(chat.tid)),
+                Mode::from_bits_truncate(mode & !umask(chat.tid)?),
             )?;
             return Ok(Answer::Opened { fd, cloexec });
         }
@@ -525,7 +540,7 @@ impl Supervisor {
                     &folder,
                     name.as_os_str(),
                     oflag | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NOCTTY,
-                    Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)),
+                    Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?),
                 )?;
                 Ok(Answer::Opened { fd, cloexec })
             }
@@ -552,10 +567,12 @@ impl Supervisor {
         };
         let made = named_in(&folder, &name)?;
         self.judge(chat, &[(FileOp::Create, &made, kind)])?;
-        let mode = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid));
         match target {
             Some(target) => symlinkat(OsStr::from_bytes(target), &folder, name.as_os_str())?,
-            None => mkdirat(&folder, name.as_os_str(), mode)?,
+            None => {
+                let mode = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?);
+                mkdirat(&folder, name.as_os_str(), mode)?;
+            }
         }
         Ok(Answer::Value(0))
     }
@@ -583,7 +600,7 @@ impl Supervisor {
         };
         let made = named_in(&folder, &name)?;
         self.judge(chat, &[(FileOp::Create, &made, kind)])?;
-        let perm = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid));
+        let perm = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?);
         mknodat(&folder, name.as_os_str(), flag, perm, 0)?;
         Ok(Answer::Value(0))
     }
@@ -1477,17 +1494,22 @@ fn process_name(tgid: i32) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// The process's file mode creation mask.
-fn umask(tid: i32) -> u32 {
-    std::fs::read_to_string(format!("/proc/{tid}/status"))
+/// The process's file mode creation mask, or a refusal where it cannot be read: a default could be
+/// looser than the mask the process set.
+fn umask(tid: i32) -> Result<u32, Errno> {
+    std::fs::read(format!("/proc/{tid}/status"))
         .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("Umask:"))
-                .and_then(|it| u32::from_str_radix(it.trim(), 8).ok())
-        })
-        .unwrap_or(0o022)
+        .and_then(|status| mask_in(&status))
+        .ok_or(REFUSED)
+}
+
+/// The mask `status` gives. Bytes, not text, as [`walk::number_in`]'s.
+fn mask_in(status: &[u8]) -> Option<u32> {
+    let line = status
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(b"Umask:"))?;
+    let mask = u32::from_str_radix(std::str::from_utf8(line).ok()?.trim(), 8).ok()?;
+    (mask <= 0o777).then_some(mask)
 }
 
 /// The status flags of the chat's descriptor `fd`, with `O_CLOEXEC` for its close-on-start.
@@ -1566,6 +1588,28 @@ fn read_path(tid: i32, addr: u64) -> Result<Vec<u8>, Errno> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The status holds the program's name, which may be no text: the mask is read all the same.
+    #[test]
+    fn a_mask_is_read_whatever_the_programs_name_is() {
+        let status = b"Name:\tna\xd0\xffUmask:\t0000\nUmask:\t0077\nState:\tS (sleeping)\n";
+        assert_eq!(mask_in(status), Some(0o077));
+        for none in [
+            &b"Name:\tna\xd0\nState:\tZ (zombie)\n"[..],
+            b"Umask:\t\n",
+            b"Umask:\t0o22\n",
+            b"Umask:\t7777777\n",
+            b"",
+        ] {
+            assert_eq!(mask_in(none), None, "{none:?}");
+        }
+    }
+
+    /// Never a mask made up for it, which could be looser than its own.
+    #[test]
+    fn a_process_whose_mask_cannot_be_read_makes_nothing() {
+        assert_eq!(umask(0x3fff_ffff), Err(REFUSED));
+    }
 
     #[test]
     fn a_control_group_s_files_are_told_from_any_other() {

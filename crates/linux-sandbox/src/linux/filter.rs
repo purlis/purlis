@@ -15,6 +15,8 @@
 //!   supervisor's calls.
 //! - **A chat's signals** ([`signal_calls`], [`owners_refused`]), handed over or refused only where
 //!   the kernel's Landlock does not hold them ([`super::signal`]).
+//! - **How a process is scheduled** ([`SCHEDULING_CALLS`]): the caller's own goes on, one named by
+//!   its number is handed over ([`super::scheduling`]), and a group's or a user's is refused.
 //! - **Answered as done** without being done: making the process undumpable, which would stop
 //!   the supervisor reading its calls.
 
@@ -90,6 +92,22 @@ pub(super) const SIGNAL_CALLS: [i64; 6] = [
     libc::SYS_pidfd_send_signal,
 ];
 
+/// The calls that change how a process or a thread is scheduled, which no Landlock holds
+/// ([`super::scheduling`]).
+pub(super) const SCHEDULING_CALLS: [i64; 6] = [
+    libc::SYS_setpriority,
+    libc::SYS_ioprio_set,
+    libc::SYS_sched_setscheduler,
+    libc::SYS_sched_setparam,
+    libc::SYS_sched_setattr,
+    libc::SYS_sched_setaffinity,
+];
+
+/// `PRIO_PROCESS` and `IOPRIO_WHO_PROCESS`: that `setpriority` or `ioprio_set` names one process or
+/// thread, and not a group or a user. `libc` names the second nowhere.
+const PRIO_PROCESS: u64 = 0;
+const IOPRIO_WHO_PROCESS: u64 = 1;
+
 fn arch() -> Result<TargetArch, String> {
     TargetArch::try_from(std::env::consts::ARCH).map_err(|why| why.to_string())
 }
@@ -140,6 +158,15 @@ pub(super) fn supervised(signals: bool) -> Result<Vec<libc::sock_filter>, String
             Ok((call, Vec::new()))
         })
         .collect::<Result<BTreeMap<_, _>, String>>()?;
+    // One named by its number. The caller itself, 0, goes on; what names many is refused.
+    for call in SCHEDULING_CALLS {
+        let one = match call {
+            libc::SYS_setpriority => vec![(0, Cmp::Eq, PRIO_PROCESS), (1, Cmp::Ne, 0)],
+            libc::SYS_ioprio_set => vec![(0, Cmp::Eq, IOPRIO_WHO_PROCESS), (1, Cmp::Ne, 0)],
+            _ => vec![(0, Cmp::Ne, 0)],
+        };
+        rules.insert(call, vec![when(one)?]);
+    }
     if signals {
         rules.extend(SIGNAL_CALLS.map(|call| (call, Vec::new())));
         let owner = u64::try_from(libc::F_SETOWN).unwrap_or(u64::MAX);
@@ -463,6 +490,22 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
     );
     out.push(compiled(
         limits,
+        SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
+    )?);
+
+    // How a whole group or every process of this user is scheduled (#10423): the supervisor is in
+    // the chat's own group, and what runs the chat is this user's.
+    let mut many = BTreeMap::new();
+    many.insert(
+        libc::SYS_setpriority,
+        vec![when(vec![(0, Cmp::Ne, PRIO_PROCESS)])?],
+    );
+    many.insert(
+        libc::SYS_ioprio_set,
+        vec![when(vec![(0, Cmp::Ne, IOPRIO_WHO_PROCESS)])?],
+    );
+    out.push(compiled(
+        many,
         SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
     )?);
 

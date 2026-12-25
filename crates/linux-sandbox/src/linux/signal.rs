@@ -74,13 +74,13 @@ enum Many {
 }
 
 /// A process held by a descriptor (a pidfd), so its number cannot come to mean another.
-struct Held {
+pub(super) struct Held {
     pid: i32,
     fd: OwnedFd,
 }
 
 impl Held {
-    fn open(pid: i32) -> Result<Held, Errno> {
+    pub(super) fn open(pid: i32) -> Result<Held, Errno> {
         // `-1` is what the descriptor of a process ended and reaped says it holds.
         let named = (pid > 0).then(|| Pid::from_raw(pid)).flatten();
         let fd = pidfd_open(named.ok_or(Errno::ESRCH)?, PidfdFlags::empty()).map_err(errno)?;
@@ -88,12 +88,12 @@ impl Held {
     }
 
     /// Whether its number is still its own: it runs, or has ended and is not reaped.
-    fn still(&self) -> bool {
+    pub(super) fn still(&self) -> bool {
         pid_of("self", self.fd.as_raw_fd()) == Some(self.pid)
     }
 }
 
-fn errno(why: rustix::io::Errno) -> Errno {
+pub(super) fn errno(why: rustix::io::Errno) -> Errno {
     Errno::from_raw(why.raw_os_error())
 }
 
@@ -128,7 +128,7 @@ fn group_in(stat: &[u8]) -> Option<i32> {
 /// all are still there at the end. So every number read was one process throughout, and none
 /// outside is taken for one inside whose number it had, or has come to have. Where one ended
 /// meanwhile it is asked again, and refused if that never settles.
-fn inside(supervisor: i32, process: &Held) -> bool {
+pub(super) fn inside(supervisor: i32, process: &Held) -> bool {
     (0..TRIES)
         .find_map(|_| inside_now(supervisor, process))
         .unwrap_or(false)
@@ -347,4 +347,4 @@ impl Sending {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

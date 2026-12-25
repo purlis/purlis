@@ -18,6 +18,7 @@
 mod filter;
 mod layers;
 mod notify;
+mod scheduling;
 mod signal;
 mod supervisor;
 mod terminal;
@@ -185,6 +186,9 @@ fn supervise(
     // The supervisor makes files with the mode the chat asked for, less the chat's own mask,
     // so its own is none; set after the chat started, which keeps the mask it was given.
     nix::sys::stat::umask(nix::sys::stat::Mode::empty());
+    // Enough descriptors for every call served at once, whatever limit the wrap was started with;
+    // set after the chat started, which keeps the one it was given.
+    raise_descriptors(walk::descriptors_for(SERVERS));
 
     // Signals the terminal sends reach the chat's group itself; an ending asked of the wrap is
     // passed on to the chat.
@@ -246,6 +250,23 @@ fn supervise(
         told.flush(TOLD_WITHIN);
     }
     ended
+}
+
+/// Raises how many descriptors this process may have open to `wanted`, or as near as it is let. One
+/// it does not get only holds its walks to fewer folders ([`walk::most_above`]).
+fn raise_descriptors(wanted: u64) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let given = getrlimit(Resource::Nofile);
+    let wanted = given.maximum.map_or(wanted, |most| most.min(wanted));
+    if given.current.is_some_and(|now| now < wanted) {
+        let _ = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(wanted),
+                maximum: given.maximum,
+            },
+        );
+    }
 }
 
 /// **Up to `count` ports the system picks on 127.0.0.1 now** (#3396), each told apart by holding

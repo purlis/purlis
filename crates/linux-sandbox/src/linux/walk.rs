@@ -12,8 +12,8 @@
 //!
 //! The chat's own view is kept where the supervisor's would differ: a relative path starts at
 //! the chat's working folder or the folder its descriptor names, `/proc/self` and
-//! `/proc/thread-self` are the chat's, and a link inside `/proc` (a process's open file, its
-//! working folder) is the kernel's to follow. A process folder in `/proc` is reached only for a
+//! `/proc/thread-self` are the chat's, and a link inside a process's folder there (its open
+//! file, its working folder) is the kernel's to follow. A process folder in `/proc` is reached only for a
 //! process inside the sandbox.
 
 use std::collections::VecDeque;
@@ -25,6 +25,7 @@ use std::path::PathBuf;
 use nix::errno::Errno;
 use nix::fcntl::{OFlag, openat, readlinkat};
 use nix::sys::stat::{Mode, SFlag, fstat};
+use rustix::process::{Resource, getrlimit};
 
 use crate::profile::Kind;
 
@@ -32,9 +33,22 @@ use crate::profile::Kind;
 const MOST_LINKS: usize = 40;
 
 /// The most folders a scoped walk goes down through, each held open until it ends: far deeper than
-/// any tree a program unpacks, and few enough that every walk at once leaves the supervisor
-/// descriptors to serve with, which a chat's own deep tree would otherwise use up.
+/// any tree a program unpacks. Fewer where the supervisor has not the descriptors for it
+/// ([`most_above`]).
 const MOST_ABOVE: usize = 128;
+
+/// The most folders one scoped walk may hold, where the supervisor may have `limit` descriptors open
+/// and answers `servers` calls at once: every walk at once holds half of them at most, so a chat's
+/// own deep tree never uses up those it is served with.
+pub(super) fn most_above(limit: u64, servers: usize) -> usize {
+    let half = usize::try_from(limit / 2).unwrap_or(usize::MAX);
+    (half / servers).min(MOST_ABOVE)
+}
+
+/// The descriptors the supervisor needs for each of `servers` walks to go down [`MOST_ABOVE`].
+pub(super) fn descriptors_for(servers: usize) -> u64 {
+    u64::try_from(2 * servers * MOST_ABOVE).unwrap_or(u64::MAX)
+}
 
 /// Where a walk ended.
 pub(super) enum Found {
@@ -89,6 +103,8 @@ pub(super) struct World {
     pub root: OwnedFd,
     /// The supervisor's own process: every process inside the sandbox descends from it.
     pub supervisor: i32,
+    /// The most folders a scoped walk holds ([`most_above`]).
+    pub deepest: usize,
 }
 
 impl World {
@@ -97,6 +113,9 @@ impl World {
         Ok(World {
             root,
             supervisor: nix::unistd::getpid().as_raw(),
+            deepest: getrlimit(Resource::Nofile)
+                .current
+                .map_or(MOST_ABOVE, |limit| most_above(limit, super::SERVERS)),
         })
     }
 
@@ -104,6 +123,23 @@ impl World {
     /// process file system.
     fn is_proc_root(&self, fd: impl AsFd) -> bool {
         in_proc(fd.as_fd()) && fstat(fd).is_ok_and(|st| st.st_ino == 1)
+    }
+
+    /// Whether a link in the folder `at` is one only the kernel follows, to what a process holds
+    /// (`/proc/<pid>/cwd`, `/proc/<pid>/fd/<n>`). Only a process's folder has any: every other link
+    /// in `/proc`, as `/proc/net` and `/proc/mounts` are, is followed by its text, to the chat's own
+    /// and not to the supervisor's. One in a `/proc` mounted elsewhere is taken for the first.
+    fn follows_itself(&self, at: impl AsFd) -> bool {
+        if !in_proc(at.as_fd()) || self.is_proc_root(at.as_fd()) {
+            return false;
+        }
+        let Ok(here) = named(at) else {
+            return true;
+        };
+        here.strip_prefix("/proc").map_or(true, |below| {
+            let first = below.iter().next().unwrap_or_default();
+            first.as_bytes().iter().all(u8::is_ascii_digit)
+        })
     }
 
     /// Whether process `pid` is inside the sandbox: below the supervisor, and not it.
@@ -297,7 +333,7 @@ impl Chat<'_> {
                 if held.no_symlinks {
                     return Err(Errno::ELOOP);
                 }
-                if in_proc(&at) {
+                if self.world.follows_itself(&at) {
                     if held.no_magic_links {
                         return Err(Errno::ELOOP);
                     }
@@ -365,7 +401,7 @@ impl Chat<'_> {
             }
             let from = std::mem::replace(&mut at, next);
             if held.scoped() {
-                if above.len() == MOST_ABOVE {
+                if above.len() >= self.world.deepest {
                     return Err(Errno::ENAMETOOLONG);
                 }
                 above.push(from);
