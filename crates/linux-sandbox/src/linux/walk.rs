@@ -324,7 +324,9 @@ impl Chat<'_> {
                 let target = readlinkat(&at, name.as_os_str())?;
                 let target = target.as_bytes();
                 if target.first() == Some(&b'/') {
-                    if held.beneath {
+                    // Held to one mount, a link to `/…` is refused even where `/` is on it: Linux
+                    // 7.0 answers so, and this may allow no more than the kernel does.
+                    if held.beneath || (held.no_xdev && !held.in_root) {
                         return Err(Errno::EXDEV);
                     }
                     if held.in_root {
@@ -334,7 +336,6 @@ impl Chat<'_> {
                         }
                     } else {
                         at = nix::unistd::dup(&self.world.root)?;
-                        same_mount(&at)?;
                     }
                 }
                 let mut ahead = split(target);

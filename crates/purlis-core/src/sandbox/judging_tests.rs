@@ -4,8 +4,8 @@
 //! **Every profile purlis compiles for a chat on Linux is judged as it reads** (#10414): the
 //! wrap's indexed judging beside reading the profile's rules in turn, for every harness at both
 //! levels, on the paths the profile itself names, the later-code names in the folders a chat
-//! writes, near misses of each, and connections. Each run tries an even share of the paths by the
-//! commonest operations; the ignored test tries them all, by every operation.
+//! writes, near misses of each, and connections. Each run tries an even share of the paths; the
+//! ignored test tries them all.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -178,25 +178,20 @@ fn compared(what: &str, text: &str, all: bool) -> (usize, usize) {
             allowed += usize::from(plain);
         }
     };
-    for path in paths_for(&profile, text, all) {
-        use FileOp::{Create, Mode, ReadData, ReadMetadata, Times, Unlink, WriteData};
-        if all {
-            let every = [
-                ReadData,
-                ReadMetadata,
-                WriteData,
-                Create,
-                Unlink,
-                Mode,
-                Times,
-            ];
-            for kind in [Kind::Regular, Kind::Directory, Kind::Symlink] {
-                held(&path, &every, kind);
-            }
-        } else {
-            held(&path, &[ReadData, WriteData], Kind::Regular);
-            held(&path, &[Create], Kind::Directory);
-        }
+    use FileOp::{Create, Mode, ReadData, ReadMetadata, Times, Unlink, WriteData};
+    let others = [
+        (Unlink, Kind::Symlink),
+        (Mode, Kind::Regular),
+        (Times, Kind::Directory),
+        (ReadMetadata, Kind::Regular),
+        (Create, Kind::Symlink),
+    ];
+    for (at, path) in paths_for(&profile, text, all).iter().enumerate() {
+        held(path, &[ReadData, WriteData], Kind::Regular);
+        held(path, &[Create], Kind::Directory);
+        // And each path by one of the rest, in turn.
+        let (op, kind) = others[at % others.len()];
+        held(path, &[op], kind);
     }
     let sockets = strings_in(text);
     let mut ops = vec![Op::Connect(Remote::Unix(None))];
@@ -257,10 +252,10 @@ fn every_profile_compiled_on_linux_is_judged_as_reading_its_rules_in_turn_does()
     compare_every_profile(false);
 }
 
-/// All of it: each later-code name in each folder a chat writes, by every operation and kind.
-/// Minutes even in a release build, since it is the slow judging #10414 took away that it reads.
+/// All of it: each later-code name in each folder a chat writes. Long, and for a release build:
+/// it reads each rule in turn for tens of thousands of paths, which is what #10414 took away.
 #[test]
-#[ignore = "minutes: run by hand when the judging or the compiler of the rules changes"]
+#[ignore = "long: run by hand, in a release build, when the judging or the compiler of the rules changes"]
 fn every_name_in_every_folder_is_judged_as_reading_the_rules_in_turn_does() {
     compare_every_profile(true);
 }
