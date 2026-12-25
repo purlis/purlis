@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798175889429,
+  "lastUpdate": 1798176454606,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86058,6 +86058,48 @@ window.BENCHMARK_DATA = {
             "value": 101.026524,
             "unit": "ms",
             "extra": "median of 5 runs: 100.540, 100.799, 101.027, 101.072, 101.826 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "13b2e1de982af09168af43dfb38db5fbd26d7c5b",
+          "message": "Phone: the Inbox shows stuck and failed chats (#10103) (#10412)\n\n* Tests: the phone's Inbox lists stuck and failed chats (#10103)\n\nSeen failing before the change: the Inbox has no such list yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN054T94X1ZMRBQPX9MQ7D6\nPurlis-Persona: steward\n\n* Phone: the Inbox shows stuck and failed chats (#10103)\n\nBetween the asks and the finished work, each chat the computer marks Stuck? or Failed, by the Chat state it already sends. A failure goes after a day, as the computer's Inbox keeps an update.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN054T94X1ZMRBQPX9MQ7D6\nPurlis-Persona: steward\n\n* Story pictures of the Inbox's stuck and failed chats, from the stories run (#10103)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN054T94X1ZMRBQPX9MQ7D6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T04:30:24Z",
+          "tree_id": "d8b505229a44cc4e234adae84cd3609f3e7b36e2",
+          "url": "https://github.com/purlis/purlis/commit/13b2e1de982af09168af43dfb38db5fbd26d7c5b"
+        },
+        "date": 1798176435524,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.574436,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.567, 0.571, 0.574, 0.584, 0.624 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3880365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.195, 16.223, 16.388, 16.414, 16.458 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.470615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.724, 101.490, 102.471, 103.231, 103.738 ms"
           }
         ]
       }
