@@ -17,12 +17,18 @@
 //! socket answers: a lock held over a socket nothing answers is waited out, and the forward
 //! opened anew once it is let go.
 //!
+//! **A forward is used only for the way it was opened** (#10265): its address, its key file and the
+//! pinned key, which the holder writes in the lock's file ([`Opening::way`]). A pool reached
+//! another way since is never handed the forward to where it was: this process opens its own
+//! again, and one another process holds is asked for in a file beside it ([`WANTED`]), at which
+//! its holder's [`watch`] lets go.
+//!
 //! **It ends with the process holding it**: the window ends every forward as it quits
 //! ([`let_go_of_all`]), and a process that goes any other way closes the pipe its forward's
 //! session waits on, which ends the whole connection there ([`super::HELD_BY`]).
 
 use std::collections::BTreeMap;
-use std::io::Read as _;
+use std::io::{Read as _, Seek as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
 use std::sync::{Arc, Mutex};
@@ -77,6 +83,39 @@ pub struct Opening<'a> {
     pub settings_in: &'a Path,
 }
 
+impl Opening<'_> {
+    /// **The way it forwards**, as the lock's file says it: another address, key file or pinned
+    /// key is another way.
+    fn way(&self) -> String {
+        format!(
+            "{}\n{}\n{}\n",
+            self.route.spelled(),
+            self.route
+                .identity()
+                .map(|file| file.display().to_string())
+                .unwrap_or_default(),
+            self.key.fingerprint()
+        )
+    }
+}
+
+/// Whether `said`, a lock's file or what is asked of its holder, says no other way than `way`. An
+/// empty lock is one a purlis from before #10265 holds, or one being written: neither says another.
+fn forwards(said: &Path, way: &str) -> bool {
+    std::fs::read_to_string(said).map_or(true, |said| said.is_empty() || said == way)
+}
+
+/// Beside the lock: the way another process reaches the pool by now, which a holder forwarding
+/// another lets go for. The next holder removes it.
+const WANTED: &str = "wanted";
+
+/// Writes `way`, the one this holder forwards, in its lock's file.
+fn say_way(mut file: &std::fs::File, way: &str) -> std::io::Result<()> {
+    file.set_len(0)?;
+    file.seek(std::io::SeekFrom::Start(0))?;
+    file.write_all(way.as_bytes())
+}
+
 /// **What a running forward holds**: its ssh, its socket and the pool's lock, let go of together
 /// and once, so the lock is never held over a socket nothing answers.
 struct Lease {
@@ -84,9 +123,18 @@ struct Lease {
     socket: PathBuf,
     /// The lock that says this process holds the pool's forward; `None` once let go.
     held: Option<std::fs::File>,
+    /// The way it forwards ([`Opening::way`]).
+    way: String,
 }
 
 impl Lease {
+    /// Whether another process asks for another way than this one ([`WANTED`]).
+    fn moved(&self) -> bool {
+        self.socket
+            .parent()
+            .is_some_and(|folder| !forwards(&folder.join(WANTED), &self.way))
+    }
+
     /// Whether its ssh has ended.
     fn ended(&mut self) -> bool {
         !matches!(self.child.try_wait(), Ok(None))
@@ -110,7 +158,8 @@ const WATCHED_EVERY: Duration = Duration::from_millis(200);
 
 /// **Lets go of a forward the moment its ssh ends** (ADR 0123, amended 2026-11-17), from a thread
 /// of its own: the process holding it may not look at the pool again for hours, and another
-/// process of the person's waits on its lock meanwhile. Ends with the forward.
+/// process of the person's waits on its lock meanwhile. The same where that process asks for
+/// another way than the one it forwards (#10265). Ends with the forward.
 fn watch(lease: &Arc<Mutex<Lease>>) {
     let lease = Arc::downgrade(lease);
     std::thread::spawn(move || {
@@ -125,7 +174,7 @@ fn watch(lease: &Arc<Mutex<Lease>>) {
             if lease.held.is_none() {
                 return;
             }
-            if lease.ended() {
+            if lease.ended() || lease.moved() {
                 lease.let_go();
                 return;
             }
@@ -192,9 +241,13 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
         .write(true)
         .open(folder.join(HELD))
         .map_err(|why| format!("purlis could not hold {}: {why}", folder.display()))?;
-    if let Taken::Shared = taken(&held, &socket, from.pool, folder)? {
+    let way = from.way();
+    if let Taken::Shared = taken(&held, &socket, from.pool, folder, &way)? {
         return Ok(Held::Shared(socket));
     }
+    let _ = std::fs::remove_file(folder.join(WANTED));
+    say_way(&held, &way)
+        .map_err(|why| format!("purlis could not hold {}: {why}", folder.display()))?;
     // What the person's settings add that would ride on it is refused before ssh runs.
     super::connect::resolve(from.ssh, from.route)
         .map_err(|finding| crate::poolsetup::connect_said(&finding))?;
@@ -239,6 +292,7 @@ fn opened(from: &Opening<'_>) -> Result<Held, String> {
             child,
             socket: socket.clone(),
             held: Some(held),
+            way,
         })),
         pid,
         _held_by: held_by,
@@ -313,21 +367,48 @@ const LET_GO_WITHIN: Duration = Duration::from_secs(2);
 /// **Takes the pool's lock, or answers that another process's forward is to be used**. A holder
 /// with no socket yet is still opening it, and is waited for up to [`FORWARD_WITHIN`]. A lock held
 /// over a socket nothing answers is the forward of a process whose ssh ended and that has not let
-/// go yet: waited out up to [`LET_GO_WITHIN`], and refused after that.
-fn taken(held: &std::fs::File, socket: &Path, pool: &str, folder: &Path) -> Result<Taken, String> {
+/// go yet: waited out up to [`LET_GO_WITHIN`], and refused after that. One that forwards another
+/// way than `way` is asked to let go, and waited out the same.
+fn taken(
+    held: &std::fs::File,
+    socket: &Path,
+    pool: &str,
+    folder: &Path,
+    way: &str,
+) -> Result<Taken, String> {
+    let lock = folder.join(HELD);
     let until = Instant::now() + FORWARD_WITHIN;
     let mut silent_since = None;
+    // The way of the holder waited on: another holder's wait begins anew.
+    let mut holds = None;
     loop {
         match held.try_lock() {
             Ok(()) => return Ok(Taken::Held),
-            Err(std::fs::TryLockError::WouldBlock) if answers(socket) => return Ok(Taken::Shared),
+            // Asked first: a holder has written its way before its socket answers.
+            Err(std::fs::TryLockError::WouldBlock) if answers(socket) && forwards(&lock, way) => {
+                return Ok(Taken::Shared);
+            }
             Err(std::fs::TryLockError::WouldBlock) => {
+                let now = std::fs::read_to_string(&lock).unwrap_or_default();
+                if holds.as_ref() != Some(&now) {
+                    silent_since = None;
+                    holds = Some(now);
+                }
+                // Asked again of each holder: the one before it took the asking away with it.
+                let wanted = folder.join(WANTED);
+                if !forwards(&lock, way)
+                    && std::fs::read_to_string(&wanted).ok().as_deref() != Some(way)
+                {
+                    std::fs::write(&wanted, way).map_err(|why| {
+                        format!("purlis could not ask for {}: {why}", folder.display())
+                    })?;
+                }
                 if std::fs::symlink_metadata(socket).is_ok() {
                     let since = *silent_since.get_or_insert_with(Instant::now);
                     if since.elapsed() >= LET_GO_WITHIN {
                         return Err(format!(
                             "purlis could not reach pool {pool}: another purlis process holds its \
-                             connection to that machine, and nothing answers on it. Quit that \
+                             connection to that machine, and it can't be used. Quit that \
                              process, or the purlis window, and try again"
                         ));
                     }
@@ -406,9 +487,14 @@ pub fn hold_noting(from: &Opening<'_>) -> Result<(PathBuf, bool), String> {
     let mut held = locked(&slot);
     if let Some(kept) = held.as_mut() {
         let alive = match kept {
-            Held::Own(forward) => forward.alive(),
+            Held::Own(forward) => forward.alive() && forward.lease().way == from.way(),
             // Another process's: still holding while it holds the lock and its socket answers.
-            Held::Shared(socket) => shared_alive(socket),
+            Held::Shared(socket) => {
+                shared_alive(socket)
+                    && socket
+                        .parent()
+                        .is_some_and(|folder| forwards(&folder.join(HELD), &from.way()))
+            }
         };
         if alive {
             return Ok((kept.socket().to_path_buf(), false));

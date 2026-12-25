@@ -10,9 +10,11 @@
 //! - **Refused** ([`refused`]), each with the error a program can take in its stride: every
 //!   call of the x32 ABI; a change of a file's owner or extended attributes; datagram, raw and packet sockets, and a stream socket of any family but unix, IPv4, IPv6
 //!   and the kernel's own routing table; TCP Fast Open, which connects without `connect`;
-//!   io_uring and `openat2`, whose arguments a filter cannot read; the kernel's key store;
+//!   io_uring, whose arguments a filter cannot read; the kernel's key store;
 //!   opening a file by handle; and a seccomp listener of the chat's own, which would take the
 //!   supervisor's calls.
+//! - **A chat's signals** ([`signal_calls`], [`owners_refused`]), handed over or refused only where
+//!   the kernel's Landlock does not hold them ([`super::signal`]).
 //! - **Answered as done** without being done: making the process undumpable, which would stop
 //!   the supervisor reading its calls.
 
@@ -42,6 +44,7 @@ const SOCK_PACKET: i32 = 10;
 pub(super) fn supervised_calls() -> Vec<i64> {
     let mut calls = vec![
         libc::SYS_openat,
+        libc::SYS_openat2,
         libc::SYS_mkdirat,
         libc::SYS_mknodat,
         libc::SYS_renameat2,
@@ -76,6 +79,17 @@ pub(super) fn supervised_calls() -> Vec<i64> {
     calls
 }
 
+/// The calls that signal a process or a thread, handed to the supervisor where Landlock has no
+/// scope for signals ([`super::signal`]).
+pub(super) const SIGNAL_CALLS: [i64; 6] = [
+    libc::SYS_kill,
+    libc::SYS_tkill,
+    libc::SYS_tgkill,
+    libc::SYS_rt_sigqueueinfo,
+    libc::SYS_rt_tgsigqueueinfo,
+    libc::SYS_pidfd_send_signal,
+];
+
 fn arch() -> Result<TargetArch, String> {
     TargetArch::try_from(std::env::consts::ARCH).map_err(|why| why.to_string())
 }
@@ -105,11 +119,15 @@ fn when(conditions: Vec<(u8, Cmp, u64)>) -> Result<SeccompRule, String> {
 /// The filter that hands each supervised call to the supervisor, as `libc`'s filter type.
 ///
 /// A path-only open (`O_PATH`) is the kernel's, under the chat's own Landlock layer; what is
-/// done through its descriptor later is supervised.
-pub(super) fn supervised() -> Result<Vec<libc::sock_filter>, String> {
+/// done through its descriptor later is supervised. `openat2` keeps its flags in memory, so each is
+/// handed over, a path-only one too (`supervisor::openat2`).
+///
+/// `signals` hands over each of [`SIGNAL_CALLS`] too, and naming who a descriptor's signals go
+/// to (`fcntl` with `F_SETOWN`).
+pub(super) fn supervised(signals: bool) -> Result<Vec<libc::sock_filter>, String> {
     let path_only = u64::try_from(libc::O_PATH).unwrap_or(u64::MAX);
     let not_path_only = |flags: u8| when(vec![(flags, Cmp::MaskedEq(path_only), 0)]);
-    let rules = supervised_calls()
+    let mut rules = supervised_calls()
         .into_iter()
         .map(|call| {
             #[cfg(target_arch = "x86_64")]
@@ -121,7 +139,12 @@ pub(super) fn supervised() -> Result<Vec<libc::sock_filter>, String> {
             }
             Ok((call, Vec::new()))
         })
-        .collect::<Result<_, String>>()?;
+        .collect::<Result<BTreeMap<_, _>, String>>()?;
+    if signals {
+        rules.extend(SIGNAL_CALLS.map(|call| (call, Vec::new())));
+        let owner = u64::try_from(libc::F_SETOWN).unwrap_or(u64::MAX);
+        rules.insert(libc::SYS_fcntl, vec![when(vec![(1, Cmp::Eq, owner)])?]);
+    }
     let program = compiled(rules, SeccompAction::Trace(MARK))?;
     let traced = libc::SECCOMP_RET_TRACE | MARK;
     Ok(program
@@ -137,6 +160,47 @@ pub(super) fn supervised() -> Result<Vec<libc::sock_filter>, String> {
             },
         })
         .collect())
+}
+
+/// `F_SETOWN_EX`, the two `ioctl`s that say what `F_SETOWN` says, and the one that says what
+/// `O_ASYNC` does, the same numbers on every architecture purlis runs on; `libc` names none of
+/// them on each.
+const F_SETOWN_EX: u64 = 15;
+const FIOSETOWN: u64 = 0x8901;
+const SIOCSPGRP: u64 = 0x8902;
+const FIOASYNC: u64 = 0x5452;
+
+/// **The filter for a chat whose signals the supervisor judges** ([`super::signal`]): naming who a
+/// descriptor's signals go to by a structure in memory, which a filter cannot read and the chat
+/// could change, is refused (`EPERM`). `F_SETOWN`, which names it in the call, is supervised. So
+/// is asking for a signal at each input (`O_ASYNC`): a terminal's go to its foreground group, the
+/// supervisor in it, with nobody named.
+pub(super) fn owners_refused() -> Result<BpfProgram, String> {
+    let set_flags = u64::try_from(libc::F_SETFL).unwrap_or(u64::MAX);
+    let at_input = u64::try_from(libc::O_ASYNC).unwrap_or(u64::MAX);
+    let mut perm = BTreeMap::new();
+    perm.insert(
+        libc::SYS_fcntl,
+        vec![
+            when(vec![(1, Cmp::Eq, F_SETOWN_EX)])?,
+            when(vec![
+                (1, Cmp::Eq, set_flags),
+                (2, Cmp::MaskedEq(at_input), at_input),
+            ])?,
+        ],
+    );
+    perm.insert(
+        libc::SYS_ioctl,
+        vec![
+            when(vec![(1, Cmp::Eq, FIOSETOWN)])?,
+            when(vec![(1, Cmp::Eq, SIOCSPGRP)])?,
+            when(vec![(1, Cmp::Eq, FIOASYNC)])?,
+        ],
+    );
+    compiled(
+        perm,
+        SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
+    )
 }
 
 /// Every flag of `clone` and `unshare` that makes a namespace, each the first argument's on the
@@ -337,15 +401,17 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
         SeccompAction::Errno(u32::try_from(libc::EACCES).unwrap_or(13)),
     )?);
 
-    // Calls whose arguments live in memory a filter cannot read, so none is supervised:
+    // Calls whose arguments live in memory a filter cannot read, and are not supervised:
     // programs fall back to the calls that are.
     let mut nosys = BTreeMap::new();
     #[cfg(target_arch = "x86_64")]
     for call in [libc::SYS_utime, libc::SYS_utimes, libc::SYS_futimesat] {
         nosys.insert(call, Vec::new());
     }
+    // `clone3` can start a process in a control group it holds a folder of, with no file written
+    // (#10268); `clone` cannot, and is what libraries go on to.
     for call in [
-        libc::SYS_openat2,
+        libc::SYS_clone3,
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,
@@ -381,6 +447,22 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
     );
     out.push(compiled(
         perm,
+        SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
+    )?);
+
+    // A limit set on another process: its CPU time's ends it, whoever it is of this user, and no
+    // Landlock holds that (#10268). A program sets its own, which it names by 0, or starts a
+    // program with one. The limit's address is compared whole: its low half may be zero.
+    let mut limits = BTreeMap::new();
+    let sets = SeccompCondition::new(2, Len::Qword, Cmp::Ne, 0).map_err(|why| why.to_string())?;
+    let another =
+        SeccompCondition::new(0, Len::Dword, Cmp::Ne, 0).map_err(|why| why.to_string())?;
+    limits.insert(
+        libc::SYS_prlimit64,
+        vec![SeccompRule::new(vec![another, sets]).map_err(|why| why.to_string())?],
+    );
+    out.push(compiled(
+        limits,
         SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
     )?);
 

@@ -36,6 +36,7 @@ fn service() -> Service {
         binary: "/nonexistent-home/purlis".into(),
         version: Some("1.2.3".into()),
         config_home: None,
+        landlock: None,
     }
 }
 

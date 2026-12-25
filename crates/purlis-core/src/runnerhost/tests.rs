@@ -13,6 +13,7 @@ fn versioned() -> Service {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0-rc.1/purlis"),
         version: Some("0.9.0-rc.1".into()),
         config_home: Some(PathBuf::from("/nonexistent-home/runner/.config")),
+        landlock: None,
     }
 }
 
@@ -21,6 +22,7 @@ fn by_hand() -> Service {
         binary: PathBuf::from("/opt/pur lis/$purlis%"),
         version: None,
         config_home: None,
+        landlock: None,
     }
 }
 
@@ -113,6 +115,20 @@ fn each_installed_version_has_a_service_of_its_own_named_as_its_socket_is() {
     // Never the desktop's own login item's names (FD-17).
     assert_ne!(by_hand().unit_name(), loginitem::Names::RELEASE.host_unit);
     assert_ne!(by_hand().label(), loginitem::Names::RELEASE.host_label);
+}
+
+/// #10268: the Landlock version a native SSH host accepted is in what starts it, so a restart of
+/// the machine holds its chats the same.
+#[test]
+fn the_unit_says_the_older_landlock_its_machine_accepted() {
+    let unit = unit(&Service {
+        landlock: Some(4),
+        ..versioned()
+    });
+    assert!(
+        unit.contains(" \"serve\" \"--as-a-service\" \"--landlock\" \"4\"\n"),
+        "{unit}"
+    );
 }
 
 #[test]
@@ -334,6 +350,7 @@ fn a_new_versions_service_never_touches_the_old_ones() {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0/purlis"),
         version: Some("0.9.0".into()),
         config_home: None,
+        landlock: None,
     };
     install(&here, &new, &nobody).unwrap();
     assert_eq!(
@@ -680,6 +697,7 @@ fn the_last_remove_turns_linger_off_only_where_purlis_turned_it_on() {
         binary: PathBuf::from("/nonexistent-home/runner/.config/purlis/server/0.9.0/purlis"),
         version: Some("0.9.0".into()),
         config_home: None,
+        landlock: None,
     };
     install(&here, &versioned(), &nobody).unwrap();
     lingering(&here);
@@ -800,6 +818,7 @@ fn a_versions_service_is_started_at_boot_only_while_enabled_or_its_agent_is_ther
         binary: PathBuf::from("/x/purlis"),
         version: Some("2.0.0".into()),
         config_home: None,
+        landlock: None,
     };
     let unit = systemd.unit_path(&service);
     std::fs::create_dir_all(unit.parent().unwrap()).unwrap();

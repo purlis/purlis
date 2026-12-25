@@ -939,18 +939,11 @@ pub fn give_work(
 
 /// **The refs a bundle at `bundle` carries, fetched under [`INCOMING`]** in `repo`, where no
 /// branch, work tree or index is touched: only what `named` names, each where it says, or the
-/// bundle is refused whole. Without a bundle, every named commit must be in `repo` already.
+/// bundle is refused whole. A named commit it does not carry must be in `repo` already, with its
+/// history.
 fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(), Refused> {
     let Some(path) = bundle else {
-        for one in named {
-            if commit_of(repo, &one.oid).is_err() {
-                return Err(not_allowed(format!(
-                    "{} is not here and nothing carried it, so the work was not moved",
-                    one.oid
-                )));
-            }
-        }
-        return Ok(());
+        return super::history_held(repo, &named.iter().collect::<Vec<_>>());
     };
     let carries = super::heads_of(repo, path)?;
     for one in &carries {
@@ -992,7 +985,8 @@ fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(
     if !ran.ok() {
         return Err(git_failed("take the work's bundle", &ran));
     }
-    Ok(())
+    let not_sent: Vec<&Ref> = named.iter().filter(|one| !carries.contains(one)).collect();
+    super::history_held(repo, &not_sent)
 }
 
 /// Forgets every ref [`fetch_incoming`] fetched.

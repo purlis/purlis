@@ -496,6 +496,14 @@ impl Client {
         self.state().shown()
     }
 
+    /// The computer's name, as it last showed it, where it has one.
+    pub fn home_name(&self) -> Option<String> {
+        self.state()
+            .view
+            .as_ref()
+            .and_then(|view| view.home_name.clone())
+    }
+
     /// **Makes the action the page names** (the protocol's `Doing`, in JSON), from what the
     /// home showed. Nothing is sent until `act`.
     pub fn prepare(&self, doing: String) -> Made {
@@ -1392,16 +1400,32 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
             }
             Ok((false, String::new(), Named::none()))
         }
+        // It answers nothing: it only sorts what waits, so it needs no unlock.
+        Doing::Mark {
+            project,
+            item,
+            digest,
+            ..
+        } => {
+            let shown = view
+                .asks
+                .iter()
+                .find(|one| &one.ask == item && &one.project == project)
+                .ok_or(NotMade::Gone)?;
+            if &shown.digest != digest {
+                return Err(NotMade::Changed);
+            }
+            Ok((false, String::new(), Named::none()))
+        }
         Doing::RemoveThisPhone {} => Ok((
             false,
             "Remove this phone from your computer".to_owned(),
             Named::none(),
         )),
         // Not offered by this app yet: the home would judge each, and this app draws none.
-        Doing::Reply { .. }
-        | Doing::StartAgain { .. }
-        | Doing::Start { .. }
-        | Doing::Mark { .. } => Err(NotMade::NotOffered),
+        Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } => {
+            Err(NotMade::NotOffered)
+        }
     }
 }
 

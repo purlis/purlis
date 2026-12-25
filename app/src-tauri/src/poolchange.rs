@@ -31,6 +31,9 @@ pub struct PoolChange {
     pub id: u32,
     /// Which of purlis's two images the new runner is of.
     pub kind: PoolImageKind,
+    /// The team's own image it is of instead, by its digest (#10265).
+    #[specta(optional)]
+    pub image: Option<String>,
     pub at: PoolChangeAt,
 }
 
@@ -67,6 +70,50 @@ fn changes() -> std::sync::MutexGuard<'static, BTreeMap<Of, PoolChange>> {
     CHANGES
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The pools whose machine the person is trusting now (#10265). Locked after [`changes`], never
+/// before it.
+#[cfg(unix)]
+fn moving() -> std::sync::MutexGuard<'static, std::collections::BTreeSet<Of>> {
+    static MOVING: std::sync::Mutex<std::collections::BTreeSet<Of>> =
+        std::sync::Mutex::new(std::collections::BTreeSet::new());
+    MOVING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **Pool `pool`'s machine is being trusted**, for as long as this is held: no change of its runner
+/// begins, which would make one where the pool is about to leave.
+#[cfg(unix)]
+#[derive(Debug)]
+pub struct Moving(Of);
+
+#[cfg(unix)]
+impl Moving {
+    /// Refused, saying why, while its runner is being changed or its machine trusted already.
+    pub fn begin(config: &Path, pool: &str) -> Result<Moving, String> {
+        let of = (config.to_path_buf(), pool.to_owned());
+        let changes = changes();
+        if changes.get(&of).is_some_and(|one| one.at.under_way()) {
+            return Err(format!(
+                "purlis is changing pool {pool}'s runner. Try again once that ends."
+            ));
+        }
+        if !moving().insert(of.clone()) {
+            return Err(format!(
+                "purlis is checking pool {pool}'s machine already. Try again once that ends."
+            ));
+        }
+        Ok(Moving(of))
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Moving {
+    fn drop(&mut self) {
+        moving().remove(&self.0);
+    }
 }
 
 /// The change of pool `pool`'s runner that runs, or the last one whose end its row says.
@@ -128,10 +175,29 @@ impl Changing {
                  change. Its row in Settings › Pools says when that ends; try again then."
             ));
         }
+        if moving().contains(&of) {
+            return Err(format!(
+                "purlis is checking the machine pool {pool} is reached at, so it did not change \
+                 its runner. Try again once that ends."
+            ));
+        }
         let id = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let at = PoolChangeAt::Pulling;
-        changes.insert(of.clone(), PoolChange { id, kind, at });
+        let change = PoolChange {
+            id,
+            kind,
+            image: None,
+            at,
+        };
+        changes.insert(of.clone(), change);
         Ok(Changing { of, id, told })
+    }
+
+    /// The new runner is of `image`, a team's own (#10265).
+    pub fn to_own_image(&self, image: &str) {
+        if let Some(one) = changes().get_mut(&self.of).filter(|one| one.id == self.id) {
+            one.image = Some(image.to_owned());
+        }
     }
 
     /// The engine holds the image, and the new runner is being made.
@@ -227,6 +293,18 @@ mod tests {
         drop(again);
         assert_eq!(at(), Some(PoolChangeAt::Failed { why }));
         assert_ne!(of(config.path(), "builds").unwrap().id, first);
+    }
+
+    #[test]
+    fn a_change_to_a_teams_own_image_names_it() {
+        let config = tempfile::tempdir().unwrap();
+        let changing = begin(config.path(), Told::Row).unwrap();
+        assert_eq!(of(config.path(), "builds").unwrap().image, None);
+        changing.to_own_image("registry.example/team/runner@sha256:00");
+        assert_eq!(
+            of(config.path(), "builds").unwrap().image.as_deref(),
+            Some("registry.example/team/runner@sha256:00")
+        );
     }
 
     #[test]

@@ -1445,7 +1445,9 @@ pub const OUT_OF_TIME: &str = "out_of_time";
 /// A based send of code names a base the runner does not hold (1.109, #9345): a commit its
 /// bundle needs is not there, or one is and the objects under it are not
 /// ([`RefusalData::reason`], [`RefusalReason::Prerequisite`] or [`RefusalReason::Objects`]), told by
-/// the commits it names ([`RefusalData::oids`]). The one refusal a send made again whole mends.
+/// the commits it names ([`RefusalData::oids`]). So is a commit a ref names that no bundle carried,
+/// where the runner does not hold it with its history (#10463). The one refusal a send made again
+/// whole mends.
 pub const MISSING_BASE: &str = "missing_base";
 
 /// No phone watches the screen a window shows any more ([`Command::PhoneScreen`], 1.124, #9918).
@@ -4165,7 +4167,7 @@ pub enum RefusalReason {
     HostKeyChanged,
     /// [`LINK_STOPPED`]: the runner's machine answers and refuses.
     Refused,
-    /// [`MISSING_BASE`]: a commit the bundle needs is not held.
+    /// [`MISSING_BASE`]: a commit the send needs is not held, or not with its history.
     Prerequisite,
     /// [`MISSING_BASE`]: the commits the bundle needs are held, the objects under them are not.
     Objects,

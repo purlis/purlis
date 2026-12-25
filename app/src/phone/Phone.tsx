@@ -34,6 +34,7 @@ import { FilePage } from "./ChangesPage";
 import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
 import {
+  byMark,
   chatOf,
   keptFor,
   type Ask,
@@ -43,6 +44,7 @@ import {
   type Unlock,
 } from "./home";
 import { PhoneInbox, waitingSaid } from "./Inbox";
+import { useReads, useTalkMemory } from "./memory";
 import { NewChat, startable } from "./NewChat";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
@@ -122,6 +124,8 @@ export function Phone({
   start?: PhoneTab;
 }) {
   const [tab, setTab] = useState<PhoneTab>(start);
+  const memory = useTalkMemory(shown);
+  const reads = useReads(home, memory);
   const [stacks, setStacks] = useState<Record<PhoneTab, readonly Place[]>>({
     inbox: [],
     chats: [],
@@ -239,7 +243,8 @@ export function Phone({
             key={place.chat}
             chat={chat}
             shown={shown}
-            home={home}
+            home={reads.home}
+            memory={memory}
             unlock={unlock}
             back={back}
             tab={place.tab}
@@ -271,7 +276,7 @@ export function Phone({
         );
     }
   };
-  const asks = snapshot.asks.length;
+  const asks = byMark(snapshot).waiting.length;
   return (
     <main className="phone" data-open={isOpen || undefined}>
       <div className="phone-panes">
@@ -287,7 +292,8 @@ export function Phone({
               shown={shown}
               end={computer}
               standing={<Standing shown={shown} />}
-              conversation={home.conversation}
+              conversation={reads.ahead}
+              act={home.act}
               heading={(element) => {
                 headings.current.inbox = element;
               }}

@@ -51,6 +51,16 @@ const HELPED: Record<string, { grounds: string[]; where: string }> = {
     grounds: ["surface.raised"],
     where: "RaiseLimit: a limit's new value, on its own ground (as refusingFields.guard says)",
   },
+  "settings/PoolKept.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "SavedField, PoolCluster and PoolConnection: a pool's price, browsers, kubeconfig and machine, in its Settings under Settings › Pools, a view tab's page (.pane.view) (#10265)",
+  },
+  "settings/pools.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "PoolImageChoice: a team's own image by its digest, in a pool's Settings, a view tab's page (.pane.view) (#10265)",
+  },
   "RestartWithoutSandbox.tsx": {
     grounds: ["surface.overlay"],
     where: "Restart without the sandbox's dialog (#7612): where the reason typed is kept",

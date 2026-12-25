@@ -115,17 +115,11 @@ fn within_its_wait_a_failing_forward_is_answered_with_what_was_found_and_nothing
 
 #[test]
 fn try_now_forgets_the_pools_remembered_failure_and_leaves_other_pools_waiting() {
-    let pin = crate::sshroute::Pin {
-        host_key: crate::sshroute::HostKey::parse(
-            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAINiGzfjDDJsgYLYCmdkf8Fel9sE6Ma14Y2+c33Y/qZ2n",
-        )
-        .unwrap(),
-        engine: crate::sshroute::EnginePin::Docker("ABCD:EFGH:IJKL".to_owned()),
-    };
+    let remote = crate::runners::tests::remote_on("try-now");
     let now = Instant::now();
-    note_failing("try-now-a", &pin, Failing::first(silent(), now));
-    note_failing("try-now-b", &pin, Failing::first(silent(), now));
-    let waiting = failing("try-now-a", &pin).unwrap();
+    note_failing("try-now-a", &remote, Failing::first(silent(), now));
+    note_failing("try-now-b", &remote, Failing::first(silent(), now));
+    let waiting = failing("try-now-a", &remote).unwrap();
     assert_eq!(waiting.ask(now), Ask::Answer(silent()), "it is waiting");
     let began = Instant::now();
     try_now("try-now-a");
@@ -134,9 +128,13 @@ fn try_now_forgets_the_pools_remembered_failure_and_leaves_other_pools_waiting()
         "a try begun before the click is not kept"
     );
     assert!(!cleared_since("try-now-b", began));
-    assert_eq!(failing("try-now-a", &pin), None, "the click dials at once");
+    assert_eq!(
+        failing("try-now-a", &remote),
+        None,
+        "the click dials at once"
+    );
     assert!(
-        failing("try-now-b", &pin).is_some(),
+        failing("try-now-b", &remote).is_some(),
         "another pool keeps its wait"
     );
     forget_failing("try-now-b");
@@ -366,11 +364,11 @@ fn a_warm_that_fails_leaves_the_next_start_to_try_its_machine_afresh() {
     let docker = fake.docker();
 
     assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
-    assert_eq!(failing("warm-asleep", &remote.pin), None);
+    assert_eq!(failing("warm-asleep", &remote), None);
 
     assert!(docker_through(&docker, &ssh, "warm-asleep", &remote, &links, &settings).is_err());
     assert!(
-        failing("warm-asleep", &remote.pin).is_some(),
+        failing("warm-asleep", &remote).is_some(),
         "a start's failure still waits before its machine is tried again"
     );
     forget_failing("warm-asleep");
@@ -451,10 +449,10 @@ fn a_warm_leaves_the_back_off_an_earlier_start_left() {
         crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected()).docker();
 
     let started = Failing::first(silent(), Instant::now());
-    note_failing("warm-backing-off", &remote.pin, started.clone());
+    note_failing("warm-backing-off", &remote, started.clone());
     assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
     assert_eq!(
-        failing("warm-backing-off", &remote.pin),
+        failing("warm-backing-off", &remote),
         Some(started),
         "the start's wait is the start's"
     );
@@ -493,11 +491,11 @@ fn a_start_that_fails_while_a_warm_runs_keeps_its_back_off() {
     });
     std::thread::sleep(Duration::from_millis(300));
     let started = Failing::first(silent(), Instant::now());
-    note_failing("warm-racing", &remote.pin, started.clone());
+    note_failing("warm-racing", &remote, started.clone());
     assert!(warming.join().unwrap().is_err());
 
     assert_eq!(
-        failing("warm-racing", &remote.pin),
+        failing("warm-racing", &remote),
         Some(started),
         "the start's failure, found while the warm ran, is kept"
     );
@@ -557,7 +555,7 @@ fn a_warm_that_opens_the_forward_and_is_refused_it_clears_a_waited_out_back_off_
     // Nothing comes back through the forward: the engine is silent over it.
     fake.set("info", "not an answer");
 
-    note_failing("warm-refused", &remote.pin, waited_out());
+    note_failing("warm-refused", &remote, waited_out());
     let warmed = warm_through(&fake.docker(), &ssh, &pool, &links, &settings);
     forward::let_go("warm-refused");
 
@@ -566,7 +564,7 @@ fn a_warm_that_opens_the_forward_and_is_refused_it_clears_a_waited_out_back_off_
         "{warmed:?}"
     );
     assert_eq!(
-        failing("warm-refused", &remote.pin),
+        failing("warm-refused", &remote),
         None,
         "the warm reached the machine: the start's wait goes, and the warm keeps none"
     );
@@ -597,13 +595,28 @@ fn a_warm_that_tries_after_a_waited_out_back_off_and_fails_leaves_it_as_it_was()
         crate::dockerpool::tests::FakeDocker::new(&crate::dockerpool::tests::inspected()).docker();
 
     let started = waited_out();
-    note_failing("warm-retried", &remote.pin, started.clone());
+    note_failing("warm-retried", &remote, started.clone());
     assert!(warm_through(&docker, &ssh, &pool, &links, &settings).is_err());
 
     assert_eq!(
-        failing("warm-retried", &remote.pin),
+        failing("warm-retried", &remote),
         Some(started),
         "the start's back-off, as the start left it"
     );
     forget_failing("warm-retried");
+}
+
+/// **A pool reached at another address is tried there at once** (#10265): what failed at the
+/// address it left says nothing of the new one, whose pin may be the same.
+#[test]
+fn a_forward_that_failed_at_the_address_a_pool_left_is_not_waited_for_at_its_new_one() {
+    let was = crate::runners::tests::remote_on("left");
+    let now = Remote {
+        route: crate::runners::tests::remote_on("moved-to").route,
+        pin: was.pin.clone(),
+    };
+    note_failing("moved-pool", &was, Failing::first(silent(), Instant::now()));
+    assert!(failing("moved-pool", &was).is_some());
+    assert_eq!(failing("moved-pool", &now), None);
+    forget_failing("moved-pool");
 }

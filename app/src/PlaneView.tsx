@@ -382,8 +382,6 @@ import {
   refileViews,
   followRename,
   SAVING_TITLE,
-  POOL_SETUP_TITLE,
-  POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
   goneWithItsLaunch,
@@ -695,14 +693,7 @@ import {
   useChatMoves,
   useChatMovesHeard,
 } from "./chatMoves";
-import {
-  anyPoolKept,
-  readRunnerStage,
-  refusedWith,
-  saveLimits,
-  usePools,
-  usePoolSetupOpen,
-} from "./pools";
+import { anyPoolKept, readRunnerStage, refusedWith, saveLimits, showPool, usePools } from "./pools";
 import { mintStartId } from "./startId";
 import { useSignOutTerminals } from "./settings/signOutTerminals";
 import { LEAST, LEAST_CHIP, leastAt, pinnedFirst, useRoom } from "./fits";
@@ -728,12 +719,14 @@ import {
   PROFILE_SIGN_IN,
   PROFILE_SIGN_OUT,
   SETTINGS_ACTION,
+  NEW_CHAT_ON_POOL,
   THEME_CHAT,
   askThemeChat,
   type ProfileSignInAsk,
   type ProfileSignOutAsk,
   type SettingsActionAsk,
   type SettingsLink,
+  type NewChatOnPoolAsk,
   type ThemeChatAsk,
 } from "./settings/links";
 import { showSettings, showSettingsLink } from "./settings/show";
@@ -1008,7 +1001,6 @@ export const PlaneView = memo(function PlaneView({
   views: surveyedViews = NONE,
   commands: surveyedCommands = NONE,
   savingAsked,
-  poolSetupAsked,
   licencesAsked,
   focusMode = false,
   tabWindow,
@@ -1073,8 +1065,6 @@ export const PlaneView = memo(function PlaneView({
   /** A count that goes up each time the window is asked for THIS project's Saving tab
    *  (`WindowDoing.openSaving`, charter-app#294); `undefined` until it is. */
   savingAsked?: number;
-  /** The same, for the Pool setup tab (spec #4469). */
-  poolSetupAsked?: number;
   /** The same, for the Licences tab About opens in the project in front (#1719). */
   licencesAsked?: number;
   /** Focus mode is on (#2921): its palette row says it brings the window's parts back. */
@@ -1150,8 +1140,6 @@ export const PlaneView = memo(function PlaneView({
   const inFrontTab = tabs.inFront === undefined ? undefined : tabs.byId[tabs.inFront];
   const frontTabName = inFrontTab === undefined ? undefined : tabNameOf(inFrontTab);
   useEffect(() => (inFront ? frontTabIs(frontTabName) : undefined), [inFront, frontTabName]);
-  // Pool setup's tab is open here though another is in front of it (#9952).
-  usePoolSetupOpen(findView(tabs, POOL_SETUP_VIEW) !== undefined);
   // Another tab brought to the front of the window costs a frame: the stall log marks it.
   useMarkedOnChange("tab-switch", inFront ? tabs.inFront : undefined);
   const signingOutIn = useSignOutTerminals(tabs, plane);
@@ -5533,14 +5521,6 @@ export const PlaneView = memo(function PlaneView({
     showView(SAVING_VIEW, SAVING_TITLE);
   }, [savingAsked, showView]);
 
-  /** The Pool setup tab (spec #4469), opened from the palette for now. */
-  const poolSetupHandled = useRef(poolSetupAsked);
-  useEffect(() => {
-    if (poolSetupAsked === undefined || poolSetupHandled.current === poolSetupAsked) return;
-    poolSetupHandled.current = poolSetupAsked;
-    showView(POOL_SETUP_VIEW, POOL_SETUP_TITLE);
-  }, [poolSetupAsked, showView]);
-
   /** The Licences tab, asked from About (#1719) while this project is in front, as Saving is. */
   const licencesHandled = useRef(licencesAsked);
   useEffect(() => {
@@ -7277,6 +7257,16 @@ export const PlaneView = memo(function PlaneView({
     window.addEventListener(THEME_CHAT, asked);
     return () => window.removeEventListener(THEME_CHAT, asked);
   }, [change, plane, showPlaced]);
+
+  /** **A new chat on a pool**, asked at the end of its setup in Settings › Pools (#10265). */
+  useEffect(() => {
+    const asked = (event: Event) => {
+      const wanted = (event as CustomEvent<NewChatOnPoolAsk>).detail;
+      if (wanted.plane === plane) newChatOn(wanted.pool, wanted.workspace);
+    };
+    window.addEventListener(NEW_CHAT_ON_POOL, asked);
+    return () => window.removeEventListener(NEW_CHAT_ON_POOL, asked);
+  }, [plane, newChatOn]);
 
   // **Discuss** in an artifact's bar (#5957, ADR 0122 §5): a chat about the page, its tab placed here.
   useArtifactDiscuss(plane, showPlaced, setReport, setStartApproving);
@@ -13140,7 +13130,6 @@ export const PlaneView = memo(function PlaneView({
                                       change((tabs) => showInstead(tabs, from, to, title)),
                                   }}
                                   firstTask={firstTaskShown}
-                                  onNewChatOn={newChatOn}
                                   split={{
                                     of: (view) => splitOf(tabs, view),
                                     moved: (view, split) =>
@@ -13835,10 +13824,10 @@ export const PlaneView = memo(function PlaneView({
                       setPicking(undefined);
                       setPickerTrouble(undefined);
                       setPickerPoolGone(undefined);
-                      // On the pool the picker named (#4484): setup carries on with it.
-                      void (pool === undefined ? Promise.resolve() : commands.poolSetupPool(pool))
-                        .catch(() => undefined)
-                        .then(() => showView(POOL_SETUP_VIEW, POOL_SETUP_TITLE));
+                      // The pool the picker named is in Settings › Pools, and with none a new
+                      // one's setup is (#4484, #10265).
+                      if (pool === undefined) windowDoes.openPoolSetup(plane);
+                      else showPool(pool, "overview", plane);
                     }}
                     fixing={pickerFixing}
                     onFix={(id) => void fixInPicker(id)}

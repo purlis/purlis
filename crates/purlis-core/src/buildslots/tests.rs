@@ -38,6 +38,28 @@ fn a_machine_of_twelve_cores_has_three_slots_of_four() {
 }
 
 #[test]
+fn a_machine_whose_memory_holds_fewer_compilers_than_cores_builds_narrower() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    // The runner of #10429: 11 CPUs and 44 GB hold all eleven.
+    assert_eq!(
+        Shape::holding(11, Some(43 * GIB)),
+        Shape { slots: 2, width: 5 }
+    );
+    // A cluster's runner: no CPU limit on a 64-core node, and 4 GiB.
+    assert_eq!(
+        Shape::holding(64, Some(4 * GIB)),
+        Shape { slots: 1, width: 2 }
+    );
+    assert_eq!(
+        Shape::holding(16, Some(16 * GIB)),
+        Shape { slots: 2, width: 4 }
+    );
+    // Too little for one is still one.
+    assert_eq!(Shape::holding(8, Some(GIB)), Shape { slots: 1, width: 1 });
+    assert_eq!(Shape::holding(12, None), TWELVE, "unread, by its cores");
+}
+
+#[test]
 fn a_chat_cannot_hold_two_slots_even_with_slots_free() {
     let mut pool = Pool::new(TWELVE);
     let now = Instant::now();
@@ -750,4 +772,28 @@ fn a_chats_place_is_its_best_waiting_place_of_all_that_wait() {
     assert_eq!(place_of(&slots, "q", 2), Some((1, 3)));
     assert_eq!(place_of(&slots, "p", 1), None, "it holds, it does not wait");
     assert_eq!(place_of(&slots, "r", 2), None);
+}
+
+/// **The polling thread sleeps while a chat building narrow has another build past its wait**
+/// (#10468): one narrow seat per chat, so with a seat free that build's wait ends in nothing
+/// the time brings. Due in the past, the thread spun, holding the pool's lock over and over.
+#[test]
+fn a_build_whose_chat_builds_narrow_already_is_never_due_in_the_past() {
+    let mut pool = Pool::new(Shape { slots: 2, width: 4 });
+    let start = Instant::now();
+    pool.ask(1, chat(1), Label::ABuild, start);
+    pool.ask(2, chat(2), Label::ABuild, start);
+    pool.ask(3, chat(3), Label::ABuild, start);
+    pool.ask(4, chat(3), Label::ABuild, start);
+    let narrow = start + WAITS_AT_MOST;
+    assert_eq!(
+        said_to(&pool.tick(narrow), 3),
+        vec![Said::Overflow { overflow: 2 }]
+    );
+    // Its other build waited from then, and is past its wait in turn, a narrow seat free.
+    let now = narrow + WAITS_AT_MOST;
+    pool.tick(now);
+    assert_eq!((pool.counts().overflow, pool.counts().waiting), (1, 1));
+    let due = pool.next_due().expect("the place is due to be said again");
+    assert!(due > now, "due {:?} ago", now - due);
 }

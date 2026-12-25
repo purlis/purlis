@@ -3,6 +3,7 @@
 
 import { forgetDismissed } from "./SetAsideLines";
 import { OPEN_POOL_SETUP_ASK } from "./poolSetupAsked";
+import { goOnSettingUpAPool, showPool } from "./pools";
 import { saidOfLate, useLateAnswers } from "./answerWatch";
 import {
   useCallback,
@@ -496,7 +497,6 @@ function App() {
   useJumpAsks(jumped);
   /** The last ask for a project's Saving tab (charter-app#294): which project, and a count. */
   const [savingAsk, setSavingAsk] = useState<{ plane: PlaneId; at: number }>();
-  const [poolSetupAsk, setPoolSetupAsk] = useState<{ plane: PlaneId; at: number }>();
   /** The last ask for the Licences tab from About (#1719): the project in front when it was
    *  asked, which opens it, as Saving's ask is. */
   const [licencesAsk, setLicencesAsk] = useState<{ plane: PlaneId; at: number }>();
@@ -1648,15 +1648,13 @@ function App() {
           ),
         ),
       openSettings: (plane: string) => showSettings({ level: "project", plane }),
-      // Saving and Pool setup are tabs: under Settings, each closes it first (`leaving.ts`).
+      // Saving is a tab: under Settings, it closes it first (`leaving.ts`).
       openSaving: (plane: string) =>
         leaveSettingsToOpen(plane, () =>
           setSavingAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
         ),
-      openPoolSetup: (plane: string) =>
-        leaveSettingsToOpen(plane, () =>
-          setPoolSetupAsk((was) => ({ plane, at: (was?.at ?? 0) + 1 })),
-        ),
+      // A pool's setup runs in Settings › Pools (#10265).
+      openPoolSetup: (plane: string) => void goOnSettingUpAPool(plane),
       // ⌘, and Settings… (SE-16) open at the focused level (SE-23): the focused workspace's,
       // else the project's (the plane root is not a workspace), else You with no project.
       showSettingsAtFocus: () => {
@@ -1969,8 +1967,8 @@ function App() {
    *  Only once the core has said what the launch resolved and the restore has finished
    *  opening what it remembered: both are about to decide whether there is a project here. */
   const openerUp = inFront === undefined && launch !== undefined && !restoring;
-  /** Run chats on another machine was pressed on the welcome (#4484): Pool setup opens in the
-   *  next project that comes to the front, since the tab lives in a project. A project another
+  /** Run chats on another machine was pressed on the welcome (#4484): Pool setup opens over the
+   *  next project that comes to the front, since it reads a project's personas and workspaces. A project another
    *  launch or another window hands this one takes it back, so only the person's own open from
    *  the welcome opens Pool setup. */
   const [runElsewhereNext, setRunElsewhereNext] = useState(false);
@@ -3956,19 +3954,9 @@ function App() {
                 <PoolMintingNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
                 {/* A runner made in another's place, and the profiles to sign in again there (#10174). */}
                 <PoolSignInAgainNotice onOpenPools={() => openSettingsAt("you.machine.pools")} />
-                {/* A pool on another machine whose pin no longer holds: Check and trust again opens
-            Pool setup on it, in the project in front or the next to come to it (#6270). */}
-                <PoolPinChangedNotice
-                  onCheckAndTrust={(pool) =>
-                    void commands
-                      .poolSetupPool(pool)
-                      .catch(() => undefined)
-                      .then(() => {
-                        if (inFront !== undefined) windowDoes.openPoolSetup(inFront);
-                        else setRunElsewhereNext(true);
-                      })
-                  }
-                />
+                {/* A pool on another machine whose pin no longer holds: Check and trust again is in
+            the pool's own Settings (#6270, #10265). */}
+                <PoolPinChangedNotice onCheckAndTrust={(pool) => showPool(pool, "settings")} />
 
                 {/* The session host stopped unexpectedly three times in five minutes, and the window's
             supervisor stopped starting it again: Try again (#2007). */}
@@ -4027,9 +4015,9 @@ function App() {
                 <ReportCrashNotice
                   onOpenSettingsAt={(group, setting) => openSettingsAt(group, undefined, setting)}
                 />
-                {/* Add a pool… (#2679): Pool setup for a Docker pool in the project in front (#4484),
-                else a dialog, opened from the palette or the Pools group. */}
-                <AddDockerPoolHost plane={inFront} onPoolSetup={windowDoes.openPoolSetup} />
+                {/* Add a pool… (#2679): its setup in Settings › Pools, for the project in front
+                (#10265), else a dialog, opened from the palette or the Pools group. */}
+                <AddDockerPoolHost plane={inFront} />
                 {/* An entry the store itself would not take back, said the same way. */}
                 {notRestored.map((line) => (
                   <Notice
@@ -4113,7 +4101,6 @@ function App() {
                     views={extensionViews}
                     commands={extensionCommands}
                     savingAsked={savingAsk?.plane === plane ? savingAsk.at : undefined}
-                    poolSetupAsked={poolSetupAsk?.plane === plane ? poolSetupAsk.at : undefined}
                     licencesAsked={licencesAsk?.plane === plane ? licencesAsk.at : undefined}
                     focusMode={focusMode.on && !covered}
                     tabWindow={tabWindow?.number}

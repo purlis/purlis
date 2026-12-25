@@ -882,8 +882,8 @@ pub enum AnswerPath {
     /// all; Sign and retry all sends `signing_sign_and_retry` for every waiting lane; Dismiss
     /// sends `signing_forget` for them all (#5633).
     Signing,
-    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
-    /// Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+    /// Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
     PoolSetup,
     /// `allow_chat_browser`, with the open web for `open-web`, and `keep_chat_browser_off` for
     /// Keep off, with the person's reason (#2013).

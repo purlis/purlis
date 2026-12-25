@@ -38,7 +38,8 @@ export function sentSaid(outcome: Outcome): string {
   if ("too_old" in outcome)
     return "This waited too long to go, so nothing was sent. Send it again.";
   if ("refused" in outcome)
-    return `Your computer didn't send it: ${outcome.refused.why}. Send it from your computer.`;
+    // The reason says what to do: more advice here could contradict it.
+    return `Your computer didn't send it: ${outcome.refused.why}.`;
   return NOT_KNOWN;
 }
 

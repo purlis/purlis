@@ -28,6 +28,7 @@ pub(crate) fn a_runner(name: &str) -> HostKept {
             key: LinkKey::generate().unwrap().public(),
         },
         paired: 1_800_000_000,
+        landlock: None,
     }
 }
 
@@ -223,8 +224,80 @@ fn a_row_whose_binary_could_mean_more_to_a_shell_is_not_read() {
     }
 }
 
+/// #10268: an older Landlock is kept only where there is one, so a pool on a newer kernel is
+/// written as every build before this one reads it.
+#[test]
+fn a_runner_keeps_the_older_landlock_its_machine_was_accepted_at() {
+    let newer = runner_to_row(&a_runner("box"));
+    assert!(newer.get("landlock").is_none(), "{newer}");
+    let mut older = a_runner("box");
+    older.landlock = Some(3);
+    let row = runner_to_row(&older);
+    assert_eq!(row["landlock"], 3);
+    assert_eq!(runner_from_row(&row), Some(older.clone()));
+    assert_eq!(runner_from_row(&draining_to_row(&older)), Some(older));
+    for not_one in [
+        0.into(),
+        6.into(),
+        (-1).into(),
+        "3".into(),
+        serde_json::Value::Null,
+    ] {
+        let mut row = row.clone();
+        row["landlock"] = not_one;
+        assert!(runner_from_row(&row).is_none(), "{row}");
+    }
+}
+
+/// Ruling 10 on #7180: the pool says which rules its machine's kernel leaves off, and never that
+/// nothing holds in their place.
+#[test]
+fn a_pool_on_an_older_kernel_says_which_rules_are_off() {
+    let said = |landlock| {
+        let mut kept = a_runner("box");
+        kept.landlock = landlock;
+        kept.rules_off()
+    };
+    assert_eq!(said(None), None);
+    for version in 1..=3 {
+        let said = said(Some(version)).unwrap();
+        assert!(said.starts_with("Network rules are off: "), "{said}");
+        assert!(said.contains("Linux 6.7. File rules still apply"), "{said}");
+    }
+    for version in 4..=5 {
+        let said = said(Some(version)).unwrap();
+        assert!(said.starts_with("Signal rules are off: "), "{said}");
+        assert!(
+            said.contains("File and network rules still apply"),
+            "{said}"
+        );
+    }
+}
+
 #[test]
 fn a_route_that_names_a_docker_socket_is_no_native_host() {
     let route = Route::parse("ssh://build-box/var/run/docker.sock").unwrap();
     assert!(HostPool::new("box", route, a_host_key()).is_err());
+}
+
+/// #10265: the machine is reached at another address, and only that changes. A runner that is not
+/// the pool's any more changes nothing.
+#[test]
+fn a_native_host_is_reached_another_way_and_keeps_its_runner_and_profiles() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let (mut pool, kept) = (a_pool("box"), a_runner("box"));
+    pool.profiles = Some(vec!["work".into()]);
+    keep(config.path(), &pool, &kept).unwrap();
+    let route = Route::parse("ssh://ada@10.0.0.7").unwrap();
+    let moved = a_pool("box").reached_by(route, a_host_key()).unwrap();
+
+    assert!(reach_at(config.path(), &moved, &a_runner("box")).is_err());
+    assert_eq!(host_pools(config.path()).unwrap(), [pool]);
+
+    reach_at(config.path(), &moved, &kept).unwrap();
+    let read = host_pools(config.path()).unwrap().remove(0);
+    assert_eq!(read.route().spelled(), "ssh://ada@10.0.0.7");
+    assert_eq!(read.profiles(), Some(["work".to_owned()].as_slice()));
+    assert_eq!(host_runners(config.path()).unwrap(), [kept]);
 }

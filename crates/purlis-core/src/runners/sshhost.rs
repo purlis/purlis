@@ -9,11 +9,12 @@
 //!   "profiles"?}`: the machine as `ssh://[user@]host[:port]`, and the one host key the person
 //!   confirmed for it, which every connection is held to.
 //! - **Its runner** ([`HostKept`]): `{"name", "pool": "ssh-host", "version", "binary", "device",
-//!   "key", "paired", "draining"?}`: the purlis installed there (`crate::runnerinstall`) and what
-//!   its pairing answered. After an update a pool has several, one a version (#10269): the one that
-//!   takes its new chats, and each older one `"draining": true` until its chats end. They are one
-//!   machine, so they answer with **one device id and one key**, and only [`HostKept::runner_name`]
-//!   tells them apart.
+//!   "key", "paired", "landlock"?, "draining"?}`: the purlis installed there
+//!   (`crate::runnerinstall`), what its pairing answered, and the Landlock version its chats are
+//!   held at where that is older than every other machine's (#10268). After an update a pool has
+//!   several, one a version (#10269): the one that takes its new chats, and each older one
+//!   `"draining": true` until its chats end. They are one machine, so they answer with **one
+//!   device id and one key**, and only [`HostKept::runner_name`] tells them apart.
 //!
 //! Nothing here signs in: how is the person's own ssh, its agent and its settings. The key file
 //! `identity` names is a path, never a key.
@@ -73,6 +74,14 @@ impl HostPool {
         &self.host_key
     }
 
+    /// The same pool on the machine at `route`, which must show `host_key` (#10265).
+    pub fn reached_by(&self, route: Route, host_key: HostKey) -> Result<HostPool, Refused> {
+        Ok(HostPool {
+            profiles: self.profiles.clone(),
+            ..HostPool::new(&self.name, route, host_key)?
+        })
+    }
+
     /// A digest of what defines it for a standing yes (#10267): its name, the machine and as whom,
     /// and the host key confirmed for it. Its profiles are no part of where a value goes.
     #[must_use]
@@ -106,9 +115,34 @@ pub struct HostKept {
     pub pinned: Pinned,
     /// When it was paired, in seconds since the epoch.
     pub paired: u64,
+    /// The Landlock version the machine's kernel had as this was put there, where that is before
+    /// [`purlis_linux_sandbox::MIN_ABI`]; `None` where its chats are held as every other's.
+    pub landlock: Option<i32>,
 }
 
 impl HostKept {
+    /// **What the machine's older kernel leaves out of its chats' sandbox**, in a person's words
+    /// (ruling 10 on #7180, #10268): `None` where it leaves out nothing. The window and the
+    /// command line both say this.
+    #[must_use]
+    pub fn rules_off(&self) -> Option<String> {
+        let version = self.landlock?;
+        let mut said = if version < purlis_linux_sandbox::NETWORK_ABI {
+            "Network rules are off: this machine's kernel is older than Linux 6.7. File rules \
+             still apply, and purlis itself still checks each connection and each signal."
+        } else {
+            "Signal rules are off: this machine's kernel is older than Linux 6.12. File and \
+             network rules still apply, and purlis itself still checks each signal."
+        }
+        .to_owned();
+        if version == 1 {
+            said.push_str(
+                " Moving a file to another folder is refused, and most programs copy it instead.",
+            );
+        }
+        Some(said)
+    }
+
     /// **Its own name under its pool**: `<pool>-<8 hex digits of its version's SHA-256>`, as a
     /// Docker runner made after an update is called. It is the version's from the first chat to the
     /// last, so a link made to it before an update never reads as one to the version after it.
@@ -257,6 +291,24 @@ pub fn keep_host_locked(
     }
     held.hosts.push(pool.clone());
     held.host_runners.push(kept.clone());
+    write(config_root, &held)
+}
+
+/// **Has the native SSH host `pool` reached as it says from now on** (#10265): its route and host
+/// key alone change. The caller has shown that the machine there answers as `kept`; refused, with
+/// nothing changed, where the pool is gone or its runner is another by now.
+pub fn reach_at(config_root: &Path, pool: &HostPool, kept: &HostKept) -> Result<(), Refused> {
+    let _locked = super::lock(config_root);
+    let mut held = load(config_root)?;
+    let runs = held.host_runners.iter().any(|one| one == kept);
+    let at = held.hosts.iter().position(|one| one.name == pool.name);
+    let Some(at) = at.filter(|_| runs && kept.name == pool.name) else {
+        return Err(Refused::Other(format!(
+            "pool {} was removed or added again meanwhile, so nothing was changed",
+            pool.name
+        )));
+    };
+    held.hosts[at] = held.hosts[at].reached_by(pool.route.clone(), pool.host_key.clone())?;
     write(config_root, &held)
 }
 
@@ -423,7 +475,7 @@ pub(super) fn row_drains(row: &serde_json::Value) -> Option<bool> {
 }
 
 pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
-    serde_json::json!({
+    let mut row = serde_json::json!({
         "name": kept.name,
         "pool": SSH_HOST,
         "version": kept.version,
@@ -431,14 +483,25 @@ pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
         "device": kept.pinned.device,
         "key": crate::runnerlink::hex_of(kept.pinned.key.as_bytes()),
         "paired": kept.paired,
-    })
+    });
+    if let Some(landlock) = kept.landlock {
+        row["landlock"] = landlock.into();
+    }
+    row
 }
 
 /// [`runner_to_row`]'s row read, or [`draining_to_row`]'s: exactly its keys. Its binary is written
 /// into the command a link runs, so it is held to the plain path an install makes.
 pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
     let fields = row.as_object()?;
-    if fields.len() != 7 + usize::from(row_drains(row)?) {
+    let landlock = match fields.get("landlock") {
+        None => None,
+        Some(version) => Some(
+            (1..purlis_linux_sandbox::MIN_ABI)
+                .find(|older| version.as_i64() == Some((*older).into()))?,
+        ),
+    };
+    if fields.len() != 7 + usize::from(landlock.is_some()) + usize::from(row_drains(row)?) {
         return None;
     }
     let text = |key: &str| fields.get(key)?.as_str();
@@ -466,6 +529,7 @@ pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
         binary: binary.to_owned(),
         pinned,
         paired: fields.get("paired")?.as_u64()?,
+        landlock,
     })
 }
 

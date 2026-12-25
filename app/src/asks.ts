@@ -708,8 +708,8 @@ export async function answerTaken(
         break;
       }
       case "pool-setup": {
-        // Pool setup's cluster is ready (#4496): Open Pool setup forgets the wait and opens the
-        // project's tab, where the setup goes on; Dismiss forgets it alone. Either is said once.
+        // Pool setup's cluster is ready (#4496): Open Pool setup forgets the wait and opens
+        // Settings › Pools, where the setup goes on; Dismiss forgets it alone. Either is said once.
         const forgot = await commands.poolSetupStopWaiting();
         if (forgot.status === "error") return forgot;
         if (option === "open") {
