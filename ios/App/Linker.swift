@@ -290,6 +290,11 @@ final class Linker {
                 computer = "unconfirmed"
             }
         }
+        // Another computer's link stays as it is.
+        guard pinned?.home == home else {
+            keys.forget(home)
+            return computer
+        }
         stop()
         keys.forget(home)
         pinned = nil
@@ -297,6 +302,9 @@ final class Linker {
         client = nil
         said = Said(version: said.version)
         tell()
+        // On with a computer the phone is still paired with, if any.
+        attempts = 0
+        start()
         return computer
     }
 

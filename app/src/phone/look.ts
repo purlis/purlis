@@ -27,8 +27,10 @@ export function lookDrawn(
   look: Look,
   phone: { light: boolean; moreContrast: boolean },
 ): { theme: string; appearance: string } {
-  void look;
-  void phone;
-  void CLASSIC;
-  return { theme: PURLIS, appearance: "dark" };
+  if (look === "classic") return { theme: CLASSIC, appearance: "dark" };
+  const appearance = look === "phone" && phone.light ? "light" : "dark";
+  return {
+    theme: PURLIS,
+    appearance: phone.moreContrast ? `${appearance}-high-contrast` : appearance,
+  };
 }

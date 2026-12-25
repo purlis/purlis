@@ -115,7 +115,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         switch ask {
         case "hello":
             var said = ["protocol": protocolVersion(), "look": Look.kept()]
-            said["version"] = ""
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            if let version = version as? String { said["version"] = version }
             return (said, nil)
         default:
             return (nil, "the app does not know this question")

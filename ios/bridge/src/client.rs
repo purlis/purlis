@@ -498,7 +498,10 @@ impl Client {
 
     /// The computer's name, as it last showed it, where it has one.
     pub fn home_name(&self) -> Option<String> {
-        None
+        self.state()
+            .view
+            .as_ref()
+            .and_then(|view| view.home_name.clone())
     }
 
     /// **Makes the action the page names** (the protocol's `Doing`, in JSON), from what the

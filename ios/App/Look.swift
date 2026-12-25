@@ -18,6 +18,7 @@ enum Look {
 
     /// Keeps `look`. Whether it is one the page draws: another word is not kept.
     static func keep(_ look: String, in defaults: UserDefaults = .standard) -> Bool {
+        guard all.contains(look) else { return false }
         defaults.set(look, forKey: key)
         return true
     }

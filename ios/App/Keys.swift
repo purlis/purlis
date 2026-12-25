@@ -80,7 +80,8 @@ struct Keys {
     /// Every computer this phone is paired with, in the order they were first paired, so one
     /// added never takes the place of the one the phone shows.
     func homes() -> [PinnedHome] {
-        pins(endingWith: "/home")
+        let since = { (home: PinnedHome) in home.firstPairedAt ?? home.pairedAt ?? .distantPast }
+        return pins(endingWith: "/home").sorted { (since($0), $0.home) < (since($1), $1.home) }
     }
 
     /// The pairings under way, or introduced and not heard of since.
@@ -151,7 +152,8 @@ struct Keys {
     /// Keeps the name the computer of the pairing `pinned` says it has, where the phone still has
     /// that pairing. The pairing as it is kept now.
     func rename(_ pinned: PinnedHome, to name: String) throws -> PinnedHome {
-        guard let kept = homes().first(where: { $0.keys == pinned.keys }) else { return pinned }
+        guard var kept = homes().first(where: { $0.keys == pinned.keys }) else { return pinned }
+        kept.name = name
         try keep(try JSONEncoder().encode(kept), as: "\(kept.home)/home")
         return kept
     }

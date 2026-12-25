@@ -14,7 +14,13 @@
  * - **Nothing is drawn of notifications or of quiet on this phone** until the phone has
  *   notifications (#9767): a switch here would do nothing.
  */
-import type { Look } from "./look";
+import { useEffect, useId, useState } from "react";
+import { Button } from "../ui/button/Button";
+import { Card } from "../ui/card/Card";
+import { Fact, Facts } from "../ui/card/Facts";
+import { AlertDialog } from "../ui/dialog/Dialog";
+import { Select } from "../ui/select/Select";
+import { lookOf, LOOKS, type Look } from "./look";
 import { oneLine } from "./said";
 
 /** How a paired computer stands. */
@@ -64,10 +70,65 @@ export function removalSaid(removal: Removal, name: string): string {
 
 /** How long ago `heard` was, as a computer's line says it. */
 export function heardSaid(heard: number, now: number): string {
-  return `${now - heard} ms ago`;
+  const minutes = Math.floor((now - heard) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} h ago` : `${Math.floor(hours / 24)} d ago`;
 }
 
-export function PhoneSettings(_props: {
+function standingSaid(standing: Standing, now: number): string {
+  switch (standing.is) {
+    case "reached":
+      return "Reached · heard just now";
+    case "away":
+      return standing.heard === undefined
+        ? "Out of reach"
+        : `Out of reach · heard ${heardSaid(standing.heard, now)}`;
+    case "ended":
+      return "Not linked. Go back to see why.";
+    case "not_shown":
+      return "Paired · its chats aren't shown";
+  }
+}
+
+/** This phone's clock, read again each half minute, so how long ago stays true. */
+function useClock(): number {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const ticking = setInterval(() => setNow(Date.now()), 30_000);
+    return () => clearInterval(ticking);
+  }, []);
+  return now;
+}
+
+/** What removing `leaving` will do, said before it is done. */
+function leavingSaid(leaving: PairedComputer, others: number): string {
+  const name = others === 0 ? "your computer" : computerSaid(leaving);
+  const reached = leaving.standing.is === "reached";
+  return [
+    reached
+      ? `This phone forgets ${name}, and ${name} removes this phone.`
+      : `This phone forgets ${name}. It isn't linked to it now, so remove this phone there too, under Settings, Phones, Paired phones.`,
+    others === 0
+      ? "To use it again, pair it again."
+      : others === 1
+        ? "Your other computer stays paired."
+        : "Your other computers stay paired.",
+  ].join(" ");
+}
+
+export function PhoneSettings({
+  computers,
+  removing,
+  said,
+  onRemove,
+  onAdd,
+  look,
+  onLook,
+  version,
+  protocol,
+}: {
   /** In the order they were paired. */
   computers: readonly PairedComputer[];
   /** The computer whose pairing is being removed: nothing else is removed meanwhile. */
@@ -82,5 +143,108 @@ export function PhoneSettings(_props: {
   version?: string;
   protocol?: string;
 }) {
-  return null;
+  const id = useId();
+  const now = useClock();
+  const [asking, setAsking] = useState<PairedComputer>();
+  const many = computers.length > 1;
+  const shownNow = computers.find((one) => one.standing.is !== "not_shown");
+  return (
+    <>
+      <section aria-labelledby={`${id}-computers`}>
+        <h3 id={`${id}-computers`} className="phone-group-name ui-text-label">
+          {many ? "Computers" : "Your computer"}
+        </h3>
+        <div className="phone-group">
+          <Card>
+            {computers.map((one) => {
+              const name = computerSaid(one);
+              const busy = removing === one.id;
+              return (
+                <div key={one.id} className="phone-computer" role="group" aria-label={name}>
+                  <p className="phone-computer-name ui-text-body">{name}</p>
+                  <p className="ui-text-secondary">{standingSaid(one.standing, now)}</p>
+                  <Button
+                    size="touch"
+                    variant="danger"
+                    aria-label={many && !busy ? `Remove pairing with ${name}…` : undefined}
+                    aria-busy={busy || undefined}
+                    aria-disabled={removing !== undefined || undefined}
+                    onPress={() => {
+                      if (removing === undefined) setAsking(one);
+                    }}
+                  >
+                    {busy ? "Removing…" : "Remove pairing…"}
+                  </Button>
+                </div>
+              );
+            })}
+          </Card>
+          <p role="status" className="phone-line ui-text-secondary">
+            {said}
+          </p>
+          <Button size="touch" variant="secondary" onPress={onAdd}>
+            Add a computer
+          </Button>
+        </div>
+        <p className="phone-group-note ui-text-meta">
+          {many
+            ? `This version shows one computer's chats at a time${
+                shownNow === undefined ? "" : `, now those on ${computerSaid(shownNow)}`
+              }. Each computer is paired on its own, and removing one leaves the others.`
+            : "You can pair another computer too. This version shows one computer's chats at a time, and stays on this one."}
+        </p>
+      </section>
+      <section aria-labelledby={`${id}-look`}>
+        <h3 id={`${id}-look`} className="phone-group-name ui-text-label">
+          Look
+        </h3>
+        <Card>
+          <div className="phone-setting">
+            <label className="ui-text-body" htmlFor={`${id}-theme`}>
+              Theme
+            </label>
+            <Select
+              id={`${id}-theme`}
+              size="touch"
+              value={look}
+              onValueChange={(to) => onLook(lookOf(to))}
+              options={LOOKS}
+            />
+          </div>
+        </Card>
+      </section>
+      {(version !== undefined || protocol !== undefined) && (
+        <section aria-labelledby={`${id}-about`}>
+          <h3 id={`${id}-about`} className="phone-group-name ui-text-label">
+            About
+          </h3>
+          <Card>
+            <Facts aria-label="About">
+              {version !== undefined && <Fact label="Version">{version}</Fact>}
+              {protocol !== undefined && <Fact label="Client protocol">{protocol}</Fact>}
+            </Facts>
+          </Card>
+        </section>
+      )}
+      <AlertDialog
+        isOpen={asking !== undefined}
+        onClose={() => setAsking(undefined)}
+        title={
+          many && asking !== undefined
+            ? `Remove the pairing with ${computerSaid(asking)}?`
+            : "Remove this pairing?"
+        }
+        initialFocus="cancel"
+        description={asking === undefined ? "" : leavingSaid(asking, computers.length - 1)}
+        main={{
+          children: "Remove pairing",
+          variant: "danger",
+          onPress: () => {
+            setAsking(undefined);
+            if (asking !== undefined) onRemove(asking.id);
+          },
+        }}
+      />
+    </>
+  );
 }
