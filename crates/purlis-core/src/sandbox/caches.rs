@@ -267,13 +267,14 @@ impl CacheHome {
         }
         linked("after")?;
         let config = self.cargo_config_path();
-        write_beside(&config, self.cargo_config.as_bytes())
+        write_beside(&config, self.cargo_config.as_bytes(), 0o644)
             .map_err(|err| unwritable(&config, &err))?;
         self.seed_gradle()?;
         // The compile cache's config, empty: sccache reads nothing of the person's
         // ([`super::compile_cache`]). At the top of the home, which no chat writes.
         if let Some(declared) = &self.sccache {
-            write_beside(&declared.conf, b"").map_err(|err| unwritable(&declared.conf, &err))?;
+            write_beside(&declared.conf, b"", 0o644)
+                .map_err(|err| unwritable(&declared.conf, &err))?;
         }
         self.note_the_project();
         Ok(())
@@ -293,7 +294,7 @@ impl CacheHome {
             (GRADLE_INIT_NAME, GRADLE_INIT),
         ] {
             let path = gradle.join(name);
-            write_beside(&path, text.as_bytes()).map_err(|err| unwritable(&path, &err))?;
+            write_beside(&path, text.as_bytes(), 0o644).map_err(|err| unwritable(&path, &err))?;
         }
         Ok(())
     }
@@ -308,7 +309,7 @@ impl CacheHome {
             return;
         }
         let note = self.root.join(crate::leftovers::HOME_NOTE);
-        let _ = write_beside(&note, self.project.as_os_str().as_encoded_bytes());
+        let _ = write_beside(&note, self.project.as_os_str().as_encoded_bytes(), 0o644);
         let Some(data_home) = self.root.parent().and_then(Path::parent) else {
             return;
         };
@@ -338,14 +339,15 @@ fn unwritable(path: &Path, err: &std::io::Error) -> String {
     )
 }
 
-/// Writes `bytes` to `path` through a new file beside it, made without following a link and
-/// renamed into place, so a link at `path` is replaced, never written through.
+/// Writes `bytes` to `path`, with the permissions `mode`, through a new file beside it, made
+/// without following a link and renamed into place, so a link at `path` is replaced, never written
+/// through.
 ///
 /// **The new file is this write's alone**, by the process and a count within it: a launch
 /// starts several chats of one project at once, each writing the same home, and a name shared
 /// between them let one start take the other's file away before it was renamed, so that chat
 /// did not start. Each rename is whole, and every start writes the same bytes.
-fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+pub(super) fn write_beside(path: &Path, bytes: &[u8], mode: u32) -> std::io::Result<()> {
     use std::io::Write;
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let parent = path
@@ -366,8 +368,10 @@ fn write_beside(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::OpenOptionsExt;
-        options.custom_flags(libc::O_NOFOLLOW).mode(0o644);
+        options.custom_flags(libc::O_NOFOLLOW).mode(mode);
     }
+    #[cfg(not(unix))]
+    let _ = mode;
     let written = options
         .open(&temp)
         .and_then(|mut file| file.write_all(bytes).and_then(|()| file.sync_all()));
