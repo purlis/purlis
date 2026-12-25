@@ -259,7 +259,7 @@ fn a_sibling_of_a_cut_tip_goes_without_the_files_the_runner_holds() {
 
     let (sent, into) = world.beside("sibling", &have);
 
-    assert_eq!(sent.shallow, [tip.clone()]);
+    assert_eq!(sent.shallow, std::slice::from_ref(&tip));
     let bytes = std::fs::metadata(&into).unwrap().len();
     assert!(bytes < 4096, "its difference alone goes: {bytes} bytes");
     receive_cut(
@@ -285,7 +285,7 @@ fn a_branch_behind_a_cut_tip_goes_beside_it() {
 
     let (sent, into) = world.beside("main", &have);
 
-    assert_eq!(sent.shallow, [behind.clone()]);
+    assert_eq!(sent.shallow, std::slice::from_ref(&behind));
     assert!(std::fs::metadata(&into).unwrap().len() < 4096);
     let runner = world.runner();
     receive_cut(
