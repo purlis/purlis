@@ -244,6 +244,7 @@ impl AsksInTheHost {
                         let _ = lock(&tell).send(());
                     })
                 };
+                seen::when_remembered(&given_again);
                 *lock(&self.learned) = Some(given_again);
                 *moved = Some(tell);
             }
@@ -689,7 +690,7 @@ const LOOKED_THROUGH: usize = 8 * 1024;
 fn masked_for_a_client(line: &str, text: &str) -> String {
     let mut out = String::with_capacity(line.len());
     let mut at = 0;
-    for span in seen::found_in(line) {
+    for span in seen::found_for_a_phone(line) {
         out.push_str(&line[at..span.start]);
         out.push_str(forphone::MASK);
         at = span.end;
@@ -697,7 +698,7 @@ fn masked_for_a_client(line: &str, text: &str) -> String {
     out.push_str(&line[at..]);
     let text = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
     let cut = line.ends_with('…');
-    let still = seen::found_in(text).into_iter().any(|span| {
+    let still = seen::found_for_a_phone(text).into_iter().any(|span| {
         let held = text[span].split_whitespace().collect::<Vec<_>>().join(" ");
         cut || (!held.is_empty() && out.contains(&crate::asking::said_inertly(&held)))
     });
@@ -715,7 +716,7 @@ fn shown_whole(raised: &Raised) -> bool {
     matches!(raised.ask.action, Action::Command { .. })
         && raised.ask.summary.as_str() == said
         && crate::asking::said_inertly(&said) == said
-        && seen::found_in(&said).is_empty()
+        && seen::found_for_a_phone(&said).is_empty()
 }
 
 fn risk_said(risk: Risk) -> Option<&'static str> {

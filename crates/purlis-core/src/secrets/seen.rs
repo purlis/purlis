@@ -178,12 +178,12 @@ impl Told {
         let mut next = self.clone();
         next.chats.remove(&chat);
         while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
-            let Some(gone) = next.closed.first().copied().filter(|_| false) else {
+            let Some(gone) = next.closed.pop_first() else {
                 break;
             };
             next.chats.remove(&gone);
         }
-        if next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
+        if next.bytes().saturating_add(bytes) > TOLD_AT_MOST && bytes > A_CHATS_OWN {
             return Err(NotKept::Together);
         }
         let mut mine = Arc::unwrap_or_clone(mine);

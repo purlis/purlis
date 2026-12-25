@@ -2311,6 +2311,7 @@ impl Held {
         self.held_dispatches.forget(session);
         self.task_modes.forget(session);
         // What its commands told this window of makes room for what the others tell (#9917).
+        self.values_told.closed(session);
         // And when it last moved, which `purlis.chats` says (#6235).
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).

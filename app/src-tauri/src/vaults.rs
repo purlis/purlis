@@ -563,8 +563,7 @@ impl ValuesTold {
     pub(crate) fn followed(&self, old: u32, new: u32) {
         let mut chats = self.chats();
         if let Some(teller) = chats.remove(&old) {
-            drop(teller);
-            chats.remove(&new);
+            chats.entry(new).or_insert(teller);
         }
     }
 
