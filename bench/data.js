@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798225437524,
+  "lastUpdate": 1798226454859,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86814,6 +86814,48 @@ window.BENCHMARK_DATA = {
             "value": 101.409606,
             "unit": "ms",
             "extra": "median of 5 runs: 100.597, 101.169, 101.410, 102.272, 102.431 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e26f1813d3a1a6e23f56e285a43da95f16590e09",
+          "message": "Pools are set up and changed in Settings, in no tab (#10265) (#10375)\n\n* Pools are set up and changed in Settings, in no tab (#10265)\n\nA new pool's setup runs in Settings > Pools, a pool that is there offers no\nsetup again, and its price, browsers, image, connection and a cluster pool's\ncontext are changed in its own settings. Brought from 7ba3cbcd92 onto main\nwith the native SSH host.\n\nThe generated bindings are not in this commit: they are made next.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A machine without Docker is reached another way from its settings (#10265)\n\nIts address, key file and host key are changed in the pool's own Connection,\nas a Docker pool's are. purlis links to the pool's own purlis by the new way\nbefore it keeps it, so another machine never becomes the pool. The guards\nlist the pool's new fields.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A pool moved to another machine is never handed the way to the old one (#10265)\n\nAn independent review found that a changed address kept its old SSH forward, and\nthat a pool on another engine offered no way on. A forward now holds to the way it\nwas opened, Make the runner again is offered there, a check still on its way is\nkept with its pool, and a pool's Docker context has its control. The bindings are\nregenerated.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A pool's second review: one change at a time, and words that lead to Settings (#10265)\n\n- Trusting a pool's machine and changing its runner never run at once.\n- A forward's holder is asked again when another took it over.\n- A browser setting is saved over what the pool holds now, not what the page last read.\n- A machine checked in one project is checked again in another.\n- What still sent people to Pool setup names Settings › Pools or purlis pool doctor.\n- The scenarios press the pool list's own buttons.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* The kernel test's second sentence names purlis pool doctor too (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* Close setup hands the keyboard to the pool shown (#10265)\n\n- The doctor's and the sign-ins' sentences name controls the window has.\n- The Docker scenario asks for the pool's tabs, whichever it was left in.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A pool's forms never reload the window, and its setup is drawn at the page's width (#10265)\n\nCheck this machine, Check and save and the team image's Enter let the browser submit the form, which loads the window anew. The setup's side-by-side layout needed more room than the Settings page ever has, so it goes, and its stories get the page's width. The two connection commands are listed as no settings writes, and the change to a team's image runs in a function of its own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* The setup's stories reach their controls by the keyboard, at the page's width (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A pool story taller than its window is pictured whole (#10265)\n\nWhat lay past the window came out blank, so its baseline checked nothing there. The last cluster story reaches its button by the keyboard too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* The project-opens story is pictured whole like the rest (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 1)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 2)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 3)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 4)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 5)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 6)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 7)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 8)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 9)\n\n* Pictures of the pools page and a pool's setup in Settings, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward (part 10)\n\n* A setup story opens its sections from the keyboard, so no hover is pictured (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A pool story is pictured with no pointer left on what it clicked (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A new pool is listed whatever step its setup stopped at (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* Pictures of the pool stories with no pointer left on them, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* Pictures of the pool stories after main's merge, as CI drew them (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n* A machine's new address is checked there, not at the old one, since main's side-by-side updates (#10265)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKPCAMRT0YY6NBJZ850D8FS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T18:23:40Z",
+          "tree_id": "4c4f162602ffef38a500f7dbafc11ebb5521a6e4",
+          "url": "https://github.com/purlis/purlis/commit/e26f1813d3a1a6e23f56e285a43da95f16590e09"
+        },
+        "date": 1798226435783,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.516008,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.513, 0.514, 0.516, 0.524, 0.533 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1483235,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.025, 16.102, 16.148, 16.186, 16.694 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.732618,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.257, 100.593, 101.733, 102.456, 102.734 ms"
           }
         ]
       }
