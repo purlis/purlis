@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798207237214,
+  "lastUpdate": 1798211039795,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86646,6 +86646,48 @@ window.BENCHMARK_DATA = {
             "value": 101.153414,
             "unit": "ms",
             "extra": "median of 5 runs: 99.712, 99.827, 101.153, 102.177, 102.951 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5fe31ab111f6234008e6734a9179895d65851138",
+          "message": "A runner's chats share its memory, build in slots, and keep temporary files on its volume (#10429, #10418) (#10446)\n\n* WIP: a runner's chats share its memory, build in slots, and keep temporary files on the volume (#10429, #10418)\n\nCheckpoint: the core library compiles and the window's tests pass; the new core tests have not run against it yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Try the shares on real processes; correct two tests\n\nThe home's hidden folders are already left out of what keeps a runner, so a chat's temporary folder there needs no line of its own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Export what a chat is told, for the real-process test\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* List the processes less often while memory is only low, and hold what the looks cost\n\nListing is most of a look's cost, and only a short runner needs it at every one. The real-process test is clean under clippy's own rules too.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Follow the repo's rules in the new tests, box the notice, and take its story pictures\n\nThe pictures are the ones this pull request's own stories run drew.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Give the wrapped-build test's Codex chat the folder purlis makes for its profile\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix what the review of the runner memory shares found\n\nA share counts only chats whose program runs, on every host of the machine, each known by its pid\nand start time. The kernel's victim is never named. A chat is told until its command has said so.\nCARGO_BUILD_JOBS narrows a build slot, so the advice given works. Every list of the folders a chat\nmay write names a runner's temporary folder, and a pool sweeps it only while no chat runs there.\nOnly processes that may share memory are measured page by page: measuring all took 0.1 s of a CPU\nfor each GB held, too long on a runner that is short.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take the memory notice's pictures again, for a process the system ended\n\nDrawn by the PR's own stories run. Only its wording changed: it no longer names a process.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T14:11:10Z",
+          "tree_id": "6f14072d2ec3c6dfbb91faa5271518b6f8f014d5",
+          "url": "https://github.com/purlis/purlis/commit/5fe31ab111f6234008e6734a9179895d65851138"
+        },
+        "date": 1798211015749,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5952409999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.573, 0.592, 0.595, 0.601, 0.617 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.615332000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.534, 16.583, 16.615, 16.663, 16.750 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.82353,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.715, 101.361, 101.824, 102.074, 102.923 ms"
           }
         ]
       }
