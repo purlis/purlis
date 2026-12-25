@@ -17,7 +17,7 @@ import {
   ORDER_PAGE,
   pagesOf,
   PRICE_IMPORT,
-  RUNNING,
+  RUNNING as SAMPLE,
   sampleHome,
   sampleUnlock,
 } from "./sample";
@@ -29,6 +29,12 @@ afterEach(() => {
 });
 
 const MINUTE = 60_000;
+
+/** The sample with nothing in the Inbox, whose rows say what a chat said too. */
+const RUNNING: Shown = {
+  ...SAMPLE,
+  snapshot: { ...SAMPLE.snapshot, asks: [], finished: [] },
+};
 
 const answered = (id: number, text: string): Entry => ({
   id,
@@ -197,13 +203,19 @@ describe("a chat opened again on a phone", () => {
 });
 
 describe("what a phone forgets of its conversations", () => {
-  /** Order page read and left, then what `then` does, then opened with no read answered. */
+  /** Order page read, left and seen to be kept, then what `then` does, then opened with no read
+   *  answered. */
   async function openedAfter(
     then: (on: ReturnType<typeof phone>, now: ReturnType<typeof homeOf>["now"]) => unknown,
   ) {
     const { now, read } = homeOf([answered(1, "Read before.")]);
     const on = phone(RUNNING, read, "chats");
     await readOnce(on, "Read before.");
+    now.answer = never;
+    await on.open(/^Order page/);
+    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    await on.leave();
+    now.answer = undefined;
     await then(on, now);
     now.answer = never;
     await on.open(/^Order page/);
@@ -327,7 +339,7 @@ describe("what a phone forgets of its conversations", () => {
       name: `Chat number ${n + 1}.`,
     }));
     const { now, read } = homeOf([answered(1, "Read before.")]);
-    const on = phone(shownWith({ chats, asks: [], projects: undefined }), read, "chats");
+    const on = phone(shownWith({ chats, projects: undefined }), read, "chats");
     const visit = async (n: number) => {
       await on.open(new RegExp(`^Chat number ${n}\\.`));
       await untilDrawn("Read before.");
@@ -347,7 +359,7 @@ describe("what a phone forgets of its conversations", () => {
 });
 
 describe("what the Inbox reads ahead", () => {
-  const finished = (...chats: Finished[]) => shownWith({ asks: [], finished: chats });
+  const finished = (...chats: Finished[]) => shownWith({ finished: chats });
 
   it("opens a finished chat at once the first time, on the page its row was read from", async () => {
     const { now, read } = homeOf(FOOTER_TALK);
