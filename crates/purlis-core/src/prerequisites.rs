@@ -193,7 +193,9 @@ impl Starter {
         use crate::sandbox::Made;
         match made {
             Made::Window | Made::Resume => Self::Person,
-            Made::Relaunch => Self::App,
+            // A phone's chat started again is the app's; its first start waits for nobody, by
+            // its own rule (the app's `phonestart`).
+            Made::Relaunch | Made::Phone => Self::App,
             Made::Asked { .. } => Self::AChat,
             // A start that does not say how it was made is never the person's own: it waits on
             // no answer of theirs, and runs under the policy in force.

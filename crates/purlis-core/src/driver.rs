@@ -138,11 +138,11 @@ impl Place {
         }
     }
 
-    /// The place on the native SSH host's runner `kept`, called by its pool's name.
+    /// The place on the native SSH host's runner `kept`: one version of purlis there.
     pub fn on_ssh_host(kept: &HostKept) -> Place {
         Place {
             pool: kept.name.clone(),
-            runner: kept.name.clone(),
+            runner: kept.runner_name(),
             pinned: kept.pinned.clone(),
             chat: None,
         }
@@ -223,13 +223,23 @@ pub enum State {
     Unknown(String),
 }
 
-/// **What a machine is moved to**: the image a purlis release names.
-#[derive(Debug, Clone, Copy)]
-pub struct Release<'a> {
-    pub kind: crate::runnerimage::Kind,
-    pub image: &'a Image,
-    /// Moves only a machine that does not already do what this desktop asks (#10066).
-    pub only_where_needed: bool,
+/// **What a machine is moved to**, as what runs its chats is delivered there. A driver given the
+/// other's moves nothing.
+#[derive(Clone, Copy)]
+pub enum Release<'a> {
+    /// The image a purlis release names, for a machine that runs containers.
+    Image {
+        kind: crate::runnerimage::Kind,
+        image: &'a Image,
+        /// Moves only a machine that does not already do what this desktop asks (#10066).
+        only_where_needed: bool,
+    },
+    /// The purlis of `version` itself, for a machine that runs chats without one (#10269).
+    /// `asset` is asked only where the machine moves.
+    Purlis {
+        version: &'a str,
+        asset: &'a FindAsset,
+    },
 }
 
 /// **The driver and the place a link that names `name` reaches** (#3292, #2865): a pool's name,
@@ -239,17 +249,11 @@ pub fn reach(here: &Here, name: &str) -> Result<(Box<dyn Driver>, Place), String
         let place = Place::on_a_cluster(&kept);
         return Ok((Box::new(OnACluster::of(here.clone(), pool.name())), place));
     }
-    let (pool, runner) = name.split_once('/').unwrap_or((name, name));
-    if let Some((_, kept)) =
-        runners::host_runner_for(&here.config, pool).map_err(|why| why.to_string())?
+    if let Some((pool, kept)) =
+        runners::host_runner_for(&here.config, name).map_err(|why| why.to_string())?
     {
-        if runner != kept.name {
-            return Err(format!(
-                "pool {pool} has no runner {runner} on this machine, so nothing was reached"
-            ));
-        }
         let place = Place::on_ssh_host(&kept);
-        return Ok((Box::new(OnSshHost::of(here.clone(), pool)), place));
+        return Ok((Box::new(OnSshHost::of(here.clone(), pool.name())), place));
     }
     let (kept, _) = runners::reachable(&here.config, name).map_err(|why| why.to_string())?;
     let place = Place::on_docker(&kept);

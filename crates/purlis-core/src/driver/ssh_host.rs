@@ -12,6 +12,10 @@
 //!   that command's standard input and output (ADR 0078 §2). How it signs in is the person's own
 //!   ssh settings and agent; purlis is given no key.
 //! - **What is sent there was verified here** ([`Verified`]), and is hashed again once there.
+//! - **An update puts the new version beside the old one** (#10269, ruling 7): the machine then
+//!   runs a host of each. New chats start on the new one's; the old one's keeps its chats until
+//!   they end, then stops itself (#6704), and a later install prunes it. Both answer with the
+//!   machine's one device id and key, so a [`Place`] names the version by its runner's name.
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -31,6 +35,9 @@ use crate::sshroute::{self, Reach, connect};
 /// How long the machine's service manager may take to start the host, or to stop it with the
 /// chats it runs.
 const SERVES_WITHIN: Duration = Duration::from_secs(120);
+
+/// How long [`OnSshHost::stopped`] may take to answer.
+const STOPPED_WITHIN: Duration = VOUCHED_NOW_WITHIN;
 
 /// **The purlis to put on a machine**: a release's asset for its platform, verified.
 #[derive(Debug, Clone)]
@@ -110,20 +117,185 @@ impl OnSshHost {
         })
     }
 
-    /// The same, refused where its runner is no longer the one at `place`.
+    /// The pool and its runner at `place`, one that drains too: refused where it is kept no more.
     fn kept_at(&self, place: &Place) -> Result<(HostPool, HostKept), Refused> {
-        self.kept()
+        runners::host_runner_for(&self.here.config, &place.name())
             .ok()
+            .flatten()
             .filter(|(_, kept)| Place::on_ssh_host(kept) == *place)
             .ok_or_else(|| Refused::Other(not_kept(place)))
     }
 
-    /// **Takes the host the pool runs there back from its machine's service manager**, which ends
-    /// the chats it runs. The installed purlis stays, for the next install to prune.
+    /// The pool's runners that drain, as they are kept now.
+    fn draining(&self) -> Result<Vec<HostKept>, Refused> {
+        let mut draining = runners::host_draining(&self.here.config)?;
+        draining.retain(|kept| kept.name == self.pool);
+        Ok(draining)
+    }
+
+    /// **Takes every host the pool runs there back from its machine's service manager**, which
+    /// ends the chats they run: the ones that drain, then the pool's. Each is tried whatever the
+    /// others answered, and the first refusal is the answer. What is installed stays, for the
+    /// next install to prune.
     pub fn take_back(&self) -> Result<(), Refused> {
         let (pool, kept) = self.kept()?;
         let reach = self.reach(&pool).map_err(Refused::Other)?;
-        there(&reach, &kept.binary, "serve --remove", None).map(drop)
+        let mut answered = Ok(());
+        for old in self.draining()? {
+            answered = answered.and(an_older_ones_service_goes(&reach, &old));
+        }
+        answered.and(there(&reach, &kept.binary, "serve --remove", None).map(drop))
+    }
+
+    /// **Lets go of `old`, a version that drains, once it has no chat** (#10269), and says whether
+    /// it did: its machine says it stopped, or `chats` counts none on it. Its service is taken back
+    /// before it is forgotten: once its row is gone nothing here names it, so a removal of the pool
+    /// would leave it there, started at every boot. What does not answer keeps it, for the next
+    /// look.
+    pub fn let_go(
+        &self,
+        old: &HostKept,
+        chats: impl FnOnce(&Place) -> Result<u32, String>,
+    ) -> Result<bool, Refused> {
+        if !self.draining()?.contains(old) {
+            return Ok(false);
+        }
+        let place = Place::on_ssh_host(old);
+        if !self.stopped(&place)? && chats(&place).map_err(Refused::Other)? > 0 {
+            return Ok(false);
+        }
+        let (pool, _) = self.kept_at(&place)?;
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        an_older_ones_service_goes(&reach, old)?;
+        sshhost::forget_drained_host(&self.here.config, old)?;
+        Ok(true)
+    }
+
+    /// **Whether the host at `place` has stopped**, as its machine's service manager says: it runs
+    /// no chat, and none comes back to it. Refused where the machine did not say, which is no
+    /// word that it stopped. One between two starts has not.
+    pub fn stopped(&self, place: &Place) -> Result<bool, Refused> {
+        let (pool, kept) = self.kept_at(place)?;
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        let asked = runnerinstall::for_login_shell(&format!(
+            "[ -e {binary} ] || {{ echo inactive; exit 0; }}; \
+             exec systemctl --user show --property=ActiveState --value {unit}",
+            binary = kept.binary,
+            unit = unit_of(&kept.version),
+        ));
+        runnerinstall::run_ok_there(&reach, asked, None, STOPPED_WITHIN)
+            .map(|state| matches!(state.trim(), "inactive" | "failed"))
+            .map_err(|why| Refused::Other(why.to_string()))
+    }
+
+    /// **Installs what `asset` finds on the machine `reach` reaches**, beside what is there, and
+    /// answers its version, its binary and the Landlock version [`sandboxes`] reads there: refused
+    /// where it is no machine chats can run on.
+    fn installs(
+        reach: &Reach,
+        asset: &FindAsset,
+    ) -> Result<(String, String, Option<i32>), Refused> {
+        let other = |why: String| Refused::Other(why);
+        let probed = runnerinstall::probe(reach).map_err(|why| other(why.to_string()))?;
+        if probed.target == Target::MacosArm64 {
+            return Err(Refused::Other(format!(
+                "{} is a Mac, and purlis runs chats without Docker only on Linux so far",
+                reach.route.host()
+            )));
+        }
+        let asset = asset(probed.target).map_err(other)?;
+        // Sent from here, whatever the machine could download itself: the bytes are here, just
+        // verified, and it needs no way out to the internet.
+        let installed = runnerinstall::install(
+            reach,
+            &probed,
+            &asset.verified,
+            Delivery::Upload(&asset.bytes),
+        )
+        .map_err(|why| other(why.to_string()))?;
+        let binary = installed.binary().to_owned();
+        let landlock = sandboxes(reach, &binary)?;
+        Ok((asset.verified.version().to_owned(), binary, landlock))
+    }
+}
+
+/// The service of `old`, a version that drains, taken back from its machine's service manager.
+fn an_older_ones_service_goes(reach: &Reach, old: &HostKept) -> Result<(), Refused> {
+    // Its service went before its binary did, where it was pruned.
+    let gone = runnerinstall::for_login_shell(&format!(
+        "[ -e {binary} ] || exit 0; exec {binary} serve --remove",
+        binary = old.binary
+    ));
+    runnerinstall::run_ok_there(reach, gone, None, SERVES_WITHIN)
+        .map(drop)
+        .map_err(|why| {
+            Refused::Other(format!(
+                "{why} (its version {}, which {} serve --remove removes there)",
+                old.version, old.binary
+            ))
+        })
+}
+
+/// Who the machine answers as, paired with `desktop` by the purlis at `binary` there.
+fn paired(reach: &Reach, binary: &str, desktop: &Pinned) -> Result<Pinned, Refused> {
+    let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
+    let answered = there(reach, binary, "bridge --pair --or-again", Some(&ours))?;
+    crate::runnerlink::from_line(&answered).map_err(Refused::Other)
+}
+
+/// **The machine's service manager keeps the host of the purlis at `binary` there**, past this
+/// sign-in's end, told the older Landlock version `landlock` where the machine has one (#10268).
+fn serves(reach: &Reach, binary: &str, landlock: Option<i32>) -> Result<(), Refused> {
+    let install = match landlock {
+        None => "serve --install".to_owned(),
+        Some(version) => format!(
+            "serve --install {} {version}",
+            purlis_linux_sandbox::LANDLOCK_FLAG
+        ),
+    };
+    let said = there(reach, binary, &install, None)?;
+    // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
+    if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
+        let host = reach.route.host();
+        return Err(Refused::Other(format!(
+            "{host} stops your programs when you sign out, so your chats would end each \
+             time the link dropped, and only an administrator can change that. Ask one to \
+             run `sudo loginctl enable-linger <your account>` on {host}, then try again."
+        )));
+    }
+    Ok(())
+}
+
+/// **`refused`, its service at `binary` taken back**, where this call placed it: one that `served`
+/// there before may be serving chats, so it is left, and said.
+fn takes_back(reach: &Reach, binary: &str, served: bool, refused: Refused) -> Refused {
+    let host = reach.route.host();
+    let why = refused.to_string();
+    let why = why.trim_end_matches('.');
+    if served {
+        return Refused::Other(format!(
+            "{why}. {host} already had purlis's service before this, so it was left there. \
+             If you don't use it, run this on {host} to remove it: {binary} serve --remove"
+        ));
+    }
+    match there(reach, binary, "serve --remove", None) {
+        Ok(_) => refused,
+        Err(stays) => Refused::Other(format!(
+            "{why}. purlis could not take back what it had started there either: {stays}. \
+             To remove it, run this on {host}: {binary} serve --remove"
+        )),
+    }
+}
+
+/// Whether `version` is later than `than`, as an install orders them: never where either is not
+/// read as a version.
+fn later(version: &str, than: &str) -> bool {
+    match (
+        semver::Version::parse(version),
+        semver::Version::parse(than),
+    ) {
+        (Ok(version), Ok(than)) => version > than,
+        _ => false,
     }
 }
 
@@ -226,7 +398,7 @@ fn sandboxes(reach: &Reach, binary: &str) -> Result<Option<i32>, Refused> {
         Some(_) => Err(Refused::Other(format!(
             "{host}'s kernel doesn't have Landlock (Linux 5.13 or later, turned on), which \
              purlis's sandbox needs, so no chat would start there. Update {host}'s kernel, \
-             restart it, then add it again. Linux 6.12 or later holds a chat best."
+             restart it, then try again. Linux 6.12 or later holds a chat best."
         ))),
         None => Err(Refused::Other(format!(
             "{host} did not say whether its kernel can sandbox a chat: {}",
@@ -244,61 +416,24 @@ impl Driver for OnSshHost {
             return self.kept().map(drop);
         };
         let config = &self.here.config;
-        let other = |why: String| Refused::Other(why);
         if let Ok(Some((kept, _))) = runners::host_runner_for(config, pool.name())
             && (kept.route(), kept.host_key()) == (pool.route(), pool.host_key())
         {
             return Ok(());
         }
         sshhost::name_free(config, pool.name())?;
-        let reach = self.reach(pool).map_err(other)?;
-        let probed = runnerinstall::probe(&reach).map_err(|why| other(why.to_string()))?;
-        if probed.target == Target::MacosArm64 {
-            return Err(Refused::Other(format!(
-                "{} is a Mac, and purlis runs chats without Docker only on Linux so far",
-                pool.route().host()
-            )));
-        }
-        let asset = asset(probed.target).map_err(other)?;
-        // Sent from here, whatever the machine could download itself: the bytes are here, just
-        // verified, and it needs no way out to the internet.
-        let installed = runnerinstall::install(
-            &reach,
-            &probed,
-            &asset.verified,
-            Delivery::Upload(&asset.bytes),
-        )
-        .map_err(|why| other(why.to_string()))?;
-        let binary = installed.binary().to_owned();
-        let host = pool.route().host();
-        let landlock = sandboxes(&reach, &binary)?;
-        let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
-        let answered = there(&reach, &binary, "bridge --pair --or-again", Some(&ours))?;
-        let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
+        let reach = self.reach(pool).map_err(Refused::Other)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
+        let pinned = paired(&reach, &binary, desktop)?;
         // Paired with this desktop, so no other one's add is under way there. Everything refused
         // before `serve --install` has placed no service, and takes none back.
         sshhost::no_pool_yet(config, pool, &pinned)?;
-        let served = serves_already(&reach, asset.verified.version())?;
+        let served = serves_already(&reach, &version)?;
         let keep = || {
-            let install = match landlock {
-                None => "serve --install".to_owned(),
-                Some(version) => format!(
-                    "serve --install {} {version}",
-                    purlis_linux_sandbox::LANDLOCK_FLAG
-                ),
-            };
-            let said = there(&reach, &binary, &install, None)?;
-            // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
-            if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
-                return Err(Refused::Other(format!(
-                    "{host} stops your programs when you sign out, so your chats would end each \
-                     time the link dropped, and only an administrator can change that. Ask one to \
-                     run `sudo loginctl enable-linger <your account>` on {host}, then add it again."
-                )));
-            }
+            serves(&reach, &binary, landlock)?;
             let kept = HostKept {
                 name: pool.name().to_owned(),
-                version: asset.verified.version().to_owned(),
+                version: version.clone(),
                 binary: binary.clone(),
                 pinned: pinned.clone(),
                 paired: runners::now(),
@@ -311,22 +446,7 @@ impl Driver for OnSshHost {
             if matches!(sshhost::pool_at(config, &pinned), Ok(Some(_))) {
                 return refused;
             }
-            let why = refused.to_string();
-            let why = why.trim_end_matches('.');
-            // One that was there before this call may be serving chats: it is left, and said.
-            if served {
-                return Refused::Other(format!(
-                    "{why}. {host} already had purlis's service before this, so it was left there. \
-                     If you don't use it, run this on {host} to remove it: {binary} serve --remove"
-                ));
-            }
-            match there(&reach, &binary, "serve --remove", None) {
-                Ok(_) => refused,
-                Err(stays) => Refused::Other(format!(
-                    "{why}. purlis could not take back what it had started there either: {stays}. \
-                     To remove it, run this on {host}: {binary} serve --remove"
-                )),
-            }
+            takes_back(&reach, &binary, served, refused)
         })
     }
 
@@ -387,11 +507,13 @@ impl Driver for OnSshHost {
         })
     }
 
-    /// Read from what is kept here: the machine is not asked.
+    /// Read from what is kept here, the runners that drain last: the machine is not asked.
     fn list(&self) -> Result<Vec<Listed>, Refused> {
-        Ok(runners::host_runners(&self.here.config)?
+        let mut every = runners::host_runners(&self.here.config)?;
+        every.retain(|kept| kept.name == self.pool);
+        every.extend(self.draining()?);
+        Ok(every
             .iter()
-            .filter(|kept| kept.name == self.pool)
             .map(|kept| Listed {
                 place: Place::on_ssh_host(kept),
                 state: State::NotAsked,
@@ -424,10 +546,46 @@ impl Driver for OnSshHost {
         Ok(())
     }
 
-    /// Nothing yet: a newer version beside this one is #10269's. The images a release names are
-    /// for containers, and this machine runs none.
-    fn update(&self, _to: &Release<'_>, _desktop: &Pinned) -> Result<Option<Place>, Refused> {
-        Ok(None)
+    /// **Puts a later version beside the one there, and has new chats start on it** (#10269). What
+    /// fails leaves the pool on the version it runs, and takes the new one's service back. An
+    /// older desktop moves nothing: the host there serves it as it is.
+    fn update(&self, to: &Release<'_>, desktop: &Pinned) -> Result<Option<Place>, Refused> {
+        let Release::Purlis { version, asset } = *to else {
+            return Ok(None);
+        };
+        let (pool, was) = self.kept()?;
+        if !later(version, &was.version) {
+            return Ok(None);
+        }
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
+        // Both versions' hosts read one device id, one link key and one list of peers, so this
+        // answers as the pairing did, or it is no longer that machine.
+        let pinned = paired(&reach, &binary, desktop)?;
+        sshhost::same_machine(&was, &pinned)?;
+        let served = serves_already(&reach, &version)?;
+        let now = HostKept {
+            name: was.name.clone(),
+            version,
+            binary,
+            pinned,
+            paired: was.paired,
+            // As its kernel is now, which may be another than it was added with.
+            landlock,
+        };
+        serves(&reach, &now.binary, landlock)
+            .and_then(|()| {
+                let config = &self.here.config;
+                sshhost::move_host_locked(config, &was, &now, &runners::lock(config))
+            })
+            .map_err(|refused| {
+                // Another look moved the pool meanwhile: the service is its runner's.
+                if self.kept().is_ok_and(|(_, kept)| kept == now) {
+                    return refused;
+                }
+                takes_back(&reach, &now.binary, served, refused)
+            })?;
+        Ok(Some(Place::on_ssh_host(&now)))
     }
 }
 

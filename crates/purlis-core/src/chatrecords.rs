@@ -199,6 +199,8 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         unseen: _,
         graded,
         held_from_clusters: _,
+        // Kept: a Reopen reads the sandbox as the chat's first start did.
+        from_a_phone,
         unattended: _,
         shows: _,
         beside: _,
@@ -252,6 +254,7 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
             })
             .or(reopened),
         graded,
+        from_a_phone,
         renamed_from,
         runs_on,
         unsandboxed,
