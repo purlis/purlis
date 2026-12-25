@@ -3727,8 +3727,8 @@ impl Hooks {
     /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
     pub fn read_here_folders(&self, id: &str) -> Vec<String> {
         #[cfg(unix)]
-        if self.socket.is_some() {
-            return crate::vaults::read_here_folders(self.plane.root(), id);
+        if let Some(socket) = &self.socket {
+            return crate::vaults::read_here_folders(self.plane.root(), socket, id);
         }
         let _ = id;
         Vec::new()
