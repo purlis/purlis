@@ -313,7 +313,7 @@ fn a_link_into_a_node_modules_is_told() {
 
     symlink("app/node_modules/p", fix.folder.join("tool")).expect("a link");
     symlink(outside.join("p"), fix.folder.join("far")).expect("a link");
-    assert_eq!(fix.look(), ["far"]);
+    assert_eq!(fix.look(), ["far", "tool"]);
 
     let other = Fixture::new();
     file(&other.folder.join("node_modules/p/index.js"), "\n");
