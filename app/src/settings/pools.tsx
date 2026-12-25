@@ -686,9 +686,9 @@ export function PoolImageChoice({
           <p className="ui-setting-help ui-text-secondary">
             New chats start on a new runner. Chats running now finish on the old one. Sign-ins
             {signedIn.length === 0 ? "" : ` (${namesSaid(signedIn)})`} move once nothing on the old
-            runner is left to finish or bring back. Until then, new chats ask you to sign in, because
-            only one runner holds a sign-in at a time. If a chat ran without the sandbox, sign-ins
-            don&apos;t move, and you sign in again.
+            runner is left to finish or bring back. Until then, new chats ask you to sign in,
+            because only one runner holds a sign-in at a time. If a chat ran without the sandbox,
+            sign-ins don&apos;t move, and you sign in again.
           </p>
           <ButtonRow size="sm">
             <Button
