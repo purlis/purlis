@@ -867,6 +867,7 @@ const DIALOGS: Opened[] = [
       render(
         <PhoneInbox
           shown={{ reached: true, snapshot: { ...snapshot, finished: [] } }}
+          asks={{ waiting: [INSTALL], snoozed: [] }}
           act={act}
           conversation={conversation}
           onAsk={nothing}
