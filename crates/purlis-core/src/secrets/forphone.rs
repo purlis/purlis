@@ -8,13 +8,15 @@
 //! references is masked too (`spelled`), and a private key's whole block, a line at a time
 //! (`keys`).
 //!
-//! **Only of a chat whose every secret this process saw** ([`may_read`]): one it started itself
-//! since it began, without bringing back a conversation an earlier run held, in a sandbox it
-//! composed that holds the chat's whole program and keeps every vault from it, so whatever
-//! secret the chat holds came to it through this process.
+//! **Of every chat, in the run the phone saw** ([`may_read`]; ADR 0138 as amended 2026-12-24): how
+//! a chat runs hides none of it. The masks know the values purlis has read since it started, those
+//! a `purlis` command read in a chat among them, and the shapes of credentials.
 //!
-//! **Nothing is sent where purlis cannot be sure the masks hold.** Each of these makes a text
-//! one no phone is shown, and the phone says to open it on the computer:
+//! **A long text is masked a line at a time** ([`masked_by_line_for_a_phone`]) and a screen a row
+//! at a time ([`screen`]), so what is in doubt hides itself and not what stands around it.
+//!
+//! **A short text is sent whole or not at all** ([`masked_for_a_phone`]). Each of these makes it
+//! one no phone is shown:
 //!
 //! - this process could not remember a value it read, so it cannot say where one stands;
 //! - the text holds a control character other than a line's end or a tab, which can hide what it
@@ -31,8 +33,10 @@
 //! is taken out before the masks look, so none can part a value from its mask.
 
 use std::ops::Range;
+use std::sync::LazyLock;
 use std::time::Instant;
 
+use regex::Regex;
 use unicode_properties::{GeneralCategoryGroup, UnicodeGeneralCategory as _};
 
 pub mod screen;
@@ -40,38 +44,10 @@ pub mod screen;
 /// The text that stands in for a stretch masked.
 pub const MASK: &str = "***";
 
-/// **What the window knows of how a chat runs**, which says whether a phone may read it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HowItRuns {
-    /// This process started it, since this process began: not a chat it took back from the
-    /// session host, whose secrets an earlier process may have handed it.
-    pub started_by_this_process: bool,
-    /// Its start brought back a conversation an earlier run held (a Restart, or a relaunch
-    /// after the app restarted or was updated): what it says may repeat what that run held.
-    pub resumes_an_earlier_conversation: bool,
-    /// Its host composed it, as a runner composes its chats: this process holds no record of
-    /// its sandbox.
-    pub composed_by_its_host: bool,
-    /// It runs in the sandbox this process composed for it.
-    pub sandboxed: bool,
-    /// Its sandbox holds its whole program, not only the commands the program runs.
-    pub whole: bool,
-    /// Its sandbox keeps every vault's storage from it, so nothing in it reads one.
-    pub vaults_kept_out: bool,
-    /// The run it is in, where it has one.
-    pub run: Option<String>,
-}
-
-/// **Whether a phone may read the chat that runs as `how`, in the run `run` it saw**: only where
-/// every secret the chat could hold came to it through this process, and only in that run.
-pub fn may_read(how: &HowItRuns, run: &str) -> bool {
-    how.started_by_this_process
-        && !how.resumes_an_earlier_conversation
-        && !how.composed_by_its_host
-        && how.sandboxed
-        && how.whole
-        && how.vaults_kept_out
-        && how.run.as_deref() == Some(run)
+/// **Whether a phone that saw a chat in the run `seen` may read it, now that it is in `now`**: only
+/// in that same run, since all the phone shows beside it is that run's.
+pub fn may_read(now: Option<&str>, seen: &str) -> bool {
+    now == Some(seen)
 }
 
 /// **`text` with every value and credential-shaped stretch masked**, or `None` where it cannot be
@@ -84,6 +60,17 @@ pub fn masked_for_a_phone(text: &str) -> Option<String> {
 /// The time is looked at between one pass over the text and the next.
 pub fn masked_for_a_phone_by(text: &str, until: Instant) -> Option<String> {
     masked_with(text, &Process, Some(until))
+}
+
+/// **`text` masked, with each line in doubt hidden whole and every other line shown**: what a
+/// phone reads of a long text, where one line must not hide the rest. A line is in doubt where a
+/// stretch to mask runs over its end, or where it is coloured. Every line stands where it stood.
+///
+/// `None` where the doubt has no lines to be kept to: a value read could not be remembered, a
+/// control character other than a colour's could draw over what the masks look at, or the masks
+/// still find something in what is left. Where `until` passes first, too.
+pub fn masked_by_line_for_a_phone(text: &str, until: Option<Instant>) -> Option<String> {
+    by_line_with(text, &Process, until)
 }
 
 /// **The fewest bytes `text` holds from `from` on, over the ways the masks read it**: with its line
@@ -174,7 +161,7 @@ impl Masks for Process {
     }
 
     fn pieces_in(&self, text: &str) -> Vec<Range<usize>> {
-        let mut found = super::seen::found_in(text);
+        let mut found = super::seen::found_for_a_phone(text);
         found.extend(super::seen::pieces_in(text));
         found.extend(crate::secretshape::key_spans(text));
         found
@@ -278,6 +265,110 @@ fn masked_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<
     let text = as_read(text);
     let found = to_mask(&text, masks, until)?;
     Some(super::mcpstart::replaced(&text, found))
+}
+
+fn by_line_with(text: &str, masks: &dyn Masks, until: Option<Instant>) -> Option<String> {
+    if masks.blind() {
+        return None;
+    }
+    let text = as_read(text);
+    // Without its colours it is the text they are drawn on, so the masks look at it whole.
+    let (text, coloured) = without_colours(&text)?;
+    let mut hidden = to_mask_by_line(&text, masks, until)?;
+    hidden.extend(
+        lines_of(&text)
+            .into_iter()
+            .zip(coloured)
+            .filter_map(|(line, coloured)| coloured.then_some(line)),
+    );
+    Some(super::mcpstart::replaced(&text, hidden))
+}
+
+/// Each line of `text`, without its end.
+fn lines_of(text: &str) -> Vec<Range<usize>> {
+    let mut at = 0;
+    text.split('\n')
+        .map(|line| {
+            let whole = at..at + line.len();
+            at = whole.end + 1;
+            whole
+        })
+        .collect()
+}
+
+/// Whether `one` and `other` share a byte.
+fn touch(one: &Range<usize>, other: &Range<usize>) -> bool {
+    one.start < other.end && other.start < one.end
+}
+
+/// **`text` without its colours**, and which of its lines had any. `None` where it holds another
+/// control character than a line's end or a tab.
+fn without_colours(text: &str) -> Option<(String, Vec<bool>)> {
+    static COLOUR: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\x1b\[[0-9;:]*m").expect("a pattern this module wrote"));
+    let plain = COLOUR.replace_all(text, "");
+    if plain
+        .chars()
+        .any(|one| one.is_control() && one != '\n' && one != '\t')
+    {
+        return None;
+    }
+    let coloured = text.split('\n').map(|line| COLOUR.is_match(line));
+    Some((plain.to_string(), coloured.collect()))
+}
+
+/// **Each stretch of `text` to mask, none over a line's end**: where [`to_mask`] would refuse the
+/// whole text, each line a stretch in doubt touches is one. `None` where that is not enough to
+/// leave nothing a mask finds, or not by `until`.
+fn to_mask_by_line(
+    text: &str,
+    masks: &dyn Masks,
+    until: Option<Instant>,
+) -> Option<Vec<Range<usize>>> {
+    let read = Readings::of(text, until);
+    let found = masks.found_in(&read);
+    if read.late() {
+        return None;
+    }
+    let lines = lines_of(text);
+    // The lines are in order, so those a stretch touches are found and not looked for. None once
+    // the time has passed: the whole answer is then `None` below.
+    let whole = |span: &Range<usize>| -> Vec<Range<usize>> {
+        if read.late() {
+            return Vec::new();
+        }
+        let first = lines.partition_point(|line| line.end <= span.start);
+        lines[first..]
+            .iter()
+            .take_while(|line| line.start < span.end)
+            .filter(|line| touch(span, line))
+            .cloned()
+            .collect()
+    };
+    let leaves_some = |hidden: &[Range<usize>]| {
+        !hidden.is_empty()
+            && read
+                .left(hidden)
+                .iter()
+                .any(|left| masks.find_in_what_is_left(left))
+    };
+    let mut hidden: Vec<Range<usize>> = found
+        .iter()
+        .flat_map(|span| match text.get(span.clone()) {
+            Some(hid) if !hid.contains('\n') => vec![span.clone()],
+            _ => whole(span),
+        })
+        .collect();
+    if read.late() {
+        return None;
+    }
+    if leaves_some(&hidden) {
+        hidden = found.iter().flat_map(whole).collect();
+        if leaves_some(&hidden) {
+            return None;
+        }
+    }
+    (!read.late()).then_some(hidden)
 }
 
 /// **Each stretch of `text` to mask**, or `None` where masking them would not make it one a phone
@@ -399,20 +490,6 @@ mod tests {
         ["ghp_", &"Ab1".repeat(12)].concat()
     }
 
-    /// A chat this process started in a sandbox of its own, whole and with every vault kept out,
-    /// in the run `R1`.
-    fn readable() -> HowItRuns {
-        HowItRuns {
-            started_by_this_process: true,
-            resumes_an_earlier_conversation: false,
-            composed_by_its_host: false,
-            sandboxed: true,
-            whole: true,
-            vaults_kept_out: true,
-            run: Some("R1".into()),
-        }
-    }
-
     #[test]
     fn a_vault_value_is_shown_masked() {
         let text = "$ deploy\nusing password plain-vault-words-77";
@@ -450,6 +527,130 @@ mod tests {
         let value = "first-line-of-a-key\nsecond-line-of-a-key";
         let text = format!("key:\n{value}\nend");
         assert_eq!(masked_with(&text, &Values::of(&[value])), None);
+    }
+
+    /// `text` masked a line at a time with masks that hide `values`.
+    fn by_line(text: &str, values: &[&str]) -> Option<String> {
+        by_line_with(text, &Values::of(values), None)
+    }
+
+    #[test]
+    fn a_line_in_doubt_is_hidden_alone_and_every_other_line_of_a_long_text_is_shown() {
+        let mut lines: Vec<String> = (1..=60)
+            .map(|at| format!("Step {at}: the pages on keys and secrets."))
+            .collect();
+        lines[30] = "Step 31: \u{1b}[31mred\u{1b}[0m words".to_owned();
+        let text = lines.join("\n");
+        assert_eq!(
+            masked_with(&text, &Values::of(&[])),
+            None,
+            "it hides them all"
+        );
+
+        lines[30] = "***".to_owned();
+        assert_eq!(by_line(&text, &[]), Some(lines.join("\n")));
+    }
+
+    #[test]
+    fn a_value_over_several_lines_hides_those_lines_alone() {
+        let value = "first-line-of-a-key\nsecond-line-of-a-key";
+        let text = format!("one\nkey: {value} end\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n***\n***\ntwo")
+        );
+    }
+
+    #[test]
+    fn a_value_goes_on_being_hidden_on_the_lines_after_a_coloured_one() {
+        let value = "first-line-of-a-key\nsecond-line-of-a-key";
+        let coloured = value.replace("-line-of-a-key\n", "-line\u{1b}[1m-of-a-key\n");
+        let text = format!("one\n{coloured}\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n***\n***\ntwo")
+        );
+    }
+
+    /// Masks that find each line's first byte, and count how often what is left is looked at.
+    #[derive(Default)]
+    struct Counting(std::cell::Cell<usize>);
+
+    impl Masks for Counting {
+        fn blind(&self) -> bool {
+            false
+        }
+
+        fn found_in(&self, read: &Readings<'_>) -> Vec<Range<usize>> {
+            lines_of(read.text())
+                .into_iter()
+                .filter(|line| !line.is_empty())
+                .map(|line| line.start..line.start + 1)
+                .collect()
+        }
+
+        fn find_in_what_is_left(&self, _: &str) -> bool {
+            self.0.set(self.0.get() + 1);
+            false
+        }
+
+        fn pieces_in(&self, _: &str) -> Vec<Range<usize>> {
+            Vec::new()
+        }
+    }
+
+    #[test]
+    fn a_text_whose_time_has_passed_is_looked_through_no_further() {
+        let text = "one\ntwo\nthree";
+        let masks = Counting::default();
+        assert_eq!(
+            by_line_with(text, &masks, None).as_deref(),
+            Some("***ne\n***wo\n***hree")
+        );
+        assert_eq!(masks.0.get(), 1, "what is left is looked at once");
+
+        assert_eq!(by_line_with(text, &masks, Some(Instant::now())), None);
+        assert_eq!(masks.0.get(), 1, "and not at all once the time has passed");
+    }
+
+    #[test]
+    fn a_stretch_over_several_lines_hides_each_that_holds_any_of_it_and_no_other() {
+        let value = "first-of-it\n\nlast-of-it";
+        let text = format!("one\n\nkey {value}\n\ntwo");
+        assert_eq!(
+            by_line(&text, &[value]).as_deref(),
+            Some("one\n\n***\n\n***\n\ntwo")
+        );
+    }
+
+    #[test]
+    fn a_text_in_doubt_with_no_lines_to_keep_it_to_is_not_shown() {
+        for text in [
+            "one\n\u{1b}[2Aover the line above",
+            "one\nover\rwritten\ntwo",
+            "one\nover\u{8}written\ntwo",
+            "one\n\u{1b}[3\u{1b}[0m1mtwo",
+            "one\n\u{1b}]0;title\u{7}two",
+        ] {
+            assert_eq!(by_line(text, &[]), None, "{text:?}");
+        }
+        let mut masks = Values::of(&[]);
+        masks.blind = true;
+        assert_eq!(by_line_with("one", &masks, None), None);
+    }
+
+    #[test]
+    fn a_text_with_no_line_in_doubt_is_masked_as_any_text_is() {
+        let value = "plain-vault-words-77";
+        for text in [
+            format!("one\npassword {value}, and more\n\n\ttwo\n"),
+            format!("export TOKEN={}\r\ndone", a_token()),
+            "nothing".to_owned(),
+        ] {
+            let shown = by_line(&text, &[value]);
+            assert_eq!(shown, masked_with(&text, &Values::of(&[value])));
+            assert!(shown.is_some_and(|shown| !shown.contains(value)));
+        }
     }
 
     #[test]
@@ -493,64 +694,9 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_this_process_started_whole_in_its_own_sandbox_may_be_read_in_its_run() {
-        assert!(may_read(&readable(), "R1"));
-    }
-
-    #[test]
-    fn a_chat_may_not_be_read_in_another_run_than_its_own() {
-        assert!(!may_read(&readable(), "R0"));
-        let none = HowItRuns {
-            run: None,
-            ..readable()
-        };
-        assert!(!may_read(&none, "R1"));
-    }
-
-    #[test]
-    fn a_chat_taken_back_from_the_session_host_may_not_be_read() {
-        let taken_back = HowItRuns {
-            started_by_this_process: false,
-            ..readable()
-        };
-        assert!(!may_read(&taken_back, "R1"));
-    }
-
-    #[test]
-    fn a_chat_that_resumed_an_earlier_conversation_may_not_be_read() {
-        let resumed = HowItRuns {
-            resumes_an_earlier_conversation: true,
-            ..readable()
-        };
-        assert!(!may_read(&resumed, "R1"));
-    }
-
-    #[test]
-    fn a_chat_its_host_composed_may_not_be_read() {
-        let a_runners = HowItRuns {
-            composed_by_its_host: true,
-            ..readable()
-        };
-        assert!(!may_read(&a_runners, "R1"));
-    }
-
-    #[test]
-    fn a_chat_outside_a_sandbox_or_held_only_in_part_may_not_be_read() {
-        for how in [
-            HowItRuns {
-                sandboxed: false,
-                ..readable()
-            },
-            HowItRuns {
-                whole: false,
-                ..readable()
-            },
-            HowItRuns {
-                vaults_kept_out: false,
-                ..readable()
-            },
-        ] {
-            assert!(!may_read(&how, "R1"), "{how:?}");
-        }
+    fn a_chat_may_be_read_in_the_run_the_phone_saw_and_in_no_other() {
+        assert!(may_read(Some("R1"), "R1"));
+        assert!(!may_read(Some("R2"), "R1"));
+        assert!(!may_read(None, "R1"));
     }
 }

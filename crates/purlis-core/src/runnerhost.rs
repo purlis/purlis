@@ -78,6 +78,10 @@ pub struct Service {
     /// reads the same store, finds itself installed as the same version, and listens at the
     /// same socket, whatever the manager's own environment says.
     pub config_home: Option<PathBuf>,
+    /// The Landlock version this host's chats are held at where its kernel has no later one
+    /// (#10268): a native SSH host's alone, said to `--install` by the desktop that added it.
+    /// None where a chat needs the version every other machine does.
+    pub landlock: Option<i32>,
 }
 
 impl Service {
@@ -105,9 +109,16 @@ impl Service {
     }
 
     fn job(&self) -> loginitem::Job {
+        let mut args = vec!["serve".to_owned(), AS_A_SERVICE.to_owned()];
+        if let Some(version) = self.landlock {
+            args.extend([
+                purlis_linux_sandbox::LANDLOCK_FLAG.to_owned(),
+                version.to_string(),
+            ]);
+        }
         loginitem::Job {
             program: self.binary.clone(),
-            args: vec!["serve".to_owned(), AS_A_SERVICE.to_owned()],
+            args,
         }
     }
 
@@ -666,6 +677,7 @@ pub fn remove_version(here: &Here, version: &str) -> Result<(), String> {
             binary: PathBuf::new(),
             version: Some(version.to_owned()),
             config_home: None,
+            landlock: None,
         },
     )
     .map(drop)
@@ -683,6 +695,7 @@ pub fn version_started_at_boot(here: &Here, version: &str) -> bool {
         binary: PathBuf::new(),
         version: Some(version.to_owned()),
         config_home: None,
+        landlock: None,
     };
     match here.keeper {
         // `exists` follows the link: one left naming a unit file that is gone starts nothing.

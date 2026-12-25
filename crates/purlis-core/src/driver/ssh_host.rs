@@ -189,8 +189,12 @@ impl OnSshHost {
     }
 
     /// **Installs what `asset` finds on the machine `reach` reaches**, beside what is there, and
-    /// answers its version and its binary: refused where it is no machine chats can run on.
-    fn installs(reach: &Reach, asset: &FindAsset) -> Result<(String, String), Refused> {
+    /// answers its version, its binary and the Landlock version [`sandboxes`] reads there: refused
+    /// where it is no machine chats can run on.
+    fn installs(
+        reach: &Reach,
+        asset: &FindAsset,
+    ) -> Result<(String, String, Option<i32>), Refused> {
         let other = |why: String| Refused::Other(why);
         let probed = runnerinstall::probe(reach).map_err(|why| other(why.to_string()))?;
         if probed.target == Target::MacosArm64 {
@@ -210,8 +214,8 @@ impl OnSshHost {
         )
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
-        sandboxes(reach, &binary)?;
-        Ok((asset.verified.version().to_owned(), binary))
+        let landlock = sandboxes(reach, &binary)?;
+        Ok((asset.verified.version().to_owned(), binary, landlock))
     }
 }
 
@@ -240,9 +244,16 @@ fn paired(reach: &Reach, binary: &str, desktop: &Pinned) -> Result<Pinned, Refus
 }
 
 /// **The machine's service manager keeps the host of the purlis at `binary` there**, past this
-/// sign-in's end.
-fn serves(reach: &Reach, binary: &str) -> Result<(), Refused> {
-    let said = there(reach, binary, "serve --install", None)?;
+/// sign-in's end, told the older Landlock version `landlock` where the machine has one (#10268).
+fn serves(reach: &Reach, binary: &str, landlock: Option<i32>) -> Result<(), Refused> {
+    let install = match landlock {
+        None => "serve --install".to_owned(),
+        Some(version) => format!(
+            "serve --install {} {version}",
+            purlis_linux_sandbox::LANDLOCK_FLAG
+        ),
+    };
+    let said = there(reach, binary, &install, None)?;
     // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
     if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
         let host = reach.route.host();
@@ -353,6 +364,7 @@ fn unit_of(version: &str) -> String {
         binary: PathBuf::new(),
         version: Some(version.to_owned()),
         config_home: None,
+        landlock: None,
     }
     .unit_name()
 }
@@ -373,17 +385,20 @@ fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
     Ok(printed.trim() != "none")
 }
 
-/// Refused where the machine's kernel lacks the Landlock purlis's sandbox needs, as the purlis at
-/// `binary` there reads it: no chat would start.
-fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
+/// **The Landlock version the machine's chats are held at**, as the purlis at `binary` there reads
+/// its kernel's (ruling 10 on #7180, #10268): `None` where it has the one every chat needs, else
+/// the older one it has, which its host is told and the pool says. Refused where it has none: no
+/// chat would start.
+fn sandboxes(reach: &Reach, binary: &str) -> Result<Option<i32>, Refused> {
     let printed = there(reach, binary, purlis_linux_sandbox::LANDLOCK, None)?;
     let host = reach.route.host();
     match crate::dockerpool::kernel::abi_printed(&printed) {
-        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(()),
+        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(None),
+        Some(abi) if abi >= 1 => Ok(Some(abi)),
         Some(_) => Err(Refused::Other(format!(
-            "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), which purlis's \
-             sandbox needs, so no chat would start there. Update {host} to Linux 6.12 or later, \
-             restart it, then try again."
+            "{host}'s kernel doesn't have Landlock (Linux 5.13 or later, turned on), which \
+             purlis's sandbox needs, so no chat would start there. Update {host}'s kernel, \
+             restart it, then try again. Linux 6.12 or later holds a chat best."
         ))),
         None => Err(Refused::Other(format!(
             "{host} did not say whether its kernel can sandbox a chat: {}",
@@ -408,20 +423,21 @@ impl Driver for OnSshHost {
         }
         sshhost::name_free(config, pool.name())?;
         let reach = self.reach(pool).map_err(Refused::Other)?;
-        let (version, binary) = OnSshHost::installs(&reach, asset)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         let pinned = paired(&reach, &binary, desktop)?;
         // Paired with this desktop, so no other one's add is under way there. Everything refused
         // before `serve --install` has placed no service, and takes none back.
         sshhost::no_pool_yet(config, pool, &pinned)?;
         let served = serves_already(&reach, &version)?;
         let keep = || {
-            serves(&reach, &binary)?;
+            serves(&reach, &binary, landlock)?;
             let kept = HostKept {
                 name: pool.name().to_owned(),
                 version: version.clone(),
                 binary: binary.clone(),
                 pinned: pinned.clone(),
                 paired: runners::now(),
+                landlock,
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
@@ -542,7 +558,7 @@ impl Driver for OnSshHost {
             return Ok(None);
         }
         let reach = self.reach(&pool).map_err(Refused::Other)?;
-        let (version, binary) = OnSshHost::installs(&reach, asset)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         // Both versions' hosts read one device id, one link key and one list of peers, so this
         // answers as the pairing did, or it is no longer that machine.
         let pinned = paired(&reach, &binary, desktop)?;
@@ -554,8 +570,10 @@ impl Driver for OnSshHost {
             binary,
             pinned,
             paired: was.paired,
+            // As its kernel is now, which may be another than it was added with.
+            landlock,
         };
-        serves(&reach, &now.binary)
+        serves(&reach, &now.binary, landlock)
             .and_then(|()| {
                 let config = &self.here.config;
                 sshhost::move_host_locked(config, &was, &now, &runners::lock(config))

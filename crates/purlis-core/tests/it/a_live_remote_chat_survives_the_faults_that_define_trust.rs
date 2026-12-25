@@ -242,6 +242,7 @@ impl Rig {
             binary: binary.clone().into(),
             version: Some(home.version.clone()),
             config_home: None,
+            landlock: None,
         }
         .unit_name();
         let mut rig = Rig {
@@ -1079,6 +1080,7 @@ fn each_case_gets_a_home_a_version_and_so_a_unit_of_its_own_and_runs_its_command
             binary: "/x/purlis".into(),
             version: Some(home.version.clone()),
             config_home: None,
+            landlock: None,
         }
         .unit_name()
     };

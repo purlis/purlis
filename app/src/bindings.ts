@@ -14457,6 +14457,8 @@ export type NativeHostRow = {
 	route: string,
 	/**  The fingerprint of the host key confirmed for it. */
 	fingerprint: string,
+	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
+	rules_off?: string | null,
 };
 
 /**

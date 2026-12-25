@@ -31,7 +31,7 @@ use purlis_session_protocol::hostlink::{
     self, Handshake, Identity, LinkKey, Linked, Liveness, Pinned,
 };
 use purlis_session_protocol::link::Acceptor;
-use purlis_session_protocol::session::Client;
+use purlis_session_protocol::session::{Client, Events};
 
 use crate::support::remote_rig::{PATIENCE, PROJECT, chat, running, runtime};
 
@@ -76,6 +76,15 @@ async fn linked_with_views(
     rig: &Rig,
     place: &Place,
 ) -> (Client, Acceptor, tokio::task::JoinHandle<()>) {
+    let (client, views, _events, kept) = linked_with_events(rig, place).await;
+    (client, views, kept)
+}
+
+/// [`linked_with_views`], with what the host tells its client.
+async fn linked_with_events(
+    rig: &Rig,
+    place: &Place,
+) -> (Client, Acceptor, Events, tokio::task::JoinHandle<()>) {
     // Its own runs of ssh or docker wait on the machine, off this runtime's own work.
     let to = tokio::task::block_in_place(|| rig.driver.attach(place, Asleep::Wake, &rig.device))
         .expect("its place is reached");
@@ -105,9 +114,9 @@ async fn linked_with_views(
     let Ok(up) = up else {
         panic!("no link within the test's patience: {why}");
     };
-    let (client, views, _events) = Client::new(up);
+    let (client, views, events) = Client::new(up);
     let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
-    (client, views, kept)
+    (client, views, events, kept)
 }
 
 /// **A chat starts within its time budget**: a place for it, a link there, its program running.
@@ -296,6 +305,7 @@ mod on_an_ssh_host {
     use crate::support::remote_rig::{as_root, shell_launch, until_within, verified};
 
     mod pushes;
+    mod refusals;
 
     const VERSION: &str = "0.0.1-conform.1";
     const NEWER: &str = "0.0.1-conform.2";
