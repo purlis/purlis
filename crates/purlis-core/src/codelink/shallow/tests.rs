@@ -22,6 +22,11 @@ fn git_fails(dir: &Path, args: &[&str]) -> bool {
 
 /// A commit in `dir` with `file` holding `text`, by a test's own identity, never signed.
 fn commit(dir: &Path, file: &str, text: &str) -> String {
+    commit_saying(dir, file, text, text)
+}
+
+/// [`commit`], its message `said`: a large `text` is more than one argument may hold.
+fn commit_saying(dir: &Path, file: &str, text: &str, said: &str) -> String {
     std::fs::write(dir.join(file), text).unwrap();
     git(dir, &["add", file]);
     git(
@@ -36,7 +41,7 @@ fn commit(dir: &Path, file: &str, text: &str) -> String {
             "commit",
             "-q",
             "-m",
-            text,
+            said,
         ],
     );
     git(dir, &["rev-parse", "HEAD"])
@@ -200,7 +205,7 @@ impl World {
                 char::from(33 + ((seed >> 56) % 90) as u8)
             })
             .collect();
-        commit(&self.desktop, "large.txt", &noise);
+        commit_saying(&self.desktop, "large.txt", &noise, "large");
         git(&self.desktop, &["branch", "-q", "-f", "fix", "main"]);
         git(&self.desktop, &["checkout", "-q", "fix"]);
         commit(&self.desktop, "fix.txt", "fixed\n");
