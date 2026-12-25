@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798161580764,
+  "lastUpdate": 1798175889429,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86016,6 +86016,48 @@ window.BENCHMARK_DATA = {
             "value": 101.544175,
             "unit": "ms",
             "extra": "median of 5 runs: 101.450, 101.523, 101.544, 102.378, 103.126 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3365e1d9e43ad54be11f1dad4462856e285c05b1",
+          "message": "Clear 12 npm Dependabot alerts in the app and site lockfiles (#10401) (#10419)\n\nSite: hast-util-raw 9.2.2 takes parse5 8.1.1 (alert 60) and\npostcss-selector-parser moves to 7.2.1 (67). expressive-code 0.44.4 asks for\npostcss-nested 7 itself, so its override goes, as its comment said. svgo\n4.1.0, the latest, still asks for css-select 6 and css-what 7: a scoped\noverride gives it css-select 7 and css-what 8.1, which brings domutils 4.1.2\n(55-57, 68-73).\n\nApp: a scoped override gives cheerio-select css-what 8.1 (54). The app's\ndomutils (61, 64, 65) stays: no published cheerio-select runs on domutils 4.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T04:23:28Z",
+          "tree_id": "dbee57fd6d7b786fae013f5a5b3d79e04a957330",
+          "url": "https://github.com/purlis/purlis/commit/3365e1d9e43ad54be11f1dad4462856e285c05b1"
+        },
+        "date": 1798175868241,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.380643,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.371, 0.379, 0.381, 0.392, 0.397 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.495440000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.374, 16.475, 16.495, 16.501, 16.504 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.026524,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.540, 100.799, 101.027, 101.072, 101.826 ms"
           }
         ]
       }
