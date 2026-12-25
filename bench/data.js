@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798212863454,
+  "lastUpdate": 1798220776654,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86730,6 +86730,48 @@ window.BENCHMARK_DATA = {
             "value": 101.833623,
             "unit": "ms",
             "extra": "median of 5 runs: 101.258, 101.427, 101.834, 102.321, 103.005 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "219aaba67286567cbb3f1a1f57c0c3123d1f9296",
+          "message": "The Linux sandbox judges a write in microseconds, and tar unpacks in it (#10414, #10408) (#10439)\n\n* A judged write reads only the rules that can match (#10414)\n\nRules are laid out by operation, by run of one verdict, and by the text each\npattern must begin with, read from regex-syntax's parsed form. The plain\nreading stays as what the tests hold the answers to.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* openat2 is judged and made by the wrap's supervisor, so tar unpacks (#10408)\n\nglibc 2.43 wraps the call and GNU tar 1.35 on Ubuntu 26.04 takes its ENOSYS as\nfinal. Its flags are in the chat's memory, so the kernel never goes on with it.\nAlso holds the indexed judging to every profile compiled for Linux (#10414).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes: a scoped walk is bounded, and network rules are compared too\n\nA walk held below its start keeps each folder open, so it goes 128 down at most.\nopenat2 refuses O_CREAT with O_DIRECTORY, as the kernel does. The judging tests\ncover connections and binds, and hold the lockfile to one regex-syntax.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Merge origin/main into linux-sandbox-fast-writes-tar-works-1041-335c3tk5\n\n* openat2 held to one mount refuses a link to /, as the kernel does\n\nCI's comparison with the kernel found the one answer that differed: with\nRESOLVE_NO_XDEV, Linux 7.0 refuses an absolute link with EXDEV even where / is on the\nsame mount, and the wrap followed it. It is refused here too, so no more is allowed than\nthe kernel allows.\n\nThe by-hand comparison of every later-code name is cut to a run that ends, and says so.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T16:57:44Z",
+          "tree_id": "22915006472d9cf8adf772985cf6846ec6e99394",
+          "url": "https://github.com/purlis/purlis/commit/219aaba67286567cbb3f1a1f57c0c3123d1f9296"
+        },
+        "date": 1798220750712,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3887805,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.362, 0.383, 0.389, 0.390, 0.391 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3545905,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.281, 16.291, 16.355, 16.370, 16.477 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.590624,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.438, 101.497, 101.591, 102.177, 102.296 ms"
           }
         ]
       }
