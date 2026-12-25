@@ -79,6 +79,7 @@ fn errno(code: i32) -> u32 {
 fn every_file_call_a_path_decides_goes_to_the_supervisor() {
     for nr in [
         libc::SYS_openat,
+        libc::SYS_openat2,
         libc::SYS_mkdirat,
         libc::SYS_renameat2,
         libc::SYS_linkat,

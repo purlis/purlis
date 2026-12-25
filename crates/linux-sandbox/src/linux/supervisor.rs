@@ -49,6 +49,8 @@ use crate::own::{OwnAddresses, RefusedOn};
 use crate::profile::{FileOp, Kind, Op, Profile, Remote};
 use crate::refusal::{ADDRESSES_NOT_READ, OWN_ADDRESS, SOCKET_NOT_TAKEN, Teller};
 
+mod openat2;
+
 /// What a call is answered with.
 enum Answer {
     /// Its result.
@@ -198,6 +200,7 @@ impl Supervisor {
             tid,
             tgid,
             world: &self.world,
+            resolve: walk::Resolve::default(),
         };
         let a = call.data.args;
         let int = |at: usize| a[at] as i32;
@@ -210,6 +213,7 @@ impl Supervisor {
                     let path = at(1)?;
                     self.open(&chat, id, int(0), &path, int(2), a[3] as u32)
                 }
+                libc::SYS_openat2 => self.openat2(&chat, id, &a),
                 libc::SYS_mkdirat => {
                     let path = at(1)?;
                     self.make(&chat, id, int(0), &path, Kind::Directory, a[2] as u32, None)
