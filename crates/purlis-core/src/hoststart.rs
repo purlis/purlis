@@ -726,6 +726,12 @@ pub trait Beside {
     fn forge_streams(&self) -> Option<purlis_session_protocol::forge::Opens> {
         None
     }
+    /// **This machine, where it is a native host** (#10270): one that runs chats without a
+    /// container, whose chats are given the tools their project declares
+    /// ([`crate::sandbox::project_tools`]). `None` elsewhere: a container's image holds its tools.
+    fn native_host(&self) -> Option<crate::sandbox::Machine> {
+        None
+    }
     /// **Keeps `held` for as long as the chat's confinement** (#8734): its doors on a runner.
     /// Held before its confinement is started; a host that keeps nothing lets it go at once.
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
@@ -1469,6 +1475,13 @@ pub fn compose_ready(
             .sandbox
             .take()
             .map(|applied| applied.with_forge_route(inputs));
+    }
+    // On a native host, the tools its project declares (#10270).
+    if let Some(machine) = beside.native_host() {
+        ready.sandbox = ready
+            .sandbox
+            .take()
+            .map(|applied| applied.with_project_tools(&machine, &cwd, &ready.program));
     }
     let persona = persona_of(&ready.env, root);
     let sandbox = ready.sandbox.as_ref();

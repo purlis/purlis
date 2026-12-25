@@ -5111,6 +5111,8 @@ pub struct Applied {
     forge: Option<Box<crate::forgewire::Inputs>>,
     /// The persona's tools for this chat (#1407), written as its line is decided.
     tools: Option<Box<tools::Resolved>>,
+    /// The tools its project declares, on a native host (#10270, [`project_tools`]).
+    project_tools: Option<Box<project_tools::ProjectTools>>,
     /// purlis's own program the wrap starts the chat under on Linux, as it was checked and held
     /// ([`program::checked_wrap`], #1040); none until then, and the line is refused.
     wrap: Option<PathBuf>,
@@ -5874,6 +5876,15 @@ impl Applied {
             {
                 let width = crate::buildslots::Shape::of_this_machine().width;
                 line.env.push((JOBS.to_owned(), width.to_string()));
+            }
+        }
+        // The tools its project declares, on a native host (#10270), after the persona's and the
+        // forge route's: written outside the sandbox, run only inside it ([`project_tools`]).
+        if let Some(tools) = &self.project_tools {
+            tools.write().map_err(under)?;
+            tools.arm(&mut line.env);
+            if self.harness == crate::harness::Harness::ClaudeCode {
+                tools.before_each_command(&mut line.env).map_err(under)?;
             }
         }
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
@@ -8633,6 +8644,7 @@ pub(crate) fn applied_of(
         forge_relative: forge_folders_relative(machine),
         forge: None,
         tools: None,
+        project_tools: None,
         wrap: None,
     })
 }
@@ -9633,6 +9645,7 @@ pub mod plan;
 pub mod planted;
 pub mod policy;
 pub mod program;
+pub mod project_tools;
 pub mod protection;
 pub mod ran;
 pub mod reach;
