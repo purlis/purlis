@@ -10,7 +10,7 @@
 //! - **Refused** ([`refused`]), each with the error a program can take in its stride: every
 //!   call of the x32 ABI; a change of a file's owner or extended attributes; datagram, raw and packet sockets, and a stream socket of any family but unix, IPv4, IPv6
 //!   and the kernel's own routing table; TCP Fast Open, which connects without `connect`;
-//!   io_uring and `openat2`, whose arguments a filter cannot read; the kernel's key store;
+//!   io_uring, whose arguments a filter cannot read; the kernel's key store;
 //!   opening a file by handle; and a seccomp listener of the chat's own, which would take the
 //!   supervisor's calls.
 //! - **Answered as done** without being done: making the process undumpable, which would stop
@@ -42,6 +42,7 @@ const SOCK_PACKET: i32 = 10;
 pub(super) fn supervised_calls() -> Vec<i64> {
     let mut calls = vec![
         libc::SYS_openat,
+        libc::SYS_openat2,
         libc::SYS_mkdirat,
         libc::SYS_mknodat,
         libc::SYS_renameat2,
@@ -105,7 +106,8 @@ fn when(conditions: Vec<(u8, Cmp, u64)>) -> Result<SeccompRule, String> {
 /// The filter that hands each supervised call to the supervisor, as `libc`'s filter type.
 ///
 /// A path-only open (`O_PATH`) is the kernel's, under the chat's own Landlock layer; what is
-/// done through its descriptor later is supervised.
+/// done through its descriptor later is supervised. `openat2` keeps its flags in memory, so each is
+/// handed over, a path-only one too (`supervisor::openat2`).
 pub(super) fn supervised() -> Result<Vec<libc::sock_filter>, String> {
     let path_only = u64::try_from(libc::O_PATH).unwrap_or(u64::MAX);
     let not_path_only = |flags: u8| when(vec![(flags, Cmp::MaskedEq(path_only), 0)]);
@@ -337,7 +339,7 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
         SeccompAction::Errno(u32::try_from(libc::EACCES).unwrap_or(13)),
     )?);
 
-    // Calls whose arguments live in memory a filter cannot read, so none is supervised:
+    // Calls whose arguments live in memory a filter cannot read, and are not supervised:
     // programs fall back to the calls that are.
     let mut nosys = BTreeMap::new();
     #[cfg(target_arch = "x86_64")]
@@ -345,7 +347,6 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
         nosys.insert(call, Vec::new());
     }
     for call in [
-        libc::SYS_openat2,
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,

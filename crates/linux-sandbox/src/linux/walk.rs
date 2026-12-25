@@ -18,7 +18,7 @@
 
 use std::collections::VecDeque;
 use std::ffi::{OsStr, OsString};
-use std::os::fd::{AsFd, OwnedFd};
+use std::os::fd::{AsFd, AsRawFd, OwnedFd};
 use std::os::unix::ffi::{OsStrExt, OsStringExt};
 use std::path::PathBuf;
 
@@ -44,6 +44,29 @@ pub(super) enum Found {
     Missing { folder: OwnedFd, name: OsString },
 }
 
+/// What an `openat2` holds its walk to (its `resolve`, openat2(2)). Every other call's walk is
+/// held to none of it.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Resolve {
+    /// Never above where it starts, nor to an absolute path (`RESOLVE_BENEATH`).
+    pub beneath: bool,
+    /// Where it starts is its `/` (`RESOLVE_IN_ROOT`).
+    pub in_root: bool,
+    /// Through no link (`RESOLVE_NO_SYMLINKS`).
+    pub no_symlinks: bool,
+    /// Through no link the kernel makes in `/proc` (`RESOLVE_NO_MAGICLINKS`).
+    pub no_magic_links: bool,
+    /// Never onto another mount (`RESOLVE_NO_XDEV`).
+    pub no_xdev: bool,
+}
+
+impl Resolve {
+    /// Whether the walk stays below where it starts.
+    fn scoped(self) -> bool {
+        self.beneath || self.in_root
+    }
+}
+
 /// The chat process a walk is for, and what the supervisor knows of the system.
 pub(super) struct Chat<'a> {
     /// The thread that made the call.
@@ -51,6 +74,8 @@ pub(super) struct Chat<'a> {
     /// Its process.
     pub tgid: i32,
     pub world: &'a World,
+    /// What its walks are held to.
+    pub resolve: Resolve,
 }
 
 /// What every walk shares: `/` as the supervisor holds it, and which processes are inside the
@@ -136,9 +161,21 @@ pub(super) fn kind(mode: u32) -> Kind {
 
 /// The path the kernel names what `fd` holds by, as the supervisor sees it.
 pub(super) fn named(fd: impl AsFd) -> Result<PathBuf, Errno> {
-    use std::os::fd::AsRawFd;
     let link = format!("/proc/self/fd/{}", fd.as_fd().as_raw_fd());
     std::fs::read_link(link).map_err(|why| Errno::from_raw(why.raw_os_error().unwrap_or(0)))
+}
+
+/// The mount `fd` is on, by the kernel's number for it.
+fn mount_of(fd: impl AsFd) -> Result<u64, Errno> {
+    let info = format!("/proc/self/fdinfo/{}", fd.as_fd().as_raw_fd());
+    std::fs::read_to_string(info)
+        .ok()
+        .and_then(|info| {
+            info.lines()
+                .find_map(|line| line.strip_prefix("mnt_id:"))
+                .and_then(|it| it.trim().parse().ok())
+        })
+        .ok_or(Errno::EXDEV)
 }
 
 /// `folder`'s path joined with `name`.
@@ -172,16 +209,30 @@ impl Chat<'_> {
         )
     }
 
-    /// `path`, walked from `dirfd`; its last name followed when it is a link and `follow`.
+    /// `path`, walked from `dirfd`; its last name followed when it is a link and `follow`; held
+    /// to [`Self::resolve`].
     pub(super) fn walk(&self, dirfd: i32, path: &[u8], follow: bool) -> Result<Found, Errno> {
         if path.is_empty() {
             return Err(Errno::ENOENT);
         }
-        let mut at = if path.first() == Some(&b'/') {
+        let held = self.resolve;
+        let mut at = if path.first() == Some(&b'/') && !held.in_root {
+            if held.beneath {
+                return Err(Errno::EXDEV);
+            }
             nix::unistd::dup(&self.world.root)?
         } else {
             self.start(dirfd)?
         };
+        let mount = held.no_xdev.then(|| mount_of(&at)).transpose()?;
+        let same_mount = |fd: &OwnedFd| match mount {
+            Some(mount) if mount_of(fd)? != mount => Err(Errno::EXDEV),
+            _ => Ok(()),
+        };
+        // The folders a scoped walk came down through, from where it started. Its `..` goes back
+        // to the last of them, never to the folder above as the disk has it then: a folder moved
+        // out while it is walked takes the walk nowhere.
+        let mut above: Vec<OwnedFd> = Vec::new();
         let must_be_folder = path.last() == Some(&b'/');
         let mut names: VecDeque<Vec<u8>> = split(path);
         let mut entry: Option<(OwnedFd, OsString)> = None;
@@ -193,12 +244,25 @@ impl Chat<'_> {
                 continue;
             }
             if name == b".." {
-                at = openat(&at, "..", path_flags() | OFlag::O_DIRECTORY, Mode::empty())?;
+                if held.scoped() {
+                    match above.pop() {
+                        Some(up) => at = up,
+                        None if held.beneath => return Err(Errno::EXDEV),
+                        None => {}
+                    }
+                } else {
+                    at = openat(&at, "..", path_flags() | OFlag::O_DIRECTORY, Mode::empty())?;
+                    same_mount(&at)?;
+                }
                 entry = None;
                 continue;
             }
             let mut name = OsString::from_vec(name);
             if self.world.is_proc_root(&at) {
+                // Links, though the walk reads them as the chat's own process without one.
+                if held.no_symlinks && (name == "self" || name == "thread-self") {
+                    return Err(Errno::ELOOP);
+                }
                 name = self.proc_name(name, &mut names)?;
             } else if in_proc(&at) {
                 self.inside_a_process_folder(&at, &name, &names)?;
@@ -216,12 +280,23 @@ impl Chat<'_> {
                 }
                 Err(why) => return Err(why),
             };
+            same_mount(&next)?;
             let kind = kind_of(&next)?;
             if kind == Kind::Symlink && (!last || follow || must_be_folder) {
+                if held.no_symlinks {
+                    return Err(Errno::ELOOP);
+                }
                 if in_proc(&at) {
+                    if held.no_magic_links {
+                        return Err(Errno::ELOOP);
+                    }
+                    if held.scoped() {
+                        return Err(Errno::EXDEV);
+                    }
                     // A link the kernel makes (`/proc/<pid>/fd/<n>`, `cwd`, `exe`): only the
                     // kernel can follow it, and it leads to what the process holds.
                     let followed = openat(&at, name.as_os_str(), path_flags(), Mode::empty())?;
+                    same_mount(&followed)?;
                     let kind = kind_of(&followed)?;
                     if last {
                         return Ok(Found::There {
@@ -244,7 +319,18 @@ impl Chat<'_> {
                 let target = readlinkat(&at, name.as_os_str())?;
                 let target = target.as_bytes();
                 if target.first() == Some(&b'/') {
-                    at = nix::unistd::dup(&self.world.root)?;
+                    if held.beneath {
+                        return Err(Errno::EXDEV);
+                    }
+                    if held.in_root {
+                        // Back to where it started, which is where it is with nothing above.
+                        if let Some(start) = above.drain(..).next() {
+                            at = start;
+                        }
+                    } else {
+                        at = nix::unistd::dup(&self.world.root)?;
+                        same_mount(&at)?;
+                    }
                 }
                 let mut ahead = split(target);
                 ahead.extend(names.drain(..));
@@ -265,8 +351,13 @@ impl Chat<'_> {
             if kind != Kind::Directory {
                 return Err(Errno::ENOTDIR);
             }
-            entry = Some((at, name));
-            at = next;
+            let from = std::mem::replace(&mut at, next);
+            if held.scoped() {
+                above.push(from);
+                entry = None;
+            } else {
+                entry = Some((from, name));
+            }
         }
         let kind = kind_of(&at)?;
         Ok(Found::There {
@@ -366,3 +457,6 @@ fn split(path: &[u8]) -> VecDeque<Vec<u8>> {
         .map(<[u8]>::to_vec)
         .collect()
 }
+
+#[cfg(test)]
+mod tests;

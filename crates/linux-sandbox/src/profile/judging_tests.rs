@@ -92,11 +92,21 @@ fn sbpl(text: &str) -> String {
 /// The paths tried against [`AWKWARD`]: every short join of these parts.
 fn awkward_paths() -> Vec<PathBuf> {
     use std::os::unix::ffi::OsStringExt;
-    let parts = ["w", "W", "x", "a", "ab", "abb", "b", "held", ".a+b", "1", "é"];
-    let mut paths: Vec<PathBuf> = ["/", "", "w/held", "held", "/w/\nheld", "/w\n/w/held", "/w/held/"]
-        .iter()
-        .map(PathBuf::from)
-        .collect();
+    let parts = [
+        "w", "W", "x", "a", "ab", "abb", "b", "held", ".a+b", "1", "é",
+    ];
+    let mut paths: Vec<PathBuf> = [
+        "/",
+        "",
+        "w/held",
+        "held",
+        "/w/\nheld",
+        "/w\n/w/held",
+        "/w/held/",
+    ]
+    .iter()
+    .map(PathBuf::from)
+    .collect();
     for one in parts {
         paths.push(format!("/{one}").into());
         for two in parts {
@@ -158,14 +168,21 @@ fn a_filter(numbers: &mut Numbers, depth: usize) -> String {
         for _ in 0..=deep {
             let _ = write!(out, "/{}", numbers.one(&["w", "x", "a", "b", "held"]));
         }
-        if numbers.below(12) == 0 { "/".to_owned() } else { out }
+        if numbers.below(12) == 0 {
+            "/".to_owned()
+        } else {
+            out
+        }
     };
     match numbers.below(if depth == 0 { 5 } else { 8 }) {
         0 => format!("(subpath \"{}\")", path(numbers)),
         1 => format!("(literal \"{}\")", path(numbers)),
         2 => format!("(regex \"{}\")", sbpl(numbers.one(&AWKWARD))),
         3 => format!("(regex \"^{}/(.*/)?held(/.*)?$\")", path(numbers)),
-        4 => format!("(vnode-type {})", numbers.one(&["DIRECTORY", "REGULAR-FILE"])),
+        4 => format!(
+            "(vnode-type {})",
+            numbers.one(&["DIRECTORY", "REGULAR-FILE"])
+        ),
         5 => format!("(require-not {})", a_filter(numbers, depth - 1)),
         n => {
             let word = if n == 6 { "require-all" } else { "require-any" };
@@ -221,7 +238,8 @@ fn rules_in_any_order_decide_as_when_each_is_read_in_turn() {
 /// A profile of the size a chat with the toolchains preset has: 93 names held at any depth of 20
 /// folders.
 fn a_large_profile() -> String {
-    let mut text = String::from("(version 1)\n(deny default)\n(allow file-read*)\n(allow file-write*");
+    let mut text =
+        String::from("(version 1)\n(deny default)\n(allow file-read*)\n(allow file-write*");
     let folder = |n: usize| format!("/home/u/.local/share/purlis/cache-homes/0123456789/tool-{n}");
     for n in 0..20 {
         let _ = write!(text, "\n  (subpath \"{}\")", folder(n));

@@ -132,7 +132,10 @@ impl Index {
                     if !rule.ops.iter().any(|it| names(it, asked)) {
                         continue;
                     }
-                    if drafts.last().is_none_or(|last| last.run.allow != rule.allow) {
+                    if drafts
+                        .last()
+                        .is_none_or(|last| last.run.allow != rule.allow)
+                    {
                         drafts.push(Draft::new(rule.allow));
                     }
                     if let Some(draft) = drafts.last_mut() {
