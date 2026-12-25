@@ -285,6 +285,43 @@ fn a_link_into_where_cargo_unpacks_is_told() {
     assert_eq!(fix.look(), ["sub", "through"]);
 }
 
+/// #10344: a chat may write a protected name in a `node_modules` too, so a link from anywhere else
+/// in the project that leads into one is told. A package manager's own links, which stay inside
+/// `node_modules`, are not, and nor is any where the chat may write no such name.
+#[test]
+#[cfg(unix)]
+fn a_link_into_a_node_modules_is_told() {
+    use std::os::unix::fs::symlink;
+    let fix = Fixture::new();
+    file(&fix.folder.join("app/node_modules/p/index.js"), "\n");
+    file(&fix.folder.join("app/src/index.js"), "\n");
+    let watched = Watched {
+        packages: true,
+        ..fix.watched()
+    };
+    arrived::begin(&fix.plane, CHAT, None, &watched).expect("a record");
+    // A `node_modules` outside what is watched: a temp folder's, a cache's, another branch's.
+    let outside = fix.plane.join("tmp/node_modules");
+    file(&outside.join("p/index.js"), "\n");
+    let modules = fix.folder.join("app/node_modules");
+    fs::create_dir_all(modules.join(".bin")).expect("a folder");
+    symlink("../p/cli.js", modules.join(".bin/p")).expect("a link");
+    symlink("src", fix.folder.join("app/source")).expect("a link");
+    // An install shared under its own name is no package put at a path of the project's.
+    symlink(&outside, fix.folder.join("node_modules")).expect("a link");
+    assert_eq!(fix.look(), Vec::<String>::new());
+
+    symlink("app/node_modules/p", fix.folder.join("tool")).expect("a link");
+    symlink(outside.join("p"), fix.folder.join("far")).expect("a link");
+    assert_eq!(fix.look(), ["far"]);
+
+    let other = Fixture::new();
+    file(&other.folder.join("node_modules/p/index.js"), "\n");
+    other.begin();
+    symlink("node_modules/p", other.folder.join("tool")).expect("a link");
+    assert_eq!(other.look(), Vec::<String>::new());
+}
+
 #[test]
 #[cfg(unix)]
 fn a_fifo_with_a_protected_name_holds_no_look() {

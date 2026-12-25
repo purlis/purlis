@@ -84,8 +84,15 @@ pub struct Own {
     /// Directories it writes into, which get the later-code names denied at any depth too.
     pub roots: Vec<PathBuf>,
     /// Folders in [`Self::roots`], or below one, where the later-code names may be written: where
-    /// cargo unpacks crates ([`super::caches::CARGO_UNPACKED`]).
+    /// cargo and npm unpack ([`super::caches::UNPACKED`]).
     pub unpacked: Vec<PathBuf>,
+    /// Whether the later-code names a package may ship ([`super::Planted::is_shipped`]) may be
+    /// written in a `node_modules`, at any depth (#10344). On Linux alone, where the wrap keeps a
+    /// folder from being moved out of one whole ([`packages_on`]).
+    pub packages: bool,
+    /// The projects whose own names the floor holds whatever is above them: one that lies below a
+    /// `node_modules` itself is no package in it.
+    pub projects: Vec<PathBuf>,
     /// Whole rules, after every denial class.
     pub deny: Vec<String>,
     /// Whole rules last of all: a read given back inside a folder denied above.
@@ -339,7 +346,82 @@ pub fn under(dir: &Path, below: &str) -> String {
 /// The rules that keep every [`PLANTED`] name, at any depth below `root` and under every spelling,
 /// from being written.
 pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
-    planted_rules_but(root, &[])
+    planted_rules_but(root, &[], false)
+}
+
+/// Whether a chat on `os` writes, in a `node_modules`, the later-code names a package ships
+/// ([`Own::packages`]): only where the wrap judges a move by both its ends.
+pub fn packages_on(os: super::Os) -> bool {
+    os == super::Os::Linux
+}
+
+/// Every `node_modules` below `root`, itself a regular expression's start (`^/w/`), and what is in
+/// each. The folder itself is inside, so it is not renamed to another name with its packages in it.
+fn in_node_modules(root: &str) -> String {
+    format!("{root}(.*/)?{NODE_MODULES}(/.*)?$")
+}
+
+/// The folder npm, pnpm and yarn put a project's packages in.
+pub(super) const NODE_MODULES: &str = "node_modules";
+
+/// **What keeps a held folder held whatever is made in it** (#10344): the rule that a
+/// `node_modules` below one of the names in [`PLANTED`] frees nothing there. Without it,
+/// `.vscode/node_modules/p/tasks.json` would be in a `node_modules`, so written. `root` as for
+/// [`in_node_modules`]. A name a person lifted has a rule of its own, which its folder in `lifted`
+/// is past. `but` is the folders where nothing is held, as [`planted_rules_but`] writes them.
+fn held_above_node_modules(
+    root: &str,
+    but: &str,
+    lifted: &[PathBuf],
+) -> Result<Vec<String>, &'static str> {
+    let regex = |names: &str| string(&format!("{root}(.*/)?({names})/(.*/)?node_modules(/.*)?$"));
+    let mut names = Vec::new();
+    let mut rules = Vec::new();
+    for planted in PLANTED
+        .iter()
+        .filter(|planted| planted.is_shipped() && planted.reach == Reach::AndBelow)
+    {
+        let name = either_case(&planted_body(planted));
+        match lifted_at(planted, lifted) {
+            Some(folder) => rules.push(format!(
+                "(deny file-write* file-link (require-all (regex {}) (require-not (subpath {}))))",
+                regex(&name)?,
+                string(&folder.to_string_lossy())?
+            )),
+            None => names.push(name),
+        }
+    }
+    let held = regex(&names.join("|"))?;
+    rules.push(if but.is_empty() {
+        format!("(deny file-write* file-link (regex {held}))")
+    } else {
+        format!("(deny file-write* file-link (require-all (regex {held}){but}))")
+    });
+    Ok(rules)
+}
+
+/// The folder in `lifted` that `planted` names, if a person lifted one.
+fn lifted_at<'a>(planted: &super::Planted, lifted: &'a [PathBuf]) -> Option<&'a PathBuf> {
+    lifted
+        .iter()
+        .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"))
+}
+
+/// `planted`'s path as a regular expression, `**` as any number of directories.
+fn planted_body(planted: &super::Planted) -> String {
+    let mut body = String::new();
+    let parts: Vec<&str> = planted.path.split('/').collect();
+    for (at, part) in parts.iter().enumerate() {
+        if *part == "**" {
+            body.push_str("(.*/)?");
+            continue;
+        }
+        body.push_str(&escaped(part));
+        if at + 1 < parts.len() {
+            body.push('/');
+        }
+    }
+    body
 }
 
 /// [`planted_rules`], but every name may be written in each of `unpacked` that is `root` or below
@@ -348,8 +430,13 @@ pub fn planted_rules(root: &Path) -> Result<Vec<String>, &'static str> {
 /// ([`may_move`](purlis_linux_sandbox::profile::Profile::may_move)). Each by its own
 /// name, never where a link there points: a chat may write beside `registry/src`, and one it
 /// swapped for a link to its project would otherwise free every name in the project at the next
-/// start.
-pub fn planted_rules_but(root: &Path, unpacked: &[PathBuf]) -> Result<Vec<String>, &'static str> {
+/// start. With `packages`, the names a package ships may be written in a `node_modules` below
+/// `root` too ([`Own::packages`]).
+pub fn planted_rules_but(
+    root: &Path,
+    unpacked: &[PathBuf],
+    packages: bool,
+) -> Result<Vec<String>, &'static str> {
     let root = real(root);
     let unpacked: Vec<PathBuf> = unpacked
         .iter()
@@ -360,37 +447,39 @@ pub fn planted_rules_but(root: &Path, unpacked: &[PathBuf]) -> Result<Vec<String
         let folder = string(&folder.display().to_string())?;
         but.push_str(&format!(" (require-not (subpath {folder}))"));
     }
-    let root = escaped(&root.display().to_string());
-    PLANTED
+    let root = format!("^{}/", escaped(&root.display().to_string()));
+    let modules = if packages {
+        format!(
+            " (require-not (regex {}))",
+            string(&in_node_modules(&root))?
+        )
+    } else {
+        String::new()
+    };
+    let mut rules = PLANTED
         .iter()
         .map(|planted| {
             let tail = match planted.reach {
                 Reach::Itself => "$",
                 Reach::AndBelow => "(/.*)?$",
             };
-            let mut body = String::new();
-            let parts: Vec<&str> = planted.path.split('/').collect();
-            for (at, part) in parts.iter().enumerate() {
-                if *part == "**" {
-                    body.push_str("(.*/)?");
-                    continue;
-                }
-                body.push_str(&escaped(part));
-                if at + 1 < parts.len() {
-                    body.push('/');
-                }
-            }
+            let body = planted_body(planted);
             // Each letter either case, as Claude Code's own rules hold the names: on a disk that
             // compares names case-folded, a name spelled another way is the same file.
-            let regex = format!("^{root}/(.*/)?{}{tail}", either_case(&body));
+            let regex = format!("{root}(.*/)?{}{tail}", either_case(&body));
             let name = format!("(regex {})", string(&regex)?);
-            Ok(if but.is_empty() {
+            let modules = if planted.is_shipped() { &*modules } else { "" };
+            Ok(if but.is_empty() && modules.is_empty() {
                 format!("(deny file-write* file-link {name})")
             } else {
-                format!("(deny file-write* file-link (require-all {name}{but}))")
+                format!("(deny file-write* file-link (require-all {name}{but}{modules}))")
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    if packages {
+        rules.extend(held_above_node_modules(&root, &but, &[])?);
+    }
+    Ok(rules)
 }
 
 /// **A file's second name** (`link(2)`, a hard link), which Seatbelt judges as its own operation
@@ -413,8 +502,8 @@ pub const TRUST: &str = "(allow mach-lookup (global-name \"com.apple.trustd.agen
 /// (D-1337-6), each tool's folder written whole, inside each of cargo's bare repositories and
 /// never an entry itself, and cargo's few files; each folder purlis made pinned as an entry, so
 /// it is never removed, renamed or swapped for a link; the later-code names denied at any
-/// depth of each, as in every folder a chat writes, but where cargo unpacks crates
-/// ([`super::caches::CARGO_UNPACKED`]), and a bare repository's `config` and
+/// depth of each, as in every folder a chat writes, but where cargo and npm unpack
+/// ([`super::caches::UNPACKED`]), and a bare repository's `config` and
 /// `hooks` never written. And the certificate check, unless the project or policy turned it off
 /// (D-1337-7, R1).
 pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str> {
@@ -905,12 +994,12 @@ pub fn profile(
         }
     }
     // On every directory the chat may write, so a protected name made in one cannot be moved
-    // into another with its parent. But where cargo unpacks crates, which ship such names
-    // (#10320): from there the Linux wrap moves no folder out.
+    // into another with its parent. But where cargo and npm unpack what ships such names
+    // (#10320, #10344): from there the Linux wrap moves no folder out.
     let mut roots = vec![cwd.to_path_buf(), tmp.to_path_buf()];
     roots.extend(own.roots.iter().cloned());
     for root in &roots {
-        for rule in planted_rules_but(root, &own.unpacked)? {
+        for rule in planted_rules_but(root, &own.unpacked, own.packages)? {
             line(rule);
         }
         // No directory made under `.git/modules`, so a submodule's git directory, config and
@@ -1041,8 +1130,19 @@ pub fn floor_profile(
             }
         }
     }
-    for rule in floor_planted_rules_but(&own.lifted)? {
+    for rule in floor_planted_rules_but(&own.lifted, own.packages)? {
         line(rule);
+    }
+    // A project below a `node_modules` is no package in it: its own names are held from its root
+    // down, and nothing is moved out of a `node_modules` of its own (#10344).
+    let below_one = own
+        .projects
+        .iter()
+        .filter(|project| own.packages && real(project).iter().any(|part| part == NODE_MODULES));
+    for project in below_one {
+        for rule in planted_rules_but(project, &[], own.packages)? {
+            line(rule);
+        }
     }
     line(
         "(deny file-write-create (require-all (vnode-type DIRECTORY) (regex #\"^/(.*/)?\\.git/modules/.+\")))"
@@ -1235,50 +1335,55 @@ pub const FLOOR_IPV6: &str =
 /// The rules that keep every [`PLANTED`] name from being written, at any depth anywhere: the
 /// floor lets a chat write every folder, so each name is held wherever it is.
 pub fn floor_planted_rules() -> Result<Vec<String>, &'static str> {
-    floor_planted_rules_but(&[])
+    floor_planted_rules_but(&[], false)
 }
 
 /// [`floor_planted_rules`], with each of `lifted` written past its own name's rule alone: that
-/// folder and no other copy of the name, and every other name still held inside it.
-pub fn floor_planted_rules_but(lifted: &[PathBuf]) -> Result<Vec<String>, &'static str> {
-    PLANTED
+/// folder and no other copy of the name, and every other name still held inside it. With
+/// `packages`, as [`planted_rules_but`] has it: a chat at the full sandbox may have written such a
+/// name in a `node_modules`, so one at the floor moves nothing out of it either.
+pub fn floor_planted_rules_but(
+    lifted: &[PathBuf],
+    packages: bool,
+) -> Result<Vec<String>, &'static str> {
+    let modules = if packages {
+        format!(" (require-not (regex {}))", string(&in_node_modules("^/"))?)
+    } else {
+        String::new()
+    };
+    let mut rules = PLANTED
         .iter()
         .map(|planted| {
             let tail = match planted.reach {
                 Reach::Itself => "$",
                 Reach::AndBelow => "(/.*)?$",
             };
-            let mut body = String::new();
-            let parts: Vec<&str> = planted.path.split('/').collect();
-            for (at, part) in parts.iter().enumerate() {
-                if *part == "**" {
-                    body.push_str("(.*/)?");
-                    continue;
-                }
-                body.push_str(&escaped(part));
-                if at + 1 < parts.len() {
-                    body.push('/');
-                }
-            }
+            let body = planted_body(planted);
             // Each letter either case: the disk compares names case-folded, so a name spelled
             // another way is the same file.
             let regex = format!("^/(.*/)?{}{tail}", either_case(&body));
-            let lifted = lifted
-                .iter()
-                .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"));
-            Ok(match lifted {
+            let modules = if planted.is_shipped() { &*modules } else { "" };
+            let lifted = match lifted_at(planted, lifted) {
                 Some(folder) => format!(
-                    "(deny file-write* file-link (require-all (regex {}) (require-not (subpath {}))))",
-                    string(&regex)?,
+                    " (require-not (subpath {}))",
                     string(&folder.to_string_lossy())?
                 ),
-                None => format!(
-                    "(deny file-write* file-link (regex {}))",
-                    string(&regex)?
-                ),
+                None => String::new(),
+            };
+            let regex = string(&regex)?;
+            Ok(if lifted.is_empty() && modules.is_empty() {
+                format!("(deny file-write* file-link (regex {regex}))")
+            } else {
+                format!(
+                    "(deny file-write* file-link (require-all (regex {regex}){lifted}{modules}))"
+                )
             })
         })
-        .collect()
+        .collect::<Result<Vec<_>, &'static str>>()?;
+    if packages {
+        rules.extend(held_above_node_modules("^/", "", lifted)?);
+    }
+    Ok(rules)
 }
 
 /// `pattern` with each ASCII letter as a class of both its cases (`a` as `[aA]`), so a name

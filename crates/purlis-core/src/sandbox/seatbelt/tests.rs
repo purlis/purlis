@@ -266,7 +266,7 @@ fn a_link_planted_where_cargo_unpacks_frees_no_name_where_it_points() {
     std::os::unix::fs::symlink(&project, registry.join("src")).expect("a link");
     let unpacked = [registry.join("src")];
     assert_eq!(
-        planted_rules_but(&project, &unpacked).expect("rules"),
+        planted_rules_but(&project, &unpacked, false).expect("rules"),
         planted_rules(&project).expect("rules")
     );
 }
@@ -278,7 +278,7 @@ fn a_lifted_folder_is_written_past_its_own_names_rule_alone() {
     use crate::sandbox::seatbelt::{floor_planted_rules, floor_planted_rules_but};
     let lifted = [std::path::PathBuf::from("/Users/a/.config/gh")];
     let held = floor_planted_rules().expect("rules");
-    let some = floor_planted_rules_but(&lifted).expect("rules");
+    let some = floor_planted_rules_but(&lifted, false).expect("rules");
     assert_eq!(held.len(), some.len());
     let changed: Vec<_> = held.iter().zip(&some).filter(|(a, b)| a != b).collect();
     assert_eq!(changed.len(), 1);
@@ -289,6 +289,66 @@ fn a_lifted_folder_is_written_past_its_own_names_rule_alone() {
         "{}",
         changed[0].1
     );
+}
+
+/// #10344: the floor frees the names in every `node_modules` on the disk. A project that lies below
+/// one keeps its own names held all the same, and nothing is moved out of its packages.
+#[test]
+fn a_project_below_a_node_modules_keeps_its_own_names_at_the_floor() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    use std::path::Path;
+    let project = Path::new("/home/a/node_modules/project");
+    let own = crate::sandbox::seatbelt::Own {
+        packages: true,
+        projects: vec![project.to_path_buf()],
+        ..Default::default()
+    };
+    let text = crate::sandbox::seatbelt::floor_profile(&[], &[], &own, &[], None).expect("rules");
+    let profile = Profile::parse(&text).expect("it reads");
+    let writes = |path: &Path| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path,
+            kind: Kind::Regular,
+        })
+    };
+    assert!(writes(&project.join("src/main.rs")));
+    for held in [
+        ".vscode/tasks.json",
+        ".envrc",
+        "app/.claude/settings.json",
+        ".husky/pre-commit",
+    ] {
+        assert!(!writes(&project.join(held)), "{held}");
+    }
+    let package = project.join("app/node_modules/p");
+    assert!(writes(&package.join(".vscode/tasks.json")));
+    assert!(!profile.may_move(&package, &project.join("app/p")));
+    assert!(writes(Path::new(
+        "/home/a/node_modules/q/.vscode/tasks.json"
+    )));
+}
+
+/// #10344: a lifted folder is written whole, a `node_modules` in it too, and no other copy of the
+/// name is.
+#[test]
+fn a_lifted_folder_is_written_in_a_node_modules_below_it() {
+    use crate::sandbox::seatbelt::floor_planted_rules_but;
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let pack = ".local/share/nvim/site/pack";
+    let lifted = [std::path::PathBuf::from("/home/a").join(pack)];
+    let rules = floor_planted_rules_but(&lifted, true).expect("rules");
+    let text = format!("(version 1)\n(allow default)\n{}", rules.join("\n"));
+    let profile = Profile::parse(&text).expect("it reads");
+    let writes = |home: &str, below: &str| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path: &std::path::Path::new(home).join(pack).join(below),
+            kind: Kind::Regular,
+        })
+    };
+    assert!(writes("/home/a", "x/start/y/node_modules/p/index.js"));
+    assert!(!writes("/home/b", "x/start/y/node_modules/p/index.js"));
 }
 
 /// What a person lifted reaches the floor's profile.

@@ -5929,6 +5929,8 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
         (".envrc", Kind::Regular),
         (".git", Kind::Directory),
         (".git/config", Kind::Regular),
+        // #10344: held by the folder it is in, but not where nothing is held.
+        (".claude/skills/s/node_modules/p/a.js", Kind::Regular),
     ];
     for harness in [Harness::Opencode, Harness::Codex] {
         let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
@@ -5959,7 +5961,7 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             home.join("cargo/registry"),
             home.join("cargo/registry/cache"),
             home.join("cargo/registry/src-beside"),
-            home.join("npm"),
+            home.join("pip"),
             home.join("pnpm-store"),
         ] {
             assert!(
@@ -5982,6 +5984,145 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             }
         }
     }
+}
+
+/// #10344: an npm package may ship a `.vscode` as a crate may, and npm writes it twice: in its
+/// cache's temp folder and in `node_modules`. So a chat purlis wraps on Linux writes the names
+/// there, and nowhere else in its project. What git runs from stays held in `node_modules`, and a
+/// `node_modules` made inside a held folder frees nothing in that folder.
+#[test]
+fn npm_unpacks_what_a_package_ships_and_the_project_s_own_names_stay_held() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let project = StdPath::new(PROJECT);
+    let branch = project.join("workspaces/w/.worktrees/repo/branch");
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".husky/pre-commit", Kind::Regular),
+        (".claude/settings.local.json", Kind::Regular),
+    ];
+    let of_git = [
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+        (".git/hooks/pre-commit", Kind::Regular),
+        (".git/modules/m/config", Kind::Regular),
+    ];
+    let packages = [
+        project.join("node_modules/p"),
+        branch.join("app/node_modules/@scope/p"),
+        branch.join("app/node_modules/p/node_modules/q"),
+        branch.join("node_modules/.pnpm/p@1.0.0/node_modules/p"),
+        StdPathBuf::from("/Users/op/project-tmp/a/node_modules/p"),
+        home.join("yarn/v6/npm-p-1.0.0/node_modules/p"),
+    ];
+    let cached = [
+        home.join("npm/_cacache/tmp/sFCooM"),
+        home.join("npm/_npx/0123456789abcdef/node_modules/p"),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        for folder in packages.iter().chain(&cached) {
+            for (name, kind) in shipped {
+                let path = folder.join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for (name, kind) in of_git {
+            for folder in &packages {
+                let path = folder.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            project.to_path_buf(),
+            branch.clone(),
+            branch.join("app"),
+            branch.join("node_modules_old/p"),
+            branch.join("my-node_modules/p"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("yarn"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped.into_iter().chain(of_git) {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for package in packages.iter().chain(&cached) {
+                let to = held.join("a-folder");
+                assert!(
+                    !profile.may_move(package, &to) && !profile.may_move(&to, package),
+                    "{harness:?}: a folder moves between {} and {}",
+                    package.display(),
+                    to.display()
+                );
+            }
+        }
+        // Held by the folder it is in, whatever is made below that one.
+        for held in [
+            ".vscode/node_modules/p/tasks.json",
+            ".vscode/node_modules",
+            ".claude/skills/node_modules/p/SKILL.md",
+            ".husky/node_modules/p/pre-commit",
+            ".git/hooks/node_modules/p/pre-commit",
+        ] {
+            let path = branch.join(held);
+            assert!(!makes(&path, Kind::Regular), "{harness:?}: {held}");
+        }
+        // npm puts an old package aside beside the new one, and moves a cached one into place.
+        for (from, to) in [
+            (
+                branch.join("app/node_modules/p"),
+                branch.join("app/node_modules/.p-a1B2c3"),
+            ),
+            (
+                home.join("npm/_cacache/tmp/0a1b2c"),
+                home.join("npm/_cacache/content-v2/sha512/00/11/22"),
+            ),
+        ] {
+            assert!(profile.may_move(&from, &to), "{harness:?}: {from:?}");
+        }
+    }
+}
+
+/// #10344: Seatbelt cannot keep a folder from being moved out whole, so on macOS the names stay
+/// held in a `node_modules` as everywhere else.
+#[test]
+fn on_macos_the_names_stay_held_in_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let text = wrap_profile(&under_presets(
+        Harness::Codex,
+        &[Preset::Toolchains],
+        &mac_with(&[]),
+    ));
+    let profile = Profile::parse(&text).expect("it reads");
+    let makes = |below: &str| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path: &StdPath::new(PROJECT).join(below),
+            kind: Kind::Regular,
+        })
+    };
+    assert!(makes("node_modules/p/index.js"));
+    assert!(!makes("node_modules/p/.vscode/settings.json"));
 }
 
 #[test]

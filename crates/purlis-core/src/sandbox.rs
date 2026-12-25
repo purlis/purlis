@@ -1241,6 +1241,13 @@ impl Planted {
             reach: Reach::AndBelow,
         }
     }
+
+    /// Whether an npm package may ship this name, so that it is written in a `node_modules` on
+    /// Linux (#10344): any but a repository's own. No package brings a `.git`, and purlis runs
+    /// git itself, outside any sandbox.
+    fn is_shipped(&self) -> bool {
+        self.path != ".git" && !self.path.starts_with(".git/")
+    }
 }
 
 /// What a program run later, outside any sandbox, loads code or settings from (ADR 0067 §5,
@@ -4783,8 +4790,8 @@ impl Compiled {
         Self {
             level: Level::Floor,
             // And on Linux every project's cache home, which a chat at the floor is given none of:
-            // a chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            // a chat at the full sandbox may write a later-code name where cargo and npm
+            // unpack ([`caches::UNPACKED`]), and one at the floor would move it out (#10320).
             held: floor_held(root, machine, &writable)
                 .into_iter()
                 .chain(
@@ -5648,9 +5655,10 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            packages: seatbelt::packages_on(machine.os),
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
-                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
+                .map(|home| caches::UNPACKED.map(|dir| home.join(dir)))
                 .into_iter()
                 .flatten()
                 .collect(),
