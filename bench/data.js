@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798195760455,
+  "lastUpdate": 1798195843899,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86310,6 +86310,48 @@ window.BENCHMARK_DATA = {
             "value": 102.672368,
             "unit": "ms",
             "extra": "median of 5 runs: 101.508, 102.072, 102.672, 103.006, 103.044 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a5d515eb65a17a328dde991e74f7d2d94a063901",
+          "message": "A phone shows every chat, masked, and a line in doubt hides itself alone (#9917) (#10389)\n\n* Tests: a phone's chat state follows the board, a refusal says the chat still waits, one doubtful entry is withheld alone (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* A phone is told a chat works once the board has it at work, and a refusal says when to send again (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* A line or row purlis can't be sure of is hidden by itself on a phone, not the whole report, changes or screen (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* A phone reads every chat in the run it saw, masked, not only a sandboxed one started here (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* Tests: a phone's reads are of a chat with a harness, and a wrapped token hides its own cells (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* Test: with no border, the word under a wrapped token is hidden with it (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKHW7VBFX1Q4R4W9QK8CEJC\nPurlis-Persona: steward\n\n* Tests for what a phone reads, shows of a screen and masks, seen failing before the code that meets them (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Masking keeps to its time, hides the rows beside one in doubt and tells the window what a command read (#9917)\n\nThe tests of which chats a phone reads now reach the rule they test. That rule and the window's side of a told value come next, once they are seen failing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* A phone reads every chat a harness runs, and a value a command read in a chat is masked there (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* The finished chats a phone is told of are listed by a function of their own name (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Tests for the bounds of what a phone read costs and of what a chat tells the window, seen failing before the code that meets them (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Tests for the bounds of what a phone read costs: they build, and each fails on its own assertion before the code that meets it (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* What a chat tells the window is bounded and masks a phone alone, a value is printed in a chat once the window took it, and every phone read keeps to its time (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Tests for each chat's own room among the values told and for an ask as a client is shown it, seen failing before the code that meets them (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Each open chat has room of its own among the values told, and a client is shown an ask masked for them (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* Tests for a told value of several lines, and one a title or a label is cut in, seen failing before the code that meets them (#9917)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n* A client is shown a mask alone where a told value does not stand whole on an ask's line (#9917)\n\nAn ask's title and its choices' labels are read the same way as the action's own line. The notes on\nhow long a closed chat's values are kept say what the code does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAM42S0AAQQ5BQV6C37R87BE\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T10:02:54Z",
+          "tree_id": "ea32256e6922678ce7613a4b8c849224c0143f95",
+          "url": "https://github.com/purlis/purlis/commit/a5d515eb65a17a328dde991e74f7d2d94a063901"
+        },
+        "date": 1798195824597,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5240445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.514, 0.522, 0.524, 0.525, 0.544 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.198978,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.060, 16.193, 16.199, 16.228, 16.337 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9879895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.510, 101.711, 101.988, 102.333, 102.989 ms"
           }
         ]
       }
