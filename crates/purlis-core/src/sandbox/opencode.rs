@@ -355,6 +355,8 @@ fn own(wrap: &Wrap) -> Result<Own, &'static str> {
             .cloned()
             .collect(),
         overlap: OVERLAP,
+        packages: seatbelt::packages_on(wrap.os),
+        projects: wrap.planes.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;

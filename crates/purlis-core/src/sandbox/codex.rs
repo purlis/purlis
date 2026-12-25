@@ -685,6 +685,8 @@ pub fn floor_profile(
 fn own(wrap: &Wrap) -> Result<Own, &'static str> {
     let mut own = Own {
         overlap: OVERLAP,
+        packages: seatbelt::packages_on(wrap.os),
+        projects: wrap.planes.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;
