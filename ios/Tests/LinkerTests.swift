@@ -317,4 +317,70 @@ final class LinkerTests: XCTestCase {
         // Nothing was read of the computer yet, so the page is told to read this chat by page.
         XCTAssertEqual(over.said.map { $0["is"] as? String }, ["refused", "ended"])
     }
+
+    /// A linker whose page follows a chat, has heard the first thing said of it (number 1), and
+    /// takes nothing more until it asks.
+    private func followed() async throws -> (Linker, Int) {
+        _ = try paired()
+        let linker = linker()
+        linker.start()
+        let follow = linker.converse(chat: "c1", since: nil)
+        let first = await linker.nextOf(follow: follow, after: 0)
+        XCTAssertEqual(first.version, 1)
+        XCTAssertEqual(kinds(first), ["refused"])
+        return (linker, follow)
+    }
+
+    private func kinds(_ conversation: Linker.Conversation) -> [String?] {
+        conversation.said.map { $0["is"] as? String }
+    }
+
+    private func move(_ linker: Linker, times: Int) {
+        for n in 0..<times { linker.converses(["is": "moved", "n": n]) }
+    }
+
+    func testAPageThatWasSlowTakesEveryBatchThatWaitedInOrder() async throws {
+        let (linker, follow) = try await followed()
+        move(linker, times: Linker.Conversation.most)
+        let next = await linker.nextOf(follow: follow, after: 1)
+        XCTAssertEqual(
+            next.said.map { $0["n"] as? Int }, (0..<Linker.Conversation.most).map { $0 })
+        XCTAssertEqual(next.version, 1 + Linker.Conversation.most)
+    }
+
+    func testAPageThatTookNothingForLongFollowsAfreshAndHeapsUpNoBatches() async throws {
+        let (linker, follow) = try await followed()
+        move(linker, times: Linker.Conversation.most * 3)
+        // This computer has yet to show the chat, so a follow asked for anew is refused: the page
+        // hears that and none of what waited.
+        let next = await linker.nextOf(follow: follow, after: 1)
+        XCTAssertEqual(kinds(next), ["refused"])
+    }
+
+    func testAStartNotTakenYetIsKeptWhereTheBatchesAfterItAreTooMany() async throws {
+        let (linker, follow) = try await followed()
+        linker.converses(["is": "start"])
+        move(linker, times: Linker.Conversation.most * 3)
+        let next = await linker.nextOf(follow: follow, after: 1)
+        XCTAssertEqual(kinds(next), ["start", "refused"])
+    }
+
+    func testAStartThatComesAfterTooManyBatchesIsGoneOnFrom() async throws {
+        let (linker, follow) = try await followed()
+        move(linker, times: Linker.Conversation.most * 3)
+        linker.converses(["is": "start"])
+        move(linker, times: 1)
+        let next = await linker.nextOf(follow: follow, after: 1)
+        XCTAssertEqual(kinds(next), ["start", "moved"])
+    }
+
+    func testAChatGoneAfterTooManyBatchesIsNotSaidToBeWhole() async throws {
+        let (linker, follow) = try await followed()
+        move(linker, times: Linker.Conversation.most * 3)
+        linker.converses(["is": "gone"])
+        // Its last words were let go of, so the page is told to read by page and not that it has
+        // all of them.
+        let next = await linker.nextOf(follow: follow, after: 1)
+        XCTAssertEqual(kinds(next), ["refused"])
+    }
 }

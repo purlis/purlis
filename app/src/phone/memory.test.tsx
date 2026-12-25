@@ -322,18 +322,22 @@ describe("what a phone forgets of its conversations", () => {
     expect(screen.getByText("Said since.")).toBeInTheDocument();
   });
 
-  it("keeps no more of a chat drawn from memory, where the first read once back fails", async () => {
+  it("forgets a chat that was open past ten minutes, though the first read once back fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { now, read } = homeOf([answered(1, "Read before.")]);
     const on = phone(RUNNING, read, "chats");
     await readOnce(on, "Read before.");
     on.show({ ...RUNNING, reached: false });
     await on.open(/^Order page/);
+    // It was kept until then, and is what is drawn.
+    expect(screen.getByText("Read before.")).toBeInTheDocument();
     await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
     expect(screen.queryByText("Read before.")).not.toBeInTheDocument();
     now.answer = () => Promise.reject(new Error("lost"));
+    const reads = read.mock.calls.length;
     on.show(RUNNING);
-    await act(() => vi.advanceTimersByTimeAsync(MINUTE));
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+    await screen.findByText("The conversation couldn't be read");
     await on.leave();
     now.answer = never;
     await on.open(/^Order page/);

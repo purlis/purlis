@@ -51,6 +51,9 @@ final class Linker {
     /// **What the page has yet to take of the conversation it follows** (#10351): every batch
     /// matters, so each is held until the page asks for what is after it.
     struct Conversation {
+        /// The most batches held for a page that takes none.
+        static let most = 32
+
         /// Which follow it is: none is 0.
         var follow = 0
         var version = 0
@@ -335,7 +338,8 @@ final class Linker {
         return conversation
     }
 
-    private func converses(_ said: [String: Any]) {
+    /// Takes what the conversation followed says next.
+    func converses(_ said: [String: Any]) {
         guard conversation.follow != 0 else { return }
         // A new start, and word that nothing may be shown, replace whatever the page has yet to
         // take: it is not to be drawn any more.

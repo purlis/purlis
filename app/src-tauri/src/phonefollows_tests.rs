@@ -284,6 +284,58 @@ fn a_value_learned_while_a_batch_is_masked_is_masked_in_what_is_sent() {
 }
 
 #[test]
+fn a_batch_made_again_says_meanwhile_that_the_window_is_at_work() {
+    let chat = Arc::new(Fake::default());
+    chat.answers("one");
+    let mut made = 0;
+    let mut phone = Phone::masked_by(chat, None, move |taken, until| {
+        made += 1;
+        if made < 3 {
+            return Batch::Learned;
+        }
+        taken.masked(until)
+    });
+
+    // Said before the batch, so the host does not take a long run for a window that went.
+    let (shown, came_to) = phone.sent.recv_timeout(PATIENCE).expect("a word");
+    assert_eq!(shown, PhoneConversation::Unchanged {});
+    came_to(Took::Watched);
+    phone.comes_to_hold(&["one"]);
+}
+
+#[test]
+fn a_batch_made_again_says_nothing_while_the_one_before_it_is_not_taken() {
+    let chat = Arc::new(Fake::default());
+    chat.answers("one");
+    let again = Arc::new(AtomicBool::new(false));
+    let made_again = Arc::new(AtomicBool::new(false));
+    let (is_again, notes) = (Arc::clone(&again), Arc::clone(&made_again));
+    let phone = Phone::masked_by(chat, None, move |taken, until| {
+        if is_again.swap(false, Ordering::SeqCst) {
+            notes.store(true, Ordering::SeqCst);
+            return Batch::Learned;
+        }
+        taken.masked(until)
+    });
+    let (_untaken, _answers_nothing) = phone.next();
+
+    again.store(true, Ordering::SeqCst);
+    seen::remember(&a_value("made-again-untaken"));
+
+    // An answer to a word would be taken for the answer to the batch before it.
+    loop {
+        let (shown, _) = phone.sent.recv_timeout(PATIENCE).expect("a new start");
+        assert!(
+            matches!(shown, PhoneConversation::Start { .. }),
+            "{shown:?}"
+        );
+        if made_again.load(Ordering::SeqCst) {
+            break;
+        }
+    }
+}
+
+#[test]
 fn a_value_learned_while_followed_sends_the_newest_page_again_at_once() {
     let value = a_value("while-followed");
     let mut phone = Phone::follows(Fake::default());

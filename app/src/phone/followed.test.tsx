@@ -290,6 +290,82 @@ describe("a followed conversation", () => {
   });
 });
 
+describe("a followed conversation the home says to let go of", () => {
+  /** A followed chat, told to let go of what is kept while its words are drawn. */
+  const toldToForget = (kept?: Kept) => {
+    const phone = followed({ kept });
+    if (kept === undefined) phone.says(start("a", 1, [said(1, "as it was")]));
+    phone.following.forget();
+    // The start that takes their place is yet to come.
+    expect(phone.shown().entries.length).toBeGreaterThan(0);
+    return phone;
+  };
+
+  it("holds none of its words once the chat is gone with no new start", () => {
+    const phone = toldToForget();
+    phone.says({ is: "gone" });
+    expect(phone.is()).toEqual({ is: "ended" });
+  });
+
+  it("holds none of what memory kept once the chat is gone with no new start", () => {
+    const phone = toldToForget({ entries: [said(3), said(4)], fromStart: true });
+    phone.says({ is: "gone" });
+    expect(phone.is()).toEqual({ is: "ended" });
+  });
+
+  it("holds none of its words where it can't be followed, and is read whole", async () => {
+    const phone = toldToForget();
+    phone.says({ is: "refused" });
+    expect(phone.is()).toEqual({ is: "reading" });
+    const { page: of, answer } = await phone.read(0);
+    expect(of).toBeUndefined();
+    answer(page("b", 1, [said(1, "as it is")]));
+    await vi.waitFor(() => expect(phone.texts()).toEqual(["as it is"]));
+  });
+
+  it("holds none of its words where the follow ends with no answer", () => {
+    const phone = toldToForget();
+    phone.says({ is: "ended" });
+    expect(phone.is()).toEqual({ is: "failed" });
+  });
+
+  it("still lets go of them where it was followed no more for a while", () => {
+    const phone = toldToForget();
+    phone.following.close();
+    phone.following.open();
+    phone.says({ is: "gone" });
+    expect(phone.is()).toEqual({ is: "ended" });
+  });
+
+  it("still lets go of them after a batch that puts only some entries right", () => {
+    const phone = toldToForget();
+    phone.says(moved("a", 2, [said(2)]));
+    phone.says({ is: "gone" });
+    expect(phone.is()).toEqual({ is: "ended" });
+  });
+
+  it("keeps the words of a start that came since, once the chat is gone", () => {
+    const phone = toldToForget();
+    phone.says(start("b", 1, [said(1, "as it is")]));
+    phone.says({ is: "gone" });
+    expect(phone.texts()).toEqual(["as it is"]);
+    expect(phone.shown().newer).toBe("over");
+  });
+});
+
+describe("a conversation read by page", () => {
+  it("holds none of its words once the home will not have the chat read", async () => {
+    const phone = followed();
+    phone.says(start("a", 1, [said(1)]));
+    phone.says({ is: "refused" });
+    const { page: of, answer } = await phone.read(0);
+    expect(of).toEqual({ after: 1 });
+    expect(phone.texts()).toEqual(["entry 1"]);
+    answer({ masked: false });
+    await vi.waitFor(() => expect(phone.is()).toEqual({ is: "withheld" }));
+  });
+});
+
 const ORDER_PAGE = RUNNING.snapshot.chats.find((one) => one.name === "Order page")?.chat;
 const HELD: FollowSaid = start("a", 4, [...FOOTER_TALK]);
 
@@ -398,6 +474,19 @@ describe("an open chat whose home is followed", () => {
     await user.click(screen.getByRole("button", { name: /^Back to/ }));
     await openChat(user);
     expect(count().length).toBeGreaterThan(0);
+  });
+
+  it("draws none of its words once it is gone after the home said to let go of them", async () => {
+    const { user, says, show } = phone();
+    await openChat(user);
+    says(HELD);
+    show({ ...RUNNING, forgotten: 1 });
+    expect(count().length).toBeGreaterThan(0);
+    says({ is: "gone" });
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
   });
 
   it("is not drawn from memory once the home keeps it to itself", async () => {
