@@ -26,6 +26,7 @@ fn follow_up(instruction: u32, to: &[u32]) -> Record {
                 key: key(*chat),
                 name: format!("task {chat}"),
                 state: Delivered::Delivered,
+                not_handed: None,
             })
             .collect(),
         queued: false,
@@ -169,6 +170,7 @@ fn a_list_says_who_acknowledged_an_instruction_and_who_has_not() {
                 state: Delivered::Undeliverable {
                     why: "'task 9' (chat 9) has finished.".to_owned(),
                 },
+                not_handed: None,
             }],
             queued: true,
         },
@@ -1753,4 +1755,73 @@ fn a_sender_on_a_pool_is_named_with_its_pool_and_is_still_heard() {
     assert!(long.ends_with(&format!(" (on pool {}'s runner)", "b".repeat(40))));
     assert!(long.starts_with("aa") && long.contains('…'), "{long}");
     assert!(sender(&long).is_some(), "{long}");
+}
+
+// ----- a chat on a pool's runner is handed its messages by the app (#9718) ------------------
+
+#[test]
+fn a_message_kept_for_a_chat_that_may_not_be_handed_it_is_never_listed_as_delivered() {
+    let mut record = follow_up(3, &[TASK, SIBLING]);
+    record.to[0].not_handed = Some("the link is down".to_owned());
+
+    let said = records_text(&[record]).expect("some");
+
+    assert!(
+        said.contains("'task 9' (chat 9) kept, and not known to be handed over: the link is down"),
+        "{said}"
+    );
+    assert!(
+        said.contains("'task 10' (chat 10) delivered, not acknowledged yet"),
+        "{said}"
+    );
+}
+
+#[test]
+fn one_answer_carries_the_oldest_messages_that_fit_and_leaves_the_rest_waiting() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let sent = 30;
+    for number in 1..=sent {
+        let message = Message {
+            kind: Kind::FollowUp,
+            from: "steward 3".to_owned(),
+            chat: ASKER,
+            text: "x".repeat(4096),
+            instruction: Some(number),
+        };
+        leave(dir.path(), TASK, &message).expect("left");
+    }
+
+    let first = waiting_in_one_answer(dir.path(), TASK);
+
+    let numbers: Vec<Option<u32>> = first.iter().map(|(_, one)| one.instruction).collect();
+    let oldest: Vec<Option<u32>> = (1..=sent).map(Some).take(first.len()).collect();
+    assert_eq!(numbers, oldest, "the oldest, in order");
+    assert!(
+        !first.is_empty() && first.len() < sent as usize,
+        "{}",
+        first.len()
+    );
+    let answer = crate::dispatched::Answered::Messages {
+        waiting: first.clone(),
+    };
+    let line = serde_json::to_string(&answer).expect("a line").len() as u64;
+    assert!(line < crate::hookwire::A_LINE_IS_AT_MOST, "{line}");
+    let names: Vec<String> = first.into_iter().map(|(name, _)| name).collect();
+    took(dir.path(), TASK, &names);
+    assert_eq!(
+        waiting_in_one_answer(dir.path(), TASK)[0].1.instruction,
+        Some(names.len() as u32 + 1),
+        "the next turn's begin where these ended"
+    );
+}
+
+#[test]
+fn a_chat_started_again_must_ask_for_its_messages_itself() {
+    let mut talk = Talk::default();
+    talk.asked_for_messages(TASK);
+    assert!(talk.asks_for_messages(TASK));
+
+    talk.followed(TASK, 40);
+
+    assert!(!talk.asks_for_messages(TASK) && !talk.asks_for_messages(40));
 }

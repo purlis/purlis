@@ -272,6 +272,9 @@ pub struct Talk {
     /// The record did not read, or was written by a build that kept no questions: a task brought
     /// back may have lost one, and is told so.
     questions_unread: bool,
+    /// **The chats on a pool's runner whose hook has asked the app for its messages** (#9718):
+    /// the ones a message's text reaches. In memory alone: a chat asks at each turn.
+    asks_for_messages: HashSet<u32>,
     /// The questions closed unanswered and not said yet ([`Talk::take_closed_unanswered`]).
     closed_unanswered: Vec<ClosedUnanswered>,
     /// By task, each step of a question not yet written ([`Talk::take_trail`]).
@@ -465,6 +468,24 @@ pub struct Delivery {
     /// The name the person sees it under.
     pub name: String,
     pub state: Delivered,
+    /// **Why purlis could not say, as it was sent, that the chat would be handed its text**
+    /// (#9718), of a follow-up that was left for it. A field and no state of its own, so an
+    /// older purlis still reads the state it knows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub not_handed: Option<String>,
+}
+
+impl Delivery {
+    /// What became of it there, as its sender is told.
+    pub fn say(&self) -> String {
+        match (&self.state, &self.not_handed) {
+            (Delivered::Delivered, Some(why)) => format!(
+                "kept, and not known to be handed over: {}",
+                crate::shown::one_line(why, crate::shown::NO_CLIP)
+            ),
+            (state, _) => state.say(),
+        }
+    }
 }
 
 /// What became of a message for one chat.
@@ -524,10 +545,10 @@ pub fn records_text(records: &[Record]) -> Option<String> {
                 .iter()
                 .map(|to| {
                     let state = match (&to.state, record.instruction) {
-                        (Delivered::Delivered, Some(_)) => {
+                        (Delivered::Delivered, Some(_)) if to.not_handed.is_none() => {
                             "delivered, not acknowledged yet".to_owned()
                         }
-                        (state, _) => state.say(),
+                        _ => to.say(),
                     };
                     let chat = if to.chat == 0 {
                         String::new()
@@ -2155,9 +2176,22 @@ impl Talk {
         self.save();
     }
 
+    /// Chat `chat`, on a pool's runner, asked for its messages (#9718): its turns are handed
+    /// their text.
+    pub fn asked_for_messages(&mut self, chat: u32) {
+        self.asks_for_messages.insert(chat);
+    }
+
+    /// Whether chat `chat`, on a pool's runner, has asked for its messages in this run.
+    pub fn asks_for_messages(&self, chat: u32) -> bool {
+        self.asks_for_messages.contains(&chat)
+    }
+
     /// Chat `old` is now `new`, the same chat started again under a new number: its question
     /// and its counts follow it.
     pub fn followed(&mut self, old: u32, new: u32) {
+        // Its new run's hook says so itself: it may be another purlis's.
+        self.asks_for_messages.remove(&old);
         if let Some(question) = self.questions.remove(&old) {
             self.questions.insert(new, question);
         }
@@ -2211,6 +2245,7 @@ impl Talk {
     /// Chat `chat` has closed: nothing is remembered of it.
     pub fn forget(&mut self, chat: u32) {
         self.close_question(chat);
+        self.asks_for_messages.remove(&chat);
         if let Some(known) = self.known.remove(&chat) {
             self.unclaimed.remove(&known.key);
         }
@@ -2477,6 +2512,23 @@ pub fn waiting(root: &Path, chat: u32) -> Vec<(String, Message)> {
         .filter_map(|name| {
             let read = std::fs::read_to_string(dir.join(&name)).ok()?;
             Some((name, sound(&read)?))
+        })
+        .collect()
+}
+
+/// The most bytes of messages one answer to a chat's hook carries: inside the most one line of
+/// the hook channel may be.
+const IN_ONE_ANSWER: usize = 6 * crate::handoff::FIRST_MESSAGE_MAX_BYTES;
+
+/// [`waiting`], as many as one answer of the app's carries (#9718), oldest first and never one
+/// past another: the rest wait for the turn after.
+pub fn waiting_in_one_answer(root: &Path, chat: u32) -> Vec<(String, Message)> {
+    let mut bytes = 0;
+    waiting(root, chat)
+        .into_iter()
+        .take_while(|one| {
+            bytes += serde_json::to_string(one).map_or(IN_ONE_ANSWER, |json| json.len()) + 1;
+            bytes <= IN_ONE_ANSWER
         })
         .collect()
 }

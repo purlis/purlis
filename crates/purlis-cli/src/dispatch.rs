@@ -1190,6 +1190,7 @@ struct SentTo {
     name: String,
     instruction: Option<u32>,
     not_woken: Option<String>,
+    not_handed: Option<String>,
 }
 
 /// The app's answer to a message it delivered.
@@ -1199,11 +1200,13 @@ fn sent_to(answered: Answered) -> Result<SentTo, CliError> {
             to,
             instruction,
             not_woken,
+            not_handed,
             ..
         } => Ok(SentTo {
             name: purlis_core::personas::one_line(&to),
             instruction,
             not_woken,
+            not_handed,
         }),
         _ => Err(not_asked_for("message")),
     }
@@ -1271,6 +1274,7 @@ fn told_text(to: u32, sent: SentTo) -> String {
         name,
         instruction,
         not_woken,
+        not_handed,
     } = sent;
     let number = instruction
         .map(|number| format!(" {}", acknowledged_by(number)))
@@ -1281,6 +1285,13 @@ fn told_text(to: u32, sent: SentTo) -> String {
              hibernated, and the last wake purlis tried was refused ({}); purlis tries again for \
              this tell. If `purlis dispatch wait {to}` still answers hibernated, it reads the \
              message at its next wake: the person's Resume on its tab, or a later tell.{number}",
+            why.trim_end_matches('.')
+        );
+    }
+    if let Some(why) = not_handed {
+        return format!(
+            "{SAYS} follow-up kept for '{name}' (chat {to}), quoted as data from this chat, and \
+             purlis can't say the task will be handed its text: {}.{number}",
             why.trim_end_matches('.')
         );
     }
@@ -1313,7 +1324,7 @@ pub fn tell_all(via: Via, text: &str) -> Result<String, CliError> {
                 "'{}' (chat {}) {}",
                 purlis_core::personas::one_line(&to.name),
                 to.chat,
-                to.state.say()
+                to.say()
             )
         })
         .collect();
@@ -1863,6 +1874,11 @@ impl Messages {
 ///
 /// Inside the chat's sandbox, where no app can be reached, nothing is handed and they wait for a
 /// turn the app answers, as the reports do (#7178).
+///
+/// **Where none waits on this disk, the app is asked for them** (#9718): it leaves them on its
+/// own machine, and a chat on a pool's runner works in that runner's copy of the project, where
+/// nothing is left. It hands them over with nothing taken, so an answer that comes too late
+/// loses none.
 pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
     let an_app_is_there = || {
         crate::hookwait::asked(|| the_app().is_some())
@@ -1876,8 +1892,47 @@ pub fn messages(root: &std::path::Path, chat: u32) -> Messages {
             names: Vec::new(),
         };
     }
-    let (names, said) = dispatchtalk::waiting(root, chat).into_iter().unzip();
+    let by_the_app = || {
+        crate::hookwait::asked(the_app_s_messages)
+            .answer()
+            .flatten()
+    };
+    let (names, said) = here_or_at_the_app(root, chat, by_the_app)
+        .into_iter()
+        .unzip();
     Messages { said, chat, names }
+}
+
+/// Messages waiting for a chat, each with its file's name.
+type Named = Vec<(String, dispatchtalk::Message)>;
+
+/// The messages waiting for chat `chat` on this disk; where there are none, `by_the_app`'s.
+fn here_or_at_the_app(
+    root: &std::path::Path,
+    chat: u32,
+    by_the_app: impl FnOnce() -> Option<Named>,
+) -> Named {
+    let here = dispatchtalk::waiting(root, chat);
+    if here.is_empty() {
+        return by_the_app().unwrap_or_default();
+    }
+    here
+}
+
+/// The ask [`messages`] makes where nothing waits on its own disk.
+fn the_app_s_messages() -> Option<Named> {
+    let (mut asking, chat) = the_app()?;
+    let asked = Ask::Task(Box::new(Asked {
+        chat,
+        what: What::Messages,
+    }));
+    match asking.ask(&asked, A_HOOK_WAITS) {
+        Ok(Answer::Task(answered)) => match *answered {
+            Answered::Messages { waiting } => Some(waiting),
+            _ => None,
+        },
+        _ => None,
+    }
 }
 
 /// **What this chat's router points `prompt` at** (SK-15c): asked of the app that started the

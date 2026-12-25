@@ -11437,6 +11437,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -11447,6 +11448,7 @@ fn told(to: &str, number: u32) -> Answer {
         to: to.to_owned(),
         instruction: Some(number),
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -13488,6 +13490,9 @@ mod task_questions;
 
 /// A task's question on its route from a pool's runner (#4560).
 mod task_questions_on_runners;
+
+/// A follow-up to a task on a pool's runner arrives with its text (#9718).
+mod follow_ups_to_runners;
 
 /// A message a chat on a pool's runner queued there, carried by the runner's host (#4804).
 mod carried_from_runners;

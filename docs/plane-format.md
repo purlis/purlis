@@ -5236,7 +5236,8 @@ before it is stored.
   and the next turn is handed it again. Where no app can be reached, a hook outside the sandbox
   takes them itself. The same `userpromptsubmit` hook reads `said-<n>/`
   (`dispatchtalk::waiting`), and the app takes those once printed (`TookMessages`,
-  `dispatchtalk::took`).
+  `dispatchtalk::took`). Where none waits there it asks the app for them (`Messages`, #9718),
+  because `said-<n>/` is on the app's machine and a chat on a pool's runner reads its runner's.
   **Sealed:** each report's file carries `seal`, an HMAC-SHA256 under the plane's
   `fingerprint.key` of the report, its folder and its file's name, which only the app can make.
   A report whose seal does not hold where it waits is handed as a chat's words alone: its
@@ -9214,6 +9215,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   `purlis_core::dispatchtalk::Talk`. Keyed by each chat's id, which a restart keeps: what became
   of the messages a chat sent lately, its instruction numbers, and (#4553, ADR 0107) **each task's
   open question**.
+  - A chat a follow-up was for, in an entry of `records`, may carry `not_handed` (#9718): why
+    purlis could not say, as it was sent, that a chat on a pool's runner would be handed its text.
   - An entry of `questions` is `number`, `task` (by number), `text`, `asker` (the chat asked, by number), `standing`
     (`with_asking_chat`, or `reached_person` with `why`: `passed_on`, `no_reply` or `asker_gone`,
     `at`, and the asking chat's one-line `note`), `file` (the file's name in that chat's

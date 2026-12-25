@@ -165,6 +165,11 @@ pub enum What {
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
     TookHandbacks { folder: String, names: Vec<String> },
+    /// **The messages waiting for this chat** (#9718), read and left where they are: asked by the
+    /// chat's own hook as its turn begins, where none waits on its own disk. The app leaves a
+    /// message on its own machine, which a chat on a pool's runner does not read. It names no
+    /// chat: what is handed over is what waits for the chat whose token the line carries.
+    Messages,
     /// **The turn has read the messages named `names`** waiting for this chat
     /// ([`crate::dispatchtalk::waiting`]): the app takes them off disk, and says which it took.
     TookMessages { names: Vec<String> },
@@ -193,6 +198,12 @@ pub enum Answered {
     /// The reports a [`What::TookHandbacks`] named that the app took, and which of those it
     /// wrote.
     Took { taken: crate::handback::Taken },
+    /// The messages waiting for this chat, oldest first, each with its file's name
+    /// ([`What::Messages`]): as many as one answer carries
+    /// ([`crate::dispatchtalk::waiting_in_one_answer`]).
+    Messages {
+        waiting: Vec<(String, crate::dispatchtalk::Message)>,
+    },
     /// The messages a [`What::TookMessages`] named that the app took.
     TookMessages { taken: Vec<String> },
     /// The asking chat's tasks, oldest first.
@@ -239,6 +250,10 @@ pub enum Answered {
         /// it is still hibernated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
+        /// **A tell whose text purlis cannot say the task will be handed** (#9718): why, in the
+        /// app's words. The tell is kept for the task's next turn all the same.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_handed: Option<String>,
     },
     /// One follow-up went to every live task of this chat (#3904): instruction `instruction`,
     /// and what became of it at each.

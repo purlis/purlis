@@ -701,6 +701,16 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             });
             task(Answered::Took { taken })
         }
+        // The messages waiting for this chat, and no other's (#9718): read, and kept until it
+        // says it has them. What a chat on a pool's runner cannot read on its own disk.
+        What::Messages => {
+            if crate::hooks::heard_from_a_pool().is_some() {
+                ledger(held).talk.asked_for_messages(asker);
+            }
+            task(Answered::Messages {
+                waiting: dispatchtalk::waiting_in_one_answer(held.root(), asker),
+            })
+        }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
             let taken = purlis_core::dispatchtalk::took(held.root(), asker, names);
@@ -847,7 +857,7 @@ impl<'a> RunningLimits<'a> {
 /// a restart of the app. A chat with none is keyed for this run of the app alone, never by its
 /// number alone: a later run reuses numbers, and an acknowledgement must never match an
 /// instruction another chat was sent under the same number.
-fn key(held: &Held, chat: u32) -> String {
+pub(crate) fn key(held: &Held, chat: u32) -> String {
     static RUN: std::sync::OnceLock<u128> = std::sync::OnceLock::new();
     crate::dispatches::chat_ref(held, chat)
         .and_then(|chat| chat.id)
@@ -893,8 +903,8 @@ fn record_with(
     instruction: Option<u32>,
     to_all: bool,
     to: Vec<(u32, String, dispatchtalk::Delivered)>,
-) {
-    let to = to
+) -> Vec<dispatchtalk::Delivery> {
+    let to: Vec<dispatchtalk::Delivery> = to
         .into_iter()
         .map(|(chat, name, state)| dispatchtalk::Delivery {
             chat,
@@ -904,9 +914,13 @@ fn record_with(
                 key(held, chat)
             },
             name,
+            not_handed: (kind == Kind::FollowUp && state == dispatchtalk::Delivered::Delivered)
+                .then(|| why_not_handed(held, chat))
+                .flatten(),
             state,
         })
         .collect();
+    let recorded = to.clone();
     let sender = key(held, sender);
     ledger(held).talk.record(
         &sender,
@@ -919,6 +933,7 @@ fn record_with(
             queued: false,
         },
     );
+    recorded
 }
 
 /// A follow-up from chat `asker` to task `to`: refused unless `asker` dispatched it and it is
@@ -931,7 +946,7 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
         .hibernated()
         .of(to)
         .and_then(|_| held.hibernated().why_not_woken(to));
-    record_with(
+    let sent = record_with(
         held,
         asker,
         Kind::FollowUp,
@@ -944,7 +959,32 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
         to: name,
         instruction: Some(number),
         not_woken,
+        not_handed: sent.into_iter().find_map(|to| to.not_handed),
     }))
+}
+
+/// **Why purlis cannot say chat `to` will be handed the text of a follow-up left for it**
+/// (#9718), or `None` where it can. A message waits on this machine: a chat here reads it off
+/// disk, and one on a pool's runner asks for it over its link as its turn begins. So one whose
+/// link is down is told nothing yet, and one whose hook never asked may be of a purlis too old
+/// to.
+fn why_not_handed(held: &Held, to: u32) -> Option<String> {
+    let pool = held.chats().pool_of(to)?;
+    if held.chats().sessions().reconnecting().contains(&to) {
+        return Some(format!(
+            "the link to pool {pool}'s runner, where it runs, is down. It is handed the message \
+             at its next turn once the link is back"
+        ));
+    }
+    if ledger(held).talk.asks_for_messages(to) {
+        return None;
+    }
+    Some(format!(
+        "it runs on pool {pool}'s runner, and has not asked this app for its messages since the \
+         app started. On a runner whose purlis is too old to ask, it is told that a message came \
+         and never its text, until the person presses Update runner on the pool's page. An \
+         answer to a question the task asks does reach it with its text"
+    ))
 }
 
 /// The tasks of chat `asker` a `tell --all` is for: listed under it, not finished, and not one
@@ -1002,18 +1042,9 @@ fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
             why.join("; ")
         ));
     }
-    record_with(held, asker, Kind::FollowUp, Some(number), true, to.clone());
     Ok(task(Answered::SentAll {
         instruction: number,
-        to: to
-            .into_iter()
-            .map(|(chat, name, state)| dispatchtalk::Delivery {
-                chat,
-                key: key(held, chat),
-                name,
-                state,
-            })
-            .collect(),
+        to: record_with(held, asker, Kind::FollowUp, Some(number), true, to),
     }))
 }
 
@@ -1499,6 +1530,7 @@ fn records(held: &Held, sender: u32) -> Vec<dispatchtalk::Record> {
             to_all,
             to: to
                 .map(|chat| dispatchtalk::Delivery {
+                    not_handed: None,
                     chat,
                     key: String::new(),
                     name: if chat == 0 {
@@ -2021,6 +2053,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
         to,
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -2091,6 +2124,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         to: name,
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 

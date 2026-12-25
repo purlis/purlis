@@ -288,6 +288,7 @@ fn a_tell_to_a_task_whose_last_wake_was_refused_says_it_tries_again_and_how_to_s
             name: "builder".to_owned(),
             instruction: Some(4),
             not_woken: Some("the kill switch is thrown.".to_owned()),
+            not_handed: None,
         },
     );
     assert!(
@@ -428,4 +429,50 @@ fn a_take_is_left_to_an_app_that_is_full_or_slow_and_done_here_where_it_refuses_
     assert!(is_the_app_s(None), "still being said");
     assert!(!is_the_app_s(Some(Some(&no("not this chat's")))), "refused");
     assert!(!is_the_app_s(Some(None)), "gone");
+}
+
+/// #9718: a tell whose text may never reach the task is not said to be sent.
+#[test]
+fn a_tell_whose_text_may_not_be_handed_over_says_so_and_never_that_it_was_sent() {
+    let said = super::told_text(
+        12,
+        super::SentTo {
+            name: "builder".to_owned(),
+            instruction: Some(4),
+            not_woken: None,
+            not_handed: Some("the link is down.".to_owned()),
+        },
+    );
+    assert!(
+        said.contains("purlis can't say the task will be handed its text: the link is down. "),
+        "{said}"
+    );
+    assert!(said.contains("follow-up kept for 'builder'"), "{said}");
+    assert!(said.contains("instruction 4"), "{said}");
+    assert!(!said.contains("follow-up sent"), "{said}");
+}
+
+/// #9718: what waits on the app's machine reaches a chat whose own disk, a runner's, has none;
+/// a chat that finds its messages on its own disk asks the app nothing.
+#[test]
+fn a_turn_is_handed_the_messages_on_the_app_s_disk_where_its_own_has_none() {
+    use purlis_core::dispatchtalk::{Kind, Message, leave, waiting};
+    let (app_s, runner_s) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let message = Message {
+        kind: Kind::FollowUp,
+        from: "steward 1".to_owned(),
+        chat: 1,
+        text: "Check your build.\nThen the docs.".to_owned(),
+        instruction: Some(496),
+    };
+    leave(app_s.path(), 9, &message).expect("left");
+
+    let on_a_runner =
+        super::here_or_at_the_app(runner_s.path(), 9, || Some(waiting(app_s.path(), 9)));
+    let texts: Vec<&Message> = on_a_runner.iter().map(|(_, one)| one).collect();
+    assert_eq!(texts, [&message]);
+
+    let here = super::here_or_at_the_app(app_s.path(), 9, || panic!("it asked the app"));
+    assert_eq!(here, on_a_runner);
+    assert!(super::here_or_at_the_app(runner_s.path(), 9, || None).is_empty());
 }
