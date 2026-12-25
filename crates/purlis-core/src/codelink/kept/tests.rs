@@ -119,6 +119,29 @@ fn kept_bundles_keep_to_the_disk_bound_oldest_first() {
     assert_eq!(held, [PathBuf::from("/b"), PathBuf::from("/c")]);
 }
 
+/// #10463: a bundle is kept up to the most bytes kept here and not a byte past it, and one too
+/// large leaves nothing of the send before it either.
+#[test]
+fn a_bundle_is_kept_up_to_the_disk_bound_and_not_past_it() {
+    let kept = kept();
+    let keep = |store: &Store, bytes: u64| {
+        let bundle = kept.bundle(bytes);
+        store
+            .keep(web("/p"), "01", &carries("a"), &bundle, at(0))
+            .unwrap();
+        store.keeps(web("/p"))
+    };
+    assert!(!kept.store.keeps(web("/p")), "nothing was sent");
+
+    assert!(keep(&kept.store, 10));
+    assert!(!kept.store.keeps(web("/q")), "another project's");
+    assert!(!keep(&kept.store, MOST_BYTES + 1));
+
+    let small = kept.store.clone().at_most(10);
+    assert!(keep(&small, 10));
+    assert!(!keep(&small, 11));
+}
+
 /// R-078: what a link that was down is told of later.
 #[test]
 fn a_drop_the_link_could_not_carry_is_kept_for_its_runner() {

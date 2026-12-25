@@ -51,10 +51,18 @@ fn run(program: &[seccompiler::sock_filter], data: &[u8]) -> u32 {
 /// What every filter the chat applies returns for a call, the strongest first, as the kernel
 /// ranks actions.
 fn verdict(nr: i64, args: [u64; 6]) -> u32 {
+    verdict_of(nr, args, false)
+}
+
+/// The same, where the supervisor judges the chat's signals (`signals`).
+fn verdict_of(nr: i64, args: [u64; 6], signals: bool) -> u32 {
     let data = data(u32::try_from(nr).expect("a call number"), args);
     let mut all: Vec<Vec<seccompiler::sock_filter>> = refused().expect("compiled");
+    if signals {
+        all.push(owners_refused().expect("compiled"));
+    }
     all.push(
-        supervised()
+        supervised(signals)
             .expect("compiled")
             .into_iter()
             .map(|it| seccompiler::sock_filter {
@@ -79,6 +87,7 @@ fn errno(code: i32) -> u32 {
 fn every_file_call_a_path_decides_goes_to_the_supervisor() {
     for nr in [
         libc::SYS_openat,
+        libc::SYS_openat2,
         libc::SYS_mkdirat,
         libc::SYS_renameat2,
         libc::SYS_linkat,
@@ -224,7 +233,17 @@ fn the_wraps_own_filters_leave_namespaces_to_the_machine() {
         verdict(libc::SYS_unshare, [user, 0, 0, 0, 0, 0]),
         libc::SECCOMP_RET_ALLOW
     );
-    assert_eq!(verdict(libc::SYS_clone3, [0; 6]), libc::SECCOMP_RET_ALLOW);
+    assert_eq!(
+        verdict(libc::SYS_clone, [user | 17, 0, 0, 0, 0, 0]),
+        libc::SECCOMP_RET_ALLOW
+    );
+}
+
+/// `clone3` starts a process in any control group of the user's (`CLONE_INTO_CGROUP`), its flags
+/// in memory no filter reads. It is answered as by a kernel without it, for every chat (#10268).
+#[test]
+fn no_chat_starts_a_process_in_another_control_group() {
+    assert_eq!(verdict(libc::SYS_clone3, [0; 6]), errno(libc::ENOSYS));
 }
 
 #[test]
@@ -244,4 +263,82 @@ fn a_program_held_to_named_folders_makes_no_file_in_memory() {
     // And it is the one call this filter names.
     let other = data(u32::try_from(libc::SYS_read).expect("a call number"), args);
     assert_eq!(run(&held, &other), libc::SECCOMP_RET_ALLOW);
+}
+
+/// Ruling 10 on #7180 (#10268): where Landlock has no scope for signals, every call that sends one
+/// is the supervisor's, and so is each way to say who a descriptor's signals go to: with `O_ASYNC`
+/// and `F_SETSIG` the kernel sends that process any signal at all.
+#[test]
+fn a_signal_is_the_supervisors_only_where_landlock_does_not_hold_it() {
+    let own = |command: i32| [3, u64::try_from(command).expect("a command"), 1, 0, 0, 0];
+    let calls = [
+        (libc::SYS_kill, [1, 9, 0, 0, 0, 0]),
+        (libc::SYS_tkill, [1, 9, 0, 0, 0, 0]),
+        (libc::SYS_tgkill, [1, 1, 9, 0, 0, 0]),
+        (libc::SYS_rt_sigqueueinfo, [1, 9, 0, 0, 0, 0]),
+        (libc::SYS_rt_tgsigqueueinfo, [1, 1, 9, 0, 0, 0]),
+        (libc::SYS_pidfd_send_signal, [3, 9, 0, 0, 0, 0]),
+        (libc::SYS_fcntl, own(libc::F_SETOWN)),
+    ];
+    for (nr, args) in calls {
+        assert_eq!(
+            verdict_of(nr, args, true),
+            libc::SECCOMP_RET_USER_NOTIF,
+            "call {nr}"
+        );
+        assert_eq!(verdict(nr, args), libc::SECCOMP_RET_ALLOW, "call {nr}");
+    }
+    let by_structure = [
+        (
+            libc::SYS_fcntl,
+            [
+                0,
+                libc::F_SETFL as u64,
+                (libc::O_ASYNC | libc::O_NONBLOCK) as u64,
+                0,
+                0,
+                0,
+            ],
+        ),
+        (libc::SYS_ioctl, own(0x5452)),
+        (libc::SYS_fcntl, own(15)),
+        (libc::SYS_ioctl, own(0x8901)),
+        (libc::SYS_ioctl, own(0x8902)),
+    ];
+    for (nr, args) in by_structure {
+        assert_eq!(verdict_of(nr, args, true), errno(libc::EPERM), "{args:?}");
+        // What the upper half of the command holds does not steer it past.
+        let mut high = args;
+        high[1] |= 1 << 32;
+        assert_eq!(verdict_of(nr, high, true), errno(libc::EPERM), "{high:?}");
+        assert_eq!(verdict(nr, args), libc::SECCOMP_RET_ALLOW, "{args:?}");
+    }
+    for command in [libc::F_GETFL, libc::F_SETFL, libc::F_SETFD, libc::F_GETOWN] {
+        assert_eq!(
+            verdict_of(libc::SYS_fcntl, own(command), true),
+            libc::SECCOMP_RET_ALLOW,
+            "fcntl {command}"
+        );
+    }
+    // Every file call is still the supervisor's.
+    assert_eq!(
+        verdict_of(libc::SYS_openat, [0; 6], true),
+        libc::SECCOMP_RET_USER_NOTIF
+    );
+}
+
+/// #10268: a CPU limit set on another process ends it, as a signal would, at every Landlock.
+#[test]
+fn a_chat_sets_its_own_limits_and_no_other_process_s() {
+    let set = |pid: u64, new: u64| verdict(libc::SYS_prlimit64, [pid, 0, new, 0, 0, 0]);
+    assert_eq!(set(0, 0x7fff_0000), libc::SECCOMP_RET_ALLOW, "its own");
+    assert_eq!(set(77, 0), libc::SECCOMP_RET_ALLOW, "asked, not set");
+    assert_eq!(set(77, 0x7fff_0000), errno(libc::EPERM));
+    // An address whose low half is zero is one all the same.
+    assert_eq!(set(77, 1 << 32), errno(libc::EPERM));
+    assert_eq!(
+        set(1 << 32, 1 << 32),
+        libc::SECCOMP_RET_ALLOW,
+        "0, to the kernel"
+    );
 }

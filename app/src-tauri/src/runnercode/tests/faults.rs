@@ -34,6 +34,7 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
+use purlis_core::codelink::kept::Store;
 use purlis_host::{Hosting, Relay};
 use purlis_session_protocol::hostlink::{Down, Linked, Links};
 use purlis_session_protocol::link::{self, ProvenDevice};
@@ -118,6 +119,11 @@ pub(super) struct Faults {
     stands: Mutex<Stands>,
     /// How many times the window asked the connector how the runner stands.
     asked: AtomicUsize,
+    /// Where a link the window opens keeps the bundles of its sends (#10411): nowhere, unless a
+    /// test says.
+    keeps_code: Mutex<Option<Store>>,
+    /// Every byte that went toward the runner, over all of its links.
+    went: Arc<AtomicU64>,
 }
 
 impl Faults {
@@ -130,6 +136,8 @@ impl Faults {
             down: Mutex::new(Downed::default()),
             stands: Mutex::new(Stands::Running),
             asked: AtomicUsize::new(0),
+            keeps_code: Mutex::new(None),
+            went: Arc::default(),
         })
     }
 
@@ -188,7 +196,8 @@ impl Faults {
         };
         let (relays, relays_far) = tokio::io::duplex(1 << 20);
         let (runners_far, runners) = tokio::io::duplex(1 << 20);
-        tokio::spawn(a_line(relays_far, runners_far, Arc::clone(&self.left), cut));
+        let (left, went) = (Arc::clone(&self.left), Arc::clone(&self.went));
+        tokio::spawn(a_line(relays_far, runners_far, left, went, cut));
         let (link, served) = tokio::join!(
             link::connect_as_a_device(relays, Speaks::new([self.peer])),
             link::serve_as_a_device(runners, session::speaks(), ProvenDevice::stand_in())
@@ -302,6 +311,21 @@ impl Faults {
         })
     }
 
+    /// **Each project link the window opens from now on keeps its bundles in `store`** (#10411),
+    /// as one to a pool does outside tests.
+    pub(super) fn keeps_code_in(&self, store: Store) {
+        *self.keeps_code.lock().unwrap() = Some(store);
+    }
+
+    /// How many bytes went toward the runner so far, over all of its links.
+    pub(super) fn went(&self) -> u64 {
+        self.went.load(Ordering::SeqCst)
+    }
+
+    pub(super) fn keeps_code(&self) -> Option<Store> {
+        self.keeps_code.lock().unwrap().clone()
+    }
+
     /// How many times the window asked the connector.
     pub(super) fn asked(&self) -> usize {
         self.asked.load(Ordering::SeqCst)
@@ -362,6 +386,7 @@ async fn a_line(
     relays: tokio::io::DuplexStream,
     runners: tokio::io::DuplexStream,
     left: Arc<AtomicU64>,
+    went: Arc<AtomicU64>,
     cut: Arc<Notify>,
 ) {
     let (mut from_relay, mut to_relay) = tokio::io::split(relays);
@@ -395,6 +420,7 @@ async fn a_line(
             if to_runner.write_all(&chunk[..may]).await.is_err() {
                 return;
             }
+            went.fetch_add(may as u64, Ordering::SeqCst);
             if cut {
                 return;
             }
