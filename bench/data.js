@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798189584984,
+  "lastUpdate": 1798195760455,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86268,6 +86268,48 @@ window.BENCHMARK_DATA = {
             "value": 101.979676,
             "unit": "ms",
             "extra": "median of 5 runs: 101.200, 101.871, 101.980, 102.010, 102.192 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "55c2cd9c6f3667b79399a83bd332d46dcdc6990a",
+          "message": "Phone: mark an Inbox ask seen, or snooze it, with a swipe (#10102) (#10434)\n\n* Phone: tests for marking an Inbox ask seen or snoozed (red, #10102)\n\nThe phone's Inbox draws no marks and offers none, and the iPhone app's bridge\nrefuses to make one, so these fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN06EB8D2HTXGKMKN08BH90\nPurlis-Persona: steward\n\n* Phone: mark an Inbox ask seen, or snooze it, with a swipe (#10102)\n\nAn ask's row in the phone's Inbox is marked seen by a swipe left and snoozed,\nfor an hour or until tomorrow, by a swipe right. Both are in the row's menu.\nThe computer keeps the marks, so a seen ask has a badge and a snoozed one is\nlisted apart whichever client marked it. The iPhone app's bridge now makes a\nmark, of an ask as it is shown.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN06EB8D2HTXGKMKN08BH90\nPurlis-Persona: steward\n\n* Phone stories: wait for the row's menu to be drawn (#10102)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN06EB8D2HTXGKMKN08BH90\nPurlis-Persona: steward\n\n* Phone stories: the snooze sheet in a phone's window, and the marked Inbox's pictures (#10102)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN06EB8D2HTXGKMKN08BH90\nPurlis-Persona: steward\n\n* Phone stories: the snooze sheet's pictures, as CI drew them (#10102)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN06EB8D2HTXGKMKN08BH90\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T10:02:51Z",
+          "tree_id": "3e7f830cbf3663ac75438573737f1cae333ef9c6",
+          "url": "https://github.com/purlis/purlis/commit/55c2cd9c6f3667b79399a83bd332d46dcdc6990a"
+        },
+        "date": 1798195740985,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5553950000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.532, 0.552, 0.555, 0.564, 0.571 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5721895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.531, 16.534, 16.572, 16.652, 16.698 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.672368,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.508, 102.072, 102.672, 103.006, 103.044 ms"
           }
         ]
       }
