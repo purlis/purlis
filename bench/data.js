@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798202536025,
+  "lastUpdate": 1798205009371,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86436,6 +86436,48 @@ window.BENCHMARK_DATA = {
             "value": 103.74603400000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.373, 102.077, 103.746, 104.006, 104.472 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2c0093fbcb96716b2132a887a65b2c07b639ff66",
+          "message": "A parent merges its running child's head, and a held merge names its rule (#9745) (#10447)\n\n* WIP: a held merge says which rule held it (#9745), tests not run yet\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A parent merges its running child's head under guards.merge = log (#9745)\n\nThe person's ruling of 2026-12-25, option B; ADR 0128 amended. The running\ntask's tip is a source of its own that only a merge reads, so a push to its\nbranch stays refused.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Take in the security review of the running child's merge (#9745)\n\nThe pool test sends the merge through the closures production uses. The\nheld merge's words say only what is known. Tests cover lineage denied and a\ntorn record. The docs say the parent merges from this desktop.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Correct what two held-merge tests expect of the 403 (#9745)\n\nOne GraphQL shape is answered at more length than the fixture's word, and a merge\npinned to the old tip is held for its pin before the moved branch is looked at.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Say 'purlis has no record' in the held merge's 403 (#9745)\n\n'purlis holds no' reads as a command to the test that checks every command a\nmessage names.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T12:38:07Z",
+          "tree_id": "3844ecdab20417dbd4a5db7eed1e39b6c653ce02",
+          "url": "https://github.com/purlis/purlis/commit/2c0093fbcb96716b2132a887a65b2c07b639ff66"
+        },
+        "date": 1798204989528,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.671076,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.642, 0.656, 0.671, 0.672, 0.678 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.468807,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.344, 16.401, 16.469, 16.492, 16.501 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.013205,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.814, 101.438, 102.013, 102.370, 102.517 ms"
           }
         ]
       }
