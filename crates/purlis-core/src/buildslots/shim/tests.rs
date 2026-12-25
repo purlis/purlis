@@ -133,6 +133,7 @@ fn asked_of(host: impl FnOnce(UnixStream) + Send + 'static) -> Option<(usize, Ho
             reconnects_for: Duration::from_millis(100),
             first_answer_within: Duration::from_millis(300),
             quiet_at_most: Duration::from_millis(900),
+            still_waits_every: STILL_WAITS_EVERY,
         };
         let asked = ask(
             Some(&mut asking),
@@ -376,6 +377,7 @@ fn a_waiter_keeps_waiting_while_the_host_speaks_and_gives_up_on_its_silence() {
             reconnects_for: Duration::from_millis(100),
             first_answer_within: Duration::from_secs(5),
             quiet_at_most: Duration::from_millis(1500),
+            still_waits_every: STILL_WAITS_EVERY,
         };
         let asked = ask(
             Some(&mut asking),
@@ -420,4 +422,249 @@ fn a_waiter_keeps_waiting_while_the_host_speaks_and_gives_up_on_its_silence() {
     );
     assert_eq!((width, how), (2, How::Unslotted));
     assert!(why.unwrap_or_default().contains("said nothing"));
+}
+
+/// Asks as [`asked_of`] does, with a build that says it still waits every `still`: what it said
+/// and what the asking came to.
+fn said_by(
+    still: Duration,
+    host: impl FnOnce(UnixStream) + Send + 'static,
+) -> (Vec<String>, Asked) {
+    let (mine, theirs) = UnixStream::pair().unwrap();
+    let hosting = std::thread::spawn(move || host(theirs));
+    let mut mine = Some(mine);
+    let mut connect = move || mine.take();
+    let mut said = Vec::new();
+    let asked = ask(
+        Some(&mut Asking {
+            connect: &mut connect,
+            chat: 1,
+            token: None,
+            reconnects_for: Duration::from_millis(100),
+            first_answer_within: Duration::from_secs(5),
+            quiet_at_most: Duration::from_secs(5),
+            still_waits_every: still,
+        }),
+        Label::of("cargo test"),
+        Shape::of(12),
+        &mut |line| said.push(line.to_owned()),
+    );
+    hosting.join().unwrap();
+    (said, asked)
+}
+
+fn place_line() -> Vec<u8> {
+    Said::Place {
+        place: 1,
+        held: 3,
+        slots: 3,
+    }
+    .line()
+}
+
+/// **A build whose place does not change says that it still waits** (#10468): the host repeats
+/// the place each minute, and a log that ended at the first one read the same as a dead build's.
+#[test]
+fn a_build_held_at_one_place_says_again_that_it_waits() {
+    let holds = |mut host: UnixStream| {
+        for _ in 0..4 {
+            host.write_all(&place_line()).unwrap();
+            std::thread::sleep(Duration::from_millis(60));
+        }
+        host.write_all(&Said::Granted { granted: 4 }.line())
+            .unwrap();
+    };
+    let still = |said: &[String]| {
+        said.iter()
+            .filter(|line| line.contains("still waiting for a build slot after"))
+            .count()
+    };
+    let (said, asked) = said_by(Duration::from_millis(50), holds);
+    assert_eq!(asked.how, How::Slotted);
+    assert!(still(&said) >= 1, "{said:#?}");
+    assert!(
+        said.iter()
+            .any(|line| line.contains("1st in line, 3 of 3 slots held")
+                && line.contains("20 minutes")),
+        "{said:#?}"
+    );
+    // Within the span, a repeated place is not said again.
+    let (said, _) = said_by(Duration::from_secs(600), holds);
+    assert_eq!(still(&said), 0, "{said:#?}");
+}
+
+/// A build of `program` with `args`, in `temp`.
+fn a_build(temp: &Path, program: &str, args: &[&str], forwards_signals: bool) -> Build {
+    Build {
+        program: program.into(),
+        args: args.iter().map(OsString::from).collect(),
+        then: None,
+        label: Label::of("cargo test"),
+        temp: temp.to_owned(),
+        shape: Shape::of(12),
+        jobs: None,
+        forwards_signals,
+        holds_build_output: false,
+        still_runs_every: STILL_RUNS_EVERY,
+    }
+}
+
+/// **A build that waited and then goes on with no slot always says so** (#10468), though its
+/// chat was told once before that it builds unslotted: its log would end at its place in line.
+#[test]
+fn a_build_that_waited_says_it_goes_on_unslotted_though_its_chat_was_told_before() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join(TOLD_UNSLOTTED), "").unwrap();
+    let build = a_build(temp.path(), "/usr/bin/true", &[], false);
+    let (mine, mut theirs) = UnixStream::pair().unwrap();
+    theirs.write_all(&place_line()).unwrap();
+    let hosting = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(200));
+        drop(theirs);
+    });
+    let mut mine = Some(mine);
+    let mut connect = move || mine.take();
+    let mut said = Vec::new();
+    let ended = run(
+        &build,
+        Some(&mut Asking {
+            connect: &mut connect,
+            chat: 1,
+            token: None,
+            reconnects_for: Duration::from_millis(100),
+            first_answer_within: Duration::from_secs(5),
+            quiet_at_most: Duration::from_secs(5),
+            still_waits_every: STILL_WAITS_EVERY,
+        }),
+        &mut |line| said.push(line.to_owned()),
+    );
+    hosting.join().unwrap();
+    assert_eq!(ended, Ended::Exited(0));
+    assert!(
+        said.iter().any(|line| line.contains("the app went away")),
+        "{said:#?}"
+    );
+    // One that never waited, in a chat told before, still says nothing.
+    let mut said = Vec::new();
+    run(&build, None, &mut |line| said.push(line.to_owned()));
+    assert_eq!(said, Vec::<String>::new());
+}
+
+/// **A build a signal ends says which, and after how long** (#10468): it ended by the same
+/// signal in silence, and a chat that read its log waited on it for hours. A build that exits
+/// says nothing of its own.
+#[test]
+fn a_build_ended_by_a_signal_says_which() {
+    let temp = tempfile::tempdir().unwrap();
+    let ran = |script: &str| {
+        let mut said = Vec::new();
+        let build = a_build(temp.path(), "/bin/sh", &["-c", script], false);
+        std::fs::write(temp.path().join(TOLD_UNSLOTTED), "").unwrap();
+        let ended = run(&build, None, &mut |line| said.push(line.to_owned()));
+        (ended, said)
+    };
+    let (ended, said) = ran("kill -KILL $$");
+    assert_eq!(ended, Ended::Signalled(9));
+    assert!(
+        said.iter().any(
+            |line| line.contains("cargo test was ended by SIGKILL after")
+                && line.contains("memory")
+        ),
+        "{said:#?}"
+    );
+    let (ended, said) = ran("exit 3");
+    assert_eq!((ended, said), (Ended::Exited(3), Vec::new()));
+}
+
+/// **A build that runs on in silence says that it still runs** (#10468): cargo prints nothing
+/// while it compiles one large crate, and a chat stopped a working build for its quiet log.
+#[test]
+fn a_build_that_runs_on_says_that_it_still_runs() {
+    let temp = tempfile::tempdir().unwrap();
+    std::fs::write(temp.path().join(TOLD_UNSLOTTED), "").unwrap();
+    let ran = |every: Duration| {
+        let mut said = Vec::new();
+        let build = Build {
+            still_runs_every: every,
+            ..a_build(temp.path(), "/bin/sleep", &["1"], false)
+        };
+        let ended = run(&build, None, &mut |line| said.push(line.to_owned()));
+        assert_eq!(ended, Ended::Exited(0));
+        said
+    };
+    let said = ran(Duration::from_millis(300));
+    assert!(
+        said.iter()
+            .any(|line| line.contains("cargo test is still running after")),
+        "{said:#?}"
+    );
+    assert_eq!(ran(STILL_RUNS_EVERY), Vec::<String>::new());
+}
+
+/// Set in the process [`a_build_ended_while_it_waits_says_so`] starts, which is then the
+/// waiting build.
+const WAITS_HERE: &str = "PURLIS_TEST_A_BUILD_WAITS_HERE";
+
+/// **A build a signal ends while it waits says so, and ends by that signal** (#10468): its log
+/// ended at "1st in line", which a chat read for 80 minutes as a stuck place. This test starts
+/// itself again as the waiting build, since the signal ends the whole process.
+#[test]
+fn a_build_ended_while_it_waits_says_so() {
+    use std::io::BufRead as _;
+    use std::os::unix::process::ExitStatusExt as _;
+    if let Some(temp) = std::env::var_os(WAITS_HERE) {
+        let build = a_build(Path::new(&temp), "/usr/bin/true", &[], true);
+        let (mine, mut theirs) = UnixStream::pair().unwrap();
+        theirs.write_all(&place_line()).unwrap();
+        let mut mine = Some(mine);
+        let mut connect = move || mine.take();
+        run(
+            &build,
+            Some(&mut Asking {
+                connect: &mut connect,
+                chat: 1,
+                token: None,
+                reconnects_for: Duration::from_millis(100),
+                first_answer_within: Duration::from_secs(5),
+                quiet_at_most: Duration::from_secs(60),
+                still_waits_every: STILL_WAITS_EVERY,
+            }),
+            &mut |line| {
+                let _ = writeln!(std::io::stderr(), "{line}");
+            },
+        );
+        return;
+    }
+    for (signal, name) in [(1, "SIGHUP"), (15, "SIGTERM")] {
+        let temp = tempfile::tempdir().unwrap();
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again
+            .args([
+                "--exact",
+                "buildslots::shim::tests::a_build_ended_while_it_waits_says_so",
+                "--nocapture",
+            ])
+            .env(WAITS_HERE, temp.path())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped());
+        let mut waiting = crate::forklock::spawn(&mut again).unwrap();
+        let mut lines = BufReader::new(waiting.stderr.take().unwrap()).lines();
+        let place = lines
+            .by_ref()
+            .map_while(Result::ok)
+            .find(|line| line.contains("1st in line"));
+        assert!(place.is_some(), "it never waited");
+        let pid = nix::unistd::Pid::from_raw(i32::try_from(waiting.id()).unwrap());
+        nix::sys::signal::kill(pid, nix::sys::signal::Signal::try_from(signal).unwrap()).unwrap();
+        let after: Vec<String> = lines.map_while(Result::ok).collect();
+        let status = waiting.wait().unwrap();
+        assert_eq!(status.signal(), Some(signal), "{status:?}: {after:#?}");
+        assert!(
+            after
+                .iter()
+                .any(|line| line.contains(&format!("was ended by {name} after"))
+                    && line.contains("while it waited for a build slot")),
+            "{after:#?}"
+        );
+    }
 }

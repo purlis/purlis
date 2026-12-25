@@ -22,14 +22,15 @@
 //! place over whatever stood there ([`record`]). Every name is reached from the git folder held
 //! open without following a link, and the file as it stood is read under the lock. git then
 //! checks the bundle against it as it checks any shallow clone's fetch, and a refused take puts
-//! the file back as it was. A good take drops each cut commit whose parents are all held now
-//! ([`uncut`]), so a later whole send fills a cut history in.
+//! the file back as it was. A good take drops each cut commit whose parents are all held now with
+//! all they stand on ([`uncut`]), so a later whole send fills a cut history in. A parent alone is
+//! not enough (#10463): git keeps the commits a refused bundle carried, without what they stood on.
 
 use std::path::Path;
 
 use super::{
     Bundled, FETCHES_WITH, Ref, Refused, Sent, an_oid, bundle, git_failed, git_missing,
-    holds_commit, not_allowed, run, text_of,
+    holds_commit, holds_with_history, not_allowed, run, text_of,
 };
 use crate::worktree::git;
 
@@ -317,10 +318,11 @@ pub(super) struct Recorded {
     before: Option<Vec<u8>>,
 }
 
-/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with all its
-/// parents, after what the file holds. A commit held without them is one a refused bundle left
-/// behind, as git keeps what it unpacked (#10411). It is written under `shallow.lock` and renamed
-/// into place. Refused where `repo`'s git folder is not a folder of its own, or the lock is held.
+/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with its
+/// parents and all they stand on, after what the file holds. A commit held without them is one a
+/// refused bundle left behind, as git keeps what it unpacked (#10411). It is written under
+/// `shallow.lock` and renamed into place. Refused where `repo`'s git folder is not a folder of its
+/// own, or the lock is held.
 pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     let nothing = Recorded {
         dir: None,
@@ -329,7 +331,7 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     let mut added: Vec<&str> = cut
         .iter()
         .map(String::as_str)
-        .filter(|oid| !(holds_commit(repo, oid) && cuts_nothing_in(repo, oid)))
+        .filter(|oid| !joined_in(repo, oid))
         .collect();
     if added.is_empty() {
         return Ok(nothing);
@@ -341,7 +343,7 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
         )
     })?;
     let lock = dir.lock().map_err(not_recorded)?;
-    let before = lock.read().map_err(not_recorded)?;
+    let before = dir.read().map_err(not_recorded)?;
     let there = String::from_utf8_lossy(before.as_deref().unwrap_or_default()).into_owned();
     added.retain(|oid| !there.lines().any(|one| one == *oid));
     if added.is_empty() {
@@ -360,7 +362,11 @@ impl Recorded {
     /// keeps only the cut commits that still stand on something `repo` does not hold.
     pub(super) fn ended(self, repo: &Path, taken: bool) {
         let back = if taken {
-            uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+            // This take is over and no other of this repository is under way, so a commit that
+            // is not there is one no take still brings.
+            uncut(&repo.join(".git"), |oid| {
+                !holds_commit(repo, oid) || joined_in(repo, oid)
+            })
         } else if let Some(dir) = &self.dir {
             dir.lock()
                 .and_then(|lock| lock.commit(self.before.as_deref()))
@@ -374,26 +380,38 @@ impl Recorded {
 }
 
 /// **Drops from `git_dir`'s `shallow` file each commit that `cuts_nothing` says of** (#9929): one
-/// the repository does not hold, or whose parents it holds all of, which git cut but which stands
-/// on what came since. Nothing is written where nothing is dropped, or where there is no file.
+/// whose parents the repository holds with their history, which git cut but which stands on what
+/// came since. One it does not hold may be said of only where no take of the repository can be
+/// under way: a take records its cut before it brings the commit ([`record`]). Nothing is written
+/// where nothing is dropped, or where there is no file.
 pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std::io::Result<()> {
     // Most repositories hold no cut, and take no lock to say so.
     if !std::fs::symlink_metadata(git_dir.join(SHALLOW)).is_ok_and(|found| found.is_file()) {
         return Ok(());
     }
     let dir = GitDir::open(git_dir)?;
-    let lock = dir.lock()?;
-    let Some(before) = lock.read()? else {
+    // What a commit stands on may be a long history to read, so it is read before the lock is
+    // taken: a fetch in the repository meanwhile would fail on it (#10463).
+    let Some(before) = dir.read()? else {
         return Ok(());
     };
-    let text = String::from_utf8_lossy(&before);
-    let kept: Vec<&str> = text
+    let before = String::from_utf8_lossy(&before);
+    let joined_now: Vec<&str> = before
         .lines()
-        .filter(|oid| !oid.is_empty() && !cuts_nothing(oid))
+        .filter(|oid| !oid.is_empty() && cuts_nothing(oid))
         .collect();
-    if kept.len() == text.lines().filter(|oid| !oid.is_empty()).count() {
+    if joined_now.is_empty() {
         return Ok(());
     }
+    let lock = dir.lock()?;
+    let Some(now) = dir.read()? else {
+        return Ok(());
+    };
+    let now = String::from_utf8_lossy(&now);
+    let kept: Vec<&str> = now
+        .lines()
+        .filter(|oid| !oid.is_empty() && !joined_now.contains(oid))
+        .collect();
     if kept.is_empty() {
         lock.commit(None)
     } else {
@@ -402,20 +420,25 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
 }
 
 /// **Drops from the `shallow` file of the clone at `repo` each cut commit whose parents it now
-/// holds all of** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that deepened a
-/// base down to a tip's parents joins the tip to it, which git does not do itself where the forge
-/// never had the tip.
+/// holds with their history** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that
+/// deepened a base down to a tip's parents joins the tip to it, which git does not do itself where
+/// the forge never had the tip. A cut commit that is not there stays recorded: a take may be
+/// bringing it now, and would leave its branch's history broken without the line (#10463).
 pub(crate) fn uncut_what_is_held(repo: &Path) -> std::io::Result<()> {
-    uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+    uncut(&repo.join(".git"), |oid| joined_in(repo, oid))
 }
 
-/// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents.
-fn cuts_nothing_in(repo: &Path, oid: &str) -> bool {
+/// Whether `oid`, cut in `repo`, stands on what is there: `repo` holds it, and all its parents
+/// with all they stand on ([`holds_with_history`]).
+fn joined_in(repo: &Path, oid: &str) -> bool {
     if !an_oid(oid) || !holds_commit(repo, oid) {
-        return true;
+        return false;
     }
     match run(repo, &["cat-file", "commit", oid]) {
-        Ok(ran) if ran.ok() => parents_of(&ran.out).all(|parent| holds_commit(repo, parent)),
+        Ok(ran) if ran.ok() => {
+            let parents: Vec<&str> = parents_of(&ran.out).collect();
+            holds_with_history(repo, &parents).unwrap_or(false)
+        }
         _ => false,
     }
 }
@@ -459,6 +482,32 @@ struct Lock<'a> {
 
 #[cfg(unix)]
 impl GitDir {
+    /// **The `shallow` file as it stands, where it is a file of its own**: opened without
+    /// following a link or waiting on a pipe, its kind and links read from the open file itself.
+    /// A file with another name too is no file of the repository's. Of what it holds, only the
+    /// lines that are a commit's full name are kept, and a file with none is no file.
+    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+        use rustix::fs::{FileType, Mode, OFlags};
+        use std::io::Read;
+        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
+        let fd = match rustix::fs::openat(&self.0, SHALLOW, flags, Mode::empty()) {
+            Ok(fd) => fd,
+            // Nothing there, or a link: either is replaced whole.
+            Err(rustix::io::Errno::NOENT | rustix::io::Errno::LOOP) => return Ok(None),
+            Err(why) => return Err(why.into()),
+        };
+        let stat = rustix::fs::fstat(&fd)?;
+        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink > 1 {
+            return Ok(None);
+        }
+        let mut text = Vec::new();
+        std::fs::File::from(fd).read_to_end(&mut text)?;
+        let text = String::from_utf8_lossy(&text);
+        let kept = joined(None, text.lines().filter(|oid| an_oid(oid)));
+        // An empty file still says to git that the repository is cut, so none stands for it.
+        Ok((!kept.is_empty()).then_some(kept))
+    }
+
     fn open(git_dir: &Path) -> std::io::Result<GitDir> {
         use rustix::fs::{Mode, OFlags};
         let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
@@ -488,32 +537,6 @@ impl GitDir {
 
 #[cfg(unix)]
 impl Lock<'_> {
-    /// **The `shallow` file as it stands, where it is a file of its own**: opened without
-    /// following a link or waiting on a pipe, its kind and links read from the open file itself.
-    /// A file with another name too is no file of the repository's. Of what it holds, only the
-    /// lines that are a commit's full name are kept, and a file with none is no file.
-    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
-        use rustix::fs::{FileType, Mode, OFlags};
-        use std::io::Read;
-        let flags = OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC;
-        let fd = match rustix::fs::openat(&self.dir.0, SHALLOW, flags, Mode::empty()) {
-            Ok(fd) => fd,
-            // Nothing there, or a link: either is replaced whole.
-            Err(rustix::io::Errno::NOENT | rustix::io::Errno::LOOP) => return Ok(None),
-            Err(why) => return Err(why.into()),
-        };
-        let stat = rustix::fs::fstat(&fd)?;
-        if FileType::from_raw_mode(stat.st_mode) != FileType::RegularFile || stat.st_nlink > 1 {
-            return Ok(None);
-        }
-        let mut text = Vec::new();
-        std::fs::File::from(fd).read_to_end(&mut text)?;
-        let text = String::from_utf8_lossy(&text);
-        let kept = joined(None, text.lines().filter(|oid| an_oid(oid)));
-        // An empty file still says to git that the repository is cut, so none stands for it.
-        Ok((!kept.is_empty()).then_some(kept))
-    }
-
     /// **`text` made the `shallow` file**, written to the lock, synced, and renamed over
     /// whatever stood there; for `None`, whatever stood there removed, and never what it names.
     fn commit(mut self, text: Option<&[u8]>) -> std::io::Result<()> {
@@ -554,6 +577,10 @@ struct Lock<'a>(&'a GitDir);
 
 #[cfg(not(unix))]
 impl GitDir {
+    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
+        match *self {}
+    }
+
     fn open(_: &Path) -> std::io::Result<GitDir> {
         Err(std::io::ErrorKind::Unsupported.into())
     }
@@ -565,10 +592,6 @@ impl GitDir {
 
 #[cfg(not(unix))]
 impl Lock<'_> {
-    fn read(&self) -> std::io::Result<Option<Vec<u8>>> {
-        match *self.0 {}
-    }
-
     fn commit(self, _: Option<&[u8]>) -> std::io::Result<()> {
         match *self.0 {}
     }
