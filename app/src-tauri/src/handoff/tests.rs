@@ -3323,6 +3323,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::PoolStandings(_) => 31,
             Ask::VaultReadHere(_) => 32,
             Ask::VaultValueRead(_) => 33,
+            Ask::EndedForMemory(_) => 34,
         }
     }
     let asks = vec![
@@ -3526,10 +3527,15 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
         }),
+        // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
+        Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {
+            chat,
+            told_through: None,
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=33).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=34).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 

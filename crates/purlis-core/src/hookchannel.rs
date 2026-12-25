@@ -832,6 +832,9 @@ pub struct HookChannels {
     /// The machine's build slots, one pool for every project this host holds (#9561).
     #[cfg(unix)]
     build_slots: crate::buildslots::Slots,
+    /// How the chats of every project this host holds share its memory, where it is a runner's
+    /// (#10429).
+    sharing: Option<crate::runnermemory::Sharing>,
 }
 
 impl HookChannels {
@@ -844,6 +847,16 @@ impl HookChannels {
             records_turns: None,
             #[cfg(unix)]
             build_slots: crate::buildslots::Slots::of_this_machine(),
+            sharing: None,
+        }
+    }
+
+    /// **The chats share this machine's memory** (#10429, [`crate::runnermemory`]): a runner's
+    /// host, which no person works beside. A desktop's own host ends nothing for want of memory.
+    pub fn sharing_memory(self) -> HookChannels {
+        HookChannels {
+            sharing: Some(crate::runnermemory::Sharing::of_this_machine()),
+            ..self
         }
     }
 
@@ -901,6 +914,16 @@ impl purlis_host::Hear for HookChannels {
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
+        // before a chat is started here, and never while a chat of another host here runs.
+        if let Some(sharing) = &self.sharing {
+            static SWEPT: std::sync::Once = std::sync::Once::new();
+            SWEPT.call_once(|| {
+                if sharing.others() == 0 {
+                    crate::sandbox::chattmp::Place::this().sweep();
+                }
+            });
+        }
         let at = socket_for(Some(path));
         let listener = crate::hookwire::Listener::bind(&at.within, &at.socket)
             .map_err(|why| format!("its hook socket at {} ({why})", at.socket.display()))?;
@@ -974,6 +997,10 @@ impl purlis_host::Hear for HookChannels {
         }
         #[cfg(not(unix))]
         let _ = project;
+        let sharing = self
+            .sharing
+            .clone()
+            .map(|sharing| (sharing.clone(), relaying.sharing_memory_in(sharing)));
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
             socket,
@@ -984,6 +1011,7 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            sharing,
             reading: Mutex::new(Some(reading)),
         })))
     }
@@ -1060,6 +1088,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// How its chats share the runner's memory, and its number there (#10429).
+    sharing: Option<(crate::runnermemory::Sharing, u64)>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
 }
 
@@ -1142,6 +1172,15 @@ impl purlis_host::Channel for HookChannel {
 
     fn bind(&self, number: u32, pid: u32) {
         self.board.runs_here(number);
+        if let Some((sharing, house)) = &self.sharing {
+            sharing.runs(
+                crate::runnermemory::Owner {
+                    house: *house,
+                    chat: number,
+                },
+                pid,
+            );
+        }
         match crate::hookwire::Program::of(pid) {
             Some(program) => self.tokens.bind(number, program),
             None => host_says(&format!(
@@ -1272,6 +1311,9 @@ impl Drop for HookChannel {
         self.relaying.let_go();
         #[cfg(unix)]
         self.relaying.stops_slotting();
+        if let Some((sharing, house)) = &self.sharing {
+            sharing.house_went(*house);
+        }
         drop(
             self.reading
                 .lock()

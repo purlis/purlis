@@ -5771,6 +5771,16 @@ impl Planes {
                 }
             })
         });
+        // A process of a chat's its runner ended for want of memory: its pane says which, and the
+        // numbers (#10429). Weak for the handoff's reason.
+        held.hooks.when_memory_ended({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |ended| {
+                if let Some(held) = held.upgrade() {
+                    held.noticed().memory_ended(&ended);
+                }
+            })
+        });
         // What a chat's turn ended saying (#1981, #4550): kept in memory, for every chat. Weak
         // for the handoff's reason.
         held.hooks.when_output({

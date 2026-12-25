@@ -333,6 +333,7 @@ impl SocketGround {
     ) -> Self {
         let ground = super::grant::Ground::read_as(root, root, machine, plane, locks);
         let mut writable = vec![super::real(root), super::real(&std::env::temp_dir())];
+        writable.extend(super::chattmp::Place::beyond_the_systems().map(|at| super::real(&at)));
         // Claude Code's own temp root, which its sandbox lets every chat of this user write.
         for temp in ["/tmp/claude", "/private/tmp/claude"] {
             writable.push(super::real(Path::new(temp)));
