@@ -7,14 +7,34 @@
 use super::forge_route_tests::started_as;
 use super::*;
 
+/// `folder` and the folders above it made, as the profile store makes a profile's.
+fn made(folder: &Path) {
+    use std::os::unix::fs::DirBuilderExt as _;
+    std::fs::DirBuilder::new()
+        .recursive(true)
+        .mode(0o700)
+        .create(folder)
+        .expect("a profile's folder");
+}
+
 /// What a chat of `harness` on Linux is started with, and its confinement.
 fn started_line(harness: Harness, program: &str) -> (Line, Confinement) {
     let mut it = started_as(harness, Os::Linux, Some("dev"));
-    // Each starts only on a profile's folder purlis can hold, and Codex on a sandbox-only one.
-    let config = tempfile::tempdir().expect("a profile's folder");
+    // Each starts only on a profile's folder purlis can hold: Claude Code on any, and Codex on
+    // the one purlis made for a sandbox-only profile, under this machine's profiles.
+    let elsewhere = tempfile::tempdir().expect("a profile's folder");
+    let (config, sandbox_only) = match &*it.applied.form {
+        Form::Codex(wrap) => {
+            let profiles = wrap.profiles.as_ref().expect("this machine's profiles");
+            let folder = profiles.join("codex-sandbox/config");
+            made(&folder);
+            (folder, Some("codex-sandbox".to_owned()))
+        }
+        _ => (elsewhere.path().canonicalize().expect("a real path"), None),
+    };
     it.applied.on_profile(&signin::ProfileFolders {
-        config: Some(config.path().canonicalize().expect("a real path")),
-        sandbox_only: (harness == Harness::Codex).then(|| "dev".to_owned()),
+        config: Some(config),
+        sandbox_only,
         ..signin::ProfileFolders::default()
     });
     let confinement = it.applied.confine().expect("confined").expect("a proxy");
