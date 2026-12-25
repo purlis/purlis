@@ -1680,8 +1680,16 @@ fn merge_is_carried(task: &Task) -> bool {
 
 /// [`merge_is_carried`], the merge made `by`.
 fn merge_by_is_carried(task: &Task, by: MergeBy) -> bool {
+    merge_under_is_carried(task, by, None)
+}
+
+/// [`merge_by_is_carried`], in a project whose settings are `policy`.
+fn merge_under_is_carried(task: &Task, by: MergeBy, policy: Option<&str>) -> bool {
     use purlis_core::forge::proxy::{Inbound, Outcome, RequestHead};
     let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    if let Some(text) = policy {
+        std::fs::write(project.path().join("charter.toml"), text).unwrap();
+    }
     let project = seed(config.path(), project.path(), task);
     let w = World::merging_with_dispatches(
         config.path().to_owned(),
@@ -1751,6 +1759,27 @@ fn a_chat_merges_the_head_of_its_running_task_and_still_cannot_push_to_it() {
     let w = a_world_with(config.path(), project.path(), &running);
     assert_eq!(the_chat_pushes(&w, "task/work"), REFUSED);
     assert!(w.fake.requests().is_empty(), "never sent");
+}
+
+#[test]
+fn a_project_that_denies_lineage_holds_a_merge_of_a_running_tasks_head() {
+    purlis_core::unsteered!();
+    let running = Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
+    for (policy, carried) in [
+        ("[policy]\nlineage = \"allow\"\n", true),
+        ("[policy]\nlineage = \"deny\"\n", false),
+    ] {
+        for by in [MergeBy::Rest, MergeBy::Enqueue] {
+            assert_eq!(
+                merge_under_is_carried(&running, by, Some(policy)),
+                carried,
+                "{policy} {by:?}"
+            );
+        }
+    }
 }
 
 /// A running task counts for its direct parent alone, and only by the rules an ended one does.

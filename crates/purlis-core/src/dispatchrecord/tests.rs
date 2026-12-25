@@ -3973,12 +3973,27 @@ fn a_denied_allowance_is_no_lineage_whatever_the_records_say() {
 #[test]
 fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     let (_d, root) = project();
-    let task = open(&root, a_task_as_lineage_wants_it(), at("2026-11-24T09:00:00Z")).unwrap();
+    let task = open(
+        &root,
+        a_task_as_lineage_wants_it(),
+        at("2026-11-24T09:00:00Z"),
+    )
+    .unwrap();
     let records = list(&root);
     assert!(running_child_branch(&records, PARENT, CHILD, CUT));
     assert!(!ended_child_branch(&records, PARENT, CHILD, CUT));
     assert!(!running_child_branch(&records, CHILD, PARENT, CUT));
     assert!(!running_child_branch(&records, PARENT, CHILD, "task/other"));
+    // Only while lineage is allowed, and where no torn record names the child.
+    let torn = [("01K6TORN".to_owned(), format!("{{\"id\":\"{CHILD}"))];
+    let other = [("01K6TORN".to_owned(), "{\"v\":".to_owned())];
+    let under = |allowed, unread: &[(String, String)]| {
+        lineage_merges_under(allowed, &records, unread, PARENT, CHILD, CUT)
+    };
+    assert!(under(true, &[]));
+    assert!(under(true, &other));
+    assert!(!under(false, &[]));
+    assert!(!under(true, &torn));
     let changed = |change: &dyn Fn(&mut Record)| {
         let mut record = records[0].clone();
         change(&mut record);
@@ -3986,7 +4001,9 @@ fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
     };
     assert!(changed(&|_| {}));
     // One record of the child that does not read as the app's own: no link at all.
-    assert!(!changed(&|r| r.worker.chat.name = "a\u{202e}chat".to_owned()));
+    assert!(!changed(
+        &|r| r.worker.chat.name = "a\u{202e}chat".to_owned()
+    ));
     let alone = |change: &dyn Fn(&mut Record)| {
         let mut record = records[0].clone();
         change(&mut record);

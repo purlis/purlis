@@ -1370,36 +1370,16 @@ impl ForgeRoutes {
             let chat = chat.to_owned();
             let project = project.to_owned();
             let forgets = recorded.clone();
-            let tips = recorded.clone();
             let listed = recorded.clone();
             let holds = recorded.clone();
             let names = recorded.clone();
-            let whys = recorded.clone();
-            let tasks = recorded.clone();
-            let (task_chat, task_project) = (chat.clone(), project.clone());
             let (name_chat, name_project) = (chat.clone(), project.clone());
-            let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
             let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
-            // A branch is this chat's to move only from the tip it last put there, read from the
-            // app's record at each update: a push of another chat through the route moves it, so
-            // a branch someone made again is refused, whatever this run read or was told at start.
-            proxy = proxy
-                .with_tips(Arc::new(move |host, repo_id, branch| {
-                    tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
-                }))
-                // The head a running task of the chat's pushed is the chat's to merge, and
-                // nothing else (#9745).
-                .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
-                    tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
-                }))
-                // Which rule held a merge is said to the chat (#9745).
-                .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
-                    whys.why_not_owned(host, repo_id, branch, head)
-                }))
+            proxy = owning_by_the_record(proxy, &recorded, &project, &chat)
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
                 }))
@@ -2735,6 +2715,33 @@ impl RouteRow {
             hint,
         }
     }
+}
+
+/// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
+/// it from, the tip a running task of the chat's pushed, which a merge alone reads, and the words
+/// for a head that is not the chat's (#9745). Each is asked of the app's record at the request.
+fn owning_by_the_record(
+    proxy: ForgeProxy,
+    recorded: &Arc<dyn Recorded>,
+    project: &Path,
+    chat: &str,
+) -> ForgeProxy {
+    let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let (tasks, task_project, task_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let whys = recorded.clone();
+    proxy
+        // A branch is this chat's to move only from the tip it last put there, read from the
+        // app's record at each update: a push of another chat through the route moves it, so
+        // a branch someone made again is refused, whatever this run read or was told at start.
+        .with_tips(Arc::new(move |host, repo_id, branch| {
+            tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
+        }))
+        .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
+            tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
+        }))
+        .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
+            whys.why_not_owned(host, repo_id, branch, head)
+        }))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each

@@ -280,20 +280,25 @@ fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write() {
         assert!(held(&out), "pinned elsewhere, {}: {out:?}", shape.what);
     }
     let s = with_task_at(TIP);
-    for (method, target, body) in [
+    for (method, target, body, refusal) in [
         (
             "PUT",
             "/repos/acme/app/pulls/7/update-branch",
             format!(r#"{{"expected_head_sha":"{TIP}"}}"#),
+            Refusal::ProtectedPullHead,
         ),
         (
             "POST",
             "/repos/acme/app/pulls",
             r#"{"title":"t","head":"theirs","base":"main"}"#.to_owned(),
+            Refusal::UnownedPullHead,
         ),
     ] {
         let out = s.send(method, "api.github.com", target, body.as_bytes());
-        assert!(matches!(out, Outcome::Refused(_)), "{target}: {out:?}");
+        assert!(
+            matches!(&out, Outcome::Refused(got) if *got == refusal),
+            "{target}: {out:?}"
+        );
     }
 }
 
@@ -305,17 +310,12 @@ fn a_held_merge_says_which_rule_held_it() {
     let own = "this chat does not own the head at the forge's tip";
     for (head, pin, why, says) in [
         (Head::Theirs, TIP, None, own),
+        (Head::Theirs, TIP, Some(NotOwned::Nobody), "holds no record"),
         (
             Head::Theirs,
             TIP,
-            Some(NotOwned::Nobody),
-            "no record of any",
-        ),
-        (
-            Head::Theirs,
-            TIP,
-            Some(NotOwned::AnotherChat),
-            "another chat's push",
+            Some(NotOwned::DoesNotCount),
+            "does not count as this chat's",
         ),
         (
             Head::Theirs,

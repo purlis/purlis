@@ -5251,6 +5251,80 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
     assert!(scene.routes.is_live("job-1"));
 }
 
+/// Chat `chat` enqueues pull request 7 of `acme/app`, whose head is `task/work` at `1` * 40 and
+/// goes once merged, pinned to it, under `guards.merge` = `log`: through a proxy that reads who
+/// owns a head as a route of the app does ([`owning_by_the_record`]).
+fn enqueue_as(recorded: &Arc<FakeRecorded>, project: &Path, chat: &str) -> Outcome {
+    use purlis_core::forge::proxy::{
+        CredentialError, CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef,
+    };
+    struct Signed;
+    impl CredentialSource for Signed {
+        fn credential_for(&self, _: &CredentialRequest) -> Result<Credential, CredentialError> {
+            Ok(Credential {
+                token_kind: TokenKind::Pat,
+                secret: Secret::new(GITHUB_TOKEN.to_owned()),
+                account: None,
+            })
+        }
+    }
+    struct Seven;
+    impl ObjectRepo for Seven {
+        fn repo_of(&self, _: Kind, _: &str, _: u16, id: &str) -> Option<Node> {
+            (id == "PR_7").then(|| Node::new("acme/app", "PullRequest"))
+        }
+        fn pull_head(&self, _: Kind, _: &str, _: u16, _: PullRef<'_>) -> Option<PullHead> {
+            Some(PullHead {
+                repo: "acme/app".to_owned(),
+                branch: "task/work".to_owned(),
+                oid: "1".repeat(40),
+                deletes_on_merge: Some(true),
+            })
+        }
+    }
+    let stance = purlis_core::forge::mergestance::PolicyMergeStance::reading(
+        || purlis_core::enforcement::Mode::Log,
+        |_, _| {},
+    );
+    let recorded: Arc<dyn Recorded> = recorded.clone();
+    let proxy = owning_by_the_record(
+        ForgeProxy::new(Box::new(Signed), Box::new(Seven)).with_merge_stance(Arc::new(stance)),
+        &recorded,
+        project,
+        chat,
+    );
+    let repo = AllowedRepo::new(Kind::GitHub, "github.com", 443, "acme/app", "main")
+        .expect("a repo")
+        .with_forge_id(ForgeRepoId::for_a_test(7));
+    let run = ChatId::new("job-of-the-merge");
+    let sentinel = proxy.enrol(&run, vec![repo]);
+    let pin = "1".repeat(40);
+    let body = serde_json::json!({
+        "query": format!(
+            "mutation {{ enqueuePullRequest(input: {{pullRequestId: \"PR_7\", expectedHeadOid: \"{pin}\"}}) {{ clientMutationId }} }}"
+        )
+    })
+    .to_string();
+    let head = RequestHead::new("POST", "api.github.com", 443, "/graphql")
+        .with_content_type(Some("application/json"));
+    let headers = vec![
+        ("Host".to_owned(), "api.github.com".to_owned()),
+        (
+            "Authorization".to_owned(),
+            format!("Bearer {}", sentinel.expose()),
+        ),
+        ("Content-Type".to_owned(), "application/json".to_owned()),
+    ];
+    proxy.handle(
+        &run,
+        &Inbound {
+            head: &head,
+            headers: &headers,
+            body: body.as_bytes(),
+        },
+    )
+}
+
 /// **A pool runner's push counts for the chat that dispatched it exactly as a local child's
 /// does** (#9745): the runner's route is this desktop's, so the push is recorded here, under the
 /// chat this desktop started. While the task runs its direct parent alone may merge it, and push
@@ -5357,6 +5431,15 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
         assert_eq!(merges("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");
         for other in ["grandparent", "sibling", "stranger"] {
             assert_eq!(merges(other), None, "{other}; pool: {on_a_pool}");
+        }
+        // The merge itself, through the closures a route is given: the parent's alone goes on.
+        for (who, carried) in [("parent", true), ("grandparent", false), ("sibling", false)] {
+            let out = enqueue_as(&scene.recorded, &project, who);
+            assert_eq!(
+                matches!(out, Outcome::Forward(_)),
+                carried,
+                "{who}; pool: {on_a_pool}: {out:?}"
+            );
         }
         ends(&task);
         assert_eq!(tip("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");

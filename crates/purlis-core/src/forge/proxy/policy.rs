@@ -974,8 +974,6 @@ pub type WhyNotOwned = Arc<dyn Fn(&str, u64, &str, &str) -> Option<NotOwned> + S
 /// the chat can tell the person which it was. Words alone: the merge was held before one is made.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MergeHeldBy {
-    /// It names no head to merge.
-    Unpinned,
     /// The forge did not say which head it merges.
     HeadUnread,
     /// It is pinned to a commit other than the head the forge says now.
@@ -994,11 +992,6 @@ impl MergeHeldBy {
     /// The sentence the 403 ends with.
     pub(super) fn said(self) -> String {
         let why = match self {
-            Self::Unpinned => {
-                return "Held whatever `guards.merge` says: the request does not name the head \
-                        commit it merges."
-                    .to_owned();
-            }
             Self::HeadUnread => "purlis could not read that head from the forge",
             Self::PinIsNotTheHead => {
                 "the merge names another commit than the head the forge has now"
@@ -1014,15 +1007,16 @@ impl MergeHeldBy {
                 "this chat does not own the head at the forge's tip: the branch moved since the \
                  push purlis recorded"
             }
-            Self::NotOwned(Some(NotOwned::AnotherChat)) => {
-                "this chat does not own the head at the forge's tip: another chat's push is the \
-                 last one purlis recorded, and it is not one that counts as this chat's (only a \
-                 task this chat dispatched itself, on the branch purlis cut for it, in the same \
-                 workspace and persona)"
+            Self::NotOwned(Some(NotOwned::DoesNotCount)) => {
+                "this chat does not own the head at the forge's tip: what purlis recorded of that \
+                 branch does not count as this chat's. It counts only as this chat's own push, or \
+                 as that of a task it dispatched itself, on the branch purlis cut for it, in the \
+                 same workspace and persona, while `[policy] lineage` allows it and purlis can \
+                 read the task's records"
             }
             Self::NotOwned(Some(NotOwned::Nobody)) => {
-                "this chat does not own the head at the forge's tip: purlis has no record of any \
-                 chat's push to that branch"
+                "this chat does not own the head at the forge's tip: purlis holds no record of \
+                 a chat's push to that branch"
             }
             Self::NotOwned(None) => "this chat does not own the head at the forge's tip",
         };
@@ -1499,9 +1493,7 @@ impl ChatPolicy {
         body: &[u8],
         objects: &dyn ObjectRepo,
     ) -> (Decision, Option<MergeHeldBy>) {
-        let asked = self.decide_as(head, body, objects, true);
-        let was_let_through = matches!(asked, Decision::Allow(_));
-        let decided = refuse_unpinned(asked);
+        let decided = refuse_unpinned(self.decide_as(head, body, objects, true));
         match &decided {
             Decision::Allow(allowed) => {
                 match self.deletes_a_head_of_another(head, body, allowed, objects) {
@@ -1509,7 +1501,6 @@ impl ChatPolicy {
                     None => (decided, None),
                 }
             }
-            Decision::Refuse(_) if was_let_through => (decided, Some(MergeHeldBy::Unpinned)),
             Decision::Refuse(_) => (decided, None),
         }
     }

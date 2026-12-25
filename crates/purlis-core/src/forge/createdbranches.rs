@@ -45,6 +45,8 @@
 //! reaches a protected branch or a delete: the route refuses those before it reads an owner.
 //! **The confirmed push is then recorded under the pusher**, so the task can no longer move the
 //! branch. The link runs one way: a task never moves a branch of the chat that dispatched it.
+//! **While the task still runs, its parent may merge that branch and nothing else** (#9745;
+//! amended 2026-12-25): [`running_tasks_tip`], which no push and no other write reads.
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
@@ -576,8 +578,9 @@ pub fn tip_for(
 pub enum NotOwned {
     /// No line that stands makes a chat its owner.
     Nobody,
-    /// Another chat's push stands, at the forge's tip.
-    AnotherChat,
+    /// A line stands, at the forge's tip, that is not one of the chat's: another chat's, one the
+    /// person's Allow wrote, or one whose link to the chat could not be read.
+    DoesNotCount,
     /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
     MovedSince,
 }
@@ -595,7 +598,7 @@ pub fn why_not_owned(
     Some(match owner_line(config_root, host, repo_id, branch) {
         None => NotOwned::Nobody,
         Some(owner) if !owner.tip.eq_ignore_ascii_case(head) => NotOwned::MovedSince,
-        Some(_) => NotOwned::AnotherChat,
+        Some(_) => NotOwned::DoesNotCount,
     })
 }
 

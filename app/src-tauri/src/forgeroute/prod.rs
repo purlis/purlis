@@ -1083,7 +1083,7 @@ mod tests {
         assert_eq!(merges("parent", "task/other"), None);
         assert_eq!(merges("stranger", "task/work"), None);
         assert_eq!(merges("child", "task/work"), None);
-        assert_eq!(why("task/work", "1"), Some(NotOwned::AnotherChat));
+        assert_eq!(why("task/work", "1"), Some(NotOwned::DoesNotCount));
         assert_eq!(why("task/work", "2"), Some(NotOwned::MovedSince));
         assert_eq!(why("task/none", "1"), Some(NotOwned::Nobody));
         assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());

@@ -38,6 +38,11 @@ running was held the same way.
    the person's Allow, it moved since the recorded push, or whose push stands. The words are made
    after the merge is held and decide nothing.
 
+5. **The parent merges from this desktop.** A chat that itself runs on a pool's runner or a native
+   SSH host has every merge held, as before: its route is given the strict chain. Where the task
+   runs does not matter, save that a push made through a native host's own route is recorded on that
+   host and so gives its parent nothing here.
+
 ## The accepted cost
 
 The forge deletes the branch while the task may still work on it. The pin means only the commit the

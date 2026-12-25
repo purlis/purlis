@@ -2585,9 +2585,28 @@ pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branc
 /// is: only while lineage is allowed, and not where a record file that does not read names the
 /// child. The production caller is `forgeroute`'s `running_tasks_tip`.
 pub fn lineage_merges(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    crate::enforcement::lineage_in_force(project)
-        && !unread(project).iter().any(|(_, text)| text.contains(child))
-        && running_child_branch(&list(project), parent, child, branch)
+    lineage_merges_under(
+        crate::enforcement::lineage_in_force(project),
+        &list(project),
+        &unread(project),
+        parent,
+        child,
+        branch,
+    )
+}
+
+/// [`lineage_merges`], given what [`lineage_allows_under`] is given.
+pub fn lineage_merges_under(
+    allowed: bool,
+    records: &[Record],
+    unread: &[(String, String)],
+    parent: &str,
+    child: &str,
+    branch: &str,
+) -> bool {
+    allowed
+        && !unread.iter().any(|(_, text)| text.contains(child))
+        && running_child_branch(records, parent, child, branch)
 }
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
