@@ -21,6 +21,10 @@ import type {
 export interface Hello {
   /** The client protocol's version, as `major.minor`, answered by Rust. */
   protocol: string;
+  /** The app's own version. */
+  version?: string;
+  /** The theme its Settings names, as it was kept (`app/src/phone/look.ts`). */
+  look?: string;
 }
 
 interface Handler {
@@ -39,13 +43,20 @@ async function ask(message: Record<string, unknown>): Promise<unknown> {
   return native.postMessage(message);
 }
 
-/** What the app is: for now, the client protocol its Rust speaks. */
+/** What the app is: its version, the client protocol its Rust speaks, and the theme it keeps. */
 export const hello = async (): Promise<Hello> => (await ask({ ask: "hello" })) as Hello;
+
+/** Keeps the theme Settings names, through a close of the app. */
+export const keepLook = async (look: string): Promise<void> => {
+  await ask({ ask: "set_look", look });
+};
 
 /** A computer this phone is paired with, as the native half shows it: never a key. */
 export interface PairedHome {
   /** The computer's device id. */
   home: string;
+  /** Its name, once a link to it has said one. */
+  name?: string;
   address: string;
   port: number;
   /** When it was paired, in seconds since 1970. */
@@ -87,7 +98,7 @@ export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined";
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {
-  /** The computers this phone is paired with. */
+  /** The computers this phone is paired with, in the order they were paired. */
   paired(): Promise<PairedHome[]>;
   /** Scans the computer's code and pairs as far as the number to show. */
   pair(): Promise<PairingSaid>;
@@ -122,6 +133,10 @@ export interface LinkSaid {
   version: number;
   /** Whether the computer is reached now. */
   reached: boolean;
+  /** The computer the link is to, by its device id: none while a pairing is only tried. */
+  home?: string;
+  /** When it was last heard, in seconds since 1970 by this phone's clock. */
+  heard?: number;
   ended?: LinkEnded;
   /** What the computer last showed, as the client protocol's snapshot in JSON. */
   snapshot?: string;

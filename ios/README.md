@@ -112,6 +112,20 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   computer no longer takes this phone's key. A pairing whose link key is gone says so.
 - **Not yet:** a chat's report, changes and screen (#9913), starting a chat, replies and marks.
 
+## Settings
+
+The computer button at the top of a tab opens Settings (#10101, `app/src/phone/Settings.tsx`): each
+paired computer with how it stands and its own **Remove pairing**, **Add a computer**, the theme,
+and the app's version and client protocol.
+
+- **The phone may be paired with several computers, and this version links to one**, the first it
+  was paired with; showing them all together is #10097. Settings says which. Removing that one goes
+  on to the next; removing another leaves the link as it is. A computer not linked now is not told,
+  so Settings says to remove the phone there too.
+- **The theme** is kept in the app's defaults (`Look.swift`). *Same as the phone* is Purlis in the
+  iPhone's light or dark; a named theme is drawn dark.
+- **Not yet:** notifications and quiet on this phone (#9767).
+
 ## Try it on your own iPhone
 
 You need a Mac with Xcode, an iPhone with a passcode set, a free or paid Apple developer account
@@ -140,7 +154,7 @@ on the same Wi-Fi network as the phone.
    send it a message (after the unlock) or stop it.
 8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
    can't be reached and offers no answer, and comes back by itself once it can.
-9. **The computer button at the top of a tab, then This phone's pairing > Remove pairing**
+9. **The computer button at the top of a tab, then Remove pairing**
    removes the phone on the computer too, after the unlock.
 
 Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back

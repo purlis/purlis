@@ -5,66 +5,62 @@
  * **Pairing this phone with a computer, as the page shows it** (#9911, ADR 0136 §4): scan the
  * computer's code, show the six digits once the computer waits for them, and say whether the
  * phone is paired. The camera, the keys, the unlock and the connection are the native half's: the
- * page asks it (`bridge.ts`) and shows what each step came to.
+ * page asks it (`bridge.ts`) and shows what each step came to. **The same steps add a computer**
+ * to those the phone has (#10101), pushed over Settings; removing one is Settings' own.
  */
 import { useEffect, useRef, useState } from "react";
+import { computerSaid } from "../../app/src/phone/Settings";
 import { Button } from "../../app/src/ui/button/Button";
-import { AlertDialog } from "../../app/src/ui/dialog/Dialog";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
-import type { PairedHome, Pairing, PairingSaid, Removed } from "./bridge";
+import type { PairedHome, Pairing, PairingSaid } from "./bridge";
 import { endedSaid } from "./pairingWords";
 
 type Step =
-  | { at: "reading" }
   | { at: "unpaired"; said?: string }
   | { at: "pairing" }
   | { at: "number"; number: string }
-  | { at: "paired"; home: PairedHome; said?: string };
+  | { at: "paired"; home: PairedHome };
 
 const HOW_TO_PAIR =
   "On your computer, open Settings, Phones and choose Pair a phone. Then scan the code it shows.";
 
-/** What removing the pairing did, as the person is told it. */
-const REMOVED: Record<Exclude<Removed, "declined">, string> = {
-  removed: "This phone is no longer paired, and your computer removed it too.",
-  not_reached:
-    "This phone forgot its pairing, but couldn't reach your computer. Remove the phone there too, under Settings, Phones, Paired phones.",
-  unconfirmed:
-    "This phone forgot its pairing, but your computer didn't confirm it removed the phone. Remove the phone there too, under Settings, Phones, Paired phones.",
-};
+/** What pairing `added` beside `had` came to, as the person is told it: this version shows one
+ *  computer's chats at a time, the first one paired (#10097 shows them all). */
+function addedSaid(added: PairedHome, had: readonly PairedHome[]): string {
+  if (had.some((one) => one.home === added.home))
+    return "This phone was paired with it before, and uses the new pairing from now on.";
+  const shown = had.length === 0 ? "the other computer" : computerSaid(had[0]);
+  return `This version shows one computer's chats at a time, and stays on ${shown}. To see the new computer's chats, remove the pairing with ${shown} in Settings.`;
+}
 
 export function PairWithComputer({
   native,
+  said,
+  beside,
   onPaired,
-  onUnpaired,
+  onDone,
 }: {
   native: Pairing;
-  /** The phone is paired now. */
-  onPaired?: (home: PairedHome) => void;
-  /** The phone is paired with nothing now. */
-  onUnpaired?: () => void;
+  /** What to say first: what removing the last pairing came to. */
+  said?: string;
+  /** The computers the phone has, where this adds one to them. */
+  beside?: readonly PairedHome[];
+  /** The phone is paired with one more now. */
+  onPaired?: () => void;
+  /** The person has read that the computer was added. */
+  onDone?: () => void;
 }) {
-  const [step, setStep] = useState<Step>({ at: "reading" });
-  const [asking, setAsking] = useState(false);
-  // A removal under way: Remove pairing is busy, so a second press removes nothing twice.
-  const [removing, setRemoving] = useState(false);
+  const [step, setStep] = useState<Step>({ at: "unpaired", said });
+  // Those it had as this opened: the one added joins `beside` once it is paired.
+  const [had] = useState(beside);
   const gone = useRef(false);
 
   useEffect(() => {
     gone.current = false;
-    native.paired().then(
-      (homes) => {
-        if (gone.current) return;
-        const home = homes[0];
-        setStep(home === undefined ? { at: "unpaired" } : { at: "paired", home });
-      },
-      // Outside the app nothing answers: there is nothing to pair from.
-      () => !gone.current && setStep({ at: "unpaired" }),
-    );
     return () => {
       gone.current = true;
     };
-  }, [native]);
+  }, []);
 
   /** Shows what a step came to, and asks for the next where there is one. */
   const took = async (said: PairingSaid, afterNumber: boolean) => {
@@ -76,7 +72,7 @@ export function PairWithComputer({
         return;
       case "paired":
         setStep({ at: "paired", home: said.home });
-        onPaired?.(said.home);
+        onPaired?.();
         return;
       case "waiting":
         // Another wait is under way, and it says how the pairing ends.
@@ -104,32 +100,31 @@ export function PairWithComputer({
     void native.cancel();
   };
 
-  const remove = (home: PairedHome) => {
-    setAsking(false);
-    if (removing) return;
-    setRemoving(true);
-    native
-      .unpair(home.home)
-      .finally(() => setRemoving(false))
-      .then(
-        (removed) => {
-          if (removed === "declined")
-            return setStep({
-              at: "paired",
-              home,
-              said: "Your phone wasn't unlocked, so the pairing stays.",
-            });
-          setStep({ at: "unpaired", said: REMOVED[removed] });
-          onUnpaired?.();
-        },
-        () => setStep({ at: "paired", home }),
-      );
-  };
-
   switch (step.at) {
-    case "reading":
-      return null;
     case "unpaired":
+      if (had !== undefined)
+        return (
+          <>
+            <p className="ui-text-body">
+              Pair one more computer. It is paired on its own, and the ones you have stay as they
+              are.
+            </p>
+            <ol className="phone-steps ui-text-body">
+              <li>On that computer, open Settings, then Phones.</li>
+              <li>Choose Pair a phone.</li>
+              <li>Scan the code it shows.</li>
+            </ol>
+            <p className="ui-text-meta">
+              Your phone and that computer must be on the same network.
+            </p>
+            <p role="status" className="phone-line ui-text-secondary">
+              {step.said}
+            </p>
+            <Button variant="primary" size="touch" onPress={scan}>
+              Scan the code
+            </Button>
+          </>
+        );
       return (
         <EmptyState
           headline="No computer is paired with this phone"
@@ -169,36 +164,19 @@ export function PairWithComputer({
         </section>
       );
     case "paired":
+      // First start goes on to the inbox at once; a computer added is said, then Settings.
+      if (had === undefined) return null;
       return (
-        <>
-          <EmptyState
-            headline="Paired with your computer"
-            body={step.said ?? `This phone is paired with the computer at ${step.home.address}.`}
-            role={step.said === undefined ? undefined : "status"}
-            action={
-              <Button
-                size="touch"
-                aria-disabled={removing || undefined}
-                aria-busy={removing || undefined}
-                onPress={() => setAsking(true)}
-              >
-                {removing ? "Removing…" : "Remove pairing…"}
-              </Button>
-            }
-          />
-          <AlertDialog
-            isOpen={asking}
-            onClose={() => setAsking(false)}
-            title="Remove this pairing?"
-            initialFocus="cancel"
-            description={`Your computer removes this phone, after you unlock it, and this phone forgets its keys for the computer at ${step.home.address}. It pairs again only from a new code.`}
-            main={{
-              children: "Remove pairing",
-              variant: "danger",
-              onPress: () => remove(step.home),
-            }}
-          />
-        </>
+        <EmptyState
+          role="status"
+          headline={`This phone is paired with the computer at ${step.home.address}`}
+          body={addedSaid(step.home, had)}
+          action={
+            <Button size="touch" variant="primary" onPress={onDone}>
+              Continue
+            </Button>
+          }
+        />
       );
   }
 }

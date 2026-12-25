@@ -84,6 +84,7 @@ final class Pairer {
 
     nonisolated static func shown(_ home: PinnedHome) -> [String: Any] {
         var shown: [String: Any] = ["home": home.home, "address": home.address, "port": home.port]
+        if let name = home.name { shown["name"] = name }
         if let pairedAt = home.pairedAt { shown["pairedAt"] = pairedAt.timeIntervalSince1970 }
         return shown
     }

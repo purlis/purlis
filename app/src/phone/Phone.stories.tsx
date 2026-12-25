@@ -12,7 +12,6 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, screen, waitFor, within } from "storybook/test";
-import { Button } from "../ui/button/Button";
 import {
   atAPhonesTextSize,
   expectFocusInSight,
@@ -36,14 +35,28 @@ import {
   SHOWN,
   withAsks,
 } from "./sample";
+import { PhoneSettings } from "./Settings";
 
 const never = () => new Promise<never>(() => {});
 
-/** What Settings holds until #10101 draws it: this phone's pairing, as the live page has it. */
+/** What Settings holds (#10101): one paired computer, as the live page hands it. */
 const SETTINGS = (
-  <Button size="touch" variant="ghost">
-    This phone&apos;s pairing
-  </Button>
+  <PhoneSettings
+    computers={[
+      {
+        id: SHOWN.snapshot.home,
+        name: "Studio Mac",
+        address: "192.168.8.23",
+        standing: { is: "reached" },
+      },
+    ]}
+    onRemove={fn()}
+    onAdd={fn()}
+    look="phone"
+    onLook={fn()}
+    version="0.1.0"
+    protocol="1.6"
+  />
 );
 
 /** An iPhone 16's screen, in points. */
@@ -771,7 +784,8 @@ export const Settings: Story = {
       () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
       "Settings opens with the keyboard on its heading",
     );
-    await expect(canvas.getByRole("button", { name: "This phone's pairing" })).toBeVisible();
+    await expect(canvas.getByRole("group", { name: "Studio Mac" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Add a computer" })).toBeVisible();
     await expectFingersTargets();
     await userEvent.tab({ shift: true });
     await untilFocused(

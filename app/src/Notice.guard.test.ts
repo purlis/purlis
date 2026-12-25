@@ -888,6 +888,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "Follow it again; and that the lines above it could not be read, under the button that " +
       "reads them again",
   },
+  "phone/Settings.tsx": {
+    count: 1,
+    why: "what removing a pairing came to (#10101), under the computers in the phone's Settings",
+  },
   "phone/UnlockStep.tsx": {
     count: 1,
     why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",

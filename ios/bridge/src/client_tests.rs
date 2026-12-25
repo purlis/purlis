@@ -351,6 +351,7 @@ async fn the_page_is_handed_what_the_chats_tab_needs_and_the_projects_a_change_b
     .await;
     let shown = last_shown(&seen).unwrap();
     assert_eq!(shown.home_name.as_deref(), Some("Studio Mac"));
+    assert_eq!(client.home_name().as_deref(), Some("Studio Mac"));
     assert_eq!(shown.chats[0].chat_state.as_deref(), Some("needs"));
     assert_eq!(shown.chats[0].workspace.as_deref(), Some("smart-ide"));
     assert_eq!(shown.asks[0].ask_chat.as_deref(), Some("c1"));

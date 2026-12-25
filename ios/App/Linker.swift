@@ -34,6 +34,10 @@ final class Linker {
     struct Said {
         var version = 0
         var reached = false
+        /// The computer the link is to, by its device id: none while an aside is only tried.
+        var home: String?
+        /// When that computer was last heard.
+        var heard: Date?
         /// Why the link will not come back by itself: a word the page has words for.
         var ended: String?
         var snapshot: String?
@@ -269,7 +273,8 @@ final class Linker {
     /// the person removes it there. The answer says which: `removed`; `not_reached`, where the
     /// computer was not reached or gave no outcome in time; `unconfirmed`, where it was reached
     /// and did not say it removed the phone, or the removal could not be signed; or `declined`,
-    /// when nothing was forgotten.
+    /// when nothing was forgotten. The other pairings stay: where the link was to this computer,
+    /// it goes on to one of theirs.
     func removeThisPhone(_ home: String) async -> String {
         var computer = "not_reached"
         if said.reached, pinned?.home == home, !trying {
@@ -341,6 +346,8 @@ final class Linker {
             }
             said = Said(version: said.version)
             said.answers = client?.answers()
+            said.home = aside ? nil : home.home
+            tell()
         }
         tickWhileInFront()
         connect()
@@ -480,7 +487,11 @@ final class Linker {
             [weak self] data, _, complete, error in
             MainActor.assumeIsolated {
                 guard let self, self.generation == mine, let client = self.client else { return }
-                if let data, !data.isEmpty { self.took(client.heard(bytes: data)) }
+                if let data, !data.isEmpty {
+                    // Told with the link's next move: while it is reached, it was heard just now.
+                    if self.said.reached { self.said.heard = Date() }
+                    self.took(client.heard(bytes: data))
+                }
                 guard self.generation == mine else { return }
                 if complete || error != nil {
                     self.ended(client.closed())
@@ -506,11 +517,19 @@ final class Linker {
                     if (try? keys.promote(pinned)) != true { return lostTheAside() }
                     self.pinned = keys.homes().first { $0.keys == pinned.keys }
                 }
+                said.home = pinned?.home
                 said.reached = true
+                said.heard = Date()
                 said.ended = nil
                 tell()
             case .shown(let snapshot):
                 said.snapshot = snapshot
+                // Kept with the pairing, so Settings names the computer when it is not linked.
+                if let pinned, !trying, let name = client?.homeName(), name != pinned.name,
+                    let kept = try? keys.rename(pinned, to: name)
+                {
+                    self.pinned = kept
+                }
                 tell()
             case .acted(let action, let acted):
                 let outcome =

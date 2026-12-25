@@ -12,7 +12,9 @@
  * - **A chat's report and changes are read from the computer** (#10076), which says where one
  *   is opened there instead. **Its terminal screen is watched** (#9918) while it is open here, as
  *   masked text, and never typed into.
- * - **This phone's pairing is in Settings**, from the computer button at the top of each tab.
+ * - **Settings** (#10101) opens from the computer button at the top of each tab, and stands by
+ *   itself where there are no tabs to open it from: while the computer has shown nothing yet, and
+ *   while a pairing is removed.
  */
 import { useEffect, useMemo, useState } from "react";
 import { Button } from "../../app/src/ui/button/Button";
@@ -26,18 +28,26 @@ import type {
   ScreenHistory,
   Snapshot,
 } from "../../app/src/phone/home";
+import type { Look } from "../../app/src/phone/look";
+import { PhonePage } from "../../app/src/phone/Page";
 import { Phone } from "../../app/src/phone/Phone";
-import type { Link, LinkEnded, LinkSaid } from "./bridge";
+import {
+  computerSaid,
+  PhoneSettings,
+  type PairedComputer,
+  type Standing,
+} from "../../app/src/phone/Settings";
+import type { Hello, Link, LinkEnded, LinkSaid, PairedHome } from "./bridge";
 
 /** What a link that ended for good says: what happened, then what to do. */
 const ENDED: Record<LinkEnded, { headline: string; body: string }> = {
   no_longer_paired: {
     headline: "This phone is no longer paired with your computer",
-    body: "Your computer removed it. Remove this pairing here, then pair again from Settings, Phones on your computer.",
+    body: "Your computer removed it. Remove its pairing in Settings here, then pair again from Settings, Phones on your computer.",
   },
   not_this_computer: {
     headline: "Your computer no longer takes this phone's pairing",
-    body: "Its keys changed, so every phone pairs again. Remove this pairing here, then pair again from Settings, Phones on your computer.",
+    body: "Its keys changed, so every phone pairs again. Remove its pairing in Settings here, then pair again from Settings, Phones on your computer.",
   },
   outdated: {
     headline: "Your computer's purlis and this app don't understand each other",
@@ -45,7 +55,7 @@ const ENDED: Record<LinkEnded, { headline: string; body: string }> = {
   },
   no_keys: {
     headline: "This phone no longer has its keys for your computer",
-    body: "Remove this pairing here, then pair again from Settings, Phones on your computer.",
+    body: "Remove its pairing in Settings here, then pair again from Settings, Phones on your computer.",
   },
 };
 
@@ -71,7 +81,45 @@ function useLink(link: Link): LinkSaid | undefined {
   return said;
 }
 
-export function Live({ link, onPairing }: { link: Link; onPairing: () => void }) {
+/** How the paired computer `home` stands, from what the link says: it is to one computer. */
+function standingOf(home: PairedHome, said: LinkSaid | undefined): Standing {
+  if (said === undefined || said.home === undefined) return { is: "away" };
+  if (said.home !== home.home) return { is: "not_shown" };
+  if (said.ended !== undefined) return { is: "ended" };
+  if (said.reached) return { is: "reached" };
+  return { is: "away", heard: said.heard === undefined ? undefined : said.heard * 1000 };
+}
+
+export function Live({
+  link,
+  homes,
+  inSettings,
+  onSettings,
+  removing,
+  said: removed,
+  onRemove,
+  onAdd,
+  look,
+  onLook,
+  hello,
+}: {
+  link: Link;
+  /** The computers this phone is paired with, in the order they were paired. */
+  homes: readonly PairedHome[];
+  /** Whether Settings stands by itself, in place of the tabs. */
+  inSettings: boolean;
+  onSettings: (open: boolean) => void;
+  /** The computer whose pairing is being removed. */
+  removing?: string;
+  /** What the last removal came to. */
+  said?: string;
+  /** Removes the pairing with `home`, which Settings calls `name`. */
+  onRemove: (home: PairedHome, name: string) => void;
+  onAdd: () => void;
+  look: Look;
+  onLook: (look: Look) => void;
+  hello?: Hello;
+}) {
   const said = useLink(link);
   const snapshot = useMemo<Snapshot | undefined>(() => {
     if (said?.snapshot === undefined) return undefined;
@@ -101,11 +149,40 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
     }),
     [link],
   );
-  const pairingButton = (
-    <Button size="touch" variant="ghost" onPress={onPairing}>
-      This phone&apos;s pairing
-    </Button>
+  const computers = homes.map((home): PairedComputer => ({
+    id: home.home,
+    // The name it shows now, or the one kept with its pairing.
+    name: (home.home === said?.home ? snapshot?.home_name : undefined) ?? home.name,
+    address: home.address,
+    standing: standingOf(home, said),
+  }));
+  const settings = (
+    <PhoneSettings
+      computers={computers}
+      removing={removing}
+      said={removed}
+      onRemove={(id) => {
+        const home = homes.find((one) => one.home === id);
+        const shown = computers.find((one) => one.id === id);
+        if (home !== undefined && shown !== undefined) onRemove(home, computerSaid(shown));
+      }}
+      onAdd={onAdd}
+      look={look}
+      onLook={onLook}
+      version={hello?.version}
+      protocol={hello?.protocol}
+    />
   );
+  if (inSettings)
+    return (
+      <div className="phone-live">
+        <main className="phone">
+          <PhonePage title="Settings" back={{ to: "Inbox", go: () => onSettings(false) }}>
+            {settings}
+          </PhonePage>
+        </main>
+      </div>
+    );
 
   if (said === undefined) return null;
   if (said.ended !== undefined || snapshot === undefined) {
@@ -118,7 +195,11 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
               role="status"
               headline={said.reached ? "Reading your computer…" : "Reaching your computer…"}
               body="Check that this phone and your computer are on the same network, and that purlis is running there."
-              action={pairingButton}
+              action={
+                <Button size="touch" variant="ghost" onPress={() => onSettings(true)}>
+                  Settings
+                </Button>
+              }
             />
           ) : (
             <EmptyState
@@ -126,8 +207,8 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
               headline={ended.headline}
               body={ended.body}
               action={
-                <Button size="touch" variant="primary" onPress={onPairing}>
-                  This phone&apos;s pairing
+                <Button size="touch" variant="primary" onPress={() => onSettings(true)}>
+                  Settings
                 </Button>
               }
             />
@@ -136,15 +217,13 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       </main>
     );
   }
-  // Settings (#10101) holds the pairing until it has more: it opens from the computer button at
-  // the top of both tabs (#10099).
   return (
     <div className="phone-live">
       <Phone
         shown={{ snapshot, reached: said.reached, answers }}
         home={home}
         unlock={link.unlock}
-        settings={pairingButton}
+        settings={settings}
       />
     </div>
   );

@@ -23,6 +23,11 @@ struct PinnedHome: Codable, Equatable {
     var service: String?
     var host: String?
     var pairedAt: Date?
+    /// When the computer was first paired, where it has been paired again since: its place in the
+    /// list stays.
+    var firstPairedAt: Date?
+    /// The computer's name, as a link to it last said it (#10101).
+    var name: String?
     /// The phone introduced itself and did not hear whether it was paired: its keys are kept, so
     /// an ordinary link can find out (ADR 0136 §4, step 10).
     var introduced = false
@@ -72,7 +77,8 @@ struct Keys {
 
     // MARK: What is pinned
 
-    /// Every computer this phone is paired with.
+    /// Every computer this phone is paired with, in the order they were first paired, so one
+    /// added never takes the place of the one the phone shows.
     func homes() -> [PinnedHome] {
         pins(endingWith: "/home")
     }
@@ -113,6 +119,11 @@ struct Keys {
     /// the same computer goes with its keys, so none can come back in its place.
     func pair(_ home: PinnedHome) throws {
         let before = homes().first { $0.home == home.home }
+        var home = home
+        if let before {
+            home.firstPairedAt = before.firstPairedAt ?? before.pairedAt
+            home.name = home.name ?? before.name
+        }
         try keep(try JSONEncoder().encode(home), as: "\(home.home)/home")
         delete(account: "\(home.keys)/aside")
         if let before, before.keys != home.keys { forgetKeySet(before.keys) }
@@ -135,6 +146,14 @@ struct Keys {
         paired.pairedAt = paired.pairedAt ?? Date()
         try pair(paired)
         return true
+    }
+
+    /// Keeps the name the computer of the pairing `pinned` says it has, where the phone still has
+    /// that pairing. The pairing as it is kept now.
+    func rename(_ pinned: PinnedHome, to name: String) throws -> PinnedHome {
+        guard let kept = homes().first(where: { $0.keys == pinned.keys }) else { return pinned }
+        try keep(try JSONEncoder().encode(kept), as: "\(kept.home)/home")
+        return kept
     }
 
     /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
