@@ -132,11 +132,13 @@ impl OnSshHost {
     }
 
     /// The pool and its runner at `place`, one that drains too: refused where it is kept no more.
+    /// Reached as [`OnSshHost::reached_as`] says, where it says another way (#10265).
     fn kept_at(&self, place: &Place) -> Result<(HostPool, HostKept), Refused> {
         runners::host_runner_for(&self.here.config, &place.name())
             .ok()
             .flatten()
             .filter(|(_, kept)| Place::on_ssh_host(kept) == *place)
+            .map(|(pool, kept)| (self.instead.clone().unwrap_or(pool), kept))
             .ok_or_else(|| Refused::Other(not_kept(place)))
     }
 
