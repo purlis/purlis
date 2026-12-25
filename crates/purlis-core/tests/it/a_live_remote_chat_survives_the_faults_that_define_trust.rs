@@ -685,17 +685,17 @@ fn a_host_key_changed_under_a_live_chat_is_not_retried_and_the_chat_comes_back_a
 }
 
 /// Case 4, the runner killed (#7662): the systemd machine's host is killed outright, systemd
-/// starts it again, and the chat it ran is ended inside the limit, never "Reconnecting…" for ever,
-/// and the next chat starts on the new host.
+/// starts it again, and the chat it ran is on the new host inside the limit, never
+/// "Reconnecting…" for ever, takes input there, and the next chat starts beside it.
 ///
 /// **Not named Runner gone here**: Runner gone is a runner's container removed outside purlis
-/// (CONTEXT.md), which an ssh runner has none of. Its host's end ends its chats as a host crash
-/// does (ADR 0068 §3, `app/src-tauri/src/hostlost.rs`), and the app, not the link, says so; the
-/// window's Runner gone is held by `a_runner_removed_outside_purlis_ends_its_chats_and_says_so`
+/// (CONTEXT.md), which an ssh runner has none of. Its host's end leaves its chats to the host
+/// systemd starts next (#10269, ADR 0068 as amended); the window's Runner gone is held by
+/// `a_runner_removed_outside_purlis_ends_its_chats_and_says_so`
 /// in `app/src-tauri/src/hostedsessions/tests.rs`.
 #[test]
-fn a_killed_runner_host_ends_its_chat_never_reconnecting_for_ever_and_the_next_chat_starts_a_new_host()
- {
+fn a_killed_runner_hosts_chat_takes_input_on_the_host_started_again_and_the_next_chat_starts_there()
+{
     purlis_core::unsteered!();
     let Some(rig) = Rig::up() else { return };
     let rt = runtime();
@@ -706,18 +706,11 @@ fn a_killed_runner_host_ends_its_chat_never_reconnecting_for_ever_and_the_next_c
         let fault_at = rig.fault(&["kill-runner"]);
         kept.until_down(fault_at, QUIET_LIMIT).await;
         told_within(&kept.told(), fault_at, QUIET_LIMIT);
-        // Not "Reconnecting…" for ever: the chat is ended inside the limit.
-        let deadline = Instant::now() + START_LIMIT;
+        // Not "Reconnecting…" for ever: the link is back inside the limit, with the chat.
         let after = kept
             .until_working(START_LIMIT, "the host started again")
             .await;
-        loop {
-            if !running(&after).await.contains(&chat) {
-                break;
-            }
-            assert!(Instant::now() < deadline, "the chat was never ended");
-            tokio::time::sleep(Duration::from_secs(1)).await;
-        }
+        assert_eq!(running(&after).await, vec![chat.clone()]);
         // A host's crash is a fault waiting can mend: every Down from the fault until the link
         // is back is named Unreachable, retried, never refused, gone or a changed key. The
         // first is the held link's end, which is always plain; the retries' dials after it are
@@ -741,20 +734,23 @@ fn a_killed_runner_host_ends_its_chat_never_reconnecting_for_ever_and_the_next_c
                 }
             }
         }
-        // The next chat starts a new host's chat, inside the limit. A new host holds nothing yet:
-        // the app holds the project again on the new link before it starts a chat, as here.
+        // The app holds the project again on the new link before it acts on its chats, as here.
         let began = Instant::now();
         after
             .hold_project(PROJECT, "")
             .await
             .expect("the new host holds the project");
+        types_into(&rig, &after, &chat, "killed", "after").await;
+        // The next chat starts on the new host, inside the limit.
         let next = typing_chat(&after, "killed-next").await;
         assert!(
             began.elapsed() <= START_LIMIT,
             "the next start took {:?}",
             began.elapsed()
         );
-        assert_eq!(running(&after).await, vec![next]);
+        let mut both = vec![chat, next];
+        both.sort();
+        assert_eq!(running(&after).await, both);
         kept.task.abort();
     });
     rt.shutdown_timeout(Duration::from_secs(5));

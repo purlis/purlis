@@ -97,8 +97,16 @@ impl Keep for Store {
 
 struct Echo;
 
+/// The run of a chat this host composes with a confinement, and with something held beside it, as
+/// a chat's forge route is.
+const HOLDING: &str = "run-holding";
+
 impl Compose for Echo {
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
+        if starting.start.run.as_deref() == Some(HOLDING) {
+            starting.beside.hold(Box::new("its forge route"));
+            starting.beside.confine(&a_plan())?;
+        }
         Ok(Spec::new("/bin/echo", starting.size))
     }
 }
@@ -287,8 +295,8 @@ fn a_confined_chat(run: &str) -> StartProgram {
     }
 }
 
-async fn confine(window: &Client) {
-    let plan = ConfinePlan {
+fn a_plan() -> ConfinePlan {
+    ConfinePlan {
         listed: Vec::new(),
         never: Vec::new(),
         withdrawn: Vec::new(),
@@ -299,12 +307,15 @@ async fn confine(window: &Client) {
         beside: Beside::Wrapped,
         given: vec![5432],
         forge: None,
-    };
+    }
+}
+
+async fn confine(window: &Client) {
     window
         .call(Command::Confine(Box::new(Confine {
             confinement: CONFINEMENT.into(),
             project: PROJECT.into(),
-            plan,
+            plan: a_plan(),
             asks: true,
             lifted: Vec::new(),
         })))
@@ -620,6 +631,23 @@ async fn a_confined_program_with_any_of_it_missing_is_ended_and_settled() {
         assert!(next.runs.taken_over().is_empty());
         assert_eq!(service.store.names(), [""; 0], "nothing of it is kept");
     }
+}
+
+/// What is held beside a confinement, a forge route, is no reason to end its chat.
+#[tokio::test]
+async fn a_chat_with_a_forge_route_runs_on() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+    let was = the_only_program(&window).await;
+    assert!(was.confined.is_some(), "it is confined: {was:?}");
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+    let now = the_only_program(&service.window(&next).await).await;
+    assert_eq!((now.process, now.confined), (was.process, was.confined));
 }
 
 #[tokio::test]

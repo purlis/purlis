@@ -4752,6 +4752,9 @@ impl Confining for HoldingToo {
     fn give_back(&self, port: u16) -> Result<(), String> {
         self.confining.give_back(port)
     }
+    fn to_keep(&self) -> Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+        self.confining.to_keep()
+    }
 }
 
 /// What opens streams toward one window, asked at each stream: its links, the one to try first
@@ -6439,6 +6442,7 @@ impl Hosting {
         #[cfg(target_os = "linux")]
         self.let_go_of_what_nobody_took();
         if settled > 0 {
+            host_record.write_again();
             crate::say(&format!(
                 "the last session host ended without ending {settled} of its programs; each is \
                  settled as ended by its crash"

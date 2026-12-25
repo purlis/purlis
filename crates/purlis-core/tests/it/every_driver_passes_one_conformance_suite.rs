@@ -492,6 +492,8 @@ mod on_an_ssh_host {
         let runtime = runtime();
         runtime.block_on(async {
             let (client, kept) = linked_to(&rig, &place).await;
+            // As its desktop's host names its window: only that window is told of its chats.
+            client.take_back(WINDOW).await.expect("its window is named");
             client.hold_project(PROJECT, "").await.expect("held");
             let confined = match client
                 .call(Command::Confine(Box::new(a_confinement())))
@@ -538,6 +540,7 @@ mod on_an_ssh_host {
                 });
 
                 let (client, mut views, kept) = linked_with_views(&rig, &place).await;
+                client.take_back(WINDOW).await.expect("its window is back");
                 client.hold_project(PROJECT, "").await.expect("held again");
                 let held = client.programs_of(PROJECT).await.expect("listed");
                 assert_eq!(held.len(), 1, "after {goes}: {held:?}");
@@ -565,6 +568,9 @@ mod on_an_ssh_host {
         });
         runtime.shutdown_timeout(Duration::from_secs(5));
     }
+
+    /// The window the restarted chat is of.
+    const WINDOW: &str = "01J9W1NDW00000000000000000";
 
     /// A sandbox's proxy for a chat that lists no host and asks nobody.
     fn a_confinement() -> Confine {

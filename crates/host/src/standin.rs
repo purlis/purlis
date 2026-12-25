@@ -302,8 +302,8 @@ pub struct StandIns {
 
 #[cfg(target_os = "linux")]
 impl StandIns {
-    /// Each program it runs has a process of its own, which does nothing and is killed as its
-    /// stand-in is let go of: what another host can take over (#10269).
+    /// Each program it runs has a process of its own, which does nothing, and ends as its
+    /// stand-in is let go of or its test ends: what another host can take over (#10269).
     pub fn with_processes() -> StandIns {
         StandIns {
             with_processes: true,
@@ -347,11 +347,14 @@ impl Run for StandIns {
         program.seen().holds_on = *self.hold_on.lock().unwrap();
         #[cfg(target_os = "linux")]
         if self.with_processes {
-            let sleeps = std::process::Command::new("sleep")
-                .arg("600")
+            // It reads until this test's own process ends, however it ends, so it outlives none.
+            let waits = std::process::Command::new("cat")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
                 .spawn()
                 .map_err(|why| why.to_string())?;
-            program.seen().process = Some(Process::Started(sleeps));
+            program.seen().process = Some(Process::Started(waits));
         }
         self.ran.lock().unwrap().push((spec, program.clone()));
         Ok(Arc::new(program))

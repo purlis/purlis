@@ -177,10 +177,10 @@ impl HostRecord {
         }
     }
 
-    /// **What the last host left running**, read and then forgotten: every program with a
-    /// `started` line and no `ended` one, in the order they started. From here on the record is
-    /// this host's, and empty. Called once, before the host serves, under its lock, so no other
-    /// host is writing it.
+    /// **What the last host left running**: every program with a `started` line and no `ended`
+    /// one, in the order they started. Each stays noted until it is said to have ended
+    /// ([`Self::ended`]), so a host killed on the way leaves the rest to the next. Called once,
+    /// before the host serves, under its lock, so no other host is writing it.
     pub(crate) fn take_over(&self) -> Vec<Started> {
         let left = match read_private(&self.path) {
             Ok(lines) => left_running(&lines),
@@ -226,6 +226,13 @@ impl HostRecord {
         let mut kept = self.kept();
         kept.running.clear();
         self.start_again(&mut kept, &[]);
+    }
+
+    /// The file holds only the programs that run now: once what the last host left is settled.
+    pub(crate) fn write_again(&self) {
+        let mut kept = self.kept();
+        let running = kept.running.clone();
+        self.start_again(&mut kept, &running);
     }
 
     fn write(&self, kept: &mut Kept, line: &Line) {
@@ -459,9 +466,15 @@ mod tests {
         // Killed here, it leaves the next host what it had not come to.
         record.ended("a");
 
+        let next = HostRecord::in_folder(folder.path());
+        assert_eq!(next.take_over(), [started("b", 2)]);
+
+        next.ended("b");
+        next.write_again();
         assert_eq!(
-            HostRecord::in_folder(folder.path()).take_over(),
-            [started("b", 2)]
+            std::fs::read(folder.path().join(HOST_RECORD)).unwrap(),
+            b"",
+            "nothing is left once each is settled"
         );
     }
 
