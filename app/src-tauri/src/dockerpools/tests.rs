@@ -1099,7 +1099,7 @@ fn a_pool_whose_image_is_changed_during_a_sign_in_in_a_terminal_keeps_the_runner
     let config = tempfile::tempdir().unwrap();
     let pool = "in-a-terminal";
     let machine = a_machine_that_makes_a_runner_that_builds(config.path(), pool);
-    let running = purlis_core::terminalsignin::begin(config.path(), pool).unwrap();
+    let running = purlis_core::terminalsignins::begin(config.path(), pool).unwrap();
 
     changed_to_build(&machine, pool, 0);
     its_old_runner_keeps_its_sign_ins(&machine);
@@ -1135,4 +1135,31 @@ fn a_pools_profiles_to_sign_in_again_are_one_answer() {
             ("team".to_owned(), Vec::new(), names(&["work"])),
         ]
     );
+}
+
+/// **A native SSH host's ended sign-in is named as any pool's is** (#10438), beside a Docker pool's.
+#[test]
+fn a_native_host_is_among_the_pools_whose_ended_sign_ins_are_named() {
+    use purlis_core::runners::{HostPool, Pool, Set};
+    use purlis_core::sshroute::{HostKey, Route};
+    let host = HostPool::new(
+        "box",
+        Route::parse("ssh://ada@build-box").unwrap(),
+        HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let image = purlis_core::dockerpool::Image::pinned(&format!(
+        "localhost/runner@sha256:{}",
+        "a".repeat(64)
+    ))
+    .unwrap();
+    let docker = Pool::new("builds", image, Set::default()).unwrap();
+    let (docker, hosts) = ([docker], [host]);
+    let names: Vec<&str> = super::kept_pools(&docker, &[], &hosts)
+        .map(|(name, _)| name)
+        .collect();
+    assert_eq!(names, ["builds", "box"]);
 }

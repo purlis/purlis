@@ -398,16 +398,24 @@ pub async fn pools_sign_in_again() -> Result<Vec<PoolSignInAgain>, String> {
             let pools = purlis_core::runners::pools(&config).map_err(|why| why.to_string())?;
             let clusters =
                 purlis_core::runners::cluster_pools(&config).map_err(|why| why.to_string())?;
-            let ended = crate::signinsended::on(
-                pools
-                    .iter()
-                    .map(|pool| (pool.name(), pool.profiles()))
-                    .chain(clusters.iter().map(|pool| (pool.name(), pool.profiles()))),
-            );
+            let hosts = purlis_core::runners::host_pools(&config).map_err(|why| why.to_string())?;
+            let ended = crate::signinsended::on(kept_pools(&pools, &clusters, &hosts));
             Ok(sign_in_again(wanted, ended))
         },
     )
     .await
+}
+
+/// Every pool on this machine, of each kind, with the profiles chosen for it where some were.
+fn kept_pools<'a>(
+    pools: &'a [purlis_core::runners::Pool],
+    clusters: &'a [purlis_core::runners::ClusterPool],
+    hosts: &'a [purlis_core::runners::HostPool],
+) -> impl Iterator<Item = (&'a str, Option<&'a [String]>)> {
+    let docker = pools.iter().map(|pool| (pool.name(), pool.profiles()));
+    let clusters = clusters.iter().map(|pool| (pool.name(), pool.profiles()));
+    let hosts = hosts.iter().map(|pool| (pool.name(), pool.profiles()));
+    docker.chain(clusters).chain(hosts)
 }
 
 /// One answer for each pool of either: a profile the pool's new runner has yet to be signed in with

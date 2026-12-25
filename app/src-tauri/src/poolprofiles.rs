@@ -2095,7 +2095,7 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
             .map_err(|why| why.to_string())
     })?;
     // Nor is it one to sign in again (#10438).
-    crate::signinsended::over(pool, name);
+    crate::signinsended::signed_out(pool, name);
     Ok(line)
 }
 
@@ -2550,7 +2550,7 @@ pub async fn pool_sign_in_paste(flow: u32, code: String) -> Result<(), String> {
 
 /// `name` is signed in on pool `pool`'s runner, as its harness says: a drain carries it again.
 fn carries_again_after_a_sign_in(pool: &str, name: &str) {
-    crate::signinsended::over(pool, name);
+    crate::signinsended::signed_in(pool, name);
     let carries = config_root().and_then(|config| {
         purlis_core::runners::carries_again(&config, pool, name).map_err(|why| why.to_string())
     });
@@ -2629,7 +2629,7 @@ fn still_driving(flow: u32) -> Result<Arc<driven::Driving>, String> {
 /// **Whether a sign-in the window drives runs on pool `pool`** (#10410): it runs on the pool's
 /// runner as no chat does, so the runner's list of what runs there does not name it. One the
 /// window went away from is ended, and counts no more. One done
-/// in a terminal is [`purlis_core::terminalsignin`]'s to say.
+/// in a terminal is [`purlis_core::terminalsignins`]'s to say.
 #[cfg(unix)]
 pub fn signing_in_on(pool: &str) -> bool {
     SIGN_INS
@@ -2749,7 +2749,7 @@ pub async fn pool_sign_out(pool: String, name: String) -> Result<Option<String>,
         let kept = onrunner::Kept::of(&record)?;
         // A watcher of a sign-in in a shell ends: the profile is being signed out.
         crate::signinwatch::signing_out(&pool, &name, || ());
-        crate::signinsended::over(&pool, &name);
+        crate::signinsended::signed_out(&pool, &name);
         // Its next start there asks the runner again how it stands (#7863).
         kept_until_restart::forget(&pool, &name);
         let mut draining = Vec::new();

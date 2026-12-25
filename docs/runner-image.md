@@ -35,7 +35,7 @@ own, as long as it keeps the contract below.
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
   [Updating](updating.md#the-runner-image-a-release-names)).
 - **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
-  such as `session-1.link-1.runner-2`. It holds the session protocol's major, the host link's
+  such as `session-1.link-1.runner-3`. It holds the session protocol's major, the host link's
   major and the runner contract's own number, which goes up whenever a desktop needs something
   an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
   that runner's image has the same label as the desktop's build, so the runner's home and the

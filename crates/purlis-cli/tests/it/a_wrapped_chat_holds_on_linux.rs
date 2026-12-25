@@ -308,6 +308,12 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
                 home_of(".storage-write.lock"),
                 home_of(".oauth_refresh.lock")
             )),
+            // And as it moves a lock it cannot clear out of the way.
+            tries(&format!(
+                "mkdir {lock} && mv {lock} {aside} && rmdir {aside}",
+                lock = home_of(".oauth_refresh.lock"),
+                aside = home_of(".oauth_refresh.lock.set-aside-1798209543-1")
+            )),
             // Not the older lock beside the folder, which a renewal goes on without.
             tries(&format!("mkdir {}.lock", claude.display())),
             tries(&format!("cat {} >/dev/null", home_of("settings.json"))),
@@ -337,7 +343,8 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
             said,
             [
                 "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "yes", "yes",
-                "yes", "yes", outside, "yes", "no", "no", "no", "no", "no", "no", "no", "no",
+                "yes", "yes", "yes", outside, "yes", "no", "no", "no", "no", "no", "no", "no",
+                "no",
             ],
             "{name}: the classes as for Codex, what a turn writes and reads, and what a later \
              chat loads"

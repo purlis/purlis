@@ -1180,7 +1180,7 @@ fn drain_looked(
         // removed, it would take the sign-in with it.
         if !kept.unpaired
             && (crate::poolprofiles::signing_in_on(kept.pool())
-                || purlis_core::terminalsignin::running_on(&machine.config, kept.pool()))
+                || purlis_core::terminalsignins::running_on(&machine.config, kept.pool()))
         {
             said.push(format!(
                 "draining runner {} stays while a sign-in runs on pool {}",

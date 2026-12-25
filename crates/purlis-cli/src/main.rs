@@ -5036,6 +5036,7 @@ fn profile_sign_in(
         == Some(purlis_core::harness::Harness::ClaudeCode)
     {
         purlis_core::sandbox::claude_wrap::no_planted_locks(&record.folders.config);
+        purlis_core::sandbox::claude_wrap::no_leftovers(&record.folders.config);
     }
     if let Some(input) = input {
         return held_login(&login, held, input, &record.harness, provider);
@@ -5330,8 +5331,8 @@ fn pool_sign_in_in_terminal(
 fn noted_as_running(
     config: &std::path::Path,
     pool: &str,
-) -> Option<purlis_core::terminalsignin::Running> {
-    purlis_core::terminalsignin::begin(config, pool)
+) -> Option<purlis_core::terminalsignins::Running> {
+    purlis_core::terminalsignins::begin(config, pool)
         .map_err(|why| {
             eprintln!(
                 "purlis could not note that this sign-in runs: {why}. If pool {pool}'s runner is \
@@ -5670,7 +5671,15 @@ fn profile_sign_out(store: &purlis_core::profilestore::Homes, name: &str) -> Exi
         })
         .status();
     match ran {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) if status.success() => {
+            // Nor a renewed sign-in that an ended chat left beside it (#10438).
+            if purlis_core::harness::Harness::of_registry_or_kind(&record.harness)
+                == Some(purlis_core::harness::Harness::ClaudeCode)
+            {
+                purlis_core::sandbox::claude_wrap::no_sign_in_left_over(&record.folders.config);
+            }
+            ExitCode::SUCCESS
+        }
         Ok(status) => {
             eprintln!(
                 "purlis: the harness's sign-out of '{}' did not end well ({status})",

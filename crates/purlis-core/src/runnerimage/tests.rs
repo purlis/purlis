@@ -325,7 +325,7 @@ fn the_runner_image_says_the_runner_contract_of_its_own_build() {
 
 #[test]
 fn the_runner_contract_names_both_protocols_majors_and_the_runners_own() {
-    assert_eq!(contract(), "session-1.link-1.runner-2");
+    assert_eq!(contract(), "session-1.link-1.runner-3");
 }
 
 /// **A new pool that builds code is offered the dev-lane image** (#9610), checked as the runner

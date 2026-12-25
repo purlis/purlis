@@ -3990,6 +3990,38 @@ fn an_ask_heard_over_a_link_knows_the_runner_its_host_said_it_reached() {
     assert_eq!(reached_over_the_link(), None);
 }
 
+/// **A turn's report is heard knowing the runner its link reached too** (#10438), through the queue
+/// that keeps a project's lines in order: a chat on a draining runner says nothing of its pool's
+/// sign-ins. The next line, over a link whose host does not say, knows none.
+#[test]
+fn a_report_heard_in_order_knows_the_runner_its_link_reached() {
+    use purlis_core::hookwire::relay::Heard;
+    use purlis_core::hookwire::{Conversation, Report};
+    let (hooks, _here, builds) = routed_hearing();
+    let (told, heard) = std::sync::mpsc::channel();
+    hooks.when_reported(Arc::new(move |report: &Report| {
+        let _ = told.send((report.chat, heard_from_a_pool(), reached_over_the_link()));
+    }));
+    builds.linked(2);
+    let report = || {
+        Heard::Report(Report {
+            chat: 7,
+            event: purlis_core::state::Event::Stop,
+            conversation: Conversation::Named("one".to_owned()),
+            pid: None,
+            agent: None,
+            detail: purlis_core::state::Detail::default(),
+        })
+    };
+    let pool = Some("builds".to_owned());
+    let old = Some("builds/old".to_owned());
+    builds.take_reached(2, old.clone(), 1, report(), Arc::new(|_| {}));
+    builds.take_reached(2, None, 2, report(), Arc::new(|_| {}));
+    let next = || heard.recv_timeout(Duration::from_secs(10)).expect("heard");
+    assert_eq!(next(), (7, pool.clone(), old));
+    assert_eq!(next(), (7, pool, None));
+}
+
 /// A refused write of a repository's git folder that was there as a Claude Code chat started, or
 /// of a folder above one, is held so the git folder stays where it is: no grant lifts that, so
 /// its Notice offers no Allow, and says the way that works. Anything beside it or inside it, and

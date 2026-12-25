@@ -28,3 +28,7 @@ D-10438-4). How a sign-in is renewed is in
    whether the sign-in still works. It is kept in memory: after a relaunch the next refused turn says
    it again. Only Claude Code names that kind of error, so only its profiles are named so. The harness
    still shows its own line in each chat, which purlis does not take away.
+   - It is said for every kind of pool: Docker, cluster and native SSH host. A chat on a runner that
+     drains, or on an older version kept on an SSH host, says nothing of its pool's sign-ins.
+   - A sign-out is no sign-in that ended: the turns that open chats are refused after one name nothing,
+     until the profile is signed in again or a turn that began since the sign-out ends.

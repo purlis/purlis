@@ -53,9 +53,9 @@ fn a_refused_sign_in_is_named_once_until_it_is_over() {
     assert_eq!(named("ended-once", None), ["spare", "work"]);
     assert_eq!(named("ended-other", None), Vec::<String>::new());
 
-    over("ended-once", "spare");
+    signed_in("ended-once", "spare");
     assert_eq!(named("ended-once", None), ["work"]);
-    over("ended-once", "work");
+    signed_in("ended-once", "work");
     assert_eq!(named("ended-once", None), Vec::<String>::new());
 }
 
@@ -99,4 +99,75 @@ fn only_a_runner_kept_draining_is_told_apart() {
     assert!(drains(config, Some(&reached(true))));
     assert!(!drains(config, Some(&reached(false))));
     assert!(!drains(config, None), "a host before 1.48 does not say");
+}
+
+/// **A sign-out is no sign-in that ended** (#10438): the turns its open chats are refused after it
+/// name nothing, until the profile is signed in again or a turn that began since shows that it is.
+#[test]
+fn a_profile_the_person_signed_out_is_not_named_until_it_is_signed_in_again() {
+    let pool = "ended-signed-out";
+    refused_on(pool, "work");
+    signed_out(pool, "work");
+    assert_eq!(named(pool, None), Vec::<String>::new());
+    refused_on(pool, "work");
+    assert_eq!(named(pool, None), Vec::<String>::new());
+
+    // A turn under way at the sign-out ends as it would have.
+    works_on(pool, "work", Some("one"));
+    refused_on(pool, "work");
+    assert_eq!(named(pool, None), Vec::<String>::new());
+
+    turn_began(pool, "work", Some("two"));
+    works_on(pool, "work", Some("one"));
+    refused_on(pool, "work");
+    assert_eq!(named(pool, None), Vec::<String>::new());
+    works_on(pool, "work", Some("two"));
+    refused_on(pool, "work");
+    assert_eq!(named(pool, None), ["work"], "signed in again elsewhere");
+
+    signed_out(pool, "work");
+    signed_in(pool, "work");
+    refused_on(pool, "work");
+    assert_eq!(named(pool, None), ["work"]);
+}
+
+/// An older version kept on a native SSH host drains as a Docker pool's older runner does.
+#[test]
+fn a_native_host_s_older_version_is_told_apart_too() {
+    use purlis_core::runners::{HostKept, HostPool, sshhost};
+    use purlis_core::sshroute::{HostKey, Route};
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let pinned = |device: &str| Pinned {
+        device: device.into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let pool = HostPool::new(
+        "box",
+        Route::parse("ssh://ada@build-box").unwrap(),
+        HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let old = HostKept {
+        name: "box".into(),
+        version: "1.2.3".into(),
+        binary: "/home/ada/.config/purlis/server/1.2.3/purlis".into(),
+        pinned: pinned("01JB0RUNNER0000000000000000"),
+        paired: 1_800_000_000,
+        landlock: None,
+    };
+    let new = HostKept {
+        version: "1.2.4".into(),
+        binary: "/home/ada/.config/purlis/server/1.2.4/purlis".into(),
+        ..old.clone()
+    };
+    let ours = pinned("01JA0DESKT0P00000000000000");
+    let locked = runners::lock(config);
+    sshhost::keep_host_locked(config, &pool, &old, &ours, &locked).unwrap();
+    sshhost::move_host_locked(config, &old, &new, &locked).unwrap();
+    assert!(drains(config, Some(&old.reached())));
+    assert!(!drains(config, Some(&new.reached())));
 }

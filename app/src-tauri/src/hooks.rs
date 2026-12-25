@@ -435,7 +435,7 @@ pub struct Relayed {
     /// Where the lines heard at once go, to be heard one after another in the order they
     /// came, as the project's listener heard them when the window bound it (FD-9): one
     /// project's lines never wait on another's.
-    in_order: Mutex<Option<std::sync::mpsc::Sender<InOrder>>>,
+    in_order: Mutex<Option<std::sync::mpsc::Sender<(Option<String>, InOrder)>>>,
     /// The socket the host listens on for this project: a sandbox charter wraps a chat in lets
     /// the chat reach it.
     socket: PathBuf,
@@ -678,13 +678,17 @@ impl Relayed {
         }
         let mut in_order = self.in_order.lock().unwrap_or_else(PoisonError::into_inner);
         if in_order.is_none() {
-            let (lines, heard_in_order) = std::sync::mpsc::channel::<InOrder>();
+            // Each with the runner its link reached, which it is heard knowing, as an ask is.
+            let (lines, heard_in_order) = std::sync::mpsc::channel::<(Option<String>, InOrder)>();
             let heeding = Arc::clone(&self.heeding);
+            let pool = self.pool.clone();
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
-                    for (link, id, heard, reply) in heard_in_order {
-                        heeding.hear(link, id, heard, reply);
+                    for (reached, (link, id, heard, reply)) in heard_in_order {
+                        heard_reaching(pool.clone(), reached, || {
+                            heeding.hear(link, id, heard, reply)
+                        });
                     }
                 });
             match spawned {
@@ -696,7 +700,7 @@ impl Relayed {
             }
         }
         if let Some(lines) = in_order.as_ref() {
-            let _ = lines.send((link, id, heard, reply));
+            let _ = lines.send((reached, (link, id, heard, reply)));
         }
     }
 
