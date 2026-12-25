@@ -1828,3 +1828,88 @@ fn an_entry_cut_before_a_value_was_remembered_while_its_page_was_masked_is_withh
     assert!(matches!(same.entries[0].kind, Kind::Answered { .. }));
     assert_eq!(moved.entries[0].kind, Kind::Withheld);
 }
+
+/// How many texts `reads` hands to the masks, and what it answers.
+fn counting_masks<T>(reads: impl FnOnce() -> T) -> (usize, T) {
+    use crate::secrets::forphone::MASKED;
+    MASKED.set(0);
+    let read = reads();
+    (MASKED.get(), read)
+}
+
+/// A text of one entry too long to be kept whole.
+fn too_long() -> Kind {
+    answered(&"a".repeat(ENTRY_MOST_BYTES + 1))
+}
+
+#[test]
+fn a_page_read_again_with_no_new_value_asks_the_masks_nothing() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, ran("cargo test"));
+    turns.keeps(7, RUN, 2, answered("They pass."));
+    turns.keeps(7, RUN, 3, too_long());
+    let under = turns.rings[&7].held[2].cut_under.expect("it was cut");
+    let read = || {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        taken.masked_under(|| under)
+    };
+
+    let (first, shown) = counting_masks(read);
+    assert_eq!(first, 3, "each text is masked as it is first read");
+    let (again, shown_again) = counting_masks(read);
+
+    assert_eq!(again, 0, "nothing moved, and the masks were asked again");
+    assert_eq!(shown_again, shown);
+    assert!(matches!(shown.entries[2].kind, Kind::Answered { .. }));
+}
+
+#[test]
+fn a_value_remembered_between_two_reads_is_masked_in_the_second_and_a_cut_entry_is_withheld() {
+    let value = format!("{}-{}", "between two pages words", "c5t8");
+    let said = format!("the key is {value}");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&said));
+    turns.keeps(7, RUN, 2, too_long());
+    let under = turns.rings[&7].held[1].cut_under.expect("it was cut");
+    let read = |generation| {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        taken.masked_under(|| generation).entries
+    };
+    let first = read(under);
+    assert_eq!(first[0].kind, answered(&said));
+    assert!(matches!(first[1].kind, Kind::Answered { .. }));
+
+    crate::secrets::seen::remember(&value);
+
+    let second = read(under + 1);
+    assert_eq!(second[0].kind, answered("the key is ***"));
+    assert_eq!(second[1].kind, Kind::Withheld);
+}
+
+#[test]
+fn a_value_remembered_while_a_page_is_masked_is_masked_in_what_is_sent() {
+    let value = format!("{}-{}", "in the middle words", "w4n6");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {value}")));
+    turns.keeps(7, RUN, 2, too_long());
+    turns.keeps(7, RUN, 3, too_long());
+    let under = turns.rings[&7].held[1].cut_under.expect("it was cut");
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+
+    // It is remembered at the second look at the generation, once the first entry was masked.
+    let looks = std::cell::Cell::new(0);
+    let read = taken.masked_under(|| {
+        looks.set(looks.get() + 1);
+        if looks.get() < 2 {
+            return under;
+        }
+        crate::secrets::seen::remember(&value);
+        // One no other test's value can reach.
+        u64::MAX
+    });
+
+    assert!(looks.get() >= 2, "the value was never remembered");
+    assert_eq!(read.entries[0].kind, answered("the key is ***"));
+    assert_eq!(read.entries[1].kind, Kind::Withheld);
+    assert_eq!(read.entries[2].kind, Kind::Withheld);
+}
