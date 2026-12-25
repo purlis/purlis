@@ -50,8 +50,13 @@ export const SEARCH_LOOKS_IN =
   "Search looks in chat names, their last line, and workspace and project names.";
 
 /** **One chat's row**: its mark, name and time on the line, and under them its last line, or in a
- *  flat list where it is. A task that waits for you is said at the start of its chat's line. */
-function chatRow(chat: Chat, shown: Shown, { level, taskWaits, where }: Row) {
+ *  flat list where it is. A task that waits for you is said at the start of its chat's line.
+ *  The Inbox draws its stuck and failed chats with it too. */
+export function chatRow(
+  chat: Chat,
+  shown: Shown,
+  { level = 1, taskWaits = false, where = false, noLine }: Row = {},
+) {
   const { snapshot } = shown;
   const name = chatSaid(chat);
   const state = stateOf(chat);
@@ -60,7 +65,7 @@ function chatRow(chat: Chat, shown: Shown, { level, taskWaits, where }: Row) {
   const line = where
     ? whereSaid(chat, snapshot)
     : chat.line === undefined
-      ? undefined
+      ? noLine
       : oneLine(chat.line);
   const when = chat.last === undefined ? undefined : ago(chat.last, snapshot.now);
   const heard = [name, kind, word, taskWaits ? "a task waits for you" : undefined]
@@ -101,14 +106,15 @@ function chatRow(chat: Chat, shown: Shown, { level, taskWaits, where }: Row) {
 }
 
 interface Row {
-  level: 1 | 2;
-  taskWaits: boolean;
+  level?: 1 | 2;
+  taskWaits?: boolean;
   /** Say where it is under its name, in place of its last line. */
-  where: boolean;
+  where?: boolean;
+  /** What stands under its name where the home sent no last line: nothing where left out. */
+  noLine?: string;
 }
 
-const placedRow = (shown: Shown) => (placed: Placed) =>
-  chatRow(placed.chat, shown, { ...placed, where: false });
+const placedRow = (shown: Shown) => (placed: Placed) => chatRow(placed.chat, shown, placed);
 
 export function PhoneChats({
   shown,
@@ -171,9 +177,7 @@ export function PhoneChats({
             body={SEARCH_LOOKS_IN}
           />
         );
-      const rows = found.map((chat) =>
-        chatRow(chat, shown, { level: 1, taskWaits: false, where: true }),
-      );
+      const rows = found.map((chat) => chatRow(chat, shown, { where: true }));
       return typed === "" ? (
         <List aria-label="Chats" size="touch" onAction={open}>
           {rows}

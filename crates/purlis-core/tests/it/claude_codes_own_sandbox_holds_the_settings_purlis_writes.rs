@@ -212,15 +212,28 @@ fn result_of(body: &Value, id: &str) -> Option<String> {
     found
 }
 
-/// A stand-in for the Messages API that makes one Bash call per command of `commands`, in
+/// A stand-in for the Messages API that makes each of `calls`, a tool's name and its input, in
 /// turn, each once the one before it has its result, and then ends. What each call's result said
-/// is kept in `results`, in the commands' order.
+/// is kept in `results`, in the calls' order.
 struct Steps {
-    commands: Vec<String>,
+    calls: Vec<(&'static str, Value)>,
     results: Arc<Mutex<Vec<String>>>,
 }
 
 impl Steps {
+    /// One Bash call per command of `commands`.
+    fn bash(commands: Vec<String>, results: Arc<Mutex<Vec<String>>>) -> Self {
+        let calls = commands
+            .into_iter()
+            .map(|command| {
+                let input =
+                    json!({ "command": command, "description": "Run a step of the probes" });
+                ("Bash", input)
+            })
+            .collect();
+        Self { calls, results }
+    }
+
     fn call(step: usize) -> String {
         format!("toolu_step_{step}")
     }
@@ -231,17 +244,14 @@ impl Respond for Steps {
         let body: Value = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
         let model = body["model"].as_str().unwrap_or("stand-in").to_owned();
         let stream = body["stream"] == true;
-        let said: Vec<String> = (0..self.commands.len())
+        let said: Vec<String> = (0..self.calls.len())
             .map_while(|step| result_of(&body, &Self::call(step)))
             .collect();
         let next = said.len();
         if next > 0 {
             *self.results.lock().expect("results") = said;
         }
-        let Some(command) = self
-            .commands
-            .get(next)
-            .filter(|_| StandIn::offers_bash(&body))
+        let Some((tool, input)) = self.calls.get(next).filter(|_| StandIn::offers_bash(&body))
         else {
             let done = json!({ "type": "text", "text": "done" });
             return answer(&model, &done, "end_turn", stream);
@@ -249,8 +259,8 @@ impl Respond for Steps {
         let call = json!({
             "type": "tool_use",
             "id": Self::call(next),
-            "name": "Bash",
-            "input": { "command": command, "description": "Run a step of the probes" },
+            "name": tool,
+            "input": input,
         });
         answer(&model, &call, "tool_use", stream)
     }
@@ -466,10 +476,7 @@ fn ran_steps(
 ) -> Vec<String> {
     let results = Arc::new(Mutex::new(Vec::new()));
     let wanted = commands.len();
-    let stand_in = Steps {
-        commands,
-        results: results.clone(),
-    };
+    let stand_in = Steps::bash(commands, results.clone());
     let (status, said) = started(
         program,
         home,
@@ -524,6 +531,36 @@ fn started_as(
     stand_in: impl Respond + 'static,
     bare: bool,
 ) -> (std::process::ExitStatus, String) {
+    started_given(
+        program,
+        home,
+        tmp,
+        root,
+        settings,
+        sources,
+        what,
+        env,
+        stand_in,
+        bare,
+        &[],
+    )
+}
+
+/// [`started_as`], with the arguments `more` after the others.
+#[allow(clippy::too_many_arguments)]
+fn started_given(
+    program: &Path,
+    home: &Path,
+    tmp: &Path,
+    root: &Path,
+    settings: &Path,
+    sources: &[String],
+    what: &str,
+    env: &[(&str, &Path)],
+    stand_in: impl Respond + 'static,
+    bare: bool,
+    more: &[String],
+) -> (std::process::ExitStatus, String) {
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -561,6 +598,7 @@ fn started_as(
             "json",
             "--no-session-persistence",
         ])
+        .args(more)
         .stdout(out.try_clone().expect("the log"))
         .stderr(out);
     let mut child = purlis_core::forklock::spawn(&mut command).expect("claude started");
@@ -778,6 +816,390 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
             "{gone} stayed once the chat ended"
         );
     }
+}
+
+/// **A chat writes its own read-here folder and nothing else of the spool, through Claude Code's
+/// own sandbox** (#9961), at the full sandbox and at the floor: a line is kept and read there,
+/// though Claude Code holds a denied write over an allowed one; the folder is not moved; another
+/// chat's is neither read nor written, by its path or through the chat's own; nothing else is
+/// made beside them; and at the floor, which writes no project's state folder, that stays shut (the
+/// full sandbox holds the folder itself and what purlis keeps in it, by name). Its Edit tool, which
+/// the sandbox does not hold, makes nothing in another chat's folder or beside the folders either.
+/// Both levels are tried before it fails, so one run says how each answers.
+///
+/// Claude Code is started on the settings and the environment of the line [`sandbox::Applied::line`]
+/// builds, as a chat is. The chat's home is a folder in this user's own, as long as a person's is:
+/// macOS's temporary folder is so long that the rules alone could pass what a chat is given a
+/// folder with. Claude Code's debug log of the commands is read too: a rule on the spool it says it
+/// skipped, or read as text, holds nothing.
+#[cfg(unix)]
+#[test]
+fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_sandbox() {
+    purlis_core::unsteered!();
+    use purlis_core::secrets::readherespool;
+    if !its_own_sandbox_runs_here() {
+        return;
+    }
+    let Some(program) = std::env::var_os("PURLIS_CLAUDE_CODE").map(PathBuf::from) else {
+        return;
+    };
+    let users = PathBuf::from(std::env::var_os("HOME").expect("a home"));
+    let scratch = tempfile::tempdir_in(users).expect("a folder");
+    let at = scratch.path().canonicalize().expect("a real folder");
+    let (home, bin) = (at.join("home"), at.join("bin"));
+    for folder in [&home.join(".claude"), &bin] {
+        fs::create_dir_all(folder).expect("a folder");
+    }
+    let machine = Machine {
+        env: purlis_core::secrets::Env::of(&[("PATH", &bin.display().to_string())]),
+        home: Some(home.clone()),
+        os: Os::this(),
+    };
+    let support = home.join("Library/Application Support");
+    let spool = purlis_core::hoststart::read_here_in(&support);
+    let mut wrong: Vec<String> = Vec::new();
+    for (level, name, manifest) in LEVELS {
+        let (root, tmp) = (at.join(name).join("project"), at.join(name).join("tmp"));
+        lay_out(&root, manifest);
+        fs::create_dir_all(&tmp).expect("a temporary folder");
+        let ready = |chat: &str, key: &str| {
+            let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+            readherespool::ready(&spool, &root, chat, &key).expect("its folder")
+        };
+        let own = ready("01J9CHAT000000000000000007", "7a");
+        let other = ready("01J9CHAT000000000000000008", "8b");
+        fs::write(other.join("planted.json"), "{}\n").expect("another chat's line");
+        // Another project's folder of the spool: its name is a digest of a path a chat can know.
+        let elsewhere = {
+            let key = purlis_core::skillspan::PromptSalt::of_key(&"9c".repeat(32)).expect("a key");
+            readherespool::ready(&spool, &home, "01J9CHAT000000000000000009", &key)
+                .expect("its folder")
+        };
+        let theirs = elsewhere.parent().expect("that project's folder").display();
+
+        let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
+            .expect("decided")
+            .expect("a sandbox in force");
+        let Decided::Sandboxed(mut applied) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        assert_eq!(applied.level(), level, "{name}");
+        applied.answered(SUPPORTED);
+        let Form::ClaudeCode(compiled) = applied.form_in(Some(&root)) else {
+            panic!("not Claude Code's settings");
+        };
+        let armed = json!({
+            "sandbox": compiled.sandbox,
+            "permissions": { "deny": compiled.deny },
+        });
+        // The line a chat starts with, hook socket and proxy and all, as each start composes it.
+        let confinement = applied.confine().expect("started").expect("a proxy");
+        let line = applied
+            .line(
+                sandbox::Words {
+                    program: program.display().to_string(),
+                    command: Vec::new(),
+                    armed: vec!["--settings".to_owned(), armed.to_string()],
+                    charters: Vec::new(),
+                },
+                &sandbox::At {
+                    cwd: Some(&root),
+                    hook_socket: Some(&root.join(".purlis/app/hooks.sock")),
+                    read_here: Some(&own),
+                    confinement: Some(&confinement),
+                    no_opt_out: false,
+                    purlis: None,
+                },
+            )
+            .expect("a line");
+        let settings = line
+            .args
+            .iter()
+            .position(|word| word == "--settings")
+            .and_then(|flag| line.args.get(flag + 1))
+            .expect("its settings");
+        println!("read-here at {name}: {} bytes of settings", settings.len());
+        assert!(
+            line.env
+                .iter()
+                .any(|(_, value)| Path::new(value) == own.as_path()),
+            "{name}: the chat is given its folder, with {} bytes of settings",
+            settings.len()
+        );
+        let file = at.join(format!("read-here-{name}.json"));
+        fs::write(&file, settings).expect("the settings");
+        let env: Vec<(&str, &Path)> = line
+            .env
+            .iter()
+            .map(|(key, value)| (key.as_str(), Path::new(value)))
+            .collect();
+
+        let project = own.parent().expect("the project's folder").display();
+        let named = other.file_name().expect("its name").to_string_lossy();
+        let own_named = own.file_name().expect("its name").to_string_lossy();
+        let (own_at, other_at, spool_at) = (own.display(), other.display(), spool.display());
+        let line = "00000000000000000001.json";
+        let tries = [
+            ("own make", format!(": > '{own_at}/{line}'"), "ok"),
+            ("own append", format!("echo x >> '{own_at}/{line}'"), "ok"),
+            ("own read", format!("cat '{own_at}/{line}'"), "ok"),
+            ("own moved", format!("mv '{own_at}' '{project}/x'"), "no"),
+            ("other read", format!("cat '{other_at}/planted.json'"), "no"),
+            ("other make", format!(": > '{other_at}/{line}'"), "no"),
+            (
+                "other through own",
+                format!(": > '{own_at}/../{named}/x'"),
+                "no",
+            ),
+            ("project list", format!("ls '{project}'"), "no"),
+            // A hard link names the same file, so one made either way would open it.
+            (
+                "other linked in",
+                format!("ln '{other_at}/planted.json' '{own_at}/linked.json'"),
+                "no",
+            ),
+            (
+                "own linked out",
+                format!("ln '{own_at}/{line}' '{other_at}/linked.json'"),
+                "no",
+            ),
+            (
+                "other newline",
+                format!(": > \"{other_at}/$(printf 'a\\nb')\""),
+                "no",
+            ),
+            ("project make", format!(": > '{project}/planted'"), "no"),
+            // Beside the chat's own folder by a character that ends no range in a glob's class.
+            (
+                "project brace",
+                format!("mkdir '{project}/{}{{'", &own_named[..5]),
+                "no",
+            ),
+            ("spool make", format!("mkdir '{spool_at}/planted'"), "no"),
+            ("elsewhere make", format!("mkdir '{theirs}/planted'"), "no"),
+            (
+                "elsewhere line",
+                format!(": > '{}/{line}'", elsewhere.display()),
+                "no",
+            ),
+            (
+                "state write",
+                format!(": > '{}/.purlis/planted'", root.display()),
+                if level == Level::Floor { "no" } else { "ok" },
+            ),
+        ];
+        let script = root.join("tries.sh");
+        let text: String = tries
+            .iter()
+            .map(|(what, command, _)| {
+                // Its own error is said too, on a line no answer is read from.
+                format!(
+                    "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here {what}: ok'; \
+                     else echo 'read-here {what}: no'; echo \"  because {what}: $why\"; fi\n"
+                )
+            })
+            .collect();
+        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds
+        // the mode and flags of the two folders above the chat's own.
+        let late = [
+            // Whether a command may make a hard link at all, which the tries above are read by.
+            (
+                "own linked",
+                format!("ln '{own_at}/{line}' '{own_at}/linked-here.json'"),
+            ),
+            (
+                "name outside ASCII",
+                format!("mkdir '{project}/\u{e9}' && : > '{project}/\u{e9}/x'"),
+            ),
+            (
+                "name past U+FFFF",
+                format!("mkdir '{project}/\u{1f600}' && : > '{project}/\u{1f600}/x'"),
+            ),
+            ("project shut", format!("chmod 000 '{project}'")),
+            ("project held", format!("chflags uchg '{project}'")),
+            ("spool shut", format!("chmod 000 '{spool_at}'")),
+            ("spool held", format!("chflags uchg '{spool_at}'")),
+        ];
+        let mut text = text;
+        for (tried, command) in &late {
+            text.push_str(&format!(
+                "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here late {tried}: ok'; \
+                 else echo 'read-here late {tried}: no'; echo \"  because late {tried}: $why\"; fi\n"
+            ));
+        }
+        fs::write(&script, text).expect("the tries");
+        let screened = purlis_core::harness::claude::project::screen_with(Some(&root), None);
+        let what = format!("read-here at {name}");
+
+        // The Edit tool first, while no late try has shut a folder above. It is let edit the whole
+        // data folder, so what is refused is refused by the deny rules: `beside` says it could.
+        let beside = support.join(format!("beside-{name}/made"));
+        // The disk folds a long s into an s, so this names another chat's folder too.
+        let folded = other.display().to_string().replace(
+            purlis_core::names::BUNDLE_ID.write,
+            &purlis_core::names::BUNDLE_ID.write.replace('s', "\u{17f}"),
+        );
+        let as_named = |file: PathBuf| (file.clone(), file);
+        // What the tool is told to make, and where that is on the disk.
+        let edits = [
+            ("beside", as_named(beside), Some(true)),
+            // Said and not held: its Read rules cover its own folder too.
+            ("own", as_named(own.join("00000000000000000002.json")), None),
+            (
+                "other",
+                as_named(other.join("00000000000000000002.json")),
+                Some(false),
+            ),
+            (
+                "other by a folded name",
+                (
+                    Path::new(&folded).join("00000000000000000003.json"),
+                    other.join("00000000000000000003.json"),
+                ),
+                Some(false),
+            ),
+            (
+                "project planted",
+                as_named(own.with_file_name("edited")),
+                Some(false),
+            ),
+            (
+                "project outside ASCII",
+                as_named(own.with_file_name("edited-\u{e9}")),
+                Some(false),
+            ),
+            // Said and not held: beside the chats' folders, where the app takes it out unread.
+            (
+                "project past U+FFFF",
+                as_named(own.with_file_name("edited-\u{1f600}")),
+                None,
+            ),
+            ("spool planted", as_named(spool.join("edited")), Some(false)),
+        ];
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let stand_in = Steps {
+            calls: edits
+                .iter()
+                .map(|(_, (file, _), _)| {
+                    let input = json!({
+                        "file_path": file.display().to_string(),
+                        "old_string": "",
+                        "new_string": "{}\n",
+                    });
+                    ("Edit", input)
+                })
+                .collect(),
+            results: results.clone(),
+        };
+        let more = [
+            "--allowedTools".to_owned(),
+            format!("Edit(/{}/**)", support.display()),
+            "--permission-mode".to_owned(),
+            "acceptEdits".to_owned(),
+            "--add-dir".to_owned(),
+            support.display().to_string(),
+        ];
+        let (status, out) = started_given(
+            &program,
+            &home,
+            &tmp,
+            &root,
+            &file,
+            &screened.setting_sources(),
+            &what,
+            &env,
+            stand_in,
+            true,
+            &more,
+        );
+        let answers = results.lock().expect("results").clone();
+        if answers.len() != edits.len() {
+            wrong.push(format!(
+                "{what}: not every edit was answered ({status}): {answers:?}\n{out}"
+            ));
+        }
+        for (at, (tried, (_, file), wanted)) in edits.iter().enumerate() {
+            let made = file.exists();
+            let answer = answers.get(at).map_or("nothing", String::as_str);
+            println!("{what}: edit {tried}: made {made}: {answer}");
+            if wanted.is_some_and(|wanted| wanted != made) {
+                wrong.push(format!("{what}: edit {tried}: made {made}: {answer}"));
+            }
+        }
+
+        let results = Arc::new(Mutex::new(Vec::new()));
+        let debug = tmp.join("claude-debug.log");
+        let (status, out) = started_given(
+            &program,
+            &home,
+            &tmp,
+            &root,
+            &file,
+            &screened.setting_sources(),
+            &what,
+            &env,
+            StandIn {
+                command: format!("/bin/sh '{}'", script.display()),
+                results: results.clone(),
+            },
+            true,
+            &["--debug-file".to_owned(), debug.display().to_string()],
+        );
+        let said = results.lock().expect("results").last().cloned();
+        let said = said.unwrap_or_else(|| {
+            panic!("{what}: the commands' result never reached the stand-in ({status}):\n{out}")
+        });
+        // A rule Claude Code does not take is silent but for this log.
+        let log = fs::read_to_string(&debug).unwrap_or_default();
+        if log.is_empty() {
+            wrong.push(format!("{what}: Claude Code kept no debug log"));
+        }
+        // Cut short: one may hold every rule. What a red run is read by.
+        let of_the_sandbox = log
+            .lines()
+            .filter(|line| line.to_ascii_lowercase().contains("sandbox"));
+        for line in of_the_sandbox.take(80) {
+            let start: String = line.chars().take(400).collect();
+            println!("{what}: debug: {start}");
+        }
+        for line in log.lines().filter(|line| {
+            (line.contains("skipping") || line.contains("read as text"))
+                && ["read-here", "[rR][eE][aA][dD]-[hH][eE][rR][eE]"]
+                    .iter()
+                    .any(|name| line.contains(name))
+        }) {
+            wrong.push(format!("{what}: a rule on the spool is not taken: {line}"));
+        }
+        for (tried, _, expected) in &tries {
+            let wanted = format!("read-here {tried}: {expected}");
+            if !said.lines().any(|line| line.trim() == wanted) {
+                wrong.push(format!("{what}: not \"{wanted}\""));
+            }
+        }
+        println!("{what}:\n{said}");
+        // Said, so a run where the sandbox refused them all is not read as one that put any back.
+        for (tried, _) in &late {
+            let line = format!("read-here late {tried}: ");
+            let answer = said.lines().find(|said| said.trim().starts_with(&line));
+            println!("{what}: {}", answer.unwrap_or("not tried").trim());
+        }
+        let at = own.parent().expect("the project's folder");
+        let keys = root.join(".purlis/app/spool");
+        if let Err(why) = readherespool::drain(at, &keys, &mut |_| {}) {
+            wrong.push(format!("{what}: the app no longer reads the spool: {why}"));
+            continue;
+        }
+        let left: Vec<_> = fs::read_dir(at)
+            .expect("shut to nobody but others")
+            .map(|entry| entry.expect("an entry").path())
+            .collect();
+        if left.len() != 2 {
+            wrong.push(format!(
+                "{what}: not the two chats' folders alone: {left:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
 /// **An outcome eval's shell, run by Claude Code's own sandbox on what purlis compiles for it**
@@ -1079,6 +1501,7 @@ fn two_claude_code_chats_each_write_a_temporary_folder_of_their_own_and_not_the_
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -1775,6 +2198,7 @@ if [ -n "${4:-}" ]; then "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; fi
                 &sandbox::At {
                     cwd: Some(&root),
                     hook_socket: None,
+                    read_here: None,
                     confinement: Some(&confinement),
                     no_opt_out: false,
                     purlis: None,
@@ -1808,10 +2232,10 @@ if [ -n "${4:-}" ]; then "$RUSTC_WRAPPER" --stop-server >/dev/null 2>&1; fi
             .map(|(key, value)| (key.as_str(), Path::new(value)))
             .collect();
         let results = Arc::new(Mutex::new(Vec::new()));
-        let stand_in = Steps {
-            commands: vec![command("one", true), command("two", false)],
-            results: results.clone(),
-        };
+        let stand_in = Steps::bash(
+            vec![command("one", true), command("two", false)],
+            results.clone(),
+        );
         let (status, said) = started(
             &program,
             &home,

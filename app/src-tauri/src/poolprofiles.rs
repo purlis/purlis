@@ -2592,6 +2592,48 @@ fn still_driving(flow: u32) -> Result<Arc<driven::Driving>, String> {
     Ok(driving)
 }
 
+/// **Whether a sign-in the window drives runs on pool `pool`** (#10410): it runs on the pool's
+/// runner as no chat does, so the runner's list of what runs there does not name it. One the
+/// window went away from is ended, and counts no more. One typed in a terminal is not seen here.
+#[cfg(unix)]
+pub fn signing_in_on(pool: &str) -> bool {
+    SIGN_INS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .iter()
+        .any(|one| one.pool == pool && one.driving.is_driven())
+}
+
+/// A sign-in held on pool `pool` that says nothing until [`cancel_sign_ins_on`] ends it.
+#[cfg(all(test, unix))]
+pub(crate) fn a_sign_in_held_on(pool: &str) -> u32 {
+    let login = purlis_core::profilestore::sign_in::Login {
+        program: "/bin/sh".to_owned(),
+        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
+        env: Vec::new(),
+        cleared: Vec::new(),
+        pin: None,
+    };
+    let driving = driven::drive_with(&login, "claude", None, None, driven::LONGEST, || {
+        Standing::SignedOut
+    })
+    .unwrap();
+    let flow = NEXT_SIGN_IN.fetch_add(1, Ordering::SeqCst);
+    SIGN_INS
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .push(SignIn {
+            flow,
+            pool: pool.to_owned(),
+            name: "work".to_owned(),
+            wait: 1,
+            driving: Arc::new(driving),
+            judged: None,
+            timed: driven::Timed::started(pool, true),
+        });
+    flow
+}
+
 /// **Cancels every sign-in running on pool `pool`** (#3819): its mark was taken back.
 pub fn cancel_sign_ins_on(pool: &str) {
     let why = format!("the sign-in was stopped, as pool {pool} is no longer marked yours.");

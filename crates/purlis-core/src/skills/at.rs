@@ -11,6 +11,7 @@ use std::path::Path;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use rustix::fs::{AtFlags, CWD, FileType, Mode, OFlags};
+use rustix::path::Arg;
 
 /// An entry of a folder, as [`entries`] reads it: never through a link.
 pub(crate) struct Entry {
@@ -29,7 +30,7 @@ pub(crate) fn folder(at: &Path) -> std::io::Result<OwnedFd> {
 }
 
 /// `name` in `dir`, opened as a folder itself.
-pub(crate) fn folder_in(dir: impl AsFd, name: &str) -> std::io::Result<OwnedFd> {
+pub(crate) fn folder_in(dir: impl AsFd, name: impl Arg) -> std::io::Result<OwnedFd> {
     Ok(rustix::fs::openat(
         dir,
         name,
@@ -108,12 +109,12 @@ pub(crate) fn entries(dir: impl AsFd) -> std::io::Result<Vec<Entry>> {
 }
 
 /// Removes the file or link `name` in `dir`, itself.
-pub(crate) fn remove_file_in(dir: impl AsFd, name: &str) -> std::io::Result<()> {
+pub(crate) fn remove_file_in(dir: impl AsFd, name: impl Arg) -> std::io::Result<()> {
     Ok(rustix::fs::unlinkat(dir, name, AtFlags::empty())?)
 }
 
 /// Removes the empty folder `name` in `dir`.
-pub(crate) fn remove_empty_folder_in(dir: impl AsFd, name: &str) -> std::io::Result<()> {
+pub(crate) fn remove_empty_folder_in(dir: impl AsFd, name: impl Arg) -> std::io::Result<()> {
     Ok(rustix::fs::unlinkat(dir, name, AtFlags::REMOVEDIR)?)
 }
 
