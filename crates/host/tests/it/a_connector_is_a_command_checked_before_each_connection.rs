@@ -27,6 +27,38 @@ async fn each_connection_is_a_new_run_of_the_command_on_its_standard_input_and_o
     }
 }
 
+/// **A connector is started under the fork lock** (#10445): one started while a git is handed the
+/// host's lock would inherit that lock, and hold it for as long as the link lasts.
+#[test]
+fn a_connector_waits_while_a_descriptor_that_programs_would_inherit_is_open() {
+    use std::time::Duration;
+    let (connected, was_connected) = std::sync::mpsc::channel();
+    let open = purlis_terminal::forklock::held_as_descriptors_are_made();
+    let connecting = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let connector = CommandConnector::new("/bin/cat", Vec::new(), Arc::new(|| Ok(())));
+                connected.send(connector.connect().await.is_ok()).unwrap();
+            });
+    });
+    assert!(
+        was_connected
+            .recv_timeout(Duration::from_millis(300))
+            .is_err(),
+        "it started beside the open descriptor"
+    );
+    drop(open);
+    assert_eq!(
+        was_connected.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "it starts once that is closed"
+    );
+    connecting.join().unwrap();
+}
+
 #[tokio::test]
 async fn nothing_runs_when_the_check_before_a_connection_refuses() {
     let runs = Arc::new(AtomicUsize::new(0));

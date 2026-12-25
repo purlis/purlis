@@ -147,8 +147,7 @@ impl SignIns {
                 .stdin(Stdio::piped())
                 .stdout(Stdio::piped())
                 .stderr(Stdio::piped());
-            command
-                .spawn()
+            purlis_terminal::forklock::spawn(&mut command)
                 .map_err(|why| format!("the sign-in could not be started: {why}"))
         })
         .await

@@ -52,6 +52,8 @@ pub enum Asked {
     MintPort { again: bool },
     /// Ask the port for a token, say what it covers, and revoke it (#4207). Prints no token.
     MintCheck { app: String },
+    /// Put this version's plugin beside it (#10416).
+    PlacePlugin,
     /// Remove the drained versions installed beside this one (#6688).
     Prune,
     /// Keep, say or forget this host's own forge credentials, as the desktop asks on standard
@@ -60,6 +62,10 @@ pub enum Asked {
 }
 
 pub fn run(asked: Asked) -> Result<u8, String> {
+    if let Asked::PlacePlugin = &asked {
+        purlis_core::runnerinstall::plugin::place_here()?;
+        return Ok(0);
+    }
     if let Asked::Prune = &asked {
         let pruned = purlis_core::runnerinstall::prune::prune_here().ok_or(
             "this purlis isn't installed as a version on this runner, so it removes no other",

@@ -107,7 +107,8 @@ pub struct HostKept {
     pub pinned: Pinned,
     /// When it was paired, in seconds since the epoch.
     pub paired: u64,
-    /// The Landlock version the machine's kernel had as this was put there, where that is before
+    /// The Landlock version the machine's kernel had as this was put there, or as a link to it was
+    /// last made where that is later ([`keep_landlock`]), where that is before
     /// [`purlis_linux_sandbox::MIN_ABI`]; `None` where its chats are held as every other's.
     pub landlock: Option<i32>,
 }
@@ -306,16 +307,42 @@ pub fn move_host_locked(
     let at = held
         .host_runners
         .iter()
-        .position(|kept| kept == was)
+        .position(|kept| same_runner(kept, was))
         .filter(|_| moves)
         .ok_or_else(|| {
             Refused::Other(format!(
                 "pool {pool} moved to another runner meanwhile, so it stays as it is"
             ))
         })?;
-    held.host_runners[at] = now.clone();
-    held.draining_hosts.push(was.clone());
+    let drains = std::mem::replace(&mut held.host_runners[at], now.clone());
+    held.draining_hosts.push(drains);
     write(config_root, &held)
+}
+
+/// **Keeps `landlock` as the version the machine of `was` has now** (#10424): nothing where the
+/// pool runs another version by now, whose update read the kernel itself.
+pub fn keep_landlock(
+    config_root: &Path,
+    was: &HostKept,
+    landlock: Option<i32>,
+) -> Result<(), Refused> {
+    let _locked = super::lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(kept) = held.host_runners.iter_mut().find(|kept| **kept == *was) else {
+        return Ok(());
+    };
+    kept.landlock = landlock;
+    write(config_root, &held)
+}
+
+/// Whether `kept` is the runner `was` is, whatever its kernel was last read to have, which a link
+/// made meanwhile may have read again ([`keep_landlock`]).
+fn same_runner(kept: &HostKept, was: &HostKept) -> bool {
+    let read_as = HostKept {
+        landlock: was.landlock,
+        ..kept.clone()
+    };
+    read_as == *was
 }
 
 /// Refused where `answered` is not the machine `kept` was paired on.

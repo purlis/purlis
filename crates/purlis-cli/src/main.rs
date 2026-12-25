@@ -244,9 +244,13 @@ enum Command {
         /// as it installs this version on the runner.
         #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check"], hide = true)]
         prune: bool,
+        /// Put the plugin this version was built with beside its binary, where its host looks for
+        /// it (#10416). Run by the desktop as it installs this version on the runner.
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune"], hide = true)]
+        place_plugin: bool,
         /// On a machine reached over SSH that runs chats without Docker: keep, say or forget its
         /// own forge credentials, as its desktop asks on standard input (#10267).
-        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune"], hide = true)]
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune", "place_plugin"], hide = true)]
         forge_credential: bool,
     },
     /// Scaffold a fresh control plane here: charter.toml, baseline dirs, .gitignore.
@@ -5988,6 +5992,7 @@ fn main() -> ExitCode {
         again,
         mint_check,
         prune,
+        place_plugin,
         forge_credential,
     } = &cli.command
     {
@@ -6004,6 +6009,7 @@ fn main() -> ExitCode {
                 again,
                 mint_check,
                 prune,
+                place_plugin,
                 forge_credential,
             );
             return bridge();
@@ -6024,6 +6030,7 @@ fn main() -> ExitCode {
                 key_made_at_start: key_made_at_start.clone(),
                 or_again: *or_again,
             },
+            _ if *place_plugin => bridge::Asked::PlacePlugin,
             _ if *prune => bridge::Asked::Prune,
             _ if *forge_credential => bridge::Asked::ForgeCredential,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },

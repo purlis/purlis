@@ -427,13 +427,10 @@ fn range(address: Ipv4Addr, mask: Ipv4Addr) -> String {
 /// What `program` prints, or none where it fails. Both programs here only read.
 #[cfg(target_os = "macos")]
 fn printed(program: &str, args: &[&str]) -> Option<String> {
-    let out = std::process::Command::new(program)
-        .args(args)
-        .env_clear()
-        .stdin(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .output()
-        .ok()?;
+    let out = purlis_terminal::forklock::output(
+        std::process::Command::new(program).args(args).env_clear(),
+    )
+    .ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())

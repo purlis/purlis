@@ -258,11 +258,12 @@ fn left_in(process: u32, started: Option<String>, boot: Option<String>) -> Start
 /// A program leading a process group of its own, as a terminal's does, with a child in it.
 fn a_program_with_a_child() -> std::process::Child {
     use std::os::unix::process::CommandExt;
-    std::process::Command::new("/bin/sh")
-        .args(["-c", "sleep 30 & sleep 30"])
-        .process_group(0)
-        .spawn()
-        .expect("a program starts")
+    purlis_terminal::forklock::spawn(
+        std::process::Command::new("/bin/sh")
+            .args(["-c", "sleep 30 & sleep 30"])
+            .process_group(0),
+    )
+    .expect("a program starts")
 }
 
 /// Whether `program` ended within a few seconds, reaped if it did.
@@ -297,7 +298,8 @@ fn what_a_program_the_last_host_left_started_in_a_session_of_its_own_is_ended_wi
     use std::os::unix::process::CommandExt;
     let dir = tempfile::tempdir().unwrap();
     let written = dir.path().join("shell");
-    let mut program = std::process::Command::new("/bin/sh")
+    let mut command = std::process::Command::new("/bin/sh");
+    command
         .args([
             "-c",
             "perl -e 'use POSIX (); POSIX::setsid(); exec @ARGV or die' sleep 600 \
@@ -306,9 +308,8 @@ fn what_a_program_the_last_host_left_started_in_a_session_of_its_own_is_ended_wi
             "sh",
         ])
         .arg(&written)
-        .process_group(0)
-        .spawn()
-        .expect("a program starts");
+        .process_group(0);
+    let mut program = purlis_terminal::forklock::spawn(&mut command).expect("a program starts");
     let deadline = std::time::Instant::now() + Duration::from_secs(5);
     let shell: i32 = loop {
         if let Some(pid) = std::fs::read_to_string(&written)

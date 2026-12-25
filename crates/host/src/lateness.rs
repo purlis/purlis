@@ -205,15 +205,13 @@ fn say_the_sample(held_ms: u64) {
             return;
         }
     };
-    let ran = std::process::Command::new("/usr/bin/sample")
-        .arg(std::process::id().to_string())
-        .arg("1")
-        .arg("-file")
-        .arg(into.path())
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .output();
+    let ran = purlis_terminal::forklock::output(
+        std::process::Command::new("/usr/bin/sample")
+            .arg(std::process::id().to_string())
+            .arg("1")
+            .arg("-file")
+            .arg(into.path()),
+    );
     let said = match ran {
         Ok(ran) if ran.status.success() => {
             std::fs::read_to_string(into.path()).map_err(|why| why.to_string())

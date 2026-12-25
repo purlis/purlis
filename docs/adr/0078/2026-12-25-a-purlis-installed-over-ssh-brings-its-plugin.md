@@ -1,0 +1,35 @@
+# Amended 2026-12-25: a purlis installed over SSH brings its plugin, and a link reads the kernel again
+
+**Built by #10416 and #10424.** It amends §5 (the install), the amendment of 2026-12-24 on older
+kernels (its *Left for later*) and the one of 2026-11-15 on what the install's check protects. The
+items are *decided in implementation, to be confirmed* (D-10416-1 to D-10416-4).
+
+**Why.** A host arms each chat with the plugin beside its binary and refuses a sandboxed Claude
+Code chat without one. A package and the runner image bring that plugin. The install over SSH put
+one file there, the binary, so a native SSH host refused every Claude Code chat.
+
+1. **The plugin is compiled into the `purlis` binary** (D-10416-1). The plugin is code that every
+   chat runs, so it has to be verified as the binary is. Inside the binary it is: the release's
+   signature and the digest the machine compares cover both, and a version can't be installed with
+   another version's plugin. The alternative was a second signed asset with its own download,
+   digest and unpacking there. It would have given the same guarantee with more that can go wrong,
+   and a binary and a plugin that could differ. The cost is about 400 KB in the binary.
+2. **The placed binary writes it to `<config>/server/<version>/plugin`** (D-10416-2), with
+   `purlis bridge --place-plugin`, run only after the binary was found to be the one verified. It is
+   made under a temporary name, read back, then renamed. An install that finds the version there
+   already checks the plugin too, and replaces it whole where it is not exactly the binary's own: a
+   file changed, added or missing, a link, or anything another user may write.
+3. **A version whose plugin can't be put there is refused** (D-10416-3), as one whose binary can't
+   be. The next try starts from what is there.
+4. **The machine's Landlock version is read again as each link to it is made**, where the pool says
+   an older one's rules are off (D-10416-4). A kernel is updated by a restart, and no link outlives
+   that, so the link after it finds the new kernel. It is one more SSH command beside the link,
+   which never waits for it. A pool on a kernel with every rule is not asked. Only a later version
+   is kept: a host starts no chat below the version it was told. The session protocol is unchanged.
+
+**It goes with its version.** An update puts the new version's plugin beside the new binary, the
+old version's chats keep theirs, and a drained version is pruned with its whole folder.
+
+**What this doesn't protect against** is what the 2026-11-15 amendment says of the binary: the
+machine's own account can change either file once it is placed. A sandboxed chat can't: it reads
+`<config>/server` and never writes there.

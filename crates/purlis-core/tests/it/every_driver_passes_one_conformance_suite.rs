@@ -290,6 +290,7 @@ mod on_an_ssh_host {
     use super::*;
     use crate::support::remote_rig::{as_root, verified};
 
+    mod plugins;
     mod pushes;
     mod refusals;
 
@@ -422,6 +423,11 @@ mod on_an_ssh_host {
             "ls /home/keeper/.config/systemd/user | grep -c '^purlis-runner-.*service$'",
         );
         assert_eq!(units.trim(), "2", "each version's host is kept");
+        let (_, plugins) = as_root(
+            &machine,
+            "find /home/keeper/.config -path '*/server/*/plugin/.claude-plugin/plugin.json' | wc -l",
+        );
+        assert_eq!(plugins.trim(), "2", "each version has its plugin beside it");
     }
 
     /// What a failed add or a removed pool leaves on the machine is no reason to refuse it

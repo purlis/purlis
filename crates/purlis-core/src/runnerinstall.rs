@@ -27,6 +27,10 @@
 //!    A version already there is hashed again the same way before it is trusted
 //!    ([`installed_command`]), and replaced where it is not the file verified.
 //!
+//! 5. **The placed binary puts its plugin beside it** ([`plugin`], #10416): the one it was built
+//!    with, compiled into it, so what was verified of the binary holds for the plugin too. A
+//!    version already there has its plugin checked, and put there again where it is not that one.
+//!
 //! **What the check protects is the transfer** (ADR 0078 §5 as amended 2026-11-15): that the
 //! bytes placed are the bytes the release signed, whatever the network or a mirror did to them.
 //! It does not protect against the runner's account itself: whoever can run commands as that
@@ -788,6 +792,7 @@ pub fn install(
         )?;
         match ran.code {
             Some(0) => {
+                plugin_placed(reach, &binary)?;
                 return Ok(Installed::AlreadyThere {
                     pruned: pruned_after(reach, probed, verified),
                     binary,
@@ -845,10 +850,13 @@ pub fn install(
         )
     });
     match settled {
-        Ok(ran) if ran.code == Some(0) => Ok(Installed::Placed {
-            pruned: pruned_after(reach, probed, verified),
-            binary,
-        }),
+        Ok(ran) if ran.code == Some(0) => {
+            plugin_placed(reach, &binary)?;
+            Ok(Installed::Placed {
+                pruned: pruned_after(reach, probed, verified),
+                binary,
+            })
+        }
         // Deleted by the command itself.
         Ok(ran) if ran.code == Some(NOT_THE_SAME) => Err(Refused::NotTheSame {
             host,
@@ -864,6 +872,20 @@ pub fn install(
             Err(refused)
         }
     }
+}
+
+/// **The plugin of the version at `binary` there, put beside it** by that binary, which was just
+/// found to be the one verified ([`plugin`]). Refused where it could not be: its host would refuse
+/// every sandboxed Claude Code chat. The binary stays, and the next install tries again.
+fn plugin_placed(reach: &Reach, binary: &str) -> Result<(), Refused> {
+    let ran = run_there(
+        reach,
+        for_login_shell(&format!("{binary} bridge --place-plugin")),
+        None,
+        4 * 1024,
+        sshroute::RUN_WITHIN,
+    )?;
+    ran_ok(reach, ran).map(drop)
 }
 
 /// **The drained versions removed from the runner `probed` describes, through `reach`**, by
@@ -976,6 +998,8 @@ pub fn host_folder_of(daemon_folder: &Path, version: &str) -> PathBuf {
     daemon_folder.join(SERVER_DIR).join(version)
 }
 
+#[cfg(unix)]
+pub mod plugin;
 #[cfg(unix)]
 pub mod prune;
 #[cfg(unix)]

@@ -142,7 +142,7 @@ impl Machine {
              'bridge --pair --or-again') cat > /dev/null; \
              if [ -e \"$HOME/of-another\" ]; then echo 'paired with another desktop' >&2; exit 1; fi; \
              echo '{}';;\n\
-             '_landlock') echo {abi};;\n\
+             '_landlock') cat \"$HOME/abi\" 2>/dev/null || echo {abi};;\n\
              'bridge --forge-credential') cat > \"$HOME/asked\"; echo '[]';;\n\
              'serve --install'*) mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
              echo 'no user manager' >&2; exit {installs};;\n\
@@ -191,7 +191,8 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --prune\n_landlock\nbridge --pair --or-again\nserve --install\n"
+        "bridge --place-plugin\nbridge --prune\n_landlock\nbridge --pair --or-again\n\
+         serve --install\n"
     );
 }
 
@@ -495,6 +496,65 @@ fn an_update_tells_its_host_the_landlock_the_machine_has_by_then() {
         let said = machine.said_to("purlis.log");
         assert!(said.ends_with(told), "from {added_at} to {by_then}: {said}");
     }
+}
+
+/// #10424: a machine's kernel is updated by restarting it, which its links do not outlive. So the
+/// link made after it reads the kernel again, and the pool stops saying the rules it has are off.
+#[test]
+fn a_link_made_after_its_kernel_was_updated_has_the_pool_say_the_rules_it_has_now() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (added_at, by_then, kept_at) in [
+        ("3", "6", None),
+        ("3", "8", None),
+        ("3", "5", Some(5)),
+        // Its host was told 5 and starts no chat below it, so what the pool says stays.
+        ("5", "3", Some(5)),
+        ("3", "0", Some(3)),
+        ("3", "what", Some(3)),
+    ] {
+        let machine = Machine::new();
+        machine
+            .adding_where(&runner, 0, added_at.parse().unwrap(), "")
+            .prepare(&a_desktop())
+            .unwrap();
+        std::fs::write(machine.far.path().join("abi"), by_then).unwrap();
+        let place = machine.kept().list().unwrap()[0].place.clone();
+        let to = machine
+            .kept()
+            .attach(&place, Asleep::Leave, &a_desktop().device)
+            .unwrap();
+        let asked = |log: String| log.matches("_landlock").count();
+        assert_eq!((to.check)(), Ok(()), "whatever its kernel is");
+        // Beside the link, which never waits for it.
+        for _ in 0..400 {
+            let kept = runners::host_runners(machine.config.path()).unwrap();
+            if asked(machine.said_to("purlis.log")) == 2 && kept[0].landlock == kept_at {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(asked(machine.said_to("purlis.log")), 2, "it was read again");
+        // Read again here, so that what is kept is what a whole reading comes to.
+        let _ = machine.kept().reads_its_kernel_again();
+        let kept = runners::host_runners(machine.config.path()).unwrap();
+        assert_eq!(kept[0].landlock, kept_at, "from {added_at} to {by_then}");
+    }
+}
+
+#[test]
+fn a_machine_whose_kernel_has_every_rule_is_not_asked_again_as_it_is_linked() {
+    crate::unsteered!();
+    let (machine, _) = Machine::added();
+    let place = machine.kept().list().unwrap()[0].place.clone();
+    let to = machine
+        .kept()
+        .attach(&place, Asleep::Leave, &a_desktop().device)
+        .unwrap();
+    let before = machine.said_to("purlis.log");
+    assert_eq!((to.check)(), Ok(()));
+    machine.kept().reads_its_kernel_again().unwrap();
+    assert_eq!(machine.said_to("purlis.log"), before);
 }
 
 #[test]

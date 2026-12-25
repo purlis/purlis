@@ -274,6 +274,34 @@ fn a_pool_on_an_older_kernel_says_which_rules_are_off() {
     }
 }
 
+/// #10424: the kernel is read again as a link is made, which an update of the purlis there may be
+/// under way beside. Neither undoes the other.
+#[test]
+fn a_kernel_read_again_during_an_update_neither_stops_it_nor_undoes_it() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let mut was = a_runner("box");
+    was.landlock = Some(3);
+    keep(config, &a_pool("box"), &was).unwrap();
+
+    keep_landlock(config, &was, Some(5)).unwrap();
+    let kept = || crate::runners::host_runners(config).unwrap().remove(0);
+    assert_eq!(kept().landlock, Some(5));
+
+    // The update began before that, so it holds the row as it was.
+    let mut now = was.clone();
+    now.version = "9.9.9".to_owned();
+    now.binary = "/srv/ada/.config/purlis/server/9.9.9/purlis".to_owned();
+    now.landlock = None;
+    move_host_locked(config, &was, &now, &lock(config)).expect("the update goes on");
+    assert_eq!(kept(), now);
+
+    // And a reading of the version before it, come late, changes nothing.
+    keep_landlock(config, &was, Some(5)).unwrap();
+    assert_eq!(kept(), now);
+}
+
 #[test]
 fn a_route_that_names_a_docker_socket_is_no_native_host() {
     let route = Route::parse("ssh://build-box/var/run/docker.sock").unwrap();
