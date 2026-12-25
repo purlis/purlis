@@ -1015,7 +1015,7 @@ impl MergeHeldBy {
                  read the task's records"
             }
             Self::NotOwned(Some(NotOwned::Nobody)) => {
-                "this chat does not own the head at the forge's tip: purlis holds no record of \
+                "this chat does not own the head at the forge's tip: purlis has no record of \
                  a chat's push to that branch"
             }
             Self::NotOwned(None) => "this chat does not own the head at the forge's tip",

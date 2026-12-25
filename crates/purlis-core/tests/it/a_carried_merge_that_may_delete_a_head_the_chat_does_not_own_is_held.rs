@@ -311,7 +311,7 @@ fn a_held_merge_says_which_rule_held_it() {
     let own = "this chat does not own the head at the forge's tip";
     for (head, pin, why, says) in [
         (Head::Theirs, TIP, None, own),
-        (Head::Theirs, TIP, Some(NotOwned::Nobody), "holds no record"),
+        (Head::Theirs, TIP, Some(NotOwned::Nobody), "has no record"),
         (
             Head::Theirs,
             TIP,
