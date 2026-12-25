@@ -13,7 +13,7 @@ use std::os::unix::process::CommandExt as _;
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
-use purlis_core::runnermemory::{End, Ended, Event, Owner, Process, System, Watch, told};
+use purlis_core::runnermemory::{Ended, Event, Leader, Owner, Process, System, Watch, told};
 
 const MIB: u64 = 1024 * 1024;
 
@@ -47,8 +47,8 @@ impl Chat {
         }
     }
 
-    fn runs(&self) -> (Owner, u32) {
-        (self.owner, self.shell.id())
+    fn runs(&self) -> (Owner, Leader) {
+        (self.owner, System::this().leader(self.shell.id()).unwrap())
     }
 
     /// Its build, while it runs.
@@ -94,13 +94,13 @@ impl Runner {
 }
 
 /// What the chats hold: each one's shell, and what it started.
-fn held(processes: &[Process], chats: &[(Owner, u32)]) -> u64 {
+fn held(processes: &[Process], chats: &[(Owner, Leader)]) -> u64 {
     processes
         .iter()
         .filter(|one| {
             chats
                 .iter()
-                .any(|(_, shell)| one.pid == *shell || one.parent == *shell)
+                .any(|(_, shell)| one.pid == shell.pid || one.parent == shell.pid)
         })
         .map(|one| one.bytes)
         .sum()
@@ -124,14 +124,16 @@ fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_
         let now = held(&runner.system.processes(), &chats);
         most = most.max(now);
         runner.holds(now);
-        for event in watch.look(&chats, Instant::now(), &mut |one| runner.system.end(one)) {
+        for event in watch.look(&chats, &|| 0, Instant::now(), &mut |one| {
+            runner.system.end(one)
+        }) {
             match event {
                 Event::Ended(one) => {
                     // Looked at a while longer: nobody else is ended after it.
                     until = Instant::now() + Duration::from_secs(3);
                     ended.push(one);
                 }
-                Event::Unseen { .. } => panic!("the kernel ended nothing here"),
+                Event::ByTheKernel { .. } => panic!("the kernel ended nothing here"),
             }
         }
         std::thread::sleep(watch.again_after());
@@ -140,7 +142,7 @@ fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_
     let [one] = ended.as_slice() else {
         panic!("one process is ended, and once: {ended:?}");
     };
-    assert_eq!((one.owner, one.by), (greedy.owner, End::Purlis));
+    assert_eq!(one.owner, greedy.owner);
     assert_eq!(one.process.name, "perl");
     assert!(one.chat > one.share, "only a chat past its share: {one:?}");
     assert_eq!((one.share, one.chats), (256 * MIB, 3));
@@ -157,7 +159,8 @@ fn the_chat_whose_build_takes_the_runners_memory_loses_it_and_the_others_builds_
 
 /// **The looks cost little** (#10429): said on stderr, for one who runs it alone, and held to
 /// more than they take. In a sandboxed chat every file opened is checked first, which costs far more
-/// than reading it, and the host pays none of that: the room left here is for a chat that runs this.
+/// than reading it, and the host pays none of that: what opening each process's two files costs
+/// here is measured, and allowed besides.
 #[test]
 fn the_looks_cost_a_small_part_of_one_cpu() {
     purlis_core::unsteered!();
@@ -177,19 +180,33 @@ fn the_looks_cost_a_small_part_of_one_cpu() {
     let runs: Vec<_> = chats.iter().map(Chat::runs).collect();
     std::thread::sleep(Duration::from_secs(2));
     let runner = Runner::of(1024 * MIB);
-    let listed = runner.system.processes().len();
-    // With room; near the end; and short, which lasts only until one is ended: every chat's
-    // process is measured exactly then, and here one is chosen each time and never ended.
+    let listed = std::fs::read_dir("/proc")
+        .unwrap()
+        .flatten()
+        .filter(|one| {
+            one.file_name()
+                .to_str()
+                .is_some_and(|name| name.parse::<u32>().is_ok())
+        })
+        .count();
+    let before = cpu();
+    for _ in 0..200 {
+        std::fs::read_to_string("/proc/self/stat").unwrap();
+    }
+    let opens = (cpu() - before) / 200 * 2 * u32::try_from(listed).unwrap();
+    // With room; near the end; and short, which lasts only until one is ended: every process is
+    // listed then, and here one is chosen each time and never ended. What the chats hold is not in
+    // it: these share nothing, so none is measured page by page.
     for (case, holds, every, most) in [
         ("with room", 0, Duration::from_millis(500), 0.05),
         ("near its end", 600 * MIB, Duration::from_millis(100), 0.25),
-        ("short", 1000 * MIB, Duration::from_millis(100), 1.0),
+        ("short", 1000 * MIB, Duration::from_millis(100), 0.5),
     ] {
         runner.holds(holds);
         let mut watch = Watch::new(runner.system.clone());
         let (wall, spent) = (Instant::now(), cpu());
         for look in 0..LOOKS {
-            watch.look(&runs, wall + every * look, &mut |_| false);
+            watch.look(&runs, &|| 0, wall + every * look, &mut |_| false);
         }
         let (wall, spent) = (wall.elapsed() / LOOKS, (cpu() - spent) / LOOKS);
         let part = spent.as_secs_f64() / every.as_secs_f64();
@@ -199,6 +216,58 @@ fn the_looks_cost_a_small_part_of_one_cpu() {
             part * 100.0
         )
         .unwrap();
-        assert!(part < most, "{case}: {spent:?} of a CPU every {every:?}");
+        assert!(
+            spent < every.mul_f64(most) + opens,
+            "{case}: {spent:?} of a CPU every {every:?}, where opening the files takes {opens:?}"
+        );
     }
+}
+
+/// **Only what processes share is measured page by page** (#10429), which for a large one takes
+/// longer than a short runner has: a fork that runs its parent's program shares, one that runs a
+/// program of its own does not.
+#[test]
+fn a_fork_shares_its_parents_memory_until_it_runs_a_program() {
+    purlis_core::unsteered!();
+    let mut chat = Command::new("perl");
+    chat.args([
+        "-e",
+        "my $held = chr(65) x (40 * 1048576); \
+         if (!fork) { sleep 120; exit } \
+         if (!fork) { exec \"sleep\", \"120\" } \
+         sleep 120",
+    ])
+    .stdin(Stdio::null())
+    .stdout(Stdio::null())
+    .stderr(Stdio::null())
+    .process_group(0);
+    let chat = Chat {
+        owner: Owner { house: 1, chat: 1 },
+        shell: purlis_core::forklock::spawn(&mut chat).unwrap(),
+    };
+    let system = System::this();
+    let until = Instant::now() + Duration::from_secs(30);
+    let (parent, fork, program) = loop {
+        let all = system.processes();
+        let of = |parent: bool, name: &str| {
+            let one = all.iter().find(|one| {
+                let pid = if parent { one.pid } else { one.parent };
+                pid == chat.shell.id() && one.name == name
+            });
+            one.cloned()
+        };
+        if let (Some(parent), Some(fork), Some(program)) =
+            (of(true, "perl"), of(false, "perl"), of(false, "sleep"))
+        {
+            break (parent, fork, program);
+        }
+        assert!(Instant::now() < until, "its forks started");
+        std::thread::sleep(Duration::from_millis(50));
+    };
+    assert!(parent.shares && fork.shares && !program.shares);
+    // Each says all it holds; measured, what they share is in the two together once.
+    let said = parent.bytes + fork.bytes;
+    let measured = system.exactly(parent).bytes + system.exactly(fork).bytes;
+    assert!(said >= 80 * MIB, "{said}");
+    assert!(measured < said - 30 * MIB, "{measured} of {said}");
 }

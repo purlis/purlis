@@ -14,7 +14,7 @@
 //! other chat's, and what it runs there is wrapped as all it runs is.
 //!
 //! **Removed with the chat.** A runner's volume outlives a host that was killed, as `/tmp` did
-//! not, so what one left is removed as the next host starts ([`Place::sweep`]).
+//! not, so what one left is removed as the next host first holds a project ([`Place::sweep`]).
 
 use std::path::{Path, PathBuf};
 
@@ -60,6 +60,14 @@ impl Place {
         }
     }
 
+    /// The folder chats' own are made in where that is not the system's: **chats write there as in
+    /// `/tmp`**, so each list of the folders a chat may write holds it too.
+    pub fn beyond_the_systems() -> Option<PathBuf> {
+        let here = Place::this();
+        let base = here.base();
+        (base != here.system).then_some(base)
+    }
+
     /// A new temporary folder of a chat's own, removed when dropped.
     /// In the system's folder where [`Self::base`] cannot be had, or is a link.
     pub fn make(&self) -> std::io::Result<tempfile::TempDir> {
@@ -84,8 +92,8 @@ impl Place {
             })
     }
 
-    /// Removes what a host that was killed left. Called as a pool's host starts, before it
-    /// serves anyone: a runner has one host, so no chat is running.
+    /// Removes what a host that was killed left. Called as a pool's host first holds a project,
+    /// having started no chat, and where no other host here runs one.
     pub fn sweep(&self) {
         let base = self.base();
         if !self.on_a_pool || base == self.system || own_folder(&base).is_err() {
@@ -110,18 +118,7 @@ impl Place {
 /// Makes `folder` where it is not there, this user's alone. An error where a link, or anything
 /// but a folder, is in its place.
 fn own_folder(folder: &Path) -> std::io::Result<()> {
-    let mut new = std::fs::DirBuilder::new();
-    #[cfg(unix)]
-    std::os::unix::fs::DirBuilderExt::mode(&mut new, 0o700);
-    match new.create(folder) {
-        Err(why) if why.kind() != std::io::ErrorKind::AlreadyExists => return Err(why),
-        _ => {}
-    }
-    if folder.symlink_metadata()?.is_dir() {
-        Ok(())
-    } else {
-        Err(std::io::Error::other("it is no folder of its own"))
-    }
+    purlis_same_user::private_directory(folder)
 }
 
 /// Whether the file system at `folder` lets a program in it be run. Where it cannot be read, yes.
@@ -242,5 +239,31 @@ mod tests {
         let another_chats = here.make().unwrap();
         here.sweep();
         assert!(another_chats.path().is_dir());
+    }
+
+    /// Run by the one below on a pool's runner.
+    #[test]
+    fn on_a_pool_every_list_of_what_chats_write_holds_their_folder() {
+        if super::super::tools::pool_image().is_none() {
+            return;
+        }
+        let base = Place::beyond_the_systems().expect("a pool's chats have their own");
+        assert!(super::super::program::temp_roots(&[]).contains(&base));
+        assert!(super::super::tools::temp_folders().contains(&base));
+        assert!(
+            crate::tlsroute::folders_chats_write(Path::new("/nonexistent-home")).contains(&base)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_pools_chats_folder_is_in_every_list_of_what_chats_write() {
+        let image = std::ffi::OsStr::new("ghcr.io/purlis/runner:1");
+        crate::testrun::rerun(
+            &[
+                "sandbox::chattmp::tests::on_a_pool_every_list_of_what_chats_write_holds_their_folder",
+            ],
+            &[(super::super::tools::POOL_IMAGE_VAR, image)],
+        );
     }
 }

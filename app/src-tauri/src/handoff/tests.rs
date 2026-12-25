@@ -3522,7 +3522,10 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             keys: vec!["TOKEN".to_owned()],
         }),
         // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
-        Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk { chat }),
+        Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {
+            chat,
+            told_through: None,
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();

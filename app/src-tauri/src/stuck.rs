@@ -66,26 +66,31 @@ pub struct ChatNoticed {
     pub memory_ended: Option<MemoryEndedShown>,
 }
 
-/// **A process of a chat's ended for want of memory on its runner** (#10429), as its Notice
-/// shows it: the runner's numbers, and its program's name where it is a plain one.
+/// **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+/// it, each size as a person reads one.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct MemoryEndedShown {
+    /// What the runner has.
+    pub total: String,
+    /// The chat's process purlis ended; none where the system ended one, and whose is not known.
+    pub process: Option<ProcessEndedShown>,
+    /// How many have been told of this chat so far: another is another report.
+    pub times: u32,
+}
+
+/// **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct ProcessEndedShown {
     /// The program's name; none where the runner named it by anything but a plain name.
     pub program: Option<String>,
-    /// Whether the kernel ended it, and not purlis.
-    pub by_the_kernel: bool,
-    /// What it used, as a person reads a size, as each of the next three is.
+    /// What it used.
     pub used: String,
     /// What the chat's processes used in all.
     pub chat_used: String,
     /// The chat's share.
     pub share: String,
-    /// What the runner has.
-    pub total: String,
-    /// How many chats shared it.
+    /// How many chats shared the runner.
     pub chats: u32,
-    /// How many of this chat's have been ended so far: another is another report.
-    pub times: u32,
 }
 
 /// The longest program name shown: the kernel keeps 15 bytes of one.
@@ -102,13 +107,14 @@ impl MemoryEndedShown {
                     .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
         };
         Self {
-            program: Some(ended.program.clone()).filter(|name| plain(name)),
-            by_the_kernel: ended.by_the_kernel,
-            used: bytes_said(ended.used),
-            chat_used: bytes_said(ended.chat_used),
-            share: bytes_said(ended.share),
             total: bytes_said(ended.total),
-            chats: ended.chats,
+            process: ended.process.as_ref().map(|process| ProcessEndedShown {
+                program: Some(process.program.clone()).filter(|name| plain(name)),
+                used: bytes_said(process.used),
+                chat_used: bytes_said(process.chat_used),
+                share: bytes_said(process.share),
+                chats: process.chats,
+            }),
             times,
         }
     }

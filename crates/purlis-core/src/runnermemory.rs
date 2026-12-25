@@ -27,10 +27,13 @@ pub use crate::buildslots::Owner;
 /// kernel, out of memory, then ends one of theirs before the session host.
 pub const KILLED_FIRST: i32 = 500;
 
+// Only a unix host says its chats beside another.
+#[cfg_attr(not(unix), allow(dead_code))]
+mod beside;
 mod system;
 pub use system::System;
 mod watch;
-pub use watch::{End, Ended, Event, Watch};
+pub use watch::{Ended, Event, Watch};
 mod sharing;
 pub use sharing::{Sharing, Tell, told};
 
@@ -53,6 +56,16 @@ pub struct Process {
     pub name: String,
     /// The memory that comes back when it ends: what is its own, never a file's pages.
     pub bytes: u64,
+    /// Whether another process may hold some of that too, so that `bytes` counts it in both.
+    pub shares: bool,
+}
+
+/// **A chat's program, as its host started it**: its pid, and when it started, since a pid is given
+/// to another program once it is free.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct Leader {
+    pub pid: u32,
+    pub started: u64,
 }
 
 /// The runner's memory at one look.
@@ -85,34 +98,46 @@ pub struct Over {
     /// What the chat's processes held together.
     pub chat: u64,
     pub share: u64,
-    pub memory: Memory,
+    /// How many chats were running, on every host here.
+    pub chats: usize,
 }
 
-/// **What is ended now**, of `chats` (each with its program's process) and `processes`: nothing
-/// unless the runner is short, and nothing of a chat within its share.
-pub fn over(memory: Memory, chats: &[(Owner, u32)], processes: &[Process]) -> Option<Over> {
+/// **What is ended now**, of `chats` (each with its program) and `processes`, with `others` chats
+/// running on other hosts here: nothing unless the runner is short, and nothing of a chat within
+/// its share. **Only a chat whose program runs has a share**: one that has gone makes no other
+/// chat's smaller. Where the chat furthest over has nothing that may be ended, the next has.
+pub fn over(
+    memory: Memory,
+    chats: &[(Owner, Leader)],
+    others: usize,
+    processes: &[Process],
+) -> Option<Over> {
     if !memory.is_short() {
         return None;
     }
-    let share = memory.share(chats.len());
     let trees = Trees::of(processes);
-    chats
+    let running: Vec<(Owner, Tree)> = chats
         .iter()
-        .filter_map(|(owner, leader)| {
-            let tree = trees.under(*leader)?;
+        .filter_map(|(owner, leader)| Some((*owner, trees.under(*leader)?)))
+        .collect();
+    let chats = running.len() + others;
+    let share = memory.share(chats);
+    running
+        .into_iter()
+        .filter_map(|(owner, tree)| {
             let chat = tree.bytes();
-            (chat > share).then_some((*owner, tree, chat))
-        })
-        .max_by_key(|(_, _, chat)| *chat)
-        .and_then(|(owner, tree, chat)| {
+            if chat <= share {
+                return None;
+            }
             Some(Over {
                 owner,
                 process: tree.largest_it_started()?.clone(),
                 chat,
                 share,
-                memory,
+                chats,
             })
         })
+        .max_by_key(|over| over.chat)
 }
 
 /// Every process, by the one that started it.
@@ -136,10 +161,15 @@ impl<'a> Trees<'a> {
         }
     }
 
-    /// The processes of the chat whose program is `leader`; `None` where it has gone.
-    pub(crate) fn under(&self, leader: u32) -> Option<Tree<'a>> {
-        let mut all = vec![*self.by_pid.get(&leader)?];
-        let mut seen = HashSet::from([leader]);
+    /// The processes of the chat whose program is `leader`; `None` where it has gone, whatever has
+    /// its number since.
+    pub(crate) fn under(&self, leader: Leader) -> Option<Tree<'a>> {
+        let first = *self.by_pid.get(&leader.pid)?;
+        if first.started != leader.started {
+            return None;
+        }
+        let mut all = vec![first];
+        let mut seen = HashSet::from([leader.pid]);
         let mut at = 0;
         while let Some(process) = all.get(at) {
             let under = self.children.get(&process.pid).into_iter().flatten();

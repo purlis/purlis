@@ -302,11 +302,20 @@ pub fn ended_for_memory(word: &str) -> Vec<String> {
     if !is_a_block_word(word) || !purlis_core::sandbox::Machine::this().is_a_runner() {
         return Vec::new();
     }
-    match crate::brokered::asked(
-        |chat| Ask::EndedForMemory(EndedForMemoryAsk { chat }),
-        ENDED_FOR_MEMORY_IS_SAID_WITHIN,
-    ) {
-        Ok(Ok(Answer::EndedForMemory { told })) => told,
+    let asked = |told_through| {
+        crate::brokered::asked(
+            |chat| Ask::EndedForMemory(EndedForMemoryAsk { chat, told_through }),
+            ENDED_FOR_MEMORY_IS_SAID_WITHIN,
+        )
+    };
+    match asked(None) {
+        Ok(Ok(Answer::EndedForMemory { told, through })) => {
+            // It is here, and this hook says it: the host lets go of it. Unheard, it is said again.
+            if !told.is_empty() {
+                let _ = asked(Some(through));
+            }
+            told
+        }
         _ => Vec::new(),
     }
 }

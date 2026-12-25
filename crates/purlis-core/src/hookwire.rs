@@ -1754,7 +1754,7 @@ pub enum Ask {
     VaultReadHere(VaultReadHereAsk),
     /// **What of this chat's was ended for want of memory** (#10429): what a hook asks after a
     /// command on a runner, whose host answers it itself with [`Answer::EndedForMemory`], each
-    /// told once ([`crate::runnermemory`]). A window ends nothing, and answers none. No ticket: it
+    /// kept until the hook says it was told ([`crate::runnermemory`]). A window ends nothing, and answers none. No ticket: it
     /// reads.
     EndedForMemory(EndedForMemoryAsk),
 }
@@ -1787,6 +1787,10 @@ pub struct VaultReadHereAsk {
 pub struct EndedForMemoryAsk {
     /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
     pub chat: u32,
+    /// The answer's `through`, once its chat was told all of it: nothing is asked then, and what
+    /// was told is let go of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_through: Option<u64>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2817,7 +2821,12 @@ pub enum Answer {
     PoolStandings(Vec<crate::poolstatus::Standing>),
     /// What of the asking chat's was ended for want of memory ([`Ask::EndedForMemory`]), oldest
     /// first, each in the words the chat is told. None where nothing was.
-    EndedForMemory { told: Vec<String> },
+    EndedForMemory {
+        told: Vec<String>,
+        /// The number of the last of them, for [`EndedForMemoryAsk::told_through`].
+        #[serde(default)]
+        through: u64,
+    },
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -3256,24 +3265,31 @@ pub struct UndeclaredProgram {
     pub values: Vec<HandOver>,
 }
 
-/// **A runner's host says a process of a chat's was ended for want of memory** (#10429): what the
-/// window shows of it, on that chat's own pane. The process is named by its program alone.
+/// **A runner's host says a process was ended for want of memory** (#10429): what the window shows
+/// of it, on the pane of chat `chat`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MemoryEnded {
     /// The app's number for the chat.
     pub chat: u32,
+    /// The runner's total, in bytes.
+    pub total: u64,
+    /// The chat's process purlis ended. None where the kernel ended one, which does not say whose
+    /// it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ProcessEnded>,
+}
+
+/// **A process of a chat's that purlis ended** ([`MemoryEnded`]), named by its program alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessEnded {
     /// The program's name, as the kernel keeps it.
     pub program: String,
-    /// Whether the kernel ended it, and not purlis.
-    pub by_the_kernel: bool,
     /// What the process held, in bytes.
     pub used: u64,
     /// What the chat's processes held together.
     pub chat_used: u64,
     /// The chat's share.
     pub share: u64,
-    /// The runner's total.
-    pub total: u64,
     /// How many chats were running.
     pub chats: u32,
 }

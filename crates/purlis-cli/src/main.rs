@@ -1336,9 +1336,6 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
             Ok(command)
         }),
     };
-    // What a host that was killed left of its chats' temporary folders, before any chat starts
-    // (#10429).
-    purlis_core::sandbox::chattmp::Place::this().sweep();
     ExitCode::from(
         u8::try_from(purlis_host::serve_alone_answering(
             &place,

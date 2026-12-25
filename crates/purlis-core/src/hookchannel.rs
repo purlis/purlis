@@ -914,6 +914,16 @@ impl purlis_host::Hear for HookChannels {
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
+        // before a chat is started here, and never while a chat of another host here runs.
+        if let Some(sharing) = &self.sharing {
+            static SWEPT: std::sync::Once = std::sync::Once::new();
+            SWEPT.call_once(|| {
+                if sharing.others() == 0 {
+                    crate::sandbox::chattmp::Place::this().sweep();
+                }
+            });
+        }
         let at = socket_for(Some(path));
         let listener = crate::hookwire::Listener::bind(&at.within, &at.socket)
             .map_err(|why| format!("its hook socket at {} ({why})", at.socket.display()))?;

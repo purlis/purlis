@@ -4,7 +4,7 @@
 /**
  * **A process of a chat's its runner ended for want of memory** (#10429): the Notice on the chat's
  * pane with which process, what it used, the chat's share and what the runner has, as purlis ended
- * it and as the kernel did. Drawn in every cell of the theme matrix, light and dark among them.
+ * it, and with only that the system ended one, which does not say whose. Drawn in every cell of the theme matrix, light and dark among them.
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
@@ -15,13 +15,14 @@ import { expectFocusInSight, untilFocused } from "./stories.testkit";
 const PLANE = "/home/op/project";
 
 const RUSTC: MemoryEndedShown = {
-  program: "rustc",
-  by_the_kernel: false,
-  used: "12.0 GB",
-  chat_used: "24.0 GB",
-  share: "13.0 GB",
   total: "44.0 GB",
-  chats: 3,
+  process: {
+    program: "rustc",
+    used: "12.0 GB",
+    chat_used: "24.0 GB",
+    share: "13.0 GB",
+    chats: 3,
+  },
   times: 1,
 };
 
@@ -54,10 +55,10 @@ export const EndedByPurlis: Story = {
   },
 };
 
-/** **The kernel ended it**, as the runner had none left. */
+/** **The system ended one**, as the runner had no memory left: whose is not said. */
 export const EndedByTheKernel: Story = {
-  args: { ended: { ...RUSTC, by_the_kernel: true } },
+  args: { ended: { ...RUSTC, process: null } },
   play: async ({ canvas }) => {
-    await expect(await canvas.findByText(/The kernel ended/)).toBeVisible();
+    await expect(await canvas.findByText(/The system ended/)).toBeVisible();
   },
 };

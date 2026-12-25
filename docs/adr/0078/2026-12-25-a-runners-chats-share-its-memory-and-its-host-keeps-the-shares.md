@@ -8,16 +8,24 @@ compiler held 11.8 GB. The kernel ended builds, of whichever chat, and nobody wa
 
 1. **The session host keeps the shares, on every kind of runner.** A chat's share is the runner's
    limit, less a reserve of a tenth (256 MiB to 4 GiB), divided by the chats running. The limit is
-   the container's, or the machine's where there is none (a native SSH host).
+   the container's, or the machine's where there is none (a native SSH host). A chat counts while
+   its program runs, known by its process id and when it started, so a process that later gets the
+   same id is never taken for it. Two hosts of one user on a machine count each other's chats: each
+   keeps a list of its own beside its socket, where no chat reads or writes. A host ends only its
+   own chats' processes.
 2. **A chat may go over its share while there is memory.** One large link on a quiet runner builds.
 3. **Once less than the reserve is left, the host ends one process**: the largest of the chat
    furthest over its share, never the harness or purlis's wrap round it. **A chat within its share
-   is never touched**, however short the runner is. Before a chat is judged, its processes are
-   measured with what they share counted once, so none is over its share by counting alone.
+   is never touched**, however short the runner is. Before a chat is judged, its processes that
+   may share memory (forks that run no program of their own, and holders of shared memory) are
+   measured with it counted once, so none is over its share by counting alone. The others are
+   not: the measure takes about 0.1 s of a CPU for each GB, too long for a short runner. Where
+   the chat furthest over has nothing the host may end, the next one over its share is judged.
 4. **The chat and the person are told** which process, what it used, the chat's share and the
-   runner's total: the chat at its next command, the person in a Notice on the chat's pane. What
-   the kernel ended is told too. Where the host did not see whose it was, each chat is told that,
-   and nothing is guessed.
+   runner's total: the chat at its next command, the person in a Notice on the chat's pane. The
+   chat is told until its command has said it was: a command that ends before then loses nothing.
+   What the kernel ended is told too, to each chat and in its window, as no more than that: the
+   kernel counts what it ended and does not say whose it was, so no process is named.
 5. **It is a watcher, not a wall.** The host looks every 500 ms, and every 100 ms once less than
    twice the reserve is left. A process that takes the whole reserve between two looks meets the
    kernel's out-of-memory killer first. A chat's processes carry a raised `oom_score_adj`, so the

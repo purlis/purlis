@@ -3,9 +3,10 @@
 
 //! What Linux says of the runner's memory and of its processes.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use super::{Memory, Process};
+use super::{Leader, Memory, Process};
 
 /// **Where Linux says it**: `/proc`, and the control group the runner is, whose files a
 /// container reads at `/sys/fs/cgroup`. Where a file is missing, as on every other system,
@@ -102,21 +103,40 @@ impl System {
     }
 
     /// Every process, each with the memory it holds of its own: [`Process::bytes`] as its
-    /// status says it, which counts memory two processes share in both.
+    /// status says it, which counts memory two processes share in both ([`Process::shares`]).
     pub fn processes(&self) -> Vec<Process> {
         let Ok(listed) = std::fs::read_dir(&self.proc) else {
             return Vec::new();
         };
-        listed
+        let mut all: Vec<(Process, u64)> = listed
             .flatten()
             .filter_map(|one| self.process(one.file_name().to_str()?.parse().ok()?))
-            .collect()
+            .collect();
+        // A process shares what it holds of its own with those it was forked from or forked, until
+        // it runs a program: that gives it a stack elsewhere. So two with one stack may share.
+        let mut stacks: HashMap<u64, usize> = HashMap::new();
+        for (_, stack) in &all {
+            *stacks.entry(*stack).or_default() += 1;
+        }
+        for (process, stack) in &mut all {
+            // Not said (0): it may.
+            process.shares |= *stack == 0 || stacks[stack] > 1;
+        }
+        all.into_iter().map(|(process, _)| process).collect()
     }
 
-    /// The process `pid`; `None` where it has gone, or only waits to be collected.
-    fn process(&self, pid: u32) -> Option<Process> {
+    /// The process `pid`, and where its stack starts; `None` where it has gone, or only waits to
+    /// be collected.
+    fn process(&self, pid: u32) -> Option<(Process, u64)> {
+        let (started, stack) = self.stat(pid)?;
         let at = self.proc.join(pid.to_string());
-        let status = self.said(&at, "status")?;
+        let mut status = self.said(&at, "status")?;
+        if !status.contains("\nRssAnon:")
+            && let Some(thread) = self.a_thread_beside_the_first(pid)
+        {
+            // Its first thread ended and others run: they say what it holds.
+            status = self.said(&thread, "status")?;
+        }
         let text = |key: &str| {
             status
                 .lines()
@@ -124,28 +144,63 @@ impl System {
                 .map(str::trim)
         };
         let of = |key: &str| kib(&status, key).unwrap_or(0);
-        Some(Process {
+        let process = Process {
             pid,
             parent: text("PPid")?.parse().ok()?,
-            started: self.started(pid)?,
+            started,
             name: text("Name")?.to_owned(),
             bytes: of("RssAnon") + of("RssShmem") + of("VmSwap"),
-        })
+            shares: of("RssShmem") > 0,
+        };
+        Some((process, stack))
     }
 
     /// When the process `pid` started; `None` where it does not run.
     fn started(&self, pid: u32) -> Option<u64> {
+        self.stat(pid).map(|(started, _)| started)
+    }
+
+    /// When the process `pid` started, and where its stack starts, 0 where that is not said;
+    /// `None` where it does not run.
+    fn stat(&self, pid: u32) -> Option<(u64, u64)> {
         let stat = self.said(&self.proc.join(pid.to_string()), "stat")?;
         // The program's name is in brackets, and may hold anything: read from the last one.
         let mut after = stat.rsplit_once(')')?.1.split_whitespace();
-        let state = after.next()?;
-        // The 22nd field, of which the state is the 3rd.
+        let gone = match after.next()? {
+            "X" => true,
+            "Z" => self.a_thread_beside_the_first(pid).is_none(),
+            _ => false,
+        };
+        // The 22nd field, of which the state is the 3rd, and the 28th.
         let started = after.nth(18)?.parse().ok()?;
-        (!matches!(state, "Z" | "X")).then_some(started)
+        let stack = after.nth(5).and_then(|at| at.parse().ok()).unwrap_or(0);
+        (!gone).then_some((started, stack))
     }
 
-    /// `process` with its part of what it shares counted once among those that share it: slower
-    /// to read, so only for what a chat is judged by. As it was where that is not readable.
+    /// A thread of the process `pid` that is not its first, where one runs. A process whose first
+    /// thread ended looks collected, and is not.
+    fn a_thread_beside_the_first(&self, pid: u32) -> Option<PathBuf> {
+        let threads = std::fs::read_dir(self.proc.join(pid.to_string()).join("task")).ok()?;
+        threads
+            .flatten()
+            .find(|one| one.file_name() != *pid.to_string())
+            .map(|one| one.path())
+    }
+
+    /// The process `pid` as a chat's program; `None` where it does not run.
+    pub fn leader(&self, pid: u32) -> Option<Leader> {
+        let started = self.started(pid)?;
+        Some(Leader { pid, started })
+    }
+
+    /// Whether `leader` still runs.
+    pub fn leads(&self, leader: Leader) -> bool {
+        self.leader(leader.pid) == Some(leader)
+    }
+
+    /// `process` with its part of what it shares counted once among those that share it. As it was
+    /// where that is not readable. **The kernel goes through every page it holds for this**, about
+    /// 0.1 s of a CPU for each GB, so it is asked only of one that shares and is judged by it.
     pub fn exactly(&self, process: Process) -> Process {
         let at = self.proc.join(process.pid.to_string());
         let bytes = self.said(&at, "smaps_rollup").and_then(|said| {
@@ -330,7 +385,7 @@ mod tests {
 
     /// A `stat` line whose program's name holds what splits a careless reader's fields.
     const STAT: &str = "219425 (cc (x) S 1) R 202081 202068 202068 0 -1 4194304 1 0 0 0 1 2 0 0 \
-        20 0 5 0 777123 1234 99 18446744073709551615\n";
+        20 0 5 0 777123 1234 99 18446744073709551615 1 1 140722919041680\n";
 
     fn a_rustc() -> Files {
         Files::new()
@@ -355,6 +410,8 @@ mod tests {
                 started: 777_123,
                 name: "cc (x) S 1".to_owned(),
                 bytes: 121_032 * KIB,
+                // Some of it is shared memory.
+                shares: true,
             }]
         );
     }
@@ -377,6 +434,42 @@ mod tests {
     }
 
     #[test]
+    fn only_forks_of_one_program_and_holders_of_shared_memory_may_share() {
+        let one = |here: Files, pid: u32, stack: u64, shmem: u64| {
+            here.has(
+                &format!("proc/{pid}/status"),
+                &format!("Name:\tx\nPPid:\t1\nRssAnon:\t9 kB\nRssShmem:\t{shmem} kB\n"),
+            )
+            .has(
+                &format!("proc/{pid}/stat"),
+                &format!("{pid} (x) S 1 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 7 0 0 0 0 0 {stack} 0\n"),
+            )
+        };
+        let mut here = Files::new();
+        // Two with one stack; one with its own; one that holds shared memory; one that says none.
+        for (pid, stack, shmem) in [
+            (1, 500, 0),
+            (2, 500, 0),
+            (3, 600, 0),
+            (4, 700, 4),
+            (5, 0, 0),
+        ] {
+            here = one(here, pid, stack, shmem);
+        }
+        let mut shares: Vec<_> = here
+            .system()
+            .processes()
+            .iter()
+            .map(|one| (one.pid, one.shares))
+            .collect();
+        shares.sort_unstable();
+        assert_eq!(
+            shares,
+            [(1, true), (2, true), (3, false), (4, true), (5, true)]
+        );
+    }
+
+    #[test]
     fn a_process_runs_until_it_is_gone_is_another_or_only_waits_to_be_collected() {
         let here = a_rustc();
         let listed = here.system().processes().remove(0);
@@ -389,6 +482,24 @@ mod tests {
         let here = a_rustc().has("proc/219425/stat", &STAT.replacen(") R ", ") Z ", 1));
         assert!(!here.system().runs(&listed));
         assert!(!Files::new().system().runs(&listed));
+    }
+
+    #[test]
+    fn a_process_whose_first_thread_ended_runs_while_another_does() {
+        let zombie = STAT.replacen(") R ", ") Z ", 1);
+        let status = "Name:\trustc\nPPid:\t7\n";
+        let here = Files::new()
+            .has("proc/219425/stat", &zombie)
+            .has("proc/219425/status", status)
+            .has("proc/219425/task/219425/status", status)
+            .has(
+                "proc/219425/task/219426/status",
+                "Name:\trustc\nPPid:\t7\nRssAnon:\t2048 kB\n",
+            );
+        let listed = here.system().processes();
+        assert_eq!(listed.len(), 1);
+        assert_eq!((listed[0].parent, listed[0].bytes), (7, 2048 * KIB));
+        assert!(here.system().runs(&listed[0]));
     }
 
     #[cfg(target_os = "linux")]

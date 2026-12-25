@@ -229,12 +229,14 @@ then has them. A chat that ends takes every process it started with it, so none 
 lock (#10418).
 
 **Its chats share its memory** (#10429). The session host works out each chat's share: the runner's
-limit, less a reserve of a tenth (at least 256 MB, at most 4 GB), divided by the chats running. A
-chat may use more than its share while there is memory. Once less than the reserve is left, the host
+limit, less a reserve of a tenth (at least 256 MB, at most 4 GB), divided by the chats running,
+those of another purlis host of the same user on the machine included. A chat may use more than its share while there is memory. Once less than the reserve is left, the host
 ends the largest process of the chat furthest over its share, never the harness. **A chat within its
 share is never touched.** The chat is told at its next command which process it was, what it used,
-the chat's share and the runner's total, and so is the person, in a Notice on its pane. Builds take
-build slots, which are sized by the CPUs and the memory (`docs/design/build-slots.md`). The host
+the chat's share and the runner's total, and so is the person, in a Notice on its pane. Where the system ended a process itself, each chat is told that, and that
+it is not known whose it was. Builds take
+build slots, which are sized by the CPUs and the memory (`docs/design/build-slots.md`), and a chat's own
+`CARGO_BUILD_JOBS` makes one narrower. The host
 looks every half second, and every tenth of one while memory is low: it is no limit the kernel
 keeps, so a process that takes the whole reserve between two looks still meets the kernel's own
 out-of-memory killer, which takes a chat's processes before the host (ADR 0078, amended

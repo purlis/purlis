@@ -1,13 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! The looks at a runner's memory, one after another: what each ends, and what it finds the
-//! kernel ended.
+//! The looks at a runner's memory, one after another: what each ends, and whether the kernel
+//! ended anything.
 
 use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
-use super::{Memory, Owner, Process, System, Trees, over, reserve};
+use super::{Leader, Over, Owner, Process, System, Trees, over, reserve};
 
 /// How long between two looks while there is room.
 pub const LOOKS_EVERY: Duration = Duration::from_millis(500);
@@ -15,30 +15,13 @@ pub const LOOKS_EVERY: Duration = Duration::from_millis(500);
 /// How long between two looks once less than twice the reserve is left.
 pub const LOOKS_EVERY_WHILE_NEAR: Duration = Duration::from_millis(100);
 
-/// How often the processes are listed while there is room: what names one the kernel ends.
-pub const LISTS_EVERY: Duration = Duration::from_secs(5);
-
-/// How often they are listed near the end. Listing is most of what a look costs, and only a short
-/// runner needs it at every one.
-pub const LISTS_EVERY_WHILE_NEAR: Duration = Duration::from_millis(500);
-
 /// How long an ended process may take to go before another is ended.
 pub const GOES_WITHIN: Duration = Duration::from_secs(2);
 
-/// Who ended a process.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum End {
-    /// purlis, as the runner ran short.
-    Purlis,
-    /// The kernel, as the runner had none left.
-    Kernel,
-}
-
-/// A process of a chat's, ended for want of memory.
+/// A process of a chat's, ended by purlis for want of memory.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ended {
     pub owner: Owner,
-    pub by: End,
     /// The process, and what it held.
     pub process: Process,
     /// What the chat's processes held together.
@@ -55,8 +38,9 @@ pub struct Ended {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Event {
     Ended(Ended),
-    /// The kernel ended a process here, and which was not seen.
-    Unseen {
+    /// The kernel ended a process here. **It says how many it ended and never which**, and a
+    /// process that has gone may only have finished, so none is named.
+    ByTheKernel {
         limit: u64,
     },
 }
@@ -67,26 +51,9 @@ pub struct Watch {
     system: System,
     /// How many the kernel had ended here at the last look.
     killed: Option<u64>,
-    /// The processes, as they were last listed.
-    seen: Option<Seen>,
     /// The last process ended here, until it has gone.
     going: Option<(Process, Instant)>,
     near: bool,
-}
-
-/// A chat's process as it was listed, in what it was one of.
-#[derive(Debug, Clone)]
-struct Listed {
-    owner: Owner,
-    process: Process,
-    chat: u64,
-}
-
-#[derive(Debug)]
-struct Seen {
-    at: Instant,
-    /// Every chat's processes, the largest first.
-    listed: Vec<Listed>,
 }
 
 impl Watch {
@@ -94,80 +61,89 @@ impl Watch {
         Watch {
             system,
             killed: None,
-            seen: None,
             going: None,
             near: false,
         }
     }
 
-    /// **One look**, with `chats` running, each with its program's process. `end` ends a process,
-    /// and says whether it did.
+    /// **One look**, with `chats` running, each with its program, and `others` counting the chats
+    /// other hosts of this machine run. `end` ends a process, and says whether it did.
+    ///
+    /// The processes are listed only on a short runner: that is most of what a look can cost.
     pub fn look(
         &mut self,
-        chats: &[(Owner, u32)],
+        chats: &[(Owner, Leader)],
+        others: &dyn Fn() -> usize,
         now: Instant,
         end: &mut dyn FnMut(&Process) -> bool,
     ) -> Vec<Event> {
         let Some(memory) = self.system.memory() else {
             return Vec::new();
         };
-        let mut events = self.the_kernel_ended(memory, chats.len());
+        let mut events = Vec::new();
+        if let Some(killed) = self.system.killed()
+            && self
+                .killed
+                .replace(killed)
+                .is_some_and(|before| killed > before)
+        {
+            events.push(Event::ByTheKernel {
+                limit: memory.limit,
+            });
+        }
         self.near = memory.limit.saturating_sub(memory.used) < 2 * reserve(memory.limit);
-        if chats.is_empty() {
-            self.seen = None;
+        if !memory.is_short() || chats.is_empty() {
             return events;
         }
-        let every = if self.near {
-            LISTS_EVERY_WHILE_NEAR
-        } else {
-            LISTS_EVERY
-        };
-        let stale = self
-            .seen
-            .as_ref()
-            .is_none_or(|seen| now.duration_since(seen.at) >= every);
-        if !memory.is_short() && !stale {
-            return events;
-        }
-        let processes = self.system.processes();
-        self.seen = Some(Seen::of(&processes, chats, now));
         if let Some((process, since)) = &self.going {
             if self.system.runs(process) && now.duration_since(*since) < GOES_WITHIN {
                 return events;
             }
             self.going = None;
         }
+        let processes = self.system.processes();
+        let others = others();
         // As the statuses say it first, which counts what two processes share in both: only a
         // chat past its share even so is measured, and it is judged by the measure.
-        if over(memory, chats, &processes).is_none() {
+        let Some(Over { share, .. }) = over(memory, chats, others, &processes) else {
             return events;
-        }
-        let processes = self.measured(processes, chats);
-        if let Some(over) = over(memory, chats, &processes)
+        };
+        let processes = self.measured(processes, chats, share);
+        if let Some(over) = over(memory, chats, others, &processes)
             && end(&over.process)
         {
             self.going = Some((over.process.clone(), now));
             events.push(Event::Ended(Ended {
                 owner: over.owner,
-                by: End::Purlis,
                 process: over.process,
                 chat: over.chat,
                 share: over.share,
                 limit: memory.limit,
-                chats: chats.len(),
+                chats: over.chats,
             }));
         }
         events
     }
 
-    /// `processes`, each of a chat's measured exactly.
-    fn measured(&self, processes: Vec<Process>, chats: &[(Owner, u32)]) -> Vec<Process> {
+    /// `processes`, each that shares what it holds measured exactly, of the chats that seem past
+    /// `share`. The rest are as they were said, which is exact: a compiler shares nothing, and
+    /// measuring a large one would take longer than the runner has.
+    fn measured(
+        &self,
+        processes: Vec<Process>,
+        chats: &[(Owner, Leader)],
+        share: u64,
+    ) -> Vec<Process> {
         let theirs: HashSet<u32> = {
             let trees = Trees::of(&processes);
             chats
                 .iter()
                 .filter_map(|(_, leader)| trees.under(*leader))
-                .flat_map(|tree| tree.all().iter().map(|one| one.pid).collect::<Vec<_>>())
+                .filter(|tree| tree.bytes() > share)
+                .flat_map(|tree| {
+                    let sharing = tree.all().iter().filter(|one| one.shares);
+                    sharing.map(|one| one.pid).collect::<Vec<_>>()
+                })
                 .collect()
         };
         processes
@@ -182,47 +158,6 @@ impl Watch {
             .collect()
     }
 
-    /// What the kernel ended since the last look. **It takes the largest first**, so a listed
-    /// process is said to be the one only where it has gone and no larger one still runs: one
-    /// that merely finished is not blamed on it.
-    fn the_kernel_ended(&mut self, memory: Memory, chats: usize) -> Vec<Event> {
-        let Some(killed) = self.system.killed() else {
-            return Vec::new();
-        };
-        let before = self.killed.replace(killed);
-        let mut unnamed = killed.saturating_sub(before.unwrap_or(killed));
-        let mut events = Vec::new();
-        if unnamed == 0 {
-            return events;
-        }
-        let listed = self.seen.take().map_or_else(Vec::new, |seen| seen.listed);
-        let ours = self.going.as_ref().map(|(process, _)| process.pid);
-        for one in listed
-            .into_iter()
-            .filter(|one| Some(one.process.pid) != ours)
-        {
-            if unnamed == 0 || self.system.runs(&one.process) {
-                break;
-            }
-            unnamed -= 1;
-            events.push(Event::Ended(Ended {
-                owner: one.owner,
-                by: End::Kernel,
-                process: one.process,
-                chat: one.chat,
-                share: memory.share(chats),
-                limit: memory.limit,
-                chats,
-            }));
-        }
-        if unnamed > 0 {
-            events.push(Event::Unseen {
-                limit: memory.limit,
-            });
-        }
-        events
-    }
-
     /// How long until the next.
     pub fn again_after(&self) -> Duration {
         if self.near {
@@ -230,29 +165,6 @@ impl Watch {
         } else {
             LOOKS_EVERY
         }
-    }
-}
-
-impl Seen {
-    fn of(processes: &[Process], chats: &[(Owner, u32)], at: Instant) -> Seen {
-        let trees = Trees::of(processes);
-        let mut listed: Vec<Listed> = chats
-            .iter()
-            .filter_map(|(owner, leader)| Some((*owner, trees.under(*leader)?)))
-            .flat_map(|(owner, tree)| {
-                let chat = tree.bytes();
-                tree.all()
-                    .iter()
-                    .map(|one| Listed {
-                        owner,
-                        process: (*one).clone(),
-                        chat,
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .collect();
-        listed.sort_by_key(|one| std::cmp::Reverse(one.process.bytes));
-        Seen { at, listed }
     }
 }
 
@@ -268,12 +180,16 @@ mod tests {
         watch: Watch,
         clock: Instant,
         ended: Vec<u32>,
+        others: usize,
     }
 
-    const CHATS: [(Owner, u32); 2] = [
-        (Owner { house: 1, chat: 1 }, 100),
-        (Owner { house: 1, chat: 2 }, 200),
-    ];
+    /// The chat whose wrap is `pid`, which started when [`Runner::process`] says.
+    const fn chat(chat: u32, pid: u32) -> (Owner, Leader) {
+        let started = pid as u64 * 10 + 7;
+        (Owner { house: 1, chat }, Leader { pid, started })
+    }
+
+    const CHATS: [(Owner, Leader); 2] = [chat(1, 100), chat(2, 200)];
 
     impl Runner {
         fn new() -> Runner {
@@ -287,6 +203,7 @@ mod tests {
                 watch,
                 clock: Instant::now(),
                 ended: Vec::new(),
+                others: 0,
             };
             runner.write("proc/meminfo", &format!("MemTotal: {} kB\n", 64 * GB));
             runner.write("cgroup/memory.max", &(44 * GB * 1024).to_string());
@@ -314,13 +231,21 @@ mod tests {
         }
 
         fn process(&self, pid: u32, parent: u32, name: &str, kib: u64) {
+            self.fork(pid, parent, name, kib, pid);
+        }
+
+        /// One whose stack starts where that of every other fork with the same `stack` does.
+        fn fork(&self, pid: u32, parent: u32, name: &str, kib: u64, stack: u32) {
             self.write(
                 &format!("proc/{pid}/status"),
                 &format!("Name:\t{name}\nPPid:\t{parent}\nRssAnon:\t{kib} kB\n"),
             );
             self.write(
                 &format!("proc/{pid}/stat"),
-                &format!("{pid} ({name}) R {parent} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 {pid}7 0\n"),
+                &format!(
+                    "{pid} ({name}) R {parent} 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 0 {pid}7 \
+                     0 0 0 0 0 {stack} 0\n"
+                ),
             );
         }
 
@@ -331,10 +256,12 @@ mod tests {
         fn look_after(&mut self, wait: Duration) -> Vec<Event> {
             self.clock += wait;
             let ended = &mut self.ended;
-            self.watch.look(&CHATS, self.clock, &mut |process| {
-                ended.push(process.pid);
-                true
-            })
+            let others = self.others;
+            self.watch
+                .look(&CHATS, &|| others, self.clock, &mut |process| {
+                    ended.push(process.pid);
+                    true
+                })
         }
 
         fn look(&mut self) -> Vec<Event> {
@@ -371,7 +298,7 @@ mod tests {
         let [Event::Ended(ended)] = events.as_slice() else {
             panic!("one is ended: {events:?}");
         };
-        assert_eq!((ended.owner, ended.by), (CHATS[0].0, End::Purlis));
+        assert_eq!(ended.owner, CHATS[0].0);
         assert_eq!(
             (ended.process.pid, ended.process.bytes),
             (110, 25 * GB * 1024)
@@ -380,6 +307,40 @@ mod tests {
         assert_eq!(ended.share, 20 * GB * 1024);
         assert_eq!((ended.limit, ended.chats), (44 * GB * 1024, 2));
         assert_eq!(runner.ended, vec![110]);
+    }
+
+    /// The review's case on #10446: 40 GB among two chats is 20 GB each, and a third whose
+    /// program has gone takes nothing from it.
+    #[test]
+    fn a_chat_whose_program_has_gone_makes_no_other_chats_share_smaller() {
+        let mut runner = Runner::new();
+        runner.process(110, 101, "rustc", 15 * GB);
+        runner.process(210, 201, "rustc", 19 * GB);
+        runner.uses(42 * GB);
+        let mut chats = CHATS.to_vec();
+        chats.push(chat(3, 300));
+        let mut ended = Vec::new();
+        runner
+            .watch
+            .look(&chats, &|| 0, runner.clock, &mut |process| {
+                ended.push(process.pid);
+                true
+            });
+        assert_eq!(ended, Vec::<u32>::new());
+    }
+
+    #[test]
+    fn the_chats_other_hosts_run_here_have_their_shares_too() {
+        let mut runner = Runner::new();
+        runner.process(110, 101, "rustc", 15 * GB);
+        runner.uses(42 * GB);
+        assert_eq!(runner.look(), vec![], "20 GB each among two");
+        runner.others = 2;
+        let events = runner.look();
+        let [Event::Ended(ended)] = events.as_slice() else {
+            panic!("one is ended: {events:?}");
+        };
+        assert_eq!((ended.share, ended.chats), (10 * GB * 1024, 4));
     }
 
     #[test]
@@ -411,7 +372,7 @@ mod tests {
         let mut runner = Runner::new();
         // Two forks of one program, each shown the same 12 GB: over 20 GB only if counted twice.
         for pid in [110, 111] {
-            runner.process(pid, 101, "node", 12 * GB);
+            runner.fork(pid, 101, "node", 12 * GB, 110);
             runner.write(
                 &format!("proc/{pid}/smaps_rollup"),
                 &format!("Pss_Anon: {} kB\nPss_Shmem: 0 kB\nSwapPss: 0 kB\n", 6 * GB),
@@ -423,70 +384,31 @@ mod tests {
     }
 
     #[test]
-    fn a_process_the_kernel_ended_is_told_to_its_chat() {
+    fn a_process_that_shares_nothing_is_judged_without_the_slow_measure() {
         let mut runner = Runner::new();
-        runner.process(110, 101, "rustc", 12 * GB);
-        runner.process(210, 201, "rustc", 2 * GB);
-        runner.uses(20 * GB);
-        runner.look();
-        runner.gone(110);
-        runner.kernel_killed(1);
-        let events = runner.look();
-        let [Event::Ended(ended)] = events.as_slice() else {
-            panic!("one was ended: {events:?}");
-        };
-        assert_eq!((ended.owner, ended.by), (CHATS[0].0, End::Kernel));
-        assert_eq!(ended.process.name, "rustc");
-        assert_eq!(ended.chat, 12 * GB * 1024);
-        assert_eq!(runner.look(), vec![], "said once");
-        assert_eq!(runner.ended, Vec::<u32>::new());
-    }
-
-    #[test]
-    fn a_runner_only_near_its_end_is_not_listed_at_every_look() {
-        let mut runner = Runner::new();
-        runner.process(110, 101, "rustc", 12 * GB);
-        runner.uses(37 * GB);
-        runner.look();
-        // Not listed again so soon, so the one the kernel is said to have ended is the one that was.
-        runner.gone(110);
-        runner.process(111, 101, "ld", 13 * GB);
-        runner.look_after(LOOKS_EVERY_WHILE_NEAR);
-        runner.gone(111);
-        runner.kernel_killed(1);
-        let events = runner.look_after(LOOKS_EVERY_WHILE_NEAR);
-        let [Event::Ended(ended)] = events.as_slice() else {
-            panic!("one was ended: {events:?}");
-        };
-        assert_eq!(ended.process.pid, 110);
-    }
-
-    #[test]
-    fn a_runner_that_runs_short_is_listed_at_once() {
-        let mut runner = Runner::new();
-        runner.uses(37 * GB);
-        runner.look();
-        runner.process(110, 101, "rustc", 25 * GB);
+        runner.process(110, 101, "rustc", 24 * GB);
+        // What a measure would say, were it asked: that the chat is within its share.
+        runner.write(
+            "proc/110/smaps_rollup",
+            "Pss_Anon: 1 kB\nPss_Shmem: 0 kB\nSwapPss: 0 kB\n",
+        );
         runner.uses(42 * GB);
-        runner.look_after(LOOKS_EVERY_WHILE_NEAR);
+        assert_eq!(runner.look().len(), 1);
         assert_eq!(runner.ended, vec![110]);
     }
 
     #[test]
-    fn a_process_that_only_finished_is_never_said_to_be_the_one_the_kernel_ended() {
+    fn what_the_kernel_ended_is_said_once_and_never_whose_it_was() {
         let mut runner = Runner::new();
         runner.process(110, 101, "rustc", 12 * GB);
-        runner.process(210, 201, "rustc", 2 * GB);
-        runner.look();
-        // The largest still runs: the kernel ended one that was never listed.
-        runner.gone(210);
+        runner.uses(37 * GB);
+        assert_eq!(runner.look(), vec![]);
+        // The largest has gone as the kernel ended one: it may only have finished.
+        runner.gone(110);
         runner.kernel_killed(1);
-        assert_eq!(
-            runner.look(),
-            vec![Event::Unseen {
-                limit: 44 * GB * 1024
-            }]
-        );
+        let limit = 44 * GB * 1024;
+        assert_eq!(runner.look(), vec![Event::ByTheKernel { limit }]);
+        assert_eq!(runner.look(), vec![], "said once");
     }
 
     #[test]

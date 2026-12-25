@@ -19,9 +19,10 @@ export function forgetMemoryEndedDismissals(): void {
 }
 
 /**
- * **A process of this chat's its runner ended for want of memory, on its pane** (#10429): which,
- * what it used, what the chat used in all, its share and what the runner has. The chat is told the
- * same at its next command. It goes on Dismiss, until another is ended.
+ * **A process ended on this chat's runner for want of memory, on its pane** (#10429). One purlis
+ * ended is this chat's: which, what it used, what the chat used in all, its share and what the
+ * runner has. One the system ended may be any chat's, and is said to be no more than that. The chat
+ * is told the same at its next command. It goes on Dismiss, until another is ended.
  */
 export function MemoryEndedNotice({ plane, session }: { plane: PlaneId; session: number }) {
   const ended = useChatsSelect(useChatsHere(), (states) => memoryEndedOf(states, session));
@@ -44,16 +45,7 @@ export function MemoryEndedLine({
   const chat = `${plane}\u0000${session}`;
   const [dismissed, setDismissed] = useState(() => dismissedReports.get(chat));
   if (dismissed === ended.times) return null;
-  const { program, by_the_kernel, used, chat_used, share, total, chats } = ended;
-  const its = offScreen ? "its" : "this chat's";
-  const process =
-    program === null ? (
-      <>one of {its} processes</>
-    ) : (
-      <>
-        {its} <code className="ui-text-code">{program}</code>
-      </>
-    );
+  const { process, total } = ended;
   return (
     <Notice
       cause={`memory-ended:${session}`}
@@ -65,14 +57,25 @@ export function MemoryEndedLine({
         setDismissed(ended.times);
       }}
     >
-      {by_the_kernel ? (
-        <>The kernel ended {process}, because the runner was out of memory.</>
+      {process === null ? (
+        <>
+          The system ended a process on this runner, because it was out of memory ({total}). It does
+          not say whose.
+        </>
       ) : (
-        <>purlis ended {process}, because the runner was running out of memory.</>
+        <>
+          purlis ended {offScreen ? "its" : "this chat's"} <Program name={process.program} />,
+          because the runner was running out of memory. It used {process.used}.{" "}
+          {offScreen ? "The chat" : "This chat"} used {process.chat_used} in all, and its share is{" "}
+          {process.share}: the runner has {total} for {process.chats}{" "}
+          {process.chats === 1 ? "chat" : "chats"}.
+        </>
       )}{" "}
-      It used {used}. {offScreen ? "The chat" : "This chat"} used {chat_used} in all, and its share
-      is {share}: the runner has {total} for {chats} {chats === 1 ? "chat" : "chats"}. The chat is
-      told at its next command.
+      The chat is told at its next command.
     </Notice>
   );
+}
+
+function Program({ name }: { name: string | null }) {
+  return name === null ? <>process</> : <code className="ui-text-code">{name}</code>;
 }

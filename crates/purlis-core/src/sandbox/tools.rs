@@ -1597,7 +1597,7 @@ thread_local! {
 
 /// The folders a sandboxed chat may write wherever it runs: the temporary folders, as written
 /// and as the kernel names them.
-fn temp_folders() -> Vec<PathBuf> {
+pub(super) fn temp_folders() -> Vec<PathBuf> {
     #[cfg(test)]
     if let Some(temps) = TEMPS_HERE.with(|temps| temps.borrow().clone()) {
         return temps;
@@ -1609,6 +1609,7 @@ fn temp_folders() -> Vec<PathBuf> {
         PathBuf::from("/var/folders"),
     ]
     .into_iter()
+    .chain(super::chattmp::Place::beyond_the_systems())
     .collect();
     let real: Vec<PathBuf> = out.iter().map(|dir| super::real(dir)).collect();
     out.extend(real);

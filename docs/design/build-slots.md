@@ -130,6 +130,9 @@ disk, so it is no new store (ADR 0069).
    makes a pipe that is passed by descriptor number. A program between cargo and a nested
    cargo that closes extra descriptors (node, Python's `close_fds`) breaks that, and it cannot
    break a path.
+   - **K is no more than the chat's own `CARGO_BUILD_JOBS`**, where that is a positive number
+     (#10429). cargo reads no such number under a jobserver, so the shim does, for the fifo, the
+     test threads and the run half alike. A `-j` on the line is still not read.
    - It sets `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set
      them, because test binaries size their threads from the core count and never ask a
      jobserver. nextest's processes can still run threads of their own, so this bound is soft.

@@ -14095,25 +14095,15 @@ export type MemoryEdited =
 { kind: "stale"; now: MemoryView | null };
 
 /**
- *  **A process of a chat's ended for want of memory on its runner** (#10429), as its Notice
- *  shows it: the runner's numbers, and its program's name where it is a plain one.
+ *  **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+ *  it, each size as a person reads one.
  */
 export type MemoryEndedShown = {
-	/**  The program's name; none where the runner named it by anything but a plain name. */
-	program: string | null,
-	/**  Whether the kernel ended it, and not purlis. */
-	by_the_kernel: boolean,
-	/**  What it used, as a person reads a size, as each of the next three is. */
-	used: string,
-	/**  What the chat's processes used in all. */
-	chat_used: string,
-	/**  The chat's share. */
-	share: string,
 	/**  What the runner has. */
 	total: string,
-	/**  How many chats shared it. */
-	chats: number,
-	/**  How many of this chat's have been ended so far: another is another report. */
+	/**  The chat's process purlis ended; none where the system ended one, and whose is not known. */
+	process: ProcessEndedShown | null,
+	/**  How many have been told of this chat so far: another is another report. */
 	times: number,
 };
 
@@ -17745,6 +17735,20 @@ export type Pressure = { kind: "off" } |
 export type PricePerHour = {
 	amount: string,
 	currency: string,
+};
+
+/**  **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers. */
+export type ProcessEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  What it used. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  How many chats shared the runner. */
+	chats: number,
 };
 
 /**

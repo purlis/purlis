@@ -3899,7 +3899,7 @@ fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
 /// host its chat runs on, as an undeclared run is.
 #[test]
 fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
-    use purlis_core::hookwire::{MemoryEnded, relay::Heard};
+    use purlis_core::hookwire::{MemoryEnded, ProcessEnded, relay::Heard};
     let (hooks, here, builds) = routed_hearing();
     let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
     hooks.when_memory_ended({
@@ -3908,13 +3908,14 @@ fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
     });
     let ended = MemoryEnded {
         chat: 7,
-        program: "rustc".into(),
-        by_the_kernel: false,
-        used: 12 << 30,
-        chat_used: 24 << 30,
-        share: 13 << 30,
         total: 44 << 30,
-        chats: 3,
+        process: Some(ProcessEnded {
+            program: "rustc".into(),
+            used: 12 << 30,
+            chat_used: 24 << 30,
+            share: 13 << 30,
+            chats: 3,
+        }),
     };
 
     here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));

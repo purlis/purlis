@@ -295,8 +295,8 @@ pub mod runnerimage;
 pub mod runnerinstall;
 #[cfg(unix)]
 pub mod runnerlink;
-#[cfg(unix)]
 pub mod runnermemory;
+#[cfg(unix)]
 pub mod runners;
 pub mod runnertaint;
 pub mod runnerwrite;

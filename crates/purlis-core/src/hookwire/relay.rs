@@ -1012,15 +1012,18 @@ impl Relaying {
             return answer;
         }
         if let Ask::EndedForMemory(asked) = &ask {
-            let sharing = lock(&self.sharing_memory).clone();
-            return Answer::EndedForMemory {
-                told: sharing.map_or_else(Vec::new, |(sharing, house)| {
-                    sharing.untold(crate::runnermemory::Owner {
-                        house,
-                        chat: asked.chat,
-                    })
-                }),
-            };
+            let (mut told, mut through) = (Vec::new(), 0);
+            if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
+                let owner = crate::runnermemory::Owner {
+                    house,
+                    chat: asked.chat,
+                };
+                match asked.told_through {
+                    Some(through) => sharing.told_through(owner, through),
+                    None => (told, through) = sharing.untold(owner),
+                }
+            }
+            return Answer::EndedForMemory { told, through };
         }
         if let Ask::Git(git) = &ask
             && let Some(answer) = self.network_git_here(git)

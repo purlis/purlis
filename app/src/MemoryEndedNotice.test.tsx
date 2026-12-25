@@ -28,13 +28,14 @@ vi.mock("./chatState", async (importOriginal) => {
 });
 
 const RUSTC: MemoryEndedShown = {
-  program: "rustc",
-  by_the_kernel: false,
-  used: "12.0 GB",
-  chat_used: "24.0 GB",
-  share: "13.0 GB",
   total: "44.0 GB",
-  chats: 3,
+  process: {
+    program: "rustc",
+    used: "12.0 GB",
+    chat_used: "24.0 GB",
+    share: "13.0 GB",
+    chats: 3,
+  },
   times: 1,
 };
 
@@ -67,18 +68,21 @@ describe("MemoryEndedNotice (#10429)", () => {
     );
   });
 
-  it("says the kernel ended it where it did", () => {
-    held.ended = { ...RUSTC, by_the_kernel: true };
+  it("says of one the system ended only that it did, and that it does not say whose", () => {
+    held.ended = { ...RUSTC, process: null };
     render(<MemoryEndedNotice plane="/p" session={4} />);
     expect(document.body.textContent).toContain(
-      "The kernel ended this chat's rustc, because the runner was out of memory.",
+      "The system ended a process on this runner, because it was out of memory (44.0 GB). " +
+        "It does not say whose.",
     );
+    expect(document.body.textContent).not.toContain("this chat's");
   });
 
   it("names no program where the runner gave no plain name", () => {
-    held.ended = { ...RUSTC, program: null, chats: 1 };
+    const process = { used: "1.0 GB", chat_used: "2.0 GB", share: "1.5 GB", chats: 1 };
+    held.ended = { ...RUSTC, process: { ...process, program: null } };
     render(<MemoryEndedNotice plane="/p" session={4} />);
-    expect(document.body.textContent).toContain("purlis ended one of this chat's processes");
+    expect(document.body.textContent).toContain("purlis ended this chat's process, because");
     expect(document.body.textContent).toContain("for 1 chat.");
   });
 
