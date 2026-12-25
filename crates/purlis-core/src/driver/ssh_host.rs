@@ -144,6 +144,7 @@ fn unit_of(version: &str) -> String {
         binary: PathBuf::new(),
         version: Some(version.to_owned()),
         config_home: None,
+        landlock: None,
     }
     .unit_name()
 }
@@ -164,17 +165,20 @@ fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
     Ok(printed.trim() != "none")
 }
 
-/// Refused where the machine's kernel lacks the Landlock purlis's sandbox needs, as the purlis at
-/// `binary` there reads it: no chat would start.
-fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
+/// **The Landlock version the machine's chats are held at**, as the purlis at `binary` there reads
+/// its kernel's (ruling 10 on #7180, #10268): `None` where it has the one every chat needs, else
+/// the older one it has, which its host is told and the pool says. Refused where it has none: no
+/// chat would start.
+fn sandboxes(reach: &Reach, binary: &str) -> Result<Option<i32>, Refused> {
     let printed = there(reach, binary, purlis_linux_sandbox::LANDLOCK, None)?;
     let host = reach.route.host();
     match crate::dockerpool::kernel::abi_printed(&printed) {
-        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(()),
+        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(None),
+        Some(abi) if abi >= 1 => Ok(Some(abi)),
         Some(_) => Err(Refused::Other(format!(
-            "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), which purlis's \
-             sandbox needs, so no chat would start there. Update {host} to Linux 6.12 or later, \
-             restart it, then add it again."
+            "{host}'s kernel doesn't have Landlock (Linux 5.13 or later, turned on), which \
+             purlis's sandbox needs, so no chat would start there. Update {host}'s kernel, \
+             restart it, then add it again. Linux 6.12 or later holds a chat best."
         ))),
         None => Err(Refused::Other(format!(
             "{host} did not say whether its kernel can sandbox a chat: {}",
@@ -219,7 +223,7 @@ impl Driver for OnSshHost {
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
         let host = pool.route().host();
-        sandboxes(&reach, &binary)?;
+        let landlock = sandboxes(&reach, &binary)?;
         let ours = format!("{}\n", crate::runnerlink::to_line(desktop));
         let answered = there(&reach, &binary, "bridge --pair --or-again", Some(&ours))?;
         let pinned = crate::runnerlink::from_line(&answered).map_err(other)?;
@@ -228,7 +232,14 @@ impl Driver for OnSshHost {
         sshhost::no_pool_yet(config, pool, &pinned)?;
         let served = serves_already(&reach, asset.verified.version())?;
         let keep = || {
-            let said = there(&reach, &binary, "serve --install", None)?;
+            let install = match landlock {
+                None => "serve --install".to_owned(),
+                Some(version) => format!(
+                    "serve --install {} {version}",
+                    purlis_linux_sandbox::LANDLOCK_FLAG
+                ),
+            };
+            let said = there(&reach, &binary, &install, None)?;
             // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
             if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
                 return Err(Refused::Other(format!(
@@ -243,6 +254,7 @@ impl Driver for OnSshHost {
                 binary: binary.clone(),
                 pinned: pinned.clone(),
                 paired: runners::now(),
+                landlock,
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };

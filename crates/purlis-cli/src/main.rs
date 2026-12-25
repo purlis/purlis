@@ -177,6 +177,18 @@ enum Command {
         /// serving is a success, so the manager does not restart this one.
         #[arg(long, hide = true, conflicts_with_all = ["install", "remove"])]
         as_a_service: bool,
+        /// Hold each chat at Landlock VERSION (1 to 5) where this kernel has no later one, with
+        /// purlis's supervisor holding what that version leaves out (#10268). Said by the desktop
+        /// that adds this machine over SSH, to `--install`, and by the service it makes; any
+        /// other host's chats need version 6.
+        #[arg(
+            long,
+            hide = true,
+            value_name = "VERSION",
+            conflicts_with_all = ["remove", "suspends_unlinked"],
+            value_parser = clap::value_parser!(i32).range(1..6)
+        )]
+        landlock: Option<i32>,
     },
     /// On a runner: join this standard input and output to the session host's link socket,
     /// for the connector the desktop runs (ADR 0078 §2). It holds no key and decides nothing.
@@ -1044,7 +1056,7 @@ fn begin_a_runners_data_home() {
 
 /// `purlis serve --install` and `--remove`, on macOS and Linux only.
 #[cfg(not(unix))]
-fn serve_kept(_install: bool) -> ExitCode {
+fn serve_kept(_install: bool, _landlock: Option<i32>) -> ExitCode {
     voice::err("the session host runs on macOS and Linux only");
     ExitCode::FAILURE
 }
@@ -1052,7 +1064,7 @@ fn serve_kept(_install: bool) -> ExitCode {
 /// **`purlis serve --install`**, or `--remove` (RR-15, #724): this binary's host handed to this
 /// machine's service manager, or taken back from it (`purlis_core::runnerhost`).
 #[cfg(unix)]
-fn serve_kept(install: bool) -> ExitCode {
+fn serve_kept(install: bool, landlock: Option<i32>) -> ExitCode {
     use purlis_core::runnerhost;
     let Some(config) = purlis_core::machine::config_root() else {
         voice::err("there is no home folder to keep the session host's credentials in");
@@ -1069,6 +1081,7 @@ fn serve_kept(install: bool) -> ExitCode {
         version: purlis_core::runnerinstall::version_of_binary(&config, &binary),
         binary,
         config_home: Some(config.clone()),
+        landlock,
     };
     let log = purlis_core::machine::host_folder(&config).join("serve.log");
     let Some(here) = runnerhost::Here::this(log, &config) else {
@@ -1442,6 +1455,7 @@ fn chat_units(config: &std::path::Path, as_a_service: bool) -> Units {
         version: purlis_core::runnerinstall::version_of_binary(config, &binary),
         binary,
         config_home: None,
+        landlock: None,
     };
     match ChatUnits::of(&here, &service)? {
         None => none_reached(),
@@ -5930,10 +5944,18 @@ fn main() -> ExitCode {
         remove,
         foreground: _,
         as_a_service,
+        landlock,
     } = &cli.command
     {
         if *install || *remove {
-            return serve_kept(*install);
+            return serve_kept(*install, *landlock);
+        }
+        if let Some(version) = *landlock {
+            if !*as_a_service {
+                voice::err("--landlock is for a host its machine's service manager keeps running");
+                return ExitCode::FAILURE;
+            }
+            purlis_core::sandbox::backend::accept_landlock(version);
         }
         return serve(suspends_after(*suspends_unlinked), *as_a_service);
     }

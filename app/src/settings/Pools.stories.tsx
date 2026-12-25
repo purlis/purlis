@@ -491,6 +491,29 @@ export const AMachineWithoutDocker: Story = {
   },
 };
 
+/** **The same on an older kernel** (#10268): which of the sandbox's rules are off there. */
+export const AMachineOnAnOlderKernel: Story = {
+  parameters: {
+    kept: {
+      native: [
+        {
+          ...BOX,
+          rules_off:
+            "Network rules are off: this machine's kernel is older than Linux 6.7. File rules " +
+            "still apply, and purlis itself still checks each connection and each signal.",
+        },
+      ],
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText(/^Network rules are off: /)).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
 /** **A cluster pool's Settings**: whether it is the person's own, and Remove, which releases its
  *  claim. */
 export const AClusterPoolsSettings: Story = {

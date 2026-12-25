@@ -9,8 +9,9 @@
 //!   "profiles"?}`: the machine as `ssh://[user@]host[:port]`, and the one host key the person
 //!   confirmed for it, which every connection is held to.
 //! - **Its runner** ([`HostKept`]): `{"name", "pool": "ssh-host", "version", "binary", "device",
-//!   "key", "paired"}`: the purlis installed there (`crate::runnerinstall`) and what its pairing
-//!   answered.
+//!   "key", "paired", "landlock"?}`: the purlis installed there (`crate::runnerinstall`), what its
+//!   pairing answered, and the Landlock version its chats are held at where that is older than
+//!   every other machine's (#10268).
 //!
 //! Nothing here signs in: how is the person's own ssh, its agent and its settings. The key file
 //! `identity` names is a path, never a key.
@@ -88,6 +89,31 @@ pub struct HostKept {
     pub pinned: Pinned,
     /// When it was paired, in seconds since the epoch.
     pub paired: u64,
+    /// The Landlock version the machine's kernel had as it was added, where that is before
+    /// [`purlis_linux_sandbox::MIN_ABI`]; `None` where its chats are held as every other's.
+    pub landlock: Option<i32>,
+}
+
+impl HostKept {
+    /// **What the machine's older kernel leaves out of its chats' sandbox**, in a person's words
+    /// (ruling 10 on #7180, #10268): `None` where it leaves out nothing. The window and the
+    /// command line both say this.
+    #[must_use]
+    pub fn rules_off(&self) -> Option<String> {
+        let version = self.landlock?;
+        let mut said = if version < purlis_linux_sandbox::NETWORK_ABI {
+            "Network rules are off: this machine's kernel is older than Linux 6.7. File rules \
+             still apply, and purlis itself still checks each connection and each signal."
+        } else {
+            "Signal rules are off: this machine's kernel is older than Linux 6.12. File and \
+             network rules still apply, and purlis itself still checks each signal."
+        }
+        .to_owned();
+        if version == 1 {
+            said.push_str(" Moving a file to another folder is refused, and most programs copy it instead.");
+        }
+        Some(said)
+    }
 }
 
 /// The native SSH hosts added under `config_root`, in the order they were added.
@@ -244,7 +270,7 @@ pub(super) fn pool_from_row(row: &serde_json::Value) -> Option<HostPool> {
 }
 
 pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
-    serde_json::json!({
+    let mut row = serde_json::json!({
         "name": kept.name,
         "pool": SSH_HOST,
         "version": kept.version,
@@ -252,14 +278,25 @@ pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
         "device": kept.pinned.device,
         "key": crate::runnerlink::hex_of(kept.pinned.key.as_bytes()),
         "paired": kept.paired,
-    })
+    });
+    if let Some(landlock) = kept.landlock {
+        row["landlock"] = landlock.into();
+    }
+    row
 }
 
 /// [`runner_to_row`]'s row read: exactly its keys. Its binary is written into the command a link
 /// runs, so it is held to the plain path an install makes.
 pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
     let fields = row.as_object()?;
-    if fields.len() != 7 {
+    let landlock = match fields.get("landlock") {
+        None => None,
+        Some(version) => Some(
+            (1..purlis_linux_sandbox::MIN_ABI)
+                .find(|older| version.as_i64() == Some((*older).into()))?,
+        ),
+    };
+    if fields.len() != 7 + usize::from(landlock.is_some()) {
         return None;
     }
     let text = |key: &str| fields.get(key)?.as_str();
@@ -287,6 +324,7 @@ pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
         binary: binary.to_owned(),
         pinned,
         paired: fields.get("paired")?.as_u64()?,
+        landlock,
     })
 }
 

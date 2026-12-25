@@ -1616,6 +1616,7 @@ fn a_native_ssh_host_is_sent_no_sign_in() {
         binary: "/srv/ada/.config/purlis/server/1.2.3/purlis".to_owned(),
         pinned: pinned("01JB0RUNNER0000000000000000"),
         paired: 1,
+        landlock: None,
     };
     let locked = purlis_core::runners::lock(config.path());
     sshhost::keep_host_locked(

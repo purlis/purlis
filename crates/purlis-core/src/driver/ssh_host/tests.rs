@@ -70,7 +70,7 @@ impl Machine {
              if [ -e \"$HOME/of-another\" ]; then echo 'paired with another desktop' >&2; exit 1; fi; \
              echo '{}';;\n\
              '_landlock') echo {abi};;\n\
-             'serve --install') mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
+             'serve --install'*) mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
              echo 'no user manager' >&2; exit {installs};;\n\
              'serve --remove') rm -f \"$units/{unit}\";;\nesac\n",
             self.far.path().display(),
@@ -131,6 +131,32 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     );
 }
 
+/// Ruling 10 on #7180 (#10268): a machine on an older kernel is added all the same. Its host is
+/// told the version it was accepted at, and the pool keeps it, so it can say which rules are off.
+#[test]
+fn a_machine_on_an_older_kernel_is_added_and_its_host_told_its_landlock() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (abi, kept_at, told) in [
+        (1, Some(1), "serve --install --landlock 1\n"),
+        (5, Some(5), "serve --install --landlock 5\n"),
+        (6, None, "serve --install\n"),
+        (8, None, "serve --install\n"),
+    ] {
+        let machine = Machine::new();
+        machine
+            .adding_where(&runner, 0, abi, "")
+            .prepare(&a_desktop())
+            .unwrap();
+        let (_, kept) = runners::host_runner_for(machine.config.path(), "box")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.landlock, kept_at, "version {abi}");
+        let said = machine.said_to("purlis.log");
+        assert!(said.ends_with(told), "version {abi}: {said}");
+    }
+}
+
 #[test]
 fn a_machine_already_made_ready_is_left_as_it_is() {
     crate::unsteered!();
@@ -178,12 +204,7 @@ fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
             "serve --remove\n",
         ),
         // Refused before a service is placed, so none is taken back.
-        (
-            purlis_linux_sandbox::MIN_ABI - 1,
-            "",
-            "Linux 6.12",
-            "_landlock\n",
-        ),
+        (0, "", "doesn't have Landlock", "_landlock\n"),
     ] {
         let machine = Machine::new();
         let why = machine

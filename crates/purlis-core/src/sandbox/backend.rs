@@ -8,6 +8,7 @@
 //! and no program.
 
 use std::fmt;
+use std::sync::atomic::{AtomicI32, Ordering};
 
 use super::Os;
 
@@ -19,6 +20,37 @@ pub const SANDBOX_EXEC: &str = "/usr/bin/sandbox-exec";
 /// The word [`missing`] asks [`installed`] about for purlis's own wrap on Linux: not a
 /// program, the kernel's Landlock at [`purlis_linux_sandbox::MIN_ABI`] or later (#1040).
 pub const LANDLOCK: &str = "landlock";
+
+/// The oldest Landlock this process may hold a chat at ([`accept_landlock`]).
+static ACCEPTED: AtomicI32 = AtomicI32::new(purlis_linux_sandbox::MIN_ABI);
+
+/// **This process's chats may be held at Landlock `version` or later** (ruling 10 on #7180,
+/// #10268): said once, as it starts, by the session host of a native SSH host whose kernel was
+/// older when the person added it (`purlis serve --landlock`, [`crate::runnerhost::Service`]).
+/// Nothing else says it, so every other chat needs [`purlis_linux_sandbox::MIN_ABI`].
+pub fn accept_landlock(version: i32) {
+    ACCEPTED.store(version, Ordering::Relaxed);
+}
+
+/// The Landlock version a chat is held at on a kernel that has `kernel`, where `accepted` is the
+/// oldest its machine may use: the kernel's own, or none where it is older than that.
+fn held_at(kernel: i32, accepted: i32) -> Option<i32> {
+    let kernel = kernel.min(purlis_linux_sandbox::MIN_ABI);
+    (kernel >= accepted).then_some(kernel)
+}
+
+/// **The Landlock version this process holds a chat at here**, or none where this kernel's is
+/// older than it may use.
+#[must_use]
+pub fn landlock() -> Option<i32> {
+    #[cfg(target_os = "linux")]
+    return held_at(
+        purlis_linux_sandbox::abi(),
+        ACCEPTED.load(Ordering::Relaxed),
+    );
+    #[cfg(not(target_os = "linux"))]
+    None
+}
 
 /// What this machine lacks for a sandbox.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -151,13 +183,33 @@ pub fn install_command(missing: &Missing, os_release: &str) -> Option<String> {
 /// whether the kernel has the Landlock purlis's own wrap needs.
 pub fn installed(program: &str) -> bool {
     if program == LANDLOCK {
-        #[cfg(target_os = "linux")]
-        return purlis_linux_sandbox::abi() >= purlis_linux_sandbox::MIN_ABI;
-        #[cfg(not(target_os = "linux"))]
-        return false;
+        return landlock().is_some();
     }
     if program == "sandbox-exec" {
         return crate::programs::runnable(std::path::Path::new(SANDBOX_EXEC));
     }
     crate::programs::on_path(program)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_older_landlock_holds_a_chat_only_where_its_machine_accepted_it() {
+        // Every machine but a native SSH host needs version 6.
+        assert_eq!(held_at(5, 6), None);
+        assert_eq!(held_at(6, 6), Some(6));
+        assert_eq!(
+            held_at(8, 6),
+            Some(6),
+            "no rules are written for a later one"
+        );
+        // One that accepted version 3 uses what its kernel has now, and never less than that.
+        assert_eq!(held_at(3, 3), Some(3));
+        assert_eq!(held_at(5, 3), Some(5), "its kernel was updated");
+        assert_eq!(held_at(7, 3), Some(6));
+        assert_eq!(held_at(2, 3), None);
+        assert_eq!(held_at(0, 1), None, "no Landlock at all");
+    }
 }
