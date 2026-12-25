@@ -167,6 +167,32 @@ fn an_included_config_or_a_hooks_folder_a_chat_writes_never_runs() {
     }
 }
 
+/// #10344: on Linux a chat writes, in a `node_modules`, the names a package ships, so a repository
+/// whose hooks or settings come from a package is not read by a run that holds a secret. What is
+/// below a held folder is held, a `node_modules` in it too. Elsewhere every such name is held.
+#[test]
+fn a_hooks_folder_or_config_a_package_ships_never_runs_where_a_chat_writes_it() {
+    let place = Place::new();
+    let clone = place.root.join("ws/repo");
+    for config in [
+        "[core]\n\thooksPath = node_modules/@org/x/.githooks\n",
+        "[core]\n\thooksPath = node_modules/x/.husky/_\n",
+        "[include]\n\tpath = ../node_modules/@org/x/.gitconfig\n",
+        "[core]\n\thooksPath = node_modules/x/node_modules/y/.githooks\n",
+    ] {
+        git_folder(&clone.join(".git"), config);
+        let judged = place.judged(&clone, false);
+        assert_eq!(judged.is_err(), cfg!(target_os = "linux"), "{config}");
+    }
+    for config in [
+        "[core]\n\thooksPath = .husky/node_modules/x\n",
+        "[core]\n\thooksPath = node_modules/x/.husky/node_modules/y\n",
+    ] {
+        git_folder(&clone.join(".git"), config);
+        assert_eq!(place.judged(&clone, false), Ok(()), "{config}");
+    }
+}
+
 #[test]
 fn a_config_included_in_turn_is_judged_too() {
     let place = Place::new();

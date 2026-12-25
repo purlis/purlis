@@ -96,6 +96,9 @@ pub struct Wrap {
     /// makes, moves or removes (#2046), set as the sandbox is compiled for a chat
     /// ([`super::Form::hold_workspace_folders`]).
     pub planes: Vec<PathBuf>,
+    /// The projects whose own later-code names are held where they lie below a `node_modules`
+    /// the chat writes ([`super::Form::hold_projects`], #10344).
+    pub projects: Vec<PathBuf>,
     /// The folders of the profiles purlis made on this machine (`<data>/profiles`, #2034):
     /// denied to every chat, but the folder of a wrapped chat's own profile ([`Wrap::on_profile`]).
     pub profiles: Option<PathBuf>,
@@ -135,6 +138,7 @@ pub fn wrap(compiled: &Compiled) -> Result<Wrap, Uncompilable> {
         config: own(&compiled.homes.config),
         cache: own(&compiled.homes.cache),
         planes: Vec::new(),
+        projects: Vec::new(),
         profiles: compiled.homes.profiles.clone(),
     })
 }
@@ -356,7 +360,7 @@ fn own(wrap: &Wrap) -> Result<Own, &'static str> {
             .collect(),
         overlap: OVERLAP,
         packages: seatbelt::packages_on(wrap.os),
-        projects: wrap.planes.clone(),
+        projects: wrap.projects.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;

@@ -145,7 +145,7 @@ pub enum Elsewhere {
     )]
     ShortName,
     #[error(
-        "'node_modules' is where npm puts packages, and a sandboxed chat may write there what a \
+        "npm puts packages in folders of that name, and a sandboxed chat may write there what a \
          later program loads. Use another name"
     )]
     Packages,
@@ -199,8 +199,9 @@ pub fn mintable(name: &str) -> Result<(), Elsewhere> {
         return Err(Elsewhere::ShortName);
     }
     // No other machine's matter, but a rule for a name purlis is about to choose all the same: the
-    // sandbox reads a folder of this name as packages (#10344).
-    if name == crate::sandbox::seatbelt::NODE_MODULES {
+    // sandbox reads a folder of this name as packages (#10344). In any case, since a disk that
+    // compares names case-folded has one folder for them all.
+    if name.eq_ignore_ascii_case(crate::sandbox::seatbelt::NODE_MODULES) {
         return Err(Elsewhere::Packages);
     }
     Ok(())
@@ -434,6 +435,7 @@ mod tests {
             ("a\u{1}b", Elsewhere::Unspellable),
             // Where the sandbox lets a chat write what a later program loads (#10344).
             ("node_modules", Elsewhere::Packages),
+            ("Node_Modules", Elsewhere::Packages),
             // And everything `segment_ok` already refused, under one name.
             ("..", Elsewhere::NotOneEntry),
             ("a/b", Elsewhere::NotOneEntry),

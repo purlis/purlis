@@ -109,6 +109,9 @@ pub struct Wrap {
     /// makes, moves or removes (#2046), set as the sandbox is compiled for a chat
     /// ([`super::Form::hold_workspace_folders`]).
     pub planes: Vec<PathBuf>,
+    /// The projects whose own later-code names are held where they lie below a `node_modules`
+    /// the chat writes ([`super::Form::hold_projects`], #10344).
+    pub projects: Vec<PathBuf>,
 }
 
 /// The folders in the project's Codex home a turn writes into, each everything under it and
@@ -179,6 +182,7 @@ pub fn wrap(compiled: &Compiled) -> Result<Wrap, Uncompilable> {
         former: compiled.homes.codex_project.clone(),
         profiles: compiled.homes.profiles.clone(),
         planes: Vec::new(),
+        projects: Vec::new(),
     })
 }
 
@@ -686,7 +690,7 @@ fn own(wrap: &Wrap) -> Result<Own, &'static str> {
     let mut own = Own {
         overlap: OVERLAP,
         packages: seatbelt::packages_on(wrap.os),
-        projects: wrap.planes.clone(),
+        projects: wrap.projects.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;

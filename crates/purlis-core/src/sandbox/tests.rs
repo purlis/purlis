@@ -6122,6 +6122,41 @@ fn npm_unpacks_what_a_package_ships_and_the_project_s_own_names_stay_held() {
     }
 }
 
+/// #10344: at the full sandbox too, another project that lies below a `node_modules` the chat writes
+/// is no package in it: its own names stay held, whichever harness the chat runs.
+#[test]
+fn another_project_below_a_node_modules_a_chat_writes_keeps_its_own_names() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let project = StdPath::new(PROJECT);
+    let other = project.join("node_modules/other");
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let mut applied = under_presets(harness, &[Preset::Toolchains], &machine);
+        applied
+            .form
+            .hold_projects(vec![project.to_path_buf(), other.clone()]);
+        let profile = Profile::parse(&wrap_profile(&applied)).expect("the Linux wrap reads it");
+        let makes = |path: StdPathBuf| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path: &path,
+                kind: Kind::Regular,
+            })
+        };
+        assert!(makes(other.join("src/main.rs")), "{harness:?}");
+        assert!(!makes(other.join(".vscode/tasks.json")), "{harness:?}");
+        let package = project.join("node_modules/p");
+        assert!(makes(package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !profile.may_move(&package, &other.join("app")),
+            "{harness:?}"
+        );
+    }
+}
+
 /// #10344: a chat granted many folders still gets a profile it can be started with. Freeing the names
 /// a package ships makes the profile no longer than holding them everywhere does: said again for
 /// each held name, it took a real chat's profile past what a start may hand over.
@@ -6130,7 +6165,7 @@ fn freeing_what_packages_ship_makes_a_chats_profile_no_longer() {
     let sized = |packages| {
         let own = seatbelt::Own {
             roots: (0..24)
-                .map(|n| StdPathBuf::from(format!("/home/op/.local/share/purlis/granted/{n}")))
+                .map(|n| StdPathBuf::from(format!("/nonexistent-home/op/granted/{n}")))
                 .collect(),
             packages,
             ..Default::default()

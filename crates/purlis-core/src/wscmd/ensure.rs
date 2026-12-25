@@ -63,6 +63,12 @@ pub fn ensure(
     if !workspace.dir().exists()
         && let Err(why) = crate::contain::mintable(name)
     {
+        if why == crate::contain::Elsewhere::Packages {
+            return Err(format!(
+                "purlis will not create a workspace called '{}': {why}",
+                crate::personas::one_line(name)
+            ));
+        }
         return Err(format!(
             "purlis will not create a workspace called '{}': {why}. A plane is committed and \
              travels, so a name that means one directory here and another where the plane \

@@ -496,8 +496,7 @@ pub fn planted_rules_but(
 /// One rule that holds every one of `names`, a regular expression each, below `root` (as for
 /// [`in_node_modules`]), but in the folders `but` takes out (each ` (require-not …)`). A rule for
 /// each name would say `but` again in each: a chat of many folders then had a profile past
-/// [`MOST_PROFILE`], and a move read `but` once a name (#10344). `but` comes first, so in such a
-/// folder the names are not tried.
+/// [`MOST_PROFILE`], and a move read `but` once a name (#10344).
 fn held_together(root: &str, names: &[String], but: &str) -> Result<String, &'static str> {
     let names = match names {
         [name] => name.clone(),

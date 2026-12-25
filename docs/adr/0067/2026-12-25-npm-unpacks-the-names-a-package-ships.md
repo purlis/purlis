@@ -38,11 +38,15 @@ On Linux, where purlis's own wrap holds the chat:
   names are free, would bring them in when moved. The folders above it are held as entries, so it is
   not moved aside with one of them either.
 - **purlis makes no workspace, repo or branch folder named `node_modules`**, since its own checkout
-  would be read as packages. One already there is still listed and removed.
+  would be read as packages: not as one is made, and not by renaming a workspace. In any case of its
+  letters. One already there is still listed and removed.
 - **The folders where the names are free are said once for each folder a chat writes**, in one rule
   whose one pattern holds all the names a package ships, not once in each name's rule. Said for each name, a real chat's
   profile grew past what a start may hand over (`MOST_PROFILE`), so the chat was refused, and every
   rename read the `node_modules` pattern once a name.
+- **A declared tool's run trusts no hooks folder or git config a package ships.** Where git's settings
+  name one in a `node_modules`, the run is refused on Linux, as for any file a chat may write. One
+  below a held folder is still trusted.
 - **macOS is unchanged**, for the reason given on 2026-12-23: Seatbelt cannot keep a folder from
   being moved out whole.
 
@@ -68,8 +72,11 @@ project's own settings and those of its branch folders, is held as before.
   there is still refused.
 - A folder below a `node_modules` that is no project purlis knows, such as a plain clone put there, is
   read as a package at the floor.
-- So is a workspace, repo or branch folder already named `node_modules`, or one given that name by a
-  workspace rename, by a transfer from another machine or without purlis.
+- So is a workspace, repo or branch folder already named `node_modules`, or one given that name by
+  a transfer from another machine or without purlis.
+- A held name that is itself a link into a `node_modules` (`.vscode`, linked to a settings package's
+  own) is written through that link, by what it leads to. A link there before the chat started is
+  not named by the Inbox, as nothing there then is; one made or changed after is.
 - The look reads nothing in a `node_modules`. A chat in a project below one, granted a folder above
   both, is told of no link in that project.
 - A package that ships a `node_modules` below one of the held names (`.claude/skills/s/node_modules`)

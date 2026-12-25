@@ -408,7 +408,7 @@ fn a_claude_code_chat_on_a_runner_unpacks_what_ships_editor_settings() {
     };
     sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
     // What a start makes of the cache home before the chat.
-    for folder in ["cargo/registry", "cargo/git/checkouts"] {
+    for folder in ["cargo/registry", "cargo/git/checkouts", "npm"] {
         fs::create_dir_all(caches.join(folder)).expect("a cache folder");
     }
     let profile =

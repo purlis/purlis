@@ -123,7 +123,8 @@ impl Reach<'_> {
         let in_project = super::inside_any(&path, &[self.root.to_path_buf()])
             && !super::inside_any(&path, &temps);
         if in_project
-            && (held_by_class_5(&path) || (folder && held_by_class_5(&path.join("config"))))
+            && (held_by_class_5(self.root, &path)
+                || (folder && held_by_class_5(self.root, &path.join("config"))))
         {
             return Ok(());
         }
@@ -252,12 +253,14 @@ fn names_a_program(section: &str, key: &str) -> bool {
     )
 }
 
-/// Whether `path` is where class 5 holds it from every chat in the project
+/// Whether `path` is where class 5 holds it from every chat in the project at `root`
 /// ([`crate::sandbox::PLANTED`], by name: a `.git` folder's settings, `.husky`, `.githooks`,
-/// a `.gitconfig`…), or, for a submodule's git folder at any depth under `.git/modules`, one of
+/// a `.gitconfig`…), which on Linux it does not for a package's in a `node_modules` (#10344); or,
+/// for a submodule's git folder at any depth under `.git/modules`, one of
 /// its [`SETTINGS`] or below its hooks.
-fn held_by_class_5(path: &Path) -> bool {
-    if crate::sandboxblock::is_planted(path) {
+fn held_by_class_5(root: &Path, path: &Path) -> bool {
+    let packages = crate::sandbox::seatbelt::packages_on(crate::sandbox::Os::this());
+    if crate::sandboxblock::is_held_by_name(root, path, packages) {
         return true;
     }
     let parts: Vec<&str> = path
