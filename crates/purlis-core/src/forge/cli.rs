@@ -120,6 +120,10 @@ pub(super) fn status_said_after_words(err: &str) -> Option<u16> {
 }
 
 /// The status the last line that says one says, and whether that line said it bare.
+///
+/// The last, not the first: the CLI ends the forge's message with the status, and a message of
+/// several lines may quote another on an earlier one. What `gh` prints after it, the scope or
+/// the single sign-on the call was missing, ends in no status (#10421).
 fn said_last(err: &str) -> Option<(u16, bool)> {
     err.lines().rev().find_map(|line| {
         let line = line.trim();
