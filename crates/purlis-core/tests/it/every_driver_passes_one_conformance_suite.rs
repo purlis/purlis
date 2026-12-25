@@ -522,7 +522,7 @@ exec sleep 6000
     #[ignore = "waits for a person to pin mise in tests/ssh-runner/mise.sh (#10270)"]
     fn a_chat_runs_the_node_its_project_declares_and_a_second_runs_it_without_a_download() {
         purlis_core::unsteered!();
-        let Some((rig, machine, _)) = rig() else {
+        let Some((rig, machine, _, _)) = rig() else {
             return;
         };
         with_mise(&machine);
@@ -537,7 +537,7 @@ exec sleep 6000
     #[ignore = "waits for a person to pin mise in tests/ssh-runner/mise.sh (#10270)"]
     fn an_install_from_a_host_the_policy_does_not_allow_is_refused_by_name() {
         purlis_core::unsteered!();
-        let Some((rig, machine, _)) = rig() else {
+        let Some((rig, machine, _, _)) = rig() else {
             return;
         };
         with_mise(&machine);
