@@ -114,17 +114,8 @@ impl Pushing {
                 .expect("the sandboxed chat starts on the host");
             (client, views, kept, chat)
         });
-        let mut folder = String::new();
-        until_within(PATIENCE, "the chat takes orders", || {
+        let folder = chats_folder(&machine, || {
             runtime.block_on(still_runs(&client, &mut views, &chat));
-            let (there, said) = as_root(
-                &machine,
-                "for p in $(pgrep -u keeper -f '^/bin/sh /usr/local/bin/codex'); do \
-                 at=$(readlink /proc/$p/cwd) && [ -d \"$at/orders\" ] && printf %s \"$at\" \
-                 && exit 0; done; exit 1",
-            );
-            folder = said;
-            there
         });
         Some(Self {
             rig,
@@ -157,20 +148,7 @@ impl Pushing {
     fn runs(&self, script: &str) -> (bool, String) {
         let n = self.orders.get() + 1;
         self.orders.set(n);
-        let at = format!("{}/orders/{n}", self.folder);
-        let (left, said) = as_root(
-            &self.machine,
-            &format!(
-                "cat > {at}.new <<'ORDER'\n{script}\nORDER\nchmod 0644 {at}.new && mv {at}.new {at}.sh"
-            ),
-        );
-        assert!(left, "{said}");
-        until_within(PATIENCE, "the chat did as it was told", || {
-            as_root(&self.machine, &format!("test -e {at}.code")).0
-        });
-        let (_, code) = as_root(&self.machine, &format!("cat {at}.code"));
-        let (_, said) = as_root(&self.machine, &format!("cat {at}.out"));
-        (code.trim() == "0", said)
+        ordered(&self.machine, &self.folder, n, script)
     }
 
     /// The chat commits `text` on a branch `branch` of its own and pushes it, with every git hook
@@ -226,8 +204,45 @@ impl Pushing {
     }
 }
 
+/// The folder on the machine of the chat that takes orders there, once it does; `meanwhile` is
+/// asked as long as it does not.
+pub(super) fn chats_folder(machine: &str, mut meanwhile: impl FnMut()) -> String {
+    let mut folder = String::new();
+    until_within(PATIENCE, "the chat takes orders", || {
+        meanwhile();
+        let (there, said) = as_root(
+            machine,
+            "for p in $(pgrep -u keeper -f '^/bin/sh /usr/local/bin/codex'); do \
+             at=$(readlink /proc/$p/cwd) && [ -d \"$at/orders\" ] && printf %s \"$at\" \
+             && exit 0; done; exit 1",
+        );
+        folder = said;
+        there
+    });
+    folder
+}
+
+/// What `script`, the chat's order `n`, came to in the chat working in `folder`, and what it
+/// said.
+pub(super) fn ordered(machine: &str, folder: &str, n: usize, script: &str) -> (bool, String) {
+    let at = format!("{folder}/orders/{n}");
+    let (left, said) = as_root(
+        machine,
+        &format!(
+            "cat > {at}.new <<'ORDER'\n{script}\nORDER\nchmod 0644 {at}.new && mv {at}.new {at}.sh"
+        ),
+    );
+    assert!(left, "{said}");
+    until_within(PATIENCE, "the chat did as it was told", || {
+        as_root(machine, &format!("test -e {at}.code")).0
+    });
+    let (_, code) = as_root(machine, &format!("cat {at}.code"));
+    let (_, said) = as_root(machine, &format!("cat {at}.out"));
+    (code.trim() == "0", said)
+}
+
 /// `chat` runs still; where it ended, this fails with its last screen, which says why.
-async fn still_runs(client: &Client, views: &mut Acceptor, chat: &str) {
+pub(super) async fn still_runs(client: &Client, views: &mut Acceptor, chat: &str) {
     if running(client).await == [chat] {
         return;
     }
@@ -251,7 +266,7 @@ async fn still_runs(client: &Client, views: &mut Acceptor, chat: &str) {
 
 /// The project the host keeps has its manifest, as one whose code crossed to it has (a sandboxed
 /// chat starts in no other), and none of the orders another test's chat was left there.
-fn has_a_manifest(machine: &str) {
+pub(super) fn has_a_manifest(machine: &str) {
     let (made, said) = as_root(
         machine,
         &format!(
@@ -283,7 +298,7 @@ fn given() -> Ask {
 
 /// The machine has [`CODEX`] and the profile `work` of it, signed in: one for sandboxed chats
 /// alone, its folder where purlis makes such a profile's.
-fn signed_in_to_codex(machine: &str) {
+pub(super) fn signed_in_to_codex(machine: &str) {
     let spellings: Vec<&str> = purlis_core::names::DATA_HOME.spellings().collect();
     let (begun, data) = as_root(
         machine,
