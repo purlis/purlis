@@ -4,19 +4,19 @@
 /** **What chats said is shown for ten minutes without a link** (#10351), and then let go of: a
  *  value learned on the computer meanwhile can't be masked here before the next one. */
 import { useEffect, useState } from "react";
+import { AWAY_AT_MOST } from "./memory";
 
-const HIDDEN_AFTER = 10 * 60_000;
-
-/** Whether the computer has not been `reached` for {@link HIDDEN_AFTER}. */
-export function useIsHidden(reached: boolean): boolean {
+/** Whether the computer has not been `reached` for {@link AWAY_AT_MOST}: from when `awaySince`
+ *  says, where that is known, and else from when this is first asked. */
+export function useIsHidden(reached: boolean, awaySince?: () => number | undefined): boolean {
   const [isHidden, setIsHidden] = useState(false);
   useEffect(() => {
     if (reached) return;
-    const since = Date.now();
+    const since = awaySince?.() ?? Date.now();
     const look = () => {
-      if (Date.now() - since >= HIDDEN_AFTER) setIsHidden(true);
+      if (Date.now() - since >= AWAY_AT_MOST) setIsHidden(true);
     };
-    const timer = setTimeout(() => setIsHidden(true), HIDDEN_AFTER);
+    const timer = setTimeout(() => setIsHidden(true), since + AWAY_AT_MOST - Date.now());
     // No timer runs while the app is behind others: the time is looked at as it comes back.
     document.addEventListener("visibilitychange", look);
     return () => {
@@ -24,6 +24,6 @@ export function useIsHidden(reached: boolean): boolean {
       document.removeEventListener("visibilitychange", look);
       setIsHidden(false);
     };
-  }, [reached]);
+  }, [reached, awaySince]);
   return isHidden;
 }

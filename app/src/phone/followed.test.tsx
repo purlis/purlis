@@ -11,6 +11,7 @@ import type { Conversation, Entry, FollowSaid, Home, PageOf, Read, Shown } from 
 import { lastIn } from "./lastSaid";
 import { Phone } from "./Phone";
 import { FOOTER_TALK, NOW, pagesOf, RUNNING, sampleHome, sampleUnlock } from "./sample";
+import type { Kept } from "./memory";
 import { follow, type Talk } from "./talk";
 
 afterEach(() => {
@@ -51,8 +52,8 @@ const page = (
 });
 
 /** A follow of a home whose follows and reads are answered by hand. */
-function followed({ top }: { top?: number } = {}) {
-  let talk: Talk = { is: "reading" };
+function followed({ top, kept }: { top?: number; kept?: Kept } = {}) {
+  let talk: Talk = kept === undefined ? { is: "reading" } : { is: "shown", ...kept };
   const drawn: Talk[] = [];
   const opened: { since?: { epoch: string; count: number }; isLeft: boolean }[] = [];
   let tell: (one: FollowSaid) => void = () => undefined;
@@ -64,6 +65,7 @@ function followed({ top }: { top?: number } = {}) {
       drawn.push(to);
     },
     () => false,
+    kept,
     {
       opens: (since, told) => {
         const one = { since, isLeft: false };
@@ -329,7 +331,85 @@ const openChat = (user: ReturnType<typeof phone>["user"]) =>
   user.click(screen.getByRole("row", { name: /^Order page/ }));
 const count = () => within(screen.getByRole("list", { name: "Messages" })).getAllByRole("listitem");
 
+/** What the page's memory kept of a chat read before. */
+const KEPT: Kept = { entries: [said(3), said(4)], earlier: 3, fromStart: true };
+
+describe("a followed conversation drawn from memory", () => {
+  it("stands until the start that takes its place, which is asked for whole", () => {
+    const phone = followed({ kept: KEPT });
+    expect(phone.opened[0].since).toBeUndefined();
+    phone.says(start("a", 5, [said(4, "masked since"), said(5)], 4));
+    expect(phone.texts()).toEqual(["masked since", "entry 5"]);
+    expect(phone.reads).toEqual([]);
+  });
+
+  it("reads older ones only once the home has said what is newest", async () => {
+    const phone = followed({ kept: KEPT });
+    phone.following.older();
+    await Promise.resolve();
+    expect(phone.reads).toEqual([]);
+    phone.says(start("a", 5, [said(4), said(5)], 4));
+    const { page: of, answer } = await phone.read(0);
+    expect(of).toEqual({ before: 4 });
+    answer(page("a", 5, [said(2), said(3)]));
+    await vi.waitFor(() => expect(phone.shown().entries).toHaveLength(4));
+    expect(phone.shown().older).toBeUndefined();
+  });
+
+  it("is read whole where it can't be followed", async () => {
+    const phone = followed({ kept: KEPT });
+    phone.says({ is: "refused" });
+    const { page: of, answer } = await phone.read(0);
+    expect(of).toBeUndefined();
+    answer(page("a", 5, [said(5)]));
+    await vi.waitFor(() => expect(phone.texts()).toEqual(["entry 5"]));
+  });
+
+  it("says that it may lack the last words of a chat that has ended", () => {
+    const phone = followed({ kept: KEPT });
+    phone.says({ is: "gone" });
+    expect(phone.texts()).toEqual(["entry 3", "entry 4"]);
+    expect(phone.shown().newer).toBe("ended");
+  });
+});
+
 describe("an open chat whose home is followed", () => {
+  it("is drawn from memory when it is opened again, with all that came since it was read", async () => {
+    const { user, asked, says } = phone();
+    await openChat(user);
+    says(HELD);
+    says(moved("a", 5, [said(90, "Pushed as it was said.")]));
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(screen.getByText("Pushed as it was said.")).toBeInTheDocument();
+    expect(asked).toEqual([]);
+  });
+
+  it("is not drawn from memory once the home learned a value to mask", async () => {
+    const { user, says, show } = phone();
+    await openChat(user);
+    says(HELD);
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    show({ ...RUNNING, forgotten: 1 });
+    await openChat(user);
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+    // What the home sends since is kept again.
+    says(HELD);
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(count().length).toBeGreaterThan(0);
+  });
+
+  it("is not drawn from memory once the home keeps it to itself", async () => {
+    const { user, says } = phone();
+    await openChat(user);
+    says(HELD);
+    says({ is: "withheld" });
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+  });
+
   it("makes no read, however long it is open and whatever moves", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { user, asked, says, show } = phone();

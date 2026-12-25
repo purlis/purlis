@@ -237,12 +237,31 @@ const topIn = (panel: HTMLElement, row: HTMLElement) =>
 /** How near its end, in px, a conversation is still at its newest. */
 const AT_THE_END = 40;
 
+/** Where a conversation stands: its oldest entry, how far it is scrolled, and where the last entry
+ *  drawn ends in the window, which what comes above or under it is measured against. While it
+ *  `isSought`, an entry that stood `below` the top of the view is waited for. */
+interface Place {
+  first: number;
+  top: number;
+  last?: { entry: string; end: number };
+  atEnd: boolean;
+  below: number;
+  isSought: boolean;
+}
+
+function lastDrawn(list: HTMLElement | null): Place["last"] {
+  const last = list?.querySelector<HTMLElement>(".phone-messages > li:last-child");
+  const entry = last?.dataset.entry;
+  if (last == null || entry === undefined) return undefined;
+  return { entry, end: last.getBoundingClientRect().bottom };
+}
+
 /**
  * **Where the conversation stands as it grows.** At its newest, it stays there, whatever is said,
  * however tall the composer grows. Scrolled up, it stays where it is: what older messages add
- * above is made up for by hand, since WebKit does not. Sent again whole, it comes back to the entry
- * that was at the top of the view, which `topRef` names as the new start comes and `backTo` names
- * until it is drawn.
+ * above, or a newest page in place of what was kept takes away there, is made up for by hand,
+ * since WebKit does not. Sent again whole, it comes back to the entry that was at the top of the
+ * view, which `topRef` names as the new start comes and `backTo` names until it is drawn.
  */
 function useItsPlace(
   entries: readonly Entry[] | undefined,
@@ -250,7 +269,7 @@ function useItsPlace(
   topRef: RefObject<Stream["top"] | undefined>,
 ) {
   const list = useRef<HTMLDivElement>(null);
-  const place = useRef({ first: 0, top: 0, fromEnd: 0, atEnd: true, below: 0, isSought: false });
+  const place = useRef<Place>({ first: 0, top: 0, atEnd: true, below: 0, isSought: false });
   const first = entries?.[0]?.id ?? 0;
   const newest = entries?.at(-1);
   // A message you sent takes you to it, wherever you were reading.
@@ -274,9 +293,13 @@ function useItsPlace(
       : undefined;
     if (was.atEnd) panel.scrollTop = panel.scrollHeight;
     else if (back !== undefined) panel.scrollTop += topIn(panel, back) - was.below;
-    else if (first < was.first) panel.scrollTop = panel.scrollHeight - was.fromEnd;
+    else if (first !== was.first && was.last !== undefined) {
+      const { entry, end } = was.last;
+      const now = list.current?.querySelector(`[data-entry="${entry}"]`)?.getBoundingClientRect();
+      if (now !== undefined) panel.scrollTop += now.bottom - end;
+    }
     was.first = first;
-    was.fromEnd = panel.scrollHeight - panel.scrollTop;
+    was.last = lastDrawn(list.current);
   }, [entries, first, backTo]);
   useEffect(() => {
     topRef.current = () => {
@@ -303,10 +326,11 @@ function useItsPlace(
       const { scrollHeight, scrollTop, clientHeight } = panel;
       const isUp = scrollTop < was.top;
       was.top = scrollTop;
-      was.fromEnd = scrollHeight - scrollTop;
       // Only going up leaves the end: what is drawn late (a task's row) moves the end away, and
       // the scroll to where it was is heard after it.
-      was.atEnd = was.fromEnd - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
+      was.atEnd = scrollHeight - scrollTop - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
+      // At the end nothing is measured against it.
+      if (!was.atEnd) was.last = lastDrawn(list.current);
     };
     const sized = new ResizeObserver(() => {
       if (place.current.atEnd) panel.scrollTop = panel.scrollHeight;
@@ -416,7 +440,7 @@ export function Conversation({
             const one = drawn(entry, around);
             return (
               one !== undefined && (
-                <li key={entry.id} data-by={one.by} data-entry={entry.id}>
+                <li key={entry.id} data-entry={entry.id} data-by={one.by}>
                   {one.holds}
                 </li>
               )
