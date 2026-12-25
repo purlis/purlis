@@ -65,7 +65,7 @@ final class Linker {
         var waiting: [(number: Int, said: [String: Any])] = []
         /// Whether batches were let go of, and no start has taken their place yet.
         private(set) var lacksSome = false
-        /// Whether that start was asked for.
+        /// Whether that start was asked for, or is not to be, as the follow is over.
         private(set) var isStartingAfresh = false
 
         var said: [[String: Any]] { waiting.map(\.said) }
@@ -102,6 +102,8 @@ final class Linker {
                 // The follow is over. A chat gone is told as whole, which it is not where some of
                 // it was let go of: the page then reads it by page.
                 if lacksSome, kind == "gone" { next = ["is": "refused"] }
+                // Nothing more comes of it, so no start is asked for.
+                isStartingAfresh = lacksSome
             }
             version += 1
             waiting.append((number: version, said: next))

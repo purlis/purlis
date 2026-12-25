@@ -2401,7 +2401,7 @@ fn a_longer_value_remembered_after_a_part_of_it_was_masked_is_hidden_whole() {
 #[test]
 fn what_changes_of_an_entry_already_read_is_read_the_next_time() {
     let mut turns = Turns::default();
-    let message = Masked::sent("go on".to_owned(), SentBy::Purlis);
+    let message = Masked::sent("go on".to_owned(), SentBy::Purlis, None);
     turns.sent(7, RUN, 1, message, None);
     let open = Masked::of(Kind::Ask {
         ask: "ask-1".to_owned(),
