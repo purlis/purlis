@@ -627,6 +627,32 @@ mod tests {
     }
 
     #[test]
+    fn a_committed_merge_lineage_waits_as_one_row_once_the_gate_is_lifted() {
+        let dir = plane("[merge_lineage]\nreach = \"any\"\n");
+        assert_eq!(state_of(dir.path()).waiting, []);
+        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
+        assert_eq!(
+            state_of(dir.path()).waiting,
+            [PolicyWaiting {
+                family: "merge_lineage".into(),
+                accepted: "one step below".into(),
+                committed: "any step below".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_merge_lineage_purlis_cannot_read_is_said_apart_from_what_is_enforced() {
+        let state = state_of(plane("[merge_lineage]\nreach = 7\n").path());
+        assert_eq!(
+            state.merge_lineage_refused.as_deref(),
+            Some("purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.")
+        );
+        assert!(state.refused.is_empty());
+        assert_eq!(state_of(plane("").path()).merge_lineage_refused, None);
+    }
+
+    #[test]
     fn the_new_key_press_is_the_windows_alone_as_accept_is() {
         // #7714: making a new seal key replaces what every plane's seal rests on, so no chat
         // reaches it through a link, as no chat reaches Accept.
