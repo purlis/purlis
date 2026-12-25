@@ -90,7 +90,9 @@ describe("the phone's Settings", () => {
 
   it("removes nothing while another removal is under way", async () => {
     const { user } = settings({ removing: "laptop" });
-    expect(screen.getByRole("button", { name: "Removing…" })).toHaveAttribute("aria-busy", "true");
+    const busy = screen.getByRole("button", { name: "Removing pairing with Work laptop…" });
+    expect(busy).toHaveAttribute("aria-busy", "true");
+    expect(busy).toHaveTextContent("Removing pairing…");
     await user.click(screen.getByRole("button", { name: "Remove pairing with Studio Mac…" }));
     expect(screen.queryByRole("alertdialog")).toBeNull();
   });

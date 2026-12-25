@@ -120,7 +120,9 @@ final class Pairer {
         }
         let read = pairing.home()
         // Refused before the computer is asked for anything, so neither side has a new pairing.
-        if let had = keys.homes().first(where: { $0.home == read.home }), had.key != read.key {
+        // Where the Keychain does not say what is paired, no pairing begins.
+        guard let homes = try? keys.readHomes() else { return .ended("keys_failed", said: nil) }
+        if let had = homes.first(where: { $0.home == read.home }), had.key != read.key {
             return .ended("other_key", said: nil)
         }
         // A pairing kept aside and tried on the live link is let go before this one's keys exist.

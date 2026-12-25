@@ -86,7 +86,12 @@ struct Keys {
     /// Every computer this phone is paired with, in the order they were first paired, so one
     /// added never takes the place of the one the phone shows.
     func homes() -> [PinnedHome] {
-        (try? pins(endingWith: "/home")) ?? []
+        (try? readHomes()) ?? []
+    }
+
+    /// `homes`, or why the Keychain did not say.
+    func readHomes() throws -> [PinnedHome] {
+        try pins(endingWith: "/home")
     }
 
     /// The pairings under way, or introduced and not heard of since.
@@ -132,7 +137,7 @@ struct Keys {
     /// they have first.
     @discardableResult
     func pair(_ home: PinnedHome) throws -> PinnedHome {
-        let had = try pins(endingWith: "/home")
+        let had = try readHomes()
         let before = had.first { $0.home == home.home }
         var home = home
         if let before {
@@ -180,7 +185,7 @@ struct Keys {
     /// only what was pinned aside goes, and the pairing keeps its keys. Whether it is all gone.
     @discardableResult
     func forgetAside(_ home: PinnedHome) -> Bool {
-        guard let homes = try? pins(endingWith: "/home") else { return false }
+        guard let homes = try? readHomes() else { return false }
         if !homes.contains(where: { $0.keys == home.keys }) {
             // What is pinned goes last: it names the keys, for another try.
             guard forgetKeySet(home.keys) else { return false }
@@ -194,7 +199,7 @@ struct Keys {
     /// removed again.
     @discardableResult
     func forget(_ home: String) -> Bool {
-        guard let homes = try? pins(endingWith: "/home"),
+        guard let homes = try? readHomes(),
             let asides = try? pins(endingWith: "/aside")
         else { return false }
         var gone = true

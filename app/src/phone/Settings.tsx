@@ -184,14 +184,16 @@ export function PhoneSettings({
                   <Button
                     size="touch"
                     variant="danger"
-                    aria-label={many && !busy ? `Remove pairing with ${name}…` : undefined}
+                    aria-label={
+                      many ? `${busy ? "Removing" : "Remove"} pairing with ${name}…` : undefined
+                    }
                     aria-busy={busy || undefined}
                     aria-disabled={removing !== undefined || undefined}
                     onPress={() => {
                       if (removing === undefined) setAsking(one);
                     }}
                   >
-                    {busy ? "Removing…" : "Remove pairing…"}
+                    {busy ? "Removing pairing…" : "Remove pairing…"}
                   </Button>
                 </div>
               );
