@@ -22,12 +22,15 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use purlis_core::dockerpool::{Docker, Image};
-use purlis_core::driver::{Asleep, Asset, Driver, Here, OnDocker, OnSshHost, Release, Starting};
+use purlis_core::driver::{
+    Asleep, Asset, Driver, Here, OnDocker, OnSshHost, Place, Release, Starting,
+};
 use purlis_core::runners::{FreshOf, Pool, Set};
 use purlis_host::CommandConnector;
 use purlis_session_protocol::hostlink::{
     self, Handshake, Identity, LinkKey, Linked, Liveness, Pinned,
 };
+use purlis_session_protocol::link::Acceptor;
 use purlis_session_protocol::session::Client;
 
 use crate::support::remote_rig::{PATIENCE, PROJECT, chat, running, runtime};
@@ -61,6 +64,45 @@ impl Rig {
     }
 }
 
+/// This desktop's client of the host at `place`, and the task that keeps its link.
+async fn linked_to(rig: &Rig, place: &Place) -> (Client, tokio::task::JoinHandle<()>) {
+    let (client, _views, kept) = linked_with_views(rig, place).await;
+    (client, kept)
+}
+
+/// [`linked_to`], with the views the host opens on the link.
+async fn linked_with_views(
+    rig: &Rig,
+    place: &Place,
+) -> (Client, Acceptor, tokio::task::JoinHandle<()>) {
+    // Its own runs of ssh or docker wait on the machine, off this runtime's own work.
+    let to = tokio::task::block_in_place(|| rig.driver.attach(place, Asleep::Wake, &rig.device))
+        .expect("its place is reached");
+    let mut connector =
+        CommandConnector::checked(to.program, to.args, to.check).preparing(to.prepare);
+    if let Some(within) = to.within {
+        connector = connector.within(within);
+    }
+    let mut links = hostlink::keep_linked(
+        connector,
+        Handshake::THIS_BUILD,
+        rig.identity(),
+        to.pinned,
+        Liveness::default(),
+    );
+    let (client, views) = match tokio::time::timeout(PATIENCE, links.next()).await {
+        Ok(Some(Linked::Up(link))) => {
+            let (client, views, _events) = Client::new(*link);
+            (client, views)
+        }
+        Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
+        Ok(None) => panic!("the kept link ended"),
+        Err(_) => panic!("no link within the test's patience"),
+    };
+    let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
+    (client, views, kept)
+}
+
 /// **A chat starts within its time budget**: a place for it, a link there, its program running.
 fn a_chat_starts_within_its_time_budget(rig: &Rig) {
     let desktop = rig.desktop();
@@ -80,30 +122,8 @@ fn a_chat_starts_within_its_time_budget(rig: &Rig) {
             desktop: &desktop,
         })
         .expect("the chat has a place");
-    let to = rig
-        .driver
-        .attach(&started.place, Asleep::Wake, &desktop.device)
-        .expect("its place is reached");
-    let mut connector =
-        CommandConnector::checked(to.program, to.args, to.check).preparing(to.prepare);
-    if let Some(within) = to.within {
-        connector = connector.within(within);
-    }
     let took = runtime.block_on(async {
-        let mut links = hostlink::keep_linked(
-            connector,
-            Handshake::THIS_BUILD,
-            rig.identity(),
-            to.pinned,
-            Liveness::default(),
-        );
-        let client = match tokio::time::timeout(PATIENCE, links.next()).await {
-            Ok(Some(Linked::Up(link))) => Client::new(*link).0,
-            Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
-            Ok(None) => panic!("the kept link ended"),
-            Err(_) => panic!("no link within the test's patience"),
-        };
-        let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
+        let (client, kept) = linked_to(rig, &started.place).await;
         // A start holds its project on the runner first, so the budget counts that too.
         client
             .hold_project(PROJECT, "")
@@ -152,7 +172,7 @@ fn an_update_moves_new_chats_and_leaves_old_ones_running(rig: &Rig, to: &Release
     let runtime = runtime();
     let old_place = place();
     runtime.block_on(async {
-        let (old, kept) = linked(rig, &old_place).await;
+        let (old, kept) = linked_to(rig, &old_place).await;
         old.hold_project(PROJECT, "").await.expect("held");
         let id = chat(&old, "before the update").await;
 
@@ -167,7 +187,7 @@ fn an_update_moves_new_chats_and_leaves_old_ones_running(rig: &Rig, to: &Release
             std::slice::from_ref(&id),
             "the old chat runs on"
         );
-        let (new, kept_new) = linked(rig, &moved).await;
+        let (new, kept_new) = linked_to(rig, &moved).await;
         new.hold_project(PROJECT, "").await.expect("held");
         assert!(running(&new).await.is_empty(), "each has its own chats");
         let next = chat(&new, "after the update").await;
@@ -175,7 +195,7 @@ fn an_update_moves_new_chats_and_leaves_old_ones_running(rig: &Rig, to: &Release
 
         // The link to the old one may drop: its place is still reached, by its own name.
         kept.abort();
-        let (again, kept_again) = linked(rig, &old_place).await;
+        let (again, kept_again) = linked_to(rig, &old_place).await;
         assert_eq!(running(&again).await, [id], "and is reached again");
         let listed = rig.driver.list().expect("its places are listed");
         for place in [&old_place, &moved] {
@@ -190,35 +210,6 @@ fn an_update_moves_new_chats_and_leaves_old_ones_running(rig: &Rig, to: &Release
         kept_again.abort();
     });
     runtime.shutdown_timeout(Duration::from_secs(5));
-}
-
-/// A client of the host at `place`, over a link kept until its task is aborted.
-async fn linked(
-    rig: &Rig,
-    place: &purlis_core::driver::Place,
-) -> (Client, tokio::task::JoinHandle<()>) {
-    let to = tokio::task::block_in_place(|| rig.driver.attach(place, Asleep::Wake, &rig.device))
-        .expect("its place is reached");
-    let mut connector =
-        CommandConnector::checked(to.program, to.args, to.check).preparing(to.prepare);
-    if let Some(within) = to.within {
-        connector = connector.within(within);
-    }
-    let mut links = hostlink::keep_linked(
-        connector,
-        Handshake::THIS_BUILD,
-        rig.identity(),
-        to.pinned,
-        Liveness::default(),
-    );
-    let client = match tokio::time::timeout(PATIENCE, links.next()).await {
-        Ok(Some(Linked::Up(link))) => Client::new(*link).0,
-        Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
-        Ok(None) => panic!("the kept link ended"),
-        Err(_) => panic!("no link within the test's patience"),
-    };
-    let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
-    (client, kept)
 }
 
 mod on_docker {
@@ -293,6 +284,8 @@ mod on_an_ssh_host {
     use super::*;
     use crate::support::remote_rig::{as_root, verified};
 
+    mod pushes;
+
     const VERSION: &str = "0.0.1-conform.1";
     const NEWER: &str = "0.0.1-conform.2";
 
@@ -306,9 +299,9 @@ mod on_an_ssh_host {
         assert!(gone, "{said}");
     }
 
-    /// The rig, the machine's container, for what only its root sees, and where this desktop keeps
-    /// its pools.
-    fn rig() -> Option<(Rig, String, std::path::PathBuf)> {
+    /// The rig, the machine's container, for what only its root sees, where this desktop keeps
+    /// its pools, and the pool's driver as itself.
+    fn rig() -> Option<(Rig, String, std::path::PathBuf, OnSshHost)> {
         let (route, machine, purlis) = crate::support::real_infra::fixture_or_skip(
             "a machine that boots systemd, behind an sshd",
             "tests/ssh-runner/up-systemd.sh",
@@ -341,6 +334,7 @@ mod on_an_ssh_host {
             machine: machine.clone(),
             driver: through(OnSshHost::of(here.clone(), "conform")),
         };
+        let its_own = through(OnSshHost::of(here.clone(), "conform"));
         let driver = through(OnSshHost::adding(here, pool, asset));
         let keeps = config.path().to_path_buf();
         Some((
@@ -352,6 +346,7 @@ mod on_an_ssh_host {
             },
             machine,
             keeps,
+            its_own,
         ))
     }
 
@@ -385,7 +380,7 @@ mod on_an_ssh_host {
     #[test]
     fn a_chat_starts_within_its_time_budget() {
         purlis_core::unsteered!();
-        let Some((rig, machine, _)) = rig() else {
+        let Some((rig, machine, ..)) = rig() else {
             return;
         };
         super::a_chat_starts_within_its_time_budget(&rig);
@@ -405,7 +400,7 @@ mod on_an_ssh_host {
     #[test]
     fn an_update_moves_new_chats_and_leaves_old_ones_running() {
         purlis_core::unsteered!();
-        let Some((rig, machine, _)) = rig() else {
+        let Some((rig, machine, ..)) = rig() else {
             return;
         };
         let purlis = std::env::var("SSH_RUNNER_TEST_PURLIS").expect("the rig has it");
@@ -427,7 +422,7 @@ mod on_an_ssh_host {
     #[test]
     fn a_machine_whose_pool_was_forgotten_is_added_again_as_itself() {
         purlis_core::unsteered!();
-        let Some((rig, _machine, config)) = rig() else {
+        let Some((rig, _machine, config, _)) = rig() else {
             return;
         };
         let desktop = rig.desktop();

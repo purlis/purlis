@@ -288,6 +288,54 @@ fn later(version: &str, than: &str) -> bool {
     }
 }
 
+impl OnSshHost {
+    /// **Runs the machine's own sign-out of the profile `name`** (#10267), as a Docker runner's.
+    pub fn sign_out(&self, name: &str) -> Result<(), Refused> {
+        // It is a word of a shell's line there.
+        if !crate::profiles::name_ok(name) {
+            return Err(Refused::Other(format!(
+                "'{}' is not a profile's name",
+                crate::shown::short(name)
+            )));
+        }
+        let (pool, kept) = self.kept()?;
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        there(
+            &reach,
+            &kept.binary,
+            &format!("profile sign-out {name}"),
+            None,
+        )
+        .map(drop)
+    }
+
+    /// **Asks the machine's purlis what `ask` asks of its forge credentials** (#10267), over the
+    /// same pinned ssh as everything else, and answers what it holds after: never a token.
+    pub fn forge_credential(
+        &self,
+        ask: &crate::forge::hostroute::credential::Ask,
+    ) -> Result<Vec<crate::forge::hostroute::credential::Status>, Refused> {
+        let (pool, kept) = self.kept()?;
+        let reach = self.reach(&pool).map_err(Refused::Other)?;
+        let mut line = zeroize::Zeroizing::new(
+            serde_json::to_string(ask).map_err(|why| Refused::Other(why.to_string()))?,
+        );
+        line.push('\n');
+        let said = there(
+            &reach,
+            &kept.binary,
+            "bridge --forge-credential",
+            Some(&line),
+        )?;
+        serde_json::from_str(said.trim()).map_err(|_| {
+            Refused::Other(format!(
+                "{} did not say which forge credentials it holds",
+                pool.route().host()
+            ))
+        })
+    }
+}
+
 /// What the purlis at `binary` printed, run there with `words`: refused where it did not succeed.
 fn there(reach: &Reach, binary: &str, words: &str, input: Option<&str>) -> Result<String, Refused> {
     runnerinstall::run_ok_there(

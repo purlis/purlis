@@ -139,6 +139,13 @@ fn a_moved_pool_reaches_its_new_version_and_its_old_one_by_that_runners_own_name
     assert_eq!(reached(&format!("box/{}", old.runner_name())), old);
     assert_eq!(reached(&format!("box/{}", new.runner_name())), new);
     assert_ne!(old.runner_name(), new.runner_name(), "one key, two names");
+    let named = |kept: &HostKept| format!("box/{}@", kept.runner_name());
+    for kept in [&old, &new] {
+        assert!(
+            kept.reached().starts_with(&named(kept)),
+            "as its links report"
+        );
+    }
 
     let stands = |kept: &HostKept| host_runner_stands(config, "box", &kept.runner_name());
     assert_eq!(stands(&new), Some(Stands::TakesChats));
