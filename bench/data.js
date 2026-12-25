@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798211039795,
+  "lastUpdate": 1798212863454,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86688,6 +86688,48 @@ window.BENCHMARK_DATA = {
             "value": 101.82353,
             "unit": "ms",
             "extra": "median of 5 runs: 100.715, 101.361, 101.824, 102.074, 102.923 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2b1539144a5db2792a0a58d52066dc3277e39cc8",
+          "message": "Phone: open a chat from the page's memory (#10350) (#10470)\n\n* A chat opened again on a phone is drawn from memory: the tests, failing first (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJJHQVHK3JTM248QFZRAM\nPurlis-Persona: steward\n\n* The memory tests say what fails them: an empty Inbox, and each chat seen kept first (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJJHQVHK3JTM248QFZRAM\nPurlis-Persona: steward\n\n* A chat opened again on a phone is drawn at once from the page's memory, and the home's newest page takes its place (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJJHQVHK3JTM248QFZRAM\nPurlis-Persona: steward\n\n* Pictures of the two reopened-chat stories, drawn by CI (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJJHQVHK3JTM248QFZRAM\nPurlis-Persona: steward\n\n* What a phone's memory of its chats forgets, and when it keeps again: the tests, failing first (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPNZADQFP3VE2DJJGKYF6MB\nPurlis-Persona: steward\n\n* What a phone's memory of its chats forgot is kept again only from a newest page asked for since (#10350)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPNZADQFP3VE2DJJGKYF6MB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T14:44:55Z",
+          "tree_id": "3ebb5984ec2748aff44e2f6f88003bcae4bebf6c",
+          "url": "https://github.com/purlis/purlis/commit/2b1539144a5db2792a0a58d52066dc3277e39cc8"
+        },
+        "date": 1798212836615,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5686519999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.564, 0.566, 0.569, 0.572, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.390466500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.338, 16.353, 16.390, 16.470, 16.665 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.833623,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.258, 101.427, 101.834, 102.321, 103.005 ms"
           }
         ]
       }
