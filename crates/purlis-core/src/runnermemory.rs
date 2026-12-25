@@ -32,7 +32,7 @@ pub use system::System;
 mod watch;
 pub use watch::{End, Ended, Event, Watch};
 mod sharing;
-pub use sharing::{Sharing, Tell};
+pub use sharing::{Sharing, Tell, told};
 
 const MIB: u64 = 1024 * 1024;
 
