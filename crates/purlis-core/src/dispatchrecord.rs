@@ -539,6 +539,11 @@ pub struct Record {
     /// [`asker_last_record`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker_last_record: Option<String>,
+    /// Whether the persona chat came from the person's paired phone (#9914), as its own record
+    /// says ([`crate::reopen::Chat::from_a_phone`]): what a Reopen of the finished task starts
+    /// its chat as.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_a_phone: bool,
 }
 
 fn is_zero(worked: &u64) -> bool {
@@ -729,16 +734,18 @@ pub fn open_as(
     opening: Opening,
     now: jiff::Timestamp,
 ) -> io::Result<Record> {
-    open_on(root, id, opening, None, now)
+    open_on(root, id, opening, None, false, now)
 }
 
 /// [`open_as`], of a persona chat that runs `on` (#9798): kept from its start, so a task whose
-/// end nobody saw still says where its conversation is.
+/// end nobody saw still says where its conversation is. `from_a_phone` is the persona chat's own
+/// ([`Record::from_a_phone`]).
 pub fn open_on(
     root: &Path,
     id: String,
     opening: Opening,
     on: Option<&StartChoice>,
+    from_a_phone: bool,
     now: jiff::Timestamp,
 ) -> io::Result<Record> {
     if !an_id(&id) {
@@ -779,6 +786,7 @@ pub fn open_on(
         undelivered: None,
         earlier: Vec::new(),
         asker_last_record: None,
+        from_a_phone,
     };
     // As it is stored, so what the caller holds is what a read gives back.
     let record = capped(&record);
@@ -2384,6 +2392,7 @@ fn capped(record: &Record) -> Record {
             })
             .collect(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
+        from_a_phone: record.from_a_phone,
     }
 }
 
@@ -2543,20 +2552,70 @@ pub fn ended_child_branch(records: &[Record], parent: &str, child: &str, branch:
     {
         return false;
     }
-    let of_child = |r: &&Record| r.mode == Mode::Task && names_child(r);
-    records.iter().filter(of_child).any(|r| {
-        r.asker.chat.id.as_deref() == Some(parent)
-            && r.ended.is_some()
-            && r.asker.workspace.is_some()
-            && r.asker.workspace == r.place.workspace
-            && r.persona.is_some()
-            && r.asker.chat.persona == r.persona
-            && r.place
-                .worktree
-                .as_ref()
-                .and_then(|w| w.branch.as_deref())
-                .is_some_and(|cut| !cut.is_empty() && cut == branch)
-    })
+    records
+        .iter()
+        .any(|r| r.ended.is_some() && is_task_on(r, parent, child, branch))
+}
+
+/// Whether `r` is the record of a task chat `parent` gave chat `child`, in its own workspace and
+/// persona, on `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether
+/// or not the task has ended.
+fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
+    r.mode == Mode::Task
+        && r.worker.chat.id.as_deref() == Some(child)
+        && r.asker.chat.id.as_deref() == Some(parent)
+        && r.asker.workspace.is_some()
+        && r.asker.workspace == r.place.workspace
+        && r.persona.is_some()
+        && r.asker.chat.persona == r.persona
+        && r.place
+            .worktree
+            .as_ref()
+            .and_then(|w| w.branch.as_deref())
+            .is_some_and(|cut| !cut.is_empty() && cut == branch)
+}
+
+/// **Whether chat `parent` may merge `branch`, the branch purlis cut for the task its direct child
+/// `child` is still running** (#9745; ADR 0128, amended 2026-12-25, the person's ruling): the link
+/// is [`ended_child_branch`]'s, on a record that has not ended. **For a merge alone, never a push**
+/// ([`crate::forge::createdbranches::running_tasks_tip`]). Any record naming the child that does
+/// not read as the app's own is no link.
+pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branch: &str) -> bool {
+    records
+        .iter()
+        .filter(|r| r.worker.chat.id.as_deref() == Some(child))
+        .all(sound)
+        && records
+            .iter()
+            .any(|r| r.ended.is_none() && is_task_on(r, parent, child, branch))
+}
+
+/// [`running_child_branch`] over the project's dispatch records, held to what [`lineage_allows`]
+/// is: only while lineage is allowed, and not where a record file that does not read names the
+/// child. The production caller is `forgeroute`'s `running_tasks_tip`.
+pub fn lineage_merges(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
+    lineage_merges_under(
+        crate::enforcement::lineage_in_force(project),
+        &list(project),
+        &unread(project),
+        parent,
+        child,
+        branch,
+    )
+}
+
+/// [`lineage_merges`], given what [`lineage_allows_under`] is given.
+pub fn lineage_merges_under(
+    allowed: bool,
+    records: &[Record],
+    unread: &[(String, String)],
+    parent: &str,
+    child: &str,
+    branch: &str,
+) -> bool {
+    allowed
+        && !unread.iter().any(|(_, text)| text.contains(child))
+        && running_child_branch(records, parent, child, branch)
 }
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the

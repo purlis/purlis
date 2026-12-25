@@ -332,63 +332,89 @@ fn a_value_remembered_after_a_long_question_was_asked_shows_no_part_of_it() {
     }
 }
 
-/// Chat `chat` runs as one a phone may read: in a sandbox that holds its whole program and keeps
-/// the vaults out.
-fn a_phone_may_read(held: &Held, chat: u32) {
-    use purlis_core::sandbox::{Access, Class, Confines, Denial, Reach};
-    let vaults = Denial {
-        class: Class::Vaults,
-        path: held.root().join("vaults"),
-        access: Access::ReadWrite,
-        named: None,
-        reach: Reach::AndBelow,
-        any_case: false,
-    };
-    held.chats().runs_as_recorded(
-        chat,
-        Some(Confines {
-            whole: true,
-            denied: vec![vaults],
-            ..Confines::default()
-        }),
-        Some(purlis_session_protocol::session::RunSandbox::By(
-            "seatbelt".to_owned(),
-        )),
-    );
-    assert!(may_read(held, chat), "a phone may read it");
+/// What a phone is told chat `chat`'s Chat state is, and when it came into it.
+fn told_state(held: &Held, chat: u32) -> (Option<String>, Option<u64>) {
+    let about = crate::phonereads::told_about(held, &held.chats().open_now());
+    let one = about.into_iter().find(|one| one.chat == chat);
+    let one = one.expect("the chat is told of");
+    (one.chat_state, one.last)
 }
 
-/// Whether a phone may read chat `chat` in the run it is in.
-fn may_read(held: &Held, chat: u32) -> bool {
-    crate::phonereads::may_show(held.chats().how_it_runs_for_a_phone(chat).as_ref())
+/// The window's page last told chat `chat`'s Chat state as `state`.
+fn the_page_told(held: &Held, chat: u32, state: &str) {
+    held.shown_for_phones()
+        .told(&[crate::phonereads::ChatStateForAPhone {
+            session: chat,
+            state: state.to_owned(),
+            since: Some(1_797_500_014_250.0),
+        }]);
+}
+
+/// A page nobody looks at tells its states late: the phone goes by the board, as a send does.
+#[test]
+fn a_chat_whose_turn_began_since_the_page_told_its_state_is_told_to_a_phone_as_working() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    let as_told = (Some("needs".to_owned()), Some(1_797_500_014));
+    assert_eq!(told_state(&held, chat), as_told, "it waits, as told");
+
+    works(&held, chat);
+
+    assert_eq!(
+        told_state(&held, chat),
+        (Some("working".to_owned()), None),
+        "and when its turn began is not known"
+    );
+}
+
+/// Chat `chat`, which waits on the person, begins a turn nobody typed.
+fn a_background_turn_begins(held: &Held, chat: u32) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let conversation = held
+        .board()
+        .conversation(chat)
+        .map_or(Conversation::Unknown, Conversation::Named);
+    let report = Report {
+        chat,
+        event: Event::UserPromptSubmit,
+        conversation,
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    let waits = purlis_core::state::Waits {
+        background_turn: true,
+        ..purlis_core::state::Waits::default()
+    };
+    held.hooks().board().reported_while(&report, waits);
+    assert!(
+        held.hooks().board().background_turn(chat),
+        "it runs over the wait"
+    );
 }
 
 #[test]
-fn a_task_a_phone_may_not_read_is_kept_without_its_first_line_though_its_asker_may_be_read() {
+fn a_message_refused_during_a_background_turn_says_the_chat_still_waits_for_the_person() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, steward);
-    assert!(!may_read(&held, task), "the task itself is not read");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    a_background_turn_begins(&held, chat);
 
-    reports(&held, &id, task);
-    let ended = TaskEnded {
-        outcome: "done".to_owned(),
-        says: None,
+    let (state, _) = told_state(&held, chat);
+    assert_eq!(state.as_deref(), Some("needs"), "its wait on them stands");
+    let came_to = crate::dispatched::from_a_phone(&held, chat, "go on".to_owned());
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("a chat in a turn is sent nothing: {came_to:?}");
     };
-    let kept = kept(&held, steward);
-    assert!(
-        matches!(&kept[..], [Kind::Task { ended: Some(one), .. }] if *one == ended),
-        "its outcome alone: {:?}",
-        kept.iter()
-            .map(|kind| match kind {
-                Kind::Task { ended, .. } => ended.as_ref().map(|one| one.says.is_some()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    );
+    assert!(why.contains("still waits for you"), "{why}");
+    assert_eq!(kept(&held, chat), [], "nothing was sent");
 }
 
 #[test]
@@ -405,7 +431,6 @@ fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let (chat, name, ended) = the_task(&held);
     assert_eq!((chat, ended), (task, None));
     assert!(name.contains("check prod"), "{name}");
-    a_phone_may_read(&held, task);
 
     reports(&held, &id, task);
     let (_, _, ended) = the_task(&held);
@@ -430,7 +455,6 @@ fn a_value_remembered_between_a_long_last_message_and_its_report_shows_no_part_o
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Built from parts so no line of this file holds the value whole. It stands across where the
     // report's middle is cut out, a quarter of the way in.
     let head = "Yp remembered later";
@@ -463,7 +487,6 @@ fn a_report_made_from_what_an_earlier_run_said_last_is_kept_without_its_first_li
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     // As a chat started again keeps what its earlier run said: with nothing of when it was heard.
     held.tasks()
@@ -487,7 +510,6 @@ fn a_report_made_from_what_the_task_s_own_run_said_last_is_kept_with_its_first_l
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     puts_out(&held, task, Output::last_message(said).expect("a message"));
 
@@ -502,7 +524,6 @@ fn a_report_made_from_other_words_than_its_run_said_last_is_kept_without_its_fir
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Its own run said something, and the report is made from something else.
     let last = Output::last_message("Checked again: none.").expect("a message");
     puts_out(&held, task, last);

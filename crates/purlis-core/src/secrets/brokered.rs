@@ -326,7 +326,7 @@ pub(crate) fn deadline_past(hold: Duration) -> Duration {
 
 /// The app's number for the chat this runs in, as `purlis session record` reads it: the hook
 /// variable, else the session id the app sets to the same number.
-fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
+pub(super) fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
     [crate::hookwire::CHAT_ENV, crate::active::SESSION_ID_ENV]
         .into_iter()
         .filter_map(env)
@@ -4740,7 +4740,7 @@ pub(crate) fn serve_recorded(
                 );
             };
             let mut child = std::process::Command::new(purlis);
-            child.args(purlis_linux_sandbox::line(
+            child.args(crate::sandbox::wrapper::on_linux(
                 &profile,
                 named.to_owned(),
                 Vec::new(),
@@ -5524,7 +5524,7 @@ fn wrap_for(asker: &Asker, confines: &Confines, folder: &Path) -> Result<PathBuf
         ));
     }
     #[cfg(target_os = "linux")]
-    if purlis_linux_sandbox::abi() < purlis_linux_sandbox::MIN_ABI {
+    if crate::sandbox::backend::landlock().is_none() {
         return Err(format!(
             "{}, so purlis runs no command for the chat on this kernel",
             purlis_linux_sandbox::NEEDS_LANDLOCK

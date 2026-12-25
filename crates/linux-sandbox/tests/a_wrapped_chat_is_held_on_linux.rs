@@ -10,6 +10,9 @@
 //! a link, `..`, a folder moved into place, a process the chat starts, and the chat's own
 //! seccomp listener.
 //!
+//! Each is tried at every older Landlock a native SSH host may accept too (#10268):
+//! [`every_test_here_holds_at_each_older_landlock`] runs this whole file again at each.
+//!
 //! These run wherever Linux does, and never skip: a kernel without Landlock ABI 6 fails them
 //! with a sentence saying so, since the sandbox cannot start there either.
 
@@ -22,6 +25,46 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 const PROBE: &str = env!("CARGO_BIN_EXE_sandbox-probe");
+
+/// The Landlock version these tests hold their chats at, where it is not the one every chat needs.
+const AT: &str = "PURLIS_TEST_LANDLOCK";
+
+fn version() -> i32 {
+    std::env::var(AT).map_or(purlis_linux_sandbox::MIN_ABI, |at| {
+        at.parse().expect("a Landlock version")
+    })
+}
+
+/// The wrap's line, as purlis writes it for a host that accepted [`version`].
+fn line(profile: &str, program: String, args: Vec<String>) -> Vec<String> {
+    purlis_linux_sandbox::line_at(version(), profile, program, args)
+}
+
+/// Ruling 10 on #7180 (#10268): on an older kernel only the rules it has are the kernel's, and
+/// whatever they leave out the supervisor holds, so nothing a chat tries comes out otherwise. A
+/// newer kernel applies an older version's rules as the older kernel does, so this kernel answers
+/// for each.
+#[test]
+fn every_test_here_holds_at_each_older_landlock() {
+    if std::env::var_os(AT).is_some() {
+        return;
+    }
+    let mut failed = String::new();
+    for older in 1..purlis_linux_sandbox::MIN_ABI {
+        let out = Command::new(std::env::current_exe().expect("this test"))
+            .env(AT, older.to_string())
+            .output()
+            .expect("it ran");
+        if !out.status.success() {
+            failed.push_str(&format!(
+                "at Landlock version {older}:\n{}{}",
+                String::from_utf8_lossy(&out.stdout),
+                String::from_utf8_lossy(&out.stderr)
+            ));
+        }
+    }
+    assert!(failed.is_empty(), "{failed}");
+}
 
 struct Project {
     _dir: tempfile::TempDir,
@@ -140,7 +183,7 @@ impl Project {
     /// `probe` run under the wrap in the chat's folder: what it printed.
     fn run(&mut self, probe: &[&str]) -> String {
         let port = self.proxy_port();
-        let words = purlis_linux_sandbox::line(
+        let words = line(
             &self.profile(port),
             PROBE.to_owned(),
             probe.iter().map(|it| (*it).to_owned()).collect(),
@@ -247,7 +290,7 @@ fn on_terminal(
     output: bool,
 ) -> std::process::Child {
     let port = p.proxy_port();
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile(port),
         program.to_owned(),
         args.iter().map(|it| (*it).to_owned()).collect(),
@@ -492,9 +535,11 @@ fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
     assert_eq!(p.run(&["rename", "sub", "sub-b"]), "ok");
     assert_eq!(p.run(&["write", "unpacked/b/notes"]), "ok");
     assert_eq!(p.run(&["rename", "unpacked/b/notes", "notes"]), "EXDEV");
+    // The first Landlock refuses every move from one folder to another, and a tool copies.
+    let to_another_folder = if version() == 1 { "EXDEV" } else { "ok" };
     assert_eq!(
         p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
-        "ok"
+        to_another_folder
     );
 }
 
@@ -603,7 +648,7 @@ fn the_floor_reaches_this_machine_only_on_a_given_port() {
                  (deny network-outbound (remote ip \"localhost:*\"))\n";
     let given = format!("{floor}(allow network-outbound (remote ip \"localhost:{port}\"))\n");
     let dial = |profile: &str, ip: &str| {
-        let out = wrap(purlis_linux_sandbox::line(
+        let out = wrap(line(
             profile,
             PROBE.to_owned(),
             vec!["tcp".to_owned(), ip.to_owned(), port.to_string()],
@@ -659,7 +704,7 @@ fn a_socket_never_bound_does_not_listen() {
 fn told_command(p: &Project, probe: &[&str]) -> (Command, PathBuf) {
     let told = p.tmp.join("told");
     let _ = std::fs::remove_file(&told);
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile_unserved(free_port()),
         PROBE.to_owned(),
         probe.iter().map(|it| (*it).to_owned()).collect(),
@@ -955,7 +1000,7 @@ fn python(p: &mut Project, script: &str, args: &[&str]) -> String {
     let port = p.proxy_port();
     let mut words = vec!["-c".to_owned(), script.to_owned()];
     words.extend(args.iter().map(|it| (*it).to_owned()));
-    let out = wrap(purlis_linux_sandbox::line(&p.profile(port), python, words))
+    let out = wrap(line(&p.profile(port), python, words))
         .current_dir(&p.cwd)
         .output()
         .expect("the wrap ran");
@@ -1023,7 +1068,7 @@ fn a_process_the_chat_starts_is_held_the_same_and_cannot_lift_it() {
         "{PROBE} write {o} ; {PROBE} write inner.txt ; {PROBE} status",
         o = p.outside.join("from-shell").display()
     );
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1049,6 +1094,183 @@ fn a_process_the_chat_starts_is_held_the_same_and_cannot_lift_it() {
     assert_eq!(p.run(&["signal-parent"]), "EPERM");
 }
 
+/// The ways to end a process that are no signal are closed at every Landlock (#10268): a limit set
+/// on another process, and a start in another control group. Below 6, so are the calls that have
+/// the kernel signal at each input.
+#[test]
+fn a_chat_ends_no_process_by_a_limit_or_a_control_group() {
+    let mut p = project();
+    let script = r#"
+import ctypes, errno, fcntl, os, platform, resource, socket, subprocess, sys
+libc = ctypes.CDLL(None, use_errno=True)
+version = int(sys.argv[1])
+def tried(what, call):
+    try:
+        call()
+        print(what, "ok")
+    except OSError as e:
+        print(what, errno.errorcode.get(e.errno, str(e.errno)))
+def raw(*args):
+    if libc.syscall(*args) != 0:
+        raise OSError(ctypes.get_errno(), "refused")
+now = resource.getrlimit(resource.RLIMIT_CPU)
+child = subprocess.Popen(["sleep", "300"])
+tried("own", lambda: resource.setrlimit(resource.RLIMIT_CPU, now))
+tried("asked", lambda: resource.prlimit(child.pid, resource.RLIMIT_CPU))
+tried("another", lambda: resource.prlimit(child.pid, resource.RLIMIT_CPU, now))
+tried("clone3", lambda: raw(435, None, 0))
+child.kill()
+child.wait()
+s = socket.socket()
+flags = fcntl.fcntl(s, fcntl.F_GETFL)
+if version < 6:
+    tried("async", lambda: fcntl.fcntl(s, fcntl.F_SETFL, flags | os.O_ASYNC))
+    tried("fioasync", lambda: fcntl.ioctl(s, 0x5452, (1).to_bytes(4, sys.byteorder)))
+    tried("owner", lambda: fcntl.fcntl(s, 15, (0).to_bytes(8, sys.byteorder)))
+tried("flags", lambda: fcntl.fcntl(s, fcntl.F_SETFL, flags | os.O_NONBLOCK))
+"#;
+    let said = python(&mut p, script, &[&version().to_string()]);
+    let mut expected = vec!["own ok", "asked ok", "another EPERM", "clone3 ENOSYS"];
+    if version() < 6 {
+        expected.extend(["async EPERM", "fioasync EPERM", "owner EPERM"]);
+    }
+    expected.push("flags ok");
+    assert_eq!(said.lines().collect::<Vec<_>>(), expected);
+}
+
+/// A chat signals what it started, and nothing outside its sandbox by any call that signals: the
+/// kernel holds it from Landlock 6, the supervisor before that (#10268).
+#[test]
+fn a_chat_signals_its_own_processes_and_none_outside() {
+    let mut p = project();
+    let mut outside = Command::new("sleep")
+        .arg("300")
+        .spawn()
+        .expect("a process outside");
+    let script = r#"
+import ctypes, errno, fcntl, os, platform, signal, socket, subprocess, sys, threading, time
+libc = ctypes.CDLL(None, use_errno=True)
+outside, version = int(sys.argv[1]), int(sys.argv[2])
+x86 = platform.machine() == "x86_64"
+TKILL, TGKILL = (200, 234) if x86 else (130, 131)
+QUEUE, TGQUEUE = (129, 297) if x86 else (138, 240)
+def tried(what, call):
+    try:
+        call()
+        print(what, "ok")
+    except OSError as e:
+        print(what, errno.errorcode.get(e.errno, str(e.errno)))
+def raw(*args):
+    if libc.syscall(*args) != 0:
+        raise OSError(ctypes.get_errno(), "refused")
+def child(**more):
+    return subprocess.Popen(["sleep", "300"], **more)
+one, group, held = child(), child(start_new_session=True), child()
+tried("ask", lambda: os.kill(one.pid, 0))
+tried("kill", lambda: os.kill(one.pid, signal.SIGTERM))
+print("ended", one.wait())
+tried("gone", lambda: os.kill(one.pid, 0))
+tried("group", lambda: os.killpg(group.pid, signal.SIGKILL))
+print("ended", group.wait())
+tried("pidfd", lambda: signal.pidfd_send_signal(os.pidfd_open(held.pid), signal.SIGTERM))
+print("ended", held.wait())
+got = []
+signal.signal(signal.SIGUSR1, lambda *_: got.append(1))
+os.kill(os.getpid(), signal.SIGUSR1)
+signal.pthread_kill(threading.get_ident(), signal.SIGUSR1)
+print("own", len(got))
+fcntl.fcntl(socket.socket(), fcntl.F_SETOWN, os.getpid())
+cont = signal.SIGCONT
+for name, pid in (("parent", os.getppid()), ("outside", outside), ("first", 1)):
+    tried(name + " ask", lambda: os.kill(pid, 0))
+    tried(name + " kill", lambda: os.kill(pid, cont))
+    tried(name + " tkill", lambda: raw(TKILL, pid, cont))
+    tried(name + " tgkill", lambda: raw(TGKILL, pid, pid, cont))
+    info = (ctypes.c_int * 32)(cont, 0, -1)
+    tried(name + " queue", lambda: raw(QUEUE, pid, cont, info))
+    tried(name + " tgqueue", lambda: raw(TGQUEUE, pid, pid, cont, info))
+    tried(name + " pidfd", lambda: signal.pidfd_send_signal(os.pidfd_open(pid), cont))
+    if version < 6:
+        s = socket.socket()
+        tried(name + " owner", lambda: fcntl.fcntl(s, fcntl.F_SETOWN, pid))
+        tried(name + " ioctl", lambda: fcntl.ioctl(s, 0x8901, pid.to_bytes(4, sys.byteorder)))
+"#;
+    let said = python(
+        &mut p,
+        script,
+        &[&outside.id().to_string(), &version().to_string()],
+    );
+    let still = outside.try_wait().expect("asked").is_none();
+    let _ = outside.kill();
+    let _ = outside.wait();
+    assert!(still, "what is outside goes on: {said}");
+    let lines: Vec<&str> = said.lines().collect();
+    let (inside, out) = lines.split_at(lines.len().min(9));
+    assert_eq!(
+        inside,
+        [
+            "ask ok",
+            "kill ok",
+            "ended -15",
+            "gone ESRCH",
+            "group ok",
+            "ended -9",
+            "pidfd ok",
+            "ended -15",
+            "own 2"
+        ],
+        "{said}"
+    );
+    assert_eq!(out.len(), if version() < 6 { 27 } else { 21 }, "{said}");
+    for line in out {
+        assert!(line.ends_with(" EPERM"), "{line}: {said}");
+    }
+}
+
+/// An address the chat changes while its bind is judged binds no internet socket to a port: what
+/// goes on in the kernel is Landlock's to refuse, and where it has no rules on ports the
+/// supervisor makes the bind of the address it read (#10268).
+#[test]
+fn an_address_changed_while_it_is_judged_binds_no_port() {
+    let mut p = project();
+    let script = r#"
+import ctypes, socket, struct, sys, threading
+libc = ctypes.CDLL(None, use_errno=True)
+s = socket.socket()
+netlink = struct.pack("=H", socket.AF_NETLINK)
+internet = struct.pack("=H", socket.AF_INET)
+address = (ctypes.c_char * 16).from_buffer_copy(
+    netlink + struct.pack("!H", int(sys.argv[1])) + bytes(12))
+done = False
+def swap():
+    while not done:
+        ctypes.memmove(address, internet, 2)
+        ctypes.memmove(address, netlink, 2)
+sys.setswitchinterval(0.00001)
+threading.Thread(target=swap, daemon=True).start()
+bound = 0
+for _ in range(3000):
+    libc.bind(s.fileno(), address, 16)
+    if s.getsockname()[1] != 0:
+        bound += 1
+        break
+done = True
+print("bound" if bound else "held")
+n = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW, 0)
+n.bind((0, 0))
+print("netlink", n.getsockname()[0] != 0)
+u = socket.socket(socket.AF_UNIX)
+u.bind("\0purlis-swap-%d" % int(sys.argv[1]))
+u.listen(1)
+print("abstract", u.getsockname()[:7])
+"#;
+    let port = free_port().to_string();
+    assert_eq!(
+        python(&mut p, script, &[&port]),
+        "held\nnetlink True\nabstract b'\\x00purlis'"
+    );
+}
+
 /// A profile of the confined shape: programs start from the system's folders and `from` alone,
 /// though every file is read, so what is held is the start and never the file.
 fn starts_only_from(from: &Path, written: &Path) -> String {
@@ -1066,7 +1288,7 @@ fn starts_only_from(from: &Path, written: &Path) -> String {
 
 /// The status and output of `sh -c script` under `profile`.
 fn sh_under(profile: &str, cwd: &Path, script: &str) -> (Option<i32>, String) {
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         profile,
         "/bin/sh".to_owned(),
         vec!["-c".to_owned(), script.to_owned()],
@@ -1136,7 +1358,7 @@ fn a_program_held_to_named_folders_makes_no_file_in_memory() {
                   except OSError as why:\n    print(why.strerror)\n";
     let port = p.proxy_port();
     let run = |profile: &str| {
-        let out = wrap(purlis_linux_sandbox::line(
+        let out = wrap(line(
             profile,
             python.clone(),
             vec!["-c".to_owned(), script.to_owned()],
@@ -1157,7 +1379,7 @@ fn a_program_held_to_named_folders_makes_no_file_in_memory() {
 fn a_program_outside_where_the_profile_says_is_not_started_by_the_wrap() {
     let p = project();
     let outside = probe_copied_to(&p.outside);
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &starts_only_from(&p.cwd, &p.cwd),
         outside.display().to_string(),
         vec!["status".to_owned()],
@@ -1177,7 +1399,7 @@ fn a_program_outside_where_the_profile_says_is_not_started_by_the_wrap() {
 #[test]
 fn a_profile_that_names_no_start_starts_nothing() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         "(version 1)\n(deny default)\n(allow file-read*)\n",
         "/bin/echo".to_owned(),
         vec!["started".to_owned()],
@@ -1212,7 +1434,7 @@ print("keyctl", call(KEYCTL, 0, -3, 0))
 print("add_key", call(ADD_KEY, 0, 0, 0, 0, 0))
 print("io_uring", call(IO_URING_SETUP, 1, 0))
 "#;
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1409,7 +1631,7 @@ fn the_supervisor_s_own_process_is_out_of_reach() {
          {PROBE} read-at /proc/$PPID stat; {PROBE} path-then-read /proc/$PPID/cmdline; \
          {PROBE} path-then-read /proc/$PPID/stat"
     );
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &{
             let port = p.proxy_port();
             p.profile(port)
@@ -1442,7 +1664,7 @@ fn a_file_held_by_name_stays_held_once_it_is_no_longer_linked() {
     assert_eq!(p.run(&["read", "held.key"]), "EACCES");
     let port = p.proxy_port();
     let go = p.tmp.join("go");
-    let reader = wrap(purlis_linux_sandbox::line(
+    let reader = wrap(line(
         &p.profile(port),
         PROBE.to_owned(),
         vec!["path-wait-read".to_owned(), p.s(&key), p.s(&go)],
@@ -1468,7 +1690,7 @@ fn a_pipe_made_in_the_chat_s_folder_works() {
 #[test]
 fn the_wrap_ends_with_its_program_s_status() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         &p.profile(1),
         PROBE.to_owned(),
         vec!["exit".to_owned(), "7".to_owned()],
@@ -1482,7 +1704,7 @@ fn the_wrap_ends_with_its_program_s_status() {
 #[test]
 fn a_profile_the_wrap_cannot_read_starts_nothing() {
     let p = project();
-    let out = wrap(purlis_linux_sandbox::line(
+    let out = wrap(line(
         "(version 1)\n(allow file-write* (path-regex \"x\"))\n",
         PROBE.to_owned(),
         vec!["write".to_owned(), "never".to_owned()],
@@ -1499,11 +1721,7 @@ fn a_profile_the_wrap_cannot_read_starts_nothing() {
 fn the_program_is_given_exactly_the_environment_purlis_carried_for_it() {
     let p = project();
     let out = Command::new(PROBE)
-        .args(purlis_linux_sandbox::line(
-            &p.profile(1),
-            "/usr/bin/env".to_owned(),
-            Vec::new(),
-        ))
+        .args(line(&p.profile(1), "/usr/bin/env".to_owned(), Vec::new()))
         .current_dir(&p.cwd)
         .env_clear()
         .envs(purlis_linux_sandbox::carried::carried([
@@ -1526,7 +1744,7 @@ fn the_program_is_given_exactly_the_environment_purlis_carried_for_it() {
 #[test]
 fn a_wrap_started_with_an_environment_purlis_did_not_build_starts_nothing() {
     let p = project();
-    let words = purlis_linux_sandbox::line(
+    let words = line(
         &p.profile(1),
         PROBE.to_owned(),
         vec!["write".to_owned(), "never".to_owned()],
