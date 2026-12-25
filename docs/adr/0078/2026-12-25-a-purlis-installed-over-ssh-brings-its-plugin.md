@@ -30,11 +30,16 @@ one file there, the binary, so a native SSH host refused every Claude Code chat.
    for it. What the host was told is kept apart from what was read last, and the pool says the
    second. The host goes on taking the first until purlis is updated there, so it is read again
    even once the kernel has every rule: a machine that starts its older kernel again has the pool
-   say so. A host told of no older kernel is not asked. The session protocol is unchanged.
+   say so. A read that fails is kept as not known, and the pool says that it could not read the
+   kernel, unless it says what the host was told already, which is the least a chat there has. A
+   host told of no older kernel is not asked. The session protocol is unchanged.
 5. **`purlis plugin install` is refused from such a version** (D-10416-5). It would have the
    person's own Claude Code run hooks that name this version's binary, which goes once later
    versions have taken its place, and Claude Code lets a tool call through where a hook's program
-   is missing. It could not work there before either, since it found no plugin to install.
+   is missing. The same holds for everything that writes those hooks: `purlis migrate`, `purlis
+   doctor --fix` and the app's own refresh. Claude Code's could not be installed there before, since
+   no plugin was found to copy. Codex's and opencode's need none, so hooks they were given before
+   this may name a version that is removed later. `purlis doctor` says so once it is.
 
 **It goes with its version.** An update puts the new version's plugin beside the new binary, the
 old version's chats keep theirs, and a drained version is pruned with its whole folder.

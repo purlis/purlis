@@ -241,7 +241,7 @@ fn a_runner_keeps_the_older_landlock_its_machine_was_accepted_at() {
         Some(older.clone())
     );
     // Its kernel read again since, as a link was made (#10424).
-    for now in [4, 6] {
+    for now in [Some(4), Some(6), None] {
         older.landlock = Some(Landlock { told: 3, now });
         let row = runner_to_row(&older);
         assert_eq!(
@@ -254,13 +254,7 @@ fn a_runner_keeps_the_older_landlock_its_machine_was_accepted_at() {
             Some(older.clone())
         );
     }
-    for not_one in [
-        2.into(),
-        3.into(),
-        7.into(),
-        "4".into(),
-        serde_json::Value::Null,
-    ] {
+    for not_one in [2.into(), 3.into(), 7.into(), "4".into(), false.into()] {
         let mut row = row.clone();
         row["landlockNow"] = not_one;
         assert!(runner_from_row(&row).is_none(), "{row}");
@@ -291,9 +285,19 @@ fn a_pool_on_an_older_kernel_says_which_rules_are_off() {
         kept.rules_off()
     };
     assert_eq!(said(None), None);
-    let read_since = |now| said(Some(Landlock { told: 3, now }));
+    let read_since = |now| {
+        said(Some(Landlock {
+            told: 3,
+            now: Some(now),
+        }))
+    };
     assert_eq!(read_since(6), None, "its kernel has every rule now");
     assert_eq!(read_since(5), said(Some(Landlock::told(5))));
+    let unknown = said(Some(Landlock { told: 3, now: None })).expect("it is never said to be on");
+    assert!(
+        unknown.starts_with("Some rules may be off: purlis could not read"),
+        "{unknown}"
+    );
     let said = |version: Option<i32>| said(version.map(Landlock::told));
     for version in 1..=3 {
         let said = said(Some(version)).unwrap();
@@ -323,7 +327,7 @@ fn a_kernel_read_again_during_an_update_neither_stops_it_nor_undoes_it() {
 
     let kept = || crate::runners::host_runners(config).unwrap().remove(0);
     // Up, and back down as an older kernel is started again: what its host was told stays.
-    for now in [6, 3, 5] {
+    for now in [Some(6), Some(3), None, Some(5)] {
         keep_landlock(config, &was, now).unwrap();
         assert_eq!(kept().landlock, Some(Landlock { told: 3, now }));
     }
@@ -337,7 +341,7 @@ fn a_kernel_read_again_during_an_update_neither_stops_it_nor_undoes_it() {
     assert_eq!(kept(), now);
 
     // And a reading of the version before it, come late, changes nothing.
-    keep_landlock(config, &was, 5).unwrap();
+    keep_landlock(config, &was, Some(5)).unwrap();
     assert_eq!(kept(), now);
 }
 

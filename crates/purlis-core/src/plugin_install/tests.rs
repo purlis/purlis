@@ -1007,6 +1007,30 @@ fn a_purlis_installed_as_one_version_of_several_sets_up_no_hooks_that_name_it() 
     assert!(!failed(&gone), "{}", render(&gone, false));
 }
 
+/// Neither does moving to the new names, which `purlis migrate` and `purlis doctor --fix` do, nor
+/// bringing an install up to date: each writes the hooks again.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_rewrites_no_hooks_to_name_it() {
+    let (dir, mut m) = installed_before_the_rename();
+    let version = dir.path().join("config/purlis/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    m.binary = version.join("purlis");
+    let ran = || -> Vec<_> { adapters().map(|a| a.runs(&m)).collect() };
+    let before = ran();
+    for ids in [&NOW, &BEFORE] {
+        let moved = move_ids(&m, ids);
+        assert!(!moved.is_empty());
+        for outcome in &moved {
+            let why = outcome.plan.as_ref().unwrap_err();
+            assert!(why.contains("a later version takes its place"), "{why}");
+        }
+    }
+    refresh(&m);
+    assert_eq!(ran(), before);
+    assert_eq!(enabled(&m), ["charter@charter-app"]);
+}
+
 #[test]
 fn a_linux_package_s_plugin_is_found_in_the_folder_its_resources_are_in() {
     // Tauri keeps a Linux package's resources under `usr/lib/<productName>`, which is

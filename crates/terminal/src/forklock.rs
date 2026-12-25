@@ -31,10 +31,11 @@
 //! close-on-exec — and for **read** around every fork. Spawns still run in parallel with each
 //! other, because that is what a read lock is for; only the window is closed.
 //!
-//! A lock cannot guard a call that does not take it, so `clippy.toml` disallows
-//! [`std::process::Command`]'s own `spawn`, `output` and `status` in every crate that opens a
-//! terminal or links one that does. [`spawn`], [`output`] and [`status`] here are the allowed
-//! way, and they are the only place the disallowed methods are called.
+//! A lock cannot guard a call that does not take it, so a `clippy.toml` disallows
+//! [`std::process::Command`]'s own `spawn`, `output` and `status`, and in the session host's crate
+//! `tokio`'s too (#10445). [`spawn`], [`output`] and [`status`] here are the allowed way, and the
+//! only place the standard library's are called. A `tokio` command is started inside
+//! [`while_a_program_is_started`], by the crate that links `tokio`.
 //!
 //! # The lock lives with the terminal
 //!

@@ -193,17 +193,31 @@ impl OnSshHost {
     /// outlives, so this is asked as each link is made ([`Driver::attach`]). It is asked once the
     /// kernel has every rule too: the host still takes the version it was told, so the pool has to
     /// hear of an older kernel started again. One below that is kept as that: no chat starts there.
+    ///
+    /// **A look that fails is kept as not known**, since the kernel read before may be there no
+    /// more. Where the pool says the version its host was told, that stays: it is the least a chat
+    /// is held at there.
     pub fn reads_its_kernel_again(&self) -> Result<(), Refused> {
         let (pool, kept) = self.kept()?;
         let Some(was) = kept.landlock else {
             return Ok(());
         };
-        let reach = self.reach(&pool).map_err(Refused::Other)?;
-        let now = sandboxes(&reach, &kept.binary)?.unwrap_or(purlis_linux_sandbox::MIN_ABI);
-        if now.max(was.told) == was.now {
-            return Ok(());
+        let read = self
+            .reach(&pool)
+            .map_err(Refused::Other)
+            .and_then(|reach| sandboxes(&reach, &kept.binary));
+        let now = match &read {
+            Ok(older) => {
+                let now = older.unwrap_or(purlis_linux_sandbox::MIN_ABI);
+                Some(now.max(was.told))
+            }
+            Err(_) if was.now == Some(was.told) => was.now,
+            Err(_) => None,
+        };
+        if now != was.now {
+            sshhost::keep_landlock(&self.here.config, &kept, now)?;
         }
-        sshhost::keep_landlock(&self.here.config, &kept, now)
+        read.map(drop)
     }
 
     /// **Installs what `asset` finds on the machine `reach` reaches**, beside what is there, and

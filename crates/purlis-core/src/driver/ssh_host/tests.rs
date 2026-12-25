@@ -524,7 +524,10 @@ fn a_link_made_after_its_kernel_was_updated_has_the_pool_say_the_rules_it_has_no
         ("3", "what", 3),
     ] {
         let told = added_at.parse().unwrap();
-        let kept_at = Some(Landlock { told, now });
+        let kept_at = Some(Landlock {
+            told,
+            now: Some(now),
+        });
         let machine = Machine::new();
         machine
             .adding_where(&runner, 0, told, "")
@@ -574,6 +577,15 @@ fn a_machine_that_starts_its_older_kernel_again_has_the_pool_say_its_rules_are_o
     assert_eq!(off("3"), Some(at_first.clone()));
     assert_ne!(off("5"), Some(at_first.clone()));
     assert_eq!(off("3"), Some(at_first));
+
+    // A look that fails says nothing of the kernel there now, so the last one is not gone on with.
+    assert_eq!(off("6"), None);
+    std::fs::write(machine.far.path().join("abi"), "what").unwrap();
+    assert!(machine.kept().reads_its_kernel_again().is_err());
+    let kept = runners::host_runners(machine.config.path()).unwrap();
+    let said = kept[0].rules_off().expect("nothing says they are on");
+    assert!(said.contains("could not read"), "{said}");
+    assert_eq!(off("6"), None, "read again at the next link");
 }
 
 #[test]
