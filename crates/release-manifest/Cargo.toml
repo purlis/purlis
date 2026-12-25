@@ -22,7 +22,7 @@ minisign-verify = "0.3"
 # `sign-runner-image` signs the runner image's line with the updater's key in the release
 # environment (#2749); the tests make a keypair in memory and throw it away, so no key and
 # nothing derived from one is ever committed to this repository.
-minisign = "0.10"
+minisign = "0.11"
 
 # Every integration test as a module of one binary (#3613, #3752): each `tests/*.rs` was a binary
 # of its own that linked the whole graph, the core's included, 19 of them. `tests/it/main.rs`
