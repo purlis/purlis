@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798196080337,
+  "lastUpdate": 1798202536025,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86394,6 +86394,48 @@ window.BENCHMARK_DATA = {
             "value": 101.686384,
             "unit": "ms",
             "extra": "median of 5 runs: 100.998, 101.249, 101.686, 101.840, 103.673 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "bd13485a96cb17244393a1160d16c379fc2a9a85",
+          "message": "A follow-up to a chat on a pool's runner arrives with its text (#9718) (#10442)\n\n* A follow-up to a chat on a pool's runner arrives with its text (#9718)\n\ndispatch_tell leaves the text in handbacks/said-<n>/ on the app's machine and\ntypes only purlis's line into the chat. A runner chat's prompt hook reads that\nfolder on the runner's own disk, where nothing is left, so every follow-up\narrived with no text. Answers arrived because the waiting dispatch ask is given\nthe text in the app's reply.\n\nThe hook now asks the app for its messages where none waits on its own disk.\ndispatch_tell says a follow-up is kept, and why, where the runner's link is down\nor its chat has not asked for messages.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An answer that comes late reaches a runner chat with its text too (#9718)\n\nWhat waits is told again at the end of a turn that missed it, at most three turns in a\nrow, and one answer of the app's stays inside the 64 KiB an asker reads. dispatch_answer\nsays so where purlis cannot tell that the text will arrive, as dispatch_tell does, and a\nwait whose runner's link was lost no longer counts as one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Which message a runner chat has is known by its file, and the notice says who gets the fix (#9718)\n\nTwo answers to one task were told apart by nothing, so having the second cleared the\nfirst from the list as well. Each is now known by the file it waits in, which also holds\nwhen the chat that sent it was started again under another number.\n\nUpdate runner starts a runner for new chats, and chats already running stay on the old\none: the notice, the amendment and the change note say so. The amendment names\nRUNNER_CONTRACT staying 2 as an exception to its own rule.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T11:37:15Z",
+          "tree_id": "93593936506c08849f8bd0ccc915baf4254dafc0",
+          "url": "https://github.com/purlis/purlis/commit/bd13485a96cb17244393a1160d16c379fc2a9a85"
+        },
+        "date": 1798202515475,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.515768,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.503, 0.516, 0.516, 0.518, 0.520 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.281721,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.203, 16.260, 16.282, 16.285, 16.306 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.74603400000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.373, 102.077, 103.746, 104.006, 104.472 ms"
           }
         ]
       }
