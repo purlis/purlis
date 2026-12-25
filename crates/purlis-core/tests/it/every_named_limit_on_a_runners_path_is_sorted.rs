@@ -422,6 +422,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how long a machine's service manager may take to start the host, or to stop it with its chats (#10266)",
     ),
     (
+        "crates/purlis-core/src/driver/ssh_host.rs",
+        "STOPPED_WITHIN",
+        Internal,
+        "how long a machine is waited for when asked if a version of the host has stopped (#10269)",
+    ),
+    (
         "app/src-tauri/src/runnerlinks.rs",
         "FIRST_LINK_WITHIN",
         Internal,

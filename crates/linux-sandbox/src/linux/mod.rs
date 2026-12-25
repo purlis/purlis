@@ -5,7 +5,7 @@
 //!
 //! `purlis _sandbox --profile <piece>… -- <program> <args>…` is the supervisor. It reads the
 //! profile, holds itself to it with Landlock, and starts `purlis _sandbox --chat <socket>
-//! <where programs start from>… -- <program> <args>…`: the chat's side, which applies its own Landlock layer and the seccomp
+//! <landlock> <where programs start from>… -- <program> <args>…`: the chat's side, which applies its own Landlock layer and the seccomp
 //! filters to itself, hands the supervisor the filter's listener over `<socket>`, and becomes
 //! the program. The supervisor then serves the chat's calls until the chat ends, and ends with
 //! its status.
@@ -18,6 +18,7 @@
 mod filter;
 mod layers;
 mod notify;
+mod signal;
 mod supervisor;
 mod terminal;
 mod walk;
@@ -74,12 +75,14 @@ pub fn entry(
     if words.first().map(String::as_str) == Some(CHAT) {
         return chat_side(&words[1..], env);
     }
-    let Some((profile, program)) = crate::read_line(words) else {
+    let (Some((version, _)), Some((profile, program))) =
+        (crate::read_landlock(words), crate::read_line(words))
+    else {
         return refuse("the sandbox was started without a profile and a program");
     };
     // Read now, while nothing holds the wrap; its teller is started once the wrap holds itself.
     let tell = tell(&env);
-    match supervise(&profile, &program, env, tell) {
+    match supervise(version, &profile, &program, env, tell) {
         Ok(code) => code,
         Err(why) => refuse(&why),
     }
@@ -120,7 +123,9 @@ fn refuse(why: &str) -> i32 {
     NOT_STARTED
 }
 
+/// `version` is the Landlock the chat is held at ([`crate::read_landlock`]).
 fn supervise(
+    version: i32,
     profile: &str,
     program: &[String],
     env: Env,
@@ -128,7 +133,13 @@ fn supervise(
 ) -> Result<i32, String> {
     let profile = Profile::parse(profile).map_err(|why| why.to_string())?;
     let abi = abi();
-    if abi < crate::MIN_ABI {
+    if version < crate::MIN_ABI && abi < version {
+        return Err(format!(
+            "this machine's chats were to be held by Landlock version {version}, and this kernel's \
+             is version {abi}"
+        ));
+    }
+    if abi < version {
         eprintln!(
             "purlis: {}, and this kernel's is version {abi}, so nothing was started. {}",
             crate::NEEDS_LANDLOCK,
@@ -142,7 +153,7 @@ fn supervise(
         .map_err(|why| format!("the wrap could not keep the chat's processes: {why}"))?;
     // Picked before the wrap holds itself, which names each port it may bind and reach.
     let picked = crate::loopback::Picked::new(picked_ports(POOL));
-    layers::supervisor(&profile.reach(), picked.ports())
+    layers::supervisor(&profile.reach(), picked.ports(), version)
         .map_err(|why| format!("Landlock could not be applied to the wrap: {why}"))?;
 
     let (ours, theirs) = socketpair(
@@ -162,6 +173,7 @@ fn supervise(
         .arg(crate::COMMAND)
         .arg(CHAT)
         .arg(theirs.as_raw_fd().to_string())
+        .arg(version.to_string())
         .args(profile.starts_from())
         .arg(crate::END)
         .args(program)
@@ -199,7 +211,7 @@ fn supervise(
     // the wrap's own Landlock layer, and with the signals above left to the waiter.
     let told = tell.map(|tell| Arc::new(crate::refusal::Teller::new(tell)));
     if let Some(listener) = received(&ours) {
-        match supervisor::Supervisor::new(listener, profile, told.clone(), picked) {
+        match supervisor::Supervisor::new(listener, profile, told.clone(), picked, version) {
             Ok(supervisor) => {
                 let supervisor = Arc::new(supervisor);
                 for _ in 0..SERVERS {
@@ -294,23 +306,21 @@ fn adopt(fd: std::os::fd::RawFd) -> Option<OwnedFd> {
 /// The chat's side: its own layer and filters, the listener to the supervisor, then the
 /// program.
 fn chat_side(words: &[String], env: Env) -> i32 {
-    let Some(socket) = words.first() else {
+    let [socket, version, words @ ..] = words else {
         return refuse("the sandbox's chat side was started without its socket");
     };
-    let Some(end) = words
-        .iter()
-        .skip(1)
-        .position(|word| word == crate::END)
-        .map(|at| at + 1)
-    else {
+    let Ok(version) = version.parse::<i32>() else {
+        return refuse("the sandbox's chat side was started without its Landlock version");
+    };
+    let Some(end) = words.iter().position(|word| word == crate::END) else {
         return refuse("the sandbox's chat side was started without a program");
     };
     let program = &words[end + 1..];
     if program.is_empty() {
         return refuse("the sandbox's chat side was started without a program");
     }
-    let starts: Vec<std::path::PathBuf> = words[1..end].iter().map(Into::into).collect();
-    match restrict_and_hand_over(socket, &starts) {
+    let starts: Vec<std::path::PathBuf> = words[..end].iter().map(Into::into).collect();
+    match restrict_and_hand_over(socket, &starts, version) {
         Ok(()) => {
             let why = Command::new(&program[0])
                 .args(&program[1..])
@@ -324,20 +334,29 @@ fn chat_side(words: &[String], env: Env) -> i32 {
     }
 }
 
-fn restrict_and_hand_over(socket: &str, starts: &[std::path::PathBuf]) -> Result<(), String> {
+fn restrict_and_hand_over(
+    socket: &str,
+    starts: &[std::path::PathBuf],
+    version: i32,
+) -> Result<(), String> {
     let socket: std::os::fd::RawFd = socket.parse().map_err(|_| "a socket number".to_owned())?;
     let socket = notify::adopt(socket).map_err(|why| why.to_string())?;
     // Ended with the supervisor, so the chat never outlives what serves its calls.
     nix::sys::prctl::set_pdeathsig(Signal::SIGKILL)
         .map_err(|why| format!("the chat could not be tied to the wrap: {why}"))?;
-    layers::chat(starts)
+    layers::chat(starts, version)
         .map_err(|why| format!("Landlock could not be applied to the chat: {why}"))?;
     // The supervised filter first: the refusing ones refuse a listener, the chat's own among
     // them. A refusal outranks a notification whichever filter says it.
-    let listener = notify::install(&filter::supervised()?)
+    let signals = signal::judged_here(version);
+    let listener = notify::install(&filter::supervised(signals)?)
         .map_err(|why| format!("the chat's supervised filter could not be applied: {why}"))?;
     for program in filter::refused()? {
         seccompiler::apply_filter(&program)
+            .map_err(|why| format!("the chat's seccomp filter could not be applied: {why}"))?;
+    }
+    if signals {
+        seccompiler::apply_filter(&filter::owners_refused()?)
             .map_err(|why| format!("the chat's seccomp filter could not be applied: {why}"))?;
     }
     if !starts.iter().any(|root| root.as_os_str() == "/") {
