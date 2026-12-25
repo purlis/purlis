@@ -9,8 +9,11 @@
 //!   "profiles"?}`: the machine as `ssh://[user@]host[:port]`, and the one host key the person
 //!   confirmed for it, which every connection is held to.
 //! - **Its runner** ([`HostKept`]): `{"name", "pool": "ssh-host", "version", "binary", "device",
-//!   "key", "paired"}`: the purlis installed there (`crate::runnerinstall`) and what its pairing
-//!   answered.
+//!   "key", "paired", "draining"?}`: the purlis installed there (`crate::runnerinstall`) and what
+//!   its pairing answered. After an update a pool has several, one a version (#10269): the one that
+//!   takes its new chats, and each older one `"draining": true` until its chats end. They are one
+//!   machine, so they answer with **one device id and one key**, and only [`HostKept::runner_name`]
+//!   tells them apart.
 //!
 //! Nothing here signs in: how is the person's own ssh, its agent and its settings. The key file
 //! `identity` names is a path, never a key.
@@ -80,7 +83,7 @@ impl HostPool {
 /// **The purlis that runs a native SSH host's chats**: what was installed there and paired.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HostKept {
-    /// Its pool's name, which it is called by.
+    /// Its pool's name.
     pub name: String,
     pub version: String,
     /// `<config>/server/<version>/purlis` on that machine.
@@ -90,26 +93,104 @@ pub struct HostKept {
     pub paired: u64,
 }
 
+impl HostKept {
+    /// **Its own name under its pool**: `<pool>-<8 hex digits of its version's SHA-256>`, as a
+    /// Docker runner made after an update is called. It is the version's from the first chat to the
+    /// last, so a link made to it before an update never reads as one to the version after it.
+    #[must_use]
+    pub fn runner_name(&self) -> String {
+        let key = crate::hostsocket::version_key(&self.version);
+        format!("{}-{}", self.name, key.trim_start_matches('v'))
+    }
+}
+
 /// The native SSH hosts added under `config_root`, in the order they were added.
 pub fn host_pools(config_root: &Path) -> Result<Vec<HostPool>, Refused> {
     Ok(load(config_root)?.hosts)
 }
 
-/// The runners of the native SSH hosts kept under `config_root`.
+/// The runners of the native SSH hosts kept under `config_root`, each the one its pool's new chats
+/// start on.
 pub fn host_runners(config_root: &Path) -> Result<Vec<HostKept>, Refused> {
     Ok(load(config_root)?.host_runners)
 }
 
+/// **The native SSH hosts' older runners, each kept until its chats end** (#10269), in the order
+/// they began to drain.
+pub fn host_draining(config_root: &Path) -> Result<Vec<HostKept>, Refused> {
+    Ok(load(config_root)?.draining_hosts)
+}
+
+/// How a native SSH host's runner stands ([`host_runner_stands`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Stands {
+    TakesChats,
+    /// It keeps its chats until they end, and starts none.
+    Draining,
+    /// It is kept no more. Its machine is still the pool's, with the code and the conversations
+    /// its chats left there, so nothing of theirs went with it.
+    LetGoOf,
+}
+
+/// **How `runner` stands among the runners of the native SSH host `pool`**: `None` where no native
+/// host is called `pool`, or the file cannot be read.
+#[must_use]
+pub fn host_runner_stands(config_root: &Path, pool: &str, runner: &str) -> Option<Stands> {
+    let held = load(config_root).ok()?;
+    held.hosts.iter().find(|kept| kept.name == pool)?;
+    let among = |kept: &[HostKept]| {
+        kept.iter()
+            .any(|kept| kept.name == pool && kept.runner_name() == runner)
+    };
+    // What a pool's one runner was called before #10269: a link of that name was made before the
+    // pool's first move, so it is to its older runner while one drains.
+    if runner == pool {
+        let drains = held.draining_hosts.iter().any(|kept| kept.name == pool);
+        return Some(if drains {
+            Stands::Draining
+        } else {
+            Stands::TakesChats
+        });
+    }
+    Some(if among(&held.host_runners) {
+        Stands::TakesChats
+    } else if among(&held.draining_hosts) {
+        Stands::Draining
+    } else {
+        Stands::LetGoOf
+    })
+}
+
 /// The native SSH host `name` and its runner: `None` where no such pool is one, and refused where
-/// one is but its runner is not kept.
+/// one is but its runner is not kept. `<pool>/<runner>` names that runner of it, one that drains
+/// too (#10269).
 pub fn host_runner_for(
     config_root: &Path,
     name: &str,
 ) -> Result<Option<(HostPool, HostKept)>, Refused> {
     let held = load(config_root)?;
+    let (name, runner) = match name.split_once('/') {
+        // What a pool's one runner was called before #10269.
+        Some((pool, runner)) if pool == runner => (pool, None),
+        Some((pool, runner)) => (pool, Some(runner)),
+        None => (name, None),
+    };
     let Some(pool) = held.hosts.into_iter().find(|pool| pool.name == name) else {
         return Ok(None);
     };
+    if let Some(runner) = runner {
+        let kept = held
+            .host_runners
+            .into_iter()
+            .chain(held.draining_hosts)
+            .find(|kept| kept.name == name && kept.runner_name() == runner)
+            .ok_or_else(|| {
+                Refused::Other(format!(
+                    "pool {name} has no runner {runner} on this machine, so nothing was reached"
+                ))
+            })?;
+        return Ok(Some((pool, kept)));
+    }
     let kept = held
         .host_runners
         .into_iter()
@@ -153,6 +234,64 @@ pub fn keep_host_locked(
     }
     held.hosts.push(pool.clone());
     held.host_runners.push(kept.clone());
+    write(config_root, &held)
+}
+
+/// **Has `was`'s pool start its new chats on `now`**, another version on the same machine, and
+/// `was` drain, under `_locked`. Refused, with nothing changed, where the pool's runner is no
+/// longer `was`, or where `now` answered as another machine or is one of its runners already.
+pub fn move_host_locked(
+    config_root: &Path,
+    was: &HostKept,
+    now: &HostKept,
+    _locked: &Locked,
+) -> Result<(), Refused> {
+    same_machine(was, &now.pinned)?;
+    let mut held = load(config_root)?;
+    let pool = &was.name;
+    let drains_already = held
+        .draining_hosts
+        .iter()
+        .any(|kept| kept.name == *pool && kept.version == now.version);
+    let moves = now.name == *pool && now.version != was.version && !drains_already;
+    let at = held
+        .host_runners
+        .iter()
+        .position(|kept| kept == was)
+        .filter(|_| moves)
+        .ok_or_else(|| {
+            Refused::Other(format!(
+                "pool {pool} moved to another runner meanwhile, so it stays as it is"
+            ))
+        })?;
+    held.host_runners[at] = now.clone();
+    held.draining_hosts.push(was.clone());
+    write(config_root, &held)
+}
+
+/// Refused where `answered` is not the machine `kept` was paired on.
+pub fn same_machine(kept: &HostKept, answered: &Pinned) -> Result<(), Refused> {
+    if same_pin(&kept.pinned, answered) {
+        return Ok(());
+    }
+    Err(Refused::Other(format!(
+        "pool {}'s machine answered as another one than purlis paired with, so the pool stays as \
+         it was; remove the pool and add it again if the machine was set up anew",
+        kept.name
+    )))
+}
+
+/// **Forgets `kept`, an older runner whose chats have ended** (#10269): nothing where it does not
+/// drain. Its service is taken back first (`OnSshHost::let_go`), and its machine's next install
+/// prunes its version.
+pub fn forget_drained_host(config_root: &Path, kept: &HostKept) -> Result<(), Refused> {
+    let _locked = super::lock(config_root);
+    let mut held = load(config_root)?;
+    let before = held.draining_hosts.len();
+    held.draining_hosts.retain(|one| one != kept);
+    if held.draining_hosts.len() == before {
+        return Ok(());
+    }
     write(config_root, &held)
 }
 
@@ -243,6 +382,23 @@ pub(super) fn pool_from_row(row: &serde_json::Value) -> Option<HostPool> {
     Some(pool)
 }
 
+/// [`runner_to_row`] of a runner that drains.
+pub(super) fn draining_to_row(kept: &HostKept) -> serde_json::Value {
+    let mut row = runner_to_row(kept);
+    row["draining"] = true.into();
+    row
+}
+
+/// Whether `row` is a runner's that drains: `None` where it says so in another way than
+/// [`draining_to_row`].
+pub(super) fn row_drains(row: &serde_json::Value) -> Option<bool> {
+    match row.get("draining") {
+        None => Some(false),
+        Some(serde_json::Value::Bool(true)) => Some(true),
+        Some(_) => None,
+    }
+}
+
 pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
     serde_json::json!({
         "name": kept.name,
@@ -255,11 +411,11 @@ pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
     })
 }
 
-/// [`runner_to_row`]'s row read: exactly its keys. Its binary is written into the command a link
-/// runs, so it is held to the plain path an install makes.
+/// [`runner_to_row`]'s row read, or [`draining_to_row`]'s: exactly its keys. Its binary is written
+/// into the command a link runs, so it is held to the plain path an install makes.
 pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
     let fields = row.as_object()?;
-    if fields.len() != 7 {
+    if fields.len() != 7 + usize::from(row_drains(row)?) {
         return None;
     }
     let text = |key: &str| fields.get(key)?.as_str();

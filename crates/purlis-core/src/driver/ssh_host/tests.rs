@@ -13,6 +13,7 @@ use crate::runners::sshhost::tests::{a_desktop, a_host_key};
 use crate::sshroute::Route;
 
 const VERSION: &str = "1.2.3";
+const NEWER: &str = "1.2.4";
 
 struct Machine {
     config: tempfile::TempDir,
@@ -26,7 +27,7 @@ impl Machine {
         let ssh = format!(
             "#!/bin/sh\nfor last; do :; done\nprintf '%s\\n' \"$*\" >> {home}/ssh.log\n\
              unset PURLIS_CONFIG_HOME CHARTER_CONFIG_HOME XDG_CONFIG_HOME\n\
-             HOME={home} exec /bin/sh -c \"$last\"\n"
+             PATH={home}/bin:$PATH HOME={home} exec /bin/sh -c \"$last\"\n"
         );
         let at = far.path().join("ssh");
         std::fs::write(&at, ssh).unwrap();
@@ -62,6 +63,67 @@ impl Machine {
 
     /// The same, where the kernel's Landlock is `abi` and `serve --install` prints `says`.
     fn adding_where(&self, runner: &Pinned, installs: i32, abi: i32, says: &str) -> OnSshHost {
+        let pool = HostPool::new(
+            "box",
+            Route::parse("ssh://ada@build-box").unwrap(),
+            a_host_key(),
+        )
+        .unwrap();
+        self.through(OnSshHost::adding(
+            self.here(),
+            pool,
+            self.asset(VERSION, runner, installs, abi, says),
+        ))
+    }
+
+    /// The driver of pool `box`, which is kept.
+    fn kept(&self) -> OnSshHost {
+        self.through(OnSshHost::of(self.here(), "box"))
+    }
+
+    /// Moves pool `box` to `version`, whose purlis answers a pairing as `runner` and
+    /// `serve --install` with the exit `installs`.
+    fn moves_to(
+        &self,
+        version: &str,
+        runner: &Pinned,
+        installs: i32,
+    ) -> Result<Option<Place>, Refused> {
+        let asset = self.asset(version, runner, installs, purlis_linux_sandbox::MIN_ABI, "");
+        let to = Release::Purlis {
+            version,
+            asset: &asset,
+        };
+        self.kept().update(&to, &a_desktop())
+    }
+
+    /// A machine whose pool `box` runs [`VERSION`], and who it answers as.
+    fn added() -> (Machine, Pinned) {
+        let machine = Machine::new();
+        let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+        machine.adding(&runner, 0).prepare(&a_desktop()).unwrap();
+        (machine, runner)
+    }
+
+    /// Puts a `systemctl` there that prints `state` and exits with `exit`.
+    fn its_manager_says(&self, state: &str, exit: i32) {
+        let bin = self.far.path().join("bin");
+        std::fs::create_dir_all(&bin).unwrap();
+        let at = bin.join("systemctl");
+        std::fs::write(&at, format!("#!/bin/sh\necho {state}\nexit {exit}\n")).unwrap();
+        std::fs::set_permissions(&at, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    /// The purlis of `version`, a script that says what it is run with in `purlis.log`.
+    fn asset(
+        &self,
+        version: &str,
+        runner: &Pinned,
+        installs: i32,
+        abi: i32,
+        says: &str,
+    ) -> FindAsset {
+        let version = version.to_owned();
         // `serve --install` leaves its unit's file whatever it exits, and `--remove` takes it away.
         let script = format!(
             "#!/bin/sh\necho \"$*\" >> {}/purlis.log\n\
@@ -75,25 +137,15 @@ impl Machine {
              'serve --remove') rm -f \"$units/{unit}\";;\nesac\n",
             self.far.path().display(),
             crate::runnerlink::to_line(runner),
-            unit = unit_of(VERSION),
+            unit = unit_of(&version),
         );
-        let pool = HostPool::new(
-            "box",
-            Route::parse("ssh://ada@build-box").unwrap(),
-            a_host_key(),
-        )
-        .unwrap();
-        self.through(OnSshHost::adding(
-            self.here(),
-            pool,
-            Arc::new(move |target| {
-                let bytes = script.clone().into_bytes();
-                Ok(Asset {
-                    verified: runnerinstall::tests::verified_for_a_test(&bytes, VERSION, target),
-                    bytes: Arc::new(bytes),
-                })
-            }),
-        ))
+        Arc::new(move |target| {
+            let bytes = script.clone().into_bytes();
+            Ok(Asset {
+                verified: runnerinstall::tests::verified_for_a_test(&bytes, &version, target),
+                bytes: Arc::new(bytes),
+            })
+        })
     }
 
     fn said_to(&self, log: &str) -> String {
@@ -345,6 +397,163 @@ fn a_native_host_is_reached_by_its_pools_name_and_listed_without_asking_it() {
     let listed = drivers[0].list().unwrap();
     assert_eq!(listed[0].place, by_pool);
     assert_eq!(listed[0].state, State::NotAsked);
+}
+
+#[test]
+fn an_update_moves_new_chats_and_leaves_the_old_version_to_its_own() {
+    crate::unsteered!();
+    let (machine, runner) = Machine::added();
+    let desktop = a_desktop();
+    let before = machine.kept().start(&a_new_chat(&desktop)).unwrap().place;
+    let to = machine.moves_to(NEWER, &runner, 0).unwrap().unwrap();
+
+    let after = machine.kept().start(&a_new_chat(&desktop)).unwrap().place;
+    assert_eq!(after, to, "new chats start on the new version");
+    assert_ne!(after.reached(), before.reached(), "one key, two names");
+    let bridge_of = |place: &Place| {
+        let to = machine
+            .kept()
+            .attach(place, Asleep::Leave, &desktop.device)
+            .unwrap();
+        assert_eq!((to.check)(), Ok(()));
+        to.args.last().unwrap().clone()
+    };
+    assert!(bridge_of(&after).contains("/server/1.2.4/purlis bridge"));
+    assert!(bridge_of(&before).contains("/server/1.2.3/purlis bridge"));
+    let (_, by_name) = super::super::reach(&machine.here(), &before.name()).unwrap();
+    assert_eq!(by_name, before);
+    let listed: Vec<Place> = machine
+        .kept()
+        .list()
+        .unwrap()
+        .into_iter()
+        .map(|one| one.place)
+        .collect();
+    assert_eq!(listed, [after, before], "a stop reaches both");
+    let said = machine.said_to("purlis.log");
+    assert!(!said.contains("--remove"), "nothing was stopped: {said}");
+}
+
+#[test]
+fn an_update_to_the_same_or_an_older_version_runs_nothing_there() {
+    crate::unsteered!();
+    let (machine, runner) = Machine::added();
+    let before = machine.said_to("ssh.log");
+    for version in [VERSION, "1.2.2", "1.2.3-dev.9"] {
+        assert_eq!(machine.moves_to(version, &runner, 0).unwrap(), None);
+    }
+    assert_eq!(machine.said_to("ssh.log"), before);
+}
+
+#[test]
+fn an_update_that_fails_leaves_the_pool_as_it_was_and_takes_back_only_its_own_service() {
+    crate::unsteered!();
+    let another = a_desktop_named("01JB0ANOTHER000000000000000");
+    let refused: [(i32, Option<Pinned>, &str); 2] = [
+        (1, None, "no user manager"),
+        (0, Some(another), "another one"),
+    ];
+    for (installs, answers_as, why_not) in refused {
+        let (machine, runner) = Machine::added();
+        let kept = runners::host_runners(machine.config.path()).unwrap();
+        let answers_as = answers_as.unwrap_or(runner);
+        let why = machine
+            .moves_to(NEWER, &answers_as, installs)
+            .unwrap_err()
+            .to_string();
+        assert!(why.contains(why_not), "{why}");
+        assert_eq!(runners::host_runners(machine.config.path()).unwrap(), kept);
+        assert!(
+            runners::host_draining(machine.config.path())
+                .unwrap()
+                .is_empty()
+        );
+        let units = machine.far.path().join(".config/systemd/user");
+        assert!(units.join(unit_of(VERSION)).exists(), "the old one stays");
+        assert!(!units.join(unit_of(NEWER)).exists(), "the new one is gone");
+    }
+}
+
+#[test]
+fn only_a_host_its_machine_says_is_stopped_has_stopped() {
+    crate::unsteered!();
+    let (machine, _) = Machine::added();
+    let place = machine.kept().list().unwrap()[0].place.clone();
+    for (state, stopped) in [
+        ("active", false),
+        // Between two starts, after a crash.
+        ("activating", false),
+        ("deactivating", false),
+        ("inactive", true),
+        ("failed", true),
+    ] {
+        machine.its_manager_says(state, 0);
+        assert_eq!(machine.kept().stopped(&place).unwrap(), stopped, "{state}");
+    }
+    machine.its_manager_says("inactive", 1);
+    assert!(machine.kept().stopped(&place).is_err(), "it did not say");
+    // Its version was pruned, which its host's own end comes before.
+    let (_, kept) = runners::host_runner_for(machine.config.path(), "box")
+        .unwrap()
+        .unwrap();
+    std::fs::remove_file(kept.binary).unwrap();
+    assert!(machine.kept().stopped(&place).unwrap());
+}
+
+#[test]
+fn an_older_version_goes_with_its_service_once_it_has_no_chat_and_never_before() {
+    crate::unsteered!();
+    let (machine, runner) = Machine::added();
+    machine.moves_to(NEWER, &runner, 0).unwrap();
+    let config = machine.config.path();
+    let old = runners::host_draining(config).unwrap().remove(0);
+    let unit = |version| {
+        let units = machine.far.path().join(".config/systemd/user");
+        units.join(unit_of(version)).exists()
+    };
+    machine.its_manager_says("active", 0);
+    assert!(!machine.kept().let_go(&old, |_| Ok(1)).unwrap());
+    machine
+        .kept()
+        .let_go(&old, |_| Err("no answer".into()))
+        .unwrap_err();
+    assert_eq!(
+        runners::host_draining(config).unwrap(),
+        std::slice::from_ref(&old)
+    );
+    assert!(unit(VERSION), "one with a chat, or that is silent, stays");
+
+    assert!(machine.kept().let_go(&old, |_| Ok(0)).unwrap());
+    assert!(runners::host_draining(config).unwrap().is_empty());
+    assert!(!unit(VERSION), "nothing starts it at the next boot");
+    assert!(unit(NEWER), "the pool's own stays");
+}
+
+#[test]
+fn a_stopped_older_version_goes_without_being_asked_and_the_pools_own_never_does() {
+    crate::unsteered!();
+    let (machine, runner) = Machine::added();
+    machine.moves_to(NEWER, &runner, 0).unwrap();
+    let config = machine.config.path();
+    machine.its_manager_says("inactive", 0);
+    let not_asked = |_: &Place| -> Result<u32, String> { panic!("a stopped host was asked") };
+    let current = runners::host_runners(config).unwrap().remove(0);
+    assert!(!machine.kept().let_go(&current, not_asked).unwrap());
+    let old = runners::host_draining(config).unwrap().remove(0);
+    assert!(machine.kept().let_go(&old, not_asked).unwrap());
+    assert_eq!(runners::host_runners(config).unwrap(), [current]);
+}
+
+#[test]
+fn taking_a_moved_pool_back_stops_every_version_of_it() {
+    crate::unsteered!();
+    let (machine, runner) = Machine::added();
+    machine.moves_to(NEWER, &runner, 0).unwrap();
+    machine.kept().take_back().unwrap();
+    let units = machine.far.path().join(".config/systemd/user");
+    for version in [VERSION, NEWER] {
+        assert!(!units.join(unit_of(version)).exists(), "{version}");
+    }
 }
 
 fn a_desktop_named(device: &str) -> Pinned {
