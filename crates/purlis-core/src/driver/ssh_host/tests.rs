@@ -191,7 +191,7 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --place-plugin\nbridge --prune\n_landlock\nbridge --pair --or-again\n\
+        "bridge --prune\nbridge --place-plugin\n_landlock\nbridge --pair --or-again\n\
          serve --install\n"
     );
 }
@@ -203,8 +203,8 @@ fn a_machine_on_an_older_kernel_is_added_and_its_host_told_its_landlock() {
     crate::unsteered!();
     let runner = a_desktop_named("01JB0RUNNER0000000000000000");
     for (abi, kept_at, told) in [
-        (1, Some(1), "serve --install --landlock 1\n"),
-        (5, Some(5), "serve --install --landlock 5\n"),
+        (1, Some(Landlock::told(1)), "serve --install --landlock 1\n"),
+        (5, Some(Landlock::told(5)), "serve --install --landlock 5\n"),
         (6, None, "serve --install\n"),
         (8, None, "serve --install\n"),
     ] {
@@ -475,9 +475,19 @@ fn an_update_tells_its_host_the_landlock_the_machine_has_by_then() {
     crate::unsteered!();
     let runner = a_desktop_named("01JB0RUNNER0000000000000000");
     for (added_at, by_then, kept_at, told) in [
-        (3, 3, Some(3), "serve --install --landlock 3\n"),
+        (
+            3,
+            3,
+            Some(Landlock::told(3)),
+            "serve --install --landlock 3\n",
+        ),
         (3, 6, None, "serve --install\n"),
-        (6, 5, Some(5), "serve --install --landlock 5\n"),
+        (
+            6,
+            5,
+            Some(Landlock::told(5)),
+            "serve --install --landlock 5\n",
+        ),
     ] {
         let machine = Machine::new();
         machine
@@ -504,18 +514,20 @@ fn an_update_tells_its_host_the_landlock_the_machine_has_by_then() {
 fn a_link_made_after_its_kernel_was_updated_has_the_pool_say_the_rules_it_has_now() {
     crate::unsteered!();
     let runner = a_desktop_named("01JB0RUNNER0000000000000000");
-    for (added_at, by_then, kept_at) in [
-        ("3", "6", None),
-        ("3", "8", None),
-        ("3", "5", Some(5)),
+    for (added_at, by_then, now) in [
+        ("3", "6", 6),
+        ("3", "8", 6),
+        ("3", "5", 5),
         // Its host was told 5 and starts no chat below it, so what the pool says stays.
-        ("5", "3", Some(5)),
-        ("3", "0", Some(3)),
-        ("3", "what", Some(3)),
+        ("5", "3", 5),
+        ("3", "0", 3),
+        ("3", "what", 3),
     ] {
+        let told = added_at.parse().unwrap();
+        let kept_at = Some(Landlock { told, now });
         let machine = Machine::new();
         machine
-            .adding_where(&runner, 0, added_at.parse().unwrap(), "")
+            .adding_where(&runner, 0, told, "")
             .prepare(&a_desktop())
             .unwrap();
         std::fs::write(machine.far.path().join("abi"), by_then).unwrap();
@@ -540,6 +552,28 @@ fn a_link_made_after_its_kernel_was_updated_has_the_pool_say_the_rules_it_has_no
         let kept = runners::host_runners(machine.config.path()).unwrap();
         assert_eq!(kept[0].landlock, kept_at, "from {added_at} to {by_then}");
     }
+}
+
+/// Its host was told 3 and takes it still, so the pool may never go on saying that every rule is on.
+#[test]
+fn a_machine_that_starts_its_older_kernel_again_has_the_pool_say_its_rules_are_off_again() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let machine = Machine::new();
+    machine
+        .adding_where(&runner, 0, 3, "")
+        .prepare(&a_desktop())
+        .unwrap();
+    let off = |abi: &str| {
+        std::fs::write(machine.far.path().join("abi"), abi).unwrap();
+        machine.kept().reads_its_kernel_again().unwrap();
+        runners::host_runners(machine.config.path()).unwrap()[0].rules_off()
+    };
+    let at_first = off("3").expect("rules are off");
+    assert_eq!(off("6"), None);
+    assert_eq!(off("3"), Some(at_first.clone()));
+    assert_ne!(off("5"), Some(at_first.clone()));
+    assert_eq!(off("3"), Some(at_first));
 }
 
 #[test]

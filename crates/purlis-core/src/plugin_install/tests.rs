@@ -987,6 +987,26 @@ fn linux_usr(folders: &[&str]) -> (tempfile::TempDir, PathBuf) {
     (dir, usr)
 }
 
+/// A purlis installed over SSH is one version of several, and goes once later ones have taken its
+/// place: a hook that named it would then let every tool call through.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_sets_up_no_hooks_that_name_it() {
+    let (dir, mut m) = machine();
+    let version = dir.path().join("config/purlis/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    m.binary = version.join("purlis");
+    let out = run(&m, Verb::Install, &[], false);
+    assert_eq!(out.len(), HARNESSES.len());
+    for outcome in &out {
+        let why = outcome.plan.as_ref().unwrap_err();
+        assert!(why.contains("a later version takes its place"), "{why}");
+    }
+    assert!(!m.claude_config.join("settings.json").exists());
+    let gone = run(&m, Verb::Uninstall, &[], false);
+    assert!(!failed(&gone), "{}", render(&gone, false));
+}
+
 #[test]
 fn a_linux_package_s_plugin_is_found_in_the_folder_its_resources_are_in() {
     // Tauri keeps a Linux package's resources under `usr/lib/<productName>`, which is

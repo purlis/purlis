@@ -792,11 +792,9 @@ pub fn install(
         )?;
         match ran.code {
             Some(0) => {
+                let pruned = pruned_after(reach, probed, verified);
                 plugin_placed(reach, &binary)?;
-                return Ok(Installed::AlreadyThere {
-                    pruned: pruned_after(reach, probed, verified),
-                    binary,
-                });
+                return Ok(Installed::AlreadyThere { pruned, binary });
             }
             // Not the file verified: placed again below, by one rename over it, which a host
             // running the old file keeps running.
@@ -851,11 +849,9 @@ pub fn install(
     });
     match settled {
         Ok(ran) if ran.code == Some(0) => {
+            let pruned = pruned_after(reach, probed, verified);
             plugin_placed(reach, &binary)?;
-            Ok(Installed::Placed {
-                pruned: pruned_after(reach, probed, verified),
-                binary,
-            })
+            Ok(Installed::Placed { pruned, binary })
         }
         // Deleted by the command itself.
         Ok(ran) if ran.code == Some(NOT_THE_SAME) => Err(Refused::NotTheSame {
@@ -876,7 +872,8 @@ pub fn install(
 
 /// **The plugin of the version at `binary` there, put beside it** by that binary, which was just
 /// found to be the one verified ([`plugin`]). Refused where it could not be: its host would refuse
-/// every sandboxed Claude Code chat. The binary stays, and the next install tries again.
+/// every sandboxed Claude Code chat. The binary stays, and the next install tries again. Asked once
+/// the drained versions are gone, whose room it may need.
 fn plugin_placed(reach: &Reach, binary: &str) -> Result<(), Refused> {
     let ran = run_there(
         reach,
@@ -980,6 +977,19 @@ pub fn version_of_binary(config_root: &Path, exe: &Path) -> Option<String> {
     let version = folder.file_name()?.to_str()?;
     let server = std::fs::canonicalize(crate::machine::dir(config_root).join(SERVER_DIR)).ok()?;
     (a_version(version) && folder.parent()? == server).then(|| version.to_owned())
+}
+
+/// **Whether `exe` is a purlis installed as one version of several**, `server/<version>/purlis` under
+/// whatever config folder: it uses what is in its own folder alone, and it goes once later versions
+/// have taken its place ([`prune`]), so nothing that outlives it may name it.
+#[must_use]
+pub fn is_one_of_several(exe: &Path) -> bool {
+    let exe = std::fs::canonicalize(exe).unwrap_or_else(|_| exe.to_path_buf());
+    let named = |at: Option<&Path>| at?.file_name()?.to_str().map(str::to_owned);
+    let folder = exe.parent();
+    exe.file_name().is_some_and(|name| name == BINARY)
+        && named(folder).is_some_and(|version| a_version(&version))
+        && named(folder.and_then(Path::parent)).is_some_and(|server| server == SERVER_DIR)
 }
 
 /// **The version this binary is installed as**, under the machine store this process resolves

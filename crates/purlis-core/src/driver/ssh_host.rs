@@ -29,7 +29,7 @@ use super::{
 };
 use crate::pools::VOUCHED_NOW_WITHIN;
 use crate::runnerinstall::{self, Delivery, Target, Verified};
-use crate::runners::{self, HostKept, HostPool, Refused, sshhost};
+use crate::runners::{self, HostKept, HostPool, Landlock, Refused, sshhost};
 use crate::sshroute::{self, Reach, connect};
 
 /// How long the machine's service manager may take to start the host, or to stop it with the
@@ -188,18 +188,19 @@ impl OnSshHost {
             .map_err(|why| Refused::Other(why.to_string()))
     }
 
-    /// **Reads the machine's Landlock version again, where the pool says an older one's rules are
-    /// off** (#10424), and keeps it where it is later. A kernel is updated by a restart, which no
-    /// link outlives, so this is asked as each link is made ([`Driver::attach`]). An earlier one is
-    /// not kept: the host there was told the one the pool says, and starts no chat below it.
+    /// **Reads the machine's Landlock version again, where its host was told an older one**
+    /// (#10424), and keeps it for the pool to say. A kernel is changed by a restart, which no link
+    /// outlives, so this is asked as each link is made ([`Driver::attach`]). It is asked once the
+    /// kernel has every rule too: the host still takes the version it was told, so the pool has to
+    /// hear of an older kernel started again. One below that is kept as that: no chat starts there.
     pub fn reads_its_kernel_again(&self) -> Result<(), Refused> {
         let (pool, kept) = self.kept()?;
         let Some(was) = kept.landlock else {
             return Ok(());
         };
         let reach = self.reach(&pool).map_err(Refused::Other)?;
-        let now = sandboxes(&reach, &kept.binary)?;
-        if now.is_some_and(|now| now <= was) {
+        let now = sandboxes(&reach, &kept.binary)?.unwrap_or(purlis_linux_sandbox::MIN_ABI);
+        if now.max(was.told) == was.now {
             return Ok(());
         }
         sshhost::keep_landlock(&self.here.config, &kept, now)
@@ -476,7 +477,7 @@ impl Driver for OnSshHost {
                 binary: binary.clone(),
                 pinned: pinned.clone(),
                 paired: runners::now(),
-                landlock,
+                landlock: landlock.map(Landlock::told),
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
@@ -612,7 +613,7 @@ impl Driver for OnSshHost {
             pinned,
             paired: was.paired,
             // As its kernel is now, which may be another than it was added with.
-            landlock,
+            landlock: landlock.map(Landlock::told),
         };
         serves(&reach, &now.binary, landlock)
             .and_then(|()| {
@@ -621,7 +622,10 @@ impl Driver for OnSshHost {
             })
             .map_err(|refused| {
                 // Another look moved the pool meanwhile: the service is its runner's.
-                if self.kept().is_ok_and(|(_, kept)| kept == now) {
+                if self
+                    .kept()
+                    .is_ok_and(|(_, kept)| sshhost::same_runner(&kept, &now))
+                {
                     return refused;
                 }
                 takes_back(&reach, &now.binary, served, refused)

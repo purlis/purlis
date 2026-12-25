@@ -16,6 +16,8 @@
 //!   exactly these files, one more, one less or a link among them, is replaced whole.
 //! - **It is never seen half-written**: it is made under a temporary name in the version's folder,
 //!   read back, then renamed. One that is right already is not touched, since a host's chats read it.
+//! - **It is the one its host uses**: a version is armed from its own folder and no other
+//!   ([`super::is_one_of_several`]).
 //! - **It goes with its version**: [`super::prune`] removes the version's whole folder.
 //!
 //! As with the binary, this guards the way there, not the machine from its own account.
@@ -52,8 +54,12 @@ pub fn place_here() -> Result<(), String> {
     place_in(&folder).map_err(|why| format!("its plugin could not be put beside it: {why}"))
 }
 
-/// **This binary's plugin put in `version_folder`**, where it is not there exactly already.
+/// **This binary's plugin put in `version_folder`**, where it is not there exactly already. One
+/// install at a time: a second waits, then finds the first's.
 pub fn place_in(version_folder: &Path) -> io::Result<()> {
+    // The folder itself is locked, so no file is left for it.
+    let held = std::fs::File::open(version_folder)?;
+    held.lock()?;
     let plugin = version_folder.join(FOLDER);
     if is_whole(&plugin) {
         return Ok(());
@@ -69,11 +75,19 @@ pub fn place_in(version_folder: &Path) -> io::Result<()> {
             "what was written is not what was read back",
         ));
     }
-    match std::fs::rename(&plugin, making.path().join("before")) {
+    put(&made, &plugin, &making.path().join("before"))
+}
+
+/// `made` put at `plugin`, what is there moved to `before`, and back where that fails.
+fn put(made: &Path, plugin: &Path, before: &Path) -> io::Result<()> {
+    match std::fs::rename(plugin, before) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
         _ => {}
     }
-    std::fs::rename(&made, &plugin)
+    std::fs::rename(made, plugin).inspect_err(|_| {
+        // Moves nothing where there was none.
+        let _ = std::fs::rename(before, plugin);
+    })
 }
 
 /// The folders [`FILES`] are in, below the plugin's own, each after the one it is in.
@@ -106,15 +120,19 @@ fn write_into(plugin: &Path) -> io::Result<()> {
 }
 
 /// **Whether `plugin` holds exactly [`FILES`]**: each a file of its own with its text, in folders
-/// of its own, nothing beside them, no link anywhere and nothing another user may write.
+/// of its own, nothing beside them, no link anywhere and nothing another user may write, whose own
+/// it is included.
 fn is_whole(plugin: &Path) -> bool {
+    fn this_users_alone(there: &std::fs::Metadata) -> bool {
+        there.uid() == rustix::process::geteuid().as_raw() && there.mode() & 0o022 == 0
+    }
     /// What is below `at`, by its path below `plugin`, or `None` where something can't be read or
     /// is none of the plugin's.
     fn holds(plugin: &Path, at: &Path, found: &mut BTreeSet<PathBuf>) -> Option<()> {
         for entry in std::fs::read_dir(plugin.join(at)).ok()? {
             let below = at.join(entry.ok()?.file_name());
             let there = std::fs::symlink_metadata(plugin.join(&below)).ok()?;
-            if there.mode() & 0o022 != 0 {
+            if !this_users_alone(&there) {
                 return None;
             }
             if there.is_dir() {
@@ -135,7 +153,7 @@ fn is_whole(plugin: &Path) -> bool {
     }
     let mut found = BTreeSet::new();
     let of_its_own = std::fs::symlink_metadata(plugin)
-        .is_ok_and(|there| there.is_dir() && there.mode() & 0o022 == 0);
+        .is_ok_and(|there| there.is_dir() && this_users_alone(&there));
     let mut expected = folders();
     expected.extend(FILES.iter().map(|(path, _)| PathBuf::from(path)));
     of_its_own && holds(plugin, Path::new(""), &mut found).is_some() && found == expected

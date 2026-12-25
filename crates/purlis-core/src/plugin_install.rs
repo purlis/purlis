@@ -237,14 +237,20 @@ pub fn plugin_dir(m: &Machine) -> PathBuf {
 /// `/usr/lib/purlis/plugin` beside `/usr/bin/purlis` (or `lib/charter/plugin`, in a package
 /// built before the rename: [`crate::names::LINUX_RESOURCES`]), and `plugin/` beside a
 /// development build. `None` when none of those holds a plugin manifest.
+///
+/// For a purlis installed as one version of several, only `plugin/` beside it: that is the one its
+/// install checks, and the others would be folders no install made (#10416).
 pub fn bundle_beside(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
+    let its_own = dir.join("plugin");
+    let packaged = !crate::runnerinstall::is_one_of_several(exe);
     let linux = crate::names::LINUX_RESOURCES
         .spellings()
         .map(|folder| dir.join("../lib").join(folder).join("plugin"));
     std::iter::once(dir.join("../Resources/plugin"))
         .chain(linux)
-        .chain(std::iter::once(dir.join("plugin")))
+        .filter(|_| packaged)
+        .chain(std::iter::once(its_own))
         .find(|p| p.join(".claude-plugin/plugin.json").is_file())
         .and_then(|p| p.canonicalize().ok())
 }
@@ -441,6 +447,15 @@ pub fn run(m: &Machine, verb: Verb, named: &[String], dry_run: bool) -> Vec<Outc
             continue;
         }
         let plan = match verb {
+            // Its hooks would name a program that goes, and the harness lets a tool call through
+            // where a hook's program is missing.
+            Verb::Install if crate::runnerinstall::is_one_of_several(&m.binary) => Err(
+                "this purlis was put here to run a pool's chats, and is removed once a later \
+                 version takes its place, so hooks that run it would stop working. Chats that \
+                 purlis starts here have them already. For the others, install purlis on this \
+                 machine and run its `purlis plugin install`"
+                    .to_owned(),
+            ),
             Verb::Install => a.install(m),
             Verb::Uninstall => a.uninstall(m),
         };

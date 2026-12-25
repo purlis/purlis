@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-use std::os::unix::fs::{MetadataExt as _, PermissionsExt as _};
+use std::os::unix::fs::PermissionsExt as _;
 use std::path::PathBuf;
 
 use super::*;
@@ -11,8 +11,8 @@ const MANIFEST: &str = ".claude-plugin/plugin.json";
 /// A version's folder with its binary in it, as an install leaves it.
 fn a_version() -> (tempfile::TempDir, PathBuf) {
     let server = tempfile::tempdir().unwrap();
-    let version = server.path().join("1.2.3");
-    std::fs::create_dir(&version).unwrap();
+    let version = server.path().join("server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
     std::fs::write(version.join("purlis"), "").unwrap();
     (server, version)
 }
@@ -56,6 +56,47 @@ fn the_plugin_is_the_repositorys_and_is_found_beside_the_binary() {
             "{path}"
         );
     }
+}
+
+/// A package keeps its plugin in a folder beside its binary's. Beside a version's folder nothing
+/// checks one, so it is never what a chat is armed with.
+#[test]
+fn a_version_is_armed_with_the_plugin_in_its_own_folder_and_no_other() {
+    let (_server, version) = a_version();
+    let found = || crate::plugin_install::bundle_beside(&version.join("purlis"));
+    for folder in ["lib/purlis", "lib/charter", "Resources"] {
+        let other = version.join("..").join(folder).join(FOLDER).join(MANIFEST);
+        std::fs::create_dir_all(other.parent().unwrap()).unwrap();
+        std::fs::write(other, "{}").unwrap();
+    }
+    assert_eq!(found(), None, "it has none of its own yet");
+    place_in(&version).unwrap();
+    assert_eq!(found(), Some(version.join(FOLDER).canonicalize().unwrap()));
+}
+
+#[test]
+fn a_plugin_that_cannot_be_replaced_stays_as_it_was() {
+    let (server, version) = a_version();
+    let plugin = version.join(FOLDER);
+    let (made, before) = (server.path().join("made"), server.path().join("before"));
+    std::fs::create_dir(&plugin).unwrap();
+    std::fs::write(plugin.join("older"), "").unwrap();
+    // There is nothing at `made`, so it can't be put there.
+    assert!(put(&made, &plugin, &before).is_err());
+    assert_eq!(beside(&version), [FOLDER]);
+    assert!(plugin.join("older").exists(), "a chat may be reading it");
+}
+
+#[test]
+fn installs_of_one_version_at_once_each_find_it_placed() {
+    let (_server, version) = a_version();
+    std::thread::scope(|scope| {
+        let placing: Vec<_> = (0..4).map(|_| scope.spawn(|| place_in(&version))).collect();
+        for placed in placing {
+            placed.join().unwrap().expect("it is placed");
+        }
+    });
+    assert_whole(&version);
 }
 
 #[test]

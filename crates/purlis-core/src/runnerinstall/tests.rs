@@ -825,7 +825,10 @@ fn a_version_that_cannot_place_its_plugin_is_refused_and_an_install_again_tries_
     let home = tempfile::tempdir().unwrap();
     let home = std::fs::canonicalize(home.path()).unwrap();
     let stub = stub_reach(&home, not_bash(), PATH, "");
-    let script: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --place-plugin\" ] || exit 0\n\
+    // Its room comes from the versions it removes, so those go first.
+    let script: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --place-plugin\" ] || \
+        { echo pruned >> \"$HOME/pruned\"; exit 0; }\n\
+        [ -e \"$HOME/pruned\" ] || { echo 'nothing was removed first' >&2; exit 1; }\n\
         [ -e \"$HOME/room\" ] || { echo 'no space left' >&2; exit 1; }\n";
     let key = Key::new();
     let target = Target::here().unwrap();
