@@ -4039,7 +4039,8 @@ fn where_a_task_runs_is_kept_from_its_start() {
     let root = dir.path();
     let pool = |name: &str| StartChoice::Pool(name.to_owned());
     let now = at("2026-12-18T09:00:00Z");
-    let opened = open_on(root, mint(), a_handoff(), Some(&pool("builds")), now).unwrap();
+    let opened = open_on(root, mint(), a_handoff(), Some(&pool("builds")), true, now).unwrap();
+    assert!(read(root, &opened.id).unwrap().from_a_phone);
     let ran = || read(root, &opened.id).unwrap().where_it_ran();
     assert_eq!(ran(), Some(pool("builds")));
 
