@@ -677,7 +677,7 @@ async fn an_ask_shown_is_marked_seen_or_snoozed_with_no_unlock() {
         carry(&client, &mut phone_end, connected(&client), linked).await;
         let doing = a_mark("a1", "d1", &mark);
         let prepared = client.make(&doing).expect("a mark is made");
-        assert!(!prepared.needs_unlock, "a mark only takes an ask out of sight");
+        assert!(!prepared.needs_unlock, "a mark answers nothing");
         let step = client.send(prepared.action.clone(), None).unwrap();
         assert!(kept_of(&step.events).is_none(), "a mark is not kept for the day");
         let seen = carry(&client, &mut phone_end, step, |seen| acted_of(seen).is_some()).await;

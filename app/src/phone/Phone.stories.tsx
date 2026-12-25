@@ -3,7 +3,7 @@
 
 /**
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
- * two tabs and the tab bar, the chats grouped, searched and as the window sends them today
+ * two tabs and the tab bar, an ask marked seen or snoozed (#10102), the chats grouped, searched and as the window sends them today
  * (#9916), the large title giving way, Settings, an ask and its answers, a
  * chat's tabs of what its branch changed and its screen (its conversation is
  * `Conversation.stories.tsx`'s), swiping back, the three text sizes, and
@@ -18,6 +18,7 @@ import {
   expectFocusInSight,
   expectReadableAtTwiceTheText,
   inAWindow,
+  pinnedNow,
   PHONE_BODIES,
   untilFocused,
 } from "../stories.testkit";
@@ -631,6 +632,82 @@ export const InboxWithMarks: Story = {
     await userEvent.tab();
     await userEvent.tab();
     await untilFocused(() => first, "Tab lands on what waits first");
+    expectFocusInSight();
+  },
+};
+
+/** Opens the menu of the row that has the keyboard, and answers it once it has the keyboard. */
+async function menuOfRow(keys: Keys) {
+  await keys.keyboard("{Shift>}{F10}{/Shift}");
+  const menu = await screen.findByRole("menu");
+  const first = within(menu).getAllByRole("menuitem")[0];
+  await untilFocused(() => first, "the menu opens on its first item");
+  return within(menu);
+}
+
+/** **An ask seen and one snoozed** (#10102), as the computer sends them: a seen ask still waits,
+ *  with its badge, and is offered Snooze alone; a snoozed one is listed apart and not counted. */
+export const AnAskSeenAndOneSnoozed: Story = {
+  args: {
+    shown: {
+      ...SHOWN,
+      snapshot: {
+        ...SHOWN.snapshot,
+        marks: {
+          seen: [{ project: INSTALL.project, ask: INSTALL.ask }],
+          snoozed: [{ project: PUSH.project, ask: PUSH.ask, until: NOW + 5_400 }],
+        },
+      },
+    },
+  },
+  decorators: [pinnedNow(new Date(NOW * 1000).toISOString())],
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByRole("link", { name: "Inbox" })).toHaveAccessibleDescription(
+      "2 asks wait for you",
+    );
+    const waiting = within(canvas.getByRole("grid", { name: "Waiting for you" }));
+    const seen = waiting.getByRole("row", { name: /^Order page: .*\. Seen/ });
+    await expect(within(seen).getByText("Seen")).toBeVisible();
+    const snoozed = within(canvas.getByRole("grid", { name: "Snoozed" })).getByRole("row");
+    await expect(snoozed).toHaveAccessibleName(/^Opening hours › Release: .*Snoozed until/);
+    await expectFingersTargets();
+    seen.focus();
+    await untilFocused(() => seen, "the seen ask");
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.queryByRole("menuitem", { name: "Mark seen" })).toBeNull();
+    await expect(menu.getByRole("menuitem", { name: "Snooze…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await untilFocused(() => seen, "Esc closes the menu, back on the row");
+    expectFocusInSight();
+  },
+};
+
+/** **How long to snooze an ask** (#10102), asked in a sheet that the row's menu opens as a swipe
+ *  right does: each answer is a finger's, and Cancel is the first. */
+export const SnoozingAnAsk: Story = {
+  play: async ({ canvas, userEvent }) => {
+    const order = canvas.getByRole("row", { name: /^Order page/ });
+    order.focus();
+    await untilFocused(() => order, "the ask");
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.getByRole("menuitem", { name: "Mark seen" })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => menu.getByRole("menuitem", { name: "Snooze…" }), "then Snooze…");
+    await userEvent.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    const answers = within(sheet).getAllByRole("button");
+    await expect(answers.map((one) => one.textContent)).toEqual([
+      "Cancel",
+      "Until tomorrow",
+      "For 1 hour",
+    ]);
+    await untilFocused(() => answers[0], "the sheet opens with the keyboard on Cancel");
+    for (const one of answers)
+      await expect(one.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.tab();
+    await untilFocused(() => answers[1], "Tab moves to Until tomorrow");
+    await userEvent.tab();
+    await untilFocused(() => answers[2], "then to For 1 hour");
     expectFocusInSight();
   },
 };
