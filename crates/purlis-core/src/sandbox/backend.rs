@@ -34,6 +34,7 @@ pub fn accept_landlock(version: i32) {
 
 /// The Landlock version a chat is held at on a kernel that has `kernel`, where `accepted` is the
 /// oldest its machine may use: the kernel's own, or none where it is older than that.
+#[cfg(any(target_os = "linux", test))]
 fn held_at(kernel: i32, accepted: i32) -> Option<i32> {
     let kernel = kernel.min(purlis_linux_sandbox::MIN_ABI);
     (kernel >= accepted).then_some(kernel)

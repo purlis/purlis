@@ -1620,9 +1620,7 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     const group = await poolsPage();
     const detail = await within(group).findByRole("region", { name: "box" });
     expect(within(detail).getByText("Sandbox")).toBeInTheDocument();
-    expect(
-      within(detail).getByText("Network rules are off: an older kernel."),
-    ).toBeInTheDocument();
+    expect(within(detail).getByText("Network rules are off: an older kernel.")).toBeInTheDocument();
   });
 
   it("is removed once the person agrees, told that its chats stop and its files stay", async () => {
