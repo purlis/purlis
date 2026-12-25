@@ -119,24 +119,42 @@ impl Reach<'_> {
     /// in the project is held where it is held itself or its settings are ([`SETTINGS`], each
     /// judged in turn by the caller).
     ///
-    /// Then the same of each link the kernel follows on the way to it, and of where the last one
+    /// And the same of each link the kernel follows on the way to it, and of where the last one
     /// leads: a held name that is a link to what a chat may write is no more held than that is.
+    /// The links are judged first, so the refusal names both ends of one.
     fn held(&self, path: &Path, what: &str, folder: bool) -> Result<(), String> {
-        self.held_as_written(path, what, folder)?;
         let Some((links, end)) = as_the_kernel_reads(path) else {
             return Err(refused(path, "is a link that leads nowhere git can read"));
         };
-        if links.is_empty() {
-            return Ok(());
+        // Each where it lies, not what it leads to, in the letter case the disk keeps.
+        let lies = |link: &Path| match (link.parent(), link.file_name()) {
+            (Some(folder), Some(name)) => crate::sandbox::real(folder).join(name),
+            _ => link.to_path_buf(),
+        };
+        if let Some(link) = links
+            .iter()
+            .find(|link| !self.out_of_reach(&lies(link), false))
+        {
+            return Err(refused(
+                link,
+                &format!("is {what}, or a link on the way to it, in a folder a chat may write"),
+            ));
         }
-        for link in &links {
-            self.out_of_reach(link, what, false)?;
+        if !links.is_empty() && !self.out_of_reach(&crate::sandbox::real(&end), folder) {
+            return Err(format!(
+                "{} is {what} and links to {}, which a chat may write, so a run with a vault's \
+                 value never starts here, where a chat could have it run code of its own beside \
+                 the value. Put a copy of what it links to in place of the link, or run it in your \
+                 own terminal, where purlis limits nothing.",
+                lexical(path).display(),
+                end.display()
+            ));
         }
-        self.out_of_reach(&end, what, folder)
+        self.held_as_written(path, what, folder)
     }
 
     /// Whether `path`, as the kernel names it, is out of a chat's reach by where it lies.
-    fn out_of_reach(&self, path: &Path, what: &str, folder: bool) -> Result<(), String> {
+    fn out_of_reach(&self, path: &Path, folder: bool) -> bool {
         let root = crate::sandbox::real(self.root);
         let below = |dirs: &[PathBuf]| {
             dirs.iter()
@@ -144,29 +162,40 @@ impl Reach<'_> {
         };
         let in_project = path.starts_with(&root);
         let in_temps = below(&super::temp_folders());
-        if !in_temps && !in_project && !below(self.writable) {
-            return Ok(());
+        if in_temps {
+            return false;
         }
-        if !in_temps
-            && in_project
-            && (held_by_class_5(&root, path)
-                || (folder && held_by_class_5(&root, &path.join("config"))))
-        {
-            return Ok(());
+        if !in_project {
+            return !below(self.writable);
         }
-        Err(refused(
-            path,
-            &format!("is {what}, or a link on the way to it, in a folder a chat may write"),
-        ))
+        held_by_class_5(&root, path) || (folder && held_by_class_5(&root, &path.join("config")))
     }
 
-    /// Each hook in `folder` that is a link, held ([`Self::held`]): git runs what it leads to.
+    /// Each hook in `folder` that is a link, held ([`Self::held`]): git runs what it leads to. And
+    /// in the folder above one named `_`: that is husky's, whose hooks run the ones above it.
     fn hooks(&self, folder: &Path) -> Result<(), String> {
-        let Ok(entries) = std::fs::read_dir(folder) else {
-            return Ok(());
+        self.linked_hooks(folder)?;
+        match folder.parent() {
+            Some(above) if folder.file_name().is_some_and(|name| name == "_") => {
+                self.linked_hooks(above)
+            }
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Self::hooks`], of `folder` alone. A folder that is not there, or is a file
+    /// (`/dev/null`, which turns hooks off), has none; one that cannot be read is refused.
+    fn linked_hooks(&self, folder: &Path) -> Result<(), String> {
+        use std::io::ErrorKind::{NotADirectory, NotFound};
+        let unread = |_| refused(folder, "is a hooks folder purlis cannot read");
+        let entries = match std::fs::read_dir(folder) {
+            Ok(entries) => entries,
+            Err(why) if matches!(why.kind(), NotFound | NotADirectory) => return Ok(()),
+            Err(why) => return Err(unread(why)),
         };
-        for entry in entries.flatten() {
-            if entry.file_type().is_ok_and(|kind| kind.is_symlink()) {
+        for entry in entries {
+            let entry = entry.map_err(unread)?;
+            if entry.file_type().map_err(unread)?.is_symlink() {
                 self.held(&entry.path(), "a hook of the repository's", false)?;
             }
         }

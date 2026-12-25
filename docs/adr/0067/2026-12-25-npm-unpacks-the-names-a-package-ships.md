@@ -51,7 +51,10 @@ On Linux, where purlis's own wrap holds the chat:
 - **Such a run judges links as git reads them**, on every system: each link on the way to git's
   settings, a hooks folder, a hook in one or an included config, and where the last one leads. So a
   hook that links to a script a chat may write (`.git/hooks/pre-commit` to `scripts/pre-commit`) now
-  stops a run with a secret, as a hooks folder there already did.
+  stops a run with a secret, as a hooks folder there already did. The refusal names the hook
+  and what it links to, and says to put a copy in place of the link. Ruled on 2026-12-25 in the pull
+  request. husky's hooks folder (`.husky/_`) runs the hooks above it, so links there are judged too. A
+  hooks folder purlis cannot read is refused.
 - **macOS is unchanged**, for the reason given on 2026-12-23: Seatbelt cannot keep a folder from
   being moved out whole.
 

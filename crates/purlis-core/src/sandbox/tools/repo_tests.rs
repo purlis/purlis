@@ -225,6 +225,14 @@ fn a_held_name_that_links_to_what_a_chat_writes_never_runs() {
         symlink(target, &at).expect("link");
         let judged = place.judged(&clone, false);
         assert_eq!(judged.is_err(), refused, "{link} -> {target}: {judged:?}");
+        // The refusal names both ends, and says what to do.
+        if let Err(why) = judged {
+            let end = clone.join(target.trim_start_matches("../"));
+            for said in [&at.display().to_string(), &end.display().to_string()] {
+                assert!(why.contains(said), "{said}: {why}");
+            }
+            assert!(why.contains("in place of the link"), "{why}");
+        }
     }
 }
 
@@ -280,6 +288,71 @@ fn a_hook_that_links_to_what_a_chat_writes_never_runs() {
         assert_eq!(judged.is_err(), refused, "{}: {judged:?}", target.display());
         fs::remove_file(&hook).expect("unlink");
     }
+    // The refusal names the hook and what it links to, and says what to do.
+    for target in [place.root.join("ws/run"), place.scratch.join("run")] {
+        symlink(&target, &hook).expect("link");
+        let why = place.judged(&bare, false).expect_err("refused");
+        let named = format!(
+            "{} is a hook of the repository's and links to {}, which a chat may write",
+            hook.display(),
+            target.display()
+        );
+        assert!(why.starts_with(&named), "{why}");
+        assert!(why.contains("in place of the link"), "{why}");
+        fs::remove_file(&hook).expect("unlink");
+    }
+    // A disk that reads names in any letter case has the project under another spelling too.
+    let respelled = place.root.with_file_name("PROJECT");
+    if respelled.exists() {
+        symlink(respelled.join("ws/run"), &hook).expect("link");
+        assert!(place.judged(&bare, false).is_err(), "another letter case");
+    }
+}
+
+/// husky's own hooks, in `_`, run the ones in the folder above, so a link there is judged too.
+#[cfg(unix)]
+#[test]
+fn a_hook_husky_runs_that_links_to_what_a_chat_writes_never_runs() {
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let above = place.outside.join("hooks");
+    fs::create_dir_all(above.join("_")).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", above.join("_").display()),
+    );
+    assert_eq!(place.judged(&bare, false), Ok(()));
+    std::os::unix::fs::symlink(place.root.join("ws/run"), above.join("pre-commit")).expect("link");
+    assert!(place.judged(&bare, false).is_err());
+}
+
+/// A hooks folder purlis cannot list may hold such a link, so it is refused. One that is not there,
+/// or is no folder, holds none.
+#[cfg(unix)]
+#[test]
+fn a_hooks_folder_that_cannot_be_read_never_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    for none in [PathBuf::from("/dev/null"), place.outside.join("none")] {
+        git_folder(
+            &bare,
+            &format!("[core]\n\thooksPath = {}\n", none.display()),
+        );
+        assert_eq!(place.judged(&bare, false), Ok(()), "{}", none.display());
+    }
+    let hooks = place.outside.join("hooks");
+    fs::create_dir_all(&hooks).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // Root reads it whatever its mode.
+    let unread = fs::read_dir(&hooks).is_err();
+    let judged = place.judged(&bare, false);
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(judged.is_err(), unread, "{judged:?}");
 }
 
 #[test]
