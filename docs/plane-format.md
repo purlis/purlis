@@ -8905,6 +8905,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   A report of a Claude Code chat carries `folder` (#6367, ADR 0131): the payload's `cwd`, where it
   is a plain absolute folder, which the app keeps in memory only as where a relative path in the
   chat's pane starts. It is never spooled.
+  A `StopFailure` report carries `sign_in_refused` (#10438), `true` where the harness's own category
+  of the error is its sign-in (Claude Code's `authentication_failed`) and absent otherwise, so the
+  window names the profile to sign in again on the chat's pool. It holds no word of the sign-in, and
+  is spooled with its report.
   A `UserPromptSubmit` report carries `prompt_marks` (#2775): a 256-bit Bloom filter of the
   HMAC-SHA256 digests, keyed by the chat's prompt key (`PURLIS_PROMPT_KEY`, #3369), of the stretches
   of each line of the prompt (from any word, up to 6 words; at most 36), and never the prompt's

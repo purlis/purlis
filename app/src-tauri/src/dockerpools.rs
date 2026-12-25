@@ -1373,10 +1373,7 @@ fn being_remade(
 /// a limit, through the edit ask (Q6), and never replaces a runner.
 #[tauri::command]
 #[specta::specta]
-pub async fn docker_pool_replace_runner(
-    app: tauri::AppHandle,
-    name: String,
-) -> Result<(), String> {
+pub async fn docker_pool_replace_runner(app: tauri::AppHandle, name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer(

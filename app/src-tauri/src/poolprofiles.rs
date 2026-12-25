@@ -2060,7 +2060,6 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
     let line = pool_docker(&config, pool)?.sign_out_line(&runner.made, &engine, name)?;
     // A sign-in open on it would say signed in over this sign-out, so it ends first, and so does
     // every watcher of a sign-in in a shell, none of which lifts this hold (ruled 2026-11-08).
-    crate::signinsended::over(pool, name);
     crate::signinwatch::signing_out(pool, name, || {
         stop_those(
             |one| one.pool == pool && one.name == name,
@@ -2070,6 +2069,8 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
         purlis_core::runners::hold_every_runner_from_carrying(&config, pool, name)
             .map_err(|why| why.to_string())
     })?;
+    // Nor is it one to sign in again (#10438).
+    crate::signinsended::over(pool, name);
     Ok(line)
 }
 

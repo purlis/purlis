@@ -1105,13 +1105,9 @@ fn a_pool_whose_image_is_changed_during_a_sign_in_in_a_terminal_keeps_the_runner
     its_old_runner_keeps_its_sign_ins(&machine);
 
     drop(running);
-    crate::poolfollow::drain_pool(
-        &machine,
-        pool,
-        &|_| Ok(0),
-        &|_| Ok(Vec::new()),
-        &|_| Ok(None),
-    );
+    crate::poolfollow::drain_pool(&machine, pool, &|_| Ok(0), &|_| Ok(Vec::new()), &|_| {
+        Ok(None)
+    });
     its_sign_ins_followed(&machine);
 }
 

@@ -14,14 +14,17 @@ D-10438-4). How a sign-in is renewed is in
 2. **The window says beforehand when sign-ins move**, in the same words for all three presses.
 3. **No look removes a runner under a sign-in done in a terminal.** This replaces the end of item 3
    there. `purlis profile sign-in --pool` holds a lock on a file of its own while it runs, so it
-   counts for as long as its process lives, and no longer than *Longest sign-in*. A tab left open
+   counts for as long as its process lives, and no longer than *Longest sign-in* from when its login
+   starts, which the terminal says as it does: a prompt left open would else keep the old runner, and
+   its sign-ins, for as long. A tab left open
    after its sign-in ended, was given up or was killed keeps nothing. It is noted before the pool's
    runner is looked up, so a sign-in that a look misses is given the new runner. The runner is not
    asked, so this holds whatever its version.
 4. **A sign-in that ended is said once for its pool.** A chat's own harness names the kind of error
    that ended its turn. Where that is a refused sign-in, the Notice that names the profiles to sign in
-   again names that one, however many chats stopped. It goes with a new sign-in, a sign-out, or a turn
-   that a chat there ends, and not by the harness's word that it is signed in, which does not say
+   again names that one, however many chats stopped. It goes with a sign-in or a sign-out
+   the window saw through, or a turn that a chat there ends (which is what takes it off after a
+   `purlis profile sign-in` typed by hand), and not by the harness's word that it is signed in, which does not say
    whether the sign-in still works. It is kept in memory: after a relaunch the next refused turn says
    it again. Only Claude Code names that kind of error, so only its profiles are named so. The harness
    still shows its own line in each chat, which purlis does not take away.

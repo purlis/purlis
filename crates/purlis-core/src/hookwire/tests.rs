@@ -1359,7 +1359,10 @@ fn only_a_refused_sign_in_says_so_and_an_older_line_says_nothing_of_it() {
     assert!(refused.sign_in_refused);
     assert_eq!(refused.failed, Some(crate::state::Failed::Other));
     for error in ["rate_limit", "server_error", "billing_error"] {
-        assert!(!detail(Event::StopFailure, error).sign_in_refused, "{error}");
+        assert!(
+            !detail(Event::StopFailure, error).sign_in_refused,
+            "{error}"
+        );
     }
     assert!(!detail(Event::Stop, "authentication_failed").sign_in_refused);
 

@@ -2183,22 +2183,26 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
         let changing = Changing::begin(&config, &pool, kind.into(), Told::Caller)?;
         let offered = crate::poolfollow::image_offered_as(&app, kind).await?;
         let image = image_to_move_to(offered)?;
-        crate::answer("pool_setup_move_runner", "moving a pool to this version", move || {
-            let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
-            let machine = crate::runnerlinks::Machine::here(&config)?;
-            let moved = move_on(
-                &machine,
-                &pool,
-                kind,
-                &image,
-                &changing,
-                &|to| crate::runnerlinks::chats_on(to),
-                &|to| crate::runnerlinks::left_on(to, &machine.config),
-                &crate::runnerlinks::repos_held_on,
-            );
-            crate::poolfollow::links_to_gone_runners_end(&app, &config);
-            moved
-        })
+        crate::answer(
+            "pool_setup_move_runner",
+            "moving a pool to this version",
+            move || {
+                let image = purlis_core::dockerpool::Image::pinned(&image).map_err(|why| why.0)?;
+                let machine = crate::runnerlinks::Machine::here(&config)?;
+                let moved = move_on(
+                    &machine,
+                    &pool,
+                    kind,
+                    &image,
+                    &changing,
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                    &crate::runnerlinks::repos_held_on,
+                );
+                crate::poolfollow::links_to_gone_runners_end(&app, &config);
+                moved
+            },
+        )
         .await
     }
     #[cfg(not(unix))]

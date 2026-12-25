@@ -9404,21 +9404,6 @@ impl Chats {
         self.own_changed(session, |own| own.work = now);
     }
 
-    /// **Whether a chat's own harness was refused for its sign-in, in `report`** (#10438), or ended
-    /// a turn, which it does only signed in: `None` for every other report, for a turn another
-    /// error ended, and for a harness nested in the chat ([`its_own_word`]).
-    pub fn sign_in_refused(
-        &self,
-        report: &purlis_core::hookwire::Report,
-        now: Option<&str>,
-    ) -> Option<bool> {
-        match its_own_word(report, now)? {
-            Heard::Failed => report.detail.sign_in_refused.then_some(true),
-            Heard::Ended(_) => Some(false),
-            Heard::Began | Heard::Idle | Heard::Cleared => None,
-        }
-    }
-
     /// **What a chat's own harness said, in `report`, of the folder it works in now** (#6367):
     /// kept as where a relative path in its pane starts. Only its own harness's
     /// ([`purlis_core::panelinks::folder::of_its_own_harness`]): `now` is the conversation the
@@ -11713,6 +11698,31 @@ enum Heard {
     Idle,
     /// `/clear` began a new conversation: nothing of the old one is told to it.
     Cleared,
+}
+
+/// What a turn's end says of the sign-in it ran on (#10438).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInHeard {
+    /// The harness was refused for it.
+    Refused,
+    /// The turn ended as turns do, which it does only signed in.
+    Works,
+}
+
+/// **What `report` says of its chat's sign-in** (#10438), by the chat's own harness's word alone
+/// ([`its_own_word`]): `None` for a report that ends no turn, and for a turn another error ended.
+pub fn sign_in_heard(
+    report: &purlis_core::hookwire::Report,
+    now: Option<&str>,
+) -> Option<SignInHeard> {
+    match its_own_word(report, now)? {
+        Heard::Failed => report
+            .detail
+            .sign_in_refused
+            .then_some(SignInHeard::Refused),
+        Heard::Ended(_) => Some(SignInHeard::Works),
+        Heard::Began | Heard::Idle | Heard::Cleared => None,
+    }
 }
 
 /// **What the chat's own harness said of its own work and its turn** (#5747, #5750), where

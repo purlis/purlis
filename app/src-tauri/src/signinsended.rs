@@ -19,6 +19,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use purlis_core::hookwire::Report;
 
+use crate::chats::SignInHeard;
+
 /// By pool, its profiles.
 static ENDED: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
 
@@ -35,7 +37,7 @@ pub fn heard(
     now: Option<&str>,
     reached: Option<&str>,
 ) {
-    let Some(refused) = chats.sign_in_refused(report, now) else {
+    let Some(said) = crate::chats::sign_in_heard(report, now) else {
         return;
     };
     let Some((pool, profile)) = chats
@@ -45,7 +47,7 @@ pub fn heard(
         return;
     };
     // Most turns end with nothing named: those read no file.
-    if !refused && !is_ended(&pool, &profile) {
+    if said == SignInHeard::Works && !is_ended(&pool, &profile) {
         return;
     }
     if chats
@@ -54,10 +56,9 @@ pub fn heard(
     {
         return;
     }
-    if refused {
-        refused_on(&pool, &profile);
-    } else {
-        over(&pool, &profile);
+    match said {
+        SignInHeard::Refused => refused_on(&pool, &profile),
+        SignInHeard::Works => over(&pool, &profile),
     }
 }
 
@@ -71,7 +72,9 @@ fn drains(config: &Path, reached: Option<&str>) -> bool {
 }
 
 fn is_ended(pool: &str, profile: &str) -> bool {
-    ended().get(pool).is_some_and(|names| names.contains(profile))
+    ended()
+        .get(pool)
+        .is_some_and(|names| names.contains(profile))
 }
 
 /// `profile`'s sign-in on pool `pool` was refused: the window is told where that is new.

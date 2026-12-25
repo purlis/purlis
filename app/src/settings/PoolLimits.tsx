@@ -31,7 +31,7 @@ const ABOUT =
 
 /**
  * What Replace does, said before it does it (#4286, Q13): running chats carry on where they are,
- * and nothing stops them. Its sign-ins follow only once the old runner has drained.
+ * and nothing stops them. When its sign-ins move is `signInsMoveSaid`'s to say.
  */
 const REPLACE_SAID =
   "purlis makes a new runner held to this pool's limits, and new chats start there. Chats running now carry on on the old runner until they end: this interrupts none of them. If the old runner stops first, its chats end with it, and purlis keeps it until you bring their conversations back or discard them in Devices. Once the last one ends, purlis removes the old runner with what chats left in it. Until then both runners use this machine.";

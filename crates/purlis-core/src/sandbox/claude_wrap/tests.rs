@@ -646,12 +646,65 @@ fn a_chat_whose_folder_holds_its_config_folder_is_not_wrapped() {
     assert_eq!(refused, Err(claude_wrap::OVERLAP));
 }
 
+/// **A chat cannot keep a profile from renewing its sign-in after it ends** (#10438): it may make
+/// the locks, so it may leave one no renewal can take. A renewal's own lock, held or old, stays.
+#[test]
+fn a_renewal_s_lock_no_renewal_made_is_taken_out() {
+    let locks = [".oauth_refresh.lock", ".storage-write.lock"];
+    let home = tempfile::tempdir().expect("a folder");
+    let home = home.path();
+    let kept = home.join("kept");
+    std::fs::write(&kept, "kept").expect("a file");
+
+    for lock in locks {
+        let lock = home.join(lock);
+        let made = |ago: i64| {
+            std::fs::create_dir(&lock).expect("a lock");
+            let now = std::time::SystemTime::now();
+            let by = std::time::Duration::from_secs(ago.unsigned_abs());
+            let at = if ago < 0 { now + by } else { now - by };
+            std::fs::File::open(&lock)
+                .and_then(|lock| lock.set_modified(at))
+                .expect("its time");
+        };
+        for ago in [0, 3600] {
+            made(ago);
+            claude_wrap::no_planted_locks(home);
+            assert!(lock.is_dir(), "a renewal's own, of {ago} s ago");
+            std::fs::remove_dir(&lock).expect("let go");
+        }
+        made(-3600);
+        claude_wrap::no_planted_locks(home);
+        assert!(!lock.exists(), "of a time yet to come");
+
+        std::fs::create_dir_all(lock.join("b/c")).expect("a full one");
+        std::os::unix::fs::symlink(home, lock.join("b/link")).expect("a link");
+        claude_wrap::no_planted_locks(home);
+        assert!(!lock.exists(), "a full one");
+
+        std::fs::write(&lock, "").expect("a file");
+        claude_wrap::no_planted_locks(home);
+        assert!(!lock.exists(), "a file");
+    }
+
+    let owner = home.join(".oauth_refresh.lock.owner");
+    std::fs::write(&owner, "its own").expect("the owner's file");
+    claude_wrap::no_planted_locks(home);
+    assert!(owner.is_file());
+    std::fs::remove_file(&owner).expect("let go");
+    std::fs::create_dir_all(owner.join("b")).expect("a folder in its place");
+    claude_wrap::no_planted_locks(home);
+    assert!(!owner.exists());
+    assert!(kept.is_file(), "nothing is removed through a link");
+}
+
 #[test]
 fn a_chat_is_readied_by_purlis_before_the_wrap_and_keeps_what_the_file_held() {
     let place = place(FULL, true);
     let home = place.home.join("work");
     std::fs::create_dir_all(home.join("projects/-w")).expect("a folder");
     std::os::unix::fs::symlink("/etc", home.join("projects/-w/planted")).expect("a link");
+    std::fs::create_dir_all(home.join(".oauth_refresh.lock/planted")).expect("a planted lock");
     std::fs::write(
         home.join(claude_wrap::STATE_FILE),
         r#"{"oauthAccount":{"emailAddress":"a"},"projects":{"/x":{"allowedTools":[]}}}"#,
@@ -661,6 +714,7 @@ fn a_chat_is_readied_by_purlis_before_the_wrap_and_keeps_what_the_file_held() {
     claude_wrap::prepare(&wrap_of(&started(&place, &home)), cwd).expect("readied");
     assert!(home.join("todos").is_dir());
     assert!(!home.join("projects/-w/planted").is_symlink());
+    assert!(!home.join(".oauth_refresh.lock").exists());
     let state: serde_json::Value = serde_json::from_str(
         &std::fs::read_to_string(home.join(claude_wrap::STATE_FILE)).expect("it reads"),
     )

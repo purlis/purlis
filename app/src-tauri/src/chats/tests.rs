@@ -8617,7 +8617,11 @@ fn a_chat_refused_for_its_sign_in_names_its_profile_on_its_pool_until_a_turn_end
     };
 
     said(Event::StopFailure, false, ID);
-    assert_eq!(named(), Vec::<String>::new(), "another error is no sign-in's");
+    assert_eq!(
+        named(),
+        Vec::<String>::new(),
+        "another error is no sign-in's"
+    );
     said(Event::StopFailure, true, "a-nested-one");
     assert_eq!(named(), Vec::<String>::new(), "not its own harness's word");
     said(Event::StopFailure, true, ID);

@@ -423,10 +423,59 @@ fn written_in(home: &Path) -> String {
     )
 }
 
+/// **Takes out of the config folder `home` a renewal's lock that no renewal made** (#10438), which
+/// would keep every chat on the profile from renewing its sign-in for as long as it is there. A
+/// chat may make the locks, so it may leave one that Claude Code can neither take nor clear: a
+/// file, a folder with something in it, or one of a time yet to come. A lock as Claude Code makes
+/// it, an empty folder of now or before, is left alone: a chat may be renewing under it, and Claude
+/// Code clears an old one itself.
+pub fn no_planted_locks(home: &Path) {
+    for lock in [".oauth_refresh.lock", ".storage-write.lock"] {
+        let lock = home.join(lock);
+        let Ok(found) = std::fs::symlink_metadata(&lock) else {
+            continue;
+        };
+        let empty = || std::fs::read_dir(&lock).is_ok_and(|mut held| held.next().is_none());
+        let to_come = found.modified().is_ok_and(|made| {
+            made.duration_since(std::time::SystemTime::now())
+                .is_ok_and(|ahead| ahead > LOCK_AHEAD)
+        });
+        if !found.is_dir() || !empty() || to_come {
+            taken_out(&lock, &found);
+        }
+    }
+    // The file that says whose the lock is, which a folder of its name would keep from its place.
+    let owner = home.join(".oauth_refresh.lock.owner");
+    if let Ok(found) = std::fs::symlink_metadata(&owner)
+        && !found.is_file()
+    {
+        taken_out(&owner, &found);
+    }
+}
+
+/// How far ahead of this clock a lock's time may be, for a clock set back a little.
+const LOCK_AHEAD: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Removes `path`, found as `found`, with what is below it, following no link.
+fn taken_out(path: &Path, found: &std::fs::Metadata) {
+    let gone = if found.is_dir() {
+        std::fs::remove_dir_all(path)
+    } else {
+        std::fs::remove_file(path)
+    };
+    if let Err(why) = gone {
+        tracing::warn!(
+            "purlis: {} stays, and may keep Claude Code from renewing its sign-in: {why}",
+            path.display()
+        );
+    }
+}
+
 /// The chat's config folder, made ready before the wrap for a chat in `cwd`, which lets a chat
 /// make none of it, and only once the chat's line is built:
 /// - its folders, empty, where missing, and the folder itself readable by its owner alone;
 /// - in its folders, every link taken out, so nothing moved in with one stays;
+/// - a renewal's lock that no renewal made taken out ([`no_planted_locks`]);
 /// - in [`STATE_FILE`], which the chat never writes, what a chat could not save itself: that
 ///   this profile is past its first run, and that `cwd` is trusted, a folder the person moved
 ///   here themselves, whose project settings are screened all the same
@@ -463,6 +512,7 @@ pub(crate) fn prepare_within(
     for dir in HOME_DIRS {
         no_links_below(&home.join(dir));
     }
+    no_planted_locks(home);
     let state = wrap.state.clone().unwrap_or_else(|| home.join(STATE_FILE));
     let folder = super::real(cwd).display().to_string();
     rewritten_under_lock(&state, wait, |found| {

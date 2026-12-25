@@ -4,8 +4,8 @@
 //! pool of its own: what is held is the whole program's.
 
 use purlis_core::dockerpool::{ContainerId, Image, Made, Runner, User};
-use purlis_core::linkkey::{LinkKey, Pinned};
 use purlis_core::runners::{self, Pool, Set};
+use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 
 use super::*;
 
@@ -76,7 +76,11 @@ fn a_profile_taken_off_its_pool_or_a_pool_removed_is_not_named() {
 fn only_a_runner_kept_draining_is_told_apart() {
     let config = tempfile::tempdir().unwrap();
     let config = config.path();
-    runners::record_pool(config, &Pool::new("first", image('a'), Set::default()).unwrap()).unwrap();
+    runners::record_pool(
+        config,
+        &Pool::new("first", image('a'), Set::default()).unwrap(),
+    )
+    .unwrap();
     let (_, ours) = kept_as("desktop", 'f');
     let (old, old_answered) = kept_as("first", 'a');
     let (new, new_answered) = kept_as("first-fedcba98", 'b');
