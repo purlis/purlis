@@ -102,6 +102,14 @@ const TAKEN_OUT_AT_ONCE: usize = 256;
 /// the reads after it.
 const TAKEN_OUT_AT_AN_END: usize = 16 * 1024;
 
+/// The most of [`TAKEN_OUT_AT_AN_END`] one folder left behind has, so what can't be removed from one
+/// leaves some for those after it.
+const TAKEN_OUT_OF_ONE_LEFT_BEHIND: usize = 1024;
+
+/// How often one of the app's own two folders, or a chat's new one, is tried again where it is found
+/// locked: a chat at the sandbox's floor may lock the first two again as they are put back.
+const LOCKED_AGAIN_AT_MOST: usize = 5;
+
 /// How many folders deep what is no line is gone into: one deeper is first moved up to the top of
 /// what is being taken out, so a tree of any depth goes, with this many folders open at most.
 const DEEPEST: usize = 16;
@@ -244,19 +252,59 @@ fn make_in(dir: impl AsFd, name: &str) -> io::Result<()> {
 /// list are not as the app made it**. A Claude Code chat at the floor can change those of these two,
 /// which hold no chat's lines themselves; refused for it, every chat's lines would go unread from
 /// then on. No sandboxed chat can move either, or a folder above it, so its path names it throughout.
+///
+/// What a call can put back is, with no program run before the folder is handed on: a chat may lock
+/// it again meanwhile (#10395). A program is run only for an access list that is in the way, and the
+/// folder is then looked at again, [`LOCKED_AGAIN_AT_MOST`] times in all.
 fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
-    let opened = match at::folder_in(&dir, name) {
-        Err(why) if why.kind() != io::ErrorKind::PermissionDenied => return Err(why),
-        opened => opened.ok(),
-    };
-    // A folder itself, then, and no link, which does not open as one whatever it leads to.
-    let looked = rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW);
-    if matches!(looked, Err(rustix::io::Errno::ACCESS)) {
-        let_be_looked_at(path)?;
+    let mut changed = false;
+    for _ in 1..LOCKED_AGAIN_AT_MOST {
+        if let Put::Open(folder) = put_back(&dir, name, path, &mut changed)? {
+            if changed {
+                say_put_back();
+            }
+            return Ok(folder);
+        }
+        changed = true;
+        let_be_looked_at(path);
     }
-    let stat = match &opened {
-        Some(folder) => rustix::fs::fstat(folder)?,
-        None => rustix::fs::statat(&dir, name, AtFlags::SYMLINK_NOFOLLOW)?,
+    match put_back(&dir, name, path, &mut changed)? {
+        Put::Open(folder) | Put::Shut(Some(folder)) => Ok(folder),
+        Put::Shut(None) => Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a folder of the read-here spool stays locked",
+        )),
+    }
+}
+
+/// What [`put_back`] left one of the app's own two folders as.
+enum Put {
+    /// Open to its owner.
+    Open(OwnedFd),
+    /// Shut to its owner in some way still, by an access list or by a change made since; and the
+    /// folder, where it opens at all.
+    Shut(Option<OwnedFd>),
+}
+
+/// Puts the flags and the mode of the folder `name` in `dir`, at `path`, back as the app made them, by
+/// calls alone, and says in `changed` where one was not as it was made.
+fn put_back(dir: &impl AsFd, name: &str, path: &Path, changed: &mut bool) -> io::Result<Put> {
+    let denied = |why: &io::Error| why.kind() == io::ErrorKind::PermissionDenied;
+    // One that is a link does not open as a folder, whatever it leads to, and is refused here.
+    let folder = match at::folder_in(dir, name) {
+        Ok(folder) => Some(folder),
+        Err(why) if denied(&why) => None,
+        Err(why) => return Err(why),
+    };
+    let look = || rustix::fs::statat(dir, name, AtFlags::SYMLINK_NOFOLLOW);
+    let stat = match &folder {
+        Some(folder) => rustix::fs::fstat(folder),
+        None => look(),
+    };
+    let stat = match stat {
+        Ok(stat) => stat,
+        Err(rustix::io::Errno::ACCESS) => return Ok(Put::Shut(folder)),
+        Err(why) => return Err(why.into()),
     };
     if stat.st_uid != rustix::process::geteuid().as_raw() || !is_a_folder(&stat) {
         return Err(io::Error::new(
@@ -264,26 +312,53 @@ fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
             "a folder of the read-here spool is another user's",
         ));
     }
-    unflagged(&stat, path)?;
+    let mode = Mode::from_raw_mode(stat.st_mode as rustix::fs::RawMode);
+    let as_made = mode & (Mode::RWXU | Mode::RWXG | Mode::RWXO) == Mode::RWXU;
+    let opened = unflagged(&stat, path).and_then(|unflagged| {
+        *changed |= unflagged || !as_made;
+        match folder {
+            Some(folder) if as_made => Ok(folder),
+            Some(folder) => {
+                rustix::fs::fchmod(&folder, Mode::RWXU)?;
+                Ok(folder)
+            }
+            // Shut to its owner too. Never through a link; where the system cannot say that, it
+            // refuses, and so does this.
+            None => {
+                rustix::fs::chmodat(dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
+                at::folder_in(dir, name)
+            }
+        }
+    });
+    match opened {
+        Ok(folder) if reached(&folder) && look().is_ok() => Ok(Put::Open(folder)),
+        Ok(folder) => Ok(Put::Shut(Some(folder))),
+        Err(why) if denied(&why) => Ok(Put::Shut(None)),
+        Err(why) => Err(why),
+    }
+}
+
+/// Whether its owner may list, search and make things in the folder open at `folder`. Nothing says so
+/// of an access list that denies only removing what is there ([`take_out_of`]).
+fn reached(folder: &OwnedFd) -> bool {
     let all =
         rustix::fs::Access::READ_OK | rustix::fs::Access::WRITE_OK | rustix::fs::Access::EXEC_OK;
-    let reached = opened
-        .as_ref()
-        .is_some_and(|folder| rustix::fs::accessat(folder, ".", all, AtFlags::empty()).is_ok());
-    if !reached {
-        without_access_list(&stat, path)?;
+    rustix::fs::accessat(folder, ".", all, AtFlags::empty()).is_ok()
+}
+
+/// Says in the log that one of the app's own folders was put back, at most once a minute: a chat that
+/// keeps locking them fills no log.
+fn say_put_back() {
+    use std::time::Instant;
+    static SAID: std::sync::Mutex<Option<Instant>> = std::sync::Mutex::new(None);
+    let mut said = SAID.lock().unwrap_or_else(|held| held.into_inner());
+    if said.is_none_or(|at| at.elapsed() >= Duration::from_secs(60)) {
+        *said = Some(Instant::now());
+        tracing::warn!(
+            "purlis: a folder that holds chats' read-here lines was locked, or opened to others, and \
+             purlis put it back; a chat at the sandbox's floor can do that"
+        );
     }
-    let Some(folder) = opened else {
-        // Shut to its owner too. Never through a link; where the system cannot say that, it
-        // refuses, and so does this.
-        rustix::fs::chmodat(&dir, name, Mode::RWXU, AtFlags::SYMLINK_NOFOLLOW)?;
-        return at::folder_in(&dir, name);
-    };
-    let mode = Mode::from_raw_mode(stat.st_mode as rustix::fs::RawMode);
-    if mode & (Mode::RWXU | Mode::RWXG | Mode::RWXO) != Mode::RWXU {
-        rustix::fs::fchmod(&folder, Mode::RWXU)?;
-    }
-    Ok(folder)
 }
 
 /// Whether `path` still names the folder read as `stat`: asked before a change macOS makes by path
@@ -292,7 +367,8 @@ fn apps_own_in(dir: impl AsFd, name: &str, path: &Path) -> io::Result<OwnedFd> {
 fn still_at(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
     use std::os::unix::fs::MetadataExt;
     let there = std::fs::symlink_metadata(path)?;
-    if there.ino() == stat.st_ino && there.is_dir() {
+    let same = there.ino() == stat.st_ino && there.dev() == stat.st_dev as u64;
+    if same && there.is_dir() {
         Ok(())
     } else {
         Err(io::Error::other(
@@ -301,51 +377,51 @@ fn still_at(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
     }
 }
 
-/// Takes the flags that hold the folder at `path`, read as `stat`, from every change off it.
+/// Takes the flags that hold the folder at `path`, read as `stat`, from every change off it. Whether
+/// there were any.
 #[cfg(target_os = "macos")]
-fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
+fn unflagged(stat: &rustix::fs::Stat, path: &Path) -> io::Result<bool> {
     use nix::sys::stat::FileFlag;
     let held = (FileFlag::UF_IMMUTABLE | FileFlag::UF_APPEND).bits();
     if stat.st_flags & held == 0 {
-        return Ok(());
+        return Ok(false);
     }
     still_at(stat, path)?;
-    nix::unistd::chflags(path, FileFlag::from_bits_retain(stat.st_flags & !held))
-        .map_err(io::Error::from)
+    nix::unistd::chflags(path, FileFlag::from_bits_retain(stat.st_flags & !held))?;
+    Ok(true)
 }
 
-/// Takes off the folder at `path` what keeps its owner from its attributes, which only an access list
-/// does (#10395): its flags first, since a folder held by one keeps its list. Both calls are its
-/// owner's to make whatever the list denies, and fail on another user's folder.
+/// Takes the access list off the folder at `path`. One may deny its owner even the folder's attributes,
+/// so its flags can't be read, and a folder held by one keeps its list: all of them go first then, of
+/// which the app sets none. Both are its owner's to do whatever the list denies, and fail on another
+/// user's folder. What failed shows as the folder is next looked at ([`put_back`]).
 #[cfg(target_os = "macos")]
-fn let_be_looked_at(path: &Path) -> io::Result<()> {
-    nix::unistd::chflags(path, nix::sys::stat::FileFlag::empty())?;
-    unlisted(path)
+fn let_be_looked_at(path: &Path) {
+    match std::fs::symlink_metadata(path) {
+        Ok(there) if !there.is_dir() => return,
+        Ok(_) => {}
+        Err(_) => {
+            let _ = nix::unistd::chflags(path, nix::sys::stat::FileFlag::empty());
+        }
+    }
+    unlisted(path);
 }
 
-/// Elsewhere nothing keeps a folder's owner from its attributes.
+/// Elsewhere the mode, put back, bounds every list.
 #[cfg(not(target_os = "macos"))]
-fn let_be_looked_at(_path: &Path) -> io::Result<()> {
-    Ok(())
-}
+fn let_be_looked_at(_path: &Path) {}
 
 /// Only macOS lets a file's owner hold it so.
 #[cfg(not(target_os = "macos"))]
-fn unflagged(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
-    Ok(())
-}
-
-/// Takes the access list off the folder at `path`, read as `stat`.
-#[cfg(target_os = "macos")]
-fn without_access_list(stat: &rustix::fs::Stat, path: &Path) -> io::Result<()> {
-    still_at(stat, path)?;
-    unlisted(path)
+fn unflagged(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<bool> {
+    Ok(false)
 }
 
 /// Takes the access list off the folder at `path`: by the system's own `chmod`, since no safe call
 /// does. Not with its `-h`, which opens the folder first and so fails on a list that denies reading it.
+/// Whether it did.
 #[cfg(target_os = "macos")]
-fn unlisted(path: &Path) -> io::Result<()> {
+fn unlisted(path: &Path) -> bool {
     use std::process::Stdio;
     let mut chmod = std::process::Command::new("/bin/chmod");
     chmod
@@ -354,20 +430,13 @@ fn unlisted(path: &Path) -> io::Result<()> {
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
-    if crate::forklock::status(&mut chmod)?.success() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
-            io::ErrorKind::PermissionDenied,
-            "the access list of a folder of the read-here spool could not be taken off",
-        ))
-    }
+    crate::forklock::status(&mut chmod).is_ok_and(|status| status.success())
 }
 
 /// Elsewhere the mode, put back, bounds every list.
 #[cfg(not(target_os = "macos"))]
-fn without_access_list(_stat: &rustix::fs::Stat, _path: &Path) -> io::Result<()> {
-    Ok(())
+fn unlisted(_path: &Path) -> bool {
+    false
 }
 
 /// Whether `stat` is a folder's.
@@ -393,26 +462,54 @@ fn above(spool: &Path) -> io::Result<(OwnedFd, &str)> {
 /// through its handle, and refused where it is a link. The folder of an earlier
 /// start of the same chat is left: that run may go on until this one has taken its place, and
 /// both go as the chat ends ([`ended`]).
+///
+/// Tried [`LOCKED_AGAIN_AT_MOST`] times where a folder was locked again on the way. A chat at the
+/// floor that locks one over and over, with nothing between, can still keep it from being made: the
+/// start then has no folder, which its caller says.
 pub fn ready(spool: &Path, root: &Path, chat: &str, key: &PromptSalt) -> io::Result<PathBuf> {
     let name = folder_name(chat, key)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "it names no chat"))?;
     if let Some(parent) = spool.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let (parent, spool_name) = above(spool)?;
-    let project = project_in(spool, root);
     let clone = crate::plane::CloneKey::of(root);
+    let project = project_in(spool, root);
+    let mut tries = 1;
+    loop {
+        match made(spool, clone.as_str(), &project, &name) {
+            Err(why)
+                if why.kind() == io::ErrorKind::PermissionDenied
+                    && tries < LOCKED_AGAIN_AT_MOST =>
+            {
+                tries += 1;
+            }
+            done => return done.map(|()| project.join(&name)),
+        }
+    }
+}
+
+/// One try of [`ready`]: the folder `name`, in the folder `project` named `clone`, in `spool`.
+fn made(spool: &Path, clone: &str, project: &Path, name: &str) -> io::Result<()> {
+    let (parent, spool_name) = above(spool)?;
     make_in(&parent, spool_name)?;
-    // Of any access list, too, before a folder is made in either (#10395): one that denies only what is
-    // made there leaves them open, and would shut the new folder to the chat and to the app.
     let opened = apps_own_in(&parent, spool_name, spool)?;
-    without_access_list(&rustix::fs::fstat(&opened)?, spool)?;
-    make_in(&opened, clone.as_str())?;
-    let held = apps_own_in(&opened, clone.as_str(), &project)?;
-    without_access_list(&rustix::fs::fstat(&held)?, &project)?;
-    make_in(&held, &name)?;
-    private_in(&held, &name)?;
-    Ok(project.join(name))
+    make_in(&opened, clone)?;
+    let held = apps_own_in(&opened, clone, project)?;
+    make_in(&held, name)?;
+    // Once it is made: a program run before would leave a chat the time to lock the folders above
+    // again. A list there may deny nothing but what is made in them, so the new folder has it too,
+    // and no chat may change that one's yet. Its own first.
+    for path in [&project.join(name), project, spool] {
+        unlisted(path);
+    }
+    if reached(&private_in(&held, name)?) {
+        Ok(())
+    } else {
+        Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "a chat's new read-here folder is shut to its owner",
+        ))
+    }
 }
 
 /// **Which persona a chat runs as**, by the app's own record of its start ([`keep_started_as`]).
@@ -862,9 +959,10 @@ fn drain_of(
     if !others.is_empty() {
         let mut most = NO_CHATS_TAKEN_OUT_AT_ONCE;
         let mut left = 0;
+        let mut listed = true;
         for name in &others {
             // What is there still once `most` ran out only waits for the next read.
-            if !take_out(&held, name, &mut most, None) && most > 0 {
+            if !take_out_of(&held, project, name, &mut most, &mut listed) && most > 0 {
                 left += 1;
             }
         }
@@ -913,17 +1011,26 @@ pub fn ended(
         return Ok(drained);
     };
     let mut most = TAKEN_OUT_AT_AN_END;
+    let mut listed = true;
     for name in folders.iter().filter(|name| chat_of(name).is_some()) {
-        goes(&held, keys, name, &mut most);
+        goes(&held, project, keys, name, &mut most, &mut listed);
     }
     Ok(drained)
 }
 
-/// The folder `name` of the project's folder open at `held`, and then the record of its start. One
-/// that holds more than `most` names is emptied that far, and goes as one [`left_behind`].
-fn goes(held: &OwnedFd, keys: &Path, name: &str, most: &mut usize) {
+/// The folder `name` of the project's folder `project`, open at `held`, and then the record of its
+/// start. One that holds more than `most` names is emptied that far, and goes as one [`left_behind`].
+/// `listed` is [`take_out_of`]'s.
+fn goes(
+    held: &OwnedFd,
+    project: &Path,
+    keys: &Path,
+    name: &str,
+    most: &mut usize,
+    listed: &mut bool,
+) {
     if let Ok(raw) = CString::new(name)
-        && take_out(held, &raw, most, None)
+        && take_out_of(held, project, &raw, most, listed)
     {
         let _ = std::fs::remove_file(started_as_file(keys, name));
     }
@@ -943,6 +1050,7 @@ pub fn left_behind(
     };
     let now = std::time::SystemTime::now();
     let mut most = TAKEN_OUT_AT_AN_END;
+    let mut listed = true;
     for (name, chat) in project_held(&held, keys, None)?.chats {
         if known(&chat, start_kept(keys, &name).and_then(|start| start.chat)) {
             continue;
@@ -953,7 +1061,23 @@ pub fn left_behind(
             .and_then(|at| now.duration_since(at).ok())
             .is_some_and(|age| age < LEFT_BEHIND_AFTER);
         if !lately {
-            goes(&held, keys, &name, &mut most);
+            let its = most.min(TAKEN_OUT_OF_ONE_LEFT_BEHIND);
+            let mut unused = its;
+            goes(&held, project, keys, &name, &mut unused, &mut listed);
+            most -= its - unused;
+        }
+    }
+    // The record of a start whose folder is gone, which nothing else removes.
+    for (name, _) in starts_kept(keys) {
+        let record = started_as_file(keys, &name);
+        let old = std::fs::symlink_metadata(&record)
+            .and_then(|record| record.modified())
+            .is_ok_and(|at| {
+                now.duration_since(at)
+                    .is_ok_and(|age| age >= LEFT_BEHIND_AFTER)
+            });
+        if old && matches!(at::entry_in(&held, &name), Ok(None)) {
+            let _ = std::fs::remove_file(record);
         }
     }
     Ok(())
@@ -1014,6 +1138,25 @@ impl Found {
             }
         }
     }
+}
+
+/// [`take_out`] of `name` from the project's folder `project`, open at `held`. Where that fails, the
+/// folder's own access list may deny it, which nothing says before (#10395): it is taken off, once for
+/// a read, and the removal tried again. `listed` is whether it may still have one.
+fn take_out_of(
+    held: &OwnedFd,
+    project: &Path,
+    name: &CStr,
+    most: &mut usize,
+    listed: &mut bool,
+) -> bool {
+    if take_out(held, name, most, None) {
+        return true;
+    }
+    if *most == 0 || !std::mem::take(listed) {
+        return false;
+    }
+    unlisted(project) && take_out(held, name, most, None)
 }
 
 /// Takes `name` out of the folder open at `dir`, with what it holds where it is a folder, each

@@ -9,16 +9,23 @@ sandbox allows".*
   the chat's own folder is below both. Such a chat can set their mode, their flags and their access
   list. The full sandbox refuses it all three.
   - The app runs outside every chat's sandbox and owns both folders. Before it reads one, and before it
-    makes a chat's folder in one, it clears the flags that hold it, takes off an access list that keeps
-    its owner out, and sets the mode to 0700. A list may deny the owner even the folder's attributes, so
-    that is undone before the folder is looked at. As it makes a chat's folder it takes any list off,
-    since one that denies only what is made there would shut the new folder.
+    makes a chat's folder in one, it clears the flags that hold it, sets the mode to 0700, and takes off
+    an access list that keeps its owner out, one that denies even the folder's attributes too. A list
+    that denies only removals shows once a removal fails, and is taken off then. A chat's new folder may
+    have inherited a list, so any is taken off it before the chat starts.
   - The mode is set through the folder's handle where it opens. The flags and the list are changed by
     path, since no safe call does it by handle, and only after the name was opened as a folder itself,
-    never a link. No sandboxed chat can move either folder or one above it, so the path names it still.
-    A folder of another user's is refused.
-  - A chat can lock them again after. That costs the next read one more repair and hides no line, since
-    every read and every start does this first.
+    never a link. No sandboxed chat can move either folder or one above it, so the path names it still:
+    Claude Code pins every folder above a denied path, which its sandbox run in CI tries. A folder of
+    another user's is refused.
+  - **This undoes a lock, and does not prevent one.** A chat can lock them again after, and the next read
+    or start undoes it again, up to five times in one, with a line in the app's log at most once a
+    minute. A chat that locks one over and over with nothing between can keep the app out for as long as
+    it runs: lines wait, a line still unread when its chat ends may be lost, and a chat started meanwhile
+    may have no folder, which the log says. More tries do not change that: against such a loop, trying
+    for a tenth of a second made the folder in fewer than one in five attempts.
+  - The app's data folder above the two is not put back at all. A floor chat that shuts it stops more of
+    the app than this spool, as before.
   - Considered and not done: writing the floor's one `allowWrite` entry, `/`, as globs for every name
     beside the way to the spool. It would refuse the change itself. It would also add about 15 KB to
     rules whose length has kept commands from starting before, and refuse a floor chat a change of mode

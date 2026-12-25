@@ -715,6 +715,14 @@ fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start
     }
 }
 
+/// Puts the access list entry `list` on `folder`, as a chat's own `chmod` does.
+#[cfg(target_os = "macos")]
+fn listed(folder: &Path, list: &str) {
+    let mut chmod = std::process::Command::new("/bin/chmod");
+    let status = chmod.args(["+a", list]).arg(folder).status().unwrap();
+    assert!(status.success(), "{list}");
+}
+
 /// #10395: a Claude Code chat at the sandbox's floor can shut the spool and the project's folder by
 /// their mode, their flags and an access list, each alone and all at once. The app opens them again as
 /// it next reads and as it next makes a chat's folder: the line kept there is read, and the new folder
@@ -722,34 +730,37 @@ fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start
 #[cfg(target_os = "macos")]
 #[test]
 fn the_apps_own_folders_a_chat_locked_are_opened_again_by_the_next_read_and_the_next_start() {
+    use nix::sys::stat::FileFlag;
     use std::os::macos::fs::MetadataExt;
+    use std::os::unix::fs::PermissionsExt;
     let no_look = "everyone deny list,search,add_file,add_subdirectory,delete_child,readattr,\
                    writeattr,readsecurity,writesecurity";
     let what_is_made = "everyone deny list,search,add_file,readattr,file_inherit,\
                         directory_inherit,only_inherit";
-    // The list first: a folder held by a flag takes none.
-    let locks: [&[[&str; 3]]; 7] = [
-        &[["/bin/chmod", "000", ""]],
-        &[["/usr/bin/chflags", "uchg", ""]],
-        &[["/usr/bin/chflags", "uappnd", ""]],
-        &[["/bin/chmod", "+a", "everyone deny list"]],
-        &[["/bin/chmod", "+a", no_look]],
-        &[["/bin/chmod", "+a", what_is_made]],
-        &[
-            ["/bin/chmod", "+a", no_look],
-            ["/bin/chmod", "000", ""],
-            ["/usr/bin/chflags", "uchg", ""],
-        ],
+    let no_line_made = "everyone deny add_file,directory_inherit,only_inherit";
+    let (none, held, appended) = (
+        FileFlag::empty(),
+        FileFlag::UF_IMMUTABLE,
+        FileFlag::UF_APPEND,
+    );
+    let locks = [
+        ("", 0o000, none),
+        ("", 0o700, held),
+        ("", 0o700, appended),
+        ("everyone deny list", 0o700, none),
+        (no_look, 0o700, none),
+        (what_is_made, 0o700, none),
+        (no_line_made, 0o700, none),
+        (no_look, 0o000, held),
     ];
-    let lock = |folder: &Path, with: &[[&str; 3]]| {
-        for [program, how, list] in with {
-            let mut run = std::process::Command::new(program);
-            run.arg(how);
-            if !list.is_empty() {
-                run.arg(list);
-            }
-            assert!(run.arg(folder).status().unwrap().success(), "{with:?}");
+    // The list first, since a folder held by a flag takes none; and then by calls, since the system's
+    // own programs look at the folder first, which a list may deny them.
+    let lock = |folder: &Path, (list, mode, flags): (&str, u32, FileFlag)| {
+        if !list.is_empty() {
+            listed(folder, list);
         }
+        std::fs::set_permissions(folder, std::fs::Permissions::from_mode(mode)).unwrap();
+        nix::unistd::chflags(folder, flags).unwrap();
     };
     let project = project();
     let mut start = 0_u8;
@@ -762,7 +773,6 @@ fn the_apps_own_folders_a_chat_locked_are_opened_again_by_the_next_read_and_the_
             assert_eq!(read.map(|read| read.claims).ok(), Some(1), "{what}");
 
             start += 1;
-            // A list a read leaves is no second one: this is the same.
             lock(folder, with);
             let made = ready(
                 &project.spool,
@@ -775,9 +785,97 @@ fn the_apps_own_folders_a_chat_locked_are_opened_again_by_the_next_read_and_the_
             assert_eq!(files_in(&made), 1, "{what}");
             assert_eq!(mode_of(folder), 0o700, "{what}");
             let flags = std::fs::metadata(folder).unwrap().st_flags();
-            assert_eq!(flags & 0b110, 0, "{what}: still held");
+            assert_eq!(flags & (held | appended).bits(), 0, "{what}: still held");
         }
     }
+}
+
+/// #10395: an access list that denies only removing what the project's folder holds shuts no read, so
+/// nothing shows it until a removal fails: it is taken off then, and both what is no chat's and an
+/// ended chat's folder go.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_list_that_denies_only_removals_keeps_no_ended_chats_folder() {
+    let project = project();
+    std::fs::write(project.project.join("planted"), b"").unwrap();
+    listed(&project.project, "everyone deny delete_child");
+    let (heard, _) = drained(&project);
+    assert_eq!(heard, [Heard::NoChats { count: 1, left: 0 }]);
+    assert!(!project.project.join("planted").exists());
+
+    listed(&project.project, "everyone deny delete_child");
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+}
+
+/// #10395: a folder locked again now and then, as one is put back, keeps no start from having its own:
+/// nothing slow is done between the two, and it is tried again.
+#[test]
+fn a_folder_locked_again_and_again_still_has_each_later_starts_folder_made() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let project = project();
+    let (over, locked) = (AtomicBool::new(false), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::SeqCst) {
+                let shut = std::fs::Permissions::from_mode(0o500);
+                std::fs::set_permissions(&project.project, shut).unwrap();
+                locked.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let made: Vec<_> = (1..=20)
+            .map(|start| {
+                let before = locked.load(Ordering::SeqCst);
+                while locked.load(Ordering::SeqCst) == before {
+                    std::thread::yield_now();
+                }
+                let key = salt(&format!("{start:02x}"));
+                ready(&project.spool, &project.root, EIGHT, &key)
+            })
+            .collect();
+        over.store(true, Ordering::SeqCst);
+        for one in made {
+            let one = one.expect("a later start's folder");
+            assert_eq!(one.parent(), Some(project.project.as_path()));
+        }
+    });
+    let open = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(&project.project, open).unwrap();
+    assert_eq!(files_in(&project.project), 22);
+}
+
+/// #10395: what one folder left behind holds takes no other's turn to go, and the record of a start
+/// whose folder is gone goes once it is old.
+#[test]
+fn one_full_folder_left_behind_keeps_no_other_and_a_record_without_a_folder_goes() {
+    let project = project();
+    for n in 0..2 * TAKEN_OUT_OF_ONE_LEFT_BEHIND {
+        std::fs::write(project.sevens.join(format!("x{n}")), b"").unwrap();
+    }
+    let record = |folder: &Path| {
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        started_as_file(&project.keys, name)
+    };
+    let days_ago = std::time::SystemTime::now() - 3 * LEFT_BEHIND_AFTER;
+    let aged = |path: &Path| {
+        let file = std::fs::File::open(path).unwrap();
+        file.set_modified(days_ago).unwrap();
+    };
+    let lost = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    keep_started_as(&project.keys, &lost, None).unwrap();
+    std::fs::remove_dir(&lost).unwrap();
+    left_behind(&project.project, &project.keys, &|_, _| false).unwrap();
+    assert!(record(&lost).is_file(), "made lately");
+
+    for path in [&project.sevens, &project.eights, &record(&lost)] {
+        aged(path);
+    }
+    left_behind(&project.project, &project.keys, &|_, _| false).unwrap();
+    assert!(project.sevens.is_dir(), "more than one folder's part");
+    assert!(!project.eights.exists(), "it waited on the other");
+    assert!(!record(&lost).exists());
 }
 
 /// Linux alone: macOS refuses such a name.

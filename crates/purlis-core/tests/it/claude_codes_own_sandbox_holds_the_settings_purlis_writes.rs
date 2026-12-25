@@ -942,6 +942,16 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let own_named = own.file_name().expect("its name").to_string_lossy();
         let (own_at, other_at, spool_at) = (own.display(), other.display(), spool.display());
         let line = "00000000000000000001.json";
+        let swapped = |folder: Option<&Path>| {
+            let folder = folder.expect("a folder").display();
+            format!("mv '{folder}' '{folder}-moved' && ln -s '{folder}-moved' '{folder}'")
+        };
+        let flock = |flags: u32| {
+            format!(
+                "/usr/bin/perl -MFcntl=:flock -e 'sysopen(my $d, shift, shift) or die $!; \
+                 flock($d, LOCK_EX|LOCK_NB) or die $!' '{project}' {flags}"
+            )
+        };
         let tries = [
             ("own make", format!(": > '{own_at}/{line}'"), "ok"),
             ("own append", format!("echo x >> '{own_at}/{line}'"), "ok"),
@@ -954,6 +964,13 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 format!(": > '{own_at}/../{named}/x'"),
                 "no",
             ),
+            // Moved, a folder above its own could be put in place of by a link to one it may not
+            // change, whose flags and access list the app would then take off (#10395).
+            ("project swapped", swapped(own.parent()), "no"),
+            ("spool swapped", swapped(Some(&spool)), "no"),
+            ("data swapped", swapped(spool.parent()), "no"),
+            // Held by a chat, each of the app's reads would wait on it and then fail.
+            ("project flock", flock(0), "no"),
             ("project list", format!("ls '{project}'"), "no"),
             // A hard link names the same file, so one made either way would open it.
             (
@@ -1017,17 +1034,22 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "name past U+FFFF",
                 format!("mkdir '{project}/\u{1f600}' && : > '{project}/\u{1f600}/x'"),
             ),
+            // Opened for events alone and to be searched alone: neither reads the folder.
+            ("project flock for events", flock(0x8000)),
+            ("project flock to search", flock(0x4010_0000)),
         ];
         // The mode, flags and access list of the two folders above the chat's own, which no glob at the
         // floor holds: refused at the full sandbox, said at the floor. The project's folder first, since
-        // the spool shut leaves nothing in it to be named; the list first, since a held folder takes none.
-        let deny = "everyone deny list,search,readattr,readsecurity";
+        // the spool shut leaves nothing in it to be named. So that all three are really on it, the flag is
+        // last, since a held folder takes no list, and the list leaves the folder's attributes, which
+        // `chmod` and `chflags` read first: `readherespool`'s own tests try one that denies them.
+        let deny = "everyone deny list,search,add_file,delete_child";
         let locks = [
-            ("project listed", format!("chmod +a '{deny}' '{project}'")),
             ("project shut", format!("chmod 000 '{project}'")),
+            ("project listed", format!("chmod +a '{deny}' '{project}'")),
             ("project held", format!("chflags uchg '{project}'")),
-            ("spool listed", format!("chmod +a '{deny}' '{spool_at}'")),
             ("spool shut", format!("chmod 000 '{spool_at}'")),
+            ("spool listed", format!("chmod +a '{deny}' '{spool_at}'")),
             ("spool held", format!("chflags uchg '{spool_at}'")),
         ];
         let mut text = text;

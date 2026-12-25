@@ -9354,7 +9354,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   with that key whether the line may name keys of the vault it names. No file, or one that does not
   read or whose key does not name the folder, and no line in that folder counts. A folder is found by
   its file here first, then by a listing. As the project opens, a key kept for a chat the reopen record
-  does not hold keeps the folders whose file has that chat's number, and those whose file has none.
+  does not hold keeps the folders whose file has that chat's number, and those whose file has none. A
+  file whose folder is gone goes then too, once it is a day old.
 - **Tier:** Clone state, transient — like `keys.json` beside it, it holds a key that signs one chat's
   lines and nothing else. Deleting it only drops the lines not yet read.
 - **Written by:** whoever makes the folder, before the chat runs (`hoststart::read_here_folder`,
