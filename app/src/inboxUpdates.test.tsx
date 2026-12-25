@@ -17,9 +17,9 @@ import type {
 import { needSays } from "./chatState";
 import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
+import { KEPT_FOR_MS } from "./inboxRules";
 import {
   INBOX_UPDATE_KEPT,
-  KEPT_FOR_MS,
   KIND_SAID,
   LIVE,
   arrivedUpdates,

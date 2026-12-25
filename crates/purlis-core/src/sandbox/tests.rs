@@ -2063,6 +2063,21 @@ fn a_chat_cannot_read_or_write_the_phone_records_or_the_route_setting() {
     }
 }
 
+/// A native SSH host's forge credentials (#10267) are the host's alone to use: a chat neither
+/// reads, writes nor replaces the folder that holds them, under every name the config home has.
+#[test]
+fn a_chat_cannot_read_or_write_the_forge_credentials_of_its_native_host() {
+    for os in [Os::Linux, Os::MacOs] {
+        let (_plane, denied) = denied_with(None, os);
+        let held = paths(&denied, Class::HumanPowers, Access::ReadWrite);
+        for config in ["purlis", "charter"] {
+            let folder = std::path::PathBuf::from(format!("/nonexistent-home/op/.config/{config}"))
+                .join(crate::machine::FORGE_HOST_DIR);
+            assert!(held.contains(&folder), "{os:?}: {}", folder.display());
+        }
+    }
+}
+
 /// A pool's code settings (D3, R-015) are the person's alone to set: a chat neither reads,
 /// writes nor replaces `pool-code.json`, under every name the config home has. The file is denied
 /// reading and writing, and the folder that holds it is denied writing, so no rename over it
@@ -2107,6 +2122,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             // The phones paired with this machine (#9758).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/forge-host"),
             // The runners this desktop pinned (#2525).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners.json"),
             // The kept answers about pools (#3409), and their lock.
@@ -2133,6 +2150,8 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/peers.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/phones.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/route.json"),
+            // The forge credentials a native SSH host holds (#10267).
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/forge-host"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners.json"),
             // The kept answers about pools (#3409), and their lock.
             std::path::PathBuf::from(
@@ -7799,6 +7818,7 @@ fn asked(how: Asking, asker: Option<&str>) -> Made {
 fn asked_by(how: Asking, above: &[Option<&str>]) -> Made {
     Made::Asked {
         how,
+        from_a_phone: false,
         above: Some(above.iter().map(|one| one.map(str::to_owned)).collect()),
     }
 }
@@ -7964,10 +7984,12 @@ fn a_start_that_does_not_say_how_it_was_made_or_who_asked_never_turns_the_sandbo
     personal::set_by_you(plane.path(), None, Some(personal::Choice::Off)).unwrap();
     let unknown = Made::Asked {
         how: Asking::Handoff,
+        from_a_phone: false,
         above: None,
     };
     let empty = Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above: Some(Vec::new()),
     };
     for made in [Made::Unnamed, unknown, empty] {
@@ -7981,6 +8003,135 @@ fn a_start_that_does_not_say_how_it_was_made_or_who_asked_never_turns_the_sandbo
             "{made:?}: {decided:?}"
         );
     }
+}
+
+#[test]
+fn a_chat_started_from_a_phone_is_sandboxed_whatever_level_the_person_or_the_project_chose() {
+    // The person's own `off`, and a project whose own level is no sandbox, once accepted.
+    let theirs = plane_with_local("[sandbox]\nlevel = \"off\"\n");
+    personal::set_by_you(theirs.path(), None, Some(personal::Choice::Off)).unwrap();
+    let projects = team_off_accepted("");
+    for plane in [&theirs, &projects] {
+        assert!(
+            matches!(
+                decided_made(plane.path(), None, &Made::Window),
+                Ok(Some(Decided::Unsandboxed(_)))
+            ),
+            "the window's start has no sandbox here"
+        );
+        let decided = decided_made(plane.path(), None, &Made::Phone);
+        assert!(sandboxed(&decided), "{decided:?}");
+    }
+}
+
+#[test]
+fn a_chat_started_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
+    // Neither the floor's "starts as before" nor a system with no backend starts it.
+    for said in ["schema = 1\n", "[sandbox]\nmode = \"on\"\n"] {
+        let plane = plane_saying(said);
+        let decided = |made: &Made| {
+            decide_granted(
+                Harness::ClaudeCode,
+                plane.path(),
+                &machine(Os::Windows),
+                &|_| false,
+                &Person {
+                    opt_out: None,
+                    level_as: None,
+                    made,
+                },
+                None,
+                &grant::Grants::default(),
+            )
+        };
+        assert!(
+            matches!(
+                decided(&Made::Window),
+                Ok(Some(Decided::Floorless(_) | Decided::Unsandboxed(_)))
+            ),
+            "{said}"
+        );
+        let Err(refused) = decided(&Made::Phone) else {
+            panic!("{said}: it started");
+        };
+        let why = refused.to_string();
+        assert!(why.contains("only in the sandbox"), "{why}");
+        assert!(why.ends_with("Nothing was started."), "{why}");
+    }
+}
+
+/// Asked for, as `how`, by a chat that came from the person's phone.
+fn asked_from_a_phone(how: Asking, above: Option<Vec<Option<String>>>) -> Made {
+    Made::Asked {
+        how,
+        above,
+        from_a_phone: true,
+    }
+}
+
+#[test]
+fn a_chat_asked_for_by_one_from_a_phone_is_sandboxed_as_that_one_is() {
+    let theirs = plane_with_local("[sandbox]\nlevel = \"off\"\n");
+    personal::set_by_you(theirs.path(), None, Some(personal::Choice::Off)).unwrap();
+    let projects = team_off_accepted("");
+    for plane in [&theirs, &projects] {
+        assert!(
+            matches!(
+                decided_made(plane.path(), None, &asked(Asking::Dispatch, None)),
+                Ok(Some(Decided::Unsandboxed(_)))
+            ),
+            "one the window's chat asked for has no sandbox here"
+        );
+        for how in [Asking::Dispatch, Asking::Handoff] {
+            for above in [Some(vec![None]), Some(vec![None, None]), None] {
+                let made = asked_from_a_phone(how, above);
+                assert_eq!(
+                    level_of(&decided_made(plane.path(), None, &made)),
+                    level_of(&decided_made(plane.path(), None, &Made::Phone)),
+                    "{made:?}"
+                );
+                assert!(sandboxed(&decided_made(plane.path(), None, &made)));
+            }
+        }
+    }
+}
+
+#[test]
+fn a_chat_from_a_phone_runs_at_the_projects_own_level_where_that_is_stricter_than_the_persons() {
+    // The project's own level is the full sandbox, and the person's, confirmed, is the floor.
+    let plane = plane_with_local("[sandbox]\nlevel = \"floor\"\n");
+    personal::set_by_you(plane.path(), None, Some(personal::Choice::Floor)).unwrap();
+    let level = |made: &Made| level_of(&decided_made(plane.path(), None, made));
+
+    assert_eq!(level(&Made::Window), Some(Level::Floor), "the person's own");
+    assert_eq!(level(&Made::Phone), Some(Level::Full));
+    for how in [Asking::Dispatch, Asking::Handoff] {
+        let made = asked_from_a_phone(how, Some(vec![None]));
+        assert_eq!(level(&made), Some(Level::Full), "{how:?}");
+    }
+}
+
+#[test]
+fn a_chat_asked_for_by_one_from_a_phone_is_refused_where_the_sandbox_cannot_be_applied() {
+    let plane = plane_saying("schema = 1\n");
+    let made = asked_from_a_phone(Asking::Dispatch, Some(vec![None]));
+    let decided = decide_granted(
+        Harness::ClaudeCode,
+        plane.path(),
+        &machine(Os::Windows),
+        &|_| false,
+        &Person {
+            opt_out: None,
+            level_as: None,
+            made: &made,
+        },
+        None,
+        &grant::Grants::default(),
+    );
+    assert!(
+        matches!(decided, Err(NotStarted::FromAPhone(_))),
+        "{decided:?}"
+    );
 }
 
 #[test]
@@ -8386,6 +8537,7 @@ fn a_chat_asked_for_through_a_chain_purlis_cannot_read_never_starts_lower_than_t
     personal::set_by_you(plane.path(), Some("qa"), Some(personal::Choice::Floor)).unwrap();
     let unread = Made::Asked {
         how: Asking::Dispatch,
+        from_a_phone: false,
         above: None,
     };
     for made in [unread, Made::Unnamed] {

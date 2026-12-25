@@ -340,6 +340,7 @@ async fn the_page_is_handed_what_the_chats_tab_needs_and_the_projects_a_change_b
             moved: Moved::Projects(vec![ProjectShown {
                 project: "p2".into(),
                 name: Some("site".into()),
+                starts: false,
             }]),
         };
         write_frame(&mut io, &FromHome::Change(Box::new(change))).await;
@@ -498,6 +499,41 @@ async fn an_answer_to_an_ask_as_it_no_longer_stands_is_not_made() {
     assert_eq!(client.make(&late_send), Err(NotMade::Changed), "a turn came since");
     let stop = serde_json::json!({ "stop": { "chat": "c1", "run": "r0" } }).to_string();
     assert_eq!(client.make(&stop), Err(NotMade::Gone), "a stop never ends a later run");
+}
+
+#[tokio::test]
+async fn a_chat_is_started_only_in_a_project_the_home_says_takes_one_and_on_some_words() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in(home_end, &home_identity).await.expect("proved");
+        let _ = read_frame(&mut io).await;
+        let shown = |project: &str, name: &str, starts: bool| ProjectShown {
+            project: project.into(),
+            name: Some(name.into()),
+            starts,
+        };
+        let mut first = snapshot(7);
+        first.projects = vec![shown("p1", "shop", true), shown("p2", "site", false)];
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(first))).await;
+        io
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let start = |project: &str, words: &str| {
+        serde_json::json!({ "start_chat": { "project": project, "words": words } }).to_string()
+    };
+
+    let prepared = client.make(&start("p1", "Fix the footer.")).unwrap();
+
+    assert!(prepared.needs_unlock, "a start needs the phone's unlock");
+    assert_eq!(prepared.reason, "Start a chat in shop: Fix the footer.");
+    assert_eq!(client.send(prepared.action, None), Err(NotMade::Unsigned));
+    let refused = |project, words| client.make(&start(project, words));
+    assert_eq!(refused("p2", "Go."), Err(NotMade::NotOffered));
+    assert_eq!(refused("p1", " \n"), Err(NotMade::NotOffered));
+    assert_eq!(refused("p9", "Go."), Err(NotMade::Gone));
 }
 
 #[tokio::test]

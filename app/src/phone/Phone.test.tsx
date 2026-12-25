@@ -9,19 +9,35 @@ import { act, cleanup, render, screen, waitFor, within } from "@testing-library/
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
-import type { Acted, Ask, Home, KeptAnswer, ScreenSaid, Shown, Unlock, Unlocked } from "./home";
+import type {
+  Acted,
+  Ask,
+  Chat,
+  Home,
+  KeptAnswer,
+  ScreenSaid,
+  Shown,
+  Unlock,
+  Unlocked,
+} from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
 import {
+  FOOTER_COLOURS,
   GROUPED,
   GROUPED_TODAY,
+  STARTS,
   INSTALL,
   NOT_WHOLE,
+  NOW,
   ORDER_PAGE,
+  ROUND_PRICES,
   sampleHome,
   sampleUnlock,
   SHOWN,
+  TROUBLED,
   withAsks,
 } from "./sample";
 import { NOT_KNOWN } from "./said";
@@ -154,6 +170,97 @@ describe("the Inbox", () => {
     const standing = within(screen.getByRole("status"));
     expect(standing.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
     expect(standing.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
+  });
+});
+
+describe("the Inbox's stuck and failed chats", () => {
+  const TROUBLE = "Stuck or failed";
+  /** `TROUBLED` with `chat` as `to` says. */
+  const withChat = (chat: string, to: Partial<Chat>): Shown => ({
+    ...TROUBLED,
+    snapshot: {
+      ...TROUBLED.snapshot,
+      chats: TROUBLED.snapshot.chats.map((one) => (one.chat === chat ? { ...one, ...to } : one)),
+    },
+  });
+  const listed = (name: string) =>
+    within(screen.getByRole("grid", { name }))
+      .getAllByRole("row")
+      .map((one) => one.getAttribute("aria-label"));
+
+  it("lists them between the asks and the finished work, stuck first", () => {
+    phone({ shown: TROUBLED });
+    expect(listed(TROUBLE)).toEqual([
+      "Round prices to 0.05, Chat, Stuck?. Running the price tests again.",
+      "Footer colours, Chat, Failed. Changing the link colour in the footer.",
+    ]);
+    const lists = screen.getAllByRole("grid").map((one) => one.getAttribute("aria-labelledby"));
+    const headings = lists.map((id) => document.getElementById(id ?? "")?.textContent);
+    expect(headings).toEqual(["Waiting for you", TROUBLE, "Finished"]);
+  });
+
+  it("opens the chat from its row, and counts none of them as an ask", async () => {
+    const { user } = phone({ shown: TROUBLED });
+    expect(tab("Inbox")).toHaveAccessibleDescription("3 asks wait for you");
+    const trouble = within(screen.getByRole("grid", { name: TROUBLE }));
+    await user.click(trouble.getByRole("row", { name: /^Footer colours/ }));
+    await screen.findByRole("heading", { level: 2, name: "Footer colours" });
+  });
+
+  it("lists a chat by the state the computer gives it, and by nothing else", () => {
+    const { show } = phone({ shown: TROUBLED });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    // Its run ended and it was last heard long ago, but the computer calls it neither.
+    show(withChat(FOOTER_COLOURS, { chat_state: "ended", last: NOW - 90_000 }));
+    expect(listed(TROUBLE)).toHaveLength(1);
+    // The computer cleared Stuck? on the other: "It's fine" was pressed there.
+    show(withChat(ROUND_PRICES, { chat_state: "working" }));
+    expect(listed(TROUBLE)).toEqual([expect.stringMatching(/^Footer colours/)]);
+    show(GROUPED);
+    expect(screen.queryByRole("grid", { name: TROUBLE })).toBeNull();
+  });
+
+  it("lets a failure go after a day, as the computer's Inbox does, and never a stuck chat", () => {
+    const { show } = phone({ shown: withChat(FOOTER_COLOURS, { last: NOW - 86_399 }) });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    show(withChat(FOOTER_COLOURS, { last: NOW - 86_400 }));
+    expect(listed(TROUBLE)).toEqual([expect.stringMatching(/^Round prices/)]);
+    show(withChat(ROUND_PRICES, { last: NOW - 200_000 }));
+    expect(listed(TROUBLE)).toHaveLength(2);
+  });
+
+  it("lists a chat once: under its ask, or as failed and not as finished", () => {
+    const failedOne = { chat: FOOTER_COLOURS, at: NOW - 8_000 };
+    const { show } = phone({
+      shown: {
+        ...TROUBLED,
+        snapshot: {
+          ...TROUBLED.snapshot,
+          finished: [...(TROUBLED.snapshot.finished ?? []), failedOne],
+        },
+      },
+    });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    expect(listed("Finished")).toEqual([expect.stringMatching(/^Footer links/)]);
+    show(withChat(ORDER_PAGE, { chat_state: "failed" }));
+    expect(listed("Waiting for you")).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Order page/)]),
+    );
+    expect(listed(TROUBLE)).toHaveLength(2);
+  });
+
+  it("says to open the chat where the computer sent no line of it", () => {
+    phone({ shown: withChat(ROUND_PRICES, { line: undefined }) });
+    expect(listed(TROUBLE)[0]).toBe(
+      "Round prices to 0.05, Chat, Stuck?. Open the chat to see why.",
+    );
+  });
+
+  it("does not say nothing waits while a chat is stuck", () => {
+    const { snapshot } = TROUBLED;
+    phone({ shown: { ...TROUBLED, snapshot: { ...snapshot, asks: [], finished: [] } } });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    expect(screen.queryByText("Nothing waits for you")).toBeNull();
   });
 });
 
@@ -911,5 +1018,153 @@ describe("a running chat", () => {
     await openChat(user, /^Order page/);
     await screen.findByText(/You can send a message when your computer is back in reach/);
     expect(screen.queryByRole("button", { name: "Stop…" })).toBeNull();
+  });
+});
+
+describe("a new chat", () => {
+  /** What the home sends once the chat the act `action` started is listed. */
+  const withStarted = (action: string, shown: Shown = STARTS): Shown => ({
+    ...shown,
+    snapshot: {
+      ...shown.snapshot,
+      chats: [
+        ...shown.snapshot.chats,
+        { chat: "new-1", project: "p-shop", number: 40, state: "running", name: "Chat 40", action },
+      ],
+    },
+  });
+  const compose = async (user: ReturnType<typeof userEvent.setup>, words = "Fix the footer") => {
+    await user.click(tab("Chats"));
+    await user.click(button("New chat"));
+    await screen.findByRole("heading", { level: 2, name: "New chat" });
+    if (words !== "") await user.type(screen.getByRole("textbox", { name: "Message" }), words);
+  };
+  /** The New chat screen: with room, the Chats list and its own filter stand beside it. */
+  const onPage = () => within(screen.getByRole("region", { name: "New chat" }));
+  const [first, second] = STARTS.snapshot.projects ?? [];
+
+  it("is offered only where the computer says a project takes a start", async () => {
+    const { user, show } = phone({ shown: GROUPED });
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    show(STARTS);
+    expect(button("New chat")).toBeInTheDocument();
+  });
+
+  it("starts only once the phone is unlocked, in the project picked, with the first message", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ shown: STARTS, unlock });
+    await compose(user);
+    await user.click(onPage().getByRole("button", { name: /Project/ }));
+    await user.click(await screen.findByRole("option", { name: second?.name }));
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    const doing = { start_chat: { project: second?.project, words: "Fix the footer" } };
+    expect(unlock).toHaveBeenCalledWith(doing);
+    expect(acts).toHaveBeenCalledWith(doing, "sample");
+    expect(acts).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no choice of project where only one takes a start", async () => {
+    const only: Shown = {
+      ...STARTS,
+      snapshot: {
+        ...STARTS.snapshot,
+        projects: (STARTS.snapshot.projects ?? []).map((one) =>
+          one === first ? one : { project: one.project, name: one.name },
+        ),
+      },
+    };
+    const { act: acts, user } = phone({ shown: only });
+    await compose(user);
+    expect(onPage().queryByRole("button", { name: /Project/ })).toBeNull();
+    await user.click(button("Start chat"));
+    await waitFor(() =>
+      expect(acts).toHaveBeenCalledWith(
+        { start_chat: { project: first?.project, words: "Fix the footer" } },
+        "sample",
+      ),
+    );
+  });
+
+  it("opens the chat its act started once the computer lists it, and Back goes to Chats", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    show(withStarted("another act"));
+    expect(screen.getByRole("heading", { level: 2, name: "New chat" })).toBeInTheDocument();
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+    await user.click(button("Back to Chats"));
+    expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+  });
+
+  it("sends the person to Chats when the computer lists no chat it said it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user } = phone({ shown: STARTS });
+      await compose(user);
+      await user.click(button("Start chat"));
+      await screen.findByText(/^Started\./);
+      expect(screen.queryByRole("button", { name: "Go to Chats" })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(LISTED_WITHIN));
+      expect(screen.getByText(/hasn't listed it yet/)).toBeInTheDocument();
+      await user.click(button("Go to Chats"));
+      expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the chat though its answer never came", async () => {
+    const { user, show } = phone({
+      shown: STARTS,
+      home: { act: () => Promise.reject(new Error("no answer")) },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/can't tell whether the chat started/);
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+  });
+
+  it("starts nothing when the phone was not unlocked, and keeps the words", async () => {
+    const { act: acts, user } = phone({
+      shown: STARTS,
+      unlock: () => Promise.resolve<Unlocked>({ is: "declined" }),
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    expect(acts).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("says why the computer did not start it, and keeps the words", async () => {
+    const why = "the profile isn't approved. Approve it there";
+    const { user } = phone({
+      shown: STARTS,
+      home: {
+        act: () => Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } }),
+      },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(
+      "Your computer didn't start it. The profile isn't approved. Approve it there.",
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("starts nothing with no message, or while the computer is not reached", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user, "");
+    expect(button("Start chat")).toHaveAttribute("aria-disabled", "true");
+    show({ ...STARTS, reached: false });
+    expect(screen.queryByRole("button", { name: "Start chat" })).toBeNull();
+    expect(
+      screen.getByText("You can start a chat when your computer is back in reach."),
+    ).toBeInTheDocument();
   });
 });

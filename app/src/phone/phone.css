@@ -405,6 +405,14 @@ p.phone-title {
   flex: none;
 }
 
+/* **What a new chat is started in** (#9914): the project's label over its select. */
+.phone-picks {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
 /* **Search and the project filter** (#9916): search the whole width, the filter under it, as wide
    as its words, so neither crowds the other at any text size. */
 .phone-find {

@@ -865,6 +865,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
       "beside the field and buttons that send again",
   },
+  "phone/NewChat.tsx": {
+    count: 1,
+    why:
+      "what came of a start from a phone (#9914), under the message it was made with, which stays " +
+      "there to be tried again",
+  },
   "phone/Conversation.tsx": {
     count: 3,
     why:
@@ -909,6 +915,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why:
       "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
       "under the switch and beside the network and port that change it",
+  },
+  "settings/HostForge.tsx": {
+    count: 2,
+    why:
+      "a machine's forge tokens (#10267): why the machine could not be asked, beside Check tokens " +
+      "again; and why a pasted token was not taken, inside its dialog",
   },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,

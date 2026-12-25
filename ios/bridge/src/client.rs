@@ -1372,6 +1372,24 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
                 Named::none(),
             ))
         }
+        Doing::StartChat { project, words } => {
+            let shown = view
+                .projects
+                .iter()
+                .find(|one| &one.project == project)
+                .ok_or(NotMade::Gone)?;
+            // An older home says so of no project, and would refuse it.
+            if !shown.starts || words.trim().is_empty() || words.len() > protocol::MOST_WORDS_BYTES
+            {
+                return Err(NotMade::NotOffered);
+            }
+            let place = shown.name.as_deref().unwrap_or("your project");
+            Ok((
+                false,
+                one_line(&format!("Start a chat in {place}: {words}")),
+                Named::none(),
+            ))
+        }
         Doing::Stop { chat, run } => {
             let running = view
                 .chats

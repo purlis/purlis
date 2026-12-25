@@ -13,9 +13,9 @@
 //!
 //! | Stood in | Skipped | Covered by |
 //! |---|---|---|
-//! | [`FakeObjects`] (`ObjectRepo`: which repo a node id is in, a pull request's number and head, a branch's tip), sending the fake the app's queries, copied by hand, as the person | `forgeroute::objects::RunObjects` over `ForgeLookup`: its HTTPS to the forge, its cache and its bounds | `app/src-tauri/src/forgeroute/objects/tests.rs::j1s_fake_objects_sends_the_queries_this_lookup_sends` (the copied queries are the app's) |
+//! | [`FakeObjects`] (`ObjectRepo`: which repo a node id is in, a pull request's number and head, a branch's tip), sending the fake the app's queries, copied by hand, as the person | `forge::runobjects::RunObjects` over `ForgeLookup`: its HTTPS to the forge, its cache and its bounds | `crates/purlis-core/src/forge/runobjects/tests.rs::j1s_fake_objects_sends_the_queries_this_lookup_sends` (the copied queries are the app's) |
 //! | [`Asks`] (`with_held`), which records what it is asked and answers a raised ask's sentence | the project's held-acts sink (`forgeroute`'s `seams.held.sink`) and `heldacts::InTheWindow` | `app/src-tauri/src/heldacts/tests.rs::a_waiting_held_act_is_one_ask_in_the_registry_that_names_what_and_where_and_offers_no_answer_of_its_own`; journey J4's step 7 runs a live `HeldActState` |
-//! | No `with_merge_stance`: the proxy's default, `HoldMerges`, holds every merge (J1's step 8) | `PolicyMergeStance`, which holds a merge only under `guards.merge = enforce` | `app/src-tauri/src/forgeroute/objects/tests.rs::a_merge_by_node_id_is_held_under_enforce_and_never_forwarded`, `crates/purlis-core/src/forge/mergestance.rs::tests::a_project_with_no_policy_holds_every_merge` |
+//! | No `with_merge_stance`: the proxy's default, `HoldMerges`, holds every merge (J1's step 8) | `PolicyMergeStance`, which holds a merge only under `guards.merge = enforce` | `crates/purlis-core/src/forge/runobjects/tests.rs::a_merge_by_node_id_is_held_under_enforce_and_never_forwarded`, `crates/purlis-core/src/forge/mergestance.rs::tests::a_project_with_no_policy_holds_every_merge` |
 //! | The person's credential: the fake's token, in memory (`Person`) | `AccountCredentials`, `SignedIn::credential_of` and the keyring (slice C) | `crates/purlis-core/src/forge/credential/tests.rs::an_account_the_project_is_bound_to_is_the_only_one_that_answers` |
 //! | Pushes (`Wiring::push`): [`RefuseEveryPush`]. `gh` pushes nothing here, so a push that reaches the gate is a finding | the app's `CiPushGate` | journey J4, `app/src-tauri/src/forgewiring/journey_j4.rs::journey_j4_a_chats_branch_push_against_the_production_push_gate`; its `no_journey_or_smoke_file_names_a_gate_that_lets_every_push_by` holds this file to its one gate |
 //!
@@ -447,6 +447,7 @@ impl GhRoute {
             observe: Some(sent.clone()),
             handoff: purlis_core::sandbox::egress::handoff::Secret::random().unwrap(),
             push: Arc::new(RefuseEveryPush),
+            desk: None,
         };
         let listener = ForgeListener::serve_socket(wiring, &dir.path().join("sock"))
             .expect("the listener serves a unix socket: J1 needs one in /tmp");

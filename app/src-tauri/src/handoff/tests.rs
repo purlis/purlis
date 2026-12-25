@@ -13430,6 +13430,9 @@ fn a_chat_on_no_profile_cannot_hand_off_to_a_persona_that_names_none() {
     );
 }
 
+/// A chat the person starts from their paired phone (#9914).
+mod from_a_phone;
+
 /// A task that did not start is a failed row under the chat that asked (#1497).
 mod did_not_start;
 /// A task ends at its report, stays as a finished row, and can be reopened (#1485).

@@ -594,6 +594,27 @@ fn retry_after(reply: &Reply) -> Duration {
         })
 }
 
+/// The repo at `path` of `forge`, as the token `transport` sends is shown it: a token that is no
+/// account's of this machine ([`crate::forge::hostroute::give`]).
+#[cfg(unix)]
+pub(super) fn read_with(
+    transport: &dyn Transport,
+    forge: &Forge,
+    path: &str,
+) -> Result<RepoRead, String> {
+    let nobody = ForgeAccount {
+        id: String::new(),
+        kind: forge.kind,
+        host: forge.host.clone(),
+        login: "this token".to_owned(),
+        method: super::accounts::Method::Pat,
+        state: super::accounts::State::SignedIn,
+        scopes: None,
+        client_id: None,
+    };
+    read_over(transport, HostReads::process(), &nobody, path).map_err(|unread| unread.said)
+}
+
 /// The repo at `path`, as `account` is shown it by its forge over `transport`, in a turn of
 /// `reads` on its host.
 fn read_over(

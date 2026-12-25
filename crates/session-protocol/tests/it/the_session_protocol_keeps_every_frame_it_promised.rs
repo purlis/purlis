@@ -95,6 +95,8 @@
 //! 1.124's screen of a chat a phone watches, each way the window may show it, the refusal once
 //! nobody watches, and a page of its history (#9918, ids 278 to 284), a screen shown once the
 //! window learned a value, and the word that it still stands (ids 285 and 286).
+//! 1.126's chat a paired phone asks for, handed to the window and said started, with its number,
+//! or refused (#9914, ids 287 and 288).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back
