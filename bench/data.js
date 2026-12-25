@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798205788996,
+  "lastUpdate": 1798206861195,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86562,6 +86562,48 @@ window.BENCHMARK_DATA = {
             "value": 101.49385000000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.723, 101.340, 101.494, 101.564, 102.361 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6fca30ff6f9334a23a51bf3f70ef0b162931994a",
+          "message": "Chats that start together on a runner share one send of the code (#10411) (#10444)\n\n* Chats that start together on a runner share one send of the code (#10411)\n\nOne send of a repository to a runner goes at a time. The others wait on it, saying how far it\nhas got, then send their difference: a sibling branch goes cut beside the tip the runner holds.\nLongest code send holds for the send, never the wait.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes: a shared timeout is read from the limit hit, and a slot is not called a Turn (#10411)\n\nA whole send ends its waiters where it hit Longest code send, not where a clock here says so.\nA bundle that cannot be cut beside what the runner holds falls back to the tips alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The last test of a send made again whole names its cut (#10411)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The bundle tests compare one cut commit without cloning it (#10411)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The sibling bundle tests commit their large file with a short message (#10411)\n\ngit refused the 1 MiB file as an argument, as the helper also makes it the commit's message.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Story pictures of a start that waits on another chat's send, from the stories run (#10411)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Red: a real send past its limit, and a whole send after a refused one (#10411)\n\nMEANT TO FAIL. The tests of the review's two findings, with the fixes left out, and the send\nbeside what a runner holds switched off, so CI shows the tests see each. The fixes come next.\nRenames too: a repository's slot is no longer called its turn, and what tells its progress no\nlonger shares a name with a helper.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A refused send never blocks the whole one after it, and a timeout hands on a kept bundle (#10411)\n\nA cut is recorded for a commit the runner holds without its parents, which a refused bundle\nleaves behind: the whole send after it was refused at that commit for good.\nA whole send that runs out of its time ends the starts that waited only where its bundle is not\nkept, or where a move's is all they would send. The send beside what a runner holds is back on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The clone's timeout test gives its links the store they really open with (#10411)\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T13:08:24Z",
+          "tree_id": "b9d1cb0e5bd407e1aaa37886259063ddd81bbd48",
+          "url": "https://github.com/purlis/purlis/commit/6fca30ff6f9334a23a51bf3f70ef0b162931994a"
+        },
+        "date": 1798206841509,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.565172,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.556, 0.565, 0.566, 0.585 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3644095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.121, 16.357, 16.364, 16.392, 16.466 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.265686,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.324, 100.743, 101.266, 101.877, 101.893 ms"
           }
         ]
       }
