@@ -1317,9 +1317,10 @@ async fn removing_a_phone_ends_its_open_links_and_refuses_its_action_in_flight()
     assert!(home.admitted(&phone()).is_none());
     // Its action, begun before and carried out after.
     let deny = act(&snapshot, answer(&snapshot.asks[0], "deny"));
+    let (kept, _) = tokio::sync::oneshot::channel();
     let outcome = home
         .host
-        .act_of_a_phone(PHONE, serde_json::to_value(deny).unwrap(), |_| false)
+        .act_of_a_phone(PHONE, serde_json::to_value(deny).unwrap(), |_| false, kept)
         .await;
     assert!(is_refused(&outcome), "{outcome:?}");
     assert!(home.window.phones().await.unwrap().phones.is_empty());

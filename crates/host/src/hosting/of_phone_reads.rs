@@ -416,6 +416,7 @@ impl Hosting {
             reads: false,
             converses: false,
             screens: false,
+            follows: false,
             at_a_phone: true,
             marks: false,
             starts: false,

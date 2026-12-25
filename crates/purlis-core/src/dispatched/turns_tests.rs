@@ -123,7 +123,7 @@ fn a_secret_purlis_handed_out_is_masked_in_every_entry_it_is_kept_in() {
         Kind::Sent {
             text: format!("try {value}"),
             by: SentBy::Phone,
-            act: Some(3),
+            action: Some("act-3".to_owned()),
             state: Delivery::Waiting,
         },
     );
@@ -520,7 +520,7 @@ fn no_entry_moves_a_run_or_changes_what_the_ledger_answers() {
             Kind::Sent {
                 text: "go on".to_owned(),
                 by: SentBy::Phone,
-                act: Some(1),
+                action: Some("act-1".to_owned()),
                 state: Delivery::Waiting,
             },
         ),
@@ -1097,7 +1097,7 @@ fn no_debug_print_of_the_record_shows_its_words() {
         Kind::Sent {
             text: words.to_owned(),
             by: SentBy::Phone,
-            act: Some(1),
+            action: Some("act-1".to_owned()),
             state: Delivery::Waiting,
         },
         Kind::Asked {
@@ -1886,7 +1886,7 @@ fn an_ask(ask: &str) -> Masked {
     })
 }
 
-fn a_task(chat: u32) -> Kind {
+fn a_task_of(chat: u32) -> Kind {
     Kind::Task {
         chat,
         name: "A task".to_owned(),
@@ -1930,7 +1930,7 @@ fn every_path_that_changes_an_entry_moves_the_count() {
         ("it no longer waits", |turns| {
             turns.asks_no_longer_wait(|_, _| false, &Masked::ask_ended("no longer waiting"));
         }),
-        ("a task", |turns| turns.keeps(7, RUN, 1, a_task(9))),
+        ("a task", |turns| turns.keeps(7, RUN, 1, a_task_of(9))),
         ("the task is started again", |turns| {
             turns.task_followed(9, 10);
         }),
