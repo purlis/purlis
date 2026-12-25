@@ -90,6 +90,7 @@ use std::time::{Duration, Instant};
 mod connecting;
 mod destination;
 mod group;
+mod halfpacks;
 pub(crate) mod head;
 mod listing;
 mod network;
@@ -121,6 +122,15 @@ pub const READ: Duration = Duration::from_secs(30);
 /// to the one-credential rule. A clone that is not a chat's has a stall limit instead
 /// ([`spawn_network`], [`crate::cloning::STALL`]).
 pub const NETWORK: Duration = Duration::from_secs(120);
+
+/// **How long a fetch may write nothing** (its progress, which git writes as it receives and as it
+/// resolves deltas) before it is ended as stuck ([`fetch`], #10397). A fetch that is moving is
+/// never cut for being slow.
+pub const FETCH_STALL: Duration = Duration::from_secs(3 * 60);
+
+/// **The most a fetch may take**, however much it is moving: the upper bound under
+/// [`FETCH_STALL`].
+pub const FETCH_AT_MOST: Duration = Duration::from_secs(2 * 60 * 60);
 
 /// The deadline for the one `status` that writes the index back ([`run_status_writing_index`]).
 ///
@@ -2937,6 +2947,59 @@ pub fn run_network_stalling(
     )
 }
 
+/// **`git fetch <args>` in the repository at `dir`, ended when it is stuck and never for being
+/// slow** (#10397): [`run_network`]'s rules, with [`FETCH_STALL`] of silence as its limit and
+/// [`FETCH_AT_MOST`] above it. Under a fixed [`NETWORK`] a large fetch on a slow link was cut each
+/// time, and each try began the download again.
+///
+/// Each time git writes, the chat's command waiting on it is told so
+/// ([`crate::hookwire::alive`]). The answer's stderr is what git says without `--progress`: its
+/// progress lines are left out ([`is_progress`]), so a caller reads a reason and never a
+/// percentage.
+pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, GitUnavailable> {
+    let mut all = vec!["fetch", "--progress"];
+    all.extend_from_slice(args);
+    // git's stderr is read on a thread of its own, which is handed this one's pulse.
+    let watch = crate::hookwire::alive::held()
+        .map(|pulse| -> Watch { std::sync::Arc::new(move |_: &str| pulse.beat()) });
+    let mut run = run_network_stalling(
+        dir,
+        helper,
+        &all,
+        FETCH_AT_MOST,
+        Some(FETCH_STALL),
+        (watch, None),
+    )?;
+    run.err = without_progress(&run.err);
+    Ok(run)
+}
+
+/// What git said, a line to a line, without its progress report, which rewrites its line with
+/// `\r`.
+fn without_progress(said: &str) -> String {
+    said.split(['\n', '\r'])
+        .map(str::trim_end)
+        .filter(|line| !line.is_empty() && !is_progress(line))
+        .map(|line| format!("{line}\n"))
+        .collect()
+}
+
+/// A line of git's progress report (`Receiving objects: 45% (…)`).
+pub(crate) fn is_progress(line: &str) -> bool {
+    [
+        "Receiving objects",
+        "Resolving deltas",
+        "Unpacking objects",
+        "Checking connectivity",
+        "remote: Enumerating",
+        "remote: Counting",
+        "remote: Compressing",
+        "remote: Total",
+    ]
+    .iter()
+    .any(|prefix| line.starts_with(prefix))
+}
+
 /// [`run_network`] in **no repository at all**, for a call that names its remote by address and
 /// needs none (`ls-remote <url>`): `GIT_DIR` names `/dev/null`, so git reads no repository's
 /// configuration, not even one a `.git` in `dir` would be found as.
@@ -3066,7 +3129,7 @@ fn run_network_shaped(
             loan.map(|loan| loan.called_off),
             stall,
             watch,
-            GIT_DEADLINE,
+            (GIT_DEADLINE, verb(args) == Some("fetch")),
         )?))
     })?;
     // Listed once git has run (#959): a call refused before it started reached nobody. Each
@@ -3240,7 +3303,7 @@ pub(crate) fn run_quarantined(
             Some(called_off),
             None,
             None,
-            GIT_DEADLINE,
+            (GIT_DEADLINE, verb(args) == Some("fetch")),
         )?))
     })?;
     if verb(args) == Some("fetch") {
@@ -3452,7 +3515,7 @@ fn wait_raw_until_named(
     stall: Option<Duration>,
     named: &'static str,
 ) -> std::io::Result<RawRun> {
-    wait_raw_watched(child, timeout, called_off, stall, None, named)
+    wait_raw_watched(child, timeout, called_off, stall, None, (named, false))
 }
 
 /// What a git call's deadline is called where it expires ([`crate::applog::expired`]).
@@ -3462,14 +3525,42 @@ const GIT_DEADLINE: &str = "git's deadline";
 /// long.
 const GIT_SILENCE: &str = "git's silence limit";
 
-/// [`wait_raw_until`], handing `watch` each chunk of stderr as the child writes it.
+/// Which of a call's limits it has reached.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Over {
+    /// It ran for its whole deadline.
+    Deadline,
+    /// It wrote nothing for its silence limit.
+    Silence,
+}
+
+/// The limit a call has reached that has run for `ran` and written nothing for `silent`: its
+/// deadline `timeout` first, then its silence limit `stall`, where it has one.
+fn over(
+    ran: Duration,
+    silent: Duration,
+    timeout: Duration,
+    stall: Option<Duration>,
+) -> Option<Over> {
+    if ran >= timeout {
+        Some(Over::Deadline)
+    } else if stall.is_some_and(|limit| silent >= limit) {
+        Some(Over::Silence)
+    } else {
+        None
+    }
+}
+
+/// [`wait_raw_until`], handing `watch` each chunk of stderr as the child writes it. `named` is
+/// what its deadline is called, and `fetches` whether the child is a `git fetch`, whose
+/// half-written pack is removed where it is stopped ([`halfpacks`]).
 fn wait_raw_watched(
     mut child: Child,
     timeout: Duration,
     called_off: Option<&AtomicBool>,
     stall: Option<Duration>,
     watch: Option<Watch>,
-    named: &'static str,
+    (named, fetches): (&'static str, bool),
 ) -> std::io::Result<RawRun> {
     // A caller that reads the output as it comes ([`run_capped`]) took it already.
     let stdout = child.stdout.take();
@@ -3498,7 +3589,6 @@ fn wait_raw_watched(
     let timeout = mark::capped(timeout);
     let pid = child.id();
     let started = Instant::now();
-    let deadline = started + timeout;
     let mut timed_out = false;
     let mut stalled = false;
     let (mut seen, mut moved_at) = (0, started);
@@ -3511,8 +3601,9 @@ fn wait_raw_watched(
         if total != seen {
             (seen, moved_at) = (total, now);
         }
-        let silent = stall.is_some_and(|limit| now.duration_since(moved_at) >= limit);
-        let up = now >= deadline || mark::up(pid);
+        let reached = over(now - started, now - moved_at, timeout, stall);
+        let silent = reached == Some(Over::Silence);
+        let up = reached == Some(Over::Deadline) || mark::up(pid);
         if up || silent || called_off.is_some_and(|off| off.load(Ordering::Relaxed)) {
             timed_out = up;
             if timed_out {
@@ -3524,7 +3615,14 @@ fn wait_raw_watched(
             } else if let Some(limit) = stall.filter(|_| silent) {
                 crate::applog::expired(GIT_SILENCE, limit);
             }
+            // Asked while git still holds them open: that is what tells its own from another's.
+            let left = if fetches {
+                halfpacks::held_under(pid)
+            } else {
+                Vec::new()
+            };
             stop(&mut child);
+            halfpacks::remove(&left[..0]);
             break None;
         }
         std::thread::sleep(Duration::from_millis(10));
