@@ -107,6 +107,20 @@ fn listed_status(answer: &Result<Reply, NoAnswer>) -> Option<u16> {
 /// HTML 502, say) is said bare, as a line that is exactly `gh: HTTP 502` or `glab: HTTP 502`
 /// (#10062).
 pub(super) fn status_said(err: &str) -> Option<u16> {
+    said_last(err).map(|(status, _)| status)
+}
+
+/// As [`status_said`], but only a status said after the forge's own message, `(HTTP 404)`
+/// (#10261): where the last line that says a status is the bare `glab: HTTP 404`, none, whatever
+/// an earlier line quotes.
+pub(super) fn status_said_after_words(err: &str) -> Option<u16> {
+    said_last(err)
+        .filter(|&(_, bare)| !bare)
+        .map(|(status, _)| status)
+}
+
+/// The status the last line that says one says, and whether that line said it bare.
+fn said_last(err: &str) -> Option<(u16, bool)> {
     err.lines().rev().find_map(|line| {
         let line = line.trim();
         let bare = ["gh: HTTP ", "glab: HTTP "]
@@ -123,6 +137,7 @@ pub(super) fn status_said(err: &str) -> Option<u16> {
             .parse::<u16>()
             .ok()
             .filter(|status| (100..=599).contains(status))
+            .map(|status| (status, bare.is_some()))
     })
 }
 
@@ -482,6 +497,38 @@ mod tests {
         assert_eq!(status_said("gh: odd (HTTP 4040)"), None);
         assert_eq!(status_said("gh: odd (HTTP 999)"), None);
         assert_eq!(status_said(""), None);
+    }
+
+    /// **A status counts as the forge's own only after its message** (#10346): `status_said`'s
+    /// reading, less the bare line a CLI says of an answer that names no message.
+    #[test]
+    fn a_status_said_after_words_is_never_the_bare_one() {
+        for (err, status) in [
+            ("gh: Not Found (HTTP 404)\n", Some(404)),
+            ("glab: 404 Group Not Found (HTTP 404)", Some(404)),
+            (
+                "gh: Validation Failed (HTTP 422)\nPull request already exists\n",
+                Some(422),
+            ),
+            ("  gh: Server Error (HTTP 502)\n", Some(502)),
+            ("gh: said (HTTP 200) here (HTTP 401)", Some(401)),
+            // Said bare: none, whatever an earlier line quotes.
+            ("gh: HTTP 502\n", None),
+            ("glab: HTTP 404", None),
+            ("glab: said (HTTP 404)\nglab: HTTP 404\n", None),
+            // The last line that says a status decides, so an earlier bare one does not.
+            ("glab: HTTP 502\nglab: Not Found (HTTP 404)\n", Some(404)),
+            // Not last on its line, or no status HTTP has.
+            ("gh: said (HTTP 200) here", None),
+            ("gh: HTTP 502 and more", None),
+            ("gh: odd (HTTP 42)", None),
+            ("gh: odd (HTTP 4040)", None),
+            ("gh: odd (HTTP 999)", None),
+            ("error connecting to api.github.com", None),
+            ("", None),
+        ] {
+            assert_eq!(status_said_after_words(err), status, "{err:?}");
+        }
     }
 
     #[test]

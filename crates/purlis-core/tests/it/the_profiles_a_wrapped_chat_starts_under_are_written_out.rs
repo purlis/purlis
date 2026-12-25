@@ -17,6 +17,9 @@
 //! Besides those, each wrapped harness's profile in a project that keeps its chats to their own
 //! terminal (`own-terminal-only = true`) at `<out>/<harness>-strict.sb`, which the script applies
 //! to terminals it opens: none but the chat's own is read or written.
+//!
+//! The read-here spool's two macOS tests (#9961) are here too, since the merge queue runs this
+//! module on macOS and not the core's other tests.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -336,5 +339,67 @@ fn a_wrapped_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
             "{called}:\n{said}\n{}",
             String::from_utf8_lossy(&done.stderr)
         );
+    }
+}
+
+/// #9961: the wrap's profile, with a chat's own read-here folder given back, applied by Seatbelt.
+#[cfg(target_os = "macos")]
+#[test]
+fn a_wrapped_chat_writes_its_own_read_here_folder_and_no_other_under_seatbelt() {
+    purlis_core::unsteered!();
+    crate::a_chat_writes_its_own_read_here_folder_and_no_other_for_real::tried_under_seatbelt();
+}
+
+/// #9961: what macOS lets a file's owner do to the read-here spool's own two folders, each by the
+/// system's own tool. The spool is read again after every one of them, and a start still makes its
+/// folder there.
+#[cfg(target_os = "macos")]
+#[test]
+fn the_read_here_spools_folders_shut_by_mode_flag_or_access_list_are_put_back() {
+    purlis_core::unsteered!();
+    use purlis_core::hookwire::{ChatToken, VaultReadHereAsk, spool};
+    use purlis_core::secrets::readherespool;
+    use purlis_core::skillspan::PromptSalt;
+
+    const CHAT: &str = "01J9CHAT000000000000000007";
+    let shut = |program: &str, words: &[&str], at: &Path| {
+        let done =
+            purlis_core::forklock::status(std::process::Command::new(program).args(words).arg(at));
+        assert!(done.expect("it runs").success(), "{program} {words:?}");
+    };
+    let dir = tempfile::tempdir().expect("a folder");
+    let root = dir.path().join("project");
+    let keys = root.join(".purlis/app/spool");
+    fs::create_dir_all(root.join(".purlis/app")).expect("the app's folder");
+    let token = ChatToken::from("7777777777777777777777777777777777777777777777777777777777777777");
+    spool::remember(&keys, 7, &token).expect("the chat's key");
+    let key = PromptSalt::of_key(&"7a".repeat(32)).expect("a key");
+    let another_start = PromptSalt::of_key(&"9c".repeat(32)).expect("a key");
+    let all = purlis_core::hoststart::read_here_in(&dir.path().join("data"));
+    let own = readherespool::ready(&all, &root, CHAT, &key).expect("its folder");
+    readherespool::keep_started_as(&keys, &own, &key, None).expect("its record");
+    let project = readherespool::project_in(&all, &root);
+    let read = VaultReadHereAsk {
+        chat: 7,
+        vault: "team".to_owned(),
+        keys: vec!["TOKEN".to_owned()],
+    };
+    for (program, words) in [
+        ("/bin/chmod", &["000"][..]),
+        ("/usr/bin/chflags", &["uchg"][..]),
+        ("/bin/chmod", &["+a", "everyone deny list,search"][..]),
+        (
+            "/bin/chmod",
+            &["+a", "everyone deny add_file,add_subdirectory,delete_child"][..],
+        ),
+    ] {
+        for folder in [&all, &project] {
+            readherespool::append(&own, &token, &key, &read).expect("the chat keeps its line");
+            shut(program, words, folder);
+            let drained = readherespool::drain(&project, &keys, &mut |_| {}).expect("it reads");
+            assert_eq!(drained.claims, 1, "{words:?} on {}", folder.display());
+            shut(program, words, folder);
+            readherespool::ready(&all, &root, CHAT, &another_start).expect("a start's folder");
+        }
     }
 }

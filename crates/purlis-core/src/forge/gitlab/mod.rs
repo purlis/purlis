@@ -18,7 +18,7 @@ use super::pr::{
     AutoMerge, GITLAB_ACTIVE, GITLAB_NOT_MERGEABLE, Gate, Gated, HeadAt, Image, Landing, MergeAs,
     MergedAt, Opened, Pinned, Pr, Ready, Request, State, check_gate, commit_named,
     held_to_the_forges_clock, is_object_name, is_ours, is_proof_name, none_will_run,
-    not_queued_when, not_this_saves, own_mr, pr_of, unknown_state,
+    not_queued_when, not_this_saves, own_mr, pr_of, refused_as, unknown_state,
 };
 use super::transport::{Call, Field, Method, Reply};
 use super::{
@@ -304,8 +304,10 @@ fn set_to_merge_later(record: &Value) -> bool {
 /// The merge trains API's refusals read as "this request does not join the train now": 400,
 /// GitLab would not add it, and 404, a GitLab older than the API. `doc/api/merge_trains.md`
 /// documents only the 201 and 202 answers, so these two are purlis's reading, to be confirmed
-/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error.
-const GITLAB_TRAIN_REFUSED: [&str; 2] = ["(HTTP 400)", "(HTTP 404)"];
+/// by the live nightly (FG-4). Any other refusal, a 401, 403 or 409, is an error. Each is read
+/// as the status said last on its line, after GitLab's message (#10261), never one a message
+/// quotes, nor `glab`'s bare `HTTP 404`.
+const GITLAB_TRAIN_REFUSED: [u16; 2] = [400, 404];
 
 /// GitLab's pipeline `status` → charter's neutral vocabulary. Python's `gitlab._CI_MAP`, plus
 /// the two statuses GitLab added after it (GitLab 19.4 `doc/api/pipelines.md`, the `status`
@@ -369,22 +371,20 @@ impl GitLab {
 }
 
 /// Whether GitLab answered that no group has the name asked: a `404` by its status
-/// ([`Reply::refused_with`], #10232), never one the message of another failure quotes.
+/// ([`refusal`], #10232), never one the message of another failure quotes, nor `glab`'s bare
+/// `HTTP 404` (#10346).
 fn no_such_group(answer: &Reply) -> bool {
-    answer.refused_with() == Some(404)
+    refusal(answer) == Some(404)
 }
 
 /// **The status GitLab refused a read with** (#10232): the one the transport saw, else the one
 /// `glab` says last on its line after GitLab's message, `(HTTP 404)`. A `5xx` whose message
 /// quotes a `404` is a `5xx`. The bare `glab: HTTP 404` is none: `glab` says it of an answer
 /// that names no message, a proxy's page, and the reads that ask this take a refusal for less
-/// protection, so they fail on it.
+/// protection, so they fail on it. Only that last line is judged (#10261): an earlier line that
+/// quotes `(HTTP 404)` does not make a bare one GitLab's.
 fn refusal(answer: &Reply) -> Option<u16> {
-    answer.status.or_else(|| {
-        answer
-            .refused_with()
-            .filter(|status| answer.err.contains(&format!("(HTTP {status})")))
-    })
+    answer.refused_in_words()
 }
 
 /// Whether GitLab refused the sign-in a read of the project's protected branch rules (#9296):
@@ -1466,7 +1466,7 @@ impl Requests for GitLab {
         );
         let asked = not_queued_when(
             self.0.said(caller, &call),
-            &GITLAB_NOT_MERGEABLE,
+            |why| refused_as(why, &GITLAB_NOT_MERGEABLE),
             &format!("asking {path} to merge !{} when it passes", pr.number),
         )?;
         Ok(match asked {
@@ -2162,7 +2162,7 @@ impl GitLab {
         );
         let asked = not_queued_when(
             self.0.said(caller, &call),
-            &GITLAB_TRAIN_REFUSED,
+            |why| refused_as(why, &GITLAB_TRAIN_REFUSED),
             &format!("adding !{} of {path} to its merge train", pr.number),
         )?;
         Ok(match asked {

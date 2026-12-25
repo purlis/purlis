@@ -95,7 +95,7 @@ fn profile_in(applied: &Applied, cwd: &Path) -> String {
     match applied.form_in(Some(cwd)) {
         Form::Opencode(wrap) => opencode::profile(&wrap, cwd, tmp, &[4040], None),
         Form::Codex(wrap) => codex::profile(&wrap, cwd, tmp, &[4040], None),
-        Form::ClaudeWrapped(wrap) => claude_wrap::profile(&wrap, cwd, tmp, &[4040], None),
+        Form::ClaudeWrapped(wrap) => claude_wrap::profile(&wrap, cwd, tmp, &[4040], None, None),
         Form::ClaudeCode(_) => panic!("Claude Code's own sandbox is not a profile"),
     }
     .expect("a profile")

@@ -90,7 +90,7 @@ fn wrap_of(applied: &Applied) -> Wrap {
 /// The profile of a chat in `cwd`, read as the wrap reads it, reporting on `socket`.
 fn profile_of(wrap: &Wrap, cwd: &Path, tmp: &Path, socket: &Path) -> Profile {
     let written =
-        claude_wrap::profile(wrap, cwd, tmp, &[4040, 4041], Some(socket)).expect("written");
+        claude_wrap::profile(wrap, cwd, tmp, &[4040, 4041], Some(socket), None).expect("written");
     Profile::parse(&written).expect("it reads")
 }
 
@@ -578,7 +578,7 @@ fn a_chat_whose_folder_holds_its_config_folder_is_not_wrapped() {
     let cwd = crate::sandbox::real(place.plane.path());
     let home = cwd.join(".claude-profile");
     let wrap = wrap_of(&started(&place, &home));
-    let refused = claude_wrap::profile(&wrap, &cwd, &place.home.join("tmp"), &[4040], None);
+    let refused = claude_wrap::profile(&wrap, &cwd, &place.home.join("tmp"), &[4040], None, None);
     assert_eq!(refused, Err(claude_wrap::OVERLAP));
 }
 

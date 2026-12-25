@@ -2719,6 +2719,265 @@ fn a_put_back_chats_start_that_begins_while_its_programs_exit_is_checked_is_stop
     }
 }
 
+/// #10222: an exit kept while starts are pending is told to the run its session number was dealt
+/// to, if one was. A start that began before the exit and was dealt that number only after it
+/// (its host reused the number while the start opened) keeps what it holds, whether the exit was
+/// kept for an earlier numbered start or for a put-back chat's (#10116). Its own session's end
+/// later still stops it.
+#[test]
+fn a_start_dealt_a_session_number_after_that_numbers_exit_keeps_what_it_holds() {
+    for kept_for_a_put_back in [false, true] {
+        let scene = Scene::new();
+        let first = Path::new("/p/none");
+        let second = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+        lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+        let earlier = if kept_for_a_put_back {
+            scene
+                .routes
+                .guard_reattached("chat-a", "run-a", first, None)
+        } else {
+            scene.routes.guard("chat-a", "run-a", first, None)
+        };
+        let later = scene.routes.guard("chat-b", "run-b", second, None);
+        scene.routes.stop_session(5);
+        assert!(
+            !scene.routes.sessions().exited.is_empty(),
+            "the exit is kept while starts are pending"
+        );
+
+        later.dealing().dealt(5);
+        later.commit(5);
+        assert!(
+            kept_a_left_out(&scene, second),
+            "the exit came before its program was dealt 5 (kept for a put-back: \
+             {kept_for_a_put_back}): {:?}",
+            scene.routes.row(second)
+        );
+        assert_eq!(
+            scene.routes.sessions().of_run.get(&5).map(String::as_str),
+            Some("run-b")
+        );
+
+        drop(earlier);
+        scene.routes.stop_session(5);
+        assert!(
+            !kept_a_left_out(&scene, second),
+            "its own session's end stops it: {:?}",
+            scene.routes.row(second)
+        );
+    }
+}
+
+/// #10222: an exit of a session number already dealt to a pending start is that start's, so its
+/// commit stops what it kept. Where two pending starts were both dealt the number, the exit can
+/// be told to neither, so it stops whichever commits as that session (fail closed).
+#[test]
+fn an_exit_after_a_start_was_dealt_its_session_number_stops_that_start_at_its_commit() {
+    for dealt_twice in [false, true] {
+        let scene = Scene::new();
+        let first = Path::new("/p/none");
+        let second = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+        lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+        let earlier = scene.routes.guard("chat-a", "run-a", first, None);
+        let later = scene.routes.guard("chat-b", "run-b", second, None);
+        if dealt_twice {
+            earlier.dealing().dealt(5);
+        }
+        later.dealing().dealt(5);
+        if dealt_twice {
+            earlier.dealing().dealt(5);
+        }
+        scene.routes.stop_session(5);
+
+        later.commit(5);
+        assert!(
+            !kept_a_left_out(&scene, second),
+            "its own program exited (dealt twice: {dealt_twice}): {:?}",
+            scene.routes.row(second)
+        );
+        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        drop(earlier);
+        assert!(scene.routes.sessions().exited.is_empty());
+    }
+}
+
+/// #10376: an exit of a session number dealt to more than one start stops every one of them that
+/// commits as that session, whichever commits first, not only the first.
+#[test]
+fn an_exit_of_a_number_dealt_to_two_starts_stops_both_whichever_commits_first() {
+    for later_first in [false, true] {
+        let scene = Scene::new();
+        let first = Path::new("/p/none");
+        let second = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+        lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+        let earlier = scene.routes.guard("chat-a", "run-a", first, None);
+        let later = scene.routes.guard("chat-b", "run-b", second, None);
+        earlier.dealing().dealt(5);
+        later.dealing().dealt(5);
+        scene.routes.stop_session(5);
+
+        if later_first {
+            later.commit(5);
+            earlier.commit(5);
+        } else {
+            earlier.commit(5);
+            later.commit(5);
+        }
+
+        for run in ["run-a", "run-b"] {
+            assert!(
+                !scene.routes.kept_left_out(run),
+                "{run} may be the one that ended (later first: {later_first})"
+            );
+        }
+        assert!(scene.routes.sessions().of_run.is_empty());
+        assert!(scene.routes.sessions().exited.is_empty());
+    }
+}
+
+/// #10376: an exit told to one start is still kept for it after another start commits as that
+/// session, whether the other was dealt the number after the exit, and so keeps what it holds,
+/// or is a put-back chat's, which any exit of its number stops.
+#[test]
+fn an_exit_told_to_one_start_still_stops_it_after_another_commits_as_that_session() {
+    for put_back in [false, true] {
+        let scene = Scene::new();
+        let first = Path::new("/p/none");
+        let second = Path::new("/p/bare");
+        lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+        lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+        let ended = scene.routes.guard("chat-a", "run-a", first, None);
+        let other = if put_back {
+            scene
+                .routes
+                .guard_reattached("chat-b", "run-b", second, None)
+        } else {
+            scene.routes.guard("chat-b", "run-b", second, None)
+        };
+        ended.dealing().dealt(5);
+        scene.routes.stop_session(5);
+        other.dealing().dealt(5);
+
+        other.commit(5);
+        assert_eq!(
+            scene.routes.kept_left_out("run-b"),
+            !put_back,
+            "only a put-back chat's program can have ended before its number was dealt"
+        );
+        ended.commit(5);
+        assert!(
+            !scene.routes.kept_left_out("run-a"),
+            "its program ended (the other put back: {put_back})"
+        );
+        assert!(scene.routes.sessions().exited.is_empty());
+    }
+}
+
+/// #10376: an exit of a number one run is committed to and a pending start was dealt too may be
+/// either's, so it stops the committed run now and the start at its commit.
+#[test]
+fn an_exit_of_a_committed_runs_number_also_stops_a_pending_start_dealt_that_number() {
+    let scene = Scene::new();
+    let first = Path::new("/p/none");
+    let second = Path::new("/p/bare");
+    lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+    lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+    scene.routes.guard("chat-a", "run-a", first, None).commit(5);
+    let pending = scene.routes.guard("chat-b", "run-b", second, None);
+    pending.dealing().dealt(5);
+
+    scene.routes.stop_session(5);
+    assert!(!scene.routes.kept_left_out("run-a"));
+    pending.commit(5);
+    assert!(
+        !scene.routes.kept_left_out("run-b"),
+        "its own program may be the one that ended"
+    );
+    assert!(scene.routes.sessions().of_run.is_empty());
+    assert!(scene.routes.sessions().exited.is_empty());
+}
+
+/// #10376: a number dealt to two starts is forgotten once both are gone, though another start is
+/// still pending, and a start already let go of is dealt nothing.
+#[test]
+fn a_number_dealt_to_two_starts_is_forgotten_once_both_are_gone() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let _pending = scene.routes.guard("chat-p", "run-p", project, None);
+    let first = scene.routes.guard("chat-a", "run-a", project, None);
+    let second = scene.routes.guard("chat-b", "run-b", project, None);
+    let too_late = second.dealing();
+    first.dealing().dealt(5);
+    second.dealing().dealt(5);
+
+    drop(first);
+    assert!(
+        scene.routes.sessions().dealt.contains_key(&5),
+        "one start dealt it is still open"
+    );
+    drop(second);
+    assert!(scene.routes.sessions().dealt.is_empty(), "both are gone");
+
+    too_late.dealt(5);
+    assert!(
+        scene.routes.sessions().dealt.is_empty(),
+        "nothing would ever forget a number dealt to a start let go of"
+    );
+}
+
+/// #10376: a put-back chat's start that opens under a new number, its run's route having gone
+/// with the app that made it, is committed to that number alone.
+#[test]
+fn a_put_back_chats_start_that_opens_under_a_new_number_is_committed_to_it_alone() {
+    let scene = Scene::new();
+    let project = Path::new("/p/none");
+    lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+    let guard = scene
+        .routes
+        .guard_reattached("chat-1", "run-1", project, None);
+    guard.dealing().dealt(7);
+
+    assert_eq!(guard.commit_while_it_runs(7, |_| Some(true)), Ok(()));
+
+    let sessions = scene.routes.sessions();
+    assert_eq!(
+        sessions.of_run.iter().collect::<Vec<_>>(),
+        [(&7, &"run-1".to_owned())]
+    );
+}
+
+/// #10222: a put-back chat's program ran before its start began, so an exit kept for its session
+/// number stops its commit even where its start was dealt that number after the exit (#10116):
+/// its own program, or one dealt the number after its program had gone, ended either way.
+#[test]
+fn a_put_back_chats_start_dealt_its_session_number_after_an_exit_of_it_is_still_stopped() {
+    let scene = Scene::new();
+    let first = Path::new("/p/none");
+    let second = Path::new("/p/bare");
+    lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
+    lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
+    let earlier = scene.routes.guard("chat-a", "run-a", first, None);
+    scene.routes.stop_session(5);
+    let put_back = scene
+        .routes
+        .guard_reattached("chat-b", "run-b", second, None);
+
+    put_back.dealing().dealt(5);
+    put_back.commit(5);
+    assert!(
+        !kept_a_left_out(&scene, second),
+        "nothing outlives its program: {:?}",
+        scene.routes.row(second)
+    );
+    assert!(!scene.routes.sessions().of_run.contains_key(&5));
+    drop(earlier);
+    assert!(scene.routes.sessions().exited.is_empty());
+}
+
 /// #10201: a put-back chat's program that exited before its start began, with no start pending
 /// then, left no exit kept for any start. What its start keeps (here only the repo it left out,
 /// #10047) is stopped at the commit once its host says the program has ended, or cannot say
@@ -2901,14 +3160,24 @@ fn a_put_back_chats_start_that_keeps_no_route_leaves_no_exit_kept_for_its_sessio
             .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
         scene.routes.stop_session(5);
         assert!(
-            scene.routes.sessions().exited.contains_key(&5),
+            scene
+                .routes
+                .sessions()
+                .exited
+                .keys()
+                .any(|(session, _)| *session == 5),
             "kept for the starts pending"
         );
 
         assert!(guard.commit_while_it_runs(5, |_| said).is_err());
 
         assert!(
-            !scene.routes.sessions().exited.contains_key(&5),
+            !scene
+                .routes
+                .sessions()
+                .exited
+                .keys()
+                .any(|(session, _)| *session == 5),
             "its host said {said:?}"
         );
         drop(earlier);

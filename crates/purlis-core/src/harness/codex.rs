@@ -495,6 +495,7 @@ impl HarnessAdapter for Codex {
             served
                 .as_ref()
                 .map(|(folder, ports)| (*folder, ports.as_slice())),
+            at.read_here,
         )
         .map_err(|why| crate::sandbox::seatbelt::not_started(lead, why, !at.no_opt_out))?;
         let mut charters = charters;

@@ -858,6 +858,22 @@ export async function setPoolCode(
   return said.status === "error" ? said.error : undefined;
 }
 
+/** Names as a sentence lists them: "a", "a and b", "a, b and c". */
+export function namesSaid(names: readonly string[]): string {
+  return names.length < 2
+    ? (names[0] ?? "")
+    : `${names.slice(0, -1).join(", ")} and ${names[names.length - 1]}`;
+}
+
+/**
+ * **The profiles signed in on a pool's runner, as last asked** (#10174): the ones a new runner of
+ * the pool asks to sign in again. None where the runner has not said.
+ */
+export function signedInThere(profiles: PoolProfiles | undefined): string[] {
+  if (profiles === undefined || profiles === "asking" || "trouble" in profiles) return [];
+  return profiles.kept.filter((row) => row.standing === "signed-in").map((row) => row.name);
+}
+
 /** Pool `name`'s profiles as last asked, outside React (#4048). */
 export function profilesHeld(name: string): PoolProfiles | undefined {
   return held.profiles[name];

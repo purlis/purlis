@@ -2064,3 +2064,35 @@ fn a_gitlab_access_level_with_an_unknown_grant_key_set_does_not_vouch() {
     let vouchers = forge.protected_tips(&repo("acme/app")).unwrap();
     assert_eq!(vouchers, vec![sha('6'), sha('7')], "{vouchers:?}");
 }
+
+/// **Not there is a 404 the answer ends with** (#10261): the transport's status where it saw
+/// one, else the status said last on its line. A failure whose message quotes `HTTP 404` is a
+/// failure, never "not there".
+#[test]
+fn only_a_line_final_404_is_not_there() {
+    let quoting = Reply {
+        code: 1,
+        out: r#"{"message":"upstream HTTP 404"}"#.to_owned(),
+        err: "upstream HTTP 404 (HTTP 502)".to_owned(),
+        status: Some(502),
+        headers: vec![],
+    };
+    assert!(!not_there(&quoting));
+    let cli = |err: &str| Reply::of(1, String::new(), err.to_owned());
+    assert!(!not_there(&cli(
+        "glab: upstream said HTTP 404 (HTTP 502)\n"
+    )));
+    assert!(!not_there(&cli(
+        "glab: 404 Not Found (HTTP 404)\nglab: HTTP 502\n"
+    )));
+    // Said bare, it names no message of the forge's: a proxy's page, never "not there" (#10346).
+    assert!(!not_there(&cli("glab: HTTP 404\n")));
+    assert!(!not_there(&cli("gh: HTTP 404\n")));
+    assert!(not_there(&cli("glab: 404 Not Found (HTTP 404)\n")));
+    let native = Reply {
+        status: Some(404),
+        err: "404 Not Found (HTTP 404)".to_owned(),
+        ..quoting
+    };
+    assert!(not_there(&native));
+}

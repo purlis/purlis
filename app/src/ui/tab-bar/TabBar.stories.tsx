@@ -30,11 +30,11 @@ function Places({ waiting }: { waiting: number }) {
           {
             id: "inbox",
             label: "Inbox",
-            icon: <Inbox aria-hidden strokeWidth={1.75} />,
+            icon: <Inbox aria-hidden strokeWidth={1.5} />,
             count: waiting,
             countSaid: waiting === 1 ? "1 ask waits for you" : `${waiting} asks wait for you`,
           },
-          { id: "chats", label: "Chats", icon: <MessagesSquare aria-hidden strokeWidth={1.75} /> },
+          { id: "chats", label: "Chats", icon: <MessagesSquare aria-hidden strokeWidth={1.5} /> },
         ]}
         selected={place}
         onSelect={(id) => {
@@ -130,6 +130,19 @@ async function expectACapsule(tab: HTMLElement) {
   }
 }
 
+/** iOS's icon in a tab bar, in px as it is drawn: what the eye sees, not the box around it. */
+const ICON = 25;
+
+/** **Each icon is drawn as large as iOS's** (#10128), measured by its strokes: the box they
+ *  stand in is larger. */
+async function expectNativeIcons(bar: HTMLElement) {
+  for (const icon of bar.querySelectorAll("svg")) {
+    const drawn =
+      icon.getBBox().width * (icon.getBoundingClientRect().width / icon.viewBox.baseVal.width);
+    await expect(drawn).toBeCloseTo(ICON, 0);
+  }
+}
+
 /** Each tab is pressed over its whole share of the bar's 49 px, and none of the room under it. */
 async function expectTabsShareTheBar(bar: HTMLElement, tabs: readonly HTMLElement[]) {
   const inside = bar.getBoundingClientRect();
@@ -164,6 +177,7 @@ export const PressedOverASafeArea: Story = {
     const inbox = canvas.getByRole("link", { name: "Inbox" });
     const chats = canvas.getByRole("link", { name: "Chats" });
     await expectTabsShareTheBar(bar, [inbox, chats]);
+    await expectNativeIcons(bar);
     await expectACapsule(inbox);
     await expect(fillsIn(chats)).toHaveLength(0);
     await userEvent.tab();

@@ -64,7 +64,8 @@ import { property, TOKENS } from "./theme/theme";
  * which lets the text's own unit through (`1em`) and reads no weight, family or colour. A
  * migration that gives a word its role deletes its line from both lists.
  *
- * **One size is fixed on purpose** (`FIXED`): a phone's tab bar does not grow with the text.
+ * **A phone's bars are sized on purpose** (`FIXED`): the tab bar's words do not grow with the text,
+ * and the navigation bar's stop growing past a point, as iOS's do (#10128).
  *
  * **There is no allowance** (#2319). The migrations took every literal the window had onto a
  * token or a role, and the list they shrank is gone: a literal in what this guard reads, as the
@@ -96,7 +97,14 @@ const MAY_BE: Readonly<Record<string, ReadonlySet<string>>> = {
  * token is rem, and a phone's tab bar is not to grow, as iOS's own does not (#10128). The
  * geometry guard passes the same one (`RESERVES`).
  */
-const FIXED: readonly string[] = ['[data-scope="tab-bar"][data-part="label"] | font-size: 10px'];
+const FIXED: readonly string[] = [
+  '[data-scope="tab-bar"][data-part="label"] | font-size: 10px',
+  '[data-scope="tab-bar"][data-part="count"] | font-size: min(var(--font-size-xs), 15px)',
+  // A phone's navigation bar: its two lines, and its buttons' words, handed to the family.
+  ".phone-head .phone-title | font-size: var(--phone-bar-title)",
+  ".phone-head .phone-under | font-size: var(--phone-bar-under)",
+  '[data-scope="button"][data-part="root"][data-size="touch"] | font-size: var(--touch-words, var(--font-size-base))',
+];
 
 /** Whether a declaration's value is one of its property's tokens, or inherited. */
 export function isOnTheScale(name: string, value: string): boolean {

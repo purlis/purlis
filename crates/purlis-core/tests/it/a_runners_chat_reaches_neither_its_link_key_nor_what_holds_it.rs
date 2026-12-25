@@ -162,7 +162,7 @@ fn the_chats_profile(root: &Path, tmp: &Path, machine: &Machine) -> String {
     let Form::ClaudeWrapped(wrap) = applied.form_in(Some(root)) else {
         panic!("a Claude Code chat on a runner starts inside purlis's wrap");
     };
-    sandbox::claude_wrap::profile(&wrap, root, tmp, &[4040], None).expect("a profile")
+    sandbox::claude_wrap::profile(&wrap, root, tmp, &[4040], None, None).expect("a profile")
 }
 
 /// A chat's place at one level, under the profile a start gives it.
