@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798206861195,
+  "lastUpdate": 1798207237214,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86604,6 +86604,48 @@ window.BENCHMARK_DATA = {
             "value": 101.265686,
             "unit": "ms",
             "extra": "median of 5 runs: 100.324, 100.743, 101.266, 101.877, 101.893 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "73d02425b72ce596fc7759303df2733ed67cd1b6",
+          "message": "Read-here spool follow-ups: the app unlocks its folders, and clean-up goes folder by folder (#10395) (#10417)\n\n* Read-here spool: the floor's mode and flags, a key per chat, and a full folder, as failing tests (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* At the floor a chat changes neither the read-here spool nor its project's folder in it (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The app unlocks the read-here folders a floor chat locked, whatever the list denies (#10395)\n\nThe floor's allowWrite stays as it was: the app, outside the sandbox, undoes the lock instead.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* Read-here folders are kept by their chat's number, found by their record, and what can't be removed is said (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The app's unlock of the read-here folders runs no program before it uses one, and is tried again (#10395)\n\nA list that denies only removals, or that a new folder inherits, is taken off too; one full folder\nleft behind keeps no other, and a record without a folder goes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The tests of a locked read-here spool run in the merge queue on macOS (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T13:08:53Z",
+          "tree_id": "e8cd74233b27975eaf91e8117c5288b2a7fde879",
+          "url": "https://github.com/purlis/purlis/commit/73d02425b72ce596fc7759303df2733ed67cd1b6"
+        },
+        "date": 1798207215413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5223575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.516, 0.518, 0.522, 0.530, 0.540 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.341366,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.141, 16.332, 16.341, 16.469, 16.498 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.153414,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.712, 99.827, 101.153, 102.177, 102.951 ms"
           }
         ]
       }
