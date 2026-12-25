@@ -2239,7 +2239,6 @@ impl ForgeRoutes {
 
     /// The route git takes for a live run, read from the one snapshot of it the caller holds.
     fn route_of(live: &Live) -> std::io::Result<purlis_core::worktree::git::NetworkRoute> {
-        keep_ca(live)?;
         // **Never the bare door**: it answers 407 to a CONNECT that lacks the hand-off proof, which
         // git cannot send. The relay proves it, and asks the administrator's pin on each connection.
         let Some(relay) = live.relay.as_ref().map(|relay| relay.addr()) else {
