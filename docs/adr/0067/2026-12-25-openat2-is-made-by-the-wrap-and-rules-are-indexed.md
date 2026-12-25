@@ -16,7 +16,8 @@ sandboxed chat on the runner image.
 - **What the call asks of the walk is kept** (`RESOLVE_BENEATH`, `RESOLVE_IN_ROOT`,
   `RESOLVE_NO_SYMLINKS`, `RESOLVE_NO_MAGICLINKS`, `RESOLVE_NO_XDEV`), so a program that unpacks what it
   does not trust is as safe as outside. A walk held below its start goes back up only through the folders
-  it came down. `RESOLVE_CACHED` is answered `EAGAIN`, which programs take by asking again without it.
+  it came down, 128 at most, so a chat's deep tree never uses up the supervisor's descriptors; past
+  that it is answered `ENAMETOOLONG`. `RESOLVE_CACHED` is answered `EAGAIN`, which programs take by asking again without it.
 - **A path-only open (`O_PATH`) made this way gives a descriptor open for reading**, and is judged as a
   read. The kernel hands no path-only descriptor from one process to another. So one of a folder the
   chat may not read is refused, where a path-only `openat` of it, which the kernel makes, is not.
@@ -35,5 +36,6 @@ letters is always tried.
 No answer is kept from one call to the next, so there is none to go stale.
 
 The plain reading, each rule in turn, stays in the code for the tests, which hold the two to the same
-answers over every harness's profile at both levels, over patterns written to mislead the index, and over
-rules in random order.
+answers on a share of the paths each harness's profile is about, at both levels, on patterns written to
+mislead the index, and on rules in random order. A test run by hand tries every later-code name in every
+folder a chat writes, by every operation.

@@ -2,14 +2,15 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **Every profile purlis compiles for a chat on Linux is judged as it reads** (#10414): the
-//! wrap's indexed judging gives each answer that reading the profile's rules in turn gives, for
-//! every harness at both levels, on the paths the profile itself names, every later-code name in
-//! the folders a chat writes, and near misses of each.
+//! wrap's indexed judging beside reading the profile's rules in turn, for every harness at both
+//! levels, on the paths the profile itself names, the later-code names in the folders a chat
+//! writes, near misses of each, and connections. Each run tries an even share of the paths by the
+//! commonest operations; the ignored test tries them all, by every operation.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
-use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile, Remote};
 use purlis_session_protocol::hostlink::{LinkKey, Pinned};
 
 use super::{Applied, Form, Machine, Os, PLANTED, claude_wrap, codex, for_start, opencode, real};
@@ -196,6 +197,33 @@ fn compared(what: &str, text: &str, all: bool) -> (usize, usize) {
             held(&path, &[ReadData, WriteData], Kind::Regular);
             held(&path, &[Create], Kind::Directory);
         }
+    }
+    let sockets = strings_in(text);
+    let mut ops = vec![Op::Connect(Remote::Unix(None))];
+    for path in sockets.iter().filter(|it| it.starts_with('/')) {
+        ops.push(Op::Connect(Remote::Unix(Some(Path::new(path)))));
+        ops.push(Op::BindUnix(Path::new(path)));
+    }
+    for ip in [
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "192.0.2.7",
+        "2001:db8::7",
+    ] {
+        for port in [22, 443, 4040] {
+            for here in [false, true] {
+                let ip = ip.parse().expect("an address");
+                ops.push(Op::Connect(Remote::Ip { ip, port, here }));
+            }
+        }
+    }
+    for op in &ops {
+        assert_eq!(
+            profile.allows(op),
+            profile.allows_in_turn(op),
+            "{what}: {op:?}"
+        );
     }
     (answers, allowed)
 }

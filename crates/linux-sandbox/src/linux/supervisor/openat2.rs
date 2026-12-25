@@ -113,6 +113,10 @@ impl How {
         if flags & TMPFILE_ALONE != 0 && flags & libc::O_DIRECTORY == 0 {
             return Err(Errno::EINVAL);
         }
+        // No folder is made by an open.
+        if flags & libc::O_CREAT != 0 && flags & libc::O_DIRECTORY != 0 {
+            return Err(Errno::EINVAL);
+        }
         if flags & libc::O_PATH != 0 && flags & !PATH_FLAGS != 0 {
             return Err(Errno::EINVAL);
         }
@@ -235,6 +239,11 @@ mod tests {
                 "a path-only open that writes",
             ),
             (how(TMPFILE_ALONE, 0, 0), Errno::EINVAL, "half O_TMPFILE"),
+            (
+                how(libc::O_CREAT | libc::O_DIRECTORY, 0o755, 0),
+                Errno::EINVAL,
+                "a folder made by an open",
+            ),
             (how(0, 0, 0x20), Errno::EAGAIN, "only from the cache"),
             (
                 [how(0, 0, 0), vec![0, 1]].concat(),

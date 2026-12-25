@@ -31,6 +31,11 @@ use crate::profile::Kind;
 /// The most links a walk follows, as the kernel's own limit.
 const MOST_LINKS: usize = 40;
 
+/// The most folders a scoped walk goes down through, each held open until it ends: far deeper than
+/// any tree a program unpacks, and few enough that every walk at once leaves the supervisor
+/// descriptors to serve with, which a chat's own deep tree would otherwise use up.
+const MOST_ABOVE: usize = 128;
+
 /// Where a walk ended.
 pub(super) enum Found {
     /// At something that exists: `fd` holds it (as a path, never opened for reading), and
@@ -353,6 +358,9 @@ impl Chat<'_> {
             }
             let from = std::mem::replace(&mut at, next);
             if held.scoped() {
+                if above.len() == MOST_ABOVE {
+                    return Err(Errno::ENAMETOOLONG);
+                }
                 above.push(from);
                 entry = None;
             } else {

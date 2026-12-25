@@ -54,6 +54,70 @@ fn compared(profile: &Profile, paths: &[PathBuf]) -> (usize, usize) {
     (all, allowed)
 }
 
+/// The network's rules are read through the same index: each connection is answered as by reading
+/// them in turn, in every order of a few rules that overlap.
+#[test]
+fn a_connection_is_judged_as_by_reading_each_rule_in_turn() {
+    let rules = [
+        "(allow default)",
+        "(deny network-outbound (remote ip \"localhost:*\"))",
+        "(allow network-outbound (remote ip \"localhost:4100\"))",
+        "(allow network-outbound (remote ip \"127.0.0.1:22\"))",
+        "(deny network-outbound (require-all (socket-domain AF_INET6) (remote ip \"*:*\")))",
+        "(deny network-outbound (remote unix-socket))",
+        "(allow network-outbound (remote unix-socket (path-literal \"/run/a.sock\")))",
+        "(deny network-outbound (remote unix-socket (path-regex \"^/run/\")))",
+        "(allow network-bind (local unix-socket (path-literal \"/run/a.sock\")))",
+        "(deny network-outbound)",
+    ];
+    let mut ops = vec![Op::Connect(Remote::Unix(None))];
+    for path in ["/run/a.sock", "/run/b.sock", "/srv/a.sock"] {
+        ops.push(Op::Connect(Remote::Unix(Some(Path::new(path)))));
+        ops.push(Op::BindUnix(Path::new(path)));
+    }
+    for ip in [
+        "127.0.0.1",
+        "::1",
+        "::ffff:127.0.0.1",
+        "0.0.0.0",
+        "192.0.2.7",
+        "2001:db8::7",
+    ] {
+        for port in [22, 4100, 4101] {
+            for here in [false, true] {
+                let ip = ip.parse().expect("an address");
+                ops.push(Op::Connect(Remote::Ip { ip, port, here }));
+            }
+        }
+    }
+    let mut numbers = Numbers(0x1041_4000_0000_0001);
+    let (mut answers, mut allowed) = (0, 0);
+    for _ in 0..400 {
+        let text: Vec<&str> = (0..1 + numbers.below(6))
+            .map(|_| numbers.one(&rules))
+            .collect();
+        let profile = Profile::parse(&text.join("\n")).expect("it reads");
+        for op in &ops {
+            let plain = profile.allows_in_turn(op);
+            assert_eq!(profile.allows(op), plain, "{op:?} under {text:?}");
+            answers += 1;
+            allowed += usize::from(plain);
+        }
+    }
+    assert!(
+        allowed * 10 > answers && allowed * 10 < answers * 9,
+        "{allowed} of {answers} allowed"
+    );
+}
+
+/// The beginning of a pattern is read by `regex-syntax`, and says something of `regex` only while
+/// both are the one parser.
+#[test]
+fn one_parser_reads_a_pattern_for_its_beginning_and_to_match_it() {
+    let locked = include_str!("../../../../Cargo.lock");
+    assert_eq!(locked.matches("name = \"regex-syntax\"\n").count(), 1);
+}
+
 /// Patterns a careless reading of a fixed beginning gets wrong: each matches a path that does not
 /// begin with the letters it seems to begin with, or begins with fewer of them.
 const AWKWARD: [&str; 26] = [

@@ -110,6 +110,22 @@ fn a_walk_in_a_root_of_its_own_takes_its_start_for_the_root() {
     }
 }
 
+/// Each folder a scoped walk came down through is a descriptor of the supervisor's, which serves
+/// the whole chat with those it has.
+#[test]
+fn a_scoped_walk_goes_down_only_so_far_and_any_other_as_far_as_before() {
+    let (_dir, top) = laid_out();
+    let deep = "d/".repeat(MOST_ABOVE + 1);
+    std::fs::create_dir_all(top.join(&deep)).expect("folders");
+    let most = "d/".repeat(MOST_ABOVE - 1);
+    for held in [BENEATH, IN_ROOT] {
+        assert!(walked(&top, &most, held).is_ok());
+        let too_deep = walked(&top, &format!("{deep}f"), held);
+        assert_eq!(too_deep, Err(Errno::ENAMETOOLONG));
+    }
+    assert!(walked(&top, &format!("{deep}f"), FREE).is_ok());
+}
+
 #[test]
 fn a_walk_that_takes_no_links_follows_none() {
     let (_dir, top) = laid_out();
