@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798180451007,
+  "lastUpdate": 1798183460374,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86184,6 +86184,48 @@ window.BENCHMARK_DATA = {
             "value": 101.61020500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.643, 101.172, 101.610, 102.066, 102.445 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3",
+          "message": "Start a chat from the phone, shown in the window (#9914) (#10436)\n\n* Phone: a New chat screen, drawn only where the computer takes a start (Refs #9914)\n\nThe Chats tab has a New chat button where the computer says a project takes a start\nfrom a phone. Its screen asks for the project, only where two or more take one, and\nthe first message, and starts the chat after the phone's unlock. The chat opens by\nitself once the computer lists it with the act's id. No home says so yet, so nothing\nis drawn until the protocol does.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Start a chat from the phone, started by the window (Refs #9914)\n\nClient protocol 1.7 has a phone start a chat in a project on a first message, tells\nwhich projects take a start, and puts the action's id on the chat it started. Session\nprotocol 1.126 has the host hand the start to one window that holds the project. The\nwindow picks the persona, profile and folder, starts the chat by its own gates, in the\nsandbox, and says its number. A retried start starts one chat, and each is recorded with\nits phone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Phone: the New chat screen's story pictures, as the stories run drew them (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* A phone's chat keeps where it came from, and its starts are bounded (Refs #9914)\n\nIts record says it was started from a phone, so a relaunch, a restart and a wake read the\nsandbox as its first start did, and it is refused where the sandbox cannot be applied. The\nhost waits for two starts of a phone at once and hands over five a minute, lets go of one\nit stopped waiting for, and records the chat of a late one with its phone. A number is\ndealt only once the chat may start. New chat sends the person to Chats when the started\nchat is not listed after a while, and says a refusal's remedy once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* A phone's start is tested on the sandbox-only profile Linux needs, and its refusal redrawn (Refs #9914)\n\nThe test project's persona names its own profile, so on Linux the start and the relaunch run\non the profile a sandboxed chat takes there. The refused start's story pictures are the ones\nthe stories run drew.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAK4MM336VE5ZCKEHWTVG5AH\nPurlis-Persona: steward\n\n* Tests for what a phone's chat asks for, its prompts, its start limits and its late ends, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* What a phone's chat asks for keeps its sandbox and its prompts, and a phone's starts are counted until they end (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* The pictures of a start that failed and of one not listed yet, and a level test on the setup it needs (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAKVWDM44FV1JSB48YZ2G0CN\nPurlis-Persona: steward\n\n* Tests for a phone's chat reopened, restarted and started over a second link, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The test of a phone's chat restarted without the sandbox runs on every system, before the fix (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* A reopened task keeps its phone's origin, a start outlives its window's link, and a phone's tasks start in the sandbox (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The phone's stories measure a control by what a finger presses, as the conversation's do (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* Baselines from the stories run: New chat with the bars at iOS's heights (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* The window lets go of its unsaid starts before it says them, so one kept again never waits on itself (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAMDMZC8DX0C8Q0VNEFHAQ79\nPurlis-Persona: steward\n\n* Wording of a phone's start, and a test of the dispatch's own rule for its tasks, before that rule (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MANQ4VNZ6B8M3H35V8FGWF67\nPurlis-Persona: steward\n\n* A dispatch of a phone's chat starts its task in the sandbox and asks nobody, by its own rule (Refs #9914)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MANQ4VNZ6B8M3H35V8FGWF67\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T06:37:03Z",
+          "tree_id": "354780959aa901b71c793c793efa63651aac3a7c",
+          "url": "https://github.com/purlis/purlis/commit/1df6d9c3f684c2ab484f3b129b6c0cc4d4b24cb3"
+        },
+        "date": 1798183440675,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3494395,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.331, 0.338, 0.349, 0.350, 0.367 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7348335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.247, 16.685, 16.735, 16.760, 16.791 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8360245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.887, 101.218, 101.836, 102.010, 103.506 ms"
           }
         ]
       }
