@@ -1806,7 +1806,7 @@ impl Resolved {
 /// a chat sets moves it. While it is closed the key reads as off in both places a policy is made
 /// from: the project's settings ([`Resolved::of`]) and a kept acceptance ([`Resolved::of_kept`]).
 /// So it asks nothing, is never kept by a press made for something else, and is never in force.
-const MERGE_LINEAGE_GATE_OPEN: bool = true;
+const MERGE_LINEAGE_GATE_OPEN: bool = false;
 
 /// [`MERGE_LINEAGE_GATE_OPEN`], or open where a test lifted it on this thread
 /// (`lift_merge_lineage_gate`).
