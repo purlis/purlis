@@ -2086,3 +2086,36 @@ fn in_the_app_a_removal_neither_file_nor_keyring_could_take_is_said_to_hold_for_
         "it no longer applies in this run"
     );
 }
+
+/// **A native SSH host is sent a value as the person's own Docker pool is** (#10267): to the purlis
+/// paired there, by its key, and never once a chat ran there without the sandbox. This machine's
+/// own Docker plays no part.
+#[test]
+fn a_native_ssh_host_is_sent_a_value_until_a_chat_runs_there_without_the_sandbox() {
+    use crate::runners::sshhost::{self, tests as hosts};
+    let config = tempfile::tempdir().unwrap();
+    let (pool, kept) = (hosts::a_pool("box"), hosts::a_runner("box"));
+    sshhost::keep_host_locked(
+        config.path(),
+        &pool,
+        &kept,
+        &hosts::a_desktop(),
+        &crate::runners::lock(config.path()),
+    )
+    .unwrap();
+    let sent = |reached: Option<&str>| {
+        Bound::over_the_link_with_kinded(Err("no Docker".into()), config.path(), "box", reached)
+    };
+    let bound = sent(Some(&kept.reached())).unwrap();
+    assert!(!bound.on_a_cluster());
+    assert_eq!(sent(None).unwrap(), bound);
+    let another = hosts::a_runner("box").reached();
+    assert!(matches!(sent(Some(&another)), Err(NotSent::NotYours(_))));
+
+    crate::runnertaint::mark_pool(config.path(), "box").unwrap();
+
+    assert!(matches!(
+        sent(Some(&kept.reached())),
+        Err(NotSent::NotYours(_))
+    ));
+}
