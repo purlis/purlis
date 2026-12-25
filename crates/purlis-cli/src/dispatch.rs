@@ -608,6 +608,7 @@ pub fn send(
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
             | Answer::PoolStandings(_)
+            | Answer::EndedForMemory { .. }
             | Answer::Pointed { .. }
             | Answer::Task(_),
         ) => Err(no_answer(&name, cuts_a_worktree, tries)),
@@ -953,6 +954,7 @@ pub fn report(outcome: &str, text: &str, changed: Option<&str>) -> Result<String
             | Answer::Prerequisites { .. }
             | Answer::PoolStatus(_)
             | Answer::PoolStandings(_)
+            | Answer::EndedForMemory { .. }
             | Answer::Pointed { .. }
             | Answer::Dispatched { .. }
             | Answer::Starting { .. }

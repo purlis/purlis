@@ -5855,6 +5855,27 @@ impl Applied {
                 crate::forgewire::first_on_path(already.as_deref(), &wiring.bin),
             ));
         }
+        // A chat inside purlis's own wrap on Linux builds in a build slot too (#10429): its
+        // `cargo` shim first on the `PATH` of its whole harness, all of which the wrap holds.
+        #[cfg(unix)]
+        if let Some(bin) = self.wrapped_build_slot(at) {
+            let already = line
+                .env
+                .iter()
+                .find(|(key, _)| key == tools::FIRST_ON_PATH)
+                .map(|(_, dir)| dir.clone());
+            line.env.retain(|(key, _)| key != tools::FIRST_ON_PATH);
+            line.env.push((
+                tools::FIRST_ON_PATH.to_owned(),
+                crate::forgewire::first_on_path(already.as_deref(), &bin),
+            ));
+            // And for a build that does not meet the shim: as wide as a slot is.
+            if crate::envvar::var_os(JOBS).is_none() && !line.env.iter().any(|(key, _)| key == JOBS)
+            {
+                let width = crate::buildslots::Shape::of_this_machine().width;
+                line.env.push((JOBS.to_owned(), width.to_string()));
+            }
+        }
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
         // first on each command's `PATH` through the one file Claude Code reads before each
         // command, never on the harness's own `PATH`. The persona's tools go before it there.
@@ -5945,6 +5966,30 @@ impl Applied {
                 None
             }
         }
+    }
+
+    /// **The folder of the `cargo` shim of a chat inside purlis's own wrap on Linux** (#10429),
+    /// written now in the chat's own temporary folder, beside its `ssh`. The chat may change it,
+    /// as it may its own `PATH`, and only what the wrap holds runs it. `None` for any other chat,
+    /// or where it cannot be had: the chat then builds as before.
+    #[cfg(unix)]
+    fn wrapped_build_slot(&self, at: &At<'_>) -> Option<PathBuf> {
+        if matches!(*self.form, Form::ClaudeCode(_)) || Os::this() != Os::Linux {
+            return None;
+        }
+        let tmp = at.confinement.and_then(Confinement::tmp)?;
+        let purlis = crate::buildslots::shim::judged_purlis(
+            &tools::purlis_binary()?,
+            &self.chat_writes(at),
+        )?;
+        crate::buildslots::shim::write_shims(tmp, &purlis)
+            .inspect_err(|err| {
+                tracing::warn!(
+                    "purlis: a chat's builds take no build slot: its cargo shim was not written \
+                     ({err})"
+                );
+            })
+            .ok()
     }
 
     /// Off unix there is no shim: it is a POSIX shell script.
@@ -6690,6 +6735,10 @@ impl Placed {
     }
 }
 
+/// How many compilers cargo runs at once.
+#[cfg(unix)]
+const JOBS: &str = "CARGO_BUILD_JOBS";
+
 impl Confinement {
     /// A proxy carrying `hosts`, and a new temp directory.
     pub fn start(hosts: Vec<String>) -> std::io::Result<Self> {
@@ -6711,7 +6760,7 @@ impl Confinement {
         }
         let asks = serving.asks.clone();
         let proxy = egress::Proxy::serving(serving)?;
-        let tmp = tempfile::Builder::new().prefix("charter-chat-").tempdir()?;
+        let tmp = chattmp::Place::this().make()?;
         let ssh = tunnel::SshRoute::write(
             tmp.path(),
             proxy.socks_port(),
@@ -9619,6 +9668,7 @@ pub mod browser_listing;
 pub mod browser_reach;
 pub mod browser_sites;
 pub mod caches;
+pub mod chattmp;
 pub mod claude;
 pub mod claude_wrap;
 pub mod codex;
@@ -9698,3 +9748,5 @@ mod tests;
 mod tunnel_tests;
 #[cfg(all(test, unix))]
 mod walks_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod wrapped_build_tests;

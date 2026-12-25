@@ -377,7 +377,7 @@ fn the_read_here_spools_folders_shut_by_mode_flag_or_access_list_are_put_back() 
     let another_start = PromptSalt::of_key(&"9c".repeat(32)).expect("a key");
     let all = purlis_core::hoststart::read_here_in(&dir.path().join("data"));
     let own = readherespool::ready(&all, &root, CHAT, &key).expect("its folder");
-    readherespool::keep_started_as(&keys, &own, &key, None).expect("its record");
+    readherespool::keep_started_as(&keys, &own, &key, None, None).expect("its record");
     let project = readherespool::project_in(&all, &root);
     let read = VaultReadHereAsk {
         chat: 7,

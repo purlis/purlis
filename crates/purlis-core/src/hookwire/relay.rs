@@ -62,8 +62,8 @@ use std::time::{Duration, Instant};
 use super::permission::{Left, PermissionAsked, Waiting};
 use super::{
     Answer, Ask, BrowseAsk, Browsing, ChatTokens, CommitAsk, CommitMade, CommitRefused, Doing,
-    GitAsk, GitWork, HarnessReason, Hearing, Report, SandboxBlocked, SessionSaved, StartedByHand,
-    ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
+    GitAsk, GitWork, HarnessReason, Hearing, MemoryEnded, Report, SandboxBlocked, SessionSaved,
+    StartedByHand, ToolCall, Touching, TurnOutput, UndeclaredProgram, UpdateStep,
 };
 use crate::eventlog::Entry;
 use crate::harness::model::Choice;
@@ -110,6 +110,9 @@ pub enum Heard {
     /// is replied. A window older than it drops a kind it does not know, and shows nothing, as
     /// before.
     Undeclared(UndeclaredProgram),
+    /// A [`MemoryEnded`], said by a runner's host (#10429). Nothing is replied, and a window older
+    /// than it drops it.
+    MemoryEnded(MemoryEnded),
     /// A [`PermissionAsked`]: replied [`Replied::Held`] or [`Replied::NotHeld`], and once
     /// held, [`Replied::Chosen`] or [`Replied::Ended`].
     Permission(PermissionAsked),
@@ -145,6 +148,7 @@ impl Heard {
             Heard::Reason(said) => Some(said.chat),
             Heard::Committed(made) => Some(made.chat),
             Heard::Undeclared(asked) => Some(asked.chat),
+            Heard::MemoryEnded(ended) => Some(ended.chat),
             Heard::Permission(asked) => Some(asked.chat),
             Heard::SecretExec(ask) => Some(ask.chat),
             Heard::Left { .. }
@@ -473,6 +477,12 @@ pub struct Relaying {
     /// to the window that hears this host again: one a chat, at most [`MOST_WAITING`] chats,
     /// names alone ([`Self::tell_undeclared`]).
     undeclared_waiting: Mutex<HashMap<u32, UndeclaredProgram>>,
+    /// The last process of each chat ended for want of memory while no window heard (#10429), as
+    /// [`Self::undeclared_waiting`] keeps a run.
+    memory_ended_waiting: Mutex<HashMap<u32, MemoryEnded>>,
+    /// How a runner's chats share its memory, and this channel's number there (#10429); none, and
+    /// nothing is ended here.
+    sharing_memory: Mutex<Option<(crate::runnermemory::Sharing, u64)>>,
     /// The channel's own tokens, which say whether a chat is still there.
     tokens: Mutex<Option<Arc<ChatTokens>>>,
     /// Where the project is on this machine, where this host composes its chats: what a `secret
@@ -595,6 +605,8 @@ impl Relaying {
             logins_waiting: Mutex::default(),
             told: Mutex::default(),
             undeclared_waiting: Mutex::default(),
+            memory_ended_waiting: Mutex::default(),
+            sharing_memory: Mutex::default(),
             tokens: Mutex::default(),
             root: Mutex::default(),
             waiting_lines: Mutex::default(),
@@ -780,6 +792,7 @@ impl Relaying {
         };
         self.hand_on_the_logins_that_waited();
         self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
         let reply = replied.recv_timeout(A_RELAYED_LINE_IS_TAKEN_WITHIN);
         self.done(id);
@@ -1004,6 +1017,20 @@ impl Relaying {
         {
             return answer;
         }
+        if let Ask::EndedForMemory(asked) = &ask {
+            let (mut told, mut through) = (Vec::new(), 0);
+            if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
+                let owner = crate::runnermemory::Owner {
+                    house,
+                    chat: asked.chat,
+                };
+                match asked.told_through {
+                    Some(through) => sharing.told_through(owner, through),
+                    None => (told, through) = sharing.untold(owner),
+                }
+            }
+            return Answer::EndedForMemory { told, through };
+        }
         if let Ask::Git(git) = &ask
             && let Some(answer) = self.network_git_here(git)
         {
@@ -1053,6 +1080,7 @@ impl Relaying {
         };
         self.hand_on_the_logins_that_waited();
         self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
         let answer = self.answered(tokens, connection, id, &replied);
         match browsing {
@@ -1179,6 +1207,47 @@ impl Relaying {
         }
     }
 
+    /// **Its chats share the runner's memory in `sharing`** (#10429), and what is ended of theirs
+    /// is told to the window. The number this channel is known by there.
+    pub fn sharing_memory_in(self: &Arc<Self>, sharing: crate::runnermemory::Sharing) -> u64 {
+        let house = NEXT_HOUSE.fetch_add(1, Ordering::Relaxed);
+        let relaying = Arc::downgrade(self);
+        sharing.house(
+            house,
+            Arc::new(move |ended| {
+                if let Some(relaying) = relaying.upgrade() {
+                    relaying.tell_memory_ended(ended, true);
+                }
+            }),
+        );
+        *lock(&self.sharing_memory) = Some((sharing, house));
+        house
+    }
+
+    /// Tells the window of `ended`, or keeps it for one: the last of its chat's (`newest`), or only
+    /// where its chat has none waiting.
+    fn tell_memory_ended(&self, ended: MemoryEnded, newest: bool) {
+        let heard = Heard::MemoryEnded(ended.clone());
+        if (self.hand_on)(self.fresh(), &heard) {
+            return;
+        }
+        let mut waiting = lock(&self.memory_ended_waiting);
+        let has = waiting.contains_key(&ended.chat);
+        if (has && newest) || (!has && waiting.len() < MOST_WAITING) {
+            waiting.insert(ended.chat, ended);
+        }
+    }
+
+    /// Hands on what of a chat's was ended while no window heard, once each.
+    fn hand_on_the_memory_ended_that_waited(&self) {
+        let waited = std::mem::take(&mut *lock(&self.memory_ended_waiting));
+        for (chat, ended) in waited {
+            if self.still_there(chat) {
+                self.tell_memory_ended(ended, false);
+            }
+        }
+    }
+
     /// Hands `undeclared` on: `None` where a window heard it, else it back.
     fn told_undeclared(&self, undeclared: UndeclaredProgram) -> Option<UndeclaredProgram> {
         let heard = Heard::Undeclared(undeclared);
@@ -1214,6 +1283,7 @@ impl Relaying {
     pub fn a_window_holds(self: &Arc<Self>) {
         self.hand_on_the_logins_that_waited();
         self.hand_on_the_undeclared_that_waited();
+        self.hand_on_the_memory_ended_that_waited();
     }
 
     /// **Hands every undeclared run that waited on to the window that hears this host again**
@@ -1236,6 +1306,10 @@ impl Relaying {
     pub fn chat_went(&self, chat: u32) {
         // Nor is an undeclared run of the chat before told for it (#10009).
         lock(&self.undeclared_waiting).remove(&chat);
+        lock(&self.memory_ended_waiting).remove(&chat);
+        if let Some((sharing, house)) = lock(&self.sharing_memory).clone() {
+            sharing.went(crate::runnermemory::Owner { house, chat });
+        }
         self.port_paced.chat_went(chat);
         self.asks_paced.chat_went(chat);
         // Its build slots end with it, whoever still holds their connections (#9561).
@@ -2046,7 +2120,7 @@ impl Heeding {
             Heard::Output(output) => (self.hearing.output)(output),
             Heard::Reason(said) => (self.hearing.reason)(said),
             // The window takes it as it comes, ahead of this hearing: no socket line is one.
-            Heard::Committed(_) | Heard::Undeclared(_) => {}
+            Heard::Committed(_) | Heard::Undeclared(_) | Heard::MemoryEnded(_) => {}
             Heard::Permission(asked) => self.hold((link, id), asked, &reply),
             Heard::Left { of, closed } => {
                 let why = if closed { Left::Closed } else { Left::TimedOut };

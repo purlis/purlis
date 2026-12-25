@@ -1492,3 +1492,55 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
         "{recorded:?}"
     );
 }
+
+/// #10269, #10429: a chat the last host left running has its share of the runner's memory from the
+/// moment its project's channel opens, as one started here has, until the project is let go of.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_that_ran_on_has_its_share_of_the_runners_memory() {
+    use crate::runnermemory::{Sharing, System};
+    use purlis_host::Hear as _;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    // Ends as its input closes, which it does with this test.
+    let mut program = std::process::Command::new("cat");
+    program
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::null());
+    let mut program = crate::forklock::spawn(&mut program).unwrap();
+    let sharing = Sharing::default();
+    let hear = HookChannels {
+        sharing: Some(sharing.clone()),
+        ..HookChannels::keeping(a_log_in(logs.path()))
+    };
+    hear.ran_on.lock().unwrap().insert(
+        root.clone(),
+        vec![RanOn {
+            number: 4,
+            chat: "01K6W0RKER000000000000000B".into(),
+            run: None,
+            token: None,
+            folder: None,
+            process: program.id(),
+            sandboxed: false,
+        }],
+    );
+
+    let channel = hear
+        .open("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+
+    let shares: Vec<_> = sharing
+        .chats()
+        .into_iter()
+        .map(|(owner, leader)| (owner.chat, leader))
+        .collect();
+    assert_eq!(shares, [(4, System::this().leader(program.id()).unwrap())]);
+    drop(channel);
+    assert_eq!(sharing.chats(), []);
+
+    drop(program.stdin.take());
+    program.wait().unwrap();
+}

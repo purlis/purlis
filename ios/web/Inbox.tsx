@@ -3,12 +3,16 @@
 
 /**
  * **The phone's first screen** (#9910): pairing it with a computer (#9911) until it is paired,
- * then what that computer shows, live (#9912, `Live`). This phone's pairing, and removing it, is
- * a screen away.
+ * then what that computer shows, live (#9912, `Live`). Settings (#10101) and Add a computer are
+ * screens of it. It holds the pairings, so a removal's outcome is still read once the computer
+ * it was read from is gone, and says it aloud over whichever screen comes next (`Announced`).
  */
-import { useEffect, useRef, useState } from "react";
-import { Button } from "../../app/src/ui/button/Button";
-import type { Hello, Link, Pairing } from "./bridge";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Announced } from "../../app/src/phone/Announced";
+import type { Look } from "../../app/src/phone/look";
+import { PhonePage } from "../../app/src/phone/Page";
+import { removalSaid } from "../../app/src/phone/Settings";
+import type { Hello, Link, PairedHome, Pairing, Removed } from "./bridge";
 import { Live } from "./Live";
 import { PairWithComputer } from "./PairWithComputer";
 
@@ -16,37 +20,63 @@ import { PairWithComputer } from "./PairWithComputer";
  * A line with a value in it is written as one string: WebKit on iOS gives each text node an
  * element of its own, so `Client protocol {version}` would be told in two pieces.
  */
-export function Inbox({ hello, pairing, link }: { hello?: Hello; pairing: Pairing; link: Link }) {
-  const [paired, setPaired] = useState<boolean>();
-  const [onPairing, setOnPairing] = useState(false);
+export function Inbox({
+  hello,
+  pairing,
+  link,
+  look,
+  onLook,
+}: {
+  hello?: Hello;
+  pairing: Pairing;
+  link: Link;
+  look: Look;
+  onLook: (look: Look) => void;
+}) {
+  const [homes, setHomes] = useState<PairedHome[]>();
+  const [at, setAt] = useState<"tabs" | "settings" | "adding">("tabs");
+  const [removing, setRemoving] = useState<string>();
+  // What the last removal came to, until the person goes on from it.
+  const [said, setSaid] = useState<string>();
   const gone = useRef(false);
+
+  const readHomes = useCallback(
+    () =>
+      pairing.paired().then(
+        (now) => {
+          if (!gone.current) setHomes(now);
+        },
+        // Outside the app nothing answers: there is nothing to link to.
+        () => {
+          if (!gone.current) setHomes((was) => was ?? []);
+        },
+      ),
+    [pairing],
+  );
 
   useEffect(() => {
     gone.current = false;
-    pairing.paired().then(
-      (homes) => !gone.current && setPaired(homes.length > 0),
-      // Outside the app nothing answers: there is nothing to link to.
-      () => !gone.current && setPaired(false),
-    );
+    void readHomes();
     return () => {
       gone.current = true;
     };
-  }, [pairing]);
+  }, [readHomes]);
 
   // A pairing kept aside, that introduced itself and heard nothing back, becomes the pairing
   // once the live link reaches the computer with it: the inbox shows it then.
+  const paired = homes === undefined ? undefined : homes.length > 0;
   useEffect(() => {
     if (paired !== false) return;
     let stopped = false;
     const watch = async () => {
       let after = -1;
       while (!stopped) {
-        const said = await link.follow(after);
+        const now = await link.follow(after);
         if (stopped) return;
-        after = said.version;
-        if (!said.reached) continue;
-        const homes = await pairing.paired();
-        if (!stopped && homes.length > 0) return setPaired(true);
+        after = now.version;
+        if (!now.reached) continue;
+        const found = await pairing.paired();
+        if (!stopped && found.length > 0) return setHomes(found);
       }
     };
     // Outside the app nothing answers, and nothing is followed.
@@ -56,33 +86,88 @@ export function Inbox({ hello, pairing, link }: { hello?: Hello; pairing: Pairin
     };
   }, [paired, link, pairing]);
 
-  if (paired === undefined) return null;
-  if (paired && !onPairing) return <Live link={link} onPairing={() => setOnPairing(true)} />;
-  return (
+  const go = (to: typeof at) => {
+    setSaid(undefined);
+    setAt(to);
+  };
+
+  const remove = async (home: PairedHome, name: string) => {
+    if (removing !== undefined) return;
+    setRemoving(home.home);
+    // The tabs go with the computer they show: Settings stays by itself, and says what came of it.
+    go("settings");
+    const removal = await pairing.unpair(home.home).catch((): Removed => "failed");
+    if (gone.current) return;
+    // Said first: with the last pairing gone, the screen that comes next says it.
+    setSaid(removalSaid(removal, name));
+    await readHomes();
+    if (!gone.current) setRemoving(undefined);
+  };
+
+  const over = (screen: ReactNode) => <Announced said={said}>{screen}</Announced>;
+  if (homes === undefined) return over(null);
+  if (homes.length > 0 && at !== "adding")
+    return over(
+      <Live
+        link={link}
+        homes={homes}
+        inSettings={at === "settings"}
+        onSettings={(open) => go(open ? "settings" : "tabs")}
+        removing={removing}
+        said={said}
+        onRemove={(home, name) => void remove(home, name)}
+        // Read again first: a computer may have said its name since.
+        onAdd={() => void readHomes().then(() => go("adding"))}
+        look={look}
+        onLook={onLook}
+        hello={hello}
+      />,
+    );
+  if (homes.length > 0)
+    return over(
+      <div className="phone-live">
+        <main className="phone">
+          <PhonePage
+            title="Add a computer"
+            back={{
+              to: "Settings",
+              go: () => {
+                // The pairing under way, if any, ends with the screen it was on.
+                void pairing.cancel();
+                go("settings");
+              },
+            }}
+          >
+            <PairWithComputer
+              native={pairing}
+              beside={homes}
+              onPaired={() => void readHomes()}
+              onDone={() => go("settings")}
+            />
+          </PhonePage>
+        </main>
+      </div>,
+    );
+  return over(
     <main className="phone-shell">
       <header className="phone-shell-head">
-        <h1>{paired ? "This phone's pairing" : "Inbox"}</h1>
+        <h1>Inbox</h1>
       </header>
       <div className="phone-shell-scroll" data-testid="scroll">
         <PairWithComputer
           native={pairing}
+          said={said}
           onPaired={() => {
-            setPaired(true);
-            setOnPairing(false);
+            go("tabs");
+            void readHomes();
           }}
-          onUnpaired={() => setPaired(false)}
         />
       </div>
       <footer className="phone-shell-foot">
-        {paired && (
-          <Button size="touch" onPress={() => setOnPairing(false)}>
-            Back to Inbox
-          </Button>
-        )}
         {hello !== undefined && (
           <p className="phone-facts">{`Client protocol ${hello.protocol}`}</p>
         )}
       </footer>
-    </main>
+    </main>,
   );
 }

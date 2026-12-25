@@ -280,6 +280,18 @@ fn its_program_is(tokens: &crate::hookwire::ChatTokens, board: &KeptBoard, numbe
     }
 }
 
+/// Chat `number`, whose program is process `pid`, has its share of the runner's memory (#10429),
+/// where the chats of its project's channel share it.
+fn shares_memory(sharing: Option<&(crate::runnermemory::Sharing, u64)>, number: u32, pid: u32) {
+    if let Some((sharing, house)) = sharing {
+        let owner = crate::runnermemory::Owner {
+            house: *house,
+            chat: number,
+        };
+        sharing.runs(owner, pid);
+    }
+}
+
 /// [`drain_at_open`], where each of `ran_on` still runs: what they spooled is recorded under the
 /// runs they are in, and they keep their keys.
 fn drain_at_open_beside(
@@ -898,6 +910,9 @@ pub struct HookChannels {
     /// The chats the last host left running, by their project's path, until its channel is
     /// opened (#10269).
     ran_on: Mutex<std::collections::HashMap<PathBuf, Vec<RanOn>>>,
+    /// How the chats of every project this host holds share its memory, where it is a runner's
+    /// (#10429).
+    sharing: Option<crate::runnermemory::Sharing>,
 }
 
 impl HookChannels {
@@ -911,6 +926,16 @@ impl HookChannels {
             #[cfg(unix)]
             build_slots: crate::buildslots::Slots::of_this_machine(),
             ran_on: Mutex::default(),
+            sharing: None,
+        }
+    }
+
+    /// **The chats share this machine's memory** (#10429, [`crate::runnermemory`]): a runner's
+    /// host, which no person works beside. A desktop's own host ends nothing for want of memory.
+    pub fn sharing_memory(self) -> HookChannels {
+        HookChannels {
+            sharing: Some(crate::runnermemory::Sharing::of_this_machine()),
+            ..self
         }
     }
 
@@ -987,6 +1012,16 @@ impl purlis_host::Hear for HookChannels {
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
+        // before a chat is started here, and never while a chat of another host here runs.
+        if let Some(sharing) = &self.sharing {
+            static SWEPT: std::sync::Once = std::sync::Once::new();
+            SWEPT.call_once(|| {
+                if sharing.others() == 0 {
+                    crate::sandbox::chattmp::Place::this().sweep();
+                }
+            });
+        }
         let at = socket_for(Some(path));
         let listener = crate::hookwire::Listener::bind(&at.within, &at.socket)
             .map_err(|why| format!("its hook socket at {} ({why})", at.socket.display()))?;
@@ -1072,6 +1107,14 @@ impl purlis_host::Hear for HookChannels {
         }
         #[cfg(not(unix))]
         let _ = project;
+        let sharing = self
+            .sharing
+            .clone()
+            .map(|sharing| (sharing.clone(), relaying.sharing_memory_in(sharing)));
+        // One that ran on is not started again, and still counts.
+        for one in &ran_on {
+            shares_memory(sharing.as_ref(), one.number, one.process);
+        }
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
             socket,
@@ -1082,6 +1125,7 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            sharing,
             reading: Mutex::new(Some(reading)),
         })))
     }
@@ -1158,6 +1202,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// How its chats share the runner's memory, and its number there (#10429).
+    sharing: Option<(crate::runnermemory::Sharing, u64)>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
 }
 
@@ -1247,6 +1293,7 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn bind(&self, number: u32, pid: u32) {
+        shares_memory(self.sharing.as_ref(), number, pid);
         its_program_is(&self.tokens, &self.board, number, pid);
     }
 
@@ -1371,6 +1418,9 @@ impl Drop for HookChannel {
         self.relaying.let_go();
         #[cfg(unix)]
         self.relaying.stops_slotting();
+        if let Some((sharing, house)) = &self.sharing {
+            sharing.house_went(*house);
+        }
         drop(
             self.reading
                 .lock()

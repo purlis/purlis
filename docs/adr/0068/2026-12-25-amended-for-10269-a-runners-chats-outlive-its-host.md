@@ -9,7 +9,8 @@ be confirmed** (D-10269-7 to D-10269-15).
 
 1. **A restart or a crash of the host leaves its chats running, and the next host takes them
    back.** Each keeps its process, its id and number, its run, its note, its hook token and its
-   sandbox. A window that comes back finds it as it finds any chat. *D-10269-7.*
+   sandbox, and has its share of the runner's memory (#10429). A window that comes back finds it as
+   it finds any chat. *D-10269-7.*
 2. **systemd keeps, for each chat, its terminal, the two listeners of its sandbox's proxy, and
    what the next host must know of it** (`FDSTORE=1`; `FileDescriptorStoreMax=512`,
    `NotifyAccess=main`). They are handed over as the chat starts and as what is known of it
@@ -43,7 +44,8 @@ be confirmed** (D-10269-7 to D-10269-15).
 9. **What only the host that composed a chat knew is not rebuilt.** Until the chat is restarted, a
    `purlis secret exec` in it is refused, and says to restart it, and its forge route is not
    reached, whether its desktop carried it or the host made it over a token of its own (#10267).
-   Neither falls back to anything wider. *D-10269-15.*
+   Neither falls back to anything wider. What it was not told yet of a process ended for want of
+   memory is lost. *D-10269-15.*
 
 **A host installed before this has nothing kept for it.** Its unit is written again only as a
 version is installed, so its chats still end with it.
