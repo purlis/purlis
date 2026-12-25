@@ -14,7 +14,8 @@
  * - **Nothing is drawn of notifications or of quiet on this phone** until the phone has
  *   notifications (#9767): a switch here would do nothing.
  */
-import { useEffect, useId, useState } from "react";
+import { useId, useState } from "react";
+import { useNow } from "../rowClock";
 import { Button } from "../ui/button/Button";
 import { Card } from "../ui/card/Card";
 import { Fact, Facts } from "../ui/card/Facts";
@@ -92,16 +93,6 @@ function standingSaid(standing: Standing, now: number): string {
   }
 }
 
-/** This phone's clock, read again each half minute, so how long ago stays true. */
-function useClock(): number {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const ticking = setInterval(() => setNow(Date.now()), 30_000);
-    return () => clearInterval(ticking);
-  }, []);
-  return now;
-}
-
 /** What removing `leaving` will do, said before it is done. */
 function leavingSaid(leaving: PairedComputer, others: number): string {
   const name = others === 0 ? "your computer" : computerSaid(leaving);
@@ -144,7 +135,7 @@ export function PhoneSettings({
   protocol?: string;
 }) {
   const id = useId();
-  const now = useClock();
+  const now = useNow();
   const [asking, setAsking] = useState<PairedComputer>();
   const many = computers.length > 1;
   const shownNow = computers.find((one) => one.standing.is !== "not_shown");

@@ -11,7 +11,9 @@ import { expect, fn, screen, waitFor, within } from "storybook/test";
 import {
   atAPhonesTextSize,
   expectFocusInSight,
+  inAWindow,
   PHONE_BODIES,
+  pinnedNow,
   tabInto,
   untilFocused,
 } from "../stories.testkit";
@@ -94,18 +96,22 @@ export const TwoComputers: Story = {
 /** The one paired computer is out of reach, and the last removal could not reach the other. */
 export const OutOfReach: Story = {
   args: {
-    computers: [{ ...STUDIO, standing: { is: "away" } }],
+    computers: [{ ...STUDIO, standing: { is: "away", heard: Date.parse("2026-12-24T11:48:00Z") } }],
     said: removalSaid("not_reached", "Work laptop"),
   },
+  decorators: [pinnedNow("2026-12-24T12:00:00Z")],
   play: async ({ canvas }) => {
+    await expect(canvas.getByText("Out of reach · heard 12 min ago")).toBeVisible();
     await expect(canvas.getByRole("status")).toHaveTextContent("Remove this phone there too");
   },
 };
 
 /** **The question before a removal**: it names the computer, says the other stays paired, and
- *  its Cancel holds the keyboard. Drawn open. */
+ *  its Cancel holds the keyboard. Drawn open, in a window of the phone's size, which the
+ *  question is placed in. */
 export const RemoveOne: Story = {
   play: async ({ canvas, userEvent }) => {
+    await inAWindow(414, 873);
     const remove = canvas.getByRole("button", { name: "Remove pairing with Work laptop…" });
     await tabInto(() => remove);
     await userEvent.keyboard("{Enter}");
