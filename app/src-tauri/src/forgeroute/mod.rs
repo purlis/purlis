@@ -253,6 +253,19 @@ pub trait Recorded: Send + Sync {
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
         None
     }
+    /// Why [`Self::own_tip`] answers `chat` nothing for `branch`, at `head` on the forge, for the words a held merge is
+    /// told with (#9745); it lets nothing through. `None` is not said.
+    fn why_not_owned(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+        _head: &str,
+    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
+        None
+    }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
     /// lists has its record ended. Any doubt is none.
@@ -1350,6 +1363,8 @@ impl ForgeRoutes {
             let listed = recorded.clone();
             let holds = recorded.clone();
             let names = recorded.clone();
+            let whys = recorded.clone();
+            let (why_chat, why_project) = (chat.clone(), project.clone());
             let (name_chat, name_project) = (chat.clone(), project.clone());
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
@@ -1363,6 +1378,10 @@ impl ForgeRoutes {
             proxy = proxy
                 .with_tips(Arc::new(move |host, repo_id, branch| {
                     tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
+                }))
+                // Which rule held a merge is said to the chat (#9745).
+                .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
+                    whys.why_not_owned(&why_project, &why_chat, host, repo_id, branch, head)
                 }))
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)

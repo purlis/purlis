@@ -19,7 +19,7 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::OwnedTip;
+use purlis_core::forge::createdbranches::{NotOwned, OwnedTip};
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal, TipSource};
 use purlis_core::heldact::Requested;
@@ -65,6 +65,16 @@ impl Head {
 /// 42). Pull request 7 of each (GitHub's node `PR_7`) is from `head`, at [`TIP`], and the forge
 /// says it deletes the head once merged where `deletes` is `Some`.
 fn scene(mode: Mode, head: Head, deletes: Option<bool>) -> (Scene, Arc<Mutex<usize>>) {
+    scene_told(mode, head, deletes, None)
+}
+
+/// [`scene`], where the app says `why` of a head the record gives the chat no tip on.
+fn scene_told(
+    mode: Mode,
+    head: Head,
+    deletes: Option<bool>,
+    why: Option<NotOwned>,
+) -> (Scene, Arc<Mutex<usize>>) {
     let mut objects = ObjectsWithHeads::default()
         .pull_at("acme/app", "PR_7", 7, "acme/app", head.branch(), TIP)
         .pull_at("group/proj", "MR_7", 7, "group/proj", head.branch(), TIP);
@@ -95,6 +105,7 @@ fn scene(mode: Mode, head: Head, deletes: Option<bool>) -> (Scene, Arc<Mutex<usi
     let s = Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
         proxy
             .with_tips(tips)
+            .with_why_not_owned(Arc::new(move |_, _, _, _| why))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
     });
@@ -211,7 +222,13 @@ fn a_merge_that_deletes_a_head_the_chat_does_not_own_falls_back_to_the_hold() {
                     let out = send(&s, shape);
                     match (&out, expected) {
                         (Outcome::Held(got), Outcome::Held(want)) => {
-                            assert_eq!(got, want, "{mode:?} {head:?} {deletes:?} {}", shape.what)
+                            assert_eq!(got.refusal, want.refusal);
+                            // `enforce`'s sentence, then the rule that held it (#9745).
+                            assert!(
+                                got.said.starts_with(&want.said) && got.said != want.said,
+                                "{mode:?} {head:?} {deletes:?} {}: {got:?}",
+                                shape.what
+                            );
                         }
                         _ => panic!(
                             "{mode:?} {head:?} {deletes:?} {}: {out:?}, under enforce {expected:?}",
@@ -222,6 +239,57 @@ fn a_merge_that_deletes_a_head_the_chat_does_not_own_falls_back_to_the_hold() {
                 // Asked of the person exactly as `enforce` asks.
                 assert_eq!(*asked.lock().unwrap(), asks, "{mode:?} {head:?}");
             }
+        }
+    }
+}
+
+/// **The 403 names the rule that held the merge** (#9745, part 2), so the chat can tell the
+/// person why `log` did not carry it. What the app says of the owner only changes the words.
+#[test]
+fn a_held_merge_says_which_rule_held_it() {
+    purlis_core::unsteered!();
+    let own = "this chat does not own the head at the forge's tip";
+    for (head, pin, why, says) in [
+        (Head::Theirs, TIP, None, own),
+        (
+            Head::Theirs,
+            TIP,
+            Some(NotOwned::Nobody),
+            "no record of any",
+        ),
+        (
+            Head::Theirs,
+            TIP,
+            Some(NotOwned::AnotherChat),
+            "another chat's push",
+        ),
+        (
+            Head::Theirs,
+            TIP,
+            Some(NotOwned::RunningTask),
+            "is still running",
+        ),
+        (Head::Allowed, TIP, None, "the person's Allow"),
+        (Head::Mine, OTHER, None, "names another commit"),
+    ] {
+        for shape in shapes_pinned(pin) {
+            let (s, _) = scene_told(Mode::Log, head, Some(true), why);
+            let out = send(&s, &shape);
+            assert!(held(&out), "{head:?} {why:?} {}: {out:?}", shape.what);
+            let Outcome::Held(told) = out else { continue };
+            assert!(
+                told.said.starts_with("asked") && told.said.contains(says),
+                "{head:?} {why:?} {}: {told:?}",
+                shape.what
+            );
+            // Under `enforce` the rule is `guards.merge` itself, and nothing is added.
+            let (s, _) = scene_told(Mode::Enforce, head, Some(true), why);
+            let out = send(&s, &shape);
+            assert!(
+                matches!(&out, Outcome::Held(told) if told.said == "asked"),
+                "{}: {out:?}",
+                shape.what
+            );
         }
     }
 }
@@ -306,6 +374,10 @@ fn a_merge_of_the_chats_branch_moved_since_its_push_falls_back_to_the_hold() {
     });
     let out = send(&s, &shapes()[0]);
     assert!(held(&out), "{out:?}");
+    assert!(
+        matches!(&out, Outcome::Held(told) if told.said.contains("the branch moved since")),
+        "{out:?}"
+    );
 }
 
 /// The pin must be the head just read (#7848, round 2): a merge pinned to another commit would

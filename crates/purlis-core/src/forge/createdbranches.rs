@@ -570,6 +570,48 @@ pub fn tip_for(
     .map(|t| t.tip)
 }
 
+/// **Why [`owned_tip_for`] answers a chat no tip of a branch**, for the words a held merge is told
+/// with (#9745). It lets nothing through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOwned {
+    /// No line that stands makes a chat its owner.
+    Nobody,
+    /// Another chat's push stands, at the forge's tip.
+    AnotherChat,
+    /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
+    MovedSince,
+    /// The push of a task the chat dispatched stands, at the forge's tip, and it would be the chat's by lineage had
+    /// the task ended.
+    RunningTask,
+}
+
+/// [`NotOwned`] of `branch`, at `head` on the forge, for a chat of `project_id` that [`owned_tip_for`] answered `None`.
+/// `running(owner)` says whether `owner` is that chat's task on the branch, still running
+/// ([`crate::dispatchrecord::lineage_waits_for_its_end`]). `None` where the record does not read.
+pub fn why_not_owned(
+    config_root: &Path,
+    project_id: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    head: &str,
+    running: &dyn Fn(&str) -> bool,
+) -> Option<NotOwned> {
+    owner_read(config_root, host, repo_id, branch).ok()?;
+    Some(match owner_line(config_root, host, repo_id, branch) {
+        None => NotOwned::Nobody,
+        Some(owner) if !owner.tip.eq_ignore_ascii_case(head) => NotOwned::MovedSince,
+        Some(owner)
+            if owner.project == project_id
+                && owner.via == Some(Via::Route)
+                && running(&owner.chat) =>
+        {
+            NotOwned::RunningTask
+        }
+        Some(_) => NotOwned::AnotherChat,
+    })
+}
+
 /// The tip a chat may move a branch from, and whether it may move it only forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedTip {

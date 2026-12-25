@@ -126,6 +126,8 @@ struct FakeRecorded {
     clones: Mutex<HashMap<PathBuf, Vec<ServedClone>>>,
     /// The ended chats each sweep was told of ([`Recorded::free_ended`]).
     ended: Mutex<Vec<BTreeSet<String>>>,
+    /// The app's own record of who owns a branch, in place of `cut`, where a test sets one.
+    real: std::sync::OnceLock<prod::ConfirmedRecorded>,
 }
 
 impl FakeRecorded {
@@ -197,10 +199,13 @@ impl Recorded for FakeRecorded {
         &self,
         project: &Path,
         chat: &str,
-        _host: &str,
-        _repo_id: u64,
+        host: &str,
+        repo_id: u64,
         branch: &str,
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
+        if let Some(real) = self.real.get() {
+            return real.own_tip(project, chat, host, repo_id, branch);
+        }
         self.tip_of(project, chat, branch).map(|tip| {
             purlis_core::forge::createdbranches::OwnedTip {
                 tip,
@@ -215,6 +220,9 @@ impl Recorded for FakeRecorded {
             .collect()
     }
     fn record_created(&self, project: &Path, chat: &str, created: &[CreatedBranch]) {
+        if let Some(real) = self.real.get() {
+            return real.record_created(project, chat, created);
+        }
         // As the real record: a branch whose repo id the route does not know is not recorded.
         for made in created.iter().filter(|made| made.repo_id.is_some()) {
             lock(&self.cut).push((
@@ -5229,6 +5237,117 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
     );
     guard.commit(4);
     assert!(scene.routes.is_live("job-1"));
+}
+
+/// **A pool runner's push counts for the chat that dispatched it exactly as a local child's
+/// does** (#9745): the runner's route is this desktop's, so the push is recorded here, under the
+/// chat this desktop started. While the task runs it counts for nobody else; once it has ended,
+/// for its direct parent alone, and only until someone else pushes.
+#[test]
+fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
+    use purlis_core::dispatchrecord::{
+        self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
+    };
+    let now = "2026-12-25T05:00:00Z".parse().unwrap();
+    let chat = |id: &str| ChatRef {
+        chat: 1,
+        id: Some(id.to_owned()),
+        name: "a chat".into(),
+        persona: Some("steward".into()),
+    };
+    for on_a_pool in [false, true] {
+        let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        let name = project.to_str().unwrap();
+        let scene = Scene::new();
+        scene
+            .recorded
+            .record(name, vec![(Kind::GitHub, "github.com", "acme/app")]);
+        scene.recorded.bind(name, "github.com", "alice");
+        let real = prod::ConfirmedRecorded::new(config.path().to_owned());
+        assert!(scene.recorded.real.set(real).is_ok());
+        let opened = |asker: &str, worker: &str, branch: &str| {
+            let opening = Opening {
+                mode: Mode::Task,
+                asker: Asker {
+                    chat: chat(asker),
+                    workspace: Some("alpha".into()),
+                    ..Asker::default()
+                },
+                persona: Some("steward".into()),
+                worker: Worker {
+                    chat: chat(worker),
+                    ..Worker::default()
+                },
+                task: None,
+                place: Place {
+                    workspace: Some("alpha".into()),
+                    folder: None,
+                    worktree: Some(Worktree {
+                        repo: "app".into(),
+                        piece: "work".into(),
+                        branch: Some(branch.into()),
+                        there_before: false,
+                        removed: None,
+                        kept: Vec::new(),
+                    }),
+                },
+                brief: "do it".into(),
+                report_owed: true,
+            };
+            dispatchrecord::open(&project, opening, now).unwrap().id
+        };
+        let ends = |id: &str| {
+            assert!(dispatchrecord::close(&project, id, Ending::default(), now).unwrap());
+        };
+        ends(&opened("grandparent", "parent", "task/parent"));
+        ends(&opened("parent", "sibling", "task/sibling"));
+        let task = opened("parent", "child", "task/work");
+
+        let guard = if on_a_pool {
+            scene
+                .routes
+                .guard_pool_runner(&runner(), "child", "job-1", &project, RunnerSandbox::On)
+                .unwrap()
+                .unwrap()
+        } else {
+            scene.routes.guard("child", "job-1", &project, None)
+        };
+        guard.commit(4);
+        let pushed = |tip: &str| {
+            [CreatedBranch {
+                host: "github.com".into(),
+                repo: "acme/app".into(),
+                repo_id: Some(7),
+                branch: "task/work".into(),
+                tip: tip.repeat(40),
+                fast_forward_only: false,
+            }]
+        };
+        // The forge confirms the child's push, on the route its run was given.
+        scene
+            .listener
+            .proxy_of("job-1")
+            .confirm_held_push(&ChatId::new("job-1"), &pushed("1"));
+        let tip = |chat: &str| {
+            scene
+                .recorded
+                .own_tip(&project, chat, "github.com", 7, "task/work")
+                .map(|owned| owned.tip)
+        };
+        assert_eq!(tip("child"), Some("1".repeat(40)), "pool: {on_a_pool}");
+        assert_eq!(tip("parent"), None, "still running; pool: {on_a_pool}");
+        ends(&task);
+        assert_eq!(tip("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");
+        for other in ["grandparent", "sibling", "stranger"] {
+            assert_eq!(tip(other), None, "{other}; pool: {on_a_pool}");
+        }
+        // Another chat's push after it is another's head.
+        scene
+            .recorded
+            .record_created(&project, "stranger", &pushed("2"));
+        assert_eq!(tip("parent"), None, "moved since; pool: {on_a_pool}");
+    }
 }
 
 #[test]

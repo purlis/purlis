@@ -2543,20 +2543,37 @@ pub fn ended_child_branch(records: &[Record], parent: &str, child: &str, branch:
     {
         return false;
     }
-    let of_child = |r: &&Record| r.mode == Mode::Task && names_child(r);
-    records.iter().filter(of_child).any(|r| {
-        r.asker.chat.id.as_deref() == Some(parent)
-            && r.ended.is_some()
-            && r.asker.workspace.is_some()
-            && r.asker.workspace == r.place.workspace
-            && r.persona.is_some()
-            && r.asker.chat.persona == r.persona
-            && r.place
-                .worktree
-                .as_ref()
-                .and_then(|w| w.branch.as_deref())
-                .is_some_and(|cut| !cut.is_empty() && cut == branch)
-    })
+    records
+        .iter()
+        .any(|r| r.ended.is_some() && is_task_on(r, parent, child, branch))
+}
+
+/// Whether `r` is the record of a task chat `parent` gave chat `child`, in its own workspace and
+/// persona, on `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether
+/// or not the task has ended.
+fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
+    r.mode == Mode::Task
+        && r.worker.chat.id.as_deref() == Some(child)
+        && r.asker.chat.id.as_deref() == Some(parent)
+        && r.asker.workspace.is_some()
+        && r.asker.workspace == r.place.workspace
+        && r.persona.is_some()
+        && r.asker.chat.persona == r.persona
+        && r.place
+            .worktree
+            .as_ref()
+            .and_then(|w| w.branch.as_deref())
+            .is_some_and(|cut| !cut.is_empty() && cut == branch)
+}
+
+/// **Whether `branch` is not yet `parent`'s to take up only because its task still runs** (#9745):
+/// lineage is allowed, and a running record links the two as [`lineage_allows`] asks. For the
+/// words a held merge is told with; it lets nothing through.
+pub fn lineage_waits_for_its_end(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
+    crate::enforcement::lineage_in_force(project)
+        && running(project)
+            .iter()
+            .any(|r| sound(r) && is_task_on(r, parent, child, branch))
 }
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
