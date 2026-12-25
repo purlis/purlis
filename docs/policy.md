@@ -62,16 +62,21 @@ the forge first, and holds the merge when either of these is true:
 
 - the forge may delete the head once merged (GitHub's *Automatically delete head branches*,
   GitLab's merge request flags, or the merge itself asking to remove the source branch), and the
-  chat did not push the head itself, nor did a task it dispatched that has ended (its direct
+  chat did not push the head itself, nor did a task it dispatched, running or ended (its direct
   parent only: same workspace and persona, on the branch purlis cut for the task, after the
-  task's push through the route);
+  task's push through the route; #9745);
 - the forge does not say whether it will delete the head, and the head is not the chat's, or its
-  ended task's, as above.
+  task's, as above.
 
 A head the chat owns is carried only at the tip the forge says now, and only when the merge is
 pinned to that very tip. So on a repo with *Automatically delete head branches* on, a chat's
-merge of another chat's pull request waits for your press, and so does one of its grandchild's or
-of a task still running. A merge of the chat's own head, or of a head the forge says it keeps
+merge of another chat's pull request waits for your press, and so does one of its grandchild's.
+**A chat may merge the pull request of a task it dispatched that is still running**, and the forge
+then deletes the branch under the task; it still can't push to that branch until the task has
+ended. Under `log` and `off`, the answer a chat gets to a merge held by these rules names the one
+that held it. A chat that itself runs on a runner or an SSH host has every merge held for your
+press, whatever `guards.merge` says; a task may run on either and its parent on this machine
+merges it. A merge of the chat's own head, or of a head the forge says it keeps
 (and the merge does not ask it to delete), goes through as before. **A merge or an enqueue goes
 through only pinned to its head**: the REST merge names its `sha` (a JSON string, and on GitHub in
 a JSON body, as `gh api -X PUT …/merge -f sha=<head>` sends it), GraphQL's `mergePullRequest` and

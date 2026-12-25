@@ -3323,6 +3323,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::PoolStandings(_) => 31,
             Ask::VaultReadHere(_) => 32,
             Ask::VaultValueRead(_) => 33,
+            Ask::EndedForMemory(_) => 34,
         }
     }
     let asks = vec![
@@ -3526,10 +3527,15 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
         }),
+        // What of the chat was ended for want of memory (#10429): a read, a runner's to answer.
+        Ask::EndedForMemory(purlis_core::hookwire::EndedForMemoryAsk {
+            chat,
+            told_through: None,
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=33).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=34).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -11443,6 +11449,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -11453,6 +11460,7 @@ fn told(to: &str, number: u32) -> Answer {
         to: to.to_owned(),
         instruction: Some(number),
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -13497,6 +13505,9 @@ mod task_questions;
 
 /// A task's question on its route from a pool's runner (#4560).
 mod task_questions_on_runners;
+
+/// A follow-up to a task on a pool's runner arrives with its text (#9718).
+mod follow_ups_to_runners;
 
 /// A message a chat on a pool's runner queued there, carried by the runner's host (#4804).
 mod carried_from_runners;

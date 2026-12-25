@@ -1755,6 +1755,11 @@ pub enum Ask {
     /// else. It answers [`Answer::Said`] with no lines.
     /// No ticket, for a record's reason: it changes nothing but the app's log.
     VaultReadHere(VaultReadHereAsk),
+    /// **What of this chat's was ended for want of memory** (#10429): what a hook asks after a
+    /// command on a runner, whose host answers it itself with [`Answer::EndedForMemory`], each
+    /// kept until the hook says it was told ([`crate::runnermemory`]). A window ends nothing, and
+    /// answers none. No ticket: it reads.
+    EndedForMemory(EndedForMemoryAsk),
     /// **A value a `purlis` command read from a vault, or stored in one, in this chat** (#9917,
     /// [`crate::secrets::tells`]). The app masks it in what a phone is shown
     /// ([`crate::secrets::seen::Teller`]), and keeps nothing else of it. It answers
@@ -1811,6 +1816,19 @@ pub struct VaultReadHereAsk {
     /// there can pass that rule: the app names only those the vault holds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+}
+
+/// **A hook's ask for what of its chat's was ended for want of memory**
+/// ([`Ask::EndedForMemory`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndedForMemoryAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The answer's `through`, once its chat was told all of it: nothing is asked then, and what
+    /// was told is let go of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_through: Option<u64>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2839,6 +2857,14 @@ pub enum Answer {
     PoolStatus(Box<crate::poolstatus::Standing>),
     /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
     PoolStandings(Vec<crate::poolstatus::Standing>),
+    /// What of the asking chat's was ended for want of memory ([`Ask::EndedForMemory`]), oldest
+    /// first, each in the words the chat is told. None where nothing was.
+    EndedForMemory {
+        told: Vec<String>,
+        /// The number of the last of them, for [`EndedForMemoryAsk::told_through`].
+        #[serde(default)]
+        through: u64,
+    },
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -3134,6 +3160,7 @@ impl Ask {
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
             Self::VaultReadHere(read) => read.chat,
+            Self::EndedForMemory(asked) => asked.chat,
             Self::VaultValueRead(read) => read.chat,
         }
     }
@@ -3275,6 +3302,35 @@ pub struct UndeclaredProgram {
     /// Each value the command asked to be handed, by its variable and key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<HandOver>,
+}
+
+/// **A runner's host says a process was ended for want of memory** (#10429): what the window shows
+/// of it, on the pane of chat `chat`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryEnded {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The runner's total, in bytes.
+    pub total: u64,
+    /// The chat's process purlis ended. None where the kernel ended one, which does not say whose
+    /// it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ProcessEnded>,
+}
+
+/// **A process of a chat's that purlis ended** ([`MemoryEnded`]), named by its program alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessEnded {
+    /// The program's name, as the kernel keeps it.
+    pub program: String,
+    /// What the process held, in bytes.
+    pub used: u64,
+    /// What the chat's processes held together.
+    pub chat_used: u64,
+    /// The chat's share.
+    pub share: u64,
+    /// How many chats were running.
+    pub chats: u32,
 }
 
 /// **One value a refused command asked for** ([`UndeclaredProgram`]): the variable, the vault's key
@@ -5214,7 +5270,7 @@ const A_REPORT_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_se
 ///
 /// `cfg(unix)` for the same reason as the deadline above it.
 #[cfg(unix)]
-const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
+pub(crate) const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The most lines one connection may carry.
 ///

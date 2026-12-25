@@ -38,6 +38,7 @@ const SAID: Record<string, string> = {
   worktree_cut: "Making the task's branch folder",
   worktree_take_back: "Taking the branch folder back",
   runner_busy: "Waiting for {pool}, which is busy",
+  code_wait: "Waiting for another chat to send the code to {pool}",
 };
 
 /**

@@ -503,6 +503,7 @@ fn a_version(version: &str) -> purlis_core::runners::HostKept {
         binary: format!("/home/ada/.config/purlis/server/{version}/purlis"),
         pinned: KeptKey::new("01JB0RUNNER0000000000000000").pinned(),
         paired: 1,
+        landlock: None,
     }
 }
 

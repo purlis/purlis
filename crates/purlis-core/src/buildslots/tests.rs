@@ -38,6 +38,28 @@ fn a_machine_of_twelve_cores_has_three_slots_of_four() {
 }
 
 #[test]
+fn a_machine_whose_memory_holds_fewer_compilers_than_cores_builds_narrower() {
+    const GIB: u64 = 1024 * 1024 * 1024;
+    // The runner of #10429: 11 CPUs and 44 GB hold all eleven.
+    assert_eq!(
+        Shape::holding(11, Some(43 * GIB)),
+        Shape { slots: 2, width: 5 }
+    );
+    // A cluster's runner: no CPU limit on a 64-core node, and 4 GiB.
+    assert_eq!(
+        Shape::holding(64, Some(4 * GIB)),
+        Shape { slots: 1, width: 2 }
+    );
+    assert_eq!(
+        Shape::holding(16, Some(16 * GIB)),
+        Shape { slots: 2, width: 4 }
+    );
+    // Too little for one is still one.
+    assert_eq!(Shape::holding(8, Some(GIB)), Shape { slots: 1, width: 1 });
+    assert_eq!(Shape::holding(12, None), TWELVE, "unread, by its cores");
+}
+
+#[test]
 fn a_chat_cannot_hold_two_slots_even_with_slots_free() {
     let mut pool = Pool::new(TWELVE);
     let now = Instant::now();

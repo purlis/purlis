@@ -496,6 +496,14 @@ impl Client {
         self.state().shown()
     }
 
+    /// The computer's name, as it last showed it, where it has one.
+    pub fn home_name(&self) -> Option<String> {
+        self.state()
+            .view
+            .as_ref()
+            .and_then(|view| view.home_name.clone())
+    }
+
     /// **Makes the action the page names** (the protocol's `Doing`, in JSON), from what the
     /// home showed. Nothing is sent until `act`.
     pub fn prepare(&self, doing: String) -> Made {

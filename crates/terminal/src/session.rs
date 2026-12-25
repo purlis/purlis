@@ -2280,6 +2280,54 @@ mod tests {
         assert!(gone_soon(shell), "its shell {shell} outlived the stop");
     }
 
+    /// #10418: cargo holds a lock on a project's package cache, which every chat of the project
+    /// waits for. A background fetch that outlived its chat would hold it for them all.
+    #[test]
+    fn an_ended_chat_leaves_no_process_of_its_own_holding_a_lock() {
+        let dir = tempfile::tempdir().expect("a folder");
+        let lock = dir.path().join(".package-cache");
+        let mut spec = Spec::new("/bin/sh", SIZE).args([
+            "-c".to_owned(),
+            format!(
+                "perl -e 'use POSIX (); use Fcntl \":flock\"; POSIX::setsid(); \
+                 open my $f, \">\", $ARGV[0] or die; flock $f, LOCK_EX or die; \
+                 open my $s, \">\", \"$ARGV[0].held\"; close $s; sleep 600' '{}' \
+                 </dev/null >/dev/null 2>&1 & echo \"fetch $!\"; sleep 600",
+                lock.display()
+            ),
+        ]);
+        spec.ends_what_left_its_group = true;
+        let session = Session::spawn(spec, Box::new(AlacrittyEngine::new(SIZE, 1000)))
+            .expect("the session starts");
+        let screen = screen_until(&session, shows("fetch "));
+        let fetch: u32 = screen
+            .lines
+            .iter()
+            .find_map(|line| line.trim().strip_prefix("fetch ")?.trim().parse().ok())
+            .expect("it says its fetch's pid");
+        let _ends = stand_in::Ends::group(fetch);
+        let soon = |holds: &dyn Fn() -> bool| {
+            let until = Instant::now() + PATIENCE;
+            while !holds() && Instant::now() < until {
+                thread::sleep(Duration::from_millis(20));
+            }
+            holds()
+        };
+        let free = || {
+            let file = std::fs::File::open(&lock).expect("the lock");
+            file.try_lock().is_ok()
+        };
+        assert!(
+            soon(&|| dir.path().join(".package-cache.held").exists()),
+            "precondition: it takes the lock"
+        );
+        assert!(!free(), "precondition: another waits for it");
+
+        session.end();
+
+        assert!(soon(&free), "the lock is still held by {fetch}");
+    }
+
     #[test]
     fn a_person_s_own_shell_leaves_what_it_started_in_a_session_of_its_own_running() {
         // `setsid` and `nohup` are how a job is meant to outlive a terminal tab; only a chat's

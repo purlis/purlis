@@ -1613,6 +1613,8 @@ function NativeHostEntry({
               <Fact label="Its key">
                 <code>{pool.fingerprint}</code>
               </Fact>
+              {/* An older kernel's (#10268): said by the core, as the command line says it. */}
+              {pool.rules_off != null && <Fact label="Sandbox">{pool.rules_off}</Fact>}
             </Facts>
           </>
         )

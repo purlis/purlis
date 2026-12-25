@@ -2939,6 +2939,7 @@ fn an_app_at(path: &std::path::Path, within: &std::path::Path) -> (Reading, Chat
                 | Ask::PoolStatus(_)
                 | Ask::PoolStandings(_)
                 | Ask::VaultReadHere(_)
+                | Ask::EndedForMemory(_)
                 | Ask::VaultValueRead(_) => Answer::No {
                     why: "not here".to_owned(),
                 },
