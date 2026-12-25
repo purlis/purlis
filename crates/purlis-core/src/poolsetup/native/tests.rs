@@ -44,6 +44,21 @@ fn a_machine_that_was_not_unpaired_is_said_and_one_that_let_go_of_everything_is_
     assert_eq!(left_there(&pool, &kept, Ok(()), Ok(())), None);
 }
 
+/// The machine's own copy is the one thing purlis cannot take back from here, so the person is
+/// told where to end the token (#10267).
+#[test]
+fn a_machine_that_did_not_say_it_forgot_its_tokens_is_said_to_maybe_hold_one() {
+    let why = Refused::Other("no answer".to_owned());
+
+    let said = token_left(&a_pool("box"), &why, None);
+    assert!(said.contains("build-box"), "{said}");
+    assert!(said.contains("may still be there: no answer"), "{said}");
+    assert!(said.ends_with("Revoke the token on the forge."), "{said}");
+
+    let both = token_left(&a_pool("box"), &why, Some("Its service stays.".to_owned()));
+    assert_eq!(both, format!("Its service stays. {said}"));
+}
+
 #[test]
 fn a_name_that_is_taken_is_refused_before_any_machine_is_met() {
     crate::unsteered!();

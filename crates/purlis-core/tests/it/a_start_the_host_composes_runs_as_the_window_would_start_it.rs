@@ -1951,6 +1951,120 @@ fn a_probe_by_a_launch_of_its_own_is_refused() {
     assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
 }
 
+/// Set on the run of a test that has a config home of its own.
+#[cfg(unix)]
+const ITS_OWN_CONFIG: &str = "STARTS_FORGET_FORGE_TOKENS_HOME";
+
+/// Whether this is the run of `test` that has a config home of its own; where it is not, that run
+/// is made here.
+#[cfg(unix)]
+fn has_a_config_home_of_its_own(test: &str) -> bool {
+    if std::env::var_os(ITS_OWN_CONFIG).is_some() {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let test = format!("a_start_the_host_composes_runs_as_the_window_would_start_it::{test}");
+    purlis_core::testrun::rerun_steered(
+        &[&test],
+        &[
+            (purlis_core::machine::HOME_VAR, home.path().as_os_str()),
+            (ITS_OWN_CONFIG, home.path().as_os_str()),
+        ],
+    );
+    false
+}
+
+/// How many forge tokens this machine still holds of the one it is given, after `starts`.
+#[cfg(unix)]
+fn forge_tokens_left_after(
+    starts: impl FnOnce() -> Result<purlis_core::session::Spec, String>,
+) -> usize {
+    use purlis_core::forge::hostroute::credential::{self, Given, HostRepo, Token};
+
+    let config = purlis_core::machine::config_root().unwrap();
+    fs::create_dir_all(&config).unwrap();
+    // What the last such start left, after which the machine takes no token.
+    let _ = fs::remove_file(credential::path(&config).with_file_name(credential::RAN_UNHELD));
+    let given = Given {
+        project: "01JGFJJZ000000000000000000".to_owned(),
+        kind: "github".to_owned(),
+        host: "github.com".to_owned(),
+        // Of a fine-grained token's shape, and worth nothing.
+        token: Token::new(format!("{}{}", "github_pat_", "a".repeat(82))),
+        repos: vec![HostRepo {
+            path: "acme/app".to_owned(),
+            repo_id: 7,
+            default_branch: "main".to_owned(),
+            node_id: None,
+        }],
+    };
+    credential::set(&config, given).unwrap();
+    starts().expect("it starts");
+    credential::status(&config).unwrap().len()
+}
+
+/// #10267: a program that could read this machine's forge tokens starts after they are gone.
+#[cfg(unix)]
+#[test]
+fn a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let left_after = |kind, args: &[&str]| {
+        let mut start = asking(|start| start.launch = Some(a_shells_launch(args)));
+        start.kind = kind;
+        forge_tokens_left_after(|| {
+            hoststart::spec(
+                &Starting {
+                    root: root.path(),
+                    number: 3,
+                    start: &start,
+                    reporting: None,
+                    started_by: "terminal",
+                    prompt_key: None,
+                },
+                purlis_core::engine::Size::MIN,
+                &Kit::default(),
+                &Host::default(),
+            )
+        })
+    };
+
+    // The person's own terminal, which they open.
+    assert_eq!(left_after(ProgramKind::Shell, &["-l"]), 1);
+    assert_eq!(left_after(ProgramKind::Harness, &["-l"]), 0);
+    assert_eq!(
+        left_after(
+            ProgramKind::Harness,
+            &[purlis_linux_sandbox::COMMAND, "--", "claude"]
+        ),
+        0,
+        "another program's word that it is purlis's sandbox is not taken"
+    );
+}
+
+/// #10267: as a launch by its words does.
+#[cfg(unix)]
+#[test]
+fn a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let project = Project::on("claude");
+    let start = asking(|start| start.without_sandbox = true);
+
+    let left = forge_tokens_left_after(|| spec_of(&project, &start, &Host::default()));
+
+    assert_eq!(left, 0);
+}
+
 /// The window's own launch of `/bin/sh` with `args`, and nothing else.
 fn a_shells_launch(args: &[&str]) -> Launch {
     Launch {

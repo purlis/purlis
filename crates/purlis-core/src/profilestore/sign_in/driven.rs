@@ -1624,6 +1624,16 @@ impl Driving {
         }
     }
 
+    /// **Whether someone still drives it**: one whose next step no one asks for is ended.
+    #[must_use]
+    pub fn is_driven(&self) -> bool {
+        self.asked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .elapsed()
+            < UNDRIVEN_AFTER
+    }
+
     /// **Passes the person's code to the login** ([`Driven::paste`]).
     pub fn paste(&self, code: &str) -> Result<(), String> {
         self.takes_input()?;

@@ -22,12 +22,15 @@ use std::io::Write as _;
 use std::time::{Duration, Instant};
 
 use purlis_core::dockerpool::{Docker, Image};
-use purlis_core::driver::{Asleep, Asset, Attachment, Driver, Here, OnDocker, OnSshHost, Starting};
+use purlis_core::driver::{
+    Asleep, Asset, Attachment, Driver, Here, OnDocker, OnSshHost, Place, Starting,
+};
 use purlis_core::runners::{FreshOf, Pool, Set};
 use purlis_host::CommandConnector;
 use purlis_session_protocol::hostlink::{
     self, Handshake, Identity, LinkKey, Linked, Liveness, Pinned,
 };
+use purlis_session_protocol::link::Acceptor;
 use purlis_session_protocol::session::{self, Client, Events};
 
 use crate::support::remote_rig::{PATIENCE, PROJECT, chat, running, runtime};
@@ -61,8 +64,31 @@ impl Rig {
     }
 }
 
-/// A client of the host at `to`, what the host pushes it, and the task keeping their link.
-async fn linked(rig: &Rig, to: Attachment) -> (Client, Events, tokio::task::JoinHandle<()>) {
+/// This desktop's client of the host at `place`, and the task that keeps its link.
+async fn linked_to(rig: &Rig, place: &Place) -> (Client, tokio::task::JoinHandle<()>) {
+    let (client, _views, kept) = linked_with_views(rig, place).await;
+    (client, kept)
+}
+
+/// [`linked_to`], with the views the host opens on the link.
+async fn linked_with_views(
+    rig: &Rig,
+    place: &Place,
+) -> (Client, Acceptor, tokio::task::JoinHandle<()>) {
+    let to = rig
+        .driver
+        .attach(place, Asleep::Wake, &rig.device)
+        .expect("its place is reached");
+    let (client, views, _events, kept) = linked(rig, to).await;
+    (client, views, kept)
+}
+
+/// A client of the host at `to`, the views it opens, what it pushes, and the task that keeps their
+/// link.
+async fn linked(
+    rig: &Rig,
+    to: Attachment,
+) -> (Client, Acceptor, Events, tokio::task::JoinHandle<()>) {
     let mut connector =
         CommandConnector::checked(to.program, to.args, to.check).preparing(to.prepare);
     if let Some(within) = to.within {
@@ -75,17 +101,14 @@ async fn linked(rig: &Rig, to: Attachment) -> (Client, Events, tokio::task::Join
         to.pinned,
         Liveness::default(),
     );
-    let (client, events) = match tokio::time::timeout(PATIENCE, links.next()).await {
-        Ok(Some(Linked::Up(link))) => {
-            let (client, _views, events) = Client::new(*link);
-            (client, events)
-        }
+    let (client, views, events) = match tokio::time::timeout(PATIENCE, links.next()).await {
+        Ok(Some(Linked::Up(link))) => Client::new(*link),
         Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
         Ok(None) => panic!("the kept link ended"),
         Err(_) => panic!("no link within the test's patience"),
     };
     let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
-    (client, events, kept)
+    (client, views, events, kept)
 }
 
 /// **A chat starts within its time budget**: a place for it, a link there, its program running.
@@ -107,12 +130,8 @@ fn a_chat_starts_within_its_time_budget(rig: &Rig) {
             desktop: &desktop,
         })
         .expect("the chat has a place");
-    let to = rig
-        .driver
-        .attach(&started.place, Asleep::Wake, &desktop.device)
-        .expect("its place is reached");
     let took = runtime.block_on(async {
-        let (client, _events, kept) = linked(rig, to).await;
+        let (client, kept) = linked_to(rig, &started.place).await;
         // A start holds its project on the runner first, so the budget counts that too.
         client
             .hold_project(PROJECT, "")
@@ -211,6 +230,8 @@ mod on_an_ssh_host {
     use super::*;
     use crate::support::remote_rig::{as_root, verified};
 
+    mod pushes;
+
     const VERSION: &str = "0.0.1-conform.1";
 
     /// The machine stays the peer of the desktop it was paired with, and each test of it is a
@@ -223,9 +244,9 @@ mod on_an_ssh_host {
         assert!(gone, "{said}");
     }
 
-    /// The rig, the machine's container, for what only its root sees, and where this desktop keeps
-    /// its pools.
-    fn rig() -> Option<(Rig, String, std::path::PathBuf)> {
+    /// The rig, the machine's container, for what only its root sees, where this desktop keeps
+    /// its pools, and the pool's driver as itself.
+    fn rig() -> Option<(Rig, String, std::path::PathBuf, OnSshHost)> {
         let (route, machine, purlis) = crate::support::real_infra::fixture_or_skip(
             "a machine that boots systemd, behind an sshd",
             "tests/ssh-runner/up-systemd.sh",
@@ -263,6 +284,7 @@ mod on_an_ssh_host {
             machine: machine.clone(),
             driver: through(OnSshHost::of(here.clone(), "conform")),
         };
+        let its_own = through(OnSshHost::of(here.clone(), "conform"));
         let driver = through(OnSshHost::adding(here, pool, asset));
         let keeps = config.path().to_path_buf();
         Some((
@@ -274,6 +296,7 @@ mod on_an_ssh_host {
             },
             machine,
             keeps,
+            its_own,
         ))
     }
 
@@ -296,7 +319,7 @@ mod on_an_ssh_host {
     #[test]
     fn a_chat_starts_within_its_time_budget() {
         purlis_core::unsteered!();
-        let Some((rig, machine, _)) = rig() else {
+        let Some((rig, machine, ..)) = rig() else {
             return;
         };
         super::a_chat_starts_within_its_time_budget(&rig);
@@ -316,7 +339,7 @@ mod on_an_ssh_host {
     #[test]
     fn a_machine_whose_pool_was_forgotten_is_added_again_as_itself() {
         purlis_core::unsteered!();
-        let Some((rig, _machine, config)) = rig() else {
+        let Some((rig, _machine, config, _)) = rig() else {
             return;
         };
         let desktop = rig.desktop();
@@ -420,7 +443,7 @@ exec sleep 6000
             .expect("its place is reached");
         let runtime = runtime();
         let answer = runtime.block_on(async {
-            let (client, mut events, kept) = linked(rig, to).await;
+            let (client, _views, mut events, kept) = linked(rig, to).await;
             client
                 .subscribe(session::Since::new())
                 .await

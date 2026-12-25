@@ -18,9 +18,12 @@
     "sharp": "file:no-sharp",
     "starlight-links-validator": "^0.27.1"
   },
-  "//overrides": "postcss-nested: GHSA-rj75-hqrm-r3gf (CVE-2026-104844, postcss-selector-parser < 7.1.6). @expressive-code/core 0.44.2, the latest, still asks for postcss-nested ^6, which pins the unpatched parser 6.x; postcss-nested 7 takes parser 7. Drop this once expressive-code moves to postcss-nested 7 or later.",
+  "//overrides": "svgo: css-what < 8.1.0 (GHSA-9j36-46c5-8qff, GHSA-2xp8-p559-r942, GHSA-4x64-245j-54h4) and domutils < 4.1.0 (GHSA-67qx-9g9r-35qr, GHSA-42h4-gpjh-8xhf, GHSA-qx47-vpjg-465w, GHSA-f3vc-4w2g-4762, GHSA-5pwf-qwq7-cwxj, GHSA-pvqx-4ghw-x6gp). svgo 4.1.0, the latest, still asks for css-what ^7 and css-select ^6, which takes domutils 3; css-select 7 takes domutils 4. Drop this once svgo moves to css-select 7 and css-what 8.1 or later.",
   "overrides": {
     "sharp": "$sharp",
-    "postcss-nested": "^7.0.2"
+    "svgo": {
+      "css-select": "^7.0.0",
+      "css-what": "^8.1.0"
+    }
   }
 }

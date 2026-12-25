@@ -135,6 +135,9 @@ struct Freezing {
     /// The sessions of pages the engine never tells they are frozen, though it takes the
     /// request: a kind of page whose documents do not hear of it. The rest freeze as asked.
     silent: std::collections::HashSet<String>,
+    /// How many more times each session's page refuses to stop its loads (-32000), as a page does
+    /// that is still between two documents.
+    stops_refused: HashMap<String, u32>,
     /// Whether a page asked to close is gone at once, as the engine's event says.
     closing_ends_pages: bool,
     /// Whether the pages run again once the login's sites are cleared.
@@ -620,6 +623,19 @@ impl Engine {
                 Ok(json!({"result":{"type":"string","value":lie}}))
             }
             // A page closed is gone, as the engine says once it is, where a test says so.
+            "Page.stopLoading" => {
+                let mut model = super::lock(&self.model);
+                match model.freezing.stops_refused.get_mut(on.unwrap_or_default()) {
+                    Some(left) if *left > 0 => {
+                        *left -= 1;
+                        Err(CallError::Engine {
+                            code: -32000,
+                            message: "not now".into(),
+                        })
+                    }
+                    _ => Ok(json!({})),
+                }
+            }
             "Target.closeTarget" if super::lock(&self.model).freezing.closing_ends_pages => {
                 let target = p["targetId"].as_str().unwrap_or_default().to_owned();
                 self.emit(

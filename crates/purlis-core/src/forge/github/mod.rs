@@ -20,7 +20,7 @@ use super::pr::{
     held_to_the_forges_clock, is_object_name, is_ours, none_will_run, not_queued_when,
     not_this_saves, pr_of, unknown_state,
 };
-use super::transport::{Call, Field, Method, NoAnswer};
+use super::transport::{Call, Field, Method, NoAnswer, Reply};
 use super::{
     ForgeError, Kind, LIST_TIMEOUT, Raised, STATUS_TIMEOUT, falsy, first_field, listed_branch,
     listed_description, listed_id, listed_str, listed_topics, mapped, parse, quote, word_of,
@@ -41,6 +41,8 @@ mod read;
 #[cfg(test)]
 mod read_tests;
 mod readiness;
+#[cfg(test)]
+mod status_tests;
 #[allow(dead_code)]
 pub(crate) mod work;
 
@@ -223,13 +225,7 @@ impl GitHub {
                 }
             };
             if !answer.ok() {
-                let blob = answer.both();
-                if org_probe
-                    && page == 1
-                    && (answer.status == Some(404)
-                        || blob.contains("HTTP 404")
-                        || blob.contains("\"status\":\"404\""))
-                {
+                if org_probe && page == 1 && no_such_org(&answer) {
                     return Err(Paged::NotAnOrg);
                 }
                 return Err(Paged::Failed(ForgeError::of(
@@ -667,18 +663,28 @@ const SHAPE_ONLY: [&str; 14] = [
 /// rule after it.
 const RULES_PER_PAGE: usize = 100;
 
+/// Whether GitHub answered that no organisation has the name asked: a `404` by its status
+/// ([`Reply::refused_in_words`], #10393), never one another failure quotes, nor `gh`'s bare
+/// `HTTP 404`. Where `gh` said nothing, GitHub's own body says it, read as JSON.
+fn no_such_org(answer: &Reply) -> bool {
+    if answer.status.is_some() || !answer.err.trim().is_empty() {
+        return answer.refused_in_words() == Some(404);
+    }
+    serde_json::from_str::<Value>(&answer.out)
+        .is_ok_and(|body| body["message"] == NOT_FOUND && body["status"] == "404")
+}
+
 /// Whether `reply` is GitHub's own `404 Branch not protected`: the one refusal of
 /// `branches/{b}/protection` that means no classic protection (Q252). A plain `404 Not Found`
 /// (a login without admin access, protected or not) and a 403 are not.
-fn branch_not_protected(reply: &super::transport::Reply) -> bool {
+fn branch_not_protected(reply: &Reply) -> bool {
     a_404_saying(reply, &[BRANCH_NOT_PROTECTED])
 }
 
 /// Whether GitHub answered `404` with one of `messages` as its own words: in the body's
 /// `message`, or as `gh` says it (`gh: <message> (HTTP 404)`). A `404` with any other words is
-/// not it (Q252).
-fn a_404_saying(reply: &super::transport::Reply, messages: &[&str]) -> bool {
-    let a_404 = reply.status == Some(404) || reply.err.contains("(HTTP 404)");
+/// not it (Q252), nor is another failure that quotes them (#10393).
+fn a_404_saying(reply: &Reply, messages: &[&str]) -> bool {
     let message = serde_json::from_str::<Value>(&reply.out)
         .ok()
         .and_then(|body| body["message"].as_str().map(str::to_owned));
@@ -687,7 +693,7 @@ fn a_404_saying(reply: &super::transport::Reply, messages: &[&str]) -> bool {
         .trim()
         .strip_prefix("gh: ")
         .and_then(|said| said.strip_suffix(" (HTTP 404)"));
-    a_404
+    reply.refused_in_words() == Some(404)
         && messages
             .iter()
             .any(|m| message.as_deref() == Some(*m) || said == Some(*m))
@@ -993,13 +999,12 @@ impl Requests for GitHub {
         // GitHub answers a sign-in without admin access `404 Not Found` or `403`, protected or
         // not: the branch's own `protected`, which read access gives, answers in its place.
         let not_admin = std::cell::Cell::new(false);
-        let missing = |reply: &super::transport::Reply| {
+        let missing = |reply: &Reply| {
             if a_404_saying(reply, &[BRANCH_NOT_PROTECTED, BRANCH_NOT_FOUND]) {
                 return true;
             }
-            let refused = reply.status == Some(403)
-                || reply.err.contains("(HTTP 403)")
-                || a_404_saying(reply, &[NOT_FOUND]);
+            let refused =
+                reply.refused_in_words() == Some(403) || a_404_saying(reply, &[NOT_FOUND]);
             not_admin.set(refused);
             refused
         };
@@ -1011,7 +1016,7 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}", quote(branch));
         let doing = format!("reading whether {branch} is protected in {path}");
-        let gone = |reply: &super::transport::Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
         let Some(record) = self.0.found(caller, &api, &doing, gone)? else {
             return Ok(BranchRules::Open);
         };
