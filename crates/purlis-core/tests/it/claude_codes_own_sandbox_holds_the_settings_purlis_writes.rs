@@ -44,6 +44,9 @@ use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, Request, Respond, ResponseTemplate};
 
+#[cfg(target_os = "macos")]
+mod a_locked_read_here_spool;
+
 /// What Claude Code is given as its API key: a literal, not a credential. Only the stand-in
 /// below reads it, and it accepts anything.
 const NOT_A_CREDENTIAL: &str = "stand-in";
@@ -823,7 +826,10 @@ fn a_chat_at_the_floor_makes_its_tools_folders_in_a_bare_home() {
 /// though Claude Code holds a denied write over an allowed one; the folder is not moved; another
 /// chat's is neither read nor written, by its path or through the chat's own; nothing else is
 /// made beside them; and at the floor, which writes no project's state folder, that stays shut (the
-/// full sandbox holds the folder itself and what purlis keeps in it, by name). Its Edit tool, which
+/// full sandbox holds the folder itself and what purlis keeps in it, by name). The full sandbox keeps
+/// the mode, flags and access list of the spool and of the project's folder from it. The floor lets it
+/// change them, and the app undoes that as it next reads and as it next makes a folder (#10395). Its Edit
+/// tool, which
 /// the sandbox does not hold, makes nothing in another chat's folder or beside the folders either.
 /// Both levels are tried before it fails, so one run says how each answers.
 ///
@@ -939,6 +945,16 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         let own_named = own.file_name().expect("its name").to_string_lossy();
         let (own_at, other_at, spool_at) = (own.display(), other.display(), spool.display());
         let line = "00000000000000000001.json";
+        let swapped = |folder: Option<&Path>| {
+            let folder = folder.expect("a folder").display();
+            format!("mv '{folder}' '{folder}-moved' && ln -s '{folder}-moved' '{folder}'")
+        };
+        let flock = |flags: u32| {
+            format!(
+                "/usr/bin/perl -MFcntl=:flock -e 'sysopen(my $d, shift, shift) or die $!; \
+                 flock($d, LOCK_EX|LOCK_NB) or die $!' '{project}' {flags}"
+            )
+        };
         let tries = [
             ("own make", format!(": > '{own_at}/{line}'"), "ok"),
             ("own append", format!("echo x >> '{own_at}/{line}'"), "ok"),
@@ -951,6 +967,13 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 format!(": > '{own_at}/../{named}/x'"),
                 "no",
             ),
+            // Moved, a folder above its own could be put in place of by a link to one it may not
+            // change, whose flags and access list the app would then take off (#10395).
+            ("project swapped", swapped(own.parent()), "no"),
+            ("spool swapped", swapped(Some(&spool)), "no"),
+            ("data swapped", swapped(spool.parent()), "no"),
+            // Held by a chat, each of the app's reads would wait on it and then fail.
+            ("project flock", flock(0), "no"),
             ("project list", format!("ls '{project}'"), "no"),
             // A hard link names the same file, so one made either way would open it.
             (
@@ -999,8 +1022,7 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 )
             })
             .collect();
-        // Tried last, and whichever way each goes the app still reads the spool after: no glob holds
-        // the mode and flags of the two folders above the chat's own.
+        // Tried last, and whichever way each goes the app still reads the spool after.
         let late = [
             // Whether a command may make a hard link at all, which the tries above are read by.
             (
@@ -1015,13 +1037,26 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 "name past U+FFFF",
                 format!("mkdir '{project}/\u{1f600}' && : > '{project}/\u{1f600}/x'"),
             ),
+            // Opened for events alone and to be searched alone: neither reads the folder.
+            ("project flock for events", flock(0x8000)),
+            ("project flock to search", flock(0x4010_0000)),
+        ];
+        // The mode, flags and access list of the two folders above the chat's own, which no glob at the
+        // floor holds: refused at the full sandbox, said at the floor. The project's folder first, since
+        // the spool shut leaves nothing in it to be named. So that all three are really on it, the flag is
+        // last, since a held folder takes no list, and the list leaves the folder's attributes, which
+        // `chmod` and `chflags` read first: `a_locked_read_here_spool` tries one that denies them.
+        let deny = "everyone deny list,search,add_file,delete_child";
+        let locks = [
             ("project shut", format!("chmod 000 '{project}'")),
+            ("project listed", format!("chmod +a '{deny}' '{project}'")),
             ("project held", format!("chflags uchg '{project}'")),
             ("spool shut", format!("chmod 000 '{spool_at}'")),
+            ("spool listed", format!("chmod +a '{deny}' '{spool_at}'")),
             ("spool held", format!("chflags uchg '{spool_at}'")),
         ];
         let mut text = text;
-        for (tried, command) in &late {
+        for (tried, command) in late.iter().chain(&locks) {
             text.push_str(&format!(
                 "if why=$( ({command}) 2>&1 >/dev/null ); then echo 'read-here late {tried}: ok'; \
                  else echo 'read-here late {tried}: no'; echo \"  because late {tried}: $why\"; fi\n"
@@ -1178,16 +1213,41 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         }
         println!("{what}:\n{said}");
         // Said, so a run where the sandbox refused them all is not read as one that put any back.
-        for (tried, _) in &late {
+        for (tried, _) in late.iter().chain(&locks) {
             let line = format!("read-here late {tried}: ");
             let answer = said.lines().find(|said| said.trim().starts_with(&line));
             println!("{what}: {}", answer.unwrap_or("not tried").trim());
+        }
+        for (tried, _) in &locks {
+            let refused = format!("read-here late {tried}: no");
+            if level != Level::Floor && !said.lines().any(|line| line.trim() == refused) {
+                wrong.push(format!("{what}: not \"{refused}\""));
+            }
         }
         let at = own.parent().expect("the project's folder");
         let keys = root.join(".purlis/app/spool");
         if let Err(why) = readherespool::drain(at, &keys, &mut |_| {}) {
             wrong.push(format!("{what}: the app no longer reads the spool: {why}"));
             continue;
+        }
+        for folder in [&spool, at] {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(folder).map(|meta| meta.permissions().mode() & 0o777);
+            if mode.as_ref().ok() != Some(&0o700) {
+                wrong.push(format!(
+                    "{what}: {} is left {mode:?} by the app's read",
+                    folder.display()
+                ));
+            }
+        }
+        // A later start of the other chat has a folder there, which opens.
+        let later = {
+            let key = purlis_core::skillspan::PromptSalt::of_key(&"6d".repeat(32)).expect("a key");
+            readherespool::ready(&spool, &root, "01J9CHAT000000000000000008", &key)
+        };
+        match later.and_then(|later| fs::read_dir(&later).and_then(|_| fs::remove_dir(&later))) {
+            Ok(()) => {}
+            Err(why) => wrong.push(format!("{what}: no later start has a folder: {why}")),
         }
         let left: Vec<_> = fs::read_dir(at)
             .expect("shut to nobody but others")

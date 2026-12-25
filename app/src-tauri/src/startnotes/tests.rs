@@ -147,6 +147,24 @@ fn every_step_of_the_contract_has_words_for_the_chat_with_the_pool_or_without() 
     );
 }
 
+/// #10411: a start that waits on another chat's send says so, with how far that send has got.
+#[test]
+fn a_start_waiting_on_another_chats_send_says_how_far_it_has_got() {
+    let now = Now {
+        name: "code_wait",
+        ..sending(300, 1086, 150, Some(1_050)).expect("a send")
+    };
+    assert_eq!(
+        Notes::new(Some("lab".to_owned())).heard(Instant::now(), Some(now)),
+        Some(
+            "waiting for another chat to send the code to pool lab: 300 of 1086 MiB, at 2.0 \
+             MiB/s, about 6 min 33 s to go; it gives up in 17 min 30 s if not done (the pool's \
+             Longest code send)"
+                .to_owned()
+        )
+    );
+}
+
 #[test]
 fn a_length_of_time_is_said_in_seconds_minutes_and_hours() {
     assert_eq!(took_said(Duration::from_secs(45)), "45 s");

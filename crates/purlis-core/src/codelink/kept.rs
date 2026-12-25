@@ -183,6 +183,12 @@ impl Store {
         Found::Stale(record.send_id)
     }
 
+    /// Whether a bundle of `whose` is kept now.
+    pub fn keeps(&self, whose: For<'_>) -> bool {
+        let name = whose.name();
+        self.record(&name).is_some() && self.bundle(&name).is_file()
+    }
+
     /// **Keeps `bundle` as `whose`'s**, under `send_id`, the oldest others going until all are
     /// within [`MOST_BYTES`]. One larger than that is not kept.
     pub fn keep(
