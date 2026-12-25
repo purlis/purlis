@@ -2566,14 +2566,28 @@ fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
             .is_some_and(|cut| !cut.is_empty() && cut == branch)
 }
 
-/// **Whether `branch` is not yet `parent`'s to take up only because its task still runs** (#9745):
-/// lineage is allowed, and a running record links the two as [`lineage_allows`] asks. For the
-/// words a held merge is told with; it lets nothing through.
-pub fn lineage_waits_for_its_end(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    crate::enforcement::lineage_in_force(project)
-        && running(project)
+/// **Whether chat `parent` may merge `branch`, the branch purlis cut for the task its direct child
+/// `child` is still running** (#9745; ADR 0128, amended 2026-12-25, the person's ruling): the link
+/// is [`ended_child_branch`]'s, on a record that has not ended. **For a merge alone, never a push**
+/// ([`crate::forge::createdbranches::running_tasks_tip`]). Any record naming the child that does
+/// not read as the app's own is no link.
+pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branch: &str) -> bool {
+    records
+        .iter()
+        .filter(|r| r.worker.chat.id.as_deref() == Some(child))
+        .all(sound)
+        && records
             .iter()
-            .any(|r| sound(r) && is_task_on(r, parent, child, branch))
+            .any(|r| r.ended.is_none() && is_task_on(r, parent, child, branch))
+}
+
+/// [`running_child_branch`] over the project's dispatch records, held to what [`lineage_allows`]
+/// is: only while lineage is allowed, and not where a record file that does not read names the
+/// child. The production caller is `forgeroute`'s `running_tasks_tip`.
+pub fn lineage_merges(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
+    crate::enforcement::lineage_in_force(project)
+        && !unread(project).iter().any(|(_, text)| text.contains(child))
+        && running_child_branch(&list(project), parent, child, branch)
 }
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the

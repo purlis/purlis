@@ -243,6 +243,60 @@ fn a_merge_that_deletes_a_head_the_chat_does_not_own_falls_back_to_the_hold() {
     }
 }
 
+/// **The tip a running task pushed is read for a merge alone** (#9745), and only where it is the
+/// forge's tip now and the merge is pinned to it: update-branch and a pull request opened from
+/// that head stay refused.
+#[test]
+fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write() {
+    purlis_core::unsteered!();
+    let with_task_at = |tip: &'static str| {
+        let objects = ObjectsWithHeads::default()
+            .pull_at("acme/app", "PR_7", 7, "acme/app", "theirs", TIP)
+            .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP);
+        let stance = PolicyMergeStance::reading(|| Mode::Log, |_, _| {});
+        Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
+            proxy
+                .with_tips(Arc::new(|_, _, _| None))
+                .with_running_task_tips(Arc::new(move |_, _, branch| {
+                    (branch == "theirs").then(|| tip.to_owned())
+                }))
+                .with_held(Box::new(Asks(Arc::default())))
+                .with_merge_stance(Arc::new(stance))
+        })
+    };
+    for shape in shapes() {
+        let out = send(&with_task_at(TIP), &shape);
+        assert!(
+            matches!(out, Outcome::Forward(_)),
+            "{}: {out:?}",
+            shape.what
+        );
+        // Someone pushed after the task: the head is not the one the task left.
+        let out = send(&with_task_at(OTHER), &shape);
+        assert!(held(&out), "moved since, {}: {out:?}", shape.what);
+    }
+    for shape in shapes_pinned(OTHER) {
+        let out = send(&with_task_at(TIP), &shape);
+        assert!(held(&out), "pinned elsewhere, {}: {out:?}", shape.what);
+    }
+    let s = with_task_at(TIP);
+    for (method, target, body) in [
+        (
+            "PUT",
+            "/repos/acme/app/pulls/7/update-branch",
+            format!(r#"{{"expected_head_sha":"{TIP}"}}"#),
+        ),
+        (
+            "POST",
+            "/repos/acme/app/pulls",
+            r#"{"title":"t","head":"theirs","base":"main"}"#.to_owned(),
+        ),
+    ] {
+        let out = s.send(method, "api.github.com", target, body.as_bytes());
+        assert!(matches!(out, Outcome::Refused(_)), "{target}: {out:?}");
+    }
+}
+
 /// **The 403 names the rule that held the merge** (#9745, part 2), so the chat can tell the
 /// person why `log` did not carry it. What the app says of the owner only changes the words.
 #[test]
@@ -266,8 +320,8 @@ fn a_held_merge_says_which_rule_held_it() {
         (
             Head::Theirs,
             TIP,
-            Some(NotOwned::RunningTask),
-            "is still running",
+            Some(NotOwned::MovedSince),
+            "the branch moved since",
         ),
         (Head::Allowed, TIP, None, "the person's Allow"),
         (Head::Mine, OTHER, None, "names another commit"),

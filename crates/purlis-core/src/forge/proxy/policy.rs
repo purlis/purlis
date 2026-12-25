@@ -742,7 +742,8 @@ pub(super) enum HeadWrite {
     /// Allow, whose fast-forward-only marker a delete would drop.
     OpenToDelete,
     /// A merge that may delete the head (#7848): as [`Self::Rebase`], the record holds this
-    /// chat's own tip, by its own push, equal to the forge's head now.
+    /// chat's own tip, by its own push, equal to the forge's head now; or that of a task it
+    /// dispatched that still runs ([`RunningTaskTips`], #9745).
     MergeDeleting,
 }
 
@@ -952,7 +953,17 @@ pub struct ChatPolicy {
     forge_rules: Option<ForgeRules>,
     /// Where a held merge asks why the record gives this chat no tip on its head (#9745).
     not_owned: Option<WhyNotOwned>,
+    /// Where a merge that may delete its head, and nothing else, asks for the tip a running task
+    /// of the chat last pushed (#9745).
+    running_tasks: Option<RunningTaskTips>,
 }
+
+/// **The tip a task of this chat that still runs last pushed to a branch**, `(host, forge repo id,
+/// branch)` (#9745; ADR 0128, amended 2026-12-25): asked at every merge or enqueue that may delete
+/// a head the record gives the chat no tip on, and never kept. **Read for
+/// [`HeadWrite::MergeDeleting`] alone**: a push, an update-branch, a rebase and opening a pull
+/// request never see it, so a running task's branch stays its own to write.
+pub type RunningTaskTips = Arc<dyn Fn(&str, u64, &str) -> Option<String> + Send + Sync>;
 
 /// **Why the record gives this chat no tip on a branch**, `(host, forge repo id, branch,
 /// the forge's tip)`: asked only for the words a held merge is told with ([`MergeHeldBy`], #9745), never to let a request
@@ -1003,14 +1014,11 @@ impl MergeHeldBy {
                 "this chat does not own the head at the forge's tip: the branch moved since the \
                  push purlis recorded"
             }
-            Self::NotOwned(Some(NotOwned::RunningTask)) => {
-                "this chat does not own the head at the forge's tip: a task it dispatched pushed \
-                 it and is still running, and a task's branch counts as this chat's only once the \
-                 task has ended"
-            }
             Self::NotOwned(Some(NotOwned::AnotherChat)) => {
                 "this chat does not own the head at the forge's tip: another chat's push is the \
-                 last one purlis recorded"
+                 last one purlis recorded, and it is not one that counts as this chat's (only a \
+                 task this chat dispatched itself, on the branch purlis cut for it, in the same \
+                 workspace and persona)"
             }
             Self::NotOwned(Some(NotOwned::Nobody)) => {
                 "this chat does not own the head at the forge's tip: purlis has no record of any \
@@ -1147,7 +1155,16 @@ impl ChatPolicy {
             waiting: None,
             forge_rules: None,
             not_owned: None,
+            running_tasks: None,
         }
+    }
+
+    /// Ask `tips` for the tip a running task of the chat last pushed, at a merge that may delete
+    /// its head ([`RunningTaskTips`]).
+    #[must_use]
+    pub fn with_running_task_tips(mut self, tips: RunningTaskTips) -> Self {
+        self.running_tasks = Some(tips);
+        self
     }
 
     /// Ask `why` why the record gives this chat no tip on a held merge's head ([`WhyNotOwned`]).
@@ -2376,6 +2393,15 @@ impl ChatPolicy {
                     !tip.fast_forward_only && tip.tip.eq_ignore_ascii_case(&head.oid)
                 }
             },
+            // A merge of the head a running task of the chat's pushed, at the forge's very tip
+            // (#9745, the person's ruling of 2026-12-25). The merge alone: every other write to
+            // that head, and every push, stays the task's.
+            None if write == HeadWrite::MergeDeleting => self
+                .running_tasks
+                .as_ref()
+                .zip(repo.project_id)
+                .and_then(|(tips, repo_id)| tips(&repo.host, repo_id, &head.branch))
+                .is_some_and(|tip| tip.eq_ignore_ascii_case(&head.oid)),
             // No tip of the chat's on it: a branch the person pushed for the chat, held in a
             // branch folder of the chat's own at the forge's very tip (#8356). Never a head the
             // chat holds by the person's Allow, which the arm above keeps. The operator's ruling

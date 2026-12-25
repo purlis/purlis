@@ -253,12 +253,23 @@ pub trait Recorded: Send + Sync {
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
         None
     }
-    /// Why [`Self::own_tip`] answers `chat` nothing for `branch`, at `head` on the forge, for the words a held merge is
-    /// told with (#9745); it lets nothing through. `None` is not said.
-    fn why_not_owned(
+    /// The tip a task `chat` dispatched, running now, last pushed to `branch`, the branch purlis
+    /// cut for it (#9745; ADR 0128, amended 2026-12-25). **Asked at a merge alone**: no push and no
+    /// other write is let through by it. Any doubt is none.
+    fn running_tasks_tip(
         &self,
         _project: &Path,
         _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+    ) -> Option<String> {
+        None
+    }
+    /// Why the record gives a chat no tip of `branch`, at `head` on the forge, for the words a
+    /// held merge is told with (#9745); it lets nothing through. `None` is not said.
+    fn why_not_owned(
+        &self,
         _host: &str,
         _repo_id: u64,
         _branch: &str,
@@ -1364,7 +1375,8 @@ impl ForgeRoutes {
             let holds = recorded.clone();
             let names = recorded.clone();
             let whys = recorded.clone();
-            let (why_chat, why_project) = (chat.clone(), project.clone());
+            let tasks = recorded.clone();
+            let (task_chat, task_project) = (chat.clone(), project.clone());
             let (name_chat, name_project) = (chat.clone(), project.clone());
             let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
@@ -1379,9 +1391,14 @@ impl ForgeRoutes {
                 .with_tips(Arc::new(move |host, repo_id, branch| {
                     tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
                 }))
+                // The head a running task of the chat's pushed is the chat's to merge, and
+                // nothing else (#9745).
+                .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
+                    tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
+                }))
                 // Which rule held a merge is said to the chat (#9745).
                 .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
-                    whys.why_not_owned(&why_project, &why_chat, host, repo_id, branch, head)
+                    whys.why_not_owned(host, repo_id, branch, head)
                 }))
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)

@@ -213,6 +213,18 @@ impl Recorded for FakeRecorded {
             }
         })
     }
+    fn running_tasks_tip(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<String> {
+        self.real
+            .get()?
+            .running_tasks_tip(project, chat, host, repo_id, branch)
+    }
     fn own_branches(&self, project: &Path, chat: &str, _host: &str, _repo_id: u64) -> Vec<String> {
         self.own_of(chat)
             .into_iter()
@@ -5241,8 +5253,8 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
 
 /// **A pool runner's push counts for the chat that dispatched it exactly as a local child's
 /// does** (#9745): the runner's route is this desktop's, so the push is recorded here, under the
-/// chat this desktop started. While the task runs it counts for nobody else; once it has ended,
-/// for its direct parent alone, and only until someone else pushes.
+/// chat this desktop started. While the task runs its direct parent alone may merge it, and push
+/// nothing; once it has ended the parent has it, and only until someone else pushes.
 #[test]
 fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
     use purlis_core::dispatchrecord::{
@@ -5336,7 +5348,16 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
                 .map(|owned| owned.tip)
         };
         assert_eq!(tip("child"), Some("1".repeat(40)), "pool: {on_a_pool}");
+        let merges = |chat: &str| {
+            scene
+                .recorded
+                .running_tasks_tip(&project, chat, "github.com", 7, "task/work")
+        };
         assert_eq!(tip("parent"), None, "still running; pool: {on_a_pool}");
+        assert_eq!(merges("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");
+        for other in ["grandparent", "sibling", "stranger"] {
+            assert_eq!(merges(other), None, "{other}; pool: {on_a_pool}");
+        }
         ends(&task);
         assert_eq!(tip("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");
         for other in ["grandparent", "sibling", "stranger"] {

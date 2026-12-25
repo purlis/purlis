@@ -3968,6 +3968,37 @@ fn a_denied_allowance_is_no_lineage_whatever_the_records_say() {
     }
 }
 
+/// The person's ruling of 2026-12-25 (#9745): a running task's branch is its direct parent's to
+/// merge, by the link an ended one's is taken up by, and no other.
+#[test]
+fn a_running_task_is_its_direct_parents_to_merge_and_never_to_take_up() {
+    let (_d, root) = project();
+    let task = open(&root, a_task_as_lineage_wants_it(), at("2026-11-24T09:00:00Z")).unwrap();
+    let records = list(&root);
+    assert!(running_child_branch(&records, PARENT, CHILD, CUT));
+    assert!(!ended_child_branch(&records, PARENT, CHILD, CUT));
+    assert!(!running_child_branch(&records, CHILD, PARENT, CUT));
+    assert!(!running_child_branch(&records, PARENT, CHILD, "task/other"));
+    let changed = |change: &dyn Fn(&mut Record)| {
+        let mut record = records[0].clone();
+        change(&mut record);
+        running_child_branch(&[records[0].clone(), record], PARENT, CHILD, CUT)
+    };
+    assert!(changed(&|_| {}));
+    // One record of the child that does not read as the app's own: no link at all.
+    assert!(!changed(&|r| r.worker.chat.name = "a\u{202e}chat".to_owned()));
+    let alone = |change: &dyn Fn(&mut Record)| {
+        let mut record = records[0].clone();
+        change(&mut record);
+        running_child_branch(&[record], PARENT, CHILD, CUT)
+    };
+    assert!(!alone(&|r| r.mode = Mode::Handoff));
+    assert!(!alone(&|r| r.place.workspace = Some("beta".to_owned())));
+    assert!(!alone(&|r| r.persona = Some("tester".to_owned())));
+    end_it(&root, &task);
+    assert!(!running_child_branch(&list(&root), PARENT, CHILD, CUT));
+}
+
 #[test]
 fn a_running_handoff_of_the_child_is_no_lineage() {
     let (_d, root) = project();

@@ -580,36 +580,47 @@ pub enum NotOwned {
     AnotherChat,
     /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
     MovedSince,
-    /// The push of a task the chat dispatched stands, at the forge's tip, and it would be the chat's by lineage had
-    /// the task ended.
-    RunningTask,
 }
 
-/// [`NotOwned`] of `branch`, at `head` on the forge, for a chat of `project_id` that [`owned_tip_for`] answered `None`.
-/// `running(owner)` says whether `owner` is that chat's task on the branch, still running
-/// ([`crate::dispatchrecord::lineage_waits_for_its_end`]). `None` where the record does not read.
+/// [`NotOwned`] of `branch`, at `head` on the forge, for a chat that neither [`owned_tip_for`]
+/// nor [`running_tasks_tip`] answered. `None` where the record does not read.
 pub fn why_not_owned(
     config_root: &Path,
-    project_id: &str,
     host: &str,
     repo_id: u64,
     branch: &str,
     head: &str,
-    running: &dyn Fn(&str) -> bool,
 ) -> Option<NotOwned> {
     owner_read(config_root, host, repo_id, branch).ok()?;
     Some(match owner_line(config_root, host, repo_id, branch) {
         None => NotOwned::Nobody,
         Some(owner) if !owner.tip.eq_ignore_ascii_case(head) => NotOwned::MovedSince,
-        Some(owner)
-            if owner.project == project_id
-                && owner.via == Some(Via::Route)
-                && running(&owner.chat) =>
-        {
-            NotOwned::RunningTask
-        }
         Some(_) => NotOwned::AnotherChat,
     })
+}
+
+/// **The tip a task of `chat` that still runs last pushed to `branch`, for a merge alone** (#9745;
+/// ADR 0128, amended 2026-12-25): the line that stands is a route-confirmed push ([`Via::Route`])
+/// of another chat of the same project, and `running(owner)` says that chat is a task `chat` gave,
+/// running now, on the branch purlis cut for it ([`crate::dispatchrecord::lineage_merges`]).
+///
+/// **Never read for a push, nor for whose a name is**: those are [`owned_tip_for`]'s and
+/// [`name_hold`]'s, which a running task's branch stays refused by.
+pub fn running_tasks_tip(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    running: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let owner = owner_line(config_root, host, repo_id, branch)?;
+    (owner.project == project_id
+        && owner.chat != chat
+        && owner.via == Some(Via::Route)
+        && running(&owner.chat))
+    .then_some(owner.tip)
 }
 
 /// The tip a chat may move a branch from, and whether it may move it only forward.

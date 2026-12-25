@@ -87,7 +87,7 @@ pub use policy::{
     Allowed, BodyNeed, ChatPolicy, CiObject, CiRef, CiStorageHosts, Class, ConnectVerdict,
     Decision, DispatchRef, DispatchableWorkflows, ForgeRules, GITLAB_COM, GithubAlias, HeldHeads,
     HeldNames, MergeHeldBy, MergeWaits, NoObjects, Node, NotYours, ObjectRepo, PullHead, PullRef,
-    RecordedBranches, Refusal, RetryRef, SearchRef, TipSource, TouchedRepo, Unanswered,
+    RecordedBranches, Refusal, RetryRef, RunningTaskTips, SearchRef, TipSource, TouchedRepo, Unanswered,
     WaitingMerges, WhyNotOwned, follows_gitlab_ci_storage, is_ci_storage_host, is_download_host,
     is_gitlab_ci_storage,
 };
@@ -445,6 +445,8 @@ pub struct ForgeProxy {
     forge_rules: Option<ForgeRules>,
     /// Where a held merge asks why its head is not the chat's (#9745).
     not_owned: Option<WhyNotOwned>,
+    /// Where a merge alone asks for the tip a running task of its chat last pushed (#9745).
+    running_tasks: Option<RunningTaskTips>,
     /// Where each chat's policy reads the workflows it may dispatch in a repo, at every dispatch
     /// (#8381).
     dispatchable: Option<DispatchableWorkflows>,
@@ -501,6 +503,7 @@ impl ForgeProxy {
             held_names: None,
             forge_rules: None,
             not_owned: None,
+            running_tasks: None,
             dispatchable: None,
             ci_storage: None,
             refusals: None,
@@ -679,6 +682,14 @@ impl ForgeProxy {
         self
     }
 
+    /// Where a merge that may delete its head asks for the tip a running task of its chat last
+    /// pushed ([`RunningTaskTips`], #9745). No push, and no other write, is let through by it.
+    #[must_use]
+    pub fn with_running_task_tips(mut self, tips: RunningTaskTips) -> Self {
+        self.running_tasks = Some(tips);
+        self
+    }
+
     /// Where a held merge asks why the record gives its chat no tip on the head, for the words the
     /// chat is told and nothing else ([`WhyNotOwned`], #9745).
     #[must_use]
@@ -850,6 +861,9 @@ impl ForgeProxy {
         }
         if let Some(why) = &self.not_owned {
             policy = policy.with_why_not_owned(why.clone());
+        }
+        if let Some(tips) = &self.running_tasks {
+            policy = policy.with_running_task_tips(tips.clone());
         }
         if let Some(held) = &self.held_names {
             policy = policy.with_held_names(held.clone());

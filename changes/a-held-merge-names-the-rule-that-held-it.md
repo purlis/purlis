@@ -1,7 +1,9 @@
 ### Changed
 
-- **A chat whose merge is held is told which rule held it.** Under `guards.merge = "log"` or
-  `"off"`, a merge or enqueue that may delete a branch the chat does not own still waits for your
-  press in Asks. The chat is now told why, so it can tell you: a task it dispatched pushed the
-  branch and is still running, another chat pushed it, purlis has no record of a push to it, or it
-  moved since (#9745).
+- **A chat may merge the pull request of a task it dispatched while the task still runs.** Under
+  `guards.merge = "log"` or `"off"`, such a merge or enqueue no longer waits for your press, on
+  this machine or on a pool's runner. It counts only for the chat that dispatched the task
+  itself, on the branch purlis cut for it, at the commit the task last pushed. The chat still
+  can't push to a running task's branch, and `[policy] lineage = "deny"` turns this off (#9745).
+- **A chat whose merge is held is told which rule held it**, so it can tell you: another chat
+  pushed the branch, purlis has no record of a push to it, or it moved since (#9745).

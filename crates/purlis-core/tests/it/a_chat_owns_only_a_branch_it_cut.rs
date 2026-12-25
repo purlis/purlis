@@ -1735,34 +1735,118 @@ fn a_chat_merges_the_head_of_a_task_it_dispatched_though_the_merge_deletes_it() 
     }
 }
 
+/// The person's ruling of 2026-12-25 (#9745): the direct parent merges, or enqueues, the head its
+/// still running task pushed. **The merge alone**: its push to that branch is refused as it was.
 #[test]
-fn an_enqueue_that_deletes_the_head_of_a_grandchild_or_a_running_child_is_held() {
+fn a_chat_merges_the_head_of_its_running_task_and_still_cannot_push_to_it() {
     purlis_core::unsteered!();
+    let running = Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
+    for by in [MergeBy::Rest, MergeBy::Enqueue] {
+        assert!(merge_by_is_carried(&running, by), "{by:?}");
+    }
+    let (config, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let w = a_world_with(config.path(), project.path(), &running);
+    assert_eq!(the_chat_pushes(&w, "task/work"), REFUSED);
+    assert!(w.fake.requests().is_empty(), "never sent");
+}
+
+/// A running task counts for its direct parent alone, and only by the rules an ended one does.
+#[test]
+fn a_merge_of_a_running_tasks_head_that_breaks_any_rule_of_lineage_is_held() {
+    purlis_core::unsteered!();
+    let running = || Task {
+        ended: false,
+        ..Task::good("task/work")
+    };
     let cases = [
         (
             "a grandchild's",
             Task {
                 grandchild: true,
-                ..Task::good("task/work")
+                ..running()
             },
         ),
         (
-            "a running child's",
+            "a sibling's",
+            Task {
+                dispatches: Some(&[("boss", "chat-listener"), ("boss", "task-chat")]),
+                ..running()
+            },
+        ),
+        (
+            "its parent's",
+            Task {
+                dispatches: Some(&[("task-chat", "chat-listener")]),
+                ..running()
+            },
+        ),
+        (
+            "another persona's",
+            Task {
+                other_persona: true,
+                ..running()
+            },
+        ),
+        (
+            "another workspace's",
+            Task {
+                other_workspace: true,
+                ..running()
+            },
+        ),
+        (
+            "a branch other than the one cut for it",
+            Task {
+                cut: "task/cut",
+                ..running()
+            },
+        ),
+        (
+            "one it has by the person's Allow",
+            Task {
+                via: Some(createdbranches::Via::Allow),
+                ..running()
+            },
+        ),
+        (
+            "one recorded before lines said how",
+            Task {
+                via: None,
+                ..running()
+            },
+        ),
+        (
+            "a protected branch",
             Task {
                 ended: false,
-                ..Task::good("task/work")
+                ..Task::good("release/1.0")
             },
         ),
     ];
     for (why, task) in &cases {
-        assert!(!merge_by_is_carried(task, MergeBy::Enqueue), "{why}");
+        for by in [MergeBy::Rest, MergeBy::Enqueue] {
+            assert!(!merge_by_is_carried(task, by), "{why}, {by:?}");
+        }
     }
+}
+
+#[test]
+fn an_enqueue_that_deletes_the_head_of_a_grandchild_is_held() {
+    purlis_core::unsteered!();
+    let task = Task {
+        grandchild: true,
+        ..Task::good("task/work")
+    };
+    assert!(!merge_by_is_carried(&task, MergeBy::Enqueue));
 }
 
 #[test]
 fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is_held() {
     purlis_core::unsteered!();
-    let cases: [(&str, Task); 6] = [
+    let cases: [(&str, Task); 5] = [
         (
             "a sibling's: the chat and the task were both asked for by another chat",
             Task {
@@ -1781,13 +1865,6 @@ fn a_merge_that_deletes_the_head_of_a_sibling_an_unrelated_chat_or_its_parent_is
             "its parent's: a task never takes up a branch of the chat that asked for it",
             Task {
                 dispatches: Some(&[("task-chat", "chat-listener")]),
-                ..Task::good("task/work")
-            },
-        ),
-        (
-            "a running child's",
-            Task {
-                ended: false,
                 ..Task::good("task/work")
             },
         ),

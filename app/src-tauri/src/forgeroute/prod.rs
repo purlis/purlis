@@ -477,26 +477,39 @@ impl Recorded for ConfirmedRecorded {
         )
     }
 
-    fn why_not_owned(
+    fn running_tasks_tip(
         &self,
         project: &Path,
         chat: &str,
         host: &str,
         repo_id: u64,
         branch: &str,
-        head: &str,
-    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
+    ) -> Option<String> {
         let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok()?;
-        purlis_core::forge::createdbranches::why_not_owned(
+        purlis_core::forge::createdbranches::running_tasks_tip(
             &self.config_root,
             &project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            &|owner| purlis_core::dispatchrecord::lineage_merges(project, chat, owner, branch),
+        )
+    }
+
+    fn why_not_owned(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        head: &str,
+    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
+        purlis_core::forge::createdbranches::why_not_owned(
+            &self.config_root,
             host,
             repo_id,
             branch,
             head,
-            &|owner| {
-                purlis_core::dispatchrecord::lineage_waits_for_its_end(project, chat, owner, branch)
-            },
         )
     }
 
@@ -1056,21 +1069,25 @@ mod tests {
                 .map(|owned| owned.tip)
         };
 
-        let why_at = |chat: &str, branch: &str, head: &str| {
-            recorded.why_not_owned(&project, chat, "github.com", 7, branch, &head.repeat(40))
+        let why = |branch: &str, head: &str| {
+            recorded.why_not_owned("github.com", 7, branch, &head.repeat(40))
         };
-        let why = |chat: &str, branch: &str| why_at(chat, branch, "1");
+        // What a merge alone may read of a running task (#9745).
+        let merges = |chat: &str, branch: &str| {
+            recorded.running_tasks_tip(&project, chat, "github.com", 7, branch)
+        };
 
-        // A running child: nothing, and that is what a held merge is told (#9745). No one but
-        // its parent is told of the task, nor of a branch purlis did not cut for it.
+        // A running child: nothing to push, and the parent alone may merge the branch cut for it.
         assert_eq!(tip("parent", "task/work"), None);
-        assert_eq!(why("parent", "task/work"), Some(NotOwned::RunningTask));
-        assert_eq!(why("parent", "task/other"), Some(NotOwned::AnotherChat));
-        assert_eq!(why("stranger", "task/work"), Some(NotOwned::AnotherChat));
-        assert_eq!(why("parent", "task/none"), Some(NotOwned::Nobody));
-        // Someone pushed after the task: its end would not make the head the parent's.
-        assert_eq!(why_at("parent", "task/work", "2"), Some(NotOwned::MovedSince));
+        assert_eq!(merges("parent", "task/work"), Some("1".repeat(40)));
+        assert_eq!(merges("parent", "task/other"), None);
+        assert_eq!(merges("stranger", "task/work"), None);
+        assert_eq!(merges("child", "task/work"), None);
+        assert_eq!(why("task/work", "1"), Some(NotOwned::AnotherChat));
+        assert_eq!(why("task/work", "2"), Some(NotOwned::MovedSince));
+        assert_eq!(why("task/none", "1"), Some(NotOwned::Nobody));
         assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
+        assert_eq!(merges("parent", "task/work"), None, "`own_tip` answers now");
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);
