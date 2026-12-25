@@ -9434,6 +9434,11 @@ export type ChatNoticed = {
 	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
+	/**
+	 *  **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
+	 */
+	memory_ended: MemoryEndedShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -14088,6 +14093,29 @@ export type MemoryEdited =
  *  offers Reload or Overwrite.
  */
 { kind: "stale"; now: MemoryView | null };
+
+/**
+ *  **A process of a chat's ended for want of memory on its runner** (#10429), as its Notice
+ *  shows it: the runner's numbers, and its program's name where it is a plain one.
+ */
+export type MemoryEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  Whether the kernel ended it, and not purlis. */
+	by_the_kernel: boolean,
+	/**  What it used, as a person reads a size, as each of the next three is. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  What the runner has. */
+	total: string,
+	/**  How many chats shared it. */
+	chats: number,
+	/**  How many of this chat's have been ended so far: another is another report. */
+	times: number,
+};
 
 /**  Which store a memory is in. */
 export type MemoryScope = 

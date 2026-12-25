@@ -222,6 +222,24 @@ project downloads and compiles only what changed. A chat reaches crates.io and t
 through its sandbox's *Toolchains* preset. The image needs nothing from `static.rust-lang.org`
 at run time.
 
+**One download serves every chat of a project.** The project's chats share one `CARGO_HOME`, so
+what one downloads the others have. cargo holds its package-cache lock while it downloads and
+unpacks, and not while it builds, so a chat that needs the same crates waits for that download and
+then has them. A chat that ends takes every process it started with it, so none is left holding the
+lock (#10418).
+
+**Its chats share its memory** (#10429). The session host works out each chat's share: the runner's
+limit, less a reserve of a tenth (at least 256 MB, at most 4 GB), divided by the chats running. A
+chat may use more than its share while there is memory. Once less than the reserve is left, the host
+ends the largest process of the chat furthest over its share, never the harness. **A chat within its
+share is never touched.** The chat is told at its next command which process it was, what it used,
+the chat's share and the runner's total, and so is the person, in a Notice on its pane. Builds take
+build slots, which are sized by the CPUs and the memory (`docs/design/build-slots.md`). The host
+looks every half second, and every tenth of one while memory is low: it is no limit the kernel
+keeps, so a process that takes the whole reserve between two looks still meets the kernel's own
+out-of-memory killer, which takes a chat's processes before the host (ADR 0078, amended
+2026-12-25).
+
 **It is still a runner image.** It keeps the contract, runs as the same user (10001), and has no
 credential built in. `runner-image.yml` builds it on each architecture's candidate on a pull
 request and checks it with the contract and with
@@ -278,7 +296,7 @@ it starts the image's default command. It prints every problem it found, one to 
 | purlis's plugin | `/usr/local/lib/purlis/plugin`, holding `.claude-plugin/plugin.json`, readable by the image's user. `purlis serve` arms a Claude Code chat with the plugin it finds beside its binary, and refuses a sandboxed Claude Code chat when there is none. On a runner every sandboxed chat, Claude Code's among them, runs inside purlis's own Linux wrap, so the image needs neither bubblewrap nor socat. |
 | A user who is not root | `USER` is a user number other than 0 (`USER 10001:10001`), so a cluster can check `runAsNonRoot`. Inside the image, `id -u` is not 0. |
 | A home | `HOME` is an absolute path to a folder the user can write. purlis keeps its config and data under it, by the XDG base directory rules. On a Docker pool a volume of the runner's own is mounted there; on a cluster pool the runner's home is made on its pod's volume from it ([below](#on-a-cluster-pool)), so `HOME` is not `/` and does not hold `/var/lib/purlis`, through a link or otherwise. |
-| `/tmp` | Writable. The session host makes its socket's folder there (`/tmp/purlis-<uid>/`, closed to every other user) unless `XDG_RUNTIME_DIR` names a folder of the user's own. With a read-only root file system, mount a writable volume at `/tmp` and at `HOME`. A Docker pool runs every runner that way: a read-only root, its home on a volume of its own, and a `tmpfs` at `/tmp` mounted `noexec`, so nothing in the image may need to run a program from `/tmp`. |
+| `/tmp` | Writable. The session host makes its socket's folder there (`/tmp/purlis-<uid>/`, closed to every other user) unless `XDG_RUNTIME_DIR` names a folder of the user's own. With a read-only root file system, mount a writable volume at `/tmp` and at `HOME`. A Docker pool runs every runner that way: a read-only root, its home on a volume of its own, and a `tmpfs` at `/tmp` mounted `noexec`, so nothing in the image may need to run a program from `/tmp`. **A chat's `TMPDIR` is not there** (#10429): it is a folder of the chat's own in `~/.purlis-tmp/`, on the home's volume, where the programs its builds and tests put there run, under the same sandbox as all the chat runs, and where what it writes takes no memory. It goes with the chat. A cluster's chats have theirs there too. |
 | The default command | `purlis serve`, run under an init that reaps processes (`tini`, `dumb-init`, `catatonit` or `docker-init`) as PID 1: `ENTRYPOINT ["/usr/bin/tini", "--", "/usr/local/bin/purlis"]` and `CMD ["serve"]`. It prints `ready` within a minute. A Docker pool runs it as `purlis serve --suspends-unlinked`, so a runner left a day without a link from its desktop stops itself, keeping its home (#2051); a pool with its own time (`suspendAfter`, #3471) runs it as `purlis serve --suspends-unlinked=<duration>`, such as `=12h`, which only a purlis since #3471 takes. A Docker pool runs `/usr/local/bin/purlis` itself, whatever the image's entrypoint (`--entrypoint /usr/local/bin/purlis`), under the runtime's own init (`--init`): the `purlis` it asks of the image before the runner is made is the one that serves (#3702). Docker brings its init with it; Podman's is `catatonit`, which a machine running rootless Podman needs installed (its `catatonit` package, or Podman's `init_path`), or a pool's runner is not made there. Its standard error is its log: purlis's own `info` lines and up, and a library's warnings, each redacted as the app's log is, kept by whatever keeps the container's log. |
 | Tools | `git` and `bash` on `PATH`, and a certificate bundle at `/etc/ssl/certs/ca-certificates.crt`. Nothing more is required: `--carries gh,glab`, which `runner-image.yml` passes for purlis's own image alone, also asks that each answers `--version`. |
 | No harness | No `claude`, `codex` or `opencode` on `PATH`. A runner gets exactly the harness version its profile pins (spec #2030): as a chat first starts on it, as its profile is signed in there (Sign in on the profile's line in Settings › Pools, or `purlis profile sign-in <profile> --pool <pool>` from your own terminal, each of which says so), or as the desktop asks whether it is signed in there (fetched in the background, so the question is not held up; #4007), purlis downloads that version from the harness's own release over https, checks it against the SHA-256 its vendor publishes, and keeps it in the runner's data home on its home volume (`<data>/harnesses/`, never `/tmp`), so a runner needs to reach `storage.googleapis.com` for Claude Code and `api.github.com` and `github.com` for Codex and opencode (#3446). |

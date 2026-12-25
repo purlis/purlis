@@ -311,6 +311,8 @@ pub fn purlis_keeps_for_itself(
     if let Some(runtime) = named("XDG_RUNTIME_DIR") {
         kept.push(runtime.join("purlis"));
     }
+    // Its chats' temporary folders (#10429).
+    kept.push(home.join(crate::sandbox::chattmp::DIR));
     kept.retain(|folder| !home.starts_with(folder));
     kept.sort();
     kept.dedup();

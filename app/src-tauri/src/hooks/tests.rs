@@ -3895,6 +3895,35 @@ fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
     assert_eq!(*told.lock().unwrap(), [asked]);
 }
 
+/// A runner's host's report of a process ended for want of memory (#10429) is heard only from the
+/// host its chat runs on, as an undeclared run is.
+#[test]
+fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{MemoryEnded, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
+    hooks.when_memory_ended({
+        let told = Arc::clone(&told);
+        Arc::new(move |ended| told.lock().unwrap().push(ended))
+    });
+    let ended = MemoryEnded {
+        chat: 7,
+        program: "rustc".into(),
+        by_the_kernel: false,
+        used: 12 << 30,
+        chat_used: 24 << 30,
+        share: 13 << 30,
+        total: 44 << 30,
+        chats: 3,
+    };
+
+    here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [ended]);
+}
+
 #[test]
 fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     use purlis_core::hookwire::relay::Replied;

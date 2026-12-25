@@ -61,6 +61,57 @@ pub struct ChatNoticed {
     /// in the project's file for its persona (#10010) and allowed here (#10050). One per chat, so
     /// a runner can't fill the window.
     pub undeclared: Option<UndeclaredProgram>,
+    /// **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+    /// says which in a Notice, until it is dismissed or the chat closes. One per chat.
+    pub memory_ended: Option<MemoryEndedShown>,
+}
+
+/// **A process of a chat's ended for want of memory on its runner** (#10429), as its Notice
+/// shows it: the runner's numbers, and its program's name where it is a plain one.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct MemoryEndedShown {
+    /// The program's name; none where the runner named it by anything but a plain name.
+    pub program: Option<String>,
+    /// Whether the kernel ended it, and not purlis.
+    pub by_the_kernel: bool,
+    /// What it used, as a person reads a size, as each of the next three is.
+    pub used: String,
+    /// What the chat's processes used in all.
+    pub chat_used: String,
+    /// The chat's share.
+    pub share: String,
+    /// What the runner has.
+    pub total: String,
+    /// How many chats shared it.
+    pub chats: u32,
+    /// How many of this chat's have been ended so far: another is another report.
+    pub times: u32,
+}
+
+/// The longest program name shown: the kernel keeps 15 bytes of one.
+const PROGRAM_AT_MOST: usize = 15;
+
+impl MemoryEndedShown {
+    fn of(ended: &purlis_core::hookwire::MemoryEnded, times: u32) -> Self {
+        use purlis_core::browserfiles::bytes_said;
+        let plain = |name: &str| {
+            !name.is_empty()
+                && name.len() <= PROGRAM_AT_MOST
+                && name
+                    .chars()
+                    .all(|c| c.is_ascii_alphanumeric() || "._+-".contains(c))
+        };
+        Self {
+            program: Some(ended.program.clone()).filter(|name| plain(name)),
+            by_the_kernel: ended.by_the_kernel,
+            used: bytes_said(ended.used),
+            chat_used: bytes_said(ended.chat_used),
+            share: bytes_said(ended.share),
+            total: bytes_said(ended.total),
+            chats: ended.chats,
+            times,
+        }
+    }
 }
 
 /// **A run of a program its persona declares no tool for, refused on the chat's runner**
@@ -165,6 +216,8 @@ struct Said {
     lock_unread: BTreeMap<String, crate::lockwarning::RepoLockUnread>,
     /// The newest undeclared run its runner refused (#9736).
     undeclared: Option<UndeclaredProgram>,
+    /// The last process of its ended for want of memory (#10429).
+    memory_ended: Option<MemoryEndedShown>,
 }
 
 /// How long a turn's timer sleeps at most before it looks at the clock again: the machine's
@@ -354,6 +407,16 @@ impl Noticed {
     /// report again tells nothing and a runner can't stack Notices on the chat.
     pub fn undeclared(&self, chat: u32, shown: UndeclaredProgram) {
         self.tell_if_changed(chat, |said| said.undeclared = Some(shown));
+    }
+
+    /// **A process of chat `ended.chat`'s was ended for want of memory on its runner** (#10429):
+    /// the window is told of the last one, so a runner can't stack Notices on the chat. The line
+    /// came from the chat's own host: [`crate::hooks::Relayed`] refused it otherwise.
+    pub fn memory_ended(&self, ended: &purlis_core::hookwire::MemoryEnded) {
+        self.tell_if_changed(ended.chat, |said| {
+            let times = said.memory_ended.as_ref().map_or(0, |last| last.times);
+            said.memory_ended = Some(MemoryEndedShown::of(ended, times.saturating_add(1)));
+        });
     }
 
     /// **The watcher said the project moved on disk** (#10010), or the person allowed a persona's
@@ -599,6 +662,7 @@ impl Noticed {
             unlocked: said.unlocked.values().cloned().collect(),
             lock_unread: said.lock_unread.values().cloned().collect(),
             undeclared: said.undeclared.clone(),
+            memory_ended: said.memory_ended.clone(),
         }
     }
 

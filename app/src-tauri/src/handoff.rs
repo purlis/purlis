@@ -531,6 +531,8 @@ pub fn answer(
         // log, under its own record of the chat whose token the line carries, never a value. No
         // ticket, for the record's reason: it changes nothing but the log.
         Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
+        // A runner's host answers this itself (#10429); this app ends nothing for want of memory.
+        Ask::EndedForMemory(_) => Answer::EndedForMemory { told: Vec::new() },
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.

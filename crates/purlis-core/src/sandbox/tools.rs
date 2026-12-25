@@ -1788,7 +1788,7 @@ fn refusals_folder(
 }
 
 /// The image this runner was told it runs ([`POOL_IMAGE_VAR`]).
-fn pool_image() -> Option<String> {
+pub(super) fn pool_image() -> Option<String> {
     crate::envvar::var(POOL_IMAGE_VAR).filter(|image| !image.is_empty())
 }
 
