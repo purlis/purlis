@@ -232,6 +232,10 @@ enum Command {
         /// as it installs this version on the runner.
         #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check"], hide = true)]
         prune: bool,
+        /// On a machine reached over SSH that runs chats without Docker: keep, say or forget its
+        /// own forge credentials, as its desktop asks on standard input (#10267).
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune"], hide = true)]
+        forge_credential: bool,
     },
     /// Scaffold a fresh control plane here: charter.toml, baseline dirs, .gitignore.
     ///
@@ -5777,6 +5781,11 @@ fn main() -> ExitCode {
     if let Some(code) = purlis_core::forgewire::serve_sentinel_if_asked() {
         std::process::exit(code);
     }
+    // Started by the git a native SSH host's own push gate runs, as its credential helper (#10267).
+    #[cfg(unix)]
+    if let Some(code) = purlis_core::forge::hostroute::githelper::serve_native_host_if_asked() {
+        std::process::exit(code);
+    }
     // Started by a chat's ssh as its route's `ProxyCommand` (#3536): carry one connection
     // through the chat's SOCKS port and exit. Nothing else of the command runs.
     if let Some(code) = purlis_core::sandbox::sshproxy::proxy_if_asked() {
@@ -5995,6 +6004,7 @@ fn main() -> ExitCode {
         again,
         mint_check,
         prune,
+        forge_credential,
     } = &cli.command
     {
         #[cfg(not(unix))]
@@ -6010,6 +6020,7 @@ fn main() -> ExitCode {
                 again,
                 mint_check,
                 prune,
+                forge_credential,
             );
             return bridge();
         }
@@ -6030,6 +6041,7 @@ fn main() -> ExitCode {
                 or_again: *or_again,
             },
             _ if *prune => bridge::Asked::Prune,
+            _ if *forge_credential => bridge::Asked::ForgeCredential,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },
             _ if mint_check.is_some() => bridge::Asked::MintCheck {
                 app: mint_check.clone().unwrap_or_default(),

@@ -181,6 +181,37 @@ pub struct MarkForAPhone {
     pub mark: PhoneMark,
 }
 
+/// **A chat a paired phone asks for, for the window to start** (1.126, #9914):
+/// [`crate::session::Pushed::StartForAPhone`], answered with
+/// [`crate::session::Command::PhoneStarted`]. It names a project and a first message and nothing
+/// else: the window picks the persona, the harness and the folder.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StartForAPhone {
+    pub question: u64,
+    /// The project it starts in, by its id.
+    pub project: String,
+    /// Who asked for it: `phone:<its device id>`.
+    pub by: String,
+    /// The action it is, by the id the phone made for it.
+    pub action: String,
+    /// Its first message, at most [`MOST_MESSAGE_BYTES`], with no control character but a
+    /// line's end.
+    pub words: String,
+}
+
+/// Says how long the message is, and never its words.
+impl std::fmt::Debug for StartForAPhone {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StartForAPhone")
+            .field("question", &self.question)
+            .field("project", &self.project)
+            .field("by", &self.by)
+            .field("action", &self.action)
+            .field("words", &format_args!("{} bytes", self.words.len()))
+            .finish()
+    }
+}
+
 /// How a phone marks an ask: seen, or snoozed until a time of the host's. Nothing else.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]

@@ -2238,7 +2238,7 @@ pub(crate) fn move_on(
         return Err(crate::dockerpools::refused_said(&why.0));
     }
     changing.making();
-    let to = Release {
+    let to = Release::Image {
         kind,
         image,
         only_where_needed: false,

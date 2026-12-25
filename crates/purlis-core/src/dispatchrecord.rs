@@ -539,6 +539,11 @@ pub struct Record {
     /// [`asker_last_record`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asker_last_record: Option<String>,
+    /// Whether the persona chat came from the person's paired phone (#9914), as its own record
+    /// says ([`crate::reopen::Chat::from_a_phone`]): what a Reopen of the finished task starts
+    /// its chat as.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub from_a_phone: bool,
 }
 
 fn is_zero(worked: &u64) -> bool {
@@ -729,16 +734,18 @@ pub fn open_as(
     opening: Opening,
     now: jiff::Timestamp,
 ) -> io::Result<Record> {
-    open_on(root, id, opening, None, now)
+    open_on(root, id, opening, None, false, now)
 }
 
 /// [`open_as`], of a persona chat that runs `on` (#9798): kept from its start, so a task whose
-/// end nobody saw still says where its conversation is.
+/// end nobody saw still says where its conversation is. `from_a_phone` is the persona chat's own
+/// ([`Record::from_a_phone`]).
 pub fn open_on(
     root: &Path,
     id: String,
     opening: Opening,
     on: Option<&StartChoice>,
+    from_a_phone: bool,
     now: jiff::Timestamp,
 ) -> io::Result<Record> {
     if !an_id(&id) {
@@ -779,6 +786,7 @@ pub fn open_on(
         undelivered: None,
         earlier: Vec::new(),
         asker_last_record: None,
+        from_a_phone,
     };
     // As it is stored, so what the caller holds is what a read gives back.
     let record = capped(&record);
@@ -2384,6 +2392,7 @@ fn capped(record: &Record) -> Record {
             })
             .collect(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
+        from_a_phone: record.from_a_phone,
     }
 }
 

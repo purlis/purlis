@@ -5091,6 +5091,20 @@ export const commands = {
 	 */
 	addNativeHost: (adding: NativeHostAdding) => typedError<NativeHostRow, string>(__TAURI_INVOKE("add_native_host", { adding })),
 	/**
+	 *  **What the machine of pool `pool` holds for the open project `open`**, forge by forge: asked of
+	 *  the machine now, so it fails while the machine cannot be reached.
+	 */
+	nativeHostForge: (pool: string, plane: PlaneId) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("native_host_forge", { pool, plane })),
+	/**
+	 *  **Has the machine of pool `pool` forget the token it holds** for the open project on the forge
+	 *  host `host`: its chats' next request there finds none. It fails where the machine cannot be
+	 *  reached, which then still holds it. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
+	 */
+	revokeNativeHostForgeToken: (pool: string, plane: PlaneId, host: string) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("revoke_native_host_forge_token", { pool, plane, host })),
+	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
 	 *  pool with them. What could not be removed is answered, with how to remove it; nothing when
@@ -6842,6 +6856,15 @@ export const commands = {
 	 *  own keyring item. The account as Settings lists it, or the core's sentence saying why not.
 	 */
 	forgeSignInWithToken: (kind: string, host: string, token: ForgeToken) => typedError<ForgeAccountRow, string>(__TAURI_INVOKE("forge_sign_in_with_token", { kind, host, token })),
+	/**
+	 *  **Gives the machine of pool `pool` the pasted `token`** for the open project's confirmed repos on
+	 *  the forge `kind` at `host`, checked with the forge first. It takes the place of the one the
+	 *  machine held for them. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
+	 */
+	giveNativeHostForgeToken: (pool: string, plane: PlaneId, kind: string, host: string, token: ForgeToken) => typedError<HostForgeGiven, string>(__TAURI_INVOKE("give_native_host_forge_token", { pool, plane, kind, host, token })),
 	/**
 	 *  The clipboard's text, for the window to paste into the terminal the person pressed Paste
 	 *  on ([`pasted`]). None where the clipboard holds no text. Read off the window's thread: a
@@ -12868,6 +12891,35 @@ export type Hibernation =
 { outcome: "hibernated" } | 
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
+
+/**  What came of giving a machine a token. */
+export type HostForgeGiven = {
+	rows: HostForgeRow[],
+	left_out: HostForgeLeftOut[],
+};
+
+/**  A repo a token was not given for. */
+export type HostForgeLeftOut = {
+	path: string,
+	why: string,
+};
+
+/**  One forge the project's repos are on, and what a machine holds for it. */
+export type HostForgeRow = {
+	/**  `github` or `gitlab`. */
+	kind: string,
+	/**  The forge, as a sentence names it (`GitHub`, `GitLab`). */
+	title: string,
+	host: string,
+	/**  The project's confirmed repos there: what a token is given for. */
+	repos: string[],
+	/**  The repos the machine holds a token for; none where it holds no token for this forge. */
+	held: string[] | null,
+	/**  The forge's page that makes a token. */
+	create_at: string,
+	/**  The forge's page that lists the person's tokens, to delete one there. */
+	tokens_at: string,
+};
 
 /**
  *  The project's hosts as they changed (`sandbox::local::HostsChange`): each spelled as the

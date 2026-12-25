@@ -92,6 +92,14 @@ impl Pool {
     /// [`Pool::on`], its old runner answering a start only after `after`: a runner older than
     /// the desktop that holds a start relayed to it (#4988).
     fn whose_old_runner_starts_after(after: Duration, runtime: &tokio::runtime::Runtime) -> Pool {
+        let pool = Pool::of([OLD.to_owned(), NEW.to_owned()], after, runtime);
+        keep_runners(pool.config.path(), false);
+        pool
+    }
+
+    /// The same, where the pool's runner is called the first of `names`, and the one that follows it
+    /// the second. The caller keeps them.
+    fn of(names: [String; 2], after: Duration, runtime: &tokio::runtime::Runtime) -> Pool {
         let (old, new) = (StandIns::default(), StandIns::default());
         let browsers_in = tempfile::tempdir().unwrap();
         let old_browsers = StandInBrowsers::in_folder(browsers_in.path().join("old"));
@@ -132,6 +140,8 @@ impl Pool {
             runner,
             desktop: desktop.pinned(),
         };
+        let [old_name, new_name] = names;
+        let the_old_one = format!("{OLD}/{old_name}");
         let looks: purlis_host::RelaysTo = Arc::new({
             let (followed, relays) = (Arc::clone(&followed), Arc::clone(&relays));
             let key = runner_key.clone();
@@ -140,9 +150,9 @@ impl Pool {
                 // A draining runner is reached by its own name, whatever the pool's runner is.
                 let now = followed.load(Ordering::SeqCst) && !name.contains('/');
                 let (connector, runner) = if now {
-                    (to_new.clone(), NEW)
+                    (to_new.clone(), &new_name)
                 } else {
-                    (to_old.clone(), OLD)
+                    (to_old.clone(), &old_name)
                 };
                 let (desktop, pinned) = (Arc::clone(&desktop), pinned.clone());
                 let key = key.clone();
@@ -163,7 +173,7 @@ impl Pool {
         });
         let drains: purlis_host::DrainsTo = Arc::new({
             let followed = Arc::clone(&followed);
-            move |name: &str| name == "builds/builds" && followed.load(Ordering::SeqCst)
+            move |name: &str| name == the_old_one && followed.load(Ordering::SeqCst)
         });
         let desktop_host = runtime.block_on(async {
             Hosting::running_with(
@@ -175,7 +185,6 @@ impl Pool {
         });
         let handle = runtime.handle().clone();
         let config = tempfile::tempdir().unwrap();
-        keep_runners(config.path(), false);
         let connection = a_window(&desktop_host, &handle, config.path(), runtime);
         Pool {
             connection,
@@ -484,6 +493,72 @@ fn a_start_during_a_drain_runs_on_the_pools_runner_and_the_old_chat_stays_reacha
     assert_eq!(sessions.stop_every_program(), 2, "both are reached");
     sessions.close(stayed).expect("it closes on the old runner");
     sessions.close(moved_on).expect("it closes on the new one");
+}
+
+/// The purlis of `version` on the native SSH host [`OLD`] (#10269).
+fn a_version(version: &str) -> purlis_core::runners::HostKept {
+    purlis_core::runners::HostKept {
+        name: OLD.to_owned(),
+        version: version.to_owned(),
+        binary: format!("/home/ada/.config/purlis/server/{version}/purlis"),
+        pinned: KeptKey::new("01JB0RUNNER0000000000000000").pinned(),
+        paired: 1,
+    }
+}
+
+/// **After a native SSH host's update a project's next chat runs on the new version, and the one on
+/// the older version stays reachable** (#10269). Once that version is let go of its link ends, and
+/// no chat is told it ended with its runner: the machine, with its code and conversations, is still
+/// the pool's.
+#[test]
+fn a_native_hosts_older_version_keeps_its_chat_until_it_is_let_go_of() {
+    use purlis_core::runners::{HostPool, lock as pools_lock, sshhost};
+
+    let runtime = a_runtime();
+    let was = a_version("1.2.3");
+    // An update keeps the machine's key: another one is refused as another machine.
+    let now = purlis_core::runners::HostKept {
+        pinned: was.pinned.clone(),
+        ..a_version("1.2.4")
+    };
+    let names = [was.runner_name(), now.runner_name()];
+    let pool = Pool::of(names, Duration::ZERO, &runtime);
+    let config = pool.config.path();
+    let on_it = HostPool::new(
+        OLD,
+        purlis_core::sshroute::Route::parse("ssh://ada@build-box").unwrap(),
+        purlis_core::sshroute::HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let ours = KeptKey::new("01JA0DESKT0P00000000000000").pinned();
+    sshhost::keep_host_locked(config, &on_it, &was, &ours, &pools_lock(config)).unwrap();
+    let (_dir, root) = a_project();
+    let to_it = pool.connection.to_a_pool(OLD);
+    let sessions = routed(&pool, &root);
+
+    let stayed = started(&sessions).expect("it starts on the machine");
+    started(&sessions).expect("and so does the next");
+    assert_eq!(pool.old.ran().len(), 2, "no update yet, so on one version");
+
+    sshhost::move_host_locked(config, &was, &now, &pools_lock(config)).unwrap();
+    pool.followed.store(true, Ordering::SeqCst);
+    let moved_on = started(&sessions).unwrap_or_else(|why| panic!("it just works: {why}"));
+    until("the new version runs it", || pool.new.ran().len() == 1);
+    assert_eq!(pool.old.ran().len(), 2, "the older version starts no chat");
+    sessions
+        .input(stayed, b"still there\n")
+        .expect("typed into");
+    pool.connection.links_to_let_go_hosts_end(config);
+    assert_eq!(to_it.links_of(&root).len(), 2, "both are kept");
+
+    sshhost::forget_drained_host(config, &was).unwrap();
+    pool.connection.links_to_let_go_hosts_end(config);
+    assert_eq!(to_it.links_of(&root).len(), 1, "only the new version's");
+    sessions.input(moved_on, b"here\n").expect("typed into");
+    assert!(!sessions.lost_with_its_runner(stayed));
 }
 
 /// **A window that restarts during a drain takes back the chat on the draining runner** (#4271),

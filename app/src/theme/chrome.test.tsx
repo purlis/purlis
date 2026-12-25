@@ -64,6 +64,7 @@ import { AskFirst } from "../ExtensionAction";
 import { Extensions } from "../Extensions";
 import { ForgeCiPermission } from "../ForgeCiPermission";
 import { ForgeDeviceSignIn } from "../ForgeDeviceSignIn";
+import { HostForge } from "../settings/HostForge";
 import { RemoveSigningConfirm } from "../settings/signing";
 import { SigningSetupDialog } from "../SigningSetupDialog";
 import { ForgeGitLabSignIn } from "../ForgeGitLabSignIn";
@@ -143,6 +144,8 @@ import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
 import { ChatActs } from "../phone/ChatActs";
+import { PhoneInbox } from "../phone/Inbox";
+import { INSTALL, sampleHome, withAsks } from "../phone/sample";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -832,6 +835,25 @@ const DIALOGS: Opened[] = [
     },
   },
   {
+    name: "how long to snooze an ask on a phone (#10102)",
+    file: "phone/Inbox.tsx",
+    open: async () => {
+      const { snapshot } = withAsks([INSTALL]);
+      const { act, conversation } = sampleHome();
+      render(
+        <PhoneInbox
+          shown={{ reached: true, snapshot: { ...snapshot, finished: [] } }}
+          act={act}
+          conversation={conversation}
+          onAsk={nothing}
+          onChat={nothing}
+        />,
+      );
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Order page/ }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Snooze…" }));
+    },
+  },
+  {
     name: "a browser's downloads, in its count's popover (#6990)",
     file: "BrowserDownloads.tsx",
     open: async () => {
@@ -1433,6 +1455,16 @@ const DIALOGS: Opened[] = [
       render(
         <DiscardHeldRunner name="builds-old" ask="again" onGoOn={nothing} onCancel={nothing} />,
       ),
+  },
+  {
+    name: "giving a machine without Docker a forge token (#10267)",
+    file: "settings/HostForge.tsx",
+    open: () => hostForge("Give a token: gitlab.com"),
+  },
+  {
+    name: "revoking the forge token of a machine without Docker (#10267)",
+    file: "settings/HostForge.tsx",
+    open: () => hostForge("Revoke token: github.com"),
   },
   {
     name: "letting an older runner go with the work it holds",
@@ -2625,6 +2657,26 @@ const DIALOGS: Opened[] = [
     },
   },
 ];
+
+/** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
+async function hostForge(press: string) {
+  const row = (kind: string, title: string, held: string[] | null) => ({
+    kind,
+    title,
+    host: `${kind}.com`,
+    repos: ["acme/app"],
+    held,
+    create_at: `https://${kind}.com/new`,
+    tokens_at: `https://${kind}.com/tokens`,
+  });
+  mockIPC((cmd) =>
+    cmd === "native_host_forge"
+      ? [row("github", "GitHub", ["acme/app"]), row("gitlab", "GitLab", null)]
+      : null,
+  );
+  render(<HostForge pool="box" plane="/home/dev/plane" />);
+  await userEvent.click(await screen.findByRole("button", { name: press }));
+}
 
 /** Opens the menu of the vault tab's row for `key` and picks `item`. */
 async function fromTheMenuOf(key: string, item: string) {

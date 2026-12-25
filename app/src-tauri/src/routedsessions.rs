@@ -519,8 +519,12 @@ impl RoutedSessions {
                     purlis_core::runners::cluster_runner_for(&config, pool)
                         .map_err(|why| format!("{why}."))?;
                 } else if pool.contains('/') {
-                    purlis_core::runners::reachable(&config, pool)
+                    let native = purlis_core::runners::host_runner_for(&config, pool)
                         .map_err(|why| format!("{why}."))?;
+                    if native.is_none() {
+                        purlis_core::runners::reachable(&config, pool)
+                            .map_err(|why| format!("{why}."))?;
+                    }
                 } else {
                     purlis_core::runners::runner_of(&config, pool)
                         .map_err(|why| format!("{why}."))?;

@@ -21,13 +21,15 @@ use purlis_session_protocol::asks::{
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, WatchForAPhone,
+    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, StartForAPhone,
+    WatchForAPhone,
 };
 use purlis_session_protocol::session::{self, Answer, Command};
 
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
 use purlis_core::harness::hooked::HookAsks;
 use purlis_core::harness::model::{Action, Choice, ChoiceKind, ChoiceScope, Risk};
+use purlis_core::secrets::{forphone, seen};
 
 /// How long the host has to take a project's asks.
 const TAKEN_WITHIN: Duration = Duration::from_secs(5);
@@ -89,6 +91,12 @@ pub(crate) trait AsksHere: Send + Sync {
     /// is gone.
     fn mark_for_a_phone(&self, _mark: &MarkForAPhone, _asks_of_its_chat: &[String]) -> AskOutcome {
         AskOutcome::Gone {}
+    }
+
+    /// **Starts the chat a phone asks for** in the project (#9914), and says its number once it
+    /// runs. A side that starts none says the project is gone.
+    fn start_for_a_phone(&self, _asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        (AskOutcome::Gone {}, None)
     }
 }
 
@@ -164,6 +172,11 @@ pub(crate) struct AsksInTheHost {
     summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
     /// Whether the host said a phone is paired, and when it said so.
     paired: Mutex<Option<(bool, std::time::Instant)>>,
+    /// What has the asks given again as this process learns a value to mask in them (#9917).
+    learned: Mutex<Option<seen::Remembered>>,
+    /// What starts for phones came to that the host was not told, as the link they were handed
+    /// over ended first (#9914): each said on the next link to it.
+    unsaid: Mutex<Vec<Command>>,
 }
 
 impl AsksInTheHost {
@@ -234,7 +247,17 @@ impl AsksInTheHost {
                 }
             });
         match started {
-            Ok(_) => *moved = Some(tell),
+            Ok(_) => {
+                let given_again: seen::Remembered = {
+                    let tell = Mutex::new(tell.clone());
+                    Arc::new(move || {
+                        let _ = lock(&tell).send(());
+                    })
+                };
+                seen::when_remembered(&given_again);
+                *lock(&self.learned) = Some(given_again);
+                *moved = Some(tell);
+            }
             Err(why) => tracing::warn!(
                 "purlis: this project's asks were not given to the session host: {why}"
             ),
@@ -247,6 +270,7 @@ impl AsksInTheHost {
                     let Some(asks) = summaries.upgrade() else {
                         return;
                     };
+                    asks.says_what_was_unsaid(|| reach_now(&asks));
                     asks.give_summary(|| reach_now(&asks));
                 }
             });
@@ -340,6 +364,33 @@ impl AsksInTheHost {
         }
     }
 
+    /// Keeps `said`, what a start for a phone came to, for the host's next link: the link it was
+    /// handed over ended before the host took it.
+    pub(crate) fn says_later(&self, said: Command) {
+        lock(&self.unsaid).push(said);
+    }
+
+    /// **Tells the host what each start for a phone came to that it was not told** (#9914), so the
+    /// start ends in its event log and the phone finds its chat. Kept again where the host is not
+    /// reached; one it refuses is kept no more.
+    pub(crate) fn says_what_was_unsaid<H: Host>(&self, host: impl FnOnce() -> Option<H>) {
+        if lock(&self.unsaid).is_empty() {
+            return;
+        }
+        let Some(host) = host() else { return };
+        // Taken before the loop, so the list is not held while the host is asked or one is kept again.
+        let unsaid = std::mem::take(&mut *lock(&self.unsaid));
+        for said in unsaid {
+            // No code is a host that did not answer, or a link that ended.
+            if host
+                .call(said.clone(), TAKEN_WITHIN)
+                .is_err_and(|refused| refused.code.is_empty())
+            {
+                self.says_later(said);
+            }
+        }
+    }
+
     /// Whether `host` said a phone is paired with it, asked again once what it said is old.
     fn a_phone_is_paired<H: Host>(&self, host: &H) -> bool {
         let mut paired = lock(&self.paired);
@@ -390,6 +441,15 @@ impl AsksInTheHost {
         match self.here() {
             Some(here) => here.mark_for_a_phone(mark, &asks),
             None => AskOutcome::Gone {},
+        }
+    }
+
+    /// **Starts the chat for a phone the host handed this window** (#9914), on the project's own
+    /// side ([`AsksHere::start_for_a_phone`]).
+    pub(crate) fn start_for_a_phone(&self, asked: &StartForAPhone) -> (AskOutcome, Option<u32>) {
+        match self.here() {
+            Some(here) => here.start_for_a_phone(asked),
+            None => (AskOutcome::Gone {}, None),
         }
     }
 
@@ -625,6 +685,7 @@ pub(crate) fn may_carry(
 fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> Option<AskShown> {
     let whole = shown_whole(&raised);
     let ask = raised.id.to_string();
+    let (action, whole_text) = (raised.ask.action.said(), raised.ask.summed_up());
     // When it was raised is in its id, so it is the same each time the ask is given.
     let since = purlis_core::eventlog::written_at_ms(&ask).map(|at| at / 1000);
     let ends = since
@@ -637,8 +698,7 @@ fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> O
         .iter()
         .map(|option| AskChoice {
             id: option.id.clone(),
-            // The harness's words, masked and drawn inertly as the ask's own line is.
-            label: crate::asking::said_inertly(&option.label),
+            label: label_for_a_client(option, &action),
             allows: option.kind == ChoiceKind::Allow,
             in_the_window: in_the_window(option, whole),
         })
@@ -649,9 +709,9 @@ fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> O
         chat: drawn.session,
         chain: chain(drawn.session)
             .iter()
-            .map(|name| crate::asking::said_inertly(name))
+            .map(|name| masked_for_a_client(&crate::asking::said_inertly(name), name))
             .collect(),
-        says: drawn.says,
+        says: masked_for_a_client(&drawn.says, &whole_text),
         choices,
         risk: risk_said(risk).map(str::to_owned),
         since,
@@ -667,13 +727,70 @@ fn in_the_window(option: &Choice, whole: bool) -> bool {
     option.scope != ChoiceScope::Once || (option.kind == ChoiceKind::Allow && !whole)
 }
 
-/// Whether the ask's one line is the whole of the command it would run: not cut, put on one
-/// line, masked or escaped.
+/// The most of an ask's text that is looked through for a told value: an ask shows one line of it.
+const LOOKED_THROUGH: usize = 8 * 1024;
+
+/// **`line`, which an ask shows of `text`, as a client other than this window is shown it**: with
+/// each value a chat told masked too ([`seen::found_for_a_phone`]).
+///
+/// It is a mask alone unless each told value `text` holds, as written and with its escapes read,
+/// stands on `line` as it does there, and so is masked whole: one that was cut, put on one line or
+/// written otherwise does not. A value this process read itself is masked in `line` already
+/// ([`purlis_core::harness::model::Summary::of`]). What this window draws is not changed.
+fn masked_for_a_client(line: &str, text: &str) -> String {
+    let read = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
+    let stands = |text: &str| {
+        let own = seen::found_in(text);
+        seen::found_for_a_phone(text).into_iter().all(|span| {
+            let held = &text[span.clone()];
+            own.iter()
+                .any(|own| own.start <= span.start && span.end <= own.end)
+                || line.matches(held).count() >= text.matches(held).count()
+        })
+    };
+    // Of a longer text, what is read has to be all that `line` can show of it.
+    let reaches = read.len() == text.len()
+        || read
+            .split_whitespace()
+            .map(|word| word.len() + 1)
+            .sum::<usize>()
+            > line.len();
+    let plain = purlis_core::secretshape::unescaped(read);
+    if !reaches || !stands(read) || plain.is_some_and(|plain| !stands(&plain)) {
+        return forphone::MASK.to_owned();
+    }
+    let mut out = String::with_capacity(line.len());
+    let mut at = 0;
+    for span in seen::found_for_a_phone(line) {
+        out.push_str(&line[at..span.start]);
+        out.push_str(forphone::MASK);
+        at = span.end;
+    }
+    out.push_str(&line[at..]);
+    out
+}
+
+/// The label of `option`, the harness's words, masked and drawn inertly as the ask's own line is.
+/// One that was cut as it was read names what the ask would do, which `action` says whole.
+fn label_for_a_client(option: &Choice, action: &str) -> String {
+    let label = option.label.as_str();
+    let text = if label.ends_with('…') {
+        action
+    } else {
+        label
+    };
+    masked_for_a_client(&crate::asking::said_inertly(label), text)
+}
+
+/// Whether the ask's one line is the whole of the command it would run, as every client is shown
+/// it: not cut, put on one line, masked or escaped.
 fn shown_whole(raised: &Raised) -> bool {
     let said = raised.ask.action.said();
     matches!(raised.ask.action, Action::Command { .. })
         && raised.ask.summary.as_str() == said
         && crate::asking::said_inertly(&said) == said
+        && seen::found_for_a_phone(&said).is_empty()
+        && masked_for_a_client(&said, &said) == said
 }
 
 fn risk_said(risk: Risk) -> Option<&'static str> {

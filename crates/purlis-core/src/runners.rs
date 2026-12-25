@@ -119,7 +119,10 @@ fn write_not_warmed(
 pub mod left;
 pub mod sshhost;
 
-pub use sshhost::{HostKept, HostPool, SSH_HOST, host_pools, host_runner_for, host_runners};
+pub use sshhost::{
+    HostKept, HostPool, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
+    host_runner_stands, host_runners,
+};
 
 /// Why a runner was not kept, or the runners could not be read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -726,6 +729,9 @@ struct Held {
     hosts: Vec<HostPool>,
     /// The native SSH hosts' runners, after the cluster pools'.
     host_runners: Vec<HostKept>,
+    /// Their older runners, each until its chats end (#10269), last in the file: never a pool's
+    /// own runner, so nothing that asks for one finds one of these.
+    draining_hosts: Vec<HostKept>,
 }
 
 impl Held {
@@ -736,7 +742,11 @@ impl Held {
             || self.clusters.iter().any(|kept| kept.name() == name)
             || self.cluster_runners.iter().any(|kept| kept.name == name)
             || self.hosts.iter().any(|kept| kept.name() == name)
-            || self.host_runners.iter().any(|kept| kept.name == name)
+            || self
+                .host_runners
+                .iter()
+                .chain(&self.draining_hosts)
+                .any(|kept| kept.name == name || kept.runner_name() == name)
     }
 
     /// Every runner's pin, of either kind.
@@ -807,10 +817,16 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
     let (hosts, pools): (Vec<&serde_json::Value>, Vec<&serde_json::Value>) = rows("pools")?
         .iter()
         .partition(|row| of_kind(row, "kind", SSH_HOST));
-    let host_runners = host_runners
-        .into_iter()
-        .map(|row| sshhost::runner_from_row(row).ok_or_else(unreadable))
-        .collect::<Result<Vec<_>, _>>()?;
+    let (mut taking_chats, mut draining_hosts) = (Vec::new(), Vec::new());
+    for row in host_runners {
+        let kept = sshhost::runner_from_row(row).ok_or_else(unreadable)?;
+        if sshhost::row_drains(row).ok_or_else(unreadable)? {
+            draining_hosts.push(kept);
+        } else {
+            taking_chats.push(kept);
+        }
+    }
+    let host_runners = taking_chats;
     let hosts = hosts
         .into_iter()
         .map(|row| sshhost::pool_from_row(row).ok_or_else(unreadable))
@@ -879,7 +895,21 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
     {
         return Err(unreadable());
     }
-    // A native host has one runner, under its pool's name.
+    // Each older runner of a native host is of a pool kept here, and is one version (#10269).
+    let mut versions: Vec<String> = host_runners
+        .iter()
+        .chain(&draining_hosts)
+        .map(HostKept::runner_name)
+        .collect();
+    versions.sort_unstable();
+    if versions.windows(2).any(|two| two[0] == two[1])
+        || draining_hosts
+            .iter()
+            .any(|kept| !hosts.iter().any(|pool| pool.name() == kept.name))
+    {
+        return Err(unreadable());
+    }
+    // A native host has one runner its new chats start on, under its pool's name.
     let mut of_hosts: Vec<&str> = host_runners.iter().map(|kept| kept.name.as_str()).collect();
     of_hosts.sort_unstable();
     if of_hosts.windows(2).any(|two| two[0] == two[1])
@@ -903,6 +933,7 @@ fn load(config_root: &Path) -> Result<Held, Refused> {
         fresh_runners,
         hosts,
         host_runners,
+        draining_hosts,
     })
 }
 
@@ -1299,6 +1330,12 @@ pub fn profiles_of(config_root: &Path, name: &str) -> Result<Option<Vec<String>>
         .map(|pool| pool.profiles().map(<[String]>::to_vec))
         .or_else(|| {
             held.clusters
+                .iter()
+                .find(|pool| pool.name() == name)
+                .map(|pool| pool.profiles().map(<[String]>::to_vec))
+        })
+        .or_else(|| {
+            held.hosts
                 .iter()
                 .find(|pool| pool.name() == name)
                 .map(|pool| pool.profiles().map(<[String]>::to_vec))
@@ -1701,6 +1738,7 @@ pub fn forget_pool_locked(config_root: &Path, name: &str, _locked: &Locked) -> R
     held.clusters.retain(|kept| kept.name() != name);
     held.hosts.retain(|kept| kept.name() != name);
     held.host_runners.retain(|kept| kept.name != name);
+    held.draining_hosts.retain(|kept| kept.name != name);
     if held.pools.len() + held.clusters.len() + held.hosts.len() != before {
         write(config_root, &held)?;
     }
@@ -2357,6 +2395,7 @@ fn write(config_root: &Path, held: &Held) -> Result<(), Refused> {
                 .map(cluster_runner_to_row),
         )
         .chain(held.host_runners.iter().map(sshhost::runner_to_row))
+        .chain(held.draining_hosts.iter().map(sshhost::draining_to_row))
         .collect();
     let mut text = serde_json::json!({ "version": 1, "runners": rows });
     if !held.pools.is_empty() || !held.clusters.is_empty() || !held.hosts.is_empty() {
@@ -3421,7 +3460,11 @@ pub fn bearing(config_root: &Path, pool: &str, runner: &str) -> Result<Bearing, 
                 .iter()
                 .chain(&held.fresh_runners)
                 .any(|kept| kept.name == runner)
-            || held.host_runners.iter().any(|kept| kept.name == runner),
+            || held
+                .host_runners
+                .iter()
+                .chain(&held.draining_hosts)
+                .any(|kept| kept.name == runner || kept.runner_name() == runner),
         successor: held
             .runners
             .iter()

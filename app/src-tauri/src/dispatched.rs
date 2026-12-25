@@ -3635,9 +3635,17 @@ pub fn from_a_phone(
     use purlis_session_protocol::asks::AskOutcome;
     let glance = held.board().glance(chat);
     if glance.in_its_turn() || glance.asking {
+        // A turn nobody typed runs over a wait on the person, which the phone rightly shows
+        // through it (#4562): the refusal says both.
+        let waits_through_it = !glance.asking && held.hooks().board().background_turn(chat);
+        let why = if waits_through_it {
+            "this chat works in the background now, so nothing was sent. It still waits for you: \
+             send it again in a moment"
+        } else {
+            "this chat is at work, so nothing was sent. Send it once the chat waits for you"
+        };
         return AskOutcome::Refused {
-            why: "this chat is at work, so nothing was sent. Send it once the chat waits for you"
-                .to_owned(),
+            why: why.to_owned(),
         };
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.

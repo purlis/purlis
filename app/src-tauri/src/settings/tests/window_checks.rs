@@ -32,6 +32,10 @@ const WINDOW_CHECKED_WRITES: &[(&str, &str)] = &[
     ("dockerpools.rs", "follow_project_chats_run_on"),
     ("dockerpools.rs", "set_send_leaves_out"),
     ("dockerpools.rs", "set_send_from_forge"),
+    // #10267: the project's forge token on a machine without Docker, which its chats there push
+    // with.
+    ("hostforge.rs", "give_native_host_forge_token"),
+    ("hostforge.rs", "revoke_native_host_forge_token"),
     ("saving.rs", "choose_plane_mode"),
     ("hibernation.rs", "set_hibernate_after"),
     ("chatcard.rs", "set_task_screens"),
@@ -93,6 +97,7 @@ fn source_of(file: &str) -> &'static str {
         "dockerpools.rs" => include_str!("../../dockerpools.rs"),
         "saving.rs" => include_str!("../../saving.rs"),
         "hibernation.rs" => include_str!("../../hibernation.rs"),
+        "hostforge.rs" => include_str!("../../hostforge.rs"),
         "chatcard.rs" => include_str!("../../chatcard.rs"),
         "yoursandbox.rs" => include_str!("../../yoursandbox.rs"),
         "vaultswaiting.rs" => include_str!("../../vaultswaiting.rs"),
@@ -1230,6 +1235,11 @@ const NOT_SETTINGS_WRITES: &[(&str, &str, &[&str])] = &[
             "keep_project_nevers",
             "seal_unvouched_project_nevers",
         ],
+    ),
+    (
+        "hostforge.rs",
+        "reads, and writes nothing",
+        &["native_host_forge"],
     ),
     (
         "poolprofiles.rs",

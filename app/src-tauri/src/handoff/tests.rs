@@ -3322,6 +3322,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::PoolStatus(_) => 30,
             Ask::PoolStandings(_) => 31,
             Ask::VaultReadHere(_) => 32,
+            Ask::VaultValueRead(_) => 33,
         }
     }
     let asks = vec![
@@ -3520,10 +3521,15 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             vault: "team".to_owned(),
             keys: vec!["TOKEN".to_owned()],
         }),
+        // A value a command read in the chat (#9917): remembered, so it is masked.
+        Ask::VaultValueRead(purlis_core::hookwire::VaultValueReadAsk {
+            chat,
+            value: "Zx33-qv7-Wm2-kp9Rt".to_owned(),
+        }),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=32).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=33).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 
@@ -13429,6 +13435,9 @@ fn a_chat_on_no_profile_cannot_hand_off_to_a_persona_that_names_none() {
         "{said:?}"
     );
 }
+
+/// A chat the person starts from their paired phone (#9914).
+mod from_a_phone;
 
 /// A task that did not start is a failed row under the chat that asked (#1497).
 mod did_not_start;

@@ -449,7 +449,6 @@ impl Rebase {
                 branch: Base::try_from("task").unwrap(),
                 tip: tip.clone(),
                 old: self.old_tip.as_str(),
-                created: false,
                 fast_forward_only,
                 pack,
                 host: "github.com",

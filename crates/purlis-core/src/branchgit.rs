@@ -379,7 +379,7 @@ fn writes_the_branch(sub: &str, post: &[String]) -> Option<crate::piececlaim::Ac
 /// git's own commands that never move a branch or HEAD, nor write the index or the working
 /// tree, however they are called. Some write objects, which change no branch.
 #[rustfmt::skip]
-const ONLY_READ: &[&str] = &[
+pub(crate) const ONLY_READ: &[&str] = &[
     "annotate", "archive", "blame", "bugreport", "cat-file", "check-attr", "check-ignore",
     "check-mailmap", "check-ref-format", "cherry", "column", "commit-tree", "count-objects",
     "describe", "diagnose", "diff", "diff-files", "diff-index", "diff-pairs", "diff-tree",

@@ -93,6 +93,8 @@ export interface Chat {
   branch?: string;
   /** How much that branch changed (protocol 1.4). */
   changed?: { files: number; added: number; removed: number };
+  /** The act of a phone that started it, by its id (#9914): none for any other chat. */
+  action?: string;
 }
 
 /** A project a window of the home shows (protocol 1.4). */
@@ -100,6 +102,8 @@ export interface Project {
   project: string;
   /** Its name, masked. */
   name?: string;
+  /** Whether a phone may start a chat in it now (#9914): none from a home that takes no start. */
+  starts?: boolean;
 }
 
 /** What the home holds, at one revision. */
@@ -134,9 +138,10 @@ export interface Finished {
 export interface Marks {
   quiet?: { until?: number };
   away?: { since: number };
-  /** Each ask that waits snoozed, on any client (protocol 1.3, #9757): no screen draws it yet. */
+  /** Each ask that waits snoozed, on any client (protocol 1.3, #9757), and until when at
+   *  the latest, where it has a time. */
   snoozed?: { project: string; ask: string; until?: number }[];
-  /** Each ask that waits and was seen, on any client (protocol 1.3, #9757): no screen draws it. */
+  /** Each ask that waits and was seen, on any client (protocol 1.3, #9757). */
   seen?: { project: string; ask: string }[];
 }
 
@@ -178,7 +183,15 @@ export function keptFor(ask: Ask, answers: readonly KeptAnswer[] = []): KeptAnsw
 export type Doing =
   | { answer: { project: string; chat: number; ask: string; digest: string; answer: string } }
   | { send: { chat: string; run: string; last_turn: string; words: string } }
-  | { stop: { chat: string; run: string } };
+  | { stop: { chat: string; run: string } }
+  | { mark: { project: string; item: string; digest: string; mark: Mark } }
+  /** Starts a chat in a project the home lists as one that takes it, on its first message. The
+   *  home picks everything else (#9914). */
+  | { start_chat: { project: string; words: string } };
+
+/** **How an ask is marked** (protocol 1.3, #9757): seen, or put away until a time of the home's
+ *  clock, or until its chat asks something new if that comes first. It answers nothing. */
+export type Mark = { seen: object } | { snoozed: { until: number } };
 
 /** What became of an act. */
 export type Outcome =
@@ -196,7 +209,8 @@ export interface Acted {
   outcome: Outcome;
 }
 
-/** The phone's proof that the person unlocked it for one act: the link's to make and read. */
+/** The phone's proof that the person unlocked it for one act: the link's to make and read. It is
+ *  the act's own id, which the home puts on the chat the act started ({@link Chat.action}). */
 export type Proof = string;
 
 /** What came of asking the phone for its own unlock. */
@@ -399,6 +413,29 @@ export function inOrder(asks: readonly Ask[]): Ask[] {
   const by = (a: number, b: number) => (a === b ? 0 : a < b ? -1 : 1);
   return [...asks].sort((a, b) => by(ends(a), ends(b)) || by(since(a), since(b)));
 }
+
+/** An ask put away, and when it comes back by itself, where it has a time. */
+export interface Snoozed {
+  ask: Ask;
+  until?: number;
+}
+
+/** **The asks that wait, and those snoozed on any client**, each in the order they are read. A
+ *  snooze whose time has come is over, whatever the snapshot still holds. */
+export function byMark({ asks, marks, now }: Snapshot): { waiting: Ask[]; snoozed: Snoozed[] } {
+  const waiting: Ask[] = [];
+  const snoozed: Snoozed[] = [];
+  for (const ask of inOrder(asks)) {
+    const mark = marks?.snoozed?.find((one) => one.ask === ask.ask && one.project === ask.project);
+    if (mark === undefined || (mark.until !== undefined && mark.until <= now)) waiting.push(ask);
+    else snoozed.push({ ask, until: mark.until });
+  }
+  return { waiting, snoozed };
+}
+
+/** Whether `ask` was marked seen, on any client. */
+export const isSeen = (ask: Ask, { marks }: Snapshot): boolean =>
+  (marks?.seen ?? []).some((one) => one.ask === ask.ask && one.project === ask.project);
 
 /** The chat `ask` is from, where the snapshot holds it. */
 export const chatOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
