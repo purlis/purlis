@@ -37,6 +37,8 @@ pub fn on_the_persons_press() -> Result<HostScope, String> {
 pub const PROVISIONING_COMMANDS: &[&str] = &[
     "forge_sign_out",
     "forge_sign_in_with_token",
+    "give_native_host_forge_token",
+    "revoke_native_host_forge_token",
     "forge_import_cli_login",
     "forge_device_sign_in_start",
     "forge_device_sign_in_wait",
@@ -83,4 +85,5 @@ pub const PROVISIONING_ENTRY_POINTS: &[&str] = &[
     "let_chat_push(",
     "on_the_persons_press(",
     "HostScope::claim(",
+    "give::checked(",
 ];

@@ -71,6 +71,21 @@ impl HostPool {
         &self.host_key
     }
 
+    /// A digest of what defines it for a standing yes (#10267): its name, the machine and as whom,
+    /// and the host key confirmed for it. Its profiles are no part of where a value goes.
+    #[must_use]
+    pub fn definition_digest(&self) -> String {
+        use sha2::{Digest as _, Sha256};
+        let defined = serde_json::json!([
+            SSH_HOST,
+            self.name,
+            self.route.spelled(),
+            self.route.identity().map(|file| file.display().to_string()),
+            self.host_key.spelled(),
+        ]);
+        data_encoding::HEXLOWER.encode(&Sha256::digest(defined.to_string().as_bytes()))
+    }
+
     /// The profiles chosen for it, if any were.
     #[must_use]
     pub fn profiles(&self) -> Option<&[String]> {
@@ -115,6 +130,13 @@ impl HostKept {
             );
         }
         Some(said)
+    }
+
+    /// **The name a link to it reports**, with the link key it was paired with, as a Docker
+    /// runner's ([`super::Kept::reached`]).
+    #[must_use]
+    pub fn reached(&self) -> String {
+        super::reached_name(&self.name, &self.name, &self.pinned)
     }
 }
 

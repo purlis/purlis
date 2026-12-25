@@ -2817,6 +2817,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
                 deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
             }
+            // The forge credentials a native SSH host holds (#10267): the whole folder, so the file
+            // a write makes beside them too. Chats push through the host's route, never with these.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::machine::FORGE_HOST_DIR),
+                Access::ReadWrite,
+            );
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,

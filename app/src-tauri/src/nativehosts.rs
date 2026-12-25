@@ -72,10 +72,17 @@ pub fn add_on(config: &Path, adding: &NativeHostAdding) -> Result<NativeHostRow,
 }
 
 /// A link's way to the host of the pool `name`, as it is kept now.
-fn to(config: &Path, name: &str) -> Result<ToARunner, String> {
+pub(crate) fn to(config: &Path, name: &str) -> Result<ToARunner, String> {
     let (driver, place) = driver::reach(&here_in(config), name)?;
     let keyring = purlis_core::linkkey::this_builds_keyring(config);
     ToARunner::at(&*driver, &place, Asleep::Leave, config, &*keyring)
+}
+
+/// Signs the profile `profile` out on the machine of the pool `name`, by the purlis there.
+pub(crate) fn sign_out(config: &Path, name: &str, profile: &str) -> Result<(), String> {
+    driver::OnSshHost::of(here_in(config), name)
+        .sign_out(profile)
+        .map_err(|why| why.to_string())
 }
 
 /// **Whether the machine's host answers with the key pinned for it**: one link, made and let go of.
@@ -95,4 +102,42 @@ pub fn remove_on(config: &Path, name: &str) -> Result<Option<String>, String> {
     let left = left.map_err(|why| crate::dockerpools::refused_said(&why.to_string()))?;
     crate::notheld::recheck(config);
     Ok(crate::dockerpools::left_said(left))
+}
+
+/// Keeps the native SSH host `box` on `config`, paired with a desktop, as adding one does.
+#[cfg(test)]
+pub(crate) fn kept_for_a_test(config: &Path) -> runners::HostKept {
+    use purlis_core::sshroute::{HostKey, Route};
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    let pinned = |device: &str| Pinned {
+        device: device.to_owned(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+    let pool = HostPool::new(
+        "box",
+        Route::parse("ssh://ada@build-box").unwrap(),
+        HostKey::parse(
+            "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIK0wmN/Cr3JXqmLW7u+g9pTh+wyqDHpSQEIQczXkVx9q",
+        )
+        .unwrap(),
+    )
+    .unwrap();
+    let kept = runners::HostKept {
+        name: "box".to_owned(),
+        version: "1.2.3".to_owned(),
+        binary: "/srv/ada/.config/purlis/server/1.2.3/purlis".to_owned(),
+        pinned: pinned("01JB0RUNNER0000000000000000"),
+        paired: 1,
+        landlock: None,
+    };
+    let locked = runners::lock(config);
+    runners::sshhost::keep_host_locked(
+        config,
+        &pool,
+        &kept,
+        &pinned("01JA0DESKT0P00000000000000"),
+        &locked,
+    )
+    .unwrap();
+    kept
 }

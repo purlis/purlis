@@ -1603,6 +1603,20 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     fingerprint: "SHA256:abc",
   };
 
+  it("says where a signed-out profile is signed in, as a Docker pool does (#10267)", async () => {
+    natives = [BOX];
+    profileAnswers = [[a_profile("work", "signed-out")]];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    const tab = within(detail).getByRole("tab", { name: "Profiles" });
+    await waitFor(() => expect(tab).toHaveAccessibleDescription("1 signed out"));
+    await userEvent.click(tab);
+    const profiles = await within(detail).findByRole("grid", { name: "Profiles on pool box" });
+    expect(
+      within(profiles).getByRole("button", { name: "Sign in: work on pool box" }),
+    ).toBeEnabled();
+  });
+
   it("is listed with where it is, its key and whether it answers", async () => {
     natives = [BOX];
     const group = await poolsPage();
@@ -1610,7 +1624,6 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     expect(within(detail).getByText("ssh://ada@build-box")).toBeInTheDocument();
     expect(within(detail).getByText("SHA256:abc")).toBeInTheDocument();
     expect(await within(detail).findByText("Linked")).toBeInTheDocument();
-    expect(profilesAsked).toEqual([]);
     // Every rule holds on a newer kernel, so nothing is said of them.
     expect(within(detail).queryByText("Sandbox")).toBeNull();
   });
@@ -1786,7 +1799,7 @@ describe("A cluster pool (#3292)", () => {
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
   });
 
-  it("names the profiles to sign in again before a change of image makes a new runner (#10174)", async () => {
+  it("says before a change of image when the sign-ins move, and why not sooner (#10174, #10410)", async () => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
     // Its runner has said where each stands: claude is signed in there, and work is not.
@@ -1796,9 +1809,16 @@ describe("A cluster pool (#3292)", () => {
     await userEvent.click(
       await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
     );
-    expect(
-      within(group).getByText(/New chats start on a new runner, where you sign in again: claude\./),
-    ).toBeInTheDocument();
+    const said = within(group).getByText(/^New chats start on a new runner/);
+    expect(said).toHaveTextContent(
+      "Sign-ins (claude) move once nothing on the old runner is left to finish or bring back.",
+    );
+    expect(said).toHaveTextContent(
+      "Until then, new chats ask you to sign in, because only one runner holds a sign-in at a time.",
+    );
+    expect(said).toHaveTextContent(
+      "If a chat ran without the sandbox, sign-ins don't move, and you sign in again.",
+    );
   });
 
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {

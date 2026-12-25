@@ -12,6 +12,7 @@ use std::sync::Arc;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::driver::{Asset, Driver as _, FindAsset, Here, OnSshHost};
+use crate::forge::hostroute::credential::Ask;
 use crate::profilestore::installs::OverHttps;
 use crate::runnerinstall::release;
 use crate::runners::{HostKept, HostPool, Refused, sshhost};
@@ -112,14 +113,35 @@ pub fn remove(
     let kept = crate::runners::host_runner_for(config, name);
     let left = match &kept {
         Ok(Some((pool, kept))) => {
+            let driver = OnSshHost::of(Here::with_no_program(config), name);
+            // First: whatever else the machine then refuses, it can reach no forge by itself.
+            let forgot = driver.forge_credential(&Ask::RevokeAll);
             let unpaired = unpair(pool, kept);
-            let taken = OnSshHost::of(Here::with_no_program(config), name).take_back();
-            left_there(pool, kept, taken, unpaired)
+            let taken = driver.take_back();
+            let left = left_there(pool, kept, taken, unpaired);
+            match forgot {
+                Ok(_) => left,
+                Err(why) => Some(token_left(pool, &why, left)),
+            }
         }
         _ => None,
     };
     crate::runners::forget_pool_locked(config, name, &crate::runners::lock(config))?;
     Ok(left)
+}
+
+/// What is said where the machine did not say it forgot its forge credentials: the token is the
+/// person's to end on the forge.
+fn token_left(pool: &HostPool, why: &Refused, left: Option<String>) -> String {
+    let host = pool.route().host();
+    let token = format!(
+        "If you gave {host} a forge token, it may still be there: {why}. Revoke the token on the \
+         forge."
+    );
+    match left {
+        Some(left) => format!("{left} {token}"),
+        None => token,
+    }
 }
 
 /// What stays on the machine, and what removes it: its service where it was not `taken` back, else

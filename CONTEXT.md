@@ -748,8 +748,15 @@ creates a machine in someone's account), backend
 
 **Native SSH host**:
 A machine a **Pool** reaches over SSH, where purlis is installed and each chat is a process of its
-own with no container. A part of **Pool** (ADR 0078, amended 2026-12-23, #10266).
+own with no container. It may hold a **host token** for a project. A part of **Pool** (ADR 0078,
+amended 2026-12-23 and 2026-12-24, #10266, #10267).
 _Avoid_: bare-metal host, remote host (Docker on another machine is one too), SSH runner
+
+**Host token**:
+A forge token a person made for one project's repos and gave to a **native SSH host**, so its chats
+reach the forge from there with the desktop's link down. The window's word is _forge token_. It is
+never the person's sign-in, which stays on their desktop (ADR 0128, amended 2026-12-24, #10267).
+_Avoid_: runner token, runner sign-in, deploy key
 
 **Place** (of a chat, on a pool):
 Where a chat runs on a pool: a **runner**, known by the key it was pinned with, shared by the

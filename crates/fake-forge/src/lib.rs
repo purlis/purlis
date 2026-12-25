@@ -30,7 +30,7 @@ pub mod scrub;
 pub mod serve;
 
 pub use github::ci::{Ci, Conclusion, Job, LOG_HOST, Plan};
-pub use github::model::MergeMethod;
+pub use github::model::{MergeMethod, REPO_ID};
 pub use github::queue::{MergeQueue, QueueEntry};
 
 use purlis_core::forge::proxy::listener::{
@@ -491,7 +491,9 @@ impl FakeForge {
                 401,
                 "application/json",
                 br#"{"message":"Requires authentication"}"#.to_vec(),
-            );
+            )
+            // git asks its credential helper for nothing the forge does not offer.
+            .with_header("WWW-Authenticate", "Basic realm=\"GitHub\"");
         }
         // A pull request read as a diff (`gh pr diff`): GitHub answers the media type `Accept`
         // names, not the JSON.
