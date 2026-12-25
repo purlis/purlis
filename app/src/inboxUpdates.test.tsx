@@ -552,6 +552,7 @@ describe("a chat that reads Stuck? (#6014, ADR 0121 decision 19)", () => {
           unlocked: [],
           lockUnread: [],
           undeclared: null,
+          memoryEnded: null,
         },
         4: {
           stuck: null,
@@ -561,6 +562,7 @@ describe("a chat that reads Stuck? (#6014, ADR 0121 decision 19)", () => {
           unlocked: [],
           lockUnread: [],
           undeclared: null,
+          memoryEnded: null,
         },
       },
       nameOf,

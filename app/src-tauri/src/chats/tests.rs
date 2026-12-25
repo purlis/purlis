@@ -2223,9 +2223,15 @@ fn a_sandboxed_chat_the_window_starts_is_given_its_own_read_here_folder_and_the_
         purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
         "its persona is kept beside its key"
     );
+    let record = purlis_core::hookwire::spool::dir_for(&socket)
+        .join(purlis_core::secrets::readherespool::STARTED_AS)
+        .join(format!("{name}.json"));
+    let kept: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(record).expect("its record")).expect("JSON");
+    assert_eq!(kept["chat"], session, "and the number it was dealt");
     crate::vaults::read_here_kept(&no_project(), &socket);
     assert!(folder.is_dir(), "it lives as long as its chat");
-    let folders = crate::vaults::read_here_folders(&no_project(), &id);
+    let folders = crate::vaults::read_here_folders(&no_project(), &socket, &id);
     assert_eq!(folders, [name.to_string()]);
     crate::vaults::read_here_ended(&no_project(), &socket, &folders);
     assert!(!folder.exists());

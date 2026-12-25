@@ -144,6 +144,7 @@ import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
 import { ChatActs } from "../phone/ChatActs";
+import { PhoneSettings } from "../phone/Settings";
 import { PhoneInbox } from "../phone/Inbox";
 import { INSTALL, sampleHome, withAsks } from "../phone/sample";
 
@@ -816,6 +817,29 @@ const DIALOGS: Opened[] = [
       });
       render(<SecretMarks secrets={[filled("dash-api-key"), filled("dash-2fa")]} />);
       await userEvent.click(screen.getByRole("button", { name: "2 secrets" }));
+    },
+  },
+  {
+    name: "removing one paired computer from a phone, its confirm (#10101)",
+    file: "phone/Settings.tsx",
+    open: async () => {
+      render(
+        <PhoneSettings
+          computers={[
+            {
+              id: "studio",
+              name: "Studio Mac",
+              address: "192.168.8.23",
+              standing: { is: "reached" },
+            },
+          ]}
+          onRemove={nothing}
+          onAdd={nothing}
+          look="phone"
+          onLook={nothing}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Remove pairing…" }));
     },
   },
   {

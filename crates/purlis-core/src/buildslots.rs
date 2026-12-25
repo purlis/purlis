@@ -71,6 +71,11 @@ pub const NOT_ONE_LINE: &str = "a build slot line is sent alone, and its answers
 /// What a chat is told where nothing here keeps build slots.
 pub const NOTHING_POOLS: &str = "this app keeps no build slots";
 
+/// What one compiler of a heavy build is counted as taking (#10429): 2 GiB. Most take less, and
+/// a few several times it, which no width answers: a runner's memory is shared by
+/// [`crate::runnermemory`].
+pub const A_COMPILER_TAKES: u64 = 2 * 1024 * 1024 * 1024;
+
 /// **How many slots, and how wide**: `slots = max(1, cores / 4)`, `width = cores / slots`,
 /// which gives 3 slots of 4 on 12 cores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,9 +95,23 @@ impl Shape {
         }
     }
 
-    /// The shape for this machine, from `std::thread::available_parallelism`.
+    /// **The shape for a machine of `cores` cores and `memory` bytes** (#10429): no wider than
+    /// one compiler for each [`A_COMPILER_TAKES`] of it. By its cores alone where its memory is
+    /// not known.
+    pub fn holding(cores: usize, memory: Option<u64>) -> Shape {
+        let compilers = memory.map_or(usize::MAX, |memory| {
+            usize::try_from(memory / A_COMPILER_TAKES).unwrap_or(usize::MAX)
+        });
+        Shape::of(cores.min(compilers))
+    }
+
+    /// The shape for this machine, from `std::thread::available_parallelism` and, on Linux, the
+    /// memory it may use ([`crate::runnermemory::limit`]).
     pub fn of_this_machine() -> Shape {
-        Shape::of(std::thread::available_parallelism().map_or(1, std::num::NonZero::get))
+        Shape::holding(
+            std::thread::available_parallelism().map_or(1, std::num::NonZero::get),
+            crate::runnermemory::limit(),
+        )
     }
 
     /// How wide a build runs past its wait: [`NARROW`], or the slot's width where narrower.

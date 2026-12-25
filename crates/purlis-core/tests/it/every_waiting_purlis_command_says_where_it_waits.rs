@@ -104,6 +104,7 @@ fn hook_socket_waits(ask: &Ask) -> HookWait {
         | Ask::PoolStatus(_)
         | Ask::PoolStandings(_)
         | Ask::VaultReadHere(_)
+        | Ask::EndedForMemory(_)
         | Ask::VaultValueRead(_) => HookWait::NotOnThePerson,
     }
 }

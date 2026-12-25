@@ -220,6 +220,7 @@ pub(crate) fn stage_said(step: &str, pool: Option<&str>) -> String {
             Some(pool) => format!("waiting its turn: pool {pool} is busy"),
             None => "waiting its turn: the pool's runner is busy".to_owned(),
         },
+        Name::CodeWait => on("waiting for another chat to send the code to"),
     }
 }
 
