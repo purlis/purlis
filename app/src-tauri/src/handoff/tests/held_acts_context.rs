@@ -14,17 +14,18 @@ use purlis_core::forge::proxy::ChatId;
 use purlis_core::heldact::HeldContext as _;
 
 use super::*;
+use crate::forgeroute::ChatSession;
 
 /// The route's sessions: run `run-a` is chat 5.
-struct Sessions;
+struct Sessions(std::path::PathBuf);
 
 impl crate::forgeroute::SessionOfRun for Sessions {
-    fn session(&self, run: &str) -> Option<u32> {
-        (run == "run-a").then_some(5)
+    fn session(&self, run: &str) -> Option<ChatSession> {
+        (run == "run-a").then(|| ChatSession::new(&self.0, 5))
     }
 
-    fn is_open(&self, session: u32) -> bool {
-        session == 5
+    fn is_open(&self, session: &ChatSession) -> bool {
+        *session == ChatSession::new(&self.0, 5)
     }
 }
 
@@ -47,7 +48,7 @@ fn a_projects_held_acts_read_the_context_made_for_it_from_the_moment_it_is_put_i
         &held,
         held.root(),
         config.path().to_owned(),
-        Arc::new(Sessions),
+        Arc::new(Sessions(held.root().to_path_buf())),
         Arc::new(crate::forgewiring::Quarantines::default()),
         Some(caches.path().to_owned()),
     );
