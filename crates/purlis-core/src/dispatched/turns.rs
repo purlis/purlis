@@ -28,8 +28,9 @@
 //! each entry ([`AsRead`]) with the [`crate::secrets::seen::generation`] it was made under, and the
 //! next read takes it only while that is the generation still. The masks always go over the entry's
 //! own text, never over what an earlier read made of it, so a longer value remembered later is
-//! found whole. A page is of one generation: where that moves while it is masked, it is masked
-//! afresh ([`MASKED_AT_MOST`]).
+//! found whole. An entry withheld where the masks had only so long ([`TakenToFollow::masked`]) is not
+//! kept, as there may only have been too little time. A page is of one generation: where that moves
+//! while it is masked, it is masked afresh ([`MASKED_AT_MOST`]).
 //!
 //! **Masked whole, then cut.** A text is masked before it is cut to [`ENTRY_MOST_BYTES`], so a
 //! value the cut would part is masked first. A level-3 reply, gathered in pieces, is gathered
@@ -1193,7 +1194,8 @@ impl TakenEntry {
     }
 
     /// **What a phone reads of it where `now` is the generation**: withheld where it was cut under
-    /// another, what an earlier read made of it under this one, or what the masks make of it now.
+    /// another, what an earlier read made of it under this one, or what the masks make of it now, by
+    /// `until` where one is given.
     /// None where `generation` moved while they did.
     fn kind_under(
         &self,
@@ -1217,7 +1219,10 @@ impl TakenEntry {
         if generation() != now {
             return None;
         }
-        self.as_read.keep(now, kind, &masked, &ROOM);
+        // Withheld by `until`, it may be for want of time alone, which says nothing to the next read.
+        if until.is_none() || masked != Kind::Withheld {
+            self.as_read.keep(now, kind, &masked, &ROOM);
+        }
         Some(masked)
     }
 }
