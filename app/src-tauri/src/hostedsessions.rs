@@ -237,7 +237,7 @@ pub(crate) struct ThisTry {
     /// How much of the time all the send's tries share is left.
     pub(crate) left: Duration,
     /// Where it says how far it has got to the starts that wait on it (#10411), where any may.
-    pub(crate) shown: Option<crate::runnercode::Shown>,
+    pub(crate) progress: Option<crate::runnercode::Progress>,
 }
 
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
@@ -291,9 +291,9 @@ impl SendHeld {
     }
 
     /// This try, told to the starts that wait on its send (#10411).
-    fn is_shown(&self, shown: Option<&crate::runnercode::Shown>) {
-        if let Some(shown) = shown {
-            shown.goes(&self.moved, self.bytes, self.within);
+    fn tells(&self, progress: Option<&crate::runnercode::Progress>) {
+        if let Some(progress) = progress {
+            progress.goes(&self.moved, self.bytes, self.within);
         }
     }
 
@@ -328,13 +328,28 @@ impl AllGone {
     }
 }
 
-/// Where this machine keeps bundles; nowhere in a test, which never writes the person's data.
+/// Where this machine keeps bundles.
+#[cfg(not(test))]
 fn kept_code_here() -> Option<PathBuf> {
-    if cfg!(test) {
-        None
-    } else {
-        purlis_core::codelink::kept::root_here()
-    }
+    purlis_core::codelink::kept::root_here()
+}
+
+/// Nowhere in a test, which never writes the person's data, but where the test says.
+#[cfg(test)]
+fn kept_code_here() -> Option<PathBuf> {
+    KEEPS_CODE_IN.with_borrow(Clone::clone)
+}
+
+#[cfg(test)]
+thread_local! {
+    static KEEPS_CODE_IN: std::cell::RefCell<Option<PathBuf>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+/// Has each link this test's thread opens from now on keep its bundles in `root` (#10411).
+#[cfg(test)]
+pub(crate) fn keeps_code_in_a_test(root: PathBuf) {
+    KEEPS_CODE_IN.set(Some(root));
 }
 
 /// **How often a chat's start looks whether the person cancelled it** (#4264). A start has no limit
@@ -1994,7 +2009,7 @@ fn code_refused(why: session::CallError) -> String {
 
 /// **Why a send of code to the host did not land** (#7866): in this window's words, and whether
 /// it was the host's refusal, the runner's or its relay's. Only a refusal is worth a send made
-/// again whole: one that never left this machine, or ran out of time, would fail the same way.
+/// again: one that never left this machine, or ran out of time, would fail the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NotSent {
     pub(crate) why: String,
@@ -3789,7 +3804,7 @@ impl HostLink {
         let whole = ThisTry {
             named: None,
             left: Duration::MAX,
-            shown: None,
+            progress: None,
         };
         self.send_code_within(project, repo, refs, checkout, bundle, Vec::new(), whole)
     }
@@ -3808,7 +3823,11 @@ impl HostLink {
         shallow: Vec<String>,
         this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
-        let ThisTry { named, left, shown } = this;
+        let ThisTry {
+            named,
+            left,
+            progress,
+        } = this;
         if self.version() < MOVES_CODE {
             return Err(moves_no_code().into());
         }
@@ -3829,7 +3848,7 @@ impl HostLink {
         // What the start's progress says of its time left (#9928): this try's share of the
         // pool's Code send time.
         step.gives_up_within(held.within);
-        held.is_shown(shown.as_ref());
+        held.tells(progress.as_ref());
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
@@ -3893,7 +3912,7 @@ impl HostLink {
             .held_for_a_send(bundle)?
             .named(this.named)
             .within_at_most(this.left);
-        held.is_shown(this.shown.as_ref());
+        held.tells(this.progress.as_ref());
         let given = held.given;
         self.write_on_a_stream(bundle, held, move |client, transfer| {
             Box::pin(async move {
@@ -6067,21 +6086,21 @@ impl HostedSessions {
             return Ok(());
         }
         // **Never `held` across the send** (#9612): it is the lock every request for the link
-        // waits on, and a large send keeps it for minutes. Sends of it take turns, and a start
-        // that waited for its own says how far the other's has got (#10411) and finds the code
+        // waits on, and a large send keeps it for minutes. Sends of it go one at a time, and a
+        // start that waited says how far the other's has got (#10411) and finds the code
         // sent.
-        crate::runnercode::in_turn(link, project, "", crate::runnercode::not_sent, |turn| {
+        crate::runnercode::in_its_slot(link, project, "", crate::runnercode::not_sent, |slot| {
             if sent_on_it() {
                 return Ok(());
             }
-            self.sends_the_code_on(turn, link, project)
+            self.sends_the_code_on(slot, link, project)
         })
     }
 
-    /// [`Self::sends_the_code`], on the turn of the project's own repository.
+    /// [`Self::sends_the_code`], in the slot of the project's own repository.
     fn sends_the_code_on(
         &self,
-        turn: &crate::runnercode::HeldSlot,
+        slot: &crate::runnercode::HeldSlot,
         link: &Arc<HostLink>,
         project: &str,
     ) -> Result<(), String> {
@@ -6101,7 +6120,7 @@ impl HostedSessions {
             // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds
             // may be the only copy of its task's work, which this machine's branches would move.
             if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
-                crate::runnercode::send_on(turn, link, project, &self.root, "", &self.sent)?;
+                crate::runnercode::send_on(slot, link, project, &self.root, "", &self.sent)?;
             }
             match lock(&self.held).as_mut().filter(|on| on.on == link.id) {
                 Some(on) if Some(on.hold) == began_on => {

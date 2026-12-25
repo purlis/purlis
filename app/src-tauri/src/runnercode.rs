@@ -25,9 +25,9 @@
 //! is made again: cut beside what the runner holds where only the history below it was missing
 //! (#10411), else whole. The git calls are the core's ([`purlis_core::codelink`]).
 //!
-//! **One send of a repository to a runner goes at a time** ([`in_turn`], #10411): chats that start
-//! together on a runner without the project cause one whole send, and each other then sends its
-//! difference.
+//! **One send of a repository to a runner goes at a time** ([`in_its_slot`], #10411): chats that
+//! start together on a runner without the project cause one whole send, and each other then sends
+//! its difference.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -40,15 +40,15 @@ use crate::hostedsessions::{HostLink, NotSent, ThisTry};
 
 mod forge;
 mod resume;
+mod slots;
 mod toolarge;
 mod tries;
-mod turns;
 
 pub(crate) use forge::Asks as ForgeAsks;
+pub(crate) use slots::{HeldSlot, Progress};
 pub(crate) use toolarge::notices as too_large_to_fetch;
 #[cfg(test)]
 pub(crate) use toolarge::refused_for_tests;
-pub(crate) use turns::{HeldSlot, Shown};
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -323,24 +323,24 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
 }
 
 /// **`work`, as the one send of the repository at `rel` to `link`'s runner** (#10411): waited for
-/// where another chat's goes, as [`turns`] says. A wait that ends with no turn is worded by `said`,
-/// as a send that did not land is.
-pub(crate) fn in_turn<T>(
+/// where another chat's goes, as [`slots`] says. A wait that ends without the slot is worded by
+/// `said`, as a send that did not land is.
+pub(crate) fn in_its_slot<T>(
     link: &HostLink,
     project: &str,
     rel: &str,
     said: impl Fn(&str, &NotSent) -> String,
     work: impl FnOnce(&HeldSlot) -> Result<T, String>,
 ) -> Result<T, String> {
-    let slot = turns::slot_of(turns::RepoThere {
+    let slot = slots::slot_of(slots::RepoThere {
         runner: link.kept_for().to_owned(),
         project: project.to_owned(),
         rel: rel.to_owned(),
     });
-    match slot.turn(|| link.stops_a_wait()) {
-        turns::Waited::Held(turn) => work(&turn),
-        turns::Waited::Stopped(why) => Err(said(rel, &why)),
-        turns::Waited::OutOfTime(out) => {
+    match slot.take(|| link.stops_a_wait()) {
+        slots::Waited::Held(held) => work(&held),
+        slots::Waited::Stopped(why) => Err(said(rel, &why)),
+        slots::Waited::OutOfTime(out) => {
             // This start is refused on that limit as the send it waited on was.
             if let Some(hit) = &out.hit {
                 purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
@@ -355,12 +355,14 @@ pub(crate) fn in_turn<T>(
 }
 
 /// **[`whole_if_refused`], offering only the limits of the send that answers**, and told to those
-/// that waited on `turn` where it went whole and hit the pool's Longest code send. That limit is
+/// that waited on `slot` where it went whole, hit the pool's Longest code send and `ends_waiters`:
+/// each of them would run out the same way, as nothing of it is kept to go on from. That limit is
 /// read as the one it hit, never from a clock here: a runner held to whole seconds may say so
 /// first, and a send whose link stayed down to the end hit none, which others' links need not
 /// share.
-fn sent_in_turn<T>(
-    turn: &HeldSlot,
+fn sent_in_its_slot<T>(
+    slot: &HeldSlot,
+    ends_waiters: impl FnOnce() -> bool,
     have: &[String],
     cut: Cut,
     mut once: impl FnMut(&[String], Cut) -> Result<T, NotSent>,
@@ -383,8 +385,9 @@ fn sent_in_turn<T>(
     if let Err(why) = &answered
         && whole
         && out_of_time
+        && ends_waiters()
     {
-        turn.ran_out(turns::OutOfTime {
+        slot.ran_out(slots::OutOfTime {
             why: why.why.clone(),
             hit,
         });
@@ -392,8 +395,8 @@ fn sent_in_turn<T>(
     answered
 }
 
-/// **`once` with what the runner holds left out, and again whole where the runner refused that
-/// for a base it lacks** (#7866, #9347): `missing_base`, or a runner before the typed refusals,
+/// **`once` with what the runner holds left out, and made again where the runner refused that for
+/// a base it lacks** (#7866, #9347): `missing_base`, or a runner before the typed refusals,
 /// which says only `not_started`. No runner's words are read, so a claim of what the runner holds
 /// that is wrong costs one send, never the send. A failure that is not the runner's (a bundle that could not be made
 /// here, a send out of its time) is not made again: whole, it would fail the same way. Where
@@ -419,7 +422,7 @@ fn whole_if_refused<T>(
         ..again
     };
     let holds_what_it_said = !first.lacks.iter().any(|oid| have.contains(oid));
-    if cut == Cut::Tips && holds_what_it_said {
+    if cut == Cut::TipsBesideHeld && holds_what_it_said {
         match once(have, Cut::TipsBesideHeld) {
             Err(again) if for_a_base(&again) => {}
             answered => return answered.map_err(and_first),
@@ -653,14 +656,14 @@ pub(crate) fn send(
     rel: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    in_turn(link, project, rel, not_sent, |turn| {
-        send_on(turn, link, project, root, rel, sent)
+    in_its_slot(link, project, rel, not_sent, |slot| {
+        send_on(slot, link, project, root, rel, sent)
     })
 }
 
-/// [`send`], on the repository's `turn`.
+/// [`send`], in the repository's `slot`.
 pub(crate) fn send_on(
-    turn: &HeldSlot,
+    slot: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -697,8 +700,12 @@ pub(crate) fn send_on(
             let landed = tried(link, project, rel, &mut budget, &refs, |left| {
                 let checkout = Some(checkout.clone());
                 let named = resume::next(&mut naming, link)?;
-                let shown = Some(turn.shown());
-                let this = ThisTry { named, left, shown };
+                let progress = Some(slot.progress());
+                let this = ThisTry {
+                    named,
+                    left,
+                    progress,
+                };
                 link.send_code_within(
                     project,
                     rel,
@@ -739,9 +746,10 @@ pub(crate) fn send_on(
         })
     };
     // A send that leaves out what the runner held last may be refused where the runner no
-    // longer holds it: that send is made again whole, and what the runner held is not known
+    // longer holds it: that send is made again, and what the runner held is not known
     // after a send that failed, so the next one asks it ([`have_of`]).
-    let answered = sent_in_turn(turn, &have, link.cut(), once);
+    let ends_waiters = || true;
+    let answered = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), once);
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
         not_sent(rel, &why)
@@ -821,15 +829,15 @@ fn send_committed(
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    in_turn(link, project, &rel, not_sent, |turn| {
-        send_committed_on(turn, link, project, root, repo, &rel, branch, sent)
+    in_its_slot(link, project, &rel, not_sent, |slot| {
+        send_committed_on(slot, link, project, root, repo, &rel, branch, sent)
     })
 }
 
-/// [`send_committed`], on the repository's `turn`.
+/// [`send_committed`], in the repository's `slot`.
 #[allow(clippy::too_many_arguments)]
 fn send_committed_on(
-    turn: &HeldSlot,
+    slot: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -842,7 +850,8 @@ fn send_committed_on(
     forge::first(link, project, root, rel, repo, Some(branch), &mut have);
     let mut budget = budget_of(link);
     let mut carried = Vec::new();
-    let held = sent_in_turn(turn, &have, link.cut(), |have, cut| {
+    let ends_waiters = || true;
+    let held = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), |have, cut| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
         codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), cut)
@@ -856,8 +865,12 @@ fn send_committed_on(
                 let mut naming = naming(link, bundle);
                 tried(link, project, rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
-                    let shown = Some(turn.shown());
-                    let this = ThisTry { named, left, shown };
+                    let progress = Some(slot.progress());
+                    let this = ThisTry {
+                        named,
+                        left,
+                        progress,
+                    };
                     link.send_code_within(
                         project,
                         rel,
@@ -932,16 +945,16 @@ pub(crate) fn move_workspace_to(
     sent: &Sent,
 ) -> Result<(), String> {
     for rel in clones_of(root, workspace) {
-        in_turn(link, project, &rel, not_moved, |turn| {
-            move_clone_on(turn, link, project, root, &rel, sent)
+        in_its_slot(link, project, &rel, not_moved, |slot| {
+            move_clone_on(slot, link, project, root, &rel, sent)
         })?;
     }
     Ok(())
 }
 
-/// [`move_workspace_to`]'s move of the clone at `rel`, on its `turn`.
+/// [`move_workspace_to`]'s move of the clone at `rel`, in its `slot`.
 fn move_clone_on(
-    turn: &HeldSlot,
+    slot: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -954,7 +967,8 @@ fn move_clone_on(
     let mut budget = budget_of(link);
     let mut carried = Vec::new();
     // A move's bundle is never cut: its work is taken over by its history.
-    let moved = sent_in_turn(turn, &have, Cut::Whole, |have, _| {
+    let ends_waiters = || true;
+    let moved = sent_in_its_slot(slot, ends_waiters, &have, Cut::Whole, |have, _| {
         let scratch = scratch()?;
         let into = scratch.path().join("work.bundle");
         codelink::work_of(&repo, scratch.path(), &leave_out)
@@ -971,8 +985,12 @@ fn move_clone_on(
                 let held = tried(link, project, rel, &mut budget, &refs, |left| {
                     let checkout = checkout.clone();
                     let named = resume::next(&mut naming, link)?;
-                    let shown = Some(turn.shown());
-                    let this = ThisTry { named, left, shown };
+                    let progress = Some(slot.progress());
+                    let this = ThisTry {
+                        named,
+                        left,
+                        progress,
+                    };
                     link.send_work(project, rel, refs.clone(), checkout, bundle, this)
                 })?;
                 codelink::sent(&repo, &work).map_err(|why| NotSent::from(why.to_string()))?;

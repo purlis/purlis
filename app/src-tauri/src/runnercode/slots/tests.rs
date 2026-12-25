@@ -16,13 +16,13 @@ use crate::hostedsessions::NotSent;
 const MIB: u64 = 1 << 20;
 
 fn held(slot: &Arc<Slot>) -> HeldSlot {
-    match slot.turn(|| None) {
-        Waited::Held(turn) => turn,
-        _ => panic!("the turn was free"),
+    match slot.take(|| None) {
+        Waited::Held(ours) => ours,
+        _ => panic!("the slot was free"),
     }
 }
 
-/// What a wait on another thread ended with, its turn let go of at once.
+/// What a wait on another thread ended with, its slot let go of at once.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
     Held,
@@ -30,7 +30,7 @@ enum Ended {
     Stopped(NotSent),
 }
 
-/// A start that waits for `slot`'s turn on a thread of its own, once it waits.
+/// A start that waits for `slot` on a thread of its own, once it waits.
 fn waits(
     slot: &Arc<Slot>,
     stops: impl Fn() -> Option<NotSent> + Send + 'static,
@@ -40,7 +40,7 @@ fn waits(
     let of = start.clone();
     std::thread::spawn(move || {
         let _start = steps::starting(of);
-        let how = match slot.turn(stops) {
+        let how = match slot.take(stops) {
             Waited::Held(_) => Ended::Held,
             Waited::OutOfTime(out) => Ended::OutOfTime(out),
             Waited::Stopped(why) => Ended::Stopped(why),
@@ -80,14 +80,14 @@ fn out_of_time() -> OutOfTime {
 }
 
 #[test]
-fn a_send_waits_for_the_one_that_goes_and_has_its_turn_after() {
+fn a_send_waits_for_the_one_that_goes_and_has_the_slot_after() {
     let slot = Arc::default();
-    let turn = held(&slot);
+    let ours = held(&slot);
     let (_, one) = waits(&slot, || None);
     let (_, two) = waits(&slot, || None);
     assert!(one.recv_timeout(Duration::from_millis(500)).is_err());
 
-    drop(turn);
+    drop(ours);
 
     assert_eq!((ended(&one), ended(&two)), (Ended::Held, Ended::Held));
 }
@@ -97,13 +97,13 @@ fn a_send_waits_for_the_one_that_goes_and_has_its_turn_after() {
 #[test]
 fn a_waiting_start_says_how_far_the_send_it_waits_on_has_got() {
     let slot = Arc::default();
-    let turn = held(&slot);
+    let ours = held(&slot);
     let (start, ends) = waits(&slot, || None);
     assert_eq!(until(&start, |_| true).moved, None, "nothing goes yet");
 
     let moved = Moved::default();
     let within = Duration::from_secs(1200);
-    turn.shown().goes(&moved, 1086 * MIB, within);
+    ours.progress().goes(&moved, 1086 * MIB, within);
     moved.add(300 * MIB);
     let now = until(&start, |now| now.moved == Some((300 * MIB, 1086 * MIB)));
     assert_eq!(now.name, "code_wait");
@@ -111,11 +111,11 @@ fn a_waiting_start_says_how_far_the_send_it_waits_on_has_got() {
     assert!(left <= within && left > within - Duration::from_secs(60));
 
     let again = Moved::default();
-    turn.shown().goes(&again, 1086 * MIB, within);
+    ours.progress().goes(&again, 1086 * MIB, within);
     again.add(MIB);
     until(&start, |now| now.moved == Some((MIB, 1086 * MIB)));
 
-    drop(turn);
+    drop(ours);
     assert_eq!(ended(&ends), Ended::Held);
 }
 
@@ -124,12 +124,12 @@ fn a_waiting_start_says_how_far_the_send_it_waits_on_has_got() {
 #[test]
 fn a_whole_send_out_of_its_time_ends_the_starts_that_waited_on_it() {
     let slot = Arc::default();
-    let turn = held(&slot);
+    let ours = held(&slot);
     let (_, one) = waits(&slot, || None);
     let (_, two) = waits(&slot, || None);
 
-    turn.ran_out(out_of_time());
-    drop(turn);
+    ours.ran_out(out_of_time());
+    drop(ours);
 
     assert_eq!(ended(&one), Ended::OutOfTime(out_of_time()));
     assert_eq!(ended(&two), Ended::OutOfTime(out_of_time()));
@@ -139,13 +139,13 @@ fn a_whole_send_out_of_its_time_ends_the_starts_that_waited_on_it() {
 #[test]
 fn a_start_is_not_ended_by_a_send_that_ran_out_before_it_waited() {
     let slot = Arc::default();
-    let turn = held(&slot);
-    turn.ran_out(out_of_time());
-    drop(turn);
+    let ours = held(&slot);
+    ours.ran_out(out_of_time());
+    drop(ours);
 
-    let turn = held(&slot);
+    let ours = held(&slot);
     let (_, ends) = waits(&slot, || None);
-    drop(turn);
+    drop(ours);
 
     assert_eq!(
         ended(&ends),
@@ -167,7 +167,7 @@ fn a_wait_ends_at_its_own_cancel_or_its_own_links_end_and_the_send_goes_on() {
         },
     ] {
         let slot = Arc::default();
-        let turn = held(&slot);
+        let ours = held(&slot);
         let (stop, stopped) = mpsc::channel::<()>();
         let stopped = std::sync::Mutex::new(stopped);
         let says = why.clone();
@@ -183,7 +183,7 @@ fn a_wait_ends_at_its_own_cancel_or_its_own_links_end_and_the_send_goes_on() {
         stop.send(()).unwrap();
 
         assert_eq!(ended(&ends), Ended::Stopped(why));
-        assert!(slot.now().held.is_some(), "the send kept its turn");
-        drop(turn);
+        assert!(slot.now().held.is_some(), "the send kept its slot");
+        drop(ours);
     }
 }

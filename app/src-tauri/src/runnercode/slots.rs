@@ -3,17 +3,18 @@
 
 //! **One send of a repository to a runner at a time** (#10411). Chats that start together on a
 //! runner that lacks the project would each send it whole, share the link between them and all
-//! run out of the pool's Longest code send. Here the first takes the repository's turn and sends
+//! run out of the pool's Longest code send. Here the first takes the repository's slot and sends
 //! it; each other waits, its start saying so with how far that send has got (`code_wait`), and
 //! then asks the runner what it holds and sends only its difference.
 //!
-//! - **Whose turn it is, is this app's**, by runner, project and repository, whichever of its
+//! - **Whose slot it is, is this app's to say**, by runner, project and repository, whichever of its
 //!   windows or links sends.
-//! - **The wait is no part of a send's time.** A send's budget starts once it has its turn, so
+//! - **The wait is no part of a send's time.** A send's budget starts once it has the slot, so
 //!   Longest code send bounds the send that goes, never the queue behind it.
-//! - **A whole send that ran out of that time ends the starts that waited on it**, in its words
-//!   and with its limit: each would send the same code whole and run out the same way. A send that
-//!   ended any other way, or that carried a difference alone, hands the next its turn.
+//! - **A whole send that ran out of that time ends the starts that waited on it, where nothing of
+//!   it is kept**, in its words and with its limit: each would send the same code whole and run
+//!   out the same way. A send whose bundle is kept to be resumed, that ended any other way, or
+//!   that carried a difference alone, hands the slot on.
 //! - **A wait ends** at its own person's Cancel, or where its own link is over, looked at every
 //!   [`LOOKS_EVERY`].
 
@@ -50,18 +51,18 @@ pub(super) struct Slot {
 
 #[derive(Default)]
 struct SlotState {
-    /// The number the last turn was given.
+    /// The number the last send to hold it was given.
     last: u64,
-    /// The turn held, and the try of a send it is on.
+    /// The number of the send that holds it, and the try it is on.
     held: Option<(u64, Option<Going>)>,
-    /// The last turn whose whole send ran out of its time.
+    /// The last send that ran out of its time and ends those that waited on it.
     out_of_time: Option<(u64, OutOfTime)>,
 }
 
 /// One try of a send, as those that wait on it read it.
 #[derive(Clone)]
 struct Going {
-    /// Which of its turn's tries this is, so a new one is told from the last.
+    /// Which of its send's tries this is, so a new one is told from the last.
     at: u32,
     moved: Moved,
     of: u64,
@@ -76,7 +77,7 @@ pub(super) struct OutOfTime {
     pub(super) hit: Option<Refused>,
 }
 
-/// How a wait for a turn ended.
+/// How a wait for a slot ended.
 pub(super) enum Waited {
     Held(HeldSlot),
     OutOfTime(OutOfTime),
@@ -99,8 +100,8 @@ pub(super) fn slot_of(of: RepoThere) -> Arc<Slot> {
 }
 
 impl Slot {
-    /// **This send's turn**, waited for where another holds it, until `stops` says why not.
-    pub(super) fn turn(self: &Arc<Self>, stops: impl Fn() -> Option<NotSent>) -> Waited {
+    /// **The slot, for this send**, waited for where another holds it, until `stops` says why not.
+    pub(super) fn take(self: &Arc<Self>, stops: impl Fn() -> Option<NotSent>) -> Waited {
         let mut now = self.now();
         let mut waiting: Option<Waiting> = None;
         let mut since = None;
@@ -119,7 +120,7 @@ impl Slot {
                 }
                 now.last += 1;
                 now.held = Some((now.last, None));
-                return Waited::Held(HeldSlot(Shown {
+                return Waited::Held(HeldSlot(Progress {
                     slot: Arc::clone(self),
                     number: now.last,
                 }));
@@ -161,7 +162,7 @@ impl Slot {
     }
 }
 
-/// One wait on one turn: a `code_wait` step, saying how far the send it waits on has got.
+/// One wait on one send: a `code_wait` step, saying how far the send it waits on has got.
 struct Waiting {
     number: u64,
     step: Step,
@@ -183,16 +184,16 @@ impl Waiting {
     }
 }
 
-/// **A repository's turn, held**: the next send goes as this is dropped.
-pub(crate) struct HeldSlot(Shown);
+/// **A repository's slot, held**: the next send goes as this is dropped.
+pub(crate) struct HeldSlot(Progress);
 
 impl HeldSlot {
-    /// What tells those that wait how far this turn's send has got.
-    pub(super) fn shown(&self) -> Shown {
+    /// What tells those that wait how far this slot's send has got.
+    pub(super) fn progress(&self) -> Progress {
         self.0.clone()
     }
 
-    /// **This turn's send carried the repository whole and ran out of its time**: said to each
+    /// **This slot's send carried the repository whole and ran out of its time**: said to each
     /// start that waited on it, which then sends nothing.
     pub(super) fn ran_out(&self, out: OutOfTime) {
         self.0.slot.now().out_of_time = Some((self.0.number, out));
@@ -208,12 +209,12 @@ impl Drop for HeldSlot {
 
 /// **Where a send says how far it has got**, for those that wait on it.
 #[derive(Clone)]
-pub(crate) struct Shown {
+pub(crate) struct Progress {
     slot: Arc<Slot>,
     number: u64,
 }
 
-impl Shown {
+impl Progress {
     /// A try of the send begins: it moves `of` bytes, counted in `moved`, and is given up
     /// `within` from now.
     pub(crate) fn goes(&self, moved: &Moved, of: u64, within: Duration) {

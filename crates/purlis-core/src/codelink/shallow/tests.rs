@@ -309,7 +309,7 @@ fn a_branch_behind_a_cut_tip_goes_beside_it() {
 #[test]
 fn a_cut_beside_what_the_runner_lacks_is_refused_and_nothing_moves() {
     let world = World::new();
-    let (have, _) = world.a_sibling_of_the_cut_tip();
+    let (have, tip) = world.a_sibling_of_the_cut_tip();
     let (sent, into) = world.beside("sibling", &have);
     let empty = repo_in(&world.project, "workspaces/app/empty").unwrap();
 
@@ -324,6 +324,24 @@ fn a_cut_beside_what_the_runner_lacks_is_refused_and_nothing_moves() {
     assert!(matches!(refused, Err(Refused::Git(_))), "{refused:?}");
     assert_eq!(git(&empty, &["for-each-ref"]), "");
     assert!(!empty.join(".git/shallow").exists(), "no cut is left there");
+
+    // git leaves what the refused bundle carried there, the tip among it: the send made whole
+    // after it still lands.
+    let scratch = world.scratch("whole");
+    let into = scratch.join("whole.bundle");
+    let whole = bundle_branch_cut(
+        &world.desktop,
+        None,
+        "sibling",
+        &[],
+        &into,
+        &scratch,
+        Cut::Tips,
+    )
+    .unwrap();
+    receive_cut(&empty, Some(&into), &whole.refs, None, &whole.shallow).unwrap();
+    assert_eq!(git(&empty, &["rev-parse", "sibling"]), tip);
+    assert_eq!(git(&empty, &["rev-list", "--count", "sibling"]), "1");
 }
 
 #[test]
