@@ -307,6 +307,7 @@ fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write() {
 #[test]
 fn a_held_merge_says_which_rule_held_it() {
     purlis_core::unsteered!();
+    const RULE: &str = "Held whatever `guards.merge` says";
     let own = "this chat does not own the head at the forge's tip";
     for (head, pin, why, says) in [
         (Head::Theirs, TIP, None, own),
@@ -332,7 +333,7 @@ fn a_held_merge_says_which_rule_held_it() {
             assert!(held(&out), "{head:?} {why:?} {}: {out:?}", shape.what);
             let Outcome::Held(told) = out else { continue };
             assert!(
-                told.said.starts_with("asked") && told.said.contains(says),
+                told.said.contains(RULE) && told.said.contains(says),
                 "{head:?} {why:?} {}: {told:?}",
                 shape.what
             );
@@ -340,7 +341,7 @@ fn a_held_merge_says_which_rule_held_it() {
             let (s, _) = scene_told(Mode::Enforce, head, Some(true), why);
             let out = send(&s, &shape);
             assert!(
-                matches!(&out, Outcome::Held(told) if told.said == "asked"),
+                matches!(&out, Outcome::Held(told) if !told.said.contains(RULE)),
                 "{}: {out:?}",
                 shape.what
             );
@@ -426,12 +427,17 @@ fn a_merge_of_the_chats_branch_moved_since_its_push_falls_back_to_the_hold() {
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
     });
-    let out = send(&s, &shapes()[0]);
-    assert!(held(&out), "{out:?}");
-    assert!(
-        matches!(&out, Outcome::Held(told) if told.said.contains("the branch moved since")),
-        "{out:?}"
-    );
+    // Pinned to the tip the chat pushed, and to the head someone else put there since.
+    for (pin, says) in [
+        (TIP.to_owned(), "names another commit"),
+        ("3".repeat(40), "the branch moved since"),
+    ] {
+        let out = send(&s, &shapes_pinned(&pin)[0]);
+        assert!(
+            matches!(&out, Outcome::Held(told) if told.said.contains(says)),
+            "{pin}: {out:?}"
+        );
+    }
 }
 
 /// The pin must be the head just read (#7848, round 2): a merge pinned to another commit would
