@@ -92,8 +92,7 @@ describe("the project's policy in Settings", () => {
   it("says a merge_lineage value purlis cannot read, and never that every family is enforced", async () => {
     core({
       ...WATCH,
-      merge_lineage_refused:
-        "purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.",
+      merge_lineage_refused: "purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.",
     });
     render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
     const said = await screen.findByText(/purlis can't read/);

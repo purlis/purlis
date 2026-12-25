@@ -31,6 +31,7 @@ const meta = {
     holdPolicy(PLANE, {
       waiting: [],
       refused: [],
+      merge_lineage_refused: null,
       not_in_force: [],
       unsealed: false,
       key_foreign: false,

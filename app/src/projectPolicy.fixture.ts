@@ -11,6 +11,7 @@ import type { PolicyLog, PolicyState } from "./bindings";
 export const WATCH: PolicyState = {
   waiting: [],
   refused: [],
+  merge_lineage_refused: null,
   not_in_force: [],
   unsealed: false,
   key_foreign: false,

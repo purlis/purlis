@@ -11,6 +11,7 @@ import {
 } from "../bindings";
 import { chatNumberSaid } from "../chatNumber";
 import { SETTLE_MS } from "../noticeSettle";
+import { codeSpans } from "../PanelList";
 import { SETTINGS, usePlaneChanged } from "../planeChanged";
 import { grantingAnswer, pressToAccept } from "../PrerequisiteDialog";
 import { holdPolicy, modeSaid, templateSaid } from "../projectPolicy";
@@ -215,6 +216,9 @@ export function PolicyStanding({
               {state.refused.map((one) => inertly(one)).join(". ")}. Until the file is fixed, every
               family is enforced.
             </p>
+          )}
+          {state.merge_lineage_refused !== null && (
+            <p>{codeSpans(inertly(state.merge_lineage_refused))}</p>
           )}
           {state.nevers_new_key && (
             <>
