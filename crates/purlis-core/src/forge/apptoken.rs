@@ -470,9 +470,10 @@ impl std::fmt::Debug for Minted {
     }
 }
 
-/// Whether `reply` is GitHub's "not found": the App is not installed there.
+/// Whether `reply` is GitHub's "not found": the App is not installed there. Its own status, never
+/// one the message of another failure quotes, nor `gh`'s bare `HTTP 404` (#10393).
 fn not_found(reply: &super::transport::Reply) -> bool {
-    reply.status == Some(404) || reply.err.contains("(HTTP 404)")
+    reply.refused_in_words() == Some(404)
 }
 
 /// **What a chat's token may do** (#7206, design `docs/research/forge-credential-lock.md` §1) is
@@ -539,9 +540,9 @@ fn within_allowlist(reply: &serde_json::Value, workflows: bool) -> bool {
 }
 
 /// Whether `reply` is GitHub's 422 about a permission, and not another 422 (a repo the installation
-/// cannot reach, say).
+/// cannot reach, say), nor another failure whose message quotes one (#10393).
 fn permission_refusal(reply: &super::transport::Reply) -> bool {
-    (reply.status == Some(422) || reply.err.contains("(HTTP 422)"))
+    reply.refused_in_words() == Some(422)
         && (reply.out.contains("permission") || reply.err.contains("permission"))
 }
 
