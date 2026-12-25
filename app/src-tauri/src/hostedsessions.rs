@@ -328,28 +328,13 @@ impl AllGone {
     }
 }
 
-/// Where this machine keeps bundles.
-#[cfg(not(test))]
+/// Where this machine keeps bundles; nowhere in a test, which never writes the person's data.
 fn kept_code_here() -> Option<PathBuf> {
-    purlis_core::codelink::kept::root_here()
-}
-
-/// Nowhere in a test, which never writes the person's data, but where the test says.
-#[cfg(test)]
-fn kept_code_here() -> Option<PathBuf> {
-    KEEPS_CODE_IN.with_borrow(Clone::clone)
-}
-
-#[cfg(test)]
-thread_local! {
-    static KEEPS_CODE_IN: std::cell::RefCell<Option<PathBuf>> =
-        const { std::cell::RefCell::new(None) };
-}
-
-/// Has each link this test's thread opens from now on keep its bundles in `root` (#10411).
-#[cfg(test)]
-pub(crate) fn keeps_code_in_a_test(root: PathBuf) {
-    KEEPS_CODE_IN.set(Some(root));
+    if cfg!(test) {
+        None
+    } else {
+        purlis_core::codelink::kept::root_here()
+    }
 }
 
 /// **How often a chat's start looks whether the person cancelled it** (#4264). A start has no limit
@@ -3296,8 +3281,8 @@ impl HostLink {
         self.end();
     }
 
-    /// This link, reading its pool's limits from `config`.
-    fn keeping_code(mut self, root: Option<PathBuf>) -> HostLink {
+    /// This link, keeping the bundles of its sends in `root`.
+    pub(crate) fn keeping_code(mut self, root: Option<PathBuf>) -> HostLink {
         self.keeps_code = root;
         self
     }

@@ -562,10 +562,14 @@ impl World {
         runtime: &tokio::runtime::Handle,
     ) -> HostedSessions {
         let connector = faults.connector();
+        let keeps = Arc::clone(faults);
         let connection = crate::hostedsessions::tests::in_memory_through(
             relay.clone(),
             purlis_session_protocol::version::Speaks::new([versions.relay]),
-            move |link| link.asking_the_connector(Arc::clone(&connector)),
+            move |link| {
+                link.asking_the_connector(Arc::clone(&connector))
+                    .keeping_code(keeps.keeps_code())
+            },
             pool,
             runtime,
         );
@@ -3156,7 +3160,7 @@ fn a_start_waiting_on_a_whole_send_that_hits_the_limit_ends_with_it_and_offers_t
 fn a_branchs_send_out_of_its_time_ends_the_start_that_waited_on_it() {
     let world = Arc::new(World::of_pool("builds"));
     let branches = world.sibling_branches(2);
-    crate::hostedsessions::keeps_code_in_a_test(world.root.join("../kept-code"));
+    world.faults.keeps_code_in(world.root.join("../kept-code"));
     world.sessions.hold_with_the_code().expect("held");
     let before = world.taken.bundles();
     world.taken.hold();
@@ -3186,7 +3190,7 @@ fn a_clones_send_out_of_its_time_hands_the_slot_on_as_its_bundle_is_kept() {
     let world = Arc::new(World::of_pool("builds"));
     world.sibling_branches(1);
     git(&world.root.join(WEB), &["checkout", "-q", "task-0"]);
-    crate::hostedsessions::keeps_code_in_a_test(world.root.join("../kept-code"));
+    world.faults.keeps_code_in(world.root.join("../kept-code"));
     world.sessions.hold_with_the_code().expect("held");
     let before = world.taken.bundles();
     world.taken.hold();
