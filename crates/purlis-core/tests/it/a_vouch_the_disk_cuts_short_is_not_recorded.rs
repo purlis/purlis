@@ -55,11 +55,11 @@ fn child(config: &Path) {
 
 #[test]
 fn a_vouch_the_disk_cuts_short_is_not_recorded() {
+    purlis_core::unsteered!();
     if let Some(config) = std::env::var_os(CHILD) {
         child(Path::new(&config));
         return;
     }
-    purlis_core::unsteered!();
     let config = tempfile::tempdir().unwrap();
     requestvouch::record(config.path(), &vouch("first", Verdict::Ready)).unwrap();
     let file = requestvouch::file_in(config.path());
