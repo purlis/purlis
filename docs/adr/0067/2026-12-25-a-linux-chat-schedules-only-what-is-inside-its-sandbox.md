@@ -23,6 +23,10 @@ the service that runs it hardly any time. At every Landlock version now:
   for the same reason. A thread sets its own. Allowing it takes a ruling on one more audited `unsafe`
   call.
 - **A process group and a user are refused (`EPERM`).** The supervisor is in the chat's own group.
+- **A program in a process namespace of its own** names itself alone; the supervisor knows its other
+  processes by other numbers.
+- **A session's priority is never written** (`/proc/<pid>/autogroup`, `EACCES`): the supervisor is in
+  the chat's session.
 - **What is outside is refused (`EPERM`) and not told**: no person allows it.
 
 ## A program's mask
@@ -33,12 +37,14 @@ program's status. It reads that as bytes, and where there is none to read the ca
 ## `openat2`, closer to the kernel
 
 - **An ordinary link in `/proc` is followed by its text**, as `/proc/net` and `/proc/mounts` are, to the
-  chat's own. Every link there was taken for one the kernel makes, so they were refused where a call
-  asked for none of those, and led to the supervisor's own files otherwise. Only a process's folder has
+  chat's own. Every link there was taken for one the kernel makes. So these were refused to a call
+  that asked for no link of the kernel's, and led to the supervisor's own files otherwise. Only a process's folder has
   links the kernel makes.
 - **A path-only open of what its mode lets nobody read** is answered `ENOSYS`, no longer `EACCES`. The
   kernel allows it and the supervisor has only a descriptor open for reading to give, so a program is
   sent on to `openat`, whose path-only open the kernel makes.
 - **The folders its walks hold are bounded by the descriptors there are.** The supervisor raises its own
   limit to 4,096, where it is let, once the chat has started with the limit it was given. All walks at
-  once hold half of what it has at most, so where it stays at 1,024 each goes 32 folders down, not 128.
+  once hold half of what it has at most, so where it stays at 1,024 each goes 32 folders down, not 128. A pool's
+  runner gave the wrap 524,288 when read on 2026-12-25, so there it raises nothing. Judging which
+  processes a call names holds a descriptor for each one above it, so one such call is judged at a time.

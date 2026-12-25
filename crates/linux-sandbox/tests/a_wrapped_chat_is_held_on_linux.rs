@@ -1245,7 +1245,8 @@ SETPRIORITY, IOPRIO = (141, 251) if x86 else (140, 30)
 PARAM, SCHEDULER, AFFINITY = (142, 144, 203) if x86 else (118, 119, 122)
 ATTR = 314 if x86 else 274
 param = struct.pack("i", 0)
-attr = struct.pack("IIQiIQQQ", 48, 0, 0, 0, 0, 0, 0, 0)
+# Its nice value as set just before: only a privileged process may lower it.
+attr = struct.pack("IIQiIQQQ", 48, 0, 0, 1, 0, 0, 0, 0)
 mask = sum(1 << cpu for cpu in os.sched_getaffinity(0)).to_bytes(128, "little")
 def raw(nr, *args):
     if libc.syscall(nr, *args) != 0:
@@ -1276,6 +1277,13 @@ done.set()
 other.join()
 for name, pid in (("supervisor", os.getppid()), ("outside", outside), ("first", 1)):
     each(name, pid)
+# A whole session's, by a file of the caller's own: the wrap is in it.
+for at in ("/proc/self/autogroup", "/proc/%d/autogroup" % os.getpid()):
+    try:
+        os.write(os.open(at, os.O_WRONLY), b"19")
+        print("session ok")
+    except OSError as e:
+        print("session", errno.errorcode.get(e.errno, str(e.errno)), flush=True)
 print("group", raw(SETPRIORITY, 1, 0, 1), raw(IOPRIO, 2, 0, 2 << 13 | 5))
 print("user", raw(SETPRIORITY, 2, 0, 1), raw(IOPRIO, 3, 0, 2 << 13 | 5))
 "#;
@@ -1299,6 +1307,8 @@ print("user", raw(SETPRIORITY, 2, 0, 1), raw(IOPRIO, 3, 0, 2 << 13 | 5))
             all("supervisor", "EPERM"),
             all("outside", "EPERM"),
             all("first", "EPERM"),
+            "session EACCES".to_owned(),
+            "session EACCES".to_owned(),
             "group EPERM EPERM".to_owned(),
             "user EPERM EPERM".to_owned(),
         ],

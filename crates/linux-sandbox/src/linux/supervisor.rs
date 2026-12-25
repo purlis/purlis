@@ -7,8 +7,10 @@
 //! address in it is walked or parsed there ([`super::walk`]); what the walk arrived at is
 //! judged by the profile; and the supervisor makes the call itself on what it holds, then hands
 //! the chat the result: the number, the error, or the descriptor it opened or connected. The
-//! kernel never goes on with the chat's own call, so what the chat changes in its memory after
-//! the supervisor read it changes nothing.
+//! kernel never goes on with such a call of the chat's own, so what the chat changes in its memory
+//! after the supervisor read it changes nothing. What does go on ([`Answer::GoOn`]) is a bind of
+//! no file and no port, and a call on the caller itself ([`super::signal`],
+//! [`super::scheduling`]).
 //!
 //! Calls that change names (making, moving, linking, removing, a mode) are made one at a time,
 //! so no other call of the chat's moves a folder between one being judged and made.
@@ -119,6 +121,9 @@ pub(super) struct Supervisor {
     /// Held from a signal's answer until it is sent, so two signals one after the other
     /// (`SIGSTOP`, then `SIGCONT`) arrive in that order whichever thread sends each.
     sending: Mutex<()>,
+    /// Held while a call that names a process is judged: each holds a descriptor for every process
+    /// above it, so only one does at a time, and a chat's long line of them leaves the rest served.
+    climbing: Mutex<()>,
 }
 
 impl Supervisor {
@@ -140,6 +145,7 @@ impl Supervisor {
             own: OwnAddresses::read_by(Box::new(own_addresses)),
             landlock,
             sending: Mutex::new(()),
+            climbing: Mutex::new(()),
         })
     }
 
@@ -307,6 +313,7 @@ impl Supervisor {
                     if !self.alive(id) {
                         return Ok(Answer::Gone);
                     }
+                    let _one = self.climbing.lock();
                     scheduling::judge(&chat, nr, &a, &mask).map(|judged| match judged {
                         scheduling::Judged::Own => Answer::GoOn,
                         scheduling::Judged::Made => Answer::Value(0),
@@ -314,6 +321,7 @@ impl Supervisor {
                 }
                 // Handed over only where Landlock has no scope for signals.
                 nr if nr == libc::SYS_fcntl || super::filter::SIGNAL_CALLS.contains(&nr) => {
+                    let _one = self.climbing.lock();
                     signal::judge(&chat, nr, &a).map(|judged| match judged {
                         Judged::Own => Answer::GoOn,
                         Judged::There => Answer::Value(0),
@@ -392,6 +400,10 @@ impl Supervisor {
         // Whatever the profile says: a control group is never a chat's to change.
         if !matches!(what, FileOp::ReadData | FileOp::ReadMetadata) && ends_or_moves_processes(path)
         {
+            return false;
+        }
+        // Nor how the processes of its session are scheduled, the supervisor among them.
+        if !matches!(what, FileOp::ReadData | FileOp::ReadMetadata) && schedules_a_session(path) {
             return false;
         }
         // Whatever the profile says of the rest of `/dev`: only its own terminals are a chat's.
@@ -1443,6 +1455,12 @@ fn ends_or_moves_processes(path: &Path) -> bool {
     path.starts_with("/sys/fs/cgroup")
 }
 
+/// Whether `path` is a process's `autogroup`, which sets the priority of every process of its
+/// session at once (#10423), as no call may ([`scheduling`]).
+fn schedules_a_session(path: &Path) -> bool {
+    path.starts_with("/proc") && path.file_name() == Some(OsStr::new("autogroup"))
+}
+
 /// Whether `path` is no file of a process outside the sandbox but its `stat`: `/proc/<n>/…`
 /// and `/proc/<n>/task/<t>/…` of a process `n` outside are refused unless the rest is `stat`.
 fn outside_process_stat_only(chat: &Chat<'_>, path: &Path) -> bool {
@@ -1503,12 +1521,9 @@ fn umask(tid: i32) -> Result<u32, Errno> {
         .ok_or(REFUSED)
 }
 
-/// The mask `status` gives. Bytes, not text, as [`walk::number_in`]'s.
+/// The mask `status` gives.
 fn mask_in(status: &[u8]) -> Option<u32> {
-    let line = status
-        .split(|byte| *byte == b'\n')
-        .find_map(|line| line.strip_prefix(b"Umask:"))?;
-    let mask = u32::from_str_radix(std::str::from_utf8(line).ok()?.trim(), 8).ok()?;
+    let mask = u32::from_str_radix(walk::field_in(status, "Umask:")?, 8).ok()?;
     (mask <= 0o777).then_some(mask)
 }
 
@@ -1609,6 +1624,16 @@ mod tests {
     #[test]
     fn a_process_whose_mask_cannot_be_read_makes_nothing() {
         assert_eq!(umask(0x3fff_ffff), Err(REFUSED));
+    }
+
+    #[test]
+    fn a_sessions_priority_is_told_from_a_process_s_other_files() {
+        for held in ["/proc/41/autogroup", "/proc/41/task/41/autogroup"] {
+            assert!(schedules_a_session(Path::new(held)), "{held}");
+        }
+        for other in ["/proc/41/comm", "/proc/41/oom_score_adj", "/srv/autogroup"] {
+            assert!(!schedules_a_session(Path::new(other)), "{other}");
+        }
     }
 
     #[test]

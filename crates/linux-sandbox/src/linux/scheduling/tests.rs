@@ -4,8 +4,8 @@
 //! The judging of scheduling calls against real processes, laid out as for signals: a shell stands
 //! for the supervisor, what it starts is inside the sandbox, and the rest is outside.
 
+use nix::sched::sched_getaffinity;
 use rustix::process::getpriority_process;
-use rustix::thread::sched_getaffinity;
 
 use super::super::signal::tests::{NOBODY, Sandbox, number, sandbox};
 use super::*;
@@ -21,10 +21,10 @@ fn nice(pid: i64) -> i32 {
 }
 
 fn affinity(pid: i64) -> Vec<usize> {
-    let set = sched_getaffinity(Pid::from_raw(i32::try_from(pid).expect("a number")));
-    let set = set.expect("read");
-    (0..CpuSet::MAX_CPU)
-        .filter(|cpu| set.is_set(*cpu))
+    let pid = nix::unistd::Pid::from_raw(i32::try_from(pid).expect("a number"));
+    let set = sched_getaffinity(pid).expect("read");
+    (0..CpuSet::count())
+        .filter(|cpu| set.is_set(*cpu).expect("a CPU"))
         .collect()
 }
 
@@ -65,8 +65,12 @@ fn nothing_outside_the_sandbox_is_scheduled_otherwise() {
         assert_eq!(says(&it, nr, args, &mask), Err(Errno::ESRCH), "call {nr}");
     }
     for (nr, args) in calls(-1) {
-        let by_kind = matches!(nr, libc::SYS_setpriority | libc::SYS_ioprio_set);
-        let why = if by_kind { Errno::ESRCH } else { Errno::EINVAL };
+        let why = match nr {
+            libc::SYS_setpriority | libc::SYS_ioprio_set | libc::SYS_sched_setaffinity => {
+                Errno::ESRCH
+            }
+            _ => Errno::EINVAL,
+        };
         assert_eq!(says(&it, nr, args, &mask), Err(why), "call {nr}");
     }
 }
@@ -110,19 +114,12 @@ fn a_thread_is_judged_by_its_process() {
     });
     let tid = i64::from(told.recv().expect("its number"));
     let cpu = affinity(tid)[0];
-    let ask = |supervisor: i32| {
-        let mut world = walk::World::new().expect("a world");
-        world.supervisor = supervisor;
-        // The caller is another process inside, or outside: this test's own first thread's
-        // number stands for neither.
-        let chat = Chat {
-            tid: 1,
-            tgid: 1,
-            world: &world,
-            resolve: walk::Resolve::default(),
-        };
-        let args = [tid as u64, 128, 0x1000, 0, 0, 0];
-        judge(&chat, libc::SYS_sched_setaffinity, &args, &only(cpu))
+    // The caller is another process, which the thread is none of.
+    let mut it = sandbox();
+    let mut ask = |supervisor: i32| {
+        it.world.supervisor = supervisor;
+        let args = [tid, 128, 0x1000];
+        says(&it, libc::SYS_sched_setaffinity, args, &only(cpu))
     };
     let own = nix::unistd::getpid().as_raw();
     assert_eq!(ask(own), Err(REFUSED), "a thread of the supervisor's");
@@ -140,5 +137,21 @@ fn no_more_of_a_mask_is_read_than_there_are_cpus_to_name() {
     assert_eq!(asked(1 << 20), MASK);
     // The kernel reads the length's low half.
     assert_eq!(asked(1 << 32 | 16), 16);
-    assert!((0..CpuSet::MAX_CPU).all(|cpu| cpus(&only(cpu)).is_set(cpu)));
+    let named = |cpu| cpus(&only(cpu)).and_then(|set| set.is_set(cpu));
+    assert!((0..CpuSet::count()).all(|cpu| named(cpu) == Ok(true)));
+}
+
+/// In a process namespace of its own a program knows itself by its last number, and the supervisor
+/// knows no other by the numbers it uses.
+#[test]
+fn a_caller_is_known_by_its_own_numbers() {
+    let read = |status: &[u8]| {
+        let it = caller_in(status)?;
+        Some((it.tid, it.tgid, it.same_numbers))
+    };
+    let one = b"Name:\tna\xd0\nTgid:\t41\nNStgid:\t41\nNSpid:\t42\n";
+    assert_eq!(read(one), Some((42, 41, true)));
+    let two = b"Name:\tchrome\nNStgid:\t41\t1\nNSpid:\t42\t7\n";
+    assert_eq!(read(two), Some((7, 1, false)));
+    assert_eq!(read(b"Name:\tx\n"), None);
 }

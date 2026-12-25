@@ -103,10 +103,16 @@ pub(super) const SCHEDULING_CALLS: [i64; 6] = [
     libc::SYS_sched_setaffinity,
 ];
 
-/// `PRIO_PROCESS` and `IOPRIO_WHO_PROCESS`: that `setpriority` or `ioprio_set` names one process or
-/// thread, and not a group or a user. `libc` names the second nowhere.
-const PRIO_PROCESS: u64 = 0;
-const IOPRIO_WHO_PROCESS: u64 = 1;
+/// For a scheduling call whose first argument says what kind its second names, the kind that is one
+/// process or thread, and not a group or a user: `PRIO_PROCESS` or `IOPRIO_WHO_PROCESS`. None for a
+/// call whose first argument names a process itself.
+pub(super) fn one_process(call: i64) -> Option<u64> {
+    match call {
+        libc::SYS_setpriority => Some(0),
+        libc::SYS_ioprio_set => Some(1),
+        _ => None,
+    }
+}
 
 fn arch() -> Result<TargetArch, String> {
     TargetArch::try_from(std::env::consts::ARCH).map_err(|why| why.to_string())
@@ -160,10 +166,9 @@ pub(super) fn supervised(signals: bool) -> Result<Vec<libc::sock_filter>, String
         .collect::<Result<BTreeMap<_, _>, String>>()?;
     // One named by its number. The caller itself, 0, goes on; what names many is refused.
     for call in SCHEDULING_CALLS {
-        let one = match call {
-            libc::SYS_setpriority => vec![(0, Cmp::Eq, PRIO_PROCESS), (1, Cmp::Ne, 0)],
-            libc::SYS_ioprio_set => vec![(0, Cmp::Eq, IOPRIO_WHO_PROCESS), (1, Cmp::Ne, 0)],
-            _ => vec![(0, Cmp::Ne, 0)],
+        let one = match one_process(call) {
+            Some(kind) => vec![(0, Cmp::Eq, kind), (1, Cmp::Ne, 0)],
+            None => vec![(0, Cmp::Ne, 0)],
         };
         rules.insert(call, vec![when(one)?]);
     }
@@ -480,32 +485,23 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
     // A limit set on another process: its CPU time's ends it, whoever it is of this user, and no
     // Landlock holds that (#10268). A program sets its own, which it names by 0, or starts a
     // program with one. The limit's address is compared whole: its low half may be zero.
-    let mut limits = BTreeMap::new();
+    let mut others = BTreeMap::new();
     let sets = SeccompCondition::new(2, Len::Qword, Cmp::Ne, 0).map_err(|why| why.to_string())?;
     let another =
         SeccompCondition::new(0, Len::Dword, Cmp::Ne, 0).map_err(|why| why.to_string())?;
-    limits.insert(
+    others.insert(
         libc::SYS_prlimit64,
         vec![SeccompRule::new(vec![another, sets]).map_err(|why| why.to_string())?],
     );
-    out.push(compiled(
-        limits,
-        SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
-    )?);
-
     // How a whole group or every process of this user is scheduled (#10423): the supervisor is in
     // the chat's own group, and what runs the chat is this user's.
-    let mut many = BTreeMap::new();
-    many.insert(
-        libc::SYS_setpriority,
-        vec![when(vec![(0, Cmp::Ne, PRIO_PROCESS)])?],
-    );
-    many.insert(
-        libc::SYS_ioprio_set,
-        vec![when(vec![(0, Cmp::Ne, IOPRIO_WHO_PROCESS)])?],
-    );
+    for call in SCHEDULING_CALLS {
+        if let Some(kind) = one_process(call) {
+            others.insert(call, vec![when(vec![(0, Cmp::Ne, kind)])?]);
+        }
+    }
     out.push(compiled(
-        many,
+        others,
         SeccompAction::Errno(u32::try_from(libc::EPERM).unwrap_or(1)),
     )?);
 

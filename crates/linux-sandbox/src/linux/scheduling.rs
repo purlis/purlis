@@ -17,12 +17,16 @@
 //!   its number.
 //! - **Its policy and its disk priority** are refused (`EPERM`), as no safe call sets them for the
 //!   supervisor to make: the same reason [`super::signal`] refuses `tkill`. A thread sets its own.
+//! - **A number from a process namespace of the caller's own**, but for itself, is refused (`EPERM`):
+//!   the supervisor knows its processes by others.
+//! - **A session's priority** (`/proc/<pid>/autogroup`) is never written: the supervisor is in it.
 //! - **What is outside the sandbox** is refused (`EPERM`), and is not told: no person allows it.
 
 use nix::errno::Errno;
+use nix::sched::{CpuSet, sched_setaffinity};
 use rustix::process::{Pid, setpriority_process};
-use rustix::thread::{CpuSet, sched_setaffinity};
 
+use super::filter::one_process;
 use super::signal::{Held, errno, inside};
 use super::walk::{self, Chat};
 
@@ -30,7 +34,7 @@ use super::walk::{self, Chat};
 const REFUSED: Errno = Errno::EPERM;
 
 /// The most of a CPU mask that is read: every CPU a [`CpuSet`] has room for.
-const MASK: usize = CpuSet::MAX_CPU / 8;
+const MASK: usize = CpuSet::count() / 8;
 
 /// What a call that changes a process's scheduling comes to.
 #[derive(Debug, PartialEq, Eq)]
@@ -48,14 +52,38 @@ pub(super) fn mask_len(args: &[u64; 6]) -> usize {
 
 /// The CPUs `mask` names, least significant bit first, as the kernel lays one out on the
 /// little-endian machines purlis runs on.
-fn cpus(mask: &[u8]) -> CpuSet {
+fn cpus(mask: &[u8]) -> Result<CpuSet, Errno> {
     let mut set = CpuSet::new();
-    for cpu in 0..(mask.len() * 8).min(CpuSet::MAX_CPU) {
+    for cpu in 0..mask.len() * 8 {
         if mask[cpu / 8] & (1 << (cpu % 8)) != 0 {
-            set.set(cpu);
+            set.set(cpu)?;
         }
     }
-    set
+    Ok(set)
+}
+
+/// The calling thread's number and its process's, as the caller itself knows them, and whether they
+/// are the supervisor's numbers for them too: in a process namespace of its own (a browser engine's)
+/// they are not, and neither is any other number it names.
+struct Caller {
+    tid: i32,
+    tgid: i32,
+    same_numbers: bool,
+}
+
+/// The [`Caller`] whose status is `status`: each line gives its number in every namespace it is in,
+/// its own the last.
+fn caller_in(status: &[u8]) -> Option<Caller> {
+    let numbers = |field| -> Option<Vec<i32>> {
+        let line = walk::field_in(status, field)?;
+        line.split_whitespace().map(|it| it.parse().ok()).collect()
+    };
+    let (tid, tgid) = (numbers("NSpid:")?, numbers("NStgid:")?);
+    Some(Caller {
+        tid: *tid.last()?,
+        tgid: *tgid.last()?,
+        same_numbers: tid.len() == 1,
+    })
 }
 
 /// **The call `nr` of the chat's thread `chat`, judged**, and made where it names another inside:
@@ -68,13 +96,23 @@ pub(super) fn judge(
     mask: &[u8],
 ) -> Result<Judged, Errno> {
     let int = |at: usize| args[at] as i32;
-    let by_kind = matches!(nr, libc::SYS_setpriority | libc::SYS_ioprio_set);
-    let who = int(usize::from(by_kind));
-    if who == chat.tid || who == chat.tgid {
+    let who = int(usize::from(one_process(nr).is_some()));
+    let status = std::fs::read(format!("/proc/{}/status", chat.tid)).map_err(|_| REFUSED)?;
+    let caller = caller_in(&status).ok_or(REFUSED)?;
+    if who == caller.tid || who == caller.tgid {
         return Ok(Judged::Own);
     }
     if who <= 0 {
-        return Err(if by_kind { Errno::ESRCH } else { Errno::EINVAL });
+        // As the kernel answers each.
+        return Err(match nr {
+            libc::SYS_sched_setscheduler | libc::SYS_sched_setparam | libc::SYS_sched_setattr => {
+                Errno::EINVAL
+            }
+            _ => Errno::ESRCH,
+        });
+    }
+    if !caller.same_numbers {
+        return Err(REFUSED);
     }
     let named = Pid::from_raw(who).ok_or(Errno::ESRCH)?;
     // One whose files are not to be read (`hidepid`) is asked for by its own number, and is outside
@@ -89,11 +127,12 @@ pub(super) fn judge(
         return Err(Errno::ESRCH);
     }
     match nr {
-        libc::SYS_setpriority => setpriority_process(Some(named), int(2)),
-        libc::SYS_sched_setaffinity => sched_setaffinity(Some(named), &cpus(mask)),
+        libc::SYS_setpriority => setpriority_process(Some(named), int(2)).map_err(errno)?,
+        libc::SYS_sched_setaffinity => {
+            sched_setaffinity(nix::unistd::Pid::from_raw(who), &cpus(mask)?)?;
+        }
         _ => return Err(REFUSED),
     }
-    .map_err(errno)?;
     Ok(Judged::Made)
 }
 

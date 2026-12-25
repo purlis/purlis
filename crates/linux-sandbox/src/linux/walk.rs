@@ -129,7 +129,7 @@ impl World {
     /// (`/proc/<pid>/cwd`, `/proc/<pid>/fd/<n>`). Only a process's folder has any: every other link
     /// in `/proc`, as `/proc/net` and `/proc/mounts` are, is followed by its text, to the chat's own
     /// and not to the supervisor's. One in a `/proc` mounted elsewhere is taken for the first.
-    fn follows_itself(&self, at: impl AsFd) -> bool {
+    fn kernel_follows(&self, at: impl AsFd) -> bool {
         if !in_proc(at.as_fd()) || self.is_proc_root(at.as_fd()) {
             return false;
         }
@@ -171,13 +171,18 @@ fn status_number(pid: i32, field: &str) -> Option<i32> {
     number_in(&std::fs::read(format!("/proc/{pid}/status")).ok()?, field)
 }
 
-/// The number `status` gives for `field`. Bytes, not text: it holds the program's name as the
-/// kernel cut it, at 15 bytes and in the middle of a letter if that is where they end.
+/// What `status` gives for `field`. Bytes, not text: it holds the program's name as the kernel cut
+/// it, at 15 bytes and in the middle of a letter if that is where they end.
+pub(super) fn field_in<'a>(status: &'a [u8], field: &str) -> Option<&'a str> {
+    let line = status
+        .split(|byte| *byte == b'\n')
+        .find_map(|line| line.strip_prefix(field.as_bytes()))?;
+    std::str::from_utf8(line).ok().map(str::trim)
+}
+
+/// The number `status` gives for `field`.
 pub(super) fn number_in(status: &[u8], field: &str) -> Option<i32> {
-    String::from_utf8_lossy(status)
-        .lines()
-        .find_map(|line| line.strip_prefix(field))
-        .and_then(|it| it.trim().parse().ok())
+    field_in(status, field)?.parse().ok()
 }
 
 /// The thread group (process) of thread `tid`.
@@ -333,7 +338,7 @@ impl Chat<'_> {
                 if held.no_symlinks {
                     return Err(Errno::ELOOP);
                 }
-                if self.world.follows_itself(&at) {
+                if self.world.kernel_follows(&at) {
                     if held.no_magic_links {
                         return Err(Errno::ELOOP);
                     }
