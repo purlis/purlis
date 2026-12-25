@@ -421,6 +421,71 @@ fn a_line_cut_in_a_told_value_or_laid_out_anew_is_a_mask_alone_for_a_client() {
 }
 
 #[test]
+fn a_told_value_of_long_and_short_lines_is_a_mask_alone_for_a_client_however_it_is_written() {
+    let teller = seen::Teller::default();
+    // One long line and one short.
+    let value = "user=admin-long-name-Yd3\npass=Yd3short";
+    assert_eq!(teller.tell(value), Ok(()));
+    for command in [
+        format!("echo '{value}'"),
+        format!("printf '{}'", value.replace('\n', "\\n")),
+        format!(
+            "echo '{}'{}'{value}'",
+            value.replace('\n', " "),
+            " ".repeat(9000)
+        ),
+    ] {
+        let hooks = holding(&bash(&command));
+        let ask = shown(&hooks, Instant::now(), &nobody).remove(0);
+        assert_eq!(ask.says, "***", "{command:?}");
+        assert!(!allows_outside_the_window(&ask), "{ask:?}");
+    }
+    // A tool's input is written as JSON, with its line ends as escapes.
+    let asks = raised(serde_json::json!({
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "mcp__notes__add",
+        "tool_input": {"text": value},
+    }));
+    assert_eq!(asks[0].says, "***");
+    // What the value does not stand in is shown as it is.
+    let asks = raised(bash("echo 'one\ntwo'"));
+    assert_eq!(asks[0].says, "Run a command: echo 'one two'");
+}
+
+#[test]
+fn a_title_or_a_label_cut_in_a_told_value_is_a_mask_alone_for_a_client() {
+    use purlis_core::harness::{asked, asks::Asks, model::Ask};
+    let held = |ask: Ask| {
+        let (asks, now) = (Arc::new(Asks::new()), Instant::now());
+        asks.raise("3", ask, now);
+        shown(&HookAsks::new(asks), now, &nobody).remove(0)
+    };
+    let value = format!("{}-{}", "Zt5title", "told-by-its-chat");
+    let long = format!("{} {value}", "a".repeat(180));
+    // An agent's own title, which nothing else of the ask repeats.
+    let titled = asked::acp_request_permission(&serde_json::json!({
+        "sessionId": "s1",
+        "toolCall": {"toolCallId": "c1", "title": long, "kind": "other"},
+        "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"}],
+    }));
+    let labelled = asked::opencode_permission(&serde_json::json!({
+        "permission": "bash", "patterns": [long], "always": [long],
+    }));
+    let always = |ask: &AskShown| {
+        let mut choices = ask.choices.iter().filter(|choice| choice.id == "always");
+        choices.next().expect("it is offered").label.clone()
+    };
+    assert!(held(titled.clone()).says.contains("a Zt5title"));
+    assert!(always(&held(labelled.clone())).contains("a Zt5"));
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+
+    assert_eq!(held(titled).says, "***");
+    assert_eq!(always(&held(labelled)), "***");
+}
+
+#[test]
 fn the_host_is_given_the_asks_again_as_a_chat_tells_a_value() {
     let host = Scripted::new((0..20).map(|_| held()).collect());
     let asks = Arc::new(showing(vec![an_ask()]));
