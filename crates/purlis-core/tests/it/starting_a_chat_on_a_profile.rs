@@ -2213,39 +2213,6 @@ fn a_chat_from_a_phone_starts_on_a_runner_only_on_a_profile_that_keeps_the_promp
     assert!(why.contains("a profile that keeps them on"), "{why}");
 }
 
-#[test]
-fn the_notice_of_a_chat_another_chat_asked_for_says_what_its_runner_starts_it_with() {
-    purlis_core::unsteered!();
-    let plane = a_plane_whose_profile_asks_nobody();
-
-    let there = start::ready_for_a_runner_on(
-        &Start {
-            made: purlis_core::sandbox::Made::Asked {
-                how: purlis_core::sandbox::Asking::Dispatch,
-                from_a_phone: false,
-                above: Some(vec![None]),
-            },
-            ..plane.start("work")
-        },
-        plane.root(),
-        &purlis_core::harness_declaration::read(plane.root()),
-        &a_mac(),
-        &|_| true,
-    )
-    .expect("it starts");
-
-    let notice = there
-        .notices
-        .iter()
-        .find(|said| said.contains("--dangerously-skip-permissions"))
-        .unwrap_or_else(|| panic!("{:?}", there.notices));
-    assert!(
-        notice.contains("on the profile as it is written"),
-        "{notice}"
-    );
-    assert!(!notice.contains("started without it"), "{notice}");
-}
-
 /// A machine with no sandbox of its own refuses no phone's chat a pool's runner sandboxes
 /// (#9914), nor one such a chat asked for, and still refuses each where it would run itself.
 #[test]

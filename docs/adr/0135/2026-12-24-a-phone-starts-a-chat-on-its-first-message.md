@@ -28,10 +28,9 @@ for #9914. Client protocol 1.7 and session protocol 1.126.
   the person asks for from its tab in the window is the person's.
 - **It is attended.** The person who started it reads it and answers its asks on the phone. A task it
   asks for is unattended, as any task is.
-- **It runs with its harness's prompts on.** Words of its profile's command that switch them off are
-  left out at every start, as for a chat another chat asked for, and its tab says so. On a pool's
-  runner it starts on a profile that keeps the prompts on, and is refused on any other, with what to
-  do.
+- **It runs with its harness's prompts on**, wherever it runs. Words of its profile's command that
+  switch them off are left out at every start, as for a chat another chat asked for, and its tab says
+  so, or the start is refused with what to do.
 - **A runner's sandbox counts.** Where a pool's runner composes the chat, this machine's want of a
   sandbox refuses nothing: the runner sandboxes every chat it starts, or refuses it.
 - **A phone's starts are bounded**: two under way at once, five in a minute and twenty in an hour.

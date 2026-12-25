@@ -695,33 +695,24 @@ fn ready_given_on(
                 crate::shown::short(&profile.name),
                 named.join("; and with "),
             );
-            // A pool's runner starts a chat on its profile as it is written (`hoststart`). So a
-            // chat that came from a phone starts there on a profile that keeps the prompts on, and
-            // the tab of one another chat asked for says what its runner starts it with.
-            let on_a_runner = composed == Composed::OnARunner;
-            if on_a_runner && start.made.came_from_a_phone() {
+            // On a pool's runner a chat that came from a phone starts on a profile that keeps the
+            // prompts on (#9914).
+            if composed == Composed::OnARunner && start.made.came_from_a_phone() {
                 return Err(format!(
                     "Profile '{profile}' starts its harness with {named}, and a chat that came \
                      from your phone starts with its prompts on. Nothing was started. Start it on \
                      a profile that keeps them on."
                 ));
             }
-            notices.push(if on_a_runner {
-                format!(
-                    "Profile '{profile}' starts its harness with {named}. Its pool's runner \
-                     starts this chat on the profile as it is written."
-                )
+            let whose = if phones {
+                "a chat that came from your phone"
             } else {
-                let whose = if phones {
-                    "a chat that came from your phone"
-                } else {
-                    "a chat another chat asked for"
-                };
-                format!(
-                    "Profile '{profile}' starts its harness with {named}, and {whose} never runs \
-                     that way, so it started without it."
-                )
-            });
+                "a chat another chat asked for"
+            };
+            notices.push(format!(
+                "Profile '{profile}' starts its harness with {named}, and {whose} never runs \
+                 that way, so it started without it."
+            ));
         }
     }
     let standing = Standing::of(&here, root);

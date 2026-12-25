@@ -208,17 +208,8 @@ fn a_finished_task_of_a_phones_chat_is_reopened_in_the_sandbox_as_one_from_the_p
     assert!(recorded.from_a_phone, "and at every later start");
 }
 
-/// On this module's own profile `work`, which a chat runs on without the sandbox on every system.
-/// Where purlis wraps Claude Code its tasks are refused on that profile, and elsewhere they start in
-/// the sandbox: nowhere is the person asked about them.
-#[test]
-fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_only_in_it_and_nobody_is_asked() {
-    let plane = a_project_with_no_sandbox();
-    let host = Pretend::default();
-    let planes = planes_on(&host);
-    let id = planes.open(&plane.root);
-    let held = planes.held(&id).expect("held");
-    // The person's Restart without the sandbox, in the window, of a chat from their phone.
+/// A chat from the person's phone after their Restart without the sandbox, in the window: its number.
+fn a_phones_chat_restarted_without_the_sandbox(held: &Held) -> u32 {
     let start = purlis_core::start::Start {
         profile: Some("work".to_owned()),
         persona: Some("ops".to_owned()),
@@ -244,6 +235,20 @@ fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_only_in_it_and_n
         .start_ready(&phones, &ready, STARTING)
         .expect("it runs");
     assert!(held.chats().started_unsandboxed(chat));
+    chat
+}
+
+/// On this module's own profile `work`, which a chat runs on without the sandbox on every system.
+/// Where purlis wraps Claude Code its tasks are refused on that profile, and elsewhere they start in
+/// the sandbox: nowhere is the person asked about them.
+#[test]
+fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_only_in_it_and_nobody_is_asked() {
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let chat = a_phones_chat_restarted_without_the_sandbox(&held);
 
     let (said, told) = dispatch(&held, &id, &Tickets::default(), chat, None, "check a link");
 
@@ -256,5 +261,33 @@ fn a_task_of_a_phones_chat_restarted_without_the_sandbox_starts_only_in_it_and_n
     assert_eq!(told.is_none(), wrapped, "{said:?}");
     if let Some(task) = told {
         assert!(level_of(&held, task.session).is_some(), "in the sandbox");
+    }
+}
+
+/// The dispatch's own rule, whatever the pass-on's record holds of the asking chat: here that chat
+/// is written there as one the person started without the sandbox.
+#[test]
+fn a_dispatch_of_a_phones_chat_asks_nobody_about_the_sandbox_whatever_the_pass_on_has_of_it() {
+    use purlis_core::sandbox::passon::Standing;
+    let plane = a_project_with_no_sandbox();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let id = planes.open(&plane.root);
+    let held = planes.held(&id).expect("held");
+    let chat = a_phones_chat_restarted_without_the_sandbox(&held);
+    let pass_on = held.chats().pass_on();
+    pass_on.person_started(chat, Some("ops"));
+    assert_eq!(pass_on.standing(chat), Standing::Root, "written there");
+
+    let (said, told) = dispatch(&held, &id, &Tickets::default(), chat, None, "check a link");
+
+    assert!(
+        !matches!(said, Answer::HeldForTheSandbox { .. }),
+        "{said:?}"
+    );
+    assert_eq!(pass_on.question(chat), None, "nobody is asked");
+    if let Some(task) = told {
+        assert!(level_of(&held, task.session).is_some(), "in the sandbox");
+        assert_eq!(pass_on.standing(task.session), Standing::Neither);
     }
 }
