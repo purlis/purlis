@@ -10,14 +10,14 @@ use std::time::{Duration, Instant};
 use purlis_core::poollimits::{LimitId, Refused};
 use purlis_session_protocol::steps::{self, Cause, Moved, Now, StartId};
 
-use super::{Order, OutOfTime, Turn, Waited};
+use super::{HeldSlot, OutOfTime, Slot, Waited};
 use crate::hostedsessions::NotSent;
 
 const MIB: u64 = 1 << 20;
 
-fn held(order: &Arc<Order>) -> Turn {
-    match order.turn(|| None) {
-        Waited::Turn(turn) => turn,
+fn held(slot: &Arc<Slot>) -> HeldSlot {
+    match slot.turn(|| None) {
+        Waited::Held(turn) => turn,
         _ => panic!("the turn was free"),
     }
 }
@@ -25,23 +25,23 @@ fn held(order: &Arc<Order>) -> Turn {
 /// What a wait on another thread ended with, its turn let go of at once.
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
-    Turn,
+    Held,
     OutOfTime(OutOfTime),
     Stopped(NotSent),
 }
 
-/// A start that waits for `order`'s turn on a thread of its own, once it waits.
+/// A start that waits for `slot`'s turn on a thread of its own, once it waits.
 fn waits(
-    order: &Arc<Order>,
+    slot: &Arc<Slot>,
     stops: impl Fn() -> Option<NotSent> + Send + 'static,
 ) -> (StartId, mpsc::Receiver<Ended>) {
-    let (order, start) = (Arc::clone(order), StartId::mint());
+    let (slot, start) = (Arc::clone(slot), StartId::mint());
     let (ended, ends) = mpsc::channel();
     let of = start.clone();
     std::thread::spawn(move || {
         let _start = steps::starting(of);
-        let how = match order.turn(stops) {
-            Waited::Turn(_) => Ended::Turn,
+        let how = match slot.turn(stops) {
+            Waited::Held(_) => Ended::Held,
             Waited::OutOfTime(out) => Ended::OutOfTime(out),
             Waited::Stopped(why) => Ended::Stopped(why),
         };
@@ -81,24 +81,24 @@ fn out_of_time() -> OutOfTime {
 
 #[test]
 fn a_send_waits_for_the_one_that_goes_and_has_its_turn_after() {
-    let order = Arc::default();
-    let turn = held(&order);
-    let (_, one) = waits(&order, || None);
-    let (_, two) = waits(&order, || None);
+    let slot = Arc::default();
+    let turn = held(&slot);
+    let (_, one) = waits(&slot, || None);
+    let (_, two) = waits(&slot, || None);
     assert!(one.recv_timeout(Duration::from_millis(500)).is_err());
 
     drop(turn);
 
-    assert_eq!((ended(&one), ended(&two)), (Ended::Turn, Ended::Turn));
+    assert_eq!((ended(&one), ended(&two)), (Ended::Held, Ended::Held));
 }
 
 /// The second criterion of #10411: a waiting start says how far the other's send has got, each
 /// try of it, and when that send gives up.
 #[test]
 fn a_waiting_start_says_how_far_the_send_it_waits_on_has_got() {
-    let order = Arc::default();
-    let turn = held(&order);
-    let (start, ends) = waits(&order, || None);
+    let slot = Arc::default();
+    let turn = held(&slot);
+    let (start, ends) = waits(&slot, || None);
     assert_eq!(until(&start, |_| true).moved, None, "nothing goes yet");
 
     let moved = Moved::default();
@@ -116,40 +116,40 @@ fn a_waiting_start_says_how_far_the_send_it_waits_on_has_got() {
     until(&start, |now| now.moved == Some((MIB, 1086 * MIB)));
 
     drop(turn);
-    assert_eq!(ended(&ends), Ended::Turn);
+    assert_eq!(ended(&ends), Ended::Held);
 }
 
 /// The third criterion of #10411: the limit is the shared send's, so its running out is said to
 /// each start that waited, with the limit to raise; a start that comes after sends its own.
 #[test]
 fn a_whole_send_out_of_its_time_ends_the_starts_that_waited_on_it() {
-    let order = Arc::default();
-    let turn = held(&order);
-    let (_, one) = waits(&order, || None);
-    let (_, two) = waits(&order, || None);
+    let slot = Arc::default();
+    let turn = held(&slot);
+    let (_, one) = waits(&slot, || None);
+    let (_, two) = waits(&slot, || None);
 
     turn.ran_out(out_of_time());
     drop(turn);
 
     assert_eq!(ended(&one), Ended::OutOfTime(out_of_time()));
     assert_eq!(ended(&two), Ended::OutOfTime(out_of_time()));
-    drop(held(&order));
+    drop(held(&slot));
 }
 
 #[test]
-fn a_send_that_ended_otherwise_hands_the_next_its_turn() {
-    let order = Arc::default();
-    let turn = held(&order);
+fn a_start_is_not_ended_by_a_send_that_ran_out_before_it_waited() {
+    let slot = Arc::default();
+    let turn = held(&slot);
     turn.ran_out(out_of_time());
     drop(turn);
 
-    let turn = held(&order);
-    let (_, ends) = waits(&order, || None);
+    let turn = held(&slot);
+    let (_, ends) = waits(&slot, || None);
     drop(turn);
 
     assert_eq!(
         ended(&ends),
-        Ended::Turn,
+        Ended::Held,
         "it waited on no send that ran out"
     );
 }
@@ -166,12 +166,12 @@ fn a_wait_ends_at_its_own_cancel_or_its_own_links_end_and_the_send_goes_on() {
             ..NotSent::from("the link ended".to_owned())
         },
     ] {
-        let order = Arc::default();
-        let turn = held(&order);
+        let slot = Arc::default();
+        let turn = held(&slot);
         let (stop, stopped) = mpsc::channel::<()>();
         let stopped = std::sync::Mutex::new(stopped);
         let says = why.clone();
-        let (_, ends) = waits(&order, move || {
+        let (_, ends) = waits(&slot, move || {
             stopped
                 .lock()
                 .unwrap()
@@ -183,7 +183,7 @@ fn a_wait_ends_at_its_own_cancel_or_its_own_links_end_and_the_send_goes_on() {
         stop.send(()).unwrap();
 
         assert_eq!(ended(&ends), Ended::Stopped(why));
-        assert!(order.now().held.is_some(), "the send kept its turn");
+        assert!(slot.now().held.is_some(), "the send kept its turn");
         drop(turn);
     }
 }

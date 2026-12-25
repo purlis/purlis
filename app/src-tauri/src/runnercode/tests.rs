@@ -2877,10 +2877,7 @@ fn a_send_refused_for_history_below_a_cut_goes_beside_it_before_it_goes_whole() 
         sent
     };
 
-    assert_eq!(
-        sends(&below, 2),
-        [(1, Cut::Tips), (1, Cut::TipsBesideHeld)]
-    );
+    assert_eq!(sends(&below, 2), [(1, Cut::Tips), (1, Cut::TipsBesideHeld)]);
     assert_eq!(
         sends(&below, 3),
         [(1, Cut::Tips), (1, Cut::TipsBesideHeld), (0, Cut::Tips)]
@@ -2985,7 +2982,10 @@ fn chats_that_start_together_on_a_fresh_runner_cause_one_whole_send() {
         .collect();
     for (start, _) in &waiting {
         let now = once_it(start, |now| now.name == "code_wait" && now.moved.is_some());
-        assert_eq!(now.moved, whole.moved, "it says how far the other's has got");
+        assert_eq!(
+            now.moved, whole.moved,
+            "it says how far the other's has got"
+        );
         assert!(now.left.is_some(), "and when that gives up");
     }
     world.taken.let_go();
@@ -3000,8 +3000,9 @@ fn chats_that_start_together_on_a_fresh_runner_cause_one_whole_send() {
         assert_eq!(&held, tip, "{branch}");
     }
     let went = world.taken.bundles.lock().unwrap()[before..].to_vec();
-    let (whole, differences): (Vec<u64>, Vec<u64>) =
-        went.iter().partition(|bytes| **bytes >= SHARED_BYTES as u64);
+    let (whole, differences): (Vec<u64>, Vec<u64>) = went
+        .iter()
+        .partition(|bytes| **bytes >= SHARED_BYTES as u64);
     assert_eq!(whole.len(), 1, "one whole send: {went:?}");
     assert!(
         differences.iter().all(|bytes| *bytes < 64 << 10),
@@ -3017,17 +3018,23 @@ fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
     let branches = world.sibling_branches(1);
     world.sessions.hold_with_the_code().expect("held");
     let (link, project) = world.sessions.link_in_a_test().expect("held");
-    let waited = std::time::Duration::from_secs(3);
+    let waited = std::time::Duration::from_secs(6);
 
     let mut started = None;
-    super::in_turn(&link, &project, "workspaces/app/web", super::not_sent, |_| {
-        let (start, sending) = world.starts_sending(&branches[0].0);
-        once_it(&start, |now| now.name == "code_wait");
-        std::thread::sleep(waited);
-        world.taken.hold();
-        started = Some((start, sending));
-        Ok(())
-    })
+    super::in_turn(
+        &link,
+        &project,
+        "workspaces/app/web",
+        super::not_sent,
+        |_| {
+            let (start, sending) = world.starts_sending(&branches[0].0);
+            once_it(&start, |now| now.name == "code_wait");
+            std::thread::sleep(waited);
+            world.taken.hold();
+            started = Some((start, sending));
+            Ok(())
+        },
+    )
     .expect("the turn was free");
     let (start, sending) = started.expect("it started");
 
@@ -3036,4 +3043,56 @@ fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
     world.taken.let_go();
     sending.join().unwrap().expect("sent");
     assert!(spent < waited, "{spent:?} of its time was gone as it began");
+}
+
+/// #10411: **a whole send that hits the pool's Longest code send ends the start that waited on
+/// it**, which sends nothing and offers the same raise; one that failed on no limit, as where its
+/// link stayed down, hands the next its turn.
+#[test]
+fn a_start_waiting_on_a_whole_send_that_hits_the_limit_ends_with_it_and_offers_the_raise() {
+    use crate::hostedsessions::NotSent;
+    use purlis_core::codelink::Cut;
+    use purlis_core::poollimits::{self, LimitId};
+    let world = World::new();
+    world.sessions.hold_with_the_code().expect("held");
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    let rel = "workspaces/app/web";
+    let hit = LimitId::CodeSendTime.limit().waited(20, None);
+
+    // What the other start's send says, and what the start that waited on it then gets.
+    let waits_on = |other: &dyn Fn() -> NotSent| {
+        let start = purlis_session_protocol::steps::StartId::mint();
+        std::thread::scope(|threads| {
+            let mut waiting = None;
+            let ended = super::in_turn(&link, &project, rel, super::not_sent, |turn| {
+                let of = start.clone();
+                let (link, project) = (&link, &project);
+                waiting = Some(threads.spawn(move || {
+                    let _start = purlis_session_protocol::steps::starting(of);
+                    poollimits::attempt(|| {
+                        super::in_turn(link, project, rel, super::not_sent, |_| Ok(()))
+                    })
+                }));
+                once_it(&start, |now| now.name == "code_wait");
+                super::sent_in_turn(turn, &[], Cut::Tips, |_, _| Err::<(), _>(other()))
+                    .map_err(String::from)
+            });
+            assert!(ended.is_err());
+            waiting.expect("it started").join().unwrap()
+        })
+    };
+
+    let (ended, refused) = waits_on(&|| NotSent {
+        refused: true,
+        code: "out_of_time".to_owned(),
+        ..NotSent::from(poollimits::hit_on("lab", hit))
+    });
+    let said = ended.expect_err("it would run out the same way");
+    assert!(said.contains("another chat was sending it"), "{said}");
+    assert!(said.contains(&hit.said()), "{said}");
+    let refused = refused.expect("the limit to raise");
+    assert_eq!((refused.pool.as_str(), refused.hits), ("lab", vec![hit]));
+
+    let (ended, refused) = waits_on(&|| NotSent::from("the link is down".to_owned()));
+    assert_eq!((ended, refused), (Ok(()), None), "it has its turn");
 }

@@ -14,7 +14,8 @@
 //! - **A whole send that ran out of that time ends the starts that waited on it**, in its words
 //!   and with its limit: each would send the same code whole and run out the same way. A send that
 //!   ended any other way, or that carried a difference alone, hands the next its turn.
-//! - **A wait ends at once** at its own person's Cancel, or where its own link is over.
+//! - **A wait ends** at its own person's Cancel, or where its own link is over, looked at every
+//!   [`LOOKS_EVERY`].
 
 use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, Weak};
@@ -30,7 +31,7 @@ const LOOKS_EVERY: Duration = Duration::from_millis(200);
 
 /// **A repository on a runner**: what one send at a time is for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(super) struct Of {
+pub(super) struct RepoThere {
     /// The runner, by its pool, its name and the key its host proved.
     pub(super) runner: String,
     /// The project, by its id.
@@ -39,15 +40,16 @@ pub(super) struct Of {
     pub(super) rel: String,
 }
 
-/// The order of one repository's sends.
+/// The one place there is for a send of a repository to a runner: held by one send at a time, and
+/// waited for by the others, in no order between them.
 #[derive(Default)]
-pub(super) struct Order {
-    now: Mutex<Now>,
+pub(super) struct Slot {
+    now: Mutex<SlotState>,
     freed: Condvar,
 }
 
 #[derive(Default)]
-struct Now {
+struct SlotState {
     /// The number the last turn was given.
     last: u64,
     /// The turn held, and the try of a send it is on.
@@ -76,27 +78,27 @@ pub(super) struct OutOfTime {
 
 /// How a wait for a turn ended.
 pub(super) enum Waited {
-    Turn(Turn),
+    Held(HeldSlot),
     OutOfTime(OutOfTime),
     /// The start's own Cancel, or its own link's end.
     Stopped(NotSent),
 }
 
-/// The order of the repository `of`, shared by every send of it while any is held or waited for.
-pub(super) fn order_of(of: Of) -> Arc<Order> {
-    static ORDERS: std::sync::LazyLock<Mutex<HashMap<Of, Weak<Order>>>> =
+/// The slot of the repository `of`, shared by every send of it while any is held or waited for.
+pub(super) fn slot_of(of: RepoThere) -> Arc<Slot> {
+    static SLOTS: std::sync::LazyLock<Mutex<HashMap<RepoThere, Weak<Slot>>>> =
         std::sync::LazyLock::new(Mutex::default);
-    let mut orders = ORDERS.lock().unwrap_or_else(PoisonError::into_inner);
-    orders.retain(|_, order| order.strong_count() > 0);
-    if let Some(order) = orders.get(&of).and_then(Weak::upgrade) {
-        return order;
+    let mut slots = SLOTS.lock().unwrap_or_else(PoisonError::into_inner);
+    slots.retain(|_, slot| slot.strong_count() > 0);
+    if let Some(slot) = slots.get(&of).and_then(Weak::upgrade) {
+        return slot;
     }
-    let order = Arc::default();
-    orders.insert(of, Arc::downgrade(&order));
-    order
+    let slot = Arc::default();
+    slots.insert(of, Arc::downgrade(&slot));
+    slot
 }
 
-impl Order {
+impl Slot {
     /// **This send's turn**, waited for where another holds it, until `stops` says why not.
     pub(super) fn turn(self: &Arc<Self>, stops: impl Fn() -> Option<NotSent>) -> Waited {
         let mut now = self.now();
@@ -117,8 +119,8 @@ impl Order {
                 }
                 now.last += 1;
                 now.held = Some((now.last, None));
-                return Waited::Turn(Turn(Shown {
-                    order: Arc::clone(self),
+                return Waited::Held(HeldSlot(Shown {
+                    slot: Arc::clone(self),
                     number: now.last,
                 }));
             };
@@ -154,7 +156,7 @@ impl Order {
         }
     }
 
-    fn now(&self) -> MutexGuard<'_, Now> {
+    fn now(&self) -> MutexGuard<'_, SlotState> {
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
@@ -182,9 +184,9 @@ impl Waiting {
 }
 
 /// **A repository's turn, held**: the next send goes as this is dropped.
-pub(crate) struct Turn(Shown);
+pub(crate) struct HeldSlot(Shown);
 
-impl Turn {
+impl HeldSlot {
     /// What tells those that wait how far this turn's send has got.
     pub(super) fn shown(&self) -> Shown {
         self.0.clone()
@@ -193,21 +195,21 @@ impl Turn {
     /// **This turn's send carried the repository whole and ran out of its time**: said to each
     /// start that waited on it, which then sends nothing.
     pub(super) fn ran_out(&self, out: OutOfTime) {
-        self.0.order.now().out_of_time = Some((self.0.number, out));
+        self.0.slot.now().out_of_time = Some((self.0.number, out));
     }
 }
 
-impl Drop for Turn {
+impl Drop for HeldSlot {
     fn drop(&mut self) {
-        self.0.order.now().held = None;
-        self.0.order.freed.notify_all();
+        self.0.slot.now().held = None;
+        self.0.slot.freed.notify_all();
     }
 }
 
 /// **Where a send says how far it has got**, for those that wait on it.
 #[derive(Clone)]
 pub(crate) struct Shown {
-    order: Arc<Order>,
+    slot: Arc<Slot>,
     number: u64,
 }
 
@@ -215,7 +217,7 @@ impl Shown {
     /// A try of the send begins: it moves `of` bytes, counted in `moved`, and is given up
     /// `within` from now.
     pub(crate) fn goes(&self, moved: &Moved, of: u64, within: Duration) {
-        let mut now = self.order.now();
+        let mut now = self.slot.now();
         if let Some((_, going)) = now.held.as_mut().filter(|held| held.0 == self.number) {
             *going = Some(Going {
                 at: going.as_ref().map_or(0, |before| before.at + 1),

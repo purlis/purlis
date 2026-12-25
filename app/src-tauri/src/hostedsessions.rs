@@ -2013,7 +2013,8 @@ pub(crate) struct NotSent {
     pub(crate) code: String,
     /// Every byte of it had gone to the host when it failed.
     pub(crate) went: bool,
-    /// The commits a runner that refused it said it lacks (`missing_base`, 1.109), if any.
+    /// The commits its refusal is about: what the runner said it lacks (`missing_base`, 1.109), or
+    /// what this window knows it does where it was sent no bundle (#10411).
     pub(crate) lacks: Vec<String>,
 }
 
@@ -6080,7 +6081,7 @@ impl HostedSessions {
     /// [`Self::sends_the_code`], on the turn of the project's own repository.
     fn sends_the_code_on(
         &self,
-        turn: &crate::runnercode::Turn,
+        turn: &crate::runnercode::HeldSlot,
         link: &Arc<HostLink>,
         project: &str,
     ) -> Result<(), String> {

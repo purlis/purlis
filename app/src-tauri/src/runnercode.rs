@@ -48,7 +48,7 @@ pub(crate) use forge::Asks as ForgeAsks;
 pub(crate) use toolarge::notices as too_large_to_fetch;
 #[cfg(test)]
 pub(crate) use toolarge::refused_for_tests;
-pub(crate) use turns::{Shown, Turn};
+pub(crate) use turns::{HeldSlot, Shown};
 
 use purlis_core::codelink::kept;
 use purlis_session_protocol::code::SendId;
@@ -330,15 +330,15 @@ pub(crate) fn in_turn<T>(
     project: &str,
     rel: &str,
     said: impl Fn(&str, &NotSent) -> String,
-    work: impl FnOnce(&Turn) -> Result<T, String>,
+    work: impl FnOnce(&HeldSlot) -> Result<T, String>,
 ) -> Result<T, String> {
-    let order = turns::order_of(turns::Of {
+    let slot = turns::slot_of(turns::RepoThere {
         runner: link.kept_for().to_owned(),
         project: project.to_owned(),
         rel: rel.to_owned(),
     });
-    match order.turn(|| link.stops_a_wait()) {
-        turns::Waited::Turn(turn) => work(&turn),
+    match slot.turn(|| link.stops_a_wait()) {
+        turns::Waited::Held(turn) => work(&turn),
         turns::Waited::Stopped(why) => Err(said(rel, &why)),
         turns::Waited::OutOfTime(out) => {
             // This start is refused on that limit as the send it waited on was.
@@ -355,10 +355,12 @@ pub(crate) fn in_turn<T>(
 }
 
 /// **[`whole_if_refused`], offering only the limits of the send that answers**, and told to those
-/// that waited on `turn` where it went whole and `budget` ran out.
+/// that waited on `turn` where it went whole and hit the pool's Longest code send. That limit is
+/// read as the one it hit, never from a clock here: a runner held to whole seconds may say so
+/// first, and a send whose link stayed down to the end hit none, which others' links need not
+/// share.
 fn sent_in_turn<T>(
-    turn: &Turn,
-    budget: &std::cell::RefCell<Budget>,
+    turn: &HeldSlot,
     have: &[String],
     cut: Cut,
     mut once: impl FnMut(&[String], Cut) -> Result<T, NotSent>,
@@ -374,10 +376,13 @@ fn sent_in_turn<T>(
     if let Some(hit) = &hit {
         purlis_core::poollimits::hits_on(&hit.pool, &hit.hits);
     }
+    let out_of_time = hit.as_ref().is_some_and(|hit| {
+        let limit = purlis_core::poollimits::LimitId::CodeSendTime;
+        hit.hits.iter().any(|one| one.limit == limit)
+    });
     if let Err(why) = &answered
         && whole
-        && !why.cancelled
-        && budget.borrow().is_spent(Instant::now())
+        && out_of_time
     {
         turn.ran_out(turns::OutOfTime {
             why: why.why.clone(),
@@ -655,7 +660,7 @@ pub(crate) fn send(
 
 /// [`send`], on the repository's `turn`.
 pub(crate) fn send_on(
-    turn: &Turn,
+    turn: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -667,7 +672,7 @@ pub(crate) fn send_on(
     drops_pending(link);
     let mut have = have_of(link, project, rel, sent);
     forge::first(link, project, root, rel, &repo, None, &mut have);
-    let budget = std::cell::RefCell::new(budget_of(link));
+    let mut budget = budget_of(link);
     let mut carried = Vec::new();
     let once = |have: &[String], cut: Cut| -> Result<(Vec<Ref>, Vec<String>), NotSent> {
         let scratch = scratch()?;
@@ -689,8 +694,7 @@ pub(crate) fn send_on(
             };
             let bundle = bundle_at.as_deref();
             let id = naming.as_ref().map(resume::Naming::id);
-            let mut left = budget.borrow_mut();
-            let landed = tried(link, project, rel, &mut left, &refs, |left| {
+            let landed = tried(link, project, rel, &mut budget, &refs, |left| {
                 let checkout = Some(checkout.clone());
                 let named = resume::next(&mut naming, link)?;
                 let shown = Some(turn.shown());
@@ -715,17 +719,20 @@ pub(crate) fn send_on(
                 said
             })
         });
-        // The host's own words, kept as its refusal where it was one: that alone decides a send
-        // made again whole. Its cause and a Cancel are said already, on the step's line
-        // (`send_in_its_step`) and in its words, so nothing here carries them (#8498), but
-        // whether it had all gone to the runner, which may have taken it (#8527, #8550): that is
-        // said once, by [`not_sent`].
+        // The host's own words, kept as its refusal where it was one, with its code and what it
+        // lacks: those alone decide a send made again. Its cause and a Cancel are said already, on
+        // the step's line (`send_in_its_step`) and in its words, so nothing here carries them
+        // (#8498), but whether it had all gone to the runner, which may have taken it (#8527,
+        // #8550): that is said once, by [`not_sent`].
         sent.map_err(|why| {
             let host = not_sent.take();
             NotSent {
                 refused: host.as_ref().is_some_and(|host| host.refused),
                 reached: host.as_ref().is_some_and(|host| host.reached),
-                cancelled: host.as_ref().is_some_and(|host| host.cancelled),
+                code: host
+                    .as_ref()
+                    .map(|host| host.code.clone())
+                    .unwrap_or_default(),
                 lacks: host.map(|host| host.lacks).unwrap_or_default(),
                 ..NotSent::from(why.to_string())
             }
@@ -734,7 +741,7 @@ pub(crate) fn send_on(
     // A send that leaves out what the runner held last may be refused where the runner no
     // longer holds it: that send is made again whole, and what the runner held is not known
     // after a send that failed, so the next one asks it ([`have_of`]).
-    let answered = sent_in_turn(turn, &budget, &have, link.cut(), once);
+    let answered = sent_in_turn(turn, &have, link.cut(), once);
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
         not_sent(rel, &why)
@@ -822,7 +829,7 @@ fn send_committed(
 /// [`send_committed`], on the repository's `turn`.
 #[allow(clippy::too_many_arguments)]
 fn send_committed_on(
-    turn: &Turn,
+    turn: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -833,9 +840,9 @@ fn send_committed_on(
 ) -> Result<(), String> {
     let mut have = have_of(link, project, rel, sent);
     forge::first(link, project, root, rel, repo, Some(branch), &mut have);
-    let budget = std::cell::RefCell::new(budget_of(link));
+    let mut budget = budget_of(link);
     let mut carried = Vec::new();
-    let held = sent_in_turn(turn, &budget, &have, link.cut(), |have, cut| {
+    let held = sent_in_turn(turn, &have, link.cut(), |have, cut| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
         codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), cut)
@@ -847,8 +854,7 @@ fn send_committed_on(
                 carried.clone_from(&refs);
                 let shallow = bundled.shallow;
                 let mut naming = naming(link, bundle);
-                let mut left = budget.borrow_mut();
-                tried(link, project, rel, &mut left, &refs, |left| {
+                tried(link, project, rel, &mut budget, &refs, |left| {
                     let named = resume::next(&mut naming, link)?;
                     let shown = Some(turn.shown());
                     let this = ThisTry { named, left, shown };
@@ -935,7 +941,7 @@ pub(crate) fn move_workspace_to(
 
 /// [`move_workspace_to`]'s move of the clone at `rel`, on its `turn`.
 fn move_clone_on(
-    turn: &Turn,
+    turn: &HeldSlot,
     link: &HostLink,
     project: &str,
     root: &Path,
@@ -945,10 +951,10 @@ fn move_clone_on(
     let repo = folder_of(root, rel)?;
     let leave_out = leave_out_of(root, rel)?;
     let have = have_of(link, project, rel, sent);
-    let budget = std::cell::RefCell::new(budget_of(link));
+    let mut budget = budget_of(link);
     let mut carried = Vec::new();
     // A move's bundle is never cut: its work is taken over by its history.
-    let moved = sent_in_turn(turn, &budget, &have, Cut::Whole, |have, _| {
+    let moved = sent_in_turn(turn, &have, Cut::Whole, |have, _| {
         let scratch = scratch()?;
         let into = scratch.path().join("work.bundle");
         codelink::work_of(&repo, scratch.path(), &leave_out)
@@ -962,8 +968,7 @@ fn move_clone_on(
                 let refs = code_refs(refs);
                 carried.clone_from(&refs);
                 let mut naming = naming(link, bundle);
-                let mut left = budget.borrow_mut();
-                let held = tried(link, project, rel, &mut left, &refs, |left| {
+                let held = tried(link, project, rel, &mut budget, &refs, |left| {
                     let checkout = checkout.clone();
                     let named = resume::next(&mut naming, link)?;
                     let shown = Some(turn.shown());

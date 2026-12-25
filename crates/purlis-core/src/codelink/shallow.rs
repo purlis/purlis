@@ -100,8 +100,13 @@ pub(super) fn bundle_as(
         .collect();
     match cut {
         _ if held.is_empty() => tips(repo, refs, into, scratch),
-        Cut::TipsBesideHeld => beside_held(repo, refs, &held, into, scratch),
-        Cut::Whole | Cut::Tips => whole(),
+        // What this clone cannot be cut from so (one whose own objects are borrowed in a way git
+        // does not follow twice) still goes, cut from its tips alone.
+        Cut::TipsBesideHeld => beside_held(repo, refs, &held, into, scratch).or_else(|why| {
+            tracing::warn!("purlis: the tips are cut with all their files: {why}");
+            tips(repo, refs, into, scratch)
+        }),
+        _ => whole(),
     }
 }
 
@@ -120,13 +125,23 @@ fn beside_held(
     into: &Path,
     scratch: &Path,
 ) -> Result<(Bundled, Vec<String>), Refused> {
-    let apart = scratch.join("beside.git");
+    in_a_repository_apart(scratch, |apart| {
+        beside_held_in(repo, apart, refs, held, into)
+    })
+}
+
+/// `cuts`, in a bare repository made in `scratch` and removed after.
+fn in_a_repository_apart<T>(
+    scratch: &Path,
+    cuts: impl FnOnce(&Path) -> Result<T, Refused>,
+) -> Result<T, Refused> {
+    let apart = scratch.join("tips.git");
     let _ = std::fs::remove_dir_all(&apart);
     let made = run(scratch, &["init", "--quiet", "--bare", &text_of(&apart)?])?;
     if !made.ok() {
         return Err(git_failed("make a repository to cut the tips in", &made));
     }
-    let answer = beside_held_in(repo, &apart, refs, held, into);
+    let answer = cuts(&apart);
     let _ = std::fs::remove_dir_all(&apart);
     answer
 }
@@ -220,15 +235,7 @@ fn tips(
     into: &Path,
     scratch: &Path,
 ) -> Result<(Bundled, Vec<String>), Refused> {
-    let apart = scratch.join("tips.git");
-    let _ = std::fs::remove_dir_all(&apart);
-    let made = run(scratch, &["init", "--quiet", "--bare", &text_of(&apart)?])?;
-    if !made.ok() {
-        return Err(git_failed("make a repository to cut the tips in", &made));
-    }
-    let answer = tips_in(repo, &apart, refs, into);
-    let _ = std::fs::remove_dir_all(&apart);
-    answer
+    in_a_repository_apart(scratch, |apart| tips_in(repo, apart, refs, into))
 }
 
 /// [`tips`], in the repository made at `apart`.
