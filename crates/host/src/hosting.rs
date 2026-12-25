@@ -55,6 +55,10 @@
 mod of_phone_reads;
 mod of_phone_screens;
 mod of_phones;
+#[cfg(target_os = "linux")]
+mod taking_over;
+#[cfg(target_os = "linux")]
+pub use taking_over::{Restarting, ToTakeOver};
 
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -288,6 +292,14 @@ pub trait Run: Send + Sync + 'static {
     fn end_what_was_left(&self, left: &Started) {
         let _ = left;
     }
+
+    /// **Runs on a program the last host started** (#10269), or says why it cannot: what runs no
+    /// terminal of its own takes none over.
+    #[cfg(target_os = "linux")]
+    fn take_over(&self, left: ToTakeOver) -> Result<Arc<dyn Running>, String> {
+        let _ = left;
+        Err("this host takes over no program of another's".into())
+    }
 }
 
 /// A program the host runs, as the host drives it. Each call that can wait on the program
@@ -299,6 +311,23 @@ pub trait Running: Send + Sync + 'static {
     fn resize(&self, size: Size) -> Result<(), String>;
     /// What a view of it attaches to.
     fn source(&self) -> Arc<dyn Source>;
+    /// One more descriptor of its terminal, for whoever is to keep it past this process
+    /// (#10269); none where it has none.
+    #[cfg(target_os = "linux")]
+    fn to_keep(&self) -> Option<std::os::fd::OwnedFd> {
+        None
+    }
+    /// The size of its terminal now, where it says.
+    fn size(&self) -> Option<Size> {
+        None
+    }
+    /// It is asked to draw its whole screen again, as a terminal's resize asks it.
+    fn draw_again(&self) {}
+    /// What draws its terminal on a blank one, with what it keeps above the screen where
+    /// `history` says; nothing where it has none.
+    fn drawn(&self, _history: bool) -> Vec<u8> {
+        Vec::new()
+    }
     /// What a view of `kind` attaches to, as `role`, at most `rate` frames a second where it
     /// says, its frames read as `reads` says its link reads them (frames that name what they
     /// show, 1.14; the page's origin, 1.35); `None` when it has no view of that kind. A
@@ -479,6 +508,22 @@ impl Run for Terminals {
         Ok(Arc::new(Terminal(Arc::new(session))))
     }
 
+    #[cfg(target_os = "linux")]
+    fn take_over(&self, left: ToTakeOver) -> Result<Arc<dyn Running>, String> {
+        let size = purlis_terminal::session::size_of(&left.terminal)
+            .map_err(|why| format!("its terminal could not be read: {why}"))?;
+        let engine = AlacrittyEngine::new(size, SCROLLBACK as usize);
+        let session = Session::take_over(
+            left.terminal,
+            left.program,
+            Box::new(engine),
+            &left.drawn,
+            left.ends_strays,
+        )
+        .map_err(|why| why.to_string())?;
+        Ok(Arc::new(Terminal(Arc::new(session))))
+    }
+
     /// A terminal's program leads a session of its own, so its process group's id is its pid,
     /// and the group holds what it started that did not leave on purpose. The group is killed
     /// only while its leader is the very process that was started, by the kernel's word on when
@@ -534,6 +579,31 @@ impl Running for Terminal {
 
     fn source(&self) -> Arc<dyn Source> {
         Arc::new(TerminalSource(Arc::clone(&self.0), None))
+    }
+
+    #[cfg(target_os = "linux")]
+    fn to_keep(&self) -> Option<std::os::fd::OwnedFd> {
+        self.0.terminal_to_keep().ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn size(&self) -> Option<Size> {
+        purlis_terminal::session::size_of(self.0.terminal_to_keep().ok()?).ok()
+    }
+
+    #[cfg(target_os = "linux")]
+    fn draw_again(&self) {
+        let session = Arc::clone(&self.0);
+        let asked = std::thread::Builder::new()
+            .name("purlisd-draws-again".into())
+            .spawn(move || session.draw_again());
+        if let Err(why) = asked {
+            crate::say(&format!("a program was not asked to draw again: {why}"));
+        }
+    }
+
+    fn drawn(&self, history: bool) -> Vec<u8> {
+        self.0.drawn((!history).then_some(0))
     }
 
     fn paged_view(&self, history: u32) -> Option<(Arc<dyn Source>, Older)> {
@@ -663,6 +733,9 @@ struct Inner {
     /// What writes the event log and keeps a program's end (#2003): nothing until the binary
     /// gives one ([`Hosting::recording_with`]).
     record: OnceLock<Box<dyn Record>>,
+    /// What has its programs kept past it (#10269): nothing until the binary gives one.
+    #[cfg(target_os = "linux")]
+    keeping: OnceLock<taking_over::Keeping>,
     /// Where each program is written down as it starts and as it ends, so the next host
     /// settles what this one leaves running if it is killed outright (#2007): in the host's own
     /// folder, for a host kept there; none for a host kept in memory only (a test's).
@@ -865,6 +938,16 @@ struct Confinement {
     confining: Arc<dyn Confining>,
     /// The plan it was started from, as the window sent it (#2006).
     plan: session::ConfinePlan,
+    /// What else it was started from, for the next host to start it again (#10269): read on
+    /// Linux alone, where a host's programs may outlive it.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    asks: bool,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    lifted: Vec<String>,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    planned: Planned,
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    alone: Vec<u16>,
     /// The relayed window that made it or started its chat, by its relaying host's name for
     /// it (#2511): what takes it back after a re-link. None for any other: the host's own
     /// window's, or one made or composed for a link that named no window.
@@ -1161,11 +1244,28 @@ struct Hosted {
     /// #7729, R11): kept for a window that takes it back after it restarted, and on its host
     /// record line. Never from anything the chat sent; none for a start this host composed.
     start_policy: Option<String>,
+    /// What only its start knew of it that the next host needs (#10269): none for a browser,
+    /// which ends with its host.
+    #[cfg(target_os = "linux")]
+    begun: Option<taking_over::Begun>,
+}
+
+/// A program whose end is to be settled ([`Hosting::settle_its_end`]).
+struct Ending {
+    program: String,
+    run: Option<String>,
+    at: HeldAt,
+    number: u32,
+    process: Option<u32>,
+    a_probe: bool,
+    channel: Option<Arc<dyn Channel>>,
+    stopping: Arc<Mutex<Option<Stopped>>>,
+    end_kept: Arc<AtomicBool>,
 }
 
 /// **Who opened a hosted program** (#2050): a link of this host's own (its window), or a link
 /// between hosts, for the window it named (none where it named none).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum OpenedBy {
     ThisHost,
     Relayed(Option<String>),
@@ -1400,6 +1500,8 @@ impl Hosting {
                 hear: Box::new(hear),
                 browsers: Box::new(NoBrowsers),
                 record: OnceLock::new(),
+                #[cfg(target_os = "linux")]
+                keeping: OnceLock::new(),
                 host_record,
                 state: Mutex::default(),
                 starting_a_saver: Mutex::new(()),
@@ -2587,6 +2689,32 @@ impl Hosting {
         chats
     }
 
+    /// The hook channel of the project at `at`, opened; none where the host hears no hooks, or it
+    /// could not be opened, which is said.
+    fn opened_channel(&self, at: &HeldAt) -> Option<Arc<dyn Channel>> {
+        match self
+            .inner
+            .hear
+            .open(&at.project, &at.path, self.handing_on(at))
+        {
+            Ok(channel) => {
+                if let Some(channel) = &channel {
+                    channel.windows_linked(self.windows_linked_now());
+                }
+                channel
+            }
+            Err(why) => {
+                crate::say(&format!(
+                    "project {} at {}: its hooks are not heard, so its chats' states and \
+                     asks will not reach the window: {why}",
+                    at.project,
+                    at.path.display()
+                ));
+                None
+            }
+        }
+    }
+
     fn hold(&self, project: String, path: String, peer: &Peer) -> Result<Answer, Refusal> {
         let given = if path.is_empty() {
             // Where this host keeps it (1.34, #2046), made there if it is not.
@@ -2636,27 +2764,7 @@ impl Hosting {
         if !state.projects.contains_key(&at) {
             // Opened under the hold, so two holds of a place never open two channels on one
             // socket. Opening binds a socket: no wait on anything else.
-            let channel = match self
-                .inner
-                .hear
-                .open(&at.project, &at.path, self.handing_on(&at))
-            {
-                Ok(channel) => {
-                    if let Some(channel) = &channel {
-                        channel.windows_linked(self.windows_linked_now());
-                    }
-                    channel
-                }
-                Err(why) => {
-                    crate::say(&format!(
-                        "project {} at {}: its hooks are not heard, so its chats' states and \
-                         asks will not reach the window: {why}",
-                        at.project,
-                        at.path.display()
-                    ));
-                    None
-                }
-            };
+            let channel = self.opened_channel(&at);
             state.projects.insert(
                 at.clone(),
                 Held {
@@ -2962,6 +3070,8 @@ impl Hosting {
         if let (Some(reporting), Some(launch)) = (&reporting, start.launch.as_mut()) {
             launch.reporting = Some(reporting.clone());
         }
+        #[cfg(target_os = "linux")]
+        let token = reporting.as_ref().map(|reporting| reporting.token.clone());
         // On every way it fails, nothing runs in its confinement: that ends with the start.
         let forget = |channel: &Option<Arc<dyn Channel>>| {
             if let Some(channel) = channel {
@@ -3109,6 +3219,26 @@ impl Hosting {
                 sandboxed: !matches!(sandbox, session::RunSandbox::Off),
             });
         }
+        // The same, for the next host to say of it (#10269).
+        #[cfg(target_os = "linux")]
+        let in_its_branch_folder = start
+            .branch_folder
+            .as_ref()
+            .zip(cwd.clone())
+            .filter(|_| self.keeps_programs())
+            .map(|(made, folder)| taking_over::InItsBranchFolder {
+                folder,
+                persona: start.persona.clone(),
+                env: spec
+                    .env
+                    .iter()
+                    .filter_map(|(name, value)| {
+                        Some((name.to_str()?.to_owned(), value.to_str()?.to_owned()))
+                    })
+                    .collect(),
+                name: made.name.clone(),
+                email: made.email.clone(),
+            });
         // Starting a program opens a terminal and forks: off the runtime.
         let hosting = self.clone();
         let running = match tokio::task::spawn_blocking(move || hosting.inner.run.run(spec)).await {
@@ -3132,6 +3262,19 @@ impl Hosting {
         let stopping: Arc<Mutex<Option<Stopped>>> = Arc::default();
         let end_kept = Arc::new(AtomicBool::new(false));
         let ends_with_its_window = start.ends_with_its_window && peer.scope() == Scope::LocalUi;
+        let noted = Started {
+            program: program.clone(),
+            project: start.project.clone(),
+            project_path: at.path.clone(),
+            number,
+            run: start.run.clone(),
+            process,
+            process_started: running.process_started(),
+            boot: crate::hostrecord::this_boot(),
+            sandbox: Some(sandbox.clone()),
+            ends_strays,
+            policy: start_policy.clone(),
+        };
         let listed = 'listed: {
             let mut state = self.state();
             // The host is ending every program as it stops (#6700): this one, started as it
@@ -3177,6 +3320,12 @@ impl Hosting {
                         .as_ref()
                         .and_then(|launch| launch.pools_held.clone()),
                     start_policy: start_policy.clone(),
+                    #[cfg(target_os = "linux")]
+                    begun: Some(taking_over::Begun {
+                        started: noted.clone(),
+                        token: token.clone(),
+                        branch_folder: in_its_branch_folder,
+                    }),
                 },
             );
             Some(windowless)
@@ -3192,19 +3341,7 @@ impl Hosting {
         // Written down before the start is answered, so a host killed from here on leaves it
         // for the next to settle (#2007).
         if let Some(host_record) = &self.inner.host_record {
-            host_record.started(Started {
-                program: program.clone(),
-                project: start.project.clone(),
-                project_path: at.path.clone(),
-                number,
-                run: start.run.clone(),
-                process,
-                process_started: running.process_started(),
-                boot: crate::hostrecord::this_boot(),
-                sandbox: Some(sandbox.clone()),
-                ends_strays,
-                policy: start_policy.clone(),
-            });
+            host_record.started(noted);
         }
         // A stop thrown while this one was being started: it is listed by now, so either the
         // stop's sweep reached it or this check sees the switch thrown.
@@ -3213,10 +3350,72 @@ impl Hosting {
             let ending = Arc::clone(&running);
             let _ = tokio::task::spawn_blocking(move || ending.stop()).await;
         }
+        self.settle_its_end(
+            &running,
+            Ending {
+                program: program.clone(),
+                run: start.run.clone(),
+                at: at.clone(),
+                number,
+                process,
+                a_probe: is_a_probe(start.kind),
+                channel: channel.clone(),
+                stopping: Arc::clone(&stopping),
+                end_kept,
+            },
+        );
+        #[cfg(target_os = "linux")]
+        if self.keeps_programs() {
+            // Before the start is answered, as its host record line is.
+            let (hosting, program) = (self.clone(), program.clone());
+            let _ = tokio::task::spawn_blocking(move || hosting.keep_as_it_is_now(&program)).await;
+        }
+        if windowless {
+            self.end_what_ends_with_its_window().await;
+        }
+        // Where the confinement composed for it is, where the start named one to this link and
+        // its composition started one (#2407).
+        let confined = start.confinement.as_ref().and_then(|id| {
+            let state = self.state();
+            state
+                .confinements
+                .get(id)
+                .filter(|held| held.owner == Owner::Program(program.clone()))
+                .map(|held| Confined {
+                    confinement: id.clone(),
+                    ..held.confining.confined()
+                })
+        });
+        // How it runs sandboxed, as recorded above: what a window that started it by its names
+        // judges it by (1.29, #2692).
+        step.done();
+        Ok(Answer::ProgramStarted {
+            program,
+            number: Some(number),
+            process,
+            confined: confined.map(Box::new),
+            sandbox: Some(sandbox),
+            prompt_key: prompt_key.filter(|_| answers_a_launch),
+            armed_skills: armed.filter(|_| answers_a_launch).map(Box::new),
+            skills_not_there: not_there.filter(|_| answers_a_launch).map(Box::new),
+        })
+    }
+
+    /// **What `running`'s end leaves is kept, and then told**, whoever started it: this host, or
+    /// the one before it (#10269).
+    fn settle_its_end(&self, running: &Arc<dyn Running>, ending: Ending) {
         let hosting = self.clone();
-        let ended = program.clone();
-        let run = start.run.clone();
-        let a_probe = start.kind == ProgramKind::Probe;
+        let Ending {
+            program: ended,
+            run,
+            at,
+            number,
+            process,
+            a_probe,
+            channel,
+            stopping,
+            end_kept,
+        } = ending;
         running.when_it_ends(Box::new(move |exit| {
             {
                 let mut state = hosting.state();
@@ -3261,6 +3460,8 @@ impl Hosting {
             if let Some(host_record) = &hosting.inner.host_record {
                 host_record.ended(&ended);
             }
+            #[cfg(target_os = "linux")]
+            hosting.keep_no_more(&ended);
             end_kept.store(true, Ordering::Release);
             // **No route outlives a Probe** (#8288): its confinement, and the doors to the
             // desktop held with it, end with its program, before anyone is told it ended. This
@@ -3278,35 +3479,6 @@ impl Hosting {
                 exit,
             });
         }));
-        if windowless {
-            self.end_what_ends_with_its_window().await;
-        }
-        // Where the confinement composed for it is, where the start named one to this link and
-        // its composition started one (#2407).
-        let confined = start.confinement.as_ref().and_then(|id| {
-            let state = self.state();
-            state
-                .confinements
-                .get(id)
-                .filter(|held| held.owner == Owner::Program(program.clone()))
-                .map(|held| Confined {
-                    confinement: id.clone(),
-                    ..held.confining.confined()
-                })
-        });
-        // How it runs sandboxed, as recorded above: what a window that started it by its names
-        // judges it by (1.29, #2692).
-        step.done();
-        Ok(Answer::ProgramStarted {
-            program,
-            number: Some(number),
-            process,
-            confined: confined.map(Box::new),
-            sandbox: Some(sandbox),
-            prompt_key: prompt_key.filter(|_| answers_a_launch),
-            armed_skills: armed.filter(|_| answers_a_launch).map(Box::new),
-            skills_not_there: not_there.filter(|_| answers_a_launch).map(Box::new),
-        })
     }
 
     /// Start a browser (#2012): in a project this host holds, with a fresh data folder of its
@@ -3460,6 +3632,8 @@ impl Hosting {
                 skills_not_there: None,
                 pools_held: None,
                 start_policy: None,
+                #[cfg(target_os = "linux")]
+                begun: None,
             },
         );
         drop(state);
@@ -3672,6 +3846,8 @@ impl Hosting {
         if let Some(hosted) = state.programs.get_mut(program) {
             hosted.note = Some(note);
         }
+        drop(state);
+        self.keep_it_again(program);
         Ok(Answer::Done)
     }
 
@@ -4230,6 +4406,33 @@ impl Hosting {
         .await;
     }
 
+    /// Has `program` kept as it is now for the next host, where this host's programs outlive it
+    /// (#10269), off the runtime.
+    fn keep_it_again(&self, program: &str) {
+        #[cfg(target_os = "linux")]
+        if self.keeps_programs() {
+            let (hosting, program) = (self.clone(), program.to_owned());
+            off_the_runtime(move || hosting.keep_as_it_is_now(&program));
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = program;
+    }
+
+    /// [`Self::keep_it_again`], for the program that runs in `confinement`.
+    fn keep_what_runs_in(&self, confinement: &str) {
+        let runs = self
+            .state()
+            .confinements
+            .get(confinement)
+            .and_then(|held| match &held.owner {
+                Owner::Program(program) => Some(program.clone()),
+                Owner::Link(_) => None,
+            });
+        if let Some(program) = runs {
+            self.keep_it_again(&program);
+        }
+    }
+
     /// Ends the confinements `program` runs in, off the runtime.
     fn end_confinements_of(&self, program: &str) {
         let ending = take_confinements(&mut self.state(), |owner| {
@@ -4244,6 +4447,7 @@ impl Hosting {
         let id = confine.confinement.clone();
         let confine_project = confine.project.clone();
         let plan = confine.plan.clone();
+        let (asks, lifted) = (confine.asks, confine.lifted.clone());
         let path = {
             let state = self.state();
             if state.confinements.contains_key(&id) {
@@ -4267,6 +4471,7 @@ impl Hosting {
                 confine: &confine,
                 planned,
                 alone: &[],
+                again: None,
             };
             if planned == Planned::Elsewhere {
                 hosting
@@ -4308,6 +4513,10 @@ impl Hosting {
                     named_to,
                     confining,
                     plan,
+                    asks,
+                    lifted,
+                    planned,
+                    alone: Vec::new(),
                     window,
                     unheld: Vec::new(),
                 },
@@ -4389,10 +4598,19 @@ impl Hosting {
                 Some(held) if !may_act_on(&state, held, link_of(peer)) => {
                     return Err(no_such_confinement(id));
                 }
-                Some(_) => state.confinements.remove(id).map(|held| held.confining),
+                Some(_) => state.confinements.remove(id),
             }
         };
-        if let Some(ending) = ending {
+        if let Some(Confinement {
+            confining: ending,
+            owner,
+            ..
+        }) = ending
+        {
+            // It is not to stand again under a program that runs on without it.
+            if let Owner::Program(program) = &owner {
+                self.keep_it_again(program);
+            }
             // A proxy's end waits on its listeners: off the runtime, and waited for.
             let _ = tokio::task::spawn_blocking(move || drop(ending)).await;
         }
@@ -4664,6 +4882,7 @@ impl Beside for ForTheProgram {
             ),
         };
         let (tell, askable) = self.hosting.heard_as(&id);
+        let asks = !named_to.is_empty();
         let confining = self.hosting.inner.confine.confine(
             &ToConfine {
                 project_path: &self.at.path,
@@ -4672,11 +4891,12 @@ impl Beside for ForTheProgram {
                     project: self.at.project.clone(),
                     plan: plan.clone(),
                     // It asks the link it is named to; one named to none refuses instead.
-                    asks: !named_to.is_empty(),
+                    asks,
                     lifted: Vec::new(),
                 },
                 planned: Planned::Composed,
                 alone: &alone,
+                again: None,
             },
             tell,
             askable,
@@ -4716,6 +4936,10 @@ impl Beside for ForTheProgram {
                     named_to,
                     confining,
                     plan: plan.clone(),
+                    asks,
+                    lifted: Vec::new(),
+                    planned: Planned::Composed,
+                    alone,
                     window,
                     unheld: Vec::new(),
                 },
@@ -4825,14 +5049,14 @@ fn withdraw(hosting: &Weak<Inner>, unheld: Vec<Unheld>) {
                 .change(&session::ReachChange::WithdrawPort { port })
                 .is_ok()
         });
-        if !withdrawn {
-            let ending = hosting.upgrade().and_then(|inner| {
-                Hosting { inner }
-                    .state()
-                    .confinements
-                    .remove(&id)
-                    .map(|held| held.confining)
-            });
+        let hosting = hosting_of(&inner);
+        if withdrawn {
+            hosting.keep_what_runs_in(&id);
+        } else {
+            let ending = hosting.state().confinements.remove(&id);
+            if let Some(Owner::Program(program)) = ending.as_ref().map(|held| &held.owner) {
+                hosting.keep_it_again(program);
+            }
             drop((confining, ending));
         }
     }
@@ -4902,6 +5126,7 @@ fn give_back(hosting: &Weak<Inner>, id: &str) {
         held.unheld.retain(|unheld| *unheld != port);
         held.plan.withdrawn.retain(|withdrawn| *withdrawn != port);
     }
+    hosting.keep_what_runs_in(id);
 }
 
 /// Runs `blocking` off the runtime, where there is one: a proxy's end waits on its listeners.
@@ -5319,6 +5544,7 @@ impl session::Host for Hosting {
                     }
                     not_started(why)
                 })?;
+                self.keep_what_runs_in(&confinement);
                 Ok(Answer::ReachChanged { retry })
             }
             Command::ReachOf { confinement } => {
@@ -6041,6 +6267,12 @@ impl Hosting {
     /// a window's quit, or a `SIGTERM` while a quit still waits) waits for, and counts, the ends
     /// an earlier call took and has not seen kept, and empties nothing while any is left.
     pub fn end_all(&self) {
+        self.end_each(|_| true);
+    }
+
+    /// [`Self::end_all`], of the programs `ends` picks alone, and of every confinement no
+    /// program runs in.
+    fn end_each(&self, ends: impl Fn(&str) -> bool) {
         let deadline = Instant::now() + ENDS_WITHIN;
         // Saving first: nothing starts a save of a project whose chats are being ended.
         let saving: Vec<Box<dyn Saving>> = self
@@ -6053,24 +6285,20 @@ impl Hosting {
         let (hosted, confinements) = {
             let mut state = self.state();
             state.ending_all = true;
-            let hosted: Vec<Hosted> = state
+            let ids: Vec<String> = state
                 .programs
-                .drain()
-                .map(|(_, hosted)| {
-                    stopping_by(&hosted.stopping, Stopped::Quit);
-                    hosted
-                })
+                .keys()
+                .filter(|id| ends(id))
+                .cloned()
                 .collect();
-            let processes: Vec<u32> = hosted.iter().filter_map(|hosted| hosted.process).collect();
-            state.closed.extend(processes);
+            let (hosted, mut confinements) = take_as_a_quit(&mut state, &ids);
             state
                 .ends_unkept
                 .extend(hosted.iter().filter_map(|hosted| hosted.end_kept.clone()));
-            let confinements: Vec<Arc<dyn Confining>> = state
-                .confinements
-                .drain()
-                .map(|(_, held)| held.confining)
-                .collect();
+            confinements.extend(take_confinements(&mut state, |owner| match owner {
+                Owner::Program(program) => ends(program),
+                Owner::Link(_) => true,
+            }));
             (hosted, confinements)
         };
         stop_together(
@@ -6101,7 +6329,9 @@ impl Hosting {
         match unkept() {
             // Every program was ended as the host stopped, and its end told: there is nothing
             // for the next host to settle (#2007).
-            0 => host_record.empty(),
+            0 if self.state().programs.is_empty() => host_record.empty(),
+            // The rest run on, and stay noted for the next host.
+            0 => {}
             left => crate::say(&format!(
                 "{left} of the chats ended as the host stopped had no end kept within {}s; the \
                  next host settles each as ended by its crash",
@@ -6111,7 +6341,7 @@ impl Hosting {
     }
 
     /// **Settles what the last host left running** (#2007, ADR 0068 §3), and answers how many
-    /// programs that was. The host record is read and forgotten; each program it says that host
+    /// programs that was. The host record is read, and each program it says that host
     /// started and never ended is ended by what runs programs where its process is still the
     /// one started ([`Run::end_what_was_left`]), and told to the binary, which keeps its end as
     /// a crash's ([`Record::left_by_its_last_host`]). Called once, as the host starts serving,
@@ -6121,18 +6351,49 @@ impl Hosting {
             return 0;
         };
         let left = host_record.take_over();
-        if !left.is_empty() {
-            crate::say(&format!(
-                "the last session host ended without ending {} of its programs; each is \
-                 settled as ended by its crash",
-                left.len()
-            ));
-        }
+        let mut settled = 0;
+        // Nothing runs while every agent is stopped: a stop its host did not live to finish is
+        // finished here.
+        #[cfg(target_os = "linux")]
+        let takes_back = self.keeps_programs() && !self.inner.switch.is_stopped();
+        #[cfg(target_os = "linux")]
+        let mut ready = if takes_back {
+            self.ready_to_take_back(&left)
+        } else {
+            HashMap::new()
+        };
         for program in &left {
+            #[cfg(target_os = "linux")]
+            if let Some(ready) = ready.remove(&program.program) {
+                match self.take_back_from_the_last_host(program, ready) {
+                    Ok(()) => continue,
+                    Err(why) => crate::say(&format!(
+                        "chat {} of {} could not run on: {why}",
+                        program.number,
+                        program.project_path.display()
+                    )),
+                }
+            }
+            settled += 1;
+            // Before it is settled, so it is settled once; each after it stays noted until it is
+            // come to, for the next host where this one is killed first.
+            host_record.ended(&program.program);
             self.inner.run.end_what_was_left(program);
             self.record().left_by_its_last_host(program);
+            #[cfg(target_os = "linux")]
+            if takes_back {
+                self.is_not_taken_back(program);
+            }
         }
-        left.len()
+        #[cfg(target_os = "linux")]
+        self.let_go_of_what_nobody_took();
+        if settled > 0 {
+            crate::say(&format!(
+                "the last session host ended without ending {settled} of its programs; each is \
+                 settled as ended by its crash"
+            ));
+        }
+        settled
     }
 }
 

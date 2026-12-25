@@ -1447,3 +1447,48 @@ fn a_route_in_a_chat_purlis_wraps_is_read_from_what_its_wrap_carries() {
         .collect();
     assert!(route_in(&carried(unrouted)).is_none());
 }
+
+/// #10269: a project opened by a host that takes a chat back keeps the chat's keys, and records
+/// what it spooled meanwhile under the run it is in, though no reopen record names it.
+#[cfg(unix)]
+#[test]
+fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
+    use crate::hookwire::spool;
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = project.path();
+    let app = root.join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let socket = app.join("hooks.sock");
+    let dir = spool::dir_for(&socket);
+    let tokens = crate::hookwire::ChatTokens::spooling_into(dir.clone());
+    let token = tokens.issue(4).unwrap();
+    tokens.issue(5).unwrap();
+    let line = a_report(4, crate::state::Event::Stop);
+    spool::append(&dir, 4, &token, &line).expect("spooled");
+    let log = a_log_in(logs.path());
+
+    drain_at_open_beside(
+        &socket,
+        root,
+        log.recorder().as_deref(),
+        &[RanOn {
+            number: 4,
+            chat: "01K6W0RKER000000000000000B".into(),
+            run: Some("01K6W0RKRUN00000000000000B".into()),
+            token: None,
+            folder: None,
+            process: std::process::id(),
+            sandboxed: false,
+        }],
+    );
+
+    assert_eq!(spool::chats_with_keys(&dir).unwrap(), [4]);
+    assert!(crate::hookwire::armed::ArmedKey::read(&socket, 4).is_some());
+    let recorded = crate::eventlog::read(logs.path()).expect("the log reads");
+    assert!(
+        recorded
+            .iter()
+            .any(|event| event.run.as_deref() == Some("01K6W0RKRUN00000000000000B")),
+        "{recorded:?}"
+    );
+}

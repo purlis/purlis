@@ -597,9 +597,71 @@ impl Tally {
     }
 }
 
+/// **Where a chat's confinement stands** (#10269): the two listeners its proxy answers on, bound
+/// before it, so they can outlive this process; and, where a session host before this one
+/// started it, the folders the chat was given then, which are used again and never made anew.
+#[derive(Debug, Clone)]
+pub struct Stands {
+    http: Arc<TcpListener>,
+    socks: Arc<TcpListener>,
+    /// The folders it already has: none for one started now.
+    pub folders: Option<Folders>,
+}
+
+/// The folders a confinement has, as [`super::Placed`] names them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Folders {
+    pub tmp: Option<std::path::PathBuf>,
+    pub routed: Option<std::path::PathBuf>,
+    pub ssh: Option<std::path::PathBuf>,
+}
+
+impl Stands {
+    /// Two new ports on the loopback interface, as [`Proxy::serving`] binds its own.
+    pub fn anew() -> io::Result<Self> {
+        let http = super::localport::bind_loopback()?;
+        let socks = super::localport::bind_loopback()
+            .inspect_err(|_| super::localport::release(port_of(&http)))?;
+        Ok(Self::on(http, socks, None))
+    }
+
+    /// The listeners `http` and `socks` and the `folders` the last session host left.
+    pub fn again(http: TcpListener, socks: TcpListener, folders: Folders) -> io::Result<Self> {
+        super::localport::take_over(&http)?;
+        super::localport::take_over(&socks)
+            .inspect_err(|_| super::localport::release(port_of(&http)))?;
+        Ok(Self::on(http, socks, Some(folders)))
+    }
+
+    fn on(http: TcpListener, socks: TcpListener, folders: Option<Folders>) -> Self {
+        Self {
+            http: Arc::new(http),
+            socks: Arc::new(socks),
+            folders,
+        }
+    }
+
+    /// One more handle of each listener, HTTP's and SOCKS's.
+    pub fn listeners(&self) -> io::Result<(TcpListener, TcpListener)> {
+        Ok((self.http.try_clone()?, self.socks.try_clone()?))
+    }
+
+    /// Its ports are purlis's own no more: for one no proxy came to answer on.
+    pub fn let_go(&self) {
+        super::localport::release(port_of(&self.http));
+        super::localport::release(port_of(&self.socks));
+    }
+}
+
+fn port_of(listener: &TcpListener) -> u16 {
+    listener.local_addr().map_or(0, |at| at.port())
+}
+
 /// What a proxy carries, and to whom it tells what it did.
 #[derive(Clone)]
 pub struct Serving {
+    /// The listeners it answers on, where they were bound before it (#10269): none binds two.
+    pub stands: Option<Stands>,
     /// Each host the chat's sandbox lists, with its layer.
     pub reach: Reach,
     /// The ports a tunnel (HTTP `CONNECT`, SOCKS5) is carried to for a host listed without one.
@@ -715,6 +777,7 @@ impl Serving {
     /// [`PLAIN_PORTS`], within [`LIMITS`], keeping nothing.
     pub fn of(reach: Reach) -> Self {
         Self {
+            stands: None,
             reach,
             tunnel_ports: TUNNEL_PORTS.to_vec(),
             plain_ports: PLAIN_PORTS.to_vec(),
@@ -827,13 +890,9 @@ impl Proxy {
         }
         // Never a port a chat's sandbox lets it reach as a service on this Mac, and each kept
         // as purlis's own while it listens, so no chat is allowed it (qw384).
-        let http = super::localport::bind_loopback()?;
-        let socks = match super::localport::bind_loopback() {
-            Ok(socks) => socks,
-            Err(err) => {
-                super::localport::release(http.local_addr()?.port());
-                return Err(err);
-            }
+        let (http, socks) = match &serving.stands {
+            Some(stands) => stands.listeners()?,
+            None => Stands::anew()?.listeners()?,
         };
         let (http_addr, socks_addr) = (http.local_addr()?, socks.local_addr()?);
         // A confined program may reach both loopbacks on its ports, as a sandbox rule says

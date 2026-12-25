@@ -194,7 +194,10 @@ impl HostRecord {
                 Vec::new()
             }
         };
-        self.empty();
+        let mut kept = self.kept();
+        kept.running.clone_from(&left);
+        self.start_again(&mut kept, &left);
+        drop(kept);
         left
     }
 
@@ -445,12 +448,21 @@ mod tests {
     }
 
     #[test]
-    fn what_was_left_is_taken_over_once() {
+    fn what_was_left_stays_noted_until_each_is_settled() {
         let folder = tempfile::tempdir().unwrap();
-        HostRecord::in_folder(folder.path()).started(started("a", 1));
-        assert_eq!(HostRecord::in_folder(folder.path()).take_over().len(), 1);
+        let last = HostRecord::in_folder(folder.path());
+        last.started(started("a", 1));
+        last.started(started("b", 2));
+        let record = HostRecord::in_folder(folder.path());
+        assert_eq!(record.take_over().len(), 2);
 
-        assert!(HostRecord::in_folder(folder.path()).take_over().is_empty());
+        // Killed here, it leaves the next host what it had not come to.
+        record.ended("a");
+
+        assert_eq!(
+            HostRecord::in_folder(folder.path()).take_over(),
+            [started("b", 2)]
+        );
     }
 
     #[test]
@@ -470,6 +482,7 @@ mod tests {
         HostRecord::in_folder(folder.path()).started(started("old", 1));
         let record = HostRecord::in_folder(folder.path());
         record.take_over();
+        record.ended("old");
 
         record.started(started("new", 2));
 

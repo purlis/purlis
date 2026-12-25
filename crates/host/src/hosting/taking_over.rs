@@ -1,0 +1,805 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A host's programs outlive it, and the next host takes them back** (#10269, ADR 0068 as
+//! amended). As a program starts, and as what the host holds of it changes, the host has its
+//! service manager keep the program's terminal, its confinement's listeners and what else the
+//! next host needs ([`Left`], [`crate::keeping`]). The next host, as it takes over from one that
+//! went without ending its programs, holds each again under the id it had, so a window that comes
+//! back finds it as it finds any program.
+//!
+//! **Whole, or not at all.** A program is taken back only where it still runs, its terminal came
+//! back, and, for a confined one, its proxy answers again on the ports it was started with. Where
+//! any of it is missing the program is ended and settled as ended by its host's crash, as every
+//! program was before: a sandboxed chat never runs with part of its confinement gone.
+//!
+//! **Its proxy carries none of this machine's ports until its window takes the chat back**, as
+//! one whose last link ended carries none (#2407): no window is linked yet to withdraw one.
+
+use std::os::fd::OwnedFd;
+use std::sync::atomic::AtomicU64;
+
+use super::*;
+use crate::hearing::RunsOn;
+use crate::keeping::{Keep, Kept};
+use purlis_terminal::session::StillRunning;
+
+/// A program the last host started and a terminal it runs in, for [`Run::take_over`].
+pub struct ToTakeOver {
+    pub terminal: OwnedFd,
+    pub program: StillRunning,
+    /// Whether what it started outside its group ends with it.
+    pub ends_strays: bool,
+    /// What its terminal showed as the last host wrote it down: what draws it on a blank one.
+    pub drawn: Vec<u8>,
+}
+
+/// How often what is written down of each program is looked at again, for what the host was not
+/// told of as it changed: its screen, and the run a `/clear` began. A host that is killed loses
+/// at most this much of either.
+const KEPT_AGAIN_EVERY: Duration = Duration::from_secs(10);
+
+/// Whether the service manager stopped this host only to start it again.
+pub type Restarting = Box<dyn Fn() -> bool + Send + Sync>;
+
+/// What has a host's programs kept past it.
+pub(super) struct Keeping {
+    keep: Arc<dyn Keep>,
+    restarting: Restarting,
+    /// What the last host had kept, until it is taken over.
+    left: Mutex<Kept>,
+    /// What is written down of each program now: one that is written again is kept under a new
+    /// name first, so a host killed between the two leaves one whole.
+    written: Mutex<HashMap<String, Written>>,
+    /// Every name something is kept under now, the last host's among them.
+    stored: Mutex<HashSet<String>>,
+    next: AtomicU64,
+}
+
+/// What is written down of a program: the name it is kept under, and what it says.
+struct Written {
+    name: String,
+    says: u64,
+}
+
+impl Keeping {
+    /// Keeps `what` as `name`, with room left for `spare` more. **Refused here past what the
+    /// service manager keeps**: it drops one more without a word.
+    fn keep(&self, name: &str, what: OwnedFd, spare: usize) -> Result<(), String> {
+        let mut stored = lock(&self.stored);
+        if stored.len() + 1 + spare > self.keep.most() {
+            return Err("its service manager keeps no more for this host".into());
+        }
+        self.keep.keep(name, what).map_err(|why| why.to_string())?;
+        stored.insert(name.to_owned());
+        Ok(())
+    }
+
+    fn let_go(&self, name: &str) {
+        self.keep.let_go(name);
+        lock(&self.stored).remove(name);
+    }
+}
+
+fn says(whole: &[u8]) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::hash::DefaultHasher::new();
+    whole.hash(&mut hasher);
+    hasher.finish()
+}
+
+/// What a host holds of a program that only its start knew.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct Begun {
+    pub(super) started: Started,
+    /// Its hook token.
+    pub(super) token: Option<String>,
+    pub(super) branch_folder: Option<InItsBranchFolder>,
+}
+
+/// [`crate::InABranchFolder`], as it is written down.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub(super) struct InItsBranchFolder {
+    pub(super) folder: PathBuf,
+    pub(super) persona: Option<String>,
+    pub(super) env: Vec<(String, String)>,
+    pub(super) name: Option<String>,
+    pub(super) email: Option<String>,
+}
+
+/// **Everything the next host needs to hold a program as this one does**, but its descriptors.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct Left {
+    begun: Begun,
+    /// The run it is in, where that is no longer the one it began.
+    run: Option<String>,
+    kind: ProgramKind,
+    cwd: Option<PathBuf>,
+    named: bool,
+    note: Option<session::ProgramNote>,
+    logins: Vec<String>,
+    opened_by: OpenedBy,
+    profile: Option<String>,
+    harness: Option<String>,
+    prompt_key: Option<session::PromptKey>,
+    armed_skills: Option<Vec<session::ArmedSkill>>,
+    skills_not_there: Option<session::SkillsNotThere>,
+    pools_held: Option<Vec<String>>,
+    confinement: Option<LeftConfined>,
+}
+
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+struct LeftConfined {
+    confine: session::Confine,
+    planned: Planned,
+    alone: Vec<u16>,
+    window: Option<String>,
+    unheld: Vec<u16>,
+    at: Confined,
+    now: session::ReachNow,
+}
+
+/// A program the last host left running, read back and found to run still.
+pub(super) struct Ready {
+    left: Left,
+    /// What it had drawn.
+    drawn: Vec<u8>,
+    written: Written,
+    process: u32,
+    still: StillRunning,
+}
+
+/// What a kept descriptor of `program` is named.
+fn name(program: &str, what: &str) -> String {
+    format!("{program}.{what}")
+}
+
+const TERMINAL: &str = "terminal";
+const HTTP: &str = "http";
+const SOCKS: &str = "socks";
+const WRITTEN: &str = "state-";
+
+impl Hosting {
+    /// **`keep` keeps this host's programs past it, and `left` is what the last host had kept**
+    /// (#10269). `restarting` says, as this host is told to stop, whether it is only to start
+    /// again: then its programs are left running. Set once, as the binary builds its host.
+    pub fn keeping_its_programs_with(
+        self,
+        keep: Arc<dyn Keep>,
+        left: Kept,
+        restarting: Restarting,
+    ) -> Hosting {
+        // Past every one the last host wrote down, so the newest is always the highest.
+        let next = left
+            .names()
+            .iter()
+            .filter_map(|name| name.rsplit_once(WRITTEN)?.1.parse::<u64>().ok())
+            .max()
+            .map_or(0, |last| last + 1);
+        let stored = left.names().into_iter().collect();
+        let _ = self.inner.keeping.set(Keeping {
+            keep,
+            restarting,
+            left: Mutex::new(left),
+            written: Mutex::default(),
+            stored: Mutex::new(stored),
+            next: AtomicU64::new(next),
+        });
+        self
+    }
+
+    /// **Whether this host, told to stop, leaves its programs to the next one**: each is then
+    /// written down for the last time, with all its terminal keeps, and what is not kept, a
+    /// browser among it, is ended as a stop ends it. Blocking.
+    pub fn leaves_its_programs(&self) -> bool {
+        let leaves = self
+            .inner
+            .keeping
+            .get()
+            .is_some_and(|keeping| (keeping.restarting)());
+        if leaves {
+            // Nothing starts from here on, as at a stop: it would be started and not kept.
+            let programs: Vec<String> = {
+                let mut state = self.state();
+                state.ending_all = true;
+                state.programs.keys().cloned().collect()
+            };
+            for program in programs {
+                self.keep_now(&program, History::All);
+            }
+            let kept: HashSet<String> = self
+                .inner
+                .keeping
+                .get()
+                .map(|keeping| lock(&keeping.written).keys().cloned().collect())
+                .unwrap_or_default();
+            self.end_each(|program| !kept.contains(program));
+            // Held for as long as this process still runs: letting go of a program ends it.
+            std::mem::forget(self.clone());
+        }
+        leaves
+    }
+
+    /// Whether anything keeps this host's programs past it.
+    pub(super) fn keeps_programs(&self) -> bool {
+        self.inner.keeping.get().is_some()
+    }
+
+    /// **Has `program` kept as it is now**: its descriptors the first time, and what is written
+    /// down of it each time. One that cannot be kept ends with this host, and that is said.
+    /// Blocking.
+    pub(super) fn keep_as_it_is_now(&self, program: &str) {
+        self.keep_now(program, History::None);
+    }
+
+    /// Looks again and again at what is written down of each program, for as long as the host
+    /// serves ([`KEPT_AGAIN_EVERY`]). At once where nothing keeps them.
+    pub(crate) async fn keep_what_changes(self) {
+        while self.keeps_programs() {
+            tokio::time::sleep(KEPT_AGAIN_EVERY).await;
+            let hosting = self.clone();
+            let _ = tokio::task::spawn_blocking(move || {
+                let kept: Vec<String> = hosting
+                    .inner
+                    .keeping
+                    .get()
+                    .map(|keeping| lock(&keeping.written).keys().cloned().collect())
+                    .unwrap_or_default();
+                for program in kept {
+                    hosting.keep_as_it_is_now(&program);
+                }
+            })
+            .await;
+        }
+    }
+
+    fn keep_now(&self, program: &str, history: History) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        if let Err(why) = self.keep_with(keeping, program, history) {
+            crate::say(&format!(
+                "program {program} would not outlive a restart of this session host: {why}"
+            ));
+            self.keep_no_more(program);
+        }
+    }
+
+    fn keep_with(&self, keeping: &Keeping, program: &str, history: History) -> Result<(), String> {
+        // One at a time, so what is written last is what is so now.
+        let mut written = lock(&keeping.written);
+        let Some((mut left, running, confining, channel)) = self.as_it_is_now(program) else {
+            return Ok(());
+        };
+        // Room is left for one more: what is written down again is kept beside what it replaces.
+        if !written.contains_key(program) {
+            let terminal = running.to_keep().ok_or("its terminal cannot be kept")?;
+            keeping.keep(&name(program, TERMINAL), terminal, 1)?;
+            if let Some(confining) = &confining {
+                let (http, socks) = confining.to_keep().ok_or("its proxy cannot be kept")?;
+                for (what, one) in [(HTTP, http), (SOCKS, socks)] {
+                    keeping.keep(&name(program, what), one, 1)?;
+                }
+            }
+        } else if confining.is_none() {
+            // Its confinement ended before it did, and nothing is to answer where it stood.
+            for what in [HTTP, SOCKS] {
+                keeping.let_go(&name(program, what));
+            }
+        }
+        left.run = channel
+            .and_then(|channel| channel.run_of(left.begun.started.number))
+            .or_else(|| left.begun.started.run.clone());
+        // Its board is read outside the host's hold.
+        if let (Some(left), Some(confining)) = (&mut left.confinement, &confining) {
+            left.at = confining.confined();
+            left.now = confining.now();
+            // What the person allowed for one attempt is held in memory alone, and a host
+            // started again forgets it (Q278): written down, it could be used twice.
+            left.now.next.clear();
+        }
+        let mut whole = whole(&left, &running.drawn(history == History::All))?;
+        if whole.len() as u64 > crate::keeping::READ_AT_MOST {
+            whole = self::whole(&left, &running.drawn(false))?;
+        }
+        let says = says(&whole);
+        let before = written.get(program);
+        if before.is_some_and(|before| before.says == says) {
+            return Ok(());
+        }
+        let next = keeping.next.fetch_add(1, Ordering::Relaxed);
+        let now = name(program, &format!("{WRITTEN}{next}"));
+        let kept = keeping
+            .keep
+            .written(&whole)
+            .map_err(|why| why.to_string())?;
+        keeping.keep(&now, kept, usize::from(before.is_none()))?;
+        if let Some(before) = written.insert(program.to_owned(), Written { name: now, says }) {
+            keeping.let_go(&before.name);
+        }
+        Ok(())
+    }
+
+    /// `program` as the host holds it, where it still runs and is one that is kept.
+    #[allow(clippy::type_complexity)]
+    fn as_it_is_now(
+        &self,
+        program: &str,
+    ) -> Option<(
+        Left,
+        Arc<dyn Running>,
+        Option<Arc<dyn Confining>>,
+        Option<Arc<dyn Channel>>,
+    )> {
+        let state = self.state();
+        let hosted = state.programs.get(program).filter(|hosted| !hosted.ended)?;
+        let begun = hosted.begun.clone()?;
+        let held = state
+            .confinements
+            .iter()
+            .find(|(_, held)| held.owner == Owner::Program(program.to_owned()));
+        let confinement = held.map(|(id, held)| LeftConfined {
+            confine: session::Confine {
+                confinement: id.clone(),
+                project: held.project.clone(),
+                plan: held.plan.clone(),
+                asks: held.asks,
+                lifted: held.lifted.clone(),
+            },
+            planned: held.planned,
+            alone: held.alone.clone(),
+            window: held.window.clone(),
+            unheld: held.unheld.clone(),
+            at: held.confining.confined(),
+            now: session::ReachNow::default(),
+        });
+        let channel = state
+            .projects
+            .get(&hosted.at)
+            .and_then(|held| held.channel.clone());
+        let left = Left {
+            begun,
+            run: None,
+            kind: hosted.kind,
+            cwd: hosted.cwd.clone(),
+            named: hosted.named,
+            note: hosted.note.clone(),
+            logins: lock(&hosted.logins).clone(),
+            opened_by: hosted.opened_by.clone(),
+            profile: hosted.profile.clone(),
+            harness: hosted.harness.clone(),
+            prompt_key: hosted.prompt_key.clone(),
+            armed_skills: hosted.armed_skills.clone(),
+            skills_not_there: hosted.skills_not_there.clone(),
+            pools_held: hosted.pools_held.clone(),
+            confinement,
+        };
+        Some((
+            left,
+            Arc::clone(&hosted.running),
+            held.map(|(_, held)| Arc::clone(&held.confining)),
+            channel,
+        ))
+    }
+
+    /// `program` ended, or is not to outlive this host: nothing of it is kept.
+    pub(super) fn keep_no_more(&self, program: &str) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        let written = lock(&keeping.written).remove(program);
+        for what in [TERMINAL, HTTP, SOCKS] {
+            keeping.let_go(&name(program, what));
+        }
+        if let Some(written) = written {
+            keeping.let_go(&written.name);
+        }
+    }
+
+    /// **Reads back each of `left` that runs still and was kept**, or says why not, and opens the
+    /// hook channel of each one's project, told of them all first: a line one of them sends is
+    /// heard from the moment anything listens.
+    pub(super) fn ready_to_take_back(
+        &self,
+        left: &[Started],
+    ) -> HashMap<String, Result<Ready, String>> {
+        let ready: HashMap<String, Result<Ready, String>> = left
+            .iter()
+            .map(|one| (one.program.clone(), self.read_back(one)))
+            .collect();
+        let mut places: HashMap<HeldAt, Vec<RunsOn<'_>>> = HashMap::new();
+        for one in left {
+            let Some(Ok(ready)) = ready.get(&one.program) else {
+                continue;
+            };
+            if is_a_probe(ready.left.kind) {
+                continue;
+            }
+            let at = HeldAt {
+                project: one.project.clone(),
+                path: one.project_path.clone(),
+            };
+            places.entry(at).or_default().push(RunsOn {
+                started: one,
+                run: ready.left.run.as_deref().or(one.run.as_deref()),
+                token: ready.left.begun.token.as_deref(),
+                folder: ready.left.cwd.as_deref(),
+                process: ready.process,
+            });
+        }
+        for (at, here) in places {
+            self.inner.hear.left_running(&at.path, &here);
+            self.held_for_no_window(&at);
+        }
+        ready
+    }
+
+    fn read_back(&self, started: &Started) -> Result<Ready, String> {
+        let keeping = self
+            .inner
+            .keeping
+            .get()
+            .ok_or("nothing keeps this host's programs past it")?;
+        let program = started.program.as_str();
+        // Held by its pidfd first, and only then known for the program that was started: its
+        // number cannot pass to another process between the two.
+        let gone = || "it has ended".to_owned();
+        let process = started.still_running().ok_or_else(gone)?;
+        let still = StillRunning::of(process).map_err(|_| gone())?;
+        if started.still_running() != Some(process) {
+            return Err(gone());
+        }
+        let (left, drawn, written) = newest(&mut lock(&keeping.left), program)?;
+        if left.begun.started != *started {
+            return Err("what was kept of it is another program's".into());
+        }
+        Ok(Ready {
+            left,
+            drawn,
+            written,
+            process,
+            still,
+        })
+    }
+
+    /// **Takes back `started`, which the last host left running**, or says why not, having let
+    /// go of everything that was kept of it: the caller then ends it.
+    pub(super) fn take_back_from_the_last_host(
+        &self,
+        started: &Started,
+        ready: Result<Ready, String>,
+    ) -> Result<(), String> {
+        let keeping = self
+            .inner
+            .keeping
+            .get()
+            .ok_or("nothing keeps this host's programs past it")?;
+        let program = started.program.as_str();
+        let of_it = format!("{program}.");
+        let names: Vec<String> = lock(&keeping.stored)
+            .iter()
+            .filter(|name| name.starts_with(&of_it))
+            .cloned()
+            .collect();
+        let taken = ready.and_then(|ready| self.take_over_one(keeping, started, ready));
+        if taken.is_err() {
+            self.keep_no_more(program);
+        }
+        // What was written down before the last was let go of, a host killed in between left.
+        let now = lock(&keeping.written)
+            .get(program)
+            .map(|written| written.name.clone());
+        for name in names {
+            drop(lock(&keeping.left).take(&name));
+            if name[of_it.len()..].starts_with(WRITTEN) && Some(&name) != now.as_ref() {
+                keeping.let_go(&name);
+            }
+        }
+        taken
+    }
+
+    /// `started` was to be taken back and could not be, and is settled: its project's channel,
+    /// told it runs, lets go of it.
+    pub(super) fn is_not_taken_back(&self, started: &Started) {
+        let at = HeldAt {
+            project: started.project.clone(),
+            path: started.project_path.clone(),
+        };
+        let channel = self
+            .state()
+            .projects
+            .get(&at)
+            .and_then(|held| held.channel.clone());
+        if let Some(channel) = channel {
+            channel.forget(started.number);
+        }
+    }
+
+    /// **Lets go of what was kept of a program no host record names**: one a host noted nowhere
+    /// before it was killed. Its terminal then has no holder, which hangs it up.
+    pub(super) fn let_go_of_what_nobody_took(&self) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        let mut left = lock(&keeping.left);
+        for name in left.names() {
+            drop(left.take(&name));
+            keeping.let_go(&name);
+        }
+    }
+
+    fn take_over_one(
+        &self,
+        keeping: &Keeping,
+        started: &Started,
+        ready: Ready,
+    ) -> Result<(), String> {
+        let program = started.program.as_str();
+        let Ready {
+            mut left,
+            drawn,
+            written,
+            process,
+            still,
+        } = ready;
+        let taken = |what: &str| {
+            lock(&keeping.left)
+                .take(&name(program, what))
+                .ok_or_else(|| format!("its {what} was not kept"))
+        };
+        let terminal = taken(TERMINAL)?;
+        let confined = match left.confinement.take() {
+            None => None,
+            Some(confined) => Some(self.confined_again(
+                &started.project_path,
+                confined,
+                taken(HTTP)?,
+                taken(SOCKS)?,
+            )?),
+        };
+        // Everything it needs stands again: from here on it is this host's.
+        let running = self.inner.run.take_over(ToTakeOver {
+            terminal,
+            program: still,
+            ends_strays: started.ends_strays,
+            drawn,
+        })?;
+        let at = HeldAt {
+            project: started.project.clone(),
+            path: started.project_path.clone(),
+        };
+        let channel = self
+            .held_for_no_window(&at)
+            .filter(|_| !is_a_probe(left.kind));
+        if let (Some(channel), Some(made)) = (&channel, &left.begun.branch_folder) {
+            let env: Vec<_> = made
+                .env
+                .iter()
+                .map(|(name, value)| (name.into(), value.into()))
+                .collect();
+            channel.commits_in(&crate::InABranchFolder {
+                number: started.number,
+                folder: &made.folder,
+                persona: made.persona.as_deref(),
+                chat: Some(program),
+                env: &env,
+                name: made.name.as_deref(),
+                email: made.email.as_deref(),
+                sandboxed: !matches!(started.sandbox, None | Some(session::RunSandbox::Off)),
+            });
+        }
+        let size = running.size().unwrap_or(Size {
+            columns: 80,
+            rows: 24,
+        });
+        let stopping: Arc<Mutex<Option<Stopped>>> = Arc::default();
+        let end_kept = Arc::new(AtomicBool::new(false));
+        {
+            let mut state = self.state();
+            if let Some((confinement, confining)) = confined {
+                let LeftConfined {
+                    confine,
+                    planned,
+                    alone,
+                    window,
+                    unheld,
+                    ..
+                } = confinement;
+                state.confinements.insert(
+                    confine.confinement.clone(),
+                    Confinement {
+                        project: confine.project.clone(),
+                        path: at.path.clone(),
+                        owner: Owner::Program(program.to_owned()),
+                        named_to: HashSet::new(),
+                        confining,
+                        plan: confine.plan,
+                        asks: confine.asks,
+                        lifted: confine.lifted,
+                        planned,
+                        alone,
+                        window,
+                        unheld,
+                    },
+                );
+            }
+            let dealt = state.dealt.entry(at.clone()).or_default();
+            *dealt = (*dealt).max(started.number);
+            state.programs.insert(
+                program.to_owned(),
+                Hosted {
+                    kind: left.kind,
+                    at: at.clone(),
+                    number: started.number,
+                    run: started.run.clone(),
+                    running: Arc::clone(&running),
+                    size,
+                    process: Some(process),
+                    cwd: left.cwd,
+                    named: left.named,
+                    ended: false,
+                    exit: None,
+                    stopping: Arc::clone(&stopping),
+                    end_kept: Some(Arc::clone(&end_kept)),
+                    sandbox: started.sandbox.clone().unwrap_or(session::RunSandbox::Off),
+                    note: left.note,
+                    logins: Arc::new(Mutex::new(left.logins)),
+                    opened_by: left.opened_by,
+                    profile: left.profile,
+                    harness: left.harness,
+                    // Its window is linked to no host as one starts, and only a window on this
+                    // machine has such a program: none a service manager keeps has one.
+                    ends_with_its_window: false,
+                    prompt_key: left.prompt_key,
+                    armed_skills: left.armed_skills,
+                    skills_not_there: left.skills_not_there,
+                    pools_held: left.pools_held,
+                    start_policy: started.policy.clone(),
+                    begun: Some(left.begun),
+                },
+            );
+        }
+        lock(&keeping.written).insert(program.to_owned(), written);
+        if let Some(host_record) = &self.inner.host_record {
+            host_record.started(started.clone());
+        }
+        self.settle_its_end(
+            &running,
+            Ending {
+                program: program.to_owned(),
+                run: started.run.clone(),
+                at,
+                number: started.number,
+                process: Some(process),
+                a_probe: is_a_probe(left.kind),
+                channel,
+                stopping,
+                end_kept,
+            },
+        );
+        // It drew before this host watched, so it is asked to draw again.
+        running.draw_again();
+        Ok(())
+    }
+
+    /// `left`'s confinement, standing again on the listeners it had, with every host allowed
+    /// since it began allowed. **It carries no port of this machine's**: one the window had not
+    /// withdrawn is withdrawn for want of a window, and given back as its window takes the chat
+    /// back, as every such port is (#2625).
+    fn confined_again(
+        &self,
+        project_path: &Path,
+        mut left: LeftConfined,
+        http: OwnedFd,
+        socks: OwnedFd,
+    ) -> Result<(LeftConfined, Arc<dyn Confining>), String> {
+        // In the plan its proxy starts from, so not one connection is carried before.
+        for port in &left.confine.plan.given {
+            if !left.confine.plan.withdrawn.contains(port) {
+                left.confine.plan.withdrawn.push(*port);
+                left.unheld.push(*port);
+            }
+        }
+        let (tell, askable) = self.heard_as(&left.confine.confinement);
+        let confining = self.inner.confine.confine(
+            &ToConfine {
+                project_path,
+                confine: &left.confine,
+                planned: left.planned,
+                alone: &left.alone,
+                again: Some(crate::confining::Again {
+                    http,
+                    socks,
+                    at: &left.at,
+                }),
+            },
+            tell,
+            askable,
+        )?;
+        for port in &left.confine.plan.withdrawn {
+            confining.change(&session::ReachChange::WithdrawPort { port: *port })?;
+        }
+        // One it does not take is asked about again, as any host not allowed is.
+        for allowed in &left.now.allowed_live {
+            let _ = confining.change(&session::ReachChange::Allow {
+                host: allowed.host.clone(),
+                layer: allowed.layer,
+            });
+        }
+        Ok((left, Arc::from(confining)))
+    }
+
+    /// The hook channel of the project at `at`, held here for its programs with no window yet.
+    fn held_for_no_window(&self, at: &HeldAt) -> Option<Arc<dyn Channel>> {
+        let mut state = self.state();
+        if !state.projects.contains_key(at) {
+            let channel = self.opened_channel(at);
+            state.projects.insert(
+                at.clone(),
+                Held {
+                    links: HashMap::new(),
+                    channel,
+                },
+            );
+            state.unheld_since.insert(at.clone(), Instant::now());
+        }
+        state.projects.get(at).and_then(|held| held.channel.clone())
+    }
+}
+
+/// How much of what its terminal keeps above the screen is written down of a program.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum History {
+    None,
+    All,
+}
+
+/// `left` and what the program had drawn, as they are written down: how long the first is, the
+/// first, and the second.
+fn whole(left: &Left, drawn: &[u8]) -> Result<Vec<u8>, String> {
+    let left = serde_json::to_vec(left).map_err(|why| why.to_string())?;
+    let mut whole = (left.len() as u64).to_le_bytes().to_vec();
+    whole.extend_from_slice(&left);
+    whole.extend_from_slice(drawn);
+    Ok(whole)
+}
+
+/// What [`whole`] wrote.
+fn read(whole: &[u8]) -> Result<(Left, Vec<u8>), String> {
+    let cut = "what was written down of it is cut short";
+    let (long, rest) = whole.split_first_chunk::<8>().ok_or(cut)?;
+    let long = usize::try_from(u64::from_le_bytes(*long)).map_err(|_| cut)?;
+    let (left, drawn) = rest.split_at_checked(long).ok_or(cut)?;
+    let left = serde_json::from_slice(left)
+        .map_err(|why| format!("what was written down of it could not be read: {why}"))?;
+    Ok((left, drawn.to_vec()))
+}
+
+/// What was last written down of `program`, and what it had drawn.
+fn newest(kept: &mut Kept, program: &str) -> Result<(Left, Vec<u8>, Written), String> {
+    let mut all: Vec<(u64, String)> = kept
+        .names()
+        .into_iter()
+        .filter_map(|name| {
+            let count = name
+                .strip_prefix(program)?
+                .strip_prefix('.')?
+                .strip_prefix(WRITTEN)?
+                .parse()
+                .ok()?;
+            Some((count, name))
+        })
+        .collect();
+    all.sort();
+    let (_, name) = all.pop().ok_or("nothing written down of it was kept")?;
+    let written = kept.take(&name).ok_or("it was not kept")?;
+    let whole = crate::keeping::read(written).map_err(|why| why.to_string())?;
+    let (left, drawn) = read(&whole)?;
+    let says = says(&whole);
+    Ok((left, drawn, Written { name, says }))
+}
+
+fn lock<T: ?Sized>(one: &Mutex<T>) -> MutexGuard<'_, T> {
+    one.lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

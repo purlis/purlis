@@ -53,7 +53,7 @@ serde_json.workspace = true
 serde.workspace = true
 # `O_NOFOLLOW` for the host's lock and its host record, and the signal that ends what a host
 # left running (#2007): the version purlis-same-user already links.
-nix = { version = "0.32", default-features = false, features = ["fs", "net", "signal"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "net", "signal", "socket", "uio"] }
 # Where a bundle of code is kept while it crosses the link (#2046), removed with it.
 tempfile.workspace = true
 # Each code transfer's lines in the host's log (`purlis::code_transfer`, #9338): plain events,

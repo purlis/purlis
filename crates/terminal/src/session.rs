@@ -26,6 +26,10 @@ use std::time::{Duration, Instant};
 use portable_pty::{Child, CommandBuilder, MasterPty, PtySize, native_pty_system};
 
 mod holds;
+#[cfg(target_os = "linux")]
+mod taking_over;
+#[cfg(target_os = "linux")]
+pub use taking_over::{StillRunning, own_handle_of, size_of};
 
 use crate::engine::{Engine, Screen, Size};
 
@@ -99,6 +103,18 @@ pub enum Exit {
     Code(u32),
     /// Killed by a signal, named by the operating system.
     Signal(String),
+}
+
+/// How a program ended whose exit nothing could read: it was taken over from the process that
+/// started it ([`Session::take_over`]), and only a program's parent is told its code. Said where a
+/// signal's name goes, so whatever shows how a program ended shows this.
+pub const NOT_KNOWN: &str = "exit code not known";
+
+impl Exit {
+    /// Whether nothing could read how the program ended ([`NOT_KNOWN`]).
+    pub fn not_known(&self) -> bool {
+        matches!(self, Self::Signal(said) if said == NOT_KNOWN)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -296,10 +312,72 @@ impl Drop for Attachment {
     }
 }
 
+/// The end of a session's terminal it holds.
+enum Master {
+    /// Of a terminal opened here.
+    Opened(Box<dyn MasterPty + Send>),
+    /// Of one another process opened ([`Session::take_over`]).
+    #[cfg(target_os = "linux")]
+    TakenOver(std::os::fd::OwnedFd),
+}
+
+/// A terminal's threads, started: what a session keeps of them.
+struct Pumped {
+    terminal: Arc<Mutex<Terminal>>,
+    input: SyncSender<Vec<u8>>,
+    ended: Receiver<()>,
+}
+
+/// Starts what reads `reader` into `engine`, and writes what is typed to `writer`.
+fn pumped(
+    engine: Box<dyn Engine>,
+    reader: Box<dyn Read + Send>,
+    writer: Box<dyn Write + Send>,
+) -> std::io::Result<Pumped> {
+    let terminal = Arc::new(Mutex::new(Terminal {
+        engine,
+        views: Vec::new(),
+        opened: 0,
+        ended: false,
+        wrote_at: Instant::now(),
+    }));
+    let (input, queued) = mpsc::sync_channel(INPUT_QUEUE);
+    // One wake is enough to send: what it says is "something is held", and the deadline
+    // is read from the engine. A wake that does not fit is a wake already waiting.
+    let (holding, held) = mpsc::sync_channel(1);
+    // One message, once, when the program's output ends. A caller that wants to know how
+    // it ended blocks on this rather than asking again and again: fifty sessions polled
+    // for an exit that almost never comes is fifty sessions' worth of waking up to learn
+    // nothing.
+    let (over, ended) = mpsc::sync_channel(1);
+
+    thread::Builder::new()
+        .name("charter-session-writer".into())
+        .spawn(move || deliver(queued, writer))?;
+    thread::Builder::new()
+        .name("charter-session-updates".into())
+        .spawn({
+            let terminal = Arc::clone(&terminal);
+            move || give_up_on_open_updates(held, &terminal)
+        })?;
+    thread::Builder::new()
+        .name("charter-session-reader".into())
+        .spawn({
+            let terminal = Arc::clone(&terminal);
+            let replies = input.clone();
+            move || pump(reader, &terminal, &replies, &holding, &over)
+        })?;
+    Ok(Pumped {
+        terminal,
+        input,
+        ended,
+    })
+}
+
 pub struct Session {
     terminal: Arc<Mutex<Terminal>>,
     input: SyncSender<Vec<u8>>,
-    master: Mutex<Box<dyn MasterPty + Send>>,
+    master: Mutex<Master>,
     child: Arc<Mutex<Held>>,
     /// The files that say this session's program runs ([`Spec::holds`]), removed when the
     /// session lets go of it.
@@ -365,39 +443,11 @@ impl Session {
         // leaves a program running that no session owns.
         let reader = pair.master.try_clone_reader().map_err(pty_error)?;
         let writer = pair.master.take_writer().map_err(pty_error)?;
-        let terminal = Arc::new(Mutex::new(Terminal {
-            engine,
-            views: Vec::new(),
-            opened: 0,
-            ended: false,
-            wrote_at: Instant::now(),
-        }));
-        let (input, queued) = mpsc::sync_channel(INPUT_QUEUE);
-        // One wake is enough to send: what it says is "something is held", and the deadline
-        // is read from the engine. A wake that does not fit is a wake already waiting.
-        let (holding, held) = mpsc::sync_channel(1);
-        // One message, once, when the program's output ends. A caller that wants to know how
-        // it ended blocks on this rather than asking again and again: fifty sessions polled
-        // for an exit that almost never comes is fifty sessions' worth of waking up to learn
-        // nothing.
-        let (over, ended) = mpsc::sync_channel(1);
-
-        thread::Builder::new()
-            .name("charter-session-writer".into())
-            .spawn(move || deliver(queued, writer))?;
-        thread::Builder::new()
-            .name("charter-session-updates".into())
-            .spawn({
-                let terminal = Arc::clone(&terminal);
-                move || give_up_on_open_updates(held, &terminal)
-            })?;
-        thread::Builder::new()
-            .name("charter-session-reader".into())
-            .spawn({
-                let terminal = Arc::clone(&terminal);
-                let replies = input.clone();
-                move || pump(reader, &terminal, &replies, &holding, &over)
-            })?;
+        let Pumped {
+            terminal,
+            input,
+            ended,
+        } = pumped(engine, reader, writer)?;
 
         let child = pair
             .slave
@@ -421,11 +471,96 @@ impl Session {
         Ok(Self {
             terminal,
             input,
-            master: Mutex::new(pair.master),
+            master: Mutex::new(Master::Opened(pair.master)),
             child,
             notes,
             ended: Mutex::new(Some(ended)),
         })
+    }
+
+    /// **Takes over `program`, which another process started in the terminal `master` is of**
+    /// (#10269): it is typed into, watched and ended as one started here, and its end is told
+    /// with an exit that is not known ([`Exit::not_known`]). `engine` begins at the terminal's
+    /// size, and shows what `drawn` draws ([`Session::drawn`], of the process before): what the
+    /// program wrote while nobody read is read after it.
+    #[cfg(target_os = "linux")]
+    pub fn take_over(
+        master: std::os::fd::OwnedFd,
+        program: StillRunning,
+        mut engine: Box<dyn Engine>,
+        drawn: &[u8],
+        ends_what_left_its_group: bool,
+    ) -> Result<Self, SessionError> {
+        engine.advance(drawn);
+        // Whatever drawing it asks is no question of the program's.
+        drop(engine.take_replies());
+        let reader = std::fs::File::from(master.try_clone()?);
+        let writer = std::fs::File::from(master.try_clone()?);
+        let Pumped {
+            terminal,
+            input,
+            ended,
+        } = pumped(
+            engine,
+            Box::new(taking_over::Output(reader)),
+            Box::new(writer),
+        )?;
+        let mut held = Held::of(Box::new(program), ends_what_left_its_group);
+        held.taken_over = true;
+        Ok(Self {
+            terminal,
+            input,
+            master: Mutex::new(Master::TakenOver(master)),
+            child: Arc::new(Mutex::new(held)),
+            notes: Vec::new(),
+            ended: Mutex::new(Some(ended)),
+        })
+    }
+
+    /// **One more descriptor of this session's end of its terminal**, for whoever is to keep it
+    /// open past this process: the program is not hung up while it is.
+    #[cfg(target_os = "linux")]
+    pub fn terminal_to_keep(&self) -> std::io::Result<std::os::fd::OwnedFd> {
+        match &*lock(&self.master) {
+            Master::Opened(master) => taking_over::own_handle_of(
+                master
+                    .as_raw_fd()
+                    .ok_or_else(|| std::io::Error::other("the terminal has no descriptor"))?,
+            ),
+            Master::TakenOver(master) => master.try_clone(),
+        }
+    }
+
+    /// **Asks the program to draw its whole screen again**, by the one way a terminal has: its
+    /// size changes. It is one row taller for as long as a program takes to look
+    /// ([`TALLER_FOR`]), as one that finds the size it knew draws nothing. A size a view gave it
+    /// meanwhile stays. Blocking.
+    #[cfg(target_os = "linux")]
+    pub fn draw_again(&self) {
+        let now = || size_of(self.terminal_to_keep().ok()?).ok();
+        let Some(size) = now() else { return };
+        let taller = Size {
+            rows: size.rows.saturating_add(1),
+            ..size
+        };
+        if self.resize(taller).is_err() {
+            return;
+        }
+        std::thread::sleep(TALLER_FOR);
+        if now() == Some(taller) {
+            let _ = self.resize(size);
+        }
+    }
+
+    /// Bytes that draw this terminal on a blank one of its size ([`Engine::snapshot`]), with at
+    /// most `history` lines above the screen, or all it keeps. An update the program has open is
+    /// given a moment to end, as a snapshot ends it for every view. Blocking.
+    pub fn drawn(&self, history: Option<usize>) -> Vec<u8> {
+        let until = Instant::now() + WAITS_FOR_AN_UPDATE;
+        while lock(&self.terminal).engine.open_update().is_some() && Instant::now() < until {
+            std::thread::sleep(POLL);
+        }
+        self.following(history).snapshot
     }
 
     /// Sends input to the program, as if typed. Never blocks: when the program has stopped
@@ -446,7 +581,13 @@ impl Session {
         // The engine first: the program redraws for the new size as soon as it is told, and
         // that output must land on a grid of the new size.
         lock(&self.terminal).engine.resize(size);
-        lock(&self.master).resize(pty_size(size)).map_err(pty_error)
+        match &*lock(&self.master) {
+            Master::Opened(master) => master.resize(pty_size(size)).map_err(pty_error),
+            #[cfg(target_os = "linux")]
+            Master::TakenOver(master) => {
+                taking_over::resize(master, pty_size(size)).map_err(pty_error)
+            }
+        }
     }
 
     /// The screen as the program has drawn it so far.
@@ -695,8 +836,14 @@ impl Session {
     pub fn edits_lines(&self) -> Option<bool> {
         #[cfg(unix)]
         {
-            let termios = lock(&self.master).get_termios()?;
-            Some(termios.local_flags.bits() & libc::ICANON != 0)
+            match &*lock(&self.master) {
+                Master::Opened(master) => {
+                    let termios = master.get_termios()?;
+                    Some(termios.local_flags.bits() & libc::ICANON != 0)
+                }
+                #[cfg(target_os = "linux")]
+                Master::TakenOver(master) => taking_over::edits_lines(master),
+            }
         }
         #[cfg(not(unix))]
         {
@@ -731,6 +878,10 @@ struct Held {
     child: Box<dyn Child + Send + Sync>,
     /// Whether the program has been waited for, after which its id is no longer its own.
     waited_for: bool,
+    /// Whether another process started it ([`Session::take_over`]): its own parent reaps it,
+    /// never this.
+    #[cfg(target_os = "linux")]
+    taken_over: bool,
     /// [`Spec::ends_what_left_its_group`].
     ends_strays: bool,
     /// What the program was seen to start outside its group while it ran ([`Program::note_strays`],
@@ -745,6 +896,8 @@ impl Held {
         Self {
             child,
             waited_for: false,
+            #[cfg(target_os = "linux")]
+            taken_over: false,
             ends_strays,
             #[cfg(unix)]
             noted: crate::process::Strays::default(),
@@ -795,8 +948,21 @@ impl Held {
             return;
         };
         // Looked at without reaping: an ended program keeps its id until it is waited for.
-        let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
-        if !matches!(waitid(WaitId::Pid(group), options), Ok(Some(_))) {
+        let looked_at = || {
+            let options = WaitIdOptions::EXITED | WaitIdOptions::NOHANG | WaitIdOptions::NOWAIT;
+            matches!(waitid(WaitId::Pid(group), options), Ok(Some(_)))
+        };
+        #[cfg(target_os = "linux")]
+        let has_ended = if self.taken_over {
+            // One whose own parent reaps it keeps its id only while its group has someone in it:
+            // where a program runs under that id now, nobody of its group is left.
+            matches!(self.child.try_wait(), Ok(Some(_))) && !taking_over::is_a_strangers_now(group)
+        } else {
+            looked_at()
+        };
+        #[cfg(not(target_os = "linux"))]
+        let has_ended = looked_at();
+        if !has_ended {
             return;
         }
         // What it was seen to start outside its group goes with it (#5806), each only while
@@ -993,6 +1159,14 @@ const END_UPDATE: &[u8] = b"\x1b[?2026l";
 /// reset, and not necessarily the only one.
 const SYNC_MODE: &[u8] = b"2026";
 const POLL: Duration = Duration::from_millis(10);
+
+/// How long [`Session::draw_again`] leaves a terminal taller: past a busy program's next look at
+/// its size, and short enough that a person sees one redraw.
+#[cfg(target_os = "linux")]
+const TALLER_FOR: Duration = Duration::from_millis(250);
+
+/// How long [`Session::drawn`] waits for an update the program has open to end.
+const WAITS_FOR_AN_UPDATE: Duration = Duration::from_millis(100);
 
 /// How long [`Session::when_it_ends`] waits for a status after the output has ended.
 ///
@@ -1457,6 +1631,9 @@ fn pty_size(size: Size) -> PtySize {
 fn lock<T: ?Sized>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
+
+#[cfg(all(test, target_os = "linux"))]
+mod taking_over_tests;
 
 #[cfg(all(test, unix))]
 mod tests {

@@ -75,6 +75,8 @@ impl purlis_host::Confine for ConfinesHere {
             confining.alone,
             tell,
             askable,
+            // The window's own host keeps no chat past itself.
+            None,
         )
         .map(|hosted| Box::new(HeldHere(hosted)) as Box<dyn purlis_host::Confining>)
     }

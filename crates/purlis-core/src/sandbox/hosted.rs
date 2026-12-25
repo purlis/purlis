@@ -68,6 +68,7 @@ pub struct Hosted {
 /// `askable` says so; a host already allowed in the project's files is found as the window's
 /// board finds one. Or why it was not started, in a sentence. `alone` is what the window allowed
 /// a chat the host composes for it alone ([`Planned::Composed`]); nothing, for any other.
+/// `stands` is where its proxy answers, for a host whose chats outlive it (#10269).
 pub fn start(
     project_path: &Path,
     confine: &session::Confine,
@@ -75,6 +76,7 @@ pub fn start(
     alone: &[u16],
     tell: Tell,
     askable: Askable,
+    stands: Option<egress::Stands>,
 ) -> Result<Hosted, String> {
     let planned_as = Plan::from_wire(&confine.plan)?;
     let (plan, left_out) = started_here(planned, planned_as, alone, project_path);
@@ -156,6 +158,7 @@ pub fn start(
         )),
         asks: board.clone(),
         network,
+        stands,
     };
     let confinement = match planned {
         Planned::Here => plan.start(telling),

@@ -70,7 +70,8 @@ async fn linked_to(rig: &Rig, place: &Place) -> (Client, tokio::task::JoinHandle
     (client, kept)
 }
 
-/// [`linked_to`], with the views the host opens on the link.
+/// [`linked_to`], with the views the host opens on the link. A host that is just starting again is
+/// dialled until it answers, within the test's patience.
 async fn linked_with_views(
     rig: &Rig,
     place: &Place,
@@ -90,15 +91,21 @@ async fn linked_with_views(
         to.pinned,
         Liveness::default(),
     );
-    let (client, views) = match tokio::time::timeout(PATIENCE, links.next()).await {
-        Ok(Some(Linked::Up(link))) => {
-            let (client, views, _events) = Client::new(*link);
-            (client, views)
+    let mut why = "nothing was heard".to_owned();
+    let up = tokio::time::timeout(PATIENCE, async {
+        loop {
+            match links.next().await {
+                Some(Linked::Up(link)) => return *link,
+                Some(Linked::Down(down)) => why = down.why.to_string(),
+                None => panic!("the kept link ended: {why}"),
+            }
         }
-        Ok(Some(Linked::Down(down))) => panic!("not linked: {}", down.why),
-        Ok(None) => panic!("the kept link ended"),
-        Err(_) => panic!("no link within the test's patience"),
+    })
+    .await;
+    let Ok(up) = up else {
+        panic!("no link within the test's patience: {why}");
     };
+    let (client, views, _events) = Client::new(up);
     let kept = tokio::spawn(async move { while links.next().await.is_some() {} });
     (client, views, kept)
 }
@@ -281,8 +288,12 @@ mod on_an_ssh_host {
     use purlis_core::runners::HostPool;
     use purlis_core::sshroute::{self, Route, connect};
 
+    use purlis_session_protocol::session::{
+        Answer, Beside, Command, Confine, ConfinePlan, ProgramKind, StartProgram, ViewKind,
+    };
+
     use super::*;
-    use crate::support::remote_rig::{as_root, verified};
+    use crate::support::remote_rig::{as_root, shell_launch, until_within, verified};
 
     mod pushes;
 
@@ -415,6 +426,166 @@ mod on_an_ssh_host {
             "ls /home/keeper/.config/systemd/user | grep -c '^purlis-runner-.*service$'",
         );
         assert_eq!(units.trim(), "2", "each version's host is kept");
+    }
+
+    /// The one host the machine keeps, as its unit.
+    fn its_unit(machine: &str) -> String {
+        let (_, units) = as_root(
+            machine,
+            "ls /home/keeper/.config/systemd/user | grep '^purlis-runner-.*service$'",
+        );
+        units.trim().to_owned()
+    }
+
+    /// What the chat's proxy at `port` of the machine answers a host the chat does not list.
+    fn its_proxy_says(machine: &str, port: u16) -> String {
+        let asks = format!(
+            "bash -c 'exec 3<>/dev/tcp/127.0.0.1/{port} && \
+             printf \"CONNECT not-listed.example:443 HTTP/1.1\\r\\n\\r\\n\" >&3 && \
+             timeout 10 head -n 1 <&3'"
+        );
+        as_root(machine, &asks).1.trim().to_owned()
+    }
+
+    /// What is on `program`'s terminal, read until `has` is there.
+    async fn read_until(client: &Client, views: &mut Acceptor, program: &str, has: &str) -> String {
+        use purlis_session_protocol::view::{Chunk, Viewer};
+        client
+            .attach_view(program, ViewKind::Terminal)
+            .await
+            .expect("its terminal is attached");
+        let stream = views.accept().await.expect("the view comes");
+        let mut view = Viewer::default().accept(stream).await.expect("a view");
+        let mut read = Vec::new();
+        let _ = tokio::time::timeout(Duration::from_secs(20), async {
+            while !String::from_utf8_lossy(&read).contains(has) {
+                match view.next().await {
+                    Some(Ok(Chunk::Snapshot(bytes) | Chunk::Live(bytes))) => read.extend(bytes),
+                    _ => break,
+                }
+            }
+        })
+        .await;
+        String::from_utf8_lossy(&read).into_owned()
+    }
+
+    /// **A chat survives its host's restart and is re-attached** (#10269): the host is restarted by
+    /// its service manager, and then killed outright. Each time the chat is the same process under
+    /// the same id, what it wrote while no host was there is on its terminal, and its sandbox's
+    /// proxy answers on the port it had. A host that is stopped still ends it.
+    #[test]
+    fn a_chat_survives_a_restart_of_its_host_and_is_attached_again() {
+        purlis_core::unsteered!();
+        let Some((rig, machine, ..)) = rig() else {
+            return;
+        };
+        let desktop = rig.desktop();
+        rig.driver.prepare(&desktop).expect("the machine is ready");
+        let place = rig.driver.list().expect("listed")[0].place.clone();
+        let unit = its_unit(&machine);
+        let as_keeper = |act: &str| format!("systemctl --user --machine=keeper@ {act} {unit}");
+        let ticks = || {
+            let (_, at) = as_root(&machine, "cat /home/keeper/ticks");
+            at.trim().parse::<u32>().unwrap_or(0)
+        };
+        let host_is = || as_root(&machine, &as_keeper("show --property=MainPID --value")).1;
+        let runtime = runtime();
+        runtime.block_on(async {
+            let (client, kept) = linked_to(&rig, &place).await;
+            client.hold_project(PROJECT, "").await.expect("held");
+            let confined = match client
+                .call(Command::Confine(Box::new(a_confinement())))
+                .await
+                .expect("its sandbox's proxy starts")
+            {
+                Answer::Confined(confined) => confined,
+                other => panic!("answered {other:?}"),
+            };
+            let mut launch = shell_launch(
+                "n=0; while :; do n=$((n+1)); echo \"tick $n.\"; echo $n > /home/keeper/ticks; \
+                 sleep 1; done"
+                    .to_owned(),
+            );
+            launch.confinement = Some(confined.confinement.clone());
+            let id = client
+                .start_program(StartProgram {
+                    launch: Some(launch),
+                    ..StartProgram::of(PROJECT, ProgramKind::Shell)
+                })
+                .await
+                .expect("the chat starts");
+            let was = client.programs_of(PROJECT).await.expect("listed").remove(0);
+            let refused = its_proxy_says(&machine, confined.http);
+            assert!(refused.contains("403"), "its proxy answers: {refused:?}");
+            kept.abort();
+
+            for goes in [
+                as_keeper("restart"),
+                format!(
+                    "kill -KILL $({})",
+                    as_keeper("show --property=MainPID --value")
+                ),
+            ] {
+                let before = host_is();
+                let at = ticks();
+                let (done, said) = as_root(&machine, &goes);
+                assert!(done, "{goes}: {said}");
+                tokio::task::block_in_place(|| {
+                    until_within(PATIENCE, "another host serves", || {
+                        let now = host_is();
+                        now.trim() != "0" && now != before
+                    });
+                });
+
+                let (client, mut views, kept) = linked_with_views(&rig, &place).await;
+                client.hold_project(PROJECT, "").await.expect("held again");
+                let held = client.programs_of(PROJECT).await.expect("listed");
+                assert_eq!(held.len(), 1, "after {goes}: {held:?}");
+                assert_eq!(
+                    (&held[0].program, held[0].process, &held[0].exit),
+                    (&id, was.process, &None),
+                    "the same chat runs on after {goes}"
+                );
+                assert_eq!(held[0].confined, was.confined);
+                assert_eq!(its_proxy_says(&machine, confined.http), refused);
+                let missed = format!("tick {}.", at + 1);
+                let screen = read_until(&client, &mut views, &id, &missed).await;
+                assert!(
+                    screen.contains(&missed),
+                    "what it wrote as {goes} ran is on its terminal: {screen:?}"
+                );
+                kept.abort();
+            }
+
+            let (stopped, said) = as_root(&machine, &as_keeper("stop"));
+            assert!(stopped, "{said}");
+            let at = ticks();
+            tokio::time::sleep(Duration::from_secs(3)).await;
+            assert_eq!(ticks(), at, "a host that is stopped ends its chats");
+        });
+        runtime.shutdown_timeout(Duration::from_secs(5));
+    }
+
+    /// A sandbox's proxy for a chat that lists no host and asks nobody.
+    fn a_confinement() -> Confine {
+        Confine {
+            confinement: "01J9CNFNMNT0000000000000000".into(),
+            project: PROJECT.into(),
+            plan: ConfinePlan {
+                listed: Vec::new(),
+                never: Vec::new(),
+                withdrawn: Vec::new(),
+                anything: false,
+                tunnel_ports: vec![443],
+                plain_ports: vec![80],
+                any_port: false,
+                beside: Beside::Wrapped,
+                given: Vec::new(),
+                forge: None,
+            },
+            asks: false,
+            lifted: Vec::new(),
+        }
     }
 
     /// What a failed add or a removed pool leaves on the machine is no reason to refuse it

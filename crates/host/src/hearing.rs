@@ -43,12 +43,33 @@ pub trait Hear: Send + Sync + 'static {
         hand_on: HandOn,
     ) -> Result<Option<Arc<dyn Channel>>, String>;
 
+    /// **Each of `left`, of the project at `path`, the last host left running and this one is about
+    /// to take back** (#10269): told before the project's channel is opened, which then hears
+    /// each from its first line, with the token it was given and from the process it is. A
+    /// hearer that hears no hooks ignores it. One that is not taken back after all is forgotten
+    /// ([`Channel::forget`]).
+    fn left_running(&self, _path: &Path, _left: &[RunsOn<'_>]) {}
+
     /// **Who holds the machine's build slots, and who waits** (#9561): every build the pool its
     /// channels share holds or keeps waiting, each named by the project its channel was opened
     /// for. None where this host keeps no build slots.
     fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
         None
     }
+}
+
+/// **A chat that runs on from the last host** (#10269).
+#[derive(Debug, Clone, Copy)]
+pub struct RunsOn<'a> {
+    /// As the last host started it.
+    pub started: &'a crate::Started,
+    /// The run it is in now.
+    pub run: Option<&'a str>,
+    /// Its hook token, where it was given one.
+    pub token: Option<&'a str>,
+    /// The folder it works in.
+    pub folder: Option<&'a Path>,
+    pub process: u32,
 }
 
 /// **How a chat starts in a branch folder this host made for it** (#9608, #9923): what its
@@ -76,6 +97,10 @@ pub trait Channel: Send + Sync + 'static {
     /// Where chat `number`'s hooks report, and a fresh token for it, replacing any it had: what
     /// its start is composed with.
     fn report_to(&self, number: u32) -> Result<Reporting, String>;
+    /// The run chat `number` is in now, where this channel knows: a `/clear` begins another.
+    fn run_of(&self, _number: u32) -> Option<String> {
+        None
+    }
     /// Chat `number`'s program is process `pid`: its lines are read from it, and from what runs
     /// inside it, and from nothing else.
     fn bind(&self, number: u32, pid: u32);
