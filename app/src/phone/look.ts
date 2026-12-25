@@ -7,16 +7,17 @@
  * theme, which draws its own first appearance, dark, as a pick of it does in the window. A phone
  * that asks for more contrast gets it where the theme has it.
  */
-import { CLASSIC, PURLIS } from "../theme/theme";
+import { CLASSIC, CLASSIC_THEME, DEFAULT_THEME, PURLIS } from "../theme/theme";
 
-/** The choices, in the order Settings lists them. */
-export const LOOKS = [
+/** What Settings may name: the phone's own, or a built-in theme. */
+export type Look = "phone" | "purlis" | "classic";
+
+/** The choices, in the order Settings lists them, each theme by its own name. */
+export const LOOKS: readonly { value: Look; label: string }[] = [
   { value: "phone", label: "Same as the phone" },
-  { value: "purlis", label: "Purlis" },
-  { value: "classic", label: "Purlis Classic" },
-] as const;
-
-export type Look = (typeof LOOKS)[number]["value"];
+  { value: "purlis", label: DEFAULT_THEME.name },
+  { value: "classic", label: CLASSIC_THEME.name },
+];
 
 /** The choice `kept` names; the phone's own where it names none this app knows. */
 export const lookOf = (kept: string | undefined): Look =>

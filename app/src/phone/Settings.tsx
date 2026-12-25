@@ -200,11 +200,12 @@ export function PhoneSettings({
         </h3>
         <Card>
           <div className="phone-setting">
-            <label className="ui-text-body" htmlFor={`${id}-theme`}>
+            <label id={`${id}-theme-name`} className="ui-text-body" htmlFor={`${id}-theme`}>
               Theme
             </label>
             <Select
               id={`${id}-theme`}
+              aria-labelledby={`${id}-theme-name`}
               size="touch"
               value={look}
               onValueChange={(to) => onLook(lookOf(to))}
