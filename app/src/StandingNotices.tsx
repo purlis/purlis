@@ -307,13 +307,7 @@ export const StandingNotices = memo(function StandingNotices({
       />
       {/* **A runner's link that stays down past a blip** (#7134): said once for each pool, with
           why, Try now and Check pool, while its chats' panes say Reconnecting…. */}
-      <RunnerLinkDownNotice
-        plane={plane}
-        onCheckPool={(pool) => {
-          openSettingsAt({ group: "you.machine.pools" });
-          void checkPool(pool);
-        }}
-      />
+      <RunnerLinkDownNotice plane={plane} onCheckPool={(pool) => void checkPool(pool, plane)} />
       {/* **A task's runner kept, since its work is not all here** (#4569): never silent, with
           Fetch again and Discard. */}
       <FreshRunnerKeptNotice plane={plane} />

@@ -238,8 +238,8 @@ pub fn doctor_said(pool: &str, reached: Result<&str, &Finding>) -> (String, u8) 
         Err(finding) => match of(pool, finding) {
             Some(change) => (
                 format!(
-                    "{}\n{}\nIn the window, open Pool setup on pool {pool} and press Check and \
-                     trust again, or remove the pool with Remove pool.\n",
+                    "{}\n{}\nIn the window, open pool {pool} in Settings › Pools and press Check \
+                     this machine in its Connection, or remove the pool with Remove pool.\n",
                     change.title,
                     said(&change)
                 ),

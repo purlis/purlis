@@ -531,6 +531,11 @@ pub fn answer(
         // log, under its own record of the chat whose token the line carries, never a value. No
         // ticket, for the record's reason: it changes nothing but the log.
         Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
+        // A runner's host answers this itself (#10429); this app ends nothing for want of memory.
+        Ask::EndedForMemory(_) => Answer::EndedForMemory {
+            told: Vec::new(),
+            through: 0,
+        },
         // A value a `purlis` command read in the asking chat (#9917): no ticket, as all it does is
         // have this app mask it. Never logged, and kept only as this app keeps what it reads.
         Ask::VaultValueRead(read) => crate::vaults::value_read_in_chat(held, &read),

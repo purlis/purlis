@@ -74,7 +74,8 @@ impl Project {
 /// Puts the access list entry `list` on `folder`, as a chat's own `chmod` does.
 fn listed(folder: &Path, list: &str) {
     let mut chmod = std::process::Command::new("/bin/chmod");
-    let status = chmod.args(["+a", list]).arg(folder).status().unwrap();
+    chmod.args(["+a", list]).arg(folder);
+    let status = purlis_core::forklock::status(&mut chmod).unwrap();
     assert!(status.success(), "{list}");
 }
 

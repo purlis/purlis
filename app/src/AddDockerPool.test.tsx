@@ -1,14 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-library/react";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { AddDockerPoolHost } from "./AddDockerPool";
-import { startAddingAPool, stopAddingAPool } from "./pools";
+import { forgetPools, POOLS, startAddingAPool, usePools } from "./pools";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
 
 afterEach(() => {
-  act(() => stopAddingAPool());
+  act(() => forgetPools());
+  stop?.();
   cleanup();
   clearMocks();
 });
@@ -20,17 +22,30 @@ const core = () =>
       : null,
   );
 
-describe("Add a pool… (#4484)", () => {
-  it("opens Pool setup for a Docker pool in the project in front, and draws no form", async () => {
+let stop: (() => void) | undefined;
+
+/** What Settings was asked to show, and what its Pools page shows. */
+function settingsAsked() {
+  const asked: SettingsAt[] = [];
+  stop = hearSettingsShown((at) => asked.push(at));
+  const { result } = renderHook(() => usePools().page);
+  return { asked, page: result };
+}
+
+describe("Add a pool… (#4484, #10265)", () => {
+  it("sets a Docker pool up in Settings › Pools for the project in front, and draws no form", async () => {
     core();
-    const onPoolSetup = vi.fn();
-    render(<AddDockerPoolHost plane="/p" onPoolSetup={onPoolSetup} />);
+    const { asked, page } = settingsAsked();
+    render(<AddDockerPoolHost plane="/p" />);
     act(() => startAddingAPool());
-    await waitFor(() => expect(onPoolSetup).toHaveBeenCalledWith("/p"));
+    await waitFor(() =>
+      expect(asked).toEqual([{ level: "you", plane: "/p", link: { group: POOLS } }]),
+    );
+    expect(page.current).toMatchObject({ settingUp: true, onSetup: true });
     expect(screen.queryByRole("dialog")).toBeNull();
   });
 
-  it("opens Pool setup on the cluster path for a cluster pool, keeping the kind first, and draws no form (#4492)", async () => {
+  it("sets a cluster pool up there on the cluster path, keeping the kind first, and draws no form (#4492)", async () => {
     const asked: { cmd: string; args: unknown }[] = [];
     mockIPC((cmd, args) => {
       asked.push({ cmd, args });
@@ -38,10 +53,10 @@ describe("Add a pool… (#4484)", () => {
         ? { pools: [], clusters: [], defaults: null, suspend_after: null, yours: true }
         : null;
     });
-    const onPoolSetup = vi.fn();
-    render(<AddDockerPoolHost plane="/p" onPoolSetup={onPoolSetup} />);
+    const { page } = settingsAsked();
+    render(<AddDockerPoolHost plane="/p" />);
     act(() => startAddingAPool("cluster"));
-    await waitFor(() => expect(onPoolSetup).toHaveBeenCalledWith("/p"));
+    await waitFor(() => expect(page.current.onSetup).toBe(true));
     expect(asked).toContainEqual({
       cmd: "pool_setup_choose_cluster",
       args: { context: null, kubeconfig: null },
