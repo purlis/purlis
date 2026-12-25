@@ -13,8 +13,8 @@ all would leave them with no sandboxed chat, when most of the sandbox is the sup
 seccomp filter's, which those kernels have.
 
 1. **The machine is held at the version it was accepted at, or its kernel's own if later**
-   (D-10268-1). The desktop reads the version as it adds the machine and tells the host with a
-   hidden `--landlock <1 to 5>` on `purlis serve --install`, which its systemd unit carries. The
+   (D-10268-1). The desktop reads the version as it adds the machine, and again as it updates the
+   purlis there (#10269), and tells each host with a hidden `--landlock <1 to 5>` on `purlis serve --install`, which its systemd unit carries. The
    wrap's line says the version in turn, and a kernel with less than it says starts nothing. Only
    the SSH driver says it, so no other host's chats go below 6.
 2. **What an older version leaves out, the supervisor holds** (D-10268-2). Every connection, bind,
@@ -74,6 +74,6 @@ seccomp filter's, which those kernels have.
 the whole suite of a wrapped chat runs again at each version from 1 to 5 on CI's kernel. That does
 not show an older kernel's own faults: no test runs on one.
 
-**Left for later:** the version kept is the one from when the machine was added. A host whose kernel
-is updated since holds its chats at the newer version, and the pool goes on saying the older one's
-rules are off until the machine is added again.
+**Left for later** (#10424): the version kept is the one read when the machine was added or its
+purlis last updated. A host whose kernel is updated since holds its chats at the newer version, and
+the pool goes on saying the older one's rules are off until purlis is next updated there.
