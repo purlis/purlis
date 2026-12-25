@@ -9,20 +9,33 @@ import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testi
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
-import type { Acted, Ask, Home, KeptAnswer, ScreenSaid, Shown, Unlock, Unlocked } from "./home";
+import type {
+  Acted,
+  Ask,
+  Chat,
+  Home,
+  KeptAnswer,
+  ScreenSaid,
+  Shown,
+  Unlock,
+  Unlocked,
+} from "./home";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
 import {
+  FOOTER_COLOURS,
   GROUPED,
   GROUPED_TODAY,
   INSTALL,
   NOT_WHOLE,
   NOW,
   ORDER_PAGE,
+  ROUND_PRICES,
   sampleHome,
   sampleUnlock,
   SHOWN,
+  TROUBLED,
   withAsks,
 } from "./sample";
 import { NOT_KNOWN } from "./said";
@@ -155,6 +168,97 @@ describe("the Inbox", () => {
     const standing = within(screen.getByRole("status"));
     expect(standing.getByText("Quiet is on for another 2h.")).toBeInTheDocument();
     expect(standing.getByText("You've been away from your computer for 1h.")).toBeInTheDocument();
+  });
+});
+
+describe("the Inbox's stuck and failed chats", () => {
+  const TROUBLE = "Stuck or failed";
+  /** `TROUBLED` with `chat` as `to` says. */
+  const withChat = (chat: string, to: Partial<Chat>): Shown => ({
+    ...TROUBLED,
+    snapshot: {
+      ...TROUBLED.snapshot,
+      chats: TROUBLED.snapshot.chats.map((one) => (one.chat === chat ? { ...one, ...to } : one)),
+    },
+  });
+  const listed = (name: string) =>
+    within(screen.getByRole("grid", { name }))
+      .getAllByRole("row")
+      .map((one) => one.getAttribute("aria-label"));
+
+  it("lists them between the asks and the finished work, stuck first", () => {
+    phone({ shown: TROUBLED });
+    expect(listed(TROUBLE)).toEqual([
+      "Round prices to 0.05, Chat, Stuck?. Running the price tests again.",
+      "Footer colours, Chat, Failed. Changing the link colour in the footer.",
+    ]);
+    const lists = screen.getAllByRole("grid").map((one) => one.getAttribute("aria-labelledby"));
+    const headings = lists.map((id) => document.getElementById(id ?? "")?.textContent);
+    expect(headings).toEqual(["Waiting for you", TROUBLE, "Finished"]);
+  });
+
+  it("opens the chat from its row, and counts none of them as an ask", async () => {
+    const { user } = phone({ shown: TROUBLED });
+    expect(tab("Inbox")).toHaveAccessibleDescription("3 asks wait for you");
+    const trouble = within(screen.getByRole("grid", { name: TROUBLE }));
+    await user.click(trouble.getByRole("row", { name: /^Footer colours/ }));
+    await screen.findByRole("heading", { level: 2, name: "Footer colours" });
+  });
+
+  it("lists a chat by the state the computer gives it, and by nothing else", () => {
+    const { show } = phone({ shown: TROUBLED });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    // Its run ended and it was last heard long ago, but the computer calls it neither.
+    show(withChat(FOOTER_COLOURS, { chat_state: "ended", last: NOW - 90_000 }));
+    expect(listed(TROUBLE)).toHaveLength(1);
+    // The computer cleared Stuck? on the other: "It's fine" was pressed there.
+    show(withChat(ROUND_PRICES, { chat_state: "working" }));
+    expect(listed(TROUBLE)).toEqual([expect.stringMatching(/^Footer colours/)]);
+    show(GROUPED);
+    expect(screen.queryByRole("grid", { name: TROUBLE })).toBeNull();
+  });
+
+  it("lets a failure go after a day, as the computer's Inbox does, and never a stuck chat", () => {
+    const { show } = phone({ shown: withChat(FOOTER_COLOURS, { last: NOW - 86_399 }) });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    show(withChat(FOOTER_COLOURS, { last: NOW - 86_400 }));
+    expect(listed(TROUBLE)).toEqual([expect.stringMatching(/^Round prices/)]);
+    show(withChat(ROUND_PRICES, { last: NOW - 200_000 }));
+    expect(listed(TROUBLE)).toHaveLength(2);
+  });
+
+  it("lists a chat once: under its ask, or as failed and not as finished", () => {
+    const failedOne = { chat: FOOTER_COLOURS, at: NOW - 8_000 };
+    const { show } = phone({
+      shown: {
+        ...TROUBLED,
+        snapshot: {
+          ...TROUBLED.snapshot,
+          finished: [...(TROUBLED.snapshot.finished ?? []), failedOne],
+        },
+      },
+    });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    expect(listed("Finished")).toEqual([expect.stringMatching(/^Footer links/)]);
+    show(withChat(ORDER_PAGE, { chat_state: "failed" }));
+    expect(listed("Waiting for you")).toEqual(
+      expect.arrayContaining([expect.stringMatching(/^Order page/)]),
+    );
+    expect(listed(TROUBLE)).toHaveLength(2);
+  });
+
+  it("says to open the chat where the computer sent no line of it", () => {
+    phone({ shown: withChat(ROUND_PRICES, { line: undefined }) });
+    expect(listed(TROUBLE)[0]).toBe(
+      "Round prices to 0.05, Chat, Stuck?. Open the chat to see why.",
+    );
+  });
+
+  it("does not say nothing waits while a chat is stuck", () => {
+    const { snapshot } = TROUBLED;
+    phone({ shown: { ...TROUBLED, snapshot: { ...snapshot, asks: [], finished: [] } } });
+    expect(listed(TROUBLE)).toHaveLength(2);
+    expect(screen.queryByText("Nothing waits for you")).toBeNull();
   });
 });
 

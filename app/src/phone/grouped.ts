@@ -17,6 +17,7 @@
  * - **The computer is no level here**: a phone shows one computer today, and the design draws
  *   the computer level from two (#10097).
  */
+import { KEPT_FOR_MS } from "../inboxRules";
 import { CHAT_STATE_NAMES, CHAT_STATES, type ChatState } from "../shownState";
 import type { Chat, Snapshot } from "./home";
 import { chatSaid, oneLine } from "./said";
@@ -102,6 +103,27 @@ export function byNeed(snapshot: Snapshot): (a: Chat, b: Chat) => number {
     Number(waitsOn(b, snapshot)) - Number(waitsOn(a, snapshot)) ||
     rank(a) - rank(b) ||
     latestFirst(a.last, b.last);
+}
+
+/**
+ * **The chats that are stuck or failed** (#10103), for the Inbox: those the computer gives either
+ * Chat state, stuck first, then what moved last. Nothing the computer would not list:
+ *
+ * - **A failure is listed for a day**, as the computer's Inbox keeps an update (`KEPT_FOR_MS`).
+ *   One whose time the home did not send is listed until its state changes. A chat that may be
+ *   stuck is listed for as long as the computer says so, as it is there.
+ * - **A chat with an ask is listed under its ask**, so no chat has two rows.
+ */
+export function stuckOrFailed(snapshot: Snapshot): Chat[] {
+  const isListed = (chat: Chat) => {
+    const state = stateOf(chat);
+    if (state === "stuck") return true;
+    if (state !== "failed") return false;
+    return chat.last === undefined || (snapshot.now - chat.last) * 1000 < KEPT_FOR_MS;
+  };
+  return snapshot.chats
+    .filter((chat) => isListed(chat) && !waitsOn(chat, snapshot))
+    .sort(byNeed(snapshot));
 }
 
 /** One chat as a row: how far in it stands, and whether a task under it waits for you. */

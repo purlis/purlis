@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the finished
- * work they have not looked at. Every row opens something; **none answers**, so an Allow is only
- * ever on the ask's own card, under its whole words. How many asks wait is counted on the tab
- * bar's Inbox and over the list.
+ * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the chats
+ * that are stuck or failed, then the finished work they have not looked at. Every row opens
+ * something; **none answers**, so an Allow is only ever on the ask's own card, under its whole
+ * words. How many asks wait is counted on the tab bar's Inbox and over the list.
+ *
+ * **A stuck or failed chat** (#10103) is one the computer says is so (`stuckOrFailed`), drawn as
+ * Chats draws it. It is no ask, so the tab's count leaves it out (ADR 0121), and it is not listed
+ * again as finished.
  *
  * **A finished row says the first lines of what its chat said last** (#10104), read once the row is
  * in sight (`lastSaid.ts`), so the list never waits for them.
@@ -20,7 +24,7 @@
  * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
  * told, for example that the ask was already answered on the computer.
  */
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlarmClock, Eye } from "lucide-react";
 import { backAtSaid, snoozeEnds, type SnoozeFor } from "../AsksSnooze";
 import { Notice } from "../Notice";
@@ -32,7 +36,8 @@ import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import type { RowAction } from "../ui/list/RowSwipe";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
-import { stateOf, stateSaid } from "./grouped";
+import { chatRow } from "./Chats";
+import { stateOf, stateSaid, stuckOrFailed } from "./grouped";
 import {
   byMark,
   chatOf,
@@ -84,6 +89,9 @@ const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
   ask.ask_chat === undefined
     ? chatOf(ask, chats)
     : chats.find((chat) => chat.chat === ask.ask_chat);
+
+/** What a stuck or failed chat's row says where the home sent no line of it. */
+const SEE_WHY = "Open the chat to see why.";
 
 const SEE_WHAT_IT_DID = "Open the chat to see what it did.";
 
@@ -179,18 +187,23 @@ export function PhoneInbox({
   onChat: (chat: string) => void;
 }) {
   const { snapshot } = shown;
-  const finished = snapshot.finished ?? NONE;
+  const trouble = useMemo(() => stuckOrFailed(snapshot), [snapshot]);
+  const finished = useMemo(
+    () =>
+      (snapshot.finished ?? NONE).filter((one) => !trouble.some((chat) => chat.chat === one.chat)),
+    [snapshot, trouble],
+  );
   const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached);
   const { waiting, snoozed } = byMark(snapshot);
   const [snoozing, setSnoozing] = useState<Ask>();
-  const [trouble, setTrouble] = useState<string>();
+  const [notMarked, setNotMarked] = useState<string>();
   const mark = (ask: Ask, as: Mark) => {
-    setTrouble(undefined);
+    setNotMarked(undefined);
     act({
       mark: { project: ask.project, item: ask.ask, digest: ask.digest, mark: as },
     }).then(
-      ({ outcome }) => setTrouble(markFailed(outcome)),
-      () => setTrouble(MARK_NOT_KNOWN),
+      ({ outcome }) => setNotMarked(markFailed(outcome)),
+      () => setNotMarked(MARK_NOT_KNOWN),
     );
   };
   const actionsOf = (ask: Ask, seen: boolean): RowAction[] => {
@@ -250,9 +263,9 @@ export function PhoneInbox({
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
       {standing}
-      {trouble !== undefined && (
-        <Notice cause="phone-mark" tone="trouble" onDismiss={() => setTrouble(undefined)}>
-          {trouble}
+      {notMarked !== undefined && (
+        <Notice cause="phone-mark" tone="trouble" onDismiss={() => setNotMarked(undefined)}>
+          {notMarked}
         </Notice>
       )}
       {snoozing !== undefined && (
@@ -262,7 +275,7 @@ export function PhoneInbox({
           onClose={() => setSnoozing(undefined)}
         />
       )}
-      {waiting.length === 0 && finished.length === 0 && (
+      {waiting.length === 0 && trouble.length === 0 && finished.length === 0 && (
         <EmptyState
           variant="panel"
           headline="Nothing waits for you"
@@ -279,6 +292,20 @@ export function PhoneInbox({
           </h2>
           <List aria-labelledby="phone-waiting" size="touch" onAction={(key) => onAsk(String(key))}>
             {waiting.map((ask) => askRow(ask))}
+          </List>
+        </section>
+      )}
+      {trouble.length > 0 && (
+        <section aria-labelledby="phone-trouble">
+          <h2 id="phone-trouble" className="phone-section ui-text-label">
+            Stuck or failed
+          </h2>
+          <List
+            aria-labelledby="phone-trouble"
+            size="touch"
+            onAction={(key) => onChat(String(key))}
+          >
+            {trouble.map((chat) => chatRow(chat, shown, { noLine: SEE_WHY }))}
           </List>
         </section>
       )}

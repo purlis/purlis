@@ -372,6 +372,23 @@ const changing = (id: number, at: PoolChange["at"]): PoolRow => ({
   changing: { id, kind: "dev_lane", at },
 });
 
+/** **Another image picked, before Change runner** (#10410): when sign-ins move, and why not sooner. A
+ *  pool of its own name, as what is picked is kept by it. */
+export const ImagePicked: Story = {
+  parameters: { kept: { pools: [{ ...BUILDS, name: "tools" }] } satisfies Kept },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "tools");
+    await openTab(detail, /^Settings/);
+    await userEvent.click(
+      await within(detail).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    await within(detail).findByText(/^New chats start on a new runner\./);
+    const change = within(detail).getByRole("button", { name: "Change runner" });
+    await tabInto(() => change);
+    expectFocusInSight();
+  },
+};
+
 /** **A change of a pool's runner, in progress** (#10241): what it does now and its steps, in the
  *  Overview, and the pool's line says it too. Words only: no control of its own. */
 export const RunnerChanging: Story = {

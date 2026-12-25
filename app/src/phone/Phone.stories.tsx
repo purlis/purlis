@@ -35,6 +35,7 @@ import {
   sampleHome,
   sampleUnlock,
   SHOWN,
+  TROUBLED,
   withAsks,
 } from "./sample";
 
@@ -702,12 +703,40 @@ export const SnoozingAnAsk: Story = {
       "For 1 hour",
     ]);
     await untilFocused(() => answers[0], "the sheet opens with the keyboard on Cancel");
+    // It rises from the bottom edge: its answers are in sight once it stands on it.
+    await waitFor(() =>
+      expect(Math.abs(sheet.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThan(1),
+    );
     for (const one of answers)
       await expect(one.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
     await userEvent.tab();
     await untilFocused(() => answers[1], "Tab moves to Until tomorrow");
     await userEvent.tab();
     await untilFocused(() => answers[2], "then to For 1 hour");
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **Chats that are stuck or failed** (#10103) stand between the asks and the finished work, each a
+ * row as Chats draws it, and open the chat.
+ */
+export const InboxStuckOrFailed: Story = {
+  args: { shown: TROUBLED },
+  play: async ({ canvas, userEvent }) => {
+    const trouble = within(canvas.getByRole("grid", { name: "Stuck or failed" }));
+    const [stuck, failed] = trouble.getAllByRole("row");
+    await expect(stuck).toHaveAccessibleName(/^Round prices to 0\.05, Chat, Stuck\?/);
+    await expect(failed).toHaveAccessibleName(/^Footer colours, Chat, Failed/);
+    await expectFingersTargets();
+    await openRow(userEvent, "Stuck or failed", /^Footer colours/, "Footer colours");
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => canvas.getByRole("button", { name: "Back to Inbox" }), "Back");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Footer colours/ }),
+      "Back returns to the row that was opened",
+    );
     expectFocusInSight();
   },
 };
