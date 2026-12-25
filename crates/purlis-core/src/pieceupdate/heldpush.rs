@@ -167,8 +167,7 @@ pub(super) fn followed(here: &Here, remote: &str, say: &mut dyn FnMut(Say)) -> R
         return Ok(());
     };
     let theirs = theirs.as_str();
-    // Red first (#10487): nothing is followed yet, so the tests of it fail.
-    if is_ancestor(&here.folder, theirs, &ours)? || held.len() < usize::MAX {
+    if is_ancestor(&here.folder, theirs, &ours)? {
         return Ok(());
     }
     let Some(tip) = made_of(&here.folder, &held, theirs, &ours)? else {
