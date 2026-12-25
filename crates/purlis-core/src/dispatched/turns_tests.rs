@@ -1913,3 +1913,116 @@ fn a_value_remembered_while_a_page_is_masked_is_masked_in_what_is_sent() {
     assert_eq!(read.entries[1].kind, Kind::Withheld);
     assert_eq!(read.entries[2].kind, Kind::Withheld);
 }
+
+#[test]
+fn a_page_masked_while_values_keep_coming_is_withheld() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("They pass."));
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+    let looks = std::cell::Cell::new(0);
+
+    let read = taken.masked_under(|| {
+        looks.set(looks.get() + 1);
+        looks.get()
+    });
+
+    assert_eq!(read.entries[0].kind, Kind::Withheld);
+}
+
+/// Chat 7's entries as they read where `generation` is what stands, by way of what is kept.
+fn reads_at(turns: &Turns, generation: u64) -> Vec<Kind> {
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+    let read = taken.masked_under(|| generation);
+    read.entries.into_iter().map(|entry| entry.kind).collect()
+}
+
+#[test]
+fn an_entry_with_a_value_masked_as_it_was_read_asks_the_masks_nothing_the_next_time() {
+    let value = format!("{}-{}", "kept as it was read words", "p3d7");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {value}")));
+    crate::secrets::seen::remember(&value);
+
+    let (first, shown) = counting_masks(|| reads_at(&turns, 1));
+    let (again, shown_again) = counting_masks(|| reads_at(&turns, 1));
+
+    assert_eq!((first, again), (1, 0));
+    assert_eq!(shown, [answered("the key is ***")]);
+    assert_eq!(shown_again, shown);
+}
+
+#[test]
+fn a_longer_value_remembered_after_a_part_of_it_was_masked_is_hidden_whole() {
+    let part = format!("{}-{}", "Yq a part of one", "b6m2");
+    let whole = format!("{part} and the rest of it");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {whole}")));
+    crate::secrets::seen::remember(&part);
+    assert_eq!(
+        reads_at(&turns, 1),
+        [answered("the key is *** and the rest of it")]
+    );
+
+    crate::secrets::seen::remember(&whole);
+
+    assert_eq!(reads_at(&turns, 2), [answered("the key is ***")]);
+}
+
+#[test]
+fn what_changes_of_an_entry_already_read_is_read_the_next_time() {
+    let mut turns = Turns::default();
+    let message = Masked::sent("go on".to_owned(), SentBy::Purlis);
+    turns.sent(7, RUN, 1, message, None);
+    let open = Masked::of(Kind::Ask {
+        ask: "ask-1".to_owned(),
+        title: "Run it?".to_owned(),
+        outcome: None,
+    });
+    turns.asked(7, RUN, 2, "ask-1", open);
+    reads_at(&turns, 1);
+
+    turns.turn_began(7, RUN);
+    turns.ask_ended(7, "ask-1", &Masked::ask_ended("allowed"));
+    let (masked, read) = counting_masks(|| reads_at(&turns, 1));
+
+    let Kind::Sent { state, .. } = &read[0] else {
+        panic!("{:?}", read[0]);
+    };
+    assert_eq!(*state, Delivery::Delivered);
+    let Kind::Ask { outcome, .. } = &read[1] else {
+        panic!("{:?}", read[1]);
+    };
+    assert_eq!(outcome.as_deref(), Some("allowed"));
+    assert_eq!(masked, 3, "only the ask's texts are other than they were");
+}
+
+#[test]
+fn masked_text_is_kept_only_where_there_is_room_and_gives_its_room_back() {
+    let room: &'static Room = Box::leak(Box::new(Room::of(20)));
+    let taken = || room.taken.load(Ordering::Relaxed);
+    let said = answered("the key is a long one");
+    let hidden = answered("the key is ***");
+    let (one, other) = (AsRead::default(), AsRead::default());
+
+    one.keep(1, &said, &hidden, room);
+    assert_eq!(one.under(1, &said), Some(hidden.clone()));
+    assert_eq!(one.under(2, &said), None, "a value was remembered since");
+    assert_eq!(taken(), 14);
+
+    other.keep(1, &said, &hidden, room);
+    assert_eq!(other.under(1, &said), None, "there is no room for it");
+    other.keep(1, &said, &said, room);
+    assert_eq!(other.under(1, &said), Some(said.clone()));
+    assert_eq!(taken(), 14, "what hides nothing takes no room");
+
+    // Kept again, it takes the place of what was kept of it.
+    one.keep(2, &said, &hidden, room);
+    assert_eq!(one.under(2, &said), Some(hidden.clone()));
+    drop(one);
+    assert_eq!(taken(), 0);
+
+    // None longer than the text it stands for, so a chat's are bounded as its entries are.
+    other.keep(3, &answered("abcd"), &hidden, room);
+    assert_eq!(other.under(3, &answered("abcd")), None);
+    assert_eq!(taken(), 0);
+}
