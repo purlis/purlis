@@ -643,6 +643,8 @@ async function menuOfRow(keys: Keys) {
   const menu = await screen.findByRole("menu");
   const first = within(menu).getAllByRole("menuitem")[0];
   await untilFocused(() => first, "the menu opens on its first item");
+  // It has the keyboard while it still fades in.
+  await waitFor(() => expect(first).toBeVisible());
   return within(menu);
 }
 
