@@ -23,7 +23,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::dockerpool::{Docker, Image};
 use purlis_core::driver::{
-    Asleep, Asset, Attachment, Driver, Here, OnDocker, OnSshHost, Place, Starting,
+    Asleep, Asset, Attachment, Driver, Here, OnDocker, OnSshHost, Place, Release, Starting,
 };
 use purlis_core::runners::{FreshOf, Pool, Set};
 use purlis_host::CommandConnector;
@@ -75,9 +75,8 @@ async fn linked_with_views(
     rig: &Rig,
     place: &Place,
 ) -> (Client, Acceptor, tokio::task::JoinHandle<()>) {
-    let to = rig
-        .driver
-        .attach(place, Asleep::Wake, &rig.device)
+    // Its own runs of ssh or docker wait on the machine, off this runtime's own work.
+    let to = tokio::task::block_in_place(|| rig.driver.attach(place, Asleep::Wake, &rig.device))
         .expect("its place is reached");
     let (client, views, _events, kept) = linked(rig, to).await;
     (client, views, kept)
@@ -159,6 +158,67 @@ fn a_chat_starts_within_its_time_budget(rig: &Rig) {
     );
 }
 
+/// **An update moves new chats and leaves the old ones running** (#10269): a chat on the version
+/// before it runs on, the same program, reached where it was; the next chat's place is another; and
+/// an update to the version there already moves nothing. `to` is the version to move to.
+fn an_update_moves_new_chats_and_leaves_old_ones_running(rig: &Rig, to: &Release<'_>) {
+    let desktop = rig.desktop();
+    rig.driver.prepare(&desktop).expect("the machine is ready");
+    let place = || {
+        let new = Starting::New {
+            chat: "01JCHAT0000000000000000000",
+            of: FreshOf {
+                plane: PROJECT.into(),
+                workspace: "app".into(),
+                root: None,
+            },
+            desktop: &desktop,
+        };
+        rig.driver.start(&new).expect("the chat has a place").place
+    };
+    let runtime = runtime();
+    let old_place = place();
+    runtime.block_on(async {
+        let (old, kept) = linked_to(rig, &old_place).await;
+        old.hold_project(PROJECT, "").await.expect("held");
+        let id = chat(&old, "before the update").await;
+
+        // Its own runs of ssh or docker wait on the machine, off this runtime's own work.
+        let moved = tokio::task::block_in_place(|| rig.driver.update(to, &desktop))
+            .expect("it moved")
+            .expect("to a later version");
+        assert_ne!(moved, old_place);
+        assert_eq!(place(), moved, "a new chat's place is the new version's");
+        assert_eq!(
+            running(&old).await,
+            std::slice::from_ref(&id),
+            "the old chat runs on"
+        );
+        let (new, kept_new) = linked_to(rig, &moved).await;
+        new.hold_project(PROJECT, "").await.expect("held");
+        assert!(running(&new).await.is_empty(), "each has its own chats");
+        let next = chat(&new, "after the update").await;
+        assert_eq!(running(&new).await, [next]);
+
+        // The link to the old one may drop: its place is still reached, by its own name.
+        kept.abort();
+        let (again, kept_again) = linked_to(rig, &old_place).await;
+        assert_eq!(running(&again).await, [id], "and is reached again");
+        let listed = rig.driver.list().expect("its places are listed");
+        for place in [&old_place, &moved] {
+            assert!(listed.iter().any(|one| one.place == *place), "{listed:?}");
+        }
+        assert_eq!(
+            tokio::task::block_in_place(|| rig.driver.update(to, &desktop)).expect("looked"),
+            None,
+            "it is on that version already"
+        );
+        kept_new.abort();
+        kept_again.abort();
+    });
+    runtime.shutdown_timeout(Duration::from_secs(5));
+}
+
 mod on_docker {
     use super::*;
 
@@ -224,6 +284,7 @@ mod on_docker {
 mod on_an_ssh_host {
     use std::sync::Arc;
 
+    use purlis_core::driver::FindAsset;
     use purlis_core::runners::HostPool;
     use purlis_core::sshroute::{self, Route, connect};
 
@@ -233,6 +294,7 @@ mod on_an_ssh_host {
     mod pushes;
 
     const VERSION: &str = "0.0.1-conform.1";
+    const NEWER: &str = "0.0.1-conform.2";
 
     /// The machine stays the peer of the desktop it was paired with, and each test of it is a
     /// desktop of its own: purlis's own folder there goes, as on a machine purlis was never on.
@@ -272,12 +334,7 @@ mod on_an_ssh_host {
             connect::meet(&ssh, &route, &resolved, settings.path()).expect("the machine is met");
         let pool = HostPool::new("conform", route, key).expect("a pool");
         let here = Here::with_no_program(config.path());
-        let asset = Arc::new(move |target| {
-            Ok(Asset {
-                verified: verified(&bytes, VERSION, target),
-                bytes: Arc::clone(&bytes),
-            })
-        });
+        let asset = this_builds_as(&bytes, VERSION);
         let through =
             |driver: OnSshHost| driver.through(ssh.clone(), settings.path().to_path_buf());
         let made = Made {
@@ -298,6 +355,17 @@ mod on_an_ssh_host {
             keeps,
             its_own,
         ))
+    }
+
+    /// This build's purlis `bytes`, installed as `version`.
+    fn this_builds_as(bytes: &Arc<Vec<u8>>, version: &'static str) -> FindAsset {
+        let bytes = Arc::clone(bytes);
+        Arc::new(move |target| {
+            Ok(Asset {
+                verified: verified(&bytes, version, target),
+                bytes: Arc::clone(&bytes),
+            })
+        })
     }
 
     /// The host the rig had the machine keep, taken back before its folders go.
@@ -332,6 +400,28 @@ mod on_an_ssh_host {
             groups.contains("/purlis-chat-") && !groups.contains("purlis-runner-"),
             "the chat's control group: {groups:?}"
         );
+    }
+
+    /// The fixture has one purlis, so both versions are this build, as two versions installed side
+    /// by side.
+    #[test]
+    fn an_update_moves_new_chats_and_leaves_old_ones_running() {
+        purlis_core::unsteered!();
+        let Some((rig, machine, ..)) = rig() else {
+            return;
+        };
+        let purlis = std::env::var("SSH_RUNNER_TEST_PURLIS").expect("the rig has it");
+        let bytes = Arc::new(std::fs::read(purlis).expect("purlis"));
+        let to = Release::Purlis {
+            version: NEWER,
+            asset: &this_builds_as(&bytes, NEWER),
+        };
+        super::an_update_moves_new_chats_and_leaves_old_ones_running(&rig, &to);
+        let (_, units) = as_root(
+            &machine,
+            "ls /home/keeper/.config/systemd/user | grep -c '^purlis-runner-.*service$'",
+        );
+        assert_eq!(units.trim(), "2", "each version's host is kept");
     }
 
     /// What a failed add or a removed pool leaves on the machine is no reason to refuse it

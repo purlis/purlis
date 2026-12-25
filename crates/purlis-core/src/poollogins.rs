@@ -306,7 +306,7 @@ impl Bound {
         if crate::runnertaint::pool_ran_unsandboxed(config_root, pool) {
             return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(pool)));
         }
-        // Its one host never drains, so a link that names none reached it.
+        // A link that names none is to that machine all the same, whichever version it reached.
         if reached.is_some_and(|reached| reached != kept.reached()) {
             return Err(NotSent::NotYours(format!(
                 "this chat's link does not reach the purlis pool {pool} is paired with now, so \

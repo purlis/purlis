@@ -226,14 +226,22 @@ impl Driver for OnDocker {
     /// Makes a runner of the release's image beside the pool's, which drains
     /// ([`pools::follow_as`]).
     fn update(&self, to: &Release<'_>, desktop: &Pinned) -> Result<Option<Place>, Refused> {
+        let Release::Image {
+            kind,
+            image,
+            only_where_needed,
+        } = *to
+        else {
+            return Ok(None);
+        };
         let docker = self.docker().map_err(Refused::Other)?;
-        let moves = if to.only_where_needed {
+        let moves = if only_where_needed {
             pools::follow_when_needed_as
         } else {
             pools::follow_as
         };
         let config = &self.here.config;
-        let moved = moves(to.kind, config, &docker, &self.pool, to.image, desktop)?;
+        let moved = moves(kind, config, &docker, &self.pool, image, desktop)?;
         Ok(moved.as_ref().map(Place::on_docker))
     }
 }

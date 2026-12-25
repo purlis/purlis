@@ -108,6 +108,8 @@ mod doing;
 mod e2eforge;
 mod editortab;
 #[cfg(unix)]
+mod nativefollow;
+#[cfg(unix)]
 mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
@@ -238,6 +240,7 @@ mod personas;
 mod phonereads;
 mod phones;
 mod phonescreens;
+mod phonestart;
 mod piecefiles;
 mod pin;
 mod pinproposals;
