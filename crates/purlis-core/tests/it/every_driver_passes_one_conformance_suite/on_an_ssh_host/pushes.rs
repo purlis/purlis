@@ -39,11 +39,13 @@ while :; do
 done
 "#;
 
-/// The chat's clone of the repo, there for every order after [`CLONE`].
+/// The chat's clone of the repo, there for every order after [`CLONE`], and the folder it works in.
+/// A bare one: a sandboxed chat never makes a `.git` (`purlis_core::sandbox::PLANTED`).
 const CLONE: &str = r#"set -e
 export GIT_TEMPLATE_DIR=
-rm -rf "${TMPDIR:-/tmp}/conform-clone"
-git clone -q https://github.com/acme/app.git "${TMPDIR:-/tmp}/conform-clone"
+rm -rf "$TMPDIR/conform-clone" "$TMPDIR/conform-tree"
+mkdir "$TMPDIR/conform-tree"
+git clone -q --bare https://github.com/acme/app.git "$TMPDIR/conform-clone"
 "#;
 
 /// Of a fine-grained token's shape, and worth nothing.
@@ -175,11 +177,12 @@ impl Pushing {
     /// turned off.
     fn pushes(&self, branch: &str, text: &str) -> (bool, String) {
         self.runs(&format!(
-            "set -e\ncd \"${{TMPDIR:-/tmp}}/conform-clone\"\n\
+            "set -e\ncd \"$TMPDIR/conform-tree\"\n\
+             export GIT_DIR=\"$TMPDIR/conform-clone\" GIT_WORK_TREE=\"$TMPDIR/conform-tree\"\n\
              export GIT_AUTHOR_NAME=chat GIT_AUTHOR_EMAIL=chat@example.invalid\n\
              export GIT_COMMITTER_NAME=chat GIT_COMMITTER_EMAIL=chat@example.invalid\n\
              alias unhooked='git -c core.hooksPath=/dev/null -c commit.gpgsign=false'\n\
-             unhooked checkout -q -b {branch} origin/main\n\
+             unhooked checkout -q -b {branch} main\n\
              printf '%s\\n' '{text}' > notes.txt\n\
              unhooked add notes.txt\n\
              unhooked commit -q -m notes\n\
