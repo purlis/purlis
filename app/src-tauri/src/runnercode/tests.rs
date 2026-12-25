@@ -2309,9 +2309,11 @@ fn a_send_or_a_move_that_came_short_says_it_did_not_reach_the_runner() {
 #[test]
 fn a_send_made_again_whole_keeps_that_the_runner_may_have_taken_it() {
     use crate::hostedsessions::NotSent;
+    use purlis_core::codelink::Cut;
+    let have = ["0123".to_owned()];
     let mut sends = 0;
 
-    let answered: Result<(), NotSent> = super::whole_if_refused(&["0123".to_owned()], |have| {
+    let answered: Result<(), NotSent> = super::whole_if_refused(&have, Cut::Whole, |have, _| {
         sends += 1;
         Err(if have.is_empty() {
             NotSent {
