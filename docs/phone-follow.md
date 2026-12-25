@@ -71,7 +71,8 @@ is none is left out. An entry of a kind the phone does not know is left out as i
 | `refused` | Keeps them, marked as not live, and [reads by page](#7-older-phones-homes-and-windows) | over |
 | `gone` | Keeps them, and says the chat has ended | over |
 
-After `forget_conversations`, `refused` and `gone` drop them where no `start` came since
+After `forget_conversations`, `refused`, `gone` and a lost link drop them where no `start` made since
+came
 ([section 3](#3-when-the-home-learns-a-value)).
 
 - **A follow is always answered**, if only by a `moved` with no entries. That first answer is when the
@@ -139,12 +140,26 @@ does not wait for the batch before to be taken.
 | A batch the link has not begun to write | Replaced by the `start` as that reaches the host |
 | A batch the link has begun to write | Goes out whole, with the `start` behind it |
 | A page read under the old epoch, still on its way | Dropped by the phone, by its `cursor`, and asked for again |
+| A page the phone asked for before `forget_conversations`, whichever way it reads | Dropped by the phone, and asked for again |
 | A conversation the phone keeps in memory and does not follow | Dropped at `forget_conversations` |
 
 **`forget_conversations`** is an ordinary change of the snapshot's stream, with a revision, so a phone
 that comes back from its cursor is sent it. It drops every conversation held but the one followed, whose
-words stand until the `start` that takes their place. Where that follow is over (`gone`, `refused`)
-before a `start` or `open_on_your_computer` came, they are dropped then. A new snapshot does the same. **After ten minutes without a link the phone lets go of what it holds of
+words stand until the `start` that takes their place. A new snapshot does the same.
+
+**The `start` that takes their place is one made after the value was learned.** Neither the order the
+frames come in nor a frame's time says that, so:
+
+- the phone follows the chat again, with no cursor, as it hears `forget_conversations`: what the new
+  follow sends was asked for since. It does so at most once in 2 seconds, however many values are
+  learned. A `start` of a follow from before is drawn, and the words still count as those to drop;
+- the host lets go of every batch a link has not taken, before the phones are told. Until the phone
+  follows again, it sends the old follow no `moved`, as what that goes on from may be missing.
+
+Where the follow is over (`gone`, `refused`), or the link is lost, before that `start` or
+`open_on_your_computer` came, the words are dropped then. They do not stand for the ten minutes.
+
+**After ten minutes without a link the phone lets go of what it holds of
 conversations**, as ruled that day. The phone keeps conversations in the page's memory only (#10350): none is
 written on the phone, as ruled on 2026-12-24, and #10366 waits.
 
@@ -374,6 +389,7 @@ seen to fail first. Counts are limits in CI. Times are evidence until they are s
 - `a_link_that_comes_back_is_sent_what_moved_and_nothing_else`
 - `a_phone_that_reads_nothing_holds_one_batch`: 10,000 entries, and the batches held stay at one
 - `a_start_takes_the_place_of_a_batch_not_yet_taken`, `a_second_moved_is_refused`
+- `a_start_not_taken_yet_is_never_sent_after_word_to_let_go_of_conversations`
 - `the_last_reply_comes_before_gone`
 - `an_ask_goes_before_a_waiting_batch`
 - `two_reads_are_answered_while_a_chat_is_followed`
@@ -392,7 +408,9 @@ seen to fail first. Counts are limits in CI. Times are evidence until they are s
 **The phone** (bridge and page, over a stand-in home)
 
 - A page and a batch that cross, in both orders, give the same conversation.
-- A page of another epoch is dropped and asked for again.
+- A page of another epoch is dropped and asked for again, and so is one asked for before
+  `forget_conversations`.
+- A `start` made before `forget_conversations` never passes for the one that takes the words' place.
 - A `start` while scrolled back keeps the entry at the top of the view.
 - With a home of 1.8, an open chat makes **no read** but for earlier pages. With an older one, today's
   conversation tests pass unchanged.

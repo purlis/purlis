@@ -9,6 +9,10 @@
 //! one batch here, and the next has each entry once, as it is by then. Only a new start, or word that
 //! nothing can be sent, takes the place of a batch not taken.
 //!
+//! **Where a window learned a value to mask, no batch waiting here is sent any more**
+//! ([`Hosting::forget_phone_conversations`]): it was made without that value, or may have been. The
+//! phone follows again from nothing as it hears of it, and until then only a new start is sent.
+//!
 //! A chat's last words come before word that it is gone: that waits behind a batch not taken, and
 //! the window has a moment to send what the chat said last.
 
@@ -129,6 +133,10 @@ impl Hosting {
             let Some(shown) = for_a_phone(shown) else {
                 return Ok(Answer::Done);
             };
+            // The phone lacks what these go on from, and follows again.
+            if matches!(shown, Followed::Moved { .. }) && one.place.lacks() {
+                return Ok(Answer::Done);
+            }
             let over = shown.is_the_last();
             let taken = if matches!(shown, Followed::Moved { .. }) {
                 one.place.put_next(shown).ok_or_else(|| Refusal {
@@ -152,8 +160,12 @@ impl Hosting {
     }
 
     /// **A window learned a value to mask** (1.127): every phone is told, in the snapshot's own
-    /// stream, to let go of the conversations it keeps.
+    /// stream, to let go of the conversations it keeps. What waits for a phone's link goes before
+    /// that is told, so the phone never has a batch made without the value after it.
     pub(super) async fn forget_phone_conversations(&self) -> Result<Answer, Refusal> {
+        for place in self.state().phone_feeds.follows.places() {
+            place.lets_go(|shown| matches!(shown, Followed::Start { .. } | Followed::Moved { .. }));
+        }
         if let Some(phones) = self.phones() {
             phones
                 .view

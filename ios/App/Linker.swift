@@ -65,15 +65,18 @@ final class Linker {
         var waiting: [(number: Int, said: [String: Any])] = []
         /// Whether batches were let go of, and no start has taken their place yet.
         private(set) var lacksSome = false
+        /// Whether that start was asked for.
+        private var isStartingAfresh = false
 
         var said: [[String: Any]] { waiting.map(\.said) }
 
         static var ended: [String: Any] { ["is": "ended"] }
 
-        /// Whether it is to be followed afresh now that the page asks: batches were let go of.
+        /// Whether it is to be followed afresh now that the page asks: batches were let go of. Said
+        /// once, and it lacks them until the new start comes.
         mutating func isToStartAfresh() -> Bool {
-            guard lacksSome else { return false }
-            lacksSome = false
+            guard lacksSome, !isStartingAfresh else { return false }
+            isStartingAfresh = true
             return true
         }
 
@@ -85,6 +88,7 @@ final class Linker {
                 // They replace whatever the page has yet to take: it is not to be drawn any more.
                 waiting = []
                 lacksSome = false
+                isStartingAfresh = false
             case "moved":
                 if lacksSome { return false }
                 let rest = waiting.filter { $0.said["is"] as? String != "moved" }
@@ -98,7 +102,6 @@ final class Linker {
                 // The follow is over. A chat gone is told as whole, which it is not where some of
                 // it was let go of: the page then reads it by page.
                 if lacksSome, kind == "gone" { next = ["is": "refused"] }
-                lacksSome = false
             }
             version += 1
             waiting.append((number: version, said: next))

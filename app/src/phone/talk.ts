@@ -32,7 +32,9 @@
  * - **What was read stays** when a later read comes to nothing, which is said beside it, but for
  *   {@link useIsHidden ten minutes} without a link.
  * - **What the home said to let go of** while it is followed stands until the start that takes its
- *   place, and goes where the follow is over before one came.
+ *   place, and goes where the follow is over or the link is lost before one came. The chat is
+ *   followed afresh for that start, so one made before the word never passes for it.
+ * - **A page asked for before that word** is not drawn, whenever it is answered.
  * - **A chat read before is drawn at once** from the page's memory (`memory.ts`, #10350), and the
  *   home's newest page, sent or read whole behind it, takes its place: an entry may have changed,
  *   been masked anew or gone since, which what is new alone would not say.
@@ -60,6 +62,10 @@ const MOST_TRIES = 3;
 /** How long the read behind a chat drawn from memory takes before it is said, in ms: most are
  *  answered before a line about them could be read. */
 const SAID_AFTER = 1_000;
+
+/** The least time between two follows asked for because the home said to let go of what is held, in
+ *  ms: it takes 60 follows a minute from a phone, and may learn many values one after another. */
+const AFRESH_APART = 2_000;
 
 /** Why something was not read: the computer did not answer, keeps it to itself, or reads it no
  *  more, since the chat has ended. */
@@ -137,12 +143,12 @@ export interface Following {
   /** Follows the conversation, from what is held: nothing where it is followed already, has
    *  ended, or can only be read. */
   open: () => void;
-  /** Follows it no more, and keeps what is held to go on from. */
+  /** Follows it no more, and keeps what is held to go on from, but for what is to be let go of. */
   close: () => void;
   /** The computer is not reached: what is held is said to be the chat as it last was. */
   away: () => void;
-  /** Lets go of what is held. Where it is followed, the home sends it again, so it stands until
-   *  then, and goes if the follow is over first. */
+  /** Lets go of what is held. Where it is followed, it is followed afresh and stands until the
+   *  start of that, and goes if the follow is over or the computer is not reached first. */
   forget: () => void;
   /** Lets go of what is held, followed or not. */
   hide: () => void;
@@ -191,9 +197,18 @@ export function follow(
   let shut: (() => void) | undefined;
   /** The entry looked for in older pages after a new start. */
   let sought: number | undefined;
-  /** Whether the home said to let go of what is held while it was followed, and nothing it sent
+  /** Whether the home said to let go of what is held while it was followed, and nothing made
    *  since took the place of all of it. */
   let isForgotten = false;
+  /** How often the home said to let go of what is held, and at which of them the follow was asked
+   *  for: what a follow or a read asked for before the last of them says was made without it. */
+  let forgets = 0;
+  let followedAt = 0;
+  /** When it was last followed afresh for that, and what does it again. */
+  let afreshAt = -Infinity;
+  let afresh: ReturnType<typeof setTimeout> | undefined;
+  /** Whether the computer is not reached. */
+  let isAway = false;
   /** Whether older ones are to be read once the home has said what is newest. */
   let wantsOlder = false;
   let late: ReturnType<typeof setTimeout> | undefined;
@@ -233,9 +248,11 @@ export function follow(
   };
   const first = async () => {
     saysOldLate();
+    const asked = forgets;
     try {
       const got = await read();
-      if (!isPaged) return;
+      // One asked for before the home said to let go is read again, which waits behind this.
+      if (!isPaged || asked !== forgets) return;
       isOld = false;
       if (got.masked) {
         const { entries, earlier, from_start: fromStart } = got.shown;
@@ -244,7 +261,7 @@ export function follow(
       } else if (talk.is !== "withheld" || talk.tooLarge !== got.tooLarge)
         say({ is: "withheld", tooLarge: got.tooLarge });
     } catch {
-      if (!isPaged) return;
+      if (!isPaged || asked !== forgets) return;
       const is = notRead();
       if (isOld) change({ newer: is, isBehind: undefined });
       else if (talk.is !== is) say({ is });
@@ -255,8 +272,9 @@ export function follow(
 
   /** Reads the page after `after`: its entries, or none where the computer keeps it to itself. */
   const pageAfter = async (after: number): Promise<readonly Entry[] | undefined> => {
+    const asked = forgets;
     const got = await read({ after });
-    if (left || !isPaged) return undefined;
+    if (left || !isPaged || asked !== forgets) return undefined;
     if (!got.masked) {
       // Too large is this page alone. Else the home will not have the chat read: its words go.
       if (got.tooLarge) change({ newer: "withheld" });
@@ -335,13 +353,22 @@ export function follow(
   /** Reads the page before the oldest entry held: `again` where it is of another epoch than what is
    *  held, so nothing of it can stand beside that. */
   const pageBefore = async (before: number): Promise<"read" | "again" | "not_read"> => {
+    const asked = forgets;
     try {
       const got = await read({ before });
       if (left || talk.is !== "shown") return "not_read";
       if (!got.masked) {
-        change({ older: "withheld" });
+        // Too large is this page alone. Else the home will not have the chat read: its words go.
+        if (got.tooLarge) change({ older: "withheld" });
+        else withheld();
         return "not_read";
       }
+      if (isForgotten) {
+        // The start to come says what is oldest then, and older ones are read from there.
+        if (talk.older === "reading") wantsOlder = true;
+        return "not_read";
+      }
+      if (asked !== forgets) return "again";
       const { entries, earlier, from_start: fromStart, cursor } = got.shown;
       if (!isPaged && cursor?.epoch !== at?.epoch) return "again";
       const all = isPaged ? joined(talk.entries, entries) : withPage(talk.entries, got.shown);
@@ -367,7 +394,7 @@ export function follow(
     if (talk.is !== "shown" || talk.earlier === undefined) return;
     if (talk.older === "reading" || talk.older === "ended") return;
     change({ older: "reading" });
-    if (!isPaged && isOld) wantsOlder = true;
+    if (!isPaged && (isOld || isForgotten)) wantsOlder = true;
     else readsOlder();
   };
   const readsOlder = () => {
@@ -387,7 +414,8 @@ export function follow(
     inTurn(async () => {
       const isThere = () => talk.is !== "shown" || (talk.entries[0]?.id ?? 0) <= place;
       while (!left && sought === place && !isThere()) if (!(await readOlder())) break;
-      if (sought !== place) return;
+      // A start still to come reads back to the same entry.
+      if (sought !== place || isForgotten) return;
       sought = undefined;
       if (!isThere()) change({ place: undefined });
     });
@@ -401,6 +429,7 @@ export function follow(
   };
   const close = () => {
     clearTimeout(late);
+    clearTimeout(afresh);
     shut?.();
     shut = undefined;
   };
@@ -411,19 +440,35 @@ export function follow(
     isForgotten = false;
     if (talk.is === "shown") say({ is: isOver ? "ended" : "reading" });
   };
+  /** Lets go of the words of a chat the home will not have read on a phone. */
+  const withheld = () => {
+    clearTimeout(late);
+    letGo();
+    isOld = false;
+    wantsOlder = false;
+    isForgotten = false;
+    say({ is: "withheld" });
+  };
   const starts = (said: Extract<FollowSaid, { is: "start" }>) => {
+    // Made before the home said to let go, or it may be: it stands no longer than what it replaces.
+    const isBefore = followedAt !== forgets;
+    if (isBefore && isAway) return;
     const was = talk.is === "shown" ? talk : undefined;
     // A second start while the first is read back from looks for the same entry.
     const place = was === undefined ? undefined : (sought ?? stream?.top());
     letGo();
     clearTimeout(late);
     isOld = false;
-    isForgotten = false;
+    isForgotten = isBefore;
     at = said.cursor;
     sentAt(said.entries, said.cursor.count);
     const { entries, earlier, from_start: fromStart } = said;
     const older = was?.older === "reading" ? "reading" : undefined;
     say({ is: "shown", entries, earlier, fromStart, older, place });
+    if (isForgotten) {
+      sought = place;
+      return;
+    }
     if (wantsOlder) readsOlder();
     if (place !== undefined && (entries[0]?.id ?? 0) > place) readBackTo(place);
   };
@@ -432,7 +477,7 @@ export function follow(
       // It is of nothing held here: the newest page is asked for.
       close();
       letGo();
-      return open();
+      return opens();
     }
     at = cursor;
     const oldest = talk.earlier === undefined ? 0 : (talk.entries[0]?.id ?? 0);
@@ -453,12 +498,7 @@ export function follow(
       case "moved":
         return moves(said);
       case "withheld":
-        clearTimeout(late);
-        letGo();
-        isOld = false;
-        wantsOlder = false;
-        isForgotten = false;
-        return say({ is: "withheld" });
+        return withheld();
       case "refused":
         close();
         letGo();
@@ -485,8 +525,14 @@ export function follow(
     }
   };
   function open() {
+    isAway = false;
+    opens();
+  }
+  function opens() {
     if (stream === undefined || left || isOver || shut !== undefined) return;
     isPaged = false;
+    followedAt = forgets;
+    if (isForgotten) at = undefined;
     clearTimeout(timer);
     timer = undefined;
     waiting = undefined;
@@ -500,8 +546,24 @@ export function follow(
       end();
     };
   }
+  /** Follows it again from nothing held, now or once the last time is {@link AFRESH_APART} ago. */
+  function opensAfresh() {
+    clearTimeout(afresh);
+    // A clock set back never makes the wait longer.
+    const wait = Math.min(afreshAt + AFRESH_APART - Date.now(), AFRESH_APART);
+    if (wait > 0) {
+      afresh = setTimeout(opensAfresh, wait);
+      return;
+    }
+    afreshAt = Date.now();
+    close();
+    opens();
+  }
   function away() {
+    isAway = true;
     if (isPaged || isOver) return;
+    // Nothing says when the next link comes, and with it the start that takes their place.
+    if (isForgotten) drop();
     if (talk.is === "reading") say({ is: "failed" });
     else if (wantsOlder) change({ isBehind: true, older: "failed" });
     else change({ isBehind: true });
@@ -528,15 +590,22 @@ export function follow(
       open();
     },
     open,
-    close,
+    close: () => {
+      close();
+      // Not on screen now, so nothing is to stand until the new start.
+      if (isForgotten) drop();
+    },
     away,
     forget: () => {
-      if (shut !== undefined) {
-        isForgotten = true;
+      forgets += 1;
+      if (shut === undefined) {
+        drop();
+        refresh(false, true);
         return;
       }
-      drop();
-      refresh(false, true);
+      isForgotten = true;
+      opensAfresh();
+      if (isAway) away();
     },
     hide: () => {
       close();
@@ -619,9 +688,10 @@ export function useTalk({
       async (page) => {
         const began = memory.begins();
         const got = await (page === undefined ? conversation(chat) : conversation(chat, page));
-        // Heard here, so it is dropped where the chat was left meanwhile, too. An older page not
-        // shown says nothing of the newest ones, which are what is kept.
-        if (!got.masked && (page === undefined || "after" in page)) memory.drop(chat);
+        // Heard here, so it is dropped where the chat was left meanwhile, too. An older page too
+        // large to send says nothing of the newest ones, which are what is kept.
+        if (!got.masked && !(got.tooLarge && page !== undefined && "before" in page))
+          memory.drop(chat);
         if (page === undefined) stoodOn = began;
         return got;
       },
@@ -632,12 +702,19 @@ export function useTalk({
       () => !isRunning.current,
       kept,
       follows && {
-        opens: (since, told) =>
-          follows(chat, since, (said) => {
-            if (said.is === "start") stoodOn = memory.begins();
-            if (said.is === "withheld") memory.drop(chat);
+        opens: (since, told) => {
+          // A start is as new as its follow, or as the last word that the chat is not to be read:
+          // it may have been made before anything dropped since.
+          let began = memory.begins();
+          return follows(chat, since, (said) => {
+            if (said.is === "start") stoodOn = began;
+            if (said.is === "withheld") {
+              memory.drop(chat);
+              began = memory.begins();
+            }
             told(said);
-          }),
+          });
+        },
         top: () => topRef.current?.(),
       },
     );

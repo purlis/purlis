@@ -334,6 +334,7 @@ describe("a followed conversation the home says to let go of", () => {
   it("still lets go of them where it was followed no more for a while", () => {
     const phone = toldToForget();
     phone.following.close();
+    expect(phone.is()).toEqual({ is: "reading" });
     phone.following.open();
     phone.says({ is: "gone" });
     expect(phone.is()).toEqual({ is: "ended" });

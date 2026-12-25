@@ -22,7 +22,7 @@
 
 use std::collections::HashMap;
 use std::convert::Infallible;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
 use purlis_client_protocol::{Followed, ScreenShown};
@@ -69,6 +69,8 @@ struct Waits<T> {
     behind: Option<T>,
     /// Whether the last thing was said: nothing follows it.
     over: bool,
+    /// Whether what waited was let go of, and nothing whole was put in its place yet.
+    lacks: bool,
 }
 
 /// The one thing a phone's link has not taken yet, and what wakes the link.
@@ -84,6 +86,7 @@ impl<T> Default for Place<T> {
                 next: None,
                 behind: None,
                 over: false,
+                lacks: false,
             }),
             came: tokio::sync::Notify::new(),
         }
@@ -108,6 +111,7 @@ impl<T: Fed> Place<T> {
                 waits.behind = Some(shown);
             } else {
                 waits.next = Some((shown, tell));
+                waits.lacks = false;
             }
         }
         self.came.notify_one();
@@ -120,6 +124,19 @@ impl<T: Fed> Place<T> {
             return None;
         }
         Some(self.put(shown))
+    }
+
+    /// Lets go of what waits where `is_let_go` says so, and lacks it until something whole is put.
+    /// What is told behind it stays.
+    pub(super) fn lets_go(&self, is_let_go: impl Fn(&T) -> bool) {
+        let mut waits = self.waits();
+        waits.lacks = true;
+        waits.next.take_if(|(shown, _)| is_let_go(shown));
+    }
+
+    /// Whether what came before was let go of, so only something whole may be put.
+    pub(super) fn lacks(&self) -> bool {
+        self.waits().lacks
     }
 
     pub(super) fn take(&self) -> Option<T> {
@@ -171,6 +188,9 @@ impl PhoneFeeds {
 pub(crate) struct Feeds<T> {
     asked: u64,
     pub(super) fed: HashMap<u64, Feed<T>>,
+    /// The place of each, for as long as its phone's link holds it: what waits in it outlives its
+    /// feed.
+    places: Vec<Weak<Place<T>>>,
 }
 
 impl<T> Default for Feeds<T> {
@@ -178,11 +198,17 @@ impl<T> Default for Feeds<T> {
         Self {
             asked: 0,
             fed: HashMap::new(),
+            places: Vec::new(),
         }
     }
 }
 
 impl<T: Fed> Feeds<T> {
+    /// The place of every feed whose phone's link is there still, one that is over too.
+    pub(super) fn places(&self) -> impl Iterator<Item = Arc<Place<T>>> {
+        self.places.iter().filter_map(Weak::upgrade)
+    }
+
     fn link_gone(&mut self, link: u64) {
         self.fed.retain(|_, one| {
             if one.link == link {
@@ -398,6 +424,8 @@ impl Hosting {
                 chat: number_of_chat,
             });
             if told.try_send(pushed).is_ok() {
+                feeds.places.retain(|one| one.strong_count() > 0);
+                feeds.places.push(Arc::downgrade(place));
                 feeds.fed.insert(
                     number,
                     Feed {
