@@ -66,7 +66,7 @@ final class Linker {
         /// Whether batches were let go of, and no start has taken their place yet.
         private(set) var lacksSome = false
         /// Whether that start was asked for.
-        private var isStartingAfresh = false
+        private(set) var isStartingAfresh = false
 
         var said: [[String: Any]] { waiting.map(\.said) }
 
