@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798205231138,
+  "lastUpdate": 1798205788996,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86520,6 +86520,48 @@ window.BENCHMARK_DATA = {
             "value": 101.283609,
             "unit": "ms",
             "extra": "median of 5 runs: 100.831, 101.211, 101.284, 101.821, 102.235 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a61be8a9bcb7f970465e54062aaa431071ab7bec",
+          "message": "Phone: the Settings screen, and removing one pairing leaves the others (Refs #10101) (#10454)\n\n* Test: the phone's Settings lists each paired computer, and removing one leaves the others (Refs #10101)\n\nRed first: the screen draws nothing yet, the theme follows nothing, and removing one pairing drops the link of another.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* The phone's Settings: each paired computer with its own Remove pairing, Add a computer, and the theme (Refs #10101)\n\nRemoving one pairing leaves the others, and the link goes on to one still paired. The app follows the iPhone's light and dark unless Settings names a theme.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* The phone's theme is named by its label, and each theme by its own name (Refs #10101)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* The phone's theme picker stands on a card, and its removal question is opened in every theme (Refs #10101)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* Test: one paired computer's button is Remove pairing, without its name (Refs #10101)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* The phone's Settings reads the shared clock; its removal question is drawn in a phone's window (Refs #10101)\n\nWith the pictures of the two Settings stories that stay as they are, from this pull request's stories run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* The pictures of the phone's Settings out of reach and before a removal, from this pull request's stories run (Refs #10101)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN08CTSVECFK6RT046JQ0KF\nPurlis-Persona: steward\n\n* Tests: a kept pairing stays until it is removed, and a removal says what it came to (Refs #10101)\n\nTests first, with the seams they need and today's behaviour kept, so CI can show them red: an\nalready paired computer with another key, two computers of one name, a delete the Keychain\nrefused, acts waiting when their computer is removed, the spoken outcome, the order of the\ncomputers, and the privacy manifest.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAP7PJ2TMF6ECFPEM2191ZSV\nPurlis-Persona: steward\n\n* The iPhone keeps a pairing until it is removed, tells computers apart, and says what a removal came to (Refs #10101)\n\nCorrectness and robustness:\n- A code for a paired computer under another key is refused before anything is made or sent, and\n  the pairing, its keys, name and place stay. Under the same key it keeps its name and place.\n- Computers are ordered by a counter kept with each pairing.\n- A removal is told as done only once all the phone kept is deleted; otherwise it stays listed.\n- An act waiting for its outcome is answered when its computer's client goes.\n- Computers of one name are told apart by address, then id, wherever they are named.\n- A removal's outcome is said from a live region that stands over every screen.\n- The privacy manifest declares the app's own defaults (CA92.1).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAP7PJ2TMF6ECFPEM2191ZSV\nPurlis-Persona: steward\n\n* Tests: a code waits for the Keychain to say what is paired; the other computer keeps every key (Refs #10101)\n\nTests first, with the seam they need and today's behaviour kept.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAP7PJ2TMF6ECFPEM2191ZSV\nPurlis-Persona: steward\n\n* No pairing begins until the Keychain says what is paired, and a removal under way names what it removes (Refs #10101)\n\nCorrectness and robustness.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAP7PJ2TMF6ECFPEM2191ZSV\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T12:50:00Z",
+          "tree_id": "8fd74fe42b3710678a1fa97fc4d760f335678feb",
+          "url": "https://github.com/purlis/purlis/commit/a61be8a9bcb7f970465e54062aaa431071ab7bec"
+        },
+        "date": 1798205764358,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.484822,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.477, 0.484, 0.485, 0.485, 0.493 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3684865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.221, 16.240, 16.368, 16.457, 16.518 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.49385000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.723, 101.340, 101.494, 101.564, 102.361 ms"
           }
         ]
       }
