@@ -1863,3 +1863,47 @@ fn a_release_with_no_dev_lane_image_is_noted_for_the_pools_that_build_code() {
         Some(Image::pinned(DEV_NEW).unwrap())
     );
 }
+
+/// **One look at a draining runner at a time** (#10410): a change of a pool's image looks at once,
+/// and the timer's look may be at the same runner. The second waits its turn, then finds the
+/// runner gone and asks it nothing: both draining it, one would remove the home the other reads.
+#[test]
+fn a_second_look_at_a_draining_runner_waits_for_the_first() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    let second_asked = AtomicBool::new(false);
+    let (reached, first_there) = std::sync::mpsc::channel::<()>();
+    let (go_on, told) = std::sync::mpsc::channel::<()>();
+    let (first, second) = (machine.clone(), machine.clone());
+
+    std::thread::scope(|scope| {
+        scope.spawn(move || {
+            let chats_on = |_: &ToARunner| {
+                reached.send(()).unwrap();
+                told.recv().unwrap();
+                Ok(0)
+            };
+            drain_pool(&first, "first", &chats_on, &nothing_held, &lists_nothing);
+        });
+        first_there.recv().unwrap();
+        let looking = scope.spawn(|| {
+            let chats_on = |_: &ToARunner| {
+                second_asked.store(true, Ordering::SeqCst);
+                Ok(0)
+            };
+            drain_pool(&second, "first", &chats_on, &nothing_held, &lists_nothing)
+        });
+        std::thread::sleep(std::time::Duration::from_millis(200));
+        // Asserted once the first may go on: a failure before it would leave the scope waiting.
+        let waited = !looking.is_finished();
+        go_on.send(()).unwrap();
+        let said = looking.join().unwrap();
+        assert!(waited, "it waits while the first looks");
+        assert!(said.is_empty(), "nothing is left to say");
+    });
+
+    assert!(!second_asked.load(Ordering::SeqCst));
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+}

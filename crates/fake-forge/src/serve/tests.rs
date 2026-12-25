@@ -119,6 +119,28 @@ fn git_is_served_its_advertisement_with_the_hop_headers_left_out() {
 }
 
 #[test]
+fn a_client_sent_here_in_the_forges_place_is_answered_as_the_host_it_names() {
+    let (_dir, fake) = fake();
+    let asked = |host: &str, target: &str| {
+        let mut out = Vec::new();
+        let raw = format!("GET {target} HTTP/1.1\r\nHost: {host}\r\n\r\n");
+        exchange_as_the_host(&fake, &mut Cursor::new(raw.into_bytes()), &mut out);
+        String::from_utf8_lossy(&out).into_owned()
+    };
+
+    let repo = asked("api.github.com", "/repos/acme/app");
+    assert!(repo.starts_with("HTTP/1.1 200"), "{repo}");
+    let refs = asked(
+        "github.com",
+        "/acme/app.git/info/refs?service=git-upload-pack",
+    );
+    assert!(refs.contains("refs/heads/main"), "{refs}");
+    assert!(asked("", "/repos/acme/app").starts_with("HTTP/1.1 404"));
+    let control = asked("api.github.com", "/_fake/unknown");
+    assert!(control.starts_with("HTTP/1.1 404"), "{control}");
+}
+
+#[test]
 fn a_chunked_body_and_a_gzipped_one_reach_the_fake_whole_and_plain() {
     let (_dir, fake) = fake();
     let body = r#"{"title":"Chunked"}"#;

@@ -60,7 +60,9 @@ pub use upstream::{StrictUpstream, Upstream, UpstreamError, UpstreamRequest, Ups
 
 use self::http::{Framed, HeadError, message, write_answer, write_head};
 use self::serve::{Route, serve_one};
-use super::{ChatEndpoint, ChatId, ConnectVerdict, EndpointKind, ForgeProxy, LoopbackEndpoint};
+use super::{
+    ChatEndpoint, ChatId, ConnectVerdict, EndpointKind, ForgeProxy, LoopbackEndpoint, RequestHead,
+};
 use crate::sandbox::egress::handoff::{self, Secret};
 
 /// What a connection is read under.
@@ -203,6 +205,9 @@ pub enum PushVerdict {
     Refuse(String),
     /// Not sent: an ask was raised for the person, and the sentence names it.
     Held(String),
+    /// Not sent from here: only the person lets it by, and they are asked on their desktop, whose
+    /// own route is given the push (a native SSH host's gate, #10267).
+    OnTheDesktop,
 }
 
 /// **The check of a push's objects** (ADR 0128 D8.3), made by the app, which alone holds the forge
@@ -215,6 +220,25 @@ pub trait PushGate: Send + Sync {
     /// the first push does not meet an empty object cache (#7532). Answers at once; the default
     /// does nothing.
     fn warm(&self) {}
+}
+
+/// **Where a request only the person lets by is handed, in place of an ask here** (#10267): a native
+/// SSH host's listener raises none, and gives the same request to the route the desktop made for
+/// the run ([`crate::forge::hostroute`]).
+pub trait Desk: Send + Sync {
+    /// Hands `asked` over and answers with the desktop's whole HTTP answer, or with the sentence
+    /// the chat is told where there is none.
+    fn carry(
+        &self,
+        asked: &RequestHead,
+        headers: &[(String, String)],
+        body: &[u8],
+    ) -> Result<Vec<u8>, String>;
+
+    /// Whether `said`, what a held request was answered with, says that it is the desktop's to
+    /// ask. A held request answered otherwise (one that asks for what nobody can allow) is not
+    /// handed over.
+    fn is_asked_there(&self, said: &str) -> bool;
 }
 
 /// Everything one chat's listener needs, as plain values.
@@ -236,6 +260,9 @@ pub struct Wiring {
     /// The check of a push's objects ([`PushGate`]), **always one**: a listener with no gate would
     /// forward every push the core allowed, CI files and all.
     pub push: Arc<dyn PushGate>,
+    /// Where what only the person lets by is handed ([`Desk`]): on a native SSH host's own route
+    /// alone. `None` on the desktop, which asks itself.
+    pub desk: Option<Arc<dyn Desk>>,
 }
 
 impl Wiring {
@@ -257,6 +284,7 @@ impl Wiring {
             observe: None,
             handoff,
             push,
+            desk: None,
         }
     }
 }
