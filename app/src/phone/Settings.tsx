@@ -47,9 +47,17 @@ export interface PairedComputer {
 /** What removing a pairing did (`ios/web/bridge.ts` says each). */
 export type Removal = "removed" | "not_reached" | "unconfirmed" | "declined" | "failed";
 
+/** What names a computer. */
+export type Named = Pick<PairedComputer, "id" | "name" | "address">;
+
 /** What a computer is called: its name, or where it is until it has said one. */
 export const computerSaid = ({ name, address }: Pick<PairedComputer, "name" | "address">) =>
   name === undefined || name.trim() === "" ? `Computer at ${address}` : oneLine(name);
+
+/** **What each of `computers` is called**, by its id. */
+export function computersSaid(computers: readonly Named[]): ReadonlyMap<string, string> {
+  return new Map(computers.map((one) => [one.id, computerSaid(one)]));
+}
 
 const THERE_TOO = "Remove this phone there too, under Settings, Phones, Paired phones.";
 

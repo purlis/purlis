@@ -39,6 +39,20 @@ final class BridgeTests: XCTestCase {
         defaults.removePersistentDomain(forName: suite)
     }
 
+    /// Apple's reason for an app reading and writing its own defaults: `Keys` and `Look` do.
+    func testThePrivacyManifestDeclaresTheAppsOwnDefaults() throws {
+        let file = try XCTUnwrap(
+            Bundle.main.url(forResource: "PrivacyInfo", withExtension: "xcprivacy"))
+        let manifest = try XCTUnwrap(
+            PropertyListSerialization.propertyList(from: Data(contentsOf: file), format: nil)
+                as? [String: Any])
+        let declared = try XCTUnwrap(manifest["NSPrivacyAccessedAPITypes"] as? [[String: Any]])
+        let defaults = declared.first {
+            $0["NSPrivacyAccessedAPIType"] as? String == "NSPrivacyAccessedAPICategoryUserDefaults"
+        }
+        XCTAssertEqual(defaults?["NSPrivacyAccessedAPITypeReasons"] as? [String], ["CA92.1"])
+    }
+
     func testAQuestionOffTheListIsRefusedInWords() {
         let (said, refused) = Bridge.answer("open_a_shell")
         XCTAssertNil(said)

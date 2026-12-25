@@ -69,7 +69,7 @@ final class Linker {
     }
     private var connection: NWConnection?
     /// Counts connections, so what an old one says late is not taken as the new one's.
-    private var generation = 0
+    private(set) var generation = 0
     private var attempts = 0
     /// Closes at the first message in a row, since the link was last let in.
     private var closedAtFirst = 0
@@ -182,10 +182,15 @@ final class Linker {
             action = prepared.action
         }
         let signature = signed.removeValue(forKey: action)
-        return await withCheckedContinuation { continuation in
+        return await outcome(ofAction: action) { client.act(action: action, signature: signature) }
+    }
+
+    /// What the action `action` came to, once `send` has given it to Rust.
+    func outcome(ofAction action: String, send: @MainActor () -> ClientStep) async -> [String: Any] {
+        await withCheckedContinuation { continuation in
             MainActor.assumeIsolated {
                 outcomes[action] = continuation
-                took(client.act(action: action, signature: signature))
+                took(send())
             }
         }
     }

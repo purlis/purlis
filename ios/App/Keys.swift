@@ -57,6 +57,8 @@ struct Keys {
     var label = "purlis pairing"
     var defaults = UserDefaults.standard
     var enclave: any Enclave = SecureEnclave()
+    /// Deletes a Keychain item, and says what came of it: the tests say it was refused.
+    var deleteItem: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
 
     static let standard = Keys()
 
@@ -118,7 +120,8 @@ struct Keys {
     /// **Makes `home` the computer's pairing**: what was paired with it before is forgotten, keys
     /// and all, the pairing under way is no longer aside, and every other pairing kept aside for
     /// the same computer goes with its keys, so none can come back in its place.
-    func pair(_ home: PinnedHome) throws {
+    @discardableResult
+    func pair(_ home: PinnedHome) throws -> PinnedHome {
         let before = homes().first { $0.home == home.home }
         var home = home
         if let before {
@@ -131,6 +134,7 @@ struct Keys {
         for other in aside() where other.home == home.home && other.keys != home.keys {
             forgetAside(other)
         }
+        return home
     }
 
     /// **Makes a pairing kept aside the computer's, where nothing else is** (ADR 0136 §4, step 10):
@@ -168,10 +172,12 @@ struct Keys {
 
     /// Forgets the pairing with the computer `home` on this phone: its keys and what was pinned,
     /// and every pairing kept aside for it, so a removed pairing never comes back.
-    func forget(_ home: String) {
+    @discardableResult
+    func forget(_ home: String) -> Bool {
         for pinned in homes() where pinned.home == home { forgetKeySet(pinned.keys) }
         delete(account: "\(home)/home")
         for pinned in aside() where pinned.home == home { forgetAside(pinned) }
+        return true
     }
 
     /// **The answers kept for a day for the computer of key set `id`** (#9765), as Rust wrote
@@ -292,7 +298,7 @@ struct Keys {
     }
 
     private func delete(account: String) {
-        SecItemDelete(
+        _ = deleteItem(
             [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
@@ -322,7 +328,9 @@ protocol Enclave {
     func make(_ kind: Keys.Kind, tag: Data, label: String) throws
     func publicKey(tag: Data) throws -> Data
     func sign(_ bytes: Data, tag: Data, unlock: LAContext?) throws -> Data
-    func forget(tag: Data)
+    /// Whether nothing of the key is left.
+    @discardableResult
+    func forget(tag: Data) -> Bool
     func forgetAll(label: String)
 }
 
@@ -404,12 +412,14 @@ struct SecureEnclave: Enclave {
         return found as! SecKey
     }
 
-    func forget(tag: Data) {
-        SecItemDelete(
+    @discardableResult
+    func forget(tag: Data) -> Bool {
+        let status = SecItemDelete(
             [
                 kSecClass as String: kSecClassKey,
                 kSecAttrApplicationTag as String: tag,
             ] as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     func forgetAll(label: String) {

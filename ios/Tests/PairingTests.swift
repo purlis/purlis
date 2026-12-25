@@ -12,6 +12,8 @@ import XCTest
 final class SoftwareEnclave: Enclave {
     private var made: [Data: P256.Signing.PrivateKey] = [:]
     var fails = false
+    /// Refuses to forget a key.
+    var keeps = false
 
     func make(_ kind: Keys.Kind, tag: Data, label: String) throws {
         if fails { throw Keys.Failure.refused(errSecNotAvailable) }
@@ -28,7 +30,12 @@ final class SoftwareEnclave: Enclave {
         return try key.signature(for: bytes).derRepresentation
     }
 
-    func forget(tag: Data) { made[tag] = nil }
+    @discardableResult
+    func forget(tag: Data) -> Bool {
+        if keeps { return false }
+        made[tag] = nil
+        return true
+    }
     func forgetAll(label: String) { made.removeAll() }
     var count: Int { made.count }
 }
@@ -73,18 +80,20 @@ final class PairingTests: XCTestCase {
             home: Self.home, key: Data(repeating: 9, count: 32), address: "192.168.8.23",
             port: 47_810, keys: id, device: "01JPHONE", pairedAt: Date())
         try keys.pinAside(pinned)
-        try keys.pair(pinned)
-        return pinned
+        return try keys.pair(pinned)
     }
 
-    /// A pairing code's text, as the computer draws it, for the computer at `address`.
-    private func scanned(at address: String = "192.168.8.23", port: UInt16 = 47_810) -> String {
+    /// A pairing code's text, as the computer draws it, for the computer at `address`, whose
+    /// public link key is `key`, repeated.
+    private func scanned(
+        at address: String = "192.168.8.23", port: UInt16 = 47_810, key: UInt8 = 9
+    ) -> String {
         func url(_ bytes: Data) -> String {
             bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-")
                 .replacingOccurrences(of: "/", with: "_").replacingOccurrences(of: "=", with: "")
         }
         return "PURLIS-PAIR-1:\(url(Data(repeating: 7, count: 16)));\(Self.home);"
-            + "\(url(Data(repeating: 9, count: 32)));\(address);\(port)"
+            + "\(url(Data(repeating: key, count: 32)));\(address);\(port)"
     }
 
     func testEachHomeGetsItsOwnKeys() throws {
@@ -208,6 +217,41 @@ final class PairingTests: XCTestCase {
         XCTAssertEqual(keys.homes(), [working], "an aside replaced a working pairing")
         XCTAssertTrue(keys.aside().isEmpty)
         XCTAssertNotNil(keys.linkKey(working.keys))
+    }
+
+    func testAPairingWithAnotherKeyNeverTakesThePlaceOfOneThePhoneHas() throws {
+        let working = try keys.rename(try pairedHome(), to: "Studio Mac")
+        var other = working
+        other.key = Data(repeating: 8, count: 32)
+        other.keys = try keys.makeKeySet(linkKey: keys.makeLinkKey())
+        other.name = nil
+        try keys.pinAside(other)
+        XCTAssertThrowsError(try keys.pair(other))
+        XCTAssertEqual(keys.homes(), [working], "a pairing with another key replaced a pairing")
+        XCTAssertNotNil(keys.linkKey(working.keys))
+        XCTAssertNoThrow(try keys.publicKey(.signing, of: working.keys))
+    }
+
+    @MainActor
+    func testACodeWithAnotherKeyForAPairedComputerIsRefusedBeforeAnyKeyIsMade() async throws {
+        let working = try pairedHome()
+        let pairer = Pairer(keys: keys, connectsWithin: 2)
+        let outcome = await pairer.pair(scanned: scanned(at: "10.255.255.1", port: 9, key: 8))
+        XCTAssertEqual(outcome, .ended("other_key", said: nil))
+        XCTAssertEqual(keys.homes(), [working])
+        XCTAssertEqual(enclave.count, 2, "only the pairing's own two keys are there")
+        XCTAssertTrue(keys.aside().isEmpty)
+    }
+
+    func testAPairingWhoseKeysCannotBeForgottenStaysToBeRemovedAgain() throws {
+        let pinned = try pairedHome()
+        enclave.keeps = true
+        XCTAssertFalse(keys.forget(Self.home), "keys that are still there were told as forgotten")
+        XCTAssertEqual(keys.homes(), [pinned], "nothing is left to remove the keys by")
+        enclave.keeps = false
+        XCTAssertTrue(keys.forget(Self.home))
+        XCTAssertTrue(keys.homes().isEmpty)
+        XCTAssertEqual(enclave.count, 0)
     }
 
     func testAPairingKeptAsideBecomesThePairingWhereThereIsNone() throws {

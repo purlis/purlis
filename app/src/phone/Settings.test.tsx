@@ -7,7 +7,13 @@ import type { ComponentProps } from "react";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { heardSaid, PhoneSettings, removalSaid, type PairedComputer } from "./Settings";
+import {
+  computersSaid,
+  heardSaid,
+  PhoneSettings,
+  removalSaid,
+  type PairedComputer,
+} from "./Settings";
 
 afterEach(() => {
   cleanup();
@@ -102,6 +108,52 @@ describe("the phone's Settings", () => {
     expect(screen.getByRole("group", { name: "Computer at 192.168.8.23" })).toBeInTheDocument();
   });
 
+  it("tells two computers of one name apart, wherever it names one", async () => {
+    const { onRemove, user } = settings({
+      computers: [STUDIO, { ...LAPTOP, name: "Studio Mac" }],
+    });
+    for (const one of ["Studio Mac (192.168.8.23)", "Studio Mac (192.168.8.40)"])
+      expect(computer(one).getByText(one)).toBeInTheDocument();
+    expect(screen.getByText(/now those on Studio Mac \(192\.168\.8\.23\)\./)).toBeInTheDocument();
+    await user.click(
+      screen.getByRole("button", { name: "Remove pairing with Studio Mac (192.168.8.40)…" }),
+    );
+    const asked = await screen.findByRole("alertdialog", {
+      name: "Remove the pairing with Studio Mac (192.168.8.40)?",
+    });
+    expect(asked).toHaveTextContent("This phone forgets Studio Mac (192.168.8.40).");
+    await user.click(within(asked).getByRole("button", { name: "Remove pairing" }));
+    expect(onRemove.mock.calls).toEqual([["laptop"]]);
+  });
+
+  it("tells computers apart by their ids where their addresses are the same too", () => {
+    const at = (id: string, name?: string) => ({ id, name, address: "192.168.8.23" });
+    expect([
+      ...computersSaid([
+        at("01J9HME0000000000000AAAAAA", "Studio Mac"),
+        at("01J9HME0000000000000BBBBBB", "studio mac"),
+        at("01J9HME0000000000000CCCCCC"),
+      ]).values(),
+    ]).toEqual([
+      "Studio Mac (192.168.8.23), ID AAAAAA",
+      "studio mac (192.168.8.23), ID BBBBBB",
+      "Computer at 192.168.8.23",
+    ]);
+  });
+
+  it("never lets one computer's name pass for another's name and address", () => {
+    const said = [
+      ...computersSaid([
+        STUDIO,
+        { ...LAPTOP, name: "Studio Mac" },
+        { id: "third", name: "Studio Mac (192.168.8.40)", address: "192.168.8.50" },
+      ]).values(),
+    ];
+    expect(new Set(said).size).toBe(3);
+    expect(said[0]).toBe("Studio Mac (192.168.8.23)");
+    expect(said[1]).toBe("Studio Mac (192.168.8.40), ID laptop");
+  });
+
   it("keeps how long ago a computer out of reach was heard true as time passes", () => {
     vi.useFakeTimers({ now: 1_000_000_000 });
     settings({
@@ -130,9 +182,11 @@ describe("the phone's Settings", () => {
 
   it("adds a computer, and says what the last removal came to", async () => {
     const { onAdd, user } = settings({ said: removalSaid("not_reached", "Work laptop") });
-    expect(screen.getByRole("status")).toHaveTextContent(
-      "This phone forgot Work laptop, but couldn't reach it. Remove this phone there too",
-    );
+    expect(
+      screen.getByText(
+        /^This phone forgot Work laptop, but couldn't reach it\. Remove this phone there too/,
+      ),
+    ).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Add a computer" }));
     expect(onAdd).toHaveBeenCalledOnce();
   });
