@@ -2637,7 +2637,6 @@ const DIALOGS: Opened[] = [
   },
 ];
 
-/** Opens the menu of the vault tab's row for `key` and picks `item`. */
 /** The forge tokens of a machine that holds GitHub's and not GitLab's, and `press` pressed. */
 async function hostForge(press: string) {
   const row = (kind: string, title: string, held: string[] | null) => ({
@@ -2658,6 +2657,7 @@ async function hostForge(press: string) {
   await userEvent.click(await screen.findByRole("button", { name: press }));
 }
 
+/** Opens the menu of the vault tab's row for `key` and picks `item`. */
 async function fromTheMenuOf(key: string, item: string) {
   await userEvent.click(await screen.findByRole("button", { name: `More for ${key}` }));
   await userEvent.click(await screen.findByRole("menuitem", { name: item }));

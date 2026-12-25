@@ -85,6 +85,14 @@ impl ChatUnits {
         let printed = String::from_utf8_lossy(&said.stdout);
         let systemd =
             version_in(&printed).ok_or_else(|| not_there(crate::shown::short(printed.trim())))?;
+        // `env`, which starts every program here ([`Self::named`]), takes such a word for a variable.
+        if service.binary.to_string_lossy().contains('=') {
+            return Err(format!(
+                "purlis can't start chats on this machine from {}, whose path has a \"=\" in it. \
+                 Move purlis to a folder without one.",
+                service.binary.display()
+            ));
+        }
         let found = |name: &str| {
             crate::secrets::run::which(name, std::env::var("PATH").ok().as_deref())
                 .unwrap_or_else(|| name.into())

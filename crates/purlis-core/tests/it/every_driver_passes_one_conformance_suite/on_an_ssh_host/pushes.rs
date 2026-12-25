@@ -323,6 +323,25 @@ fn signed_in_to_codex(machine: &str) {
     assert!(made, "{said}");
 }
 
+/// What a chat's program is started through (`purlis_core::runnerhost::chatunit`) becomes it: the
+/// process the host started is the chat's own.
+#[test]
+fn the_machines_env_becomes_the_program_it_starts() {
+    purlis_core::unsteered!();
+    let Some((_rig, machine, _config, _pool)) = rig() else {
+        return;
+    };
+
+    let (ran, said) = as_root(&machine, r#"echo $$; exec env -u NONE sh -c 'echo $$'"#);
+
+    assert!(ran, "{said}");
+    let ids: Vec<&str> = said.lines().collect();
+    assert!(
+        matches!(ids[..], [shell, program] if shell == program),
+        "{said}"
+    );
+}
+
 #[test]
 fn a_chat_pushes_with_its_desktops_link_cut() {
     purlis_core::unsteered!();

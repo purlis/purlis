@@ -47,7 +47,9 @@ forge only through its person's desktop, over the link. With the desktop off, it
     holds it.
 11. **A host forgets its tokens before it starts a chat that could read them** (D-10267-11): one
     without the sandbox, or one held by its egress proxy alone, since it runs as the user the file
-    is readable to. What the chat runs in is read from its own command line, whoever composed it.
+    is readable to. For a chat the host composes, that is
+    judged by the sandbox the host put it in; for one started by the window's own command line, by
+    that line.
     The host refuses the start where it cannot forget them. It records that such a chat ran and
     takes no token from any desktop after, until the person deletes that record on the machine. A
     machine paired with a desktop also refuses the start where it cannot write that record, such as
@@ -75,5 +77,6 @@ forge only through its person's desktop, over the link. With the desktop off, it
   the host, goes to whatever repo the forge has at the confirmed path.
 - A chat without the sandbox runs as the person, so it can delete the host's record that it ran. The
   desktop that started it still marks the host; one paired later does not know. A chat that an older
-  purlis started leaves no record. Nor does one started before the machine was ever paired, where
-  the record could not be written.
+  purlis starts leaves no record, and the tokens stay. Nor does one leave a record that started
+  while the machine was not paired, before a first pairing or after one was removed, where the
+  record could not be written.

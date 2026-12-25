@@ -138,6 +138,21 @@ fn a_program_starts_in_the_environment_it_has_without_a_unit() {
     );
 }
 
+/// `env` reads a word with `=` before its program as a variable, and would start the next one.
+#[test]
+fn a_purlis_whose_path_env_would_misread_starts_nothing_and_says_so() {
+    let service = Service {
+        binary: "/nonexistent-home/a=b/purlis".into(),
+        ..service()
+    };
+
+    let Err(why) = ChatUnits::of(&here(Keeper::SystemdUser, "systemd 257"), &service) else {
+        panic!("it starts chats");
+    };
+
+    assert!(why.contains("/nonexistent-home/a=b/purlis"), "{why}");
+}
+
 #[test]
 fn two_programs_are_never_given_one_unit() {
     let units = ChatUnits::of(&here(Keeper::SystemdUser, "systemd 257"), &service())
