@@ -1156,7 +1156,7 @@ fn drain_looked(
                 continue;
             }
         }
-        // **Nor does a runner go under a sign-in** (#10410): it runs there as no chat does, so
+        // **Nor does a runner go under a sign-in the window drives** (#10410): it runs there as no chat does, so
         // the runner does not count it, and removed, it would take the sign-in with it.
         if !kept.unpaired && crate::poolprofiles::signing_in_on(kept.pool()) {
             said.push(format!(

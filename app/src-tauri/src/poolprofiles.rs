@@ -2592,9 +2592,10 @@ fn still_driving(flow: u32) -> Result<Arc<driven::Driving>, String> {
     Ok(driving)
 }
 
-/// **Whether a sign-in runs on pool `pool`** (#10410): it runs on the pool's runner as no chat
-/// does, so the runner's list of what runs there does not name it. One the window went away from
-/// is ended, and counts no more.
+/// **Whether a sign-in the window drives runs on pool `pool`** (#10410): it runs on the pool's
+/// runner as no chat does, so the runner's list of what runs there does not name it. One the
+/// window went away from is ended, and counts no more. One typed in a terminal is not seen here.
+#[cfg(unix)]
 pub fn signing_in_on(pool: &str) -> bool {
     SIGN_INS
         .lock()

@@ -742,7 +742,7 @@ export function changeRunsSaid(name: string, { kind, at }: PoolChange): string {
   const step =
     at.state === "pulling"
       ? `getting ${image}. This can take a few minutes.`
-      : "making the new runner, then moving code and sign-ins to it. This can take a few minutes.";
+      : "making the new runner and moving the pool to it. This can take a few minutes.";
   return `Changing pool ${name}'s runner: ${step} It goes on if you close Settings. Update runner waits until it ends.`;
 }
 

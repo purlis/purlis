@@ -1896,9 +1896,12 @@ fn a_second_look_at_a_draining_runner_waits_for_the_first() {
             drain_pool(&second, "first", &chats_on, &nothing_held, &lists_nothing)
         });
         std::thread::sleep(std::time::Duration::from_millis(200));
-        assert!(!looking.is_finished(), "it waits while the first looks");
+        // Asserted once the first may go on: a failure before it would leave the scope waiting.
+        let waited = !looking.is_finished();
         go_on.send(()).unwrap();
-        assert!(looking.join().unwrap().is_empty(), "nothing is left to say");
+        let said = looking.join().unwrap();
+        assert!(waited, "it waits while the first looks");
+        assert!(said.is_empty(), "nothing is left to say");
     });
 
     assert!(!second_asked.load(Ordering::SeqCst));

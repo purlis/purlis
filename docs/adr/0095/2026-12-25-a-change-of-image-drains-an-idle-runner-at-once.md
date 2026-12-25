@@ -16,8 +16,10 @@ signed in, even where no chat had run on the old runner for hours.
 2. **One look at a runner at a time.** Two looks at once would each seed from it and drain it, and
    the second would remove the home the first still reads. The second waits, then reads again
    whether the runner is still there.
-3. **No look removes a runner a sign-in runs on.** A sign-in is not a chat, so the runner does not
-   count it, and a look at once would end one the person had just begun.
+3. **No look removes a runner under a sign-in the window drives.** A sign-in is not a chat, so the
+   runner does not count it, and a look at once would end one the person had just begun. One done in
+   a terminal is not counted: the window knows it only by its tab, and a tab left open would keep
+   the old runner, and its sign-ins, for as long.
 4. **The window says beforehand when sign-ins move, and why not sooner.** While the old runner has
    anything left to finish or bring back (chats, work to fetch, conversations it is held for), its
    sign-ins stay with it, since a copy would leave two runners holding one sign-in. What a carry
