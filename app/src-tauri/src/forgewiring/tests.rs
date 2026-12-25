@@ -103,12 +103,17 @@ struct Sessions {
 }
 
 impl SessionOfRun for Sessions {
-    fn session(&self, run: &str) -> Option<u32> {
-        (self.open && run == "chat").then_some(7)
+    fn session(&self, run: &str) -> Option<ChatSession> {
+        (self.open && run == "chat").then(chat_7)
     }
-    fn is_open(&self, session: u32) -> bool {
-        self.open && session == 7
+    fn is_open(&self, session: &ChatSession) -> bool {
+        self.open && *session == chat_7()
     }
+}
+
+/// Chat 7 of the project [`context`] is made for.
+fn chat_7() -> ChatSession {
+    ChatSession::new(std::path::Path::new("/no/such/project"), 7)
 }
 
 struct NoCredentials;
@@ -457,9 +462,59 @@ impl Rebase {
                 at: &no_clone(),
             },
         );
-        let kept = gate.quarantines.of(7, "acme/app").is_some();
+        let kept = gate.quarantines.of(&chat_7(), "acme/app").is_some();
         (read, kept)
     }
+}
+
+/// #10400: the app keeps every project's held pushes together, so chat 7 of two projects may each
+/// hold one to a repo of one name. Each finds its own, and one's going leaves the other's.
+#[test]
+fn two_projects_chats_of_one_number_each_keep_their_own_held_push() {
+    let scene = rebase_scene();
+    let parent = tempfile::tempdir().unwrap();
+    let quarantines = Quarantines::default();
+    let others = ChatSession::new(std::path::Path::new("/another/project"), 7);
+    let keep = |session: &ChatSession, run: &str| {
+        let from = LocalForge(scene.forge.clone());
+        quarantines.keep(
+            session,
+            "acme/app",
+            Quarantine::open(parent.path(), &scene.default_tip, &from).unwrap(),
+            Pusher {
+                proxy: Arc::new(ForgeProxy::new(
+                    Box::new(NoCredentials),
+                    Box::new(NoObjects),
+                )),
+                run: ChatId::new(run),
+                clone: PathBuf::from("/no/such/clone"),
+                created: CreatedBranch {
+                    host: "github.com".to_owned(),
+                    repo: "acme/app".to_owned(),
+                    repo_id: Some(42),
+                    branch: "task".to_owned(),
+                    tip: scene.default_tip.as_str().to_owned(),
+                    fast_forward_only: false,
+                },
+            },
+        );
+    };
+    let whose = |session: &ChatSession| {
+        quarantines
+            .pushed_from(session, "acme/app")
+            .map(|(_, pusher)| pusher.run.as_str().to_owned())
+    };
+    keep(&chat_7(), "ours");
+    keep(&others, "theirs");
+    assert_eq!(whose(&chat_7()).as_deref(), Some("ours"));
+    assert_eq!(whose(&others).as_deref(), Some("theirs"));
+
+    quarantines.forget(&others);
+
+    assert_eq!(whose(&others), None);
+    assert_eq!(whose(&chat_7()).as_deref(), Some("ours"));
+    quarantines.release(&others, "acme/app");
+    assert!(quarantines.of(&chat_7(), "acme/app").is_some());
 }
 
 #[test]

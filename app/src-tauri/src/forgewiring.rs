@@ -46,7 +46,7 @@ use purlis_core::heldact::{
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
 
-use crate::forgeroute::{HeldSinks, Notices, SessionOfRun, SignInState};
+use crate::forgeroute::{ChatSession, HeldSinks, Notices, SessionOfRun, SignInState};
 use crate::planes::Held;
 
 /// The most quarantines kept for pushes that wait, in all: each is a repository on disk.
@@ -56,8 +56,9 @@ const MOST_KEPT: usize = 16;
 /// repository on disk, and a chat can push as fast as it likes.
 const MOST_FETCHING: usize = 4;
 
-/// A chat's session and the repo a push is of.
-type Key = (u32, String);
+/// A chat's session and the repo a push is of. The quarantines are the app's, so the session names
+/// its project too (#10400).
+type Key = (ChatSession, String);
 
 /// **The quarantines of the pushes that wait**, by the chat's session and the repo: the push an ask
 /// was made from is the push a press reads again.
@@ -108,9 +109,9 @@ impl Quarantines {
             .map(|_| Fetching(&self.fetching))
     }
 
-    fn keep(&self, session: u32, repo: &str, quarantine: Quarantine, pusher: Pusher) {
+    fn keep(&self, session: &ChatSession, repo: &str, quarantine: Quarantine, pusher: Pusher) {
         let mut kept = self.kept.lock().unwrap_or_else(PoisonError::into_inner);
-        let key = (session, repo.to_ascii_lowercase());
+        let key = (session.clone(), repo.to_ascii_lowercase());
         kept.retain(|(of, _)| *of != key);
         // The oldest goes first, and its repository with it.
         while kept.len() >= MOST_KEPT {
@@ -123,8 +124,12 @@ impl Quarantines {
     }
 
     /// The quarantine of chat `session`'s push to `repo`, and whose push it was.
-    fn pushed_from(&self, session: u32, repo: &str) -> Option<(Arc<Quarantine>, Arc<Pusher>)> {
-        let key = (session, repo.to_ascii_lowercase());
+    fn pushed_from(
+        &self,
+        session: &ChatSession,
+        repo: &str,
+    ) -> Option<(Arc<Quarantine>, Arc<Pusher>)> {
+        let key = (session.clone(), repo.to_ascii_lowercase());
         let quarantine = self.of(session, repo)?;
         let pusher = self
             .pushers
@@ -136,8 +141,8 @@ impl Quarantines {
         Some((quarantine, pusher))
     }
 
-    fn of(&self, session: u32, repo: &str) -> Option<Arc<Quarantine>> {
-        let key = (session, repo.to_ascii_lowercase());
+    fn of(&self, session: &ChatSession, repo: &str) -> Option<Arc<Quarantine>> {
+        let key = (session.clone(), repo.to_ascii_lowercase());
         self.kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -147,8 +152,8 @@ impl Quarantines {
     }
 
     /// The push of chat `session` to `repo` waits on nobody: its quarantine goes.
-    fn release(&self, session: u32, repo: &str) {
-        let key = (session, repo.to_ascii_lowercase());
+    fn release(&self, session: &ChatSession, repo: &str) {
+        let key = (session.clone(), repo.to_ascii_lowercase());
         self.kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -160,15 +165,15 @@ impl Quarantines {
     }
 
     /// A chat's session closed: none of its pushes waits.
-    pub fn forget(&self, session: u32) {
+    pub fn forget(&self, session: &ChatSession) {
         self.kept
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|((of, _), _)| *of != session);
+            .retain(|((of, _), _)| of != session);
         self.pushers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .retain(|((of, _), _)| *of != session);
+            .retain(|((of, _), _)| of != session);
     }
 }
 
@@ -441,6 +446,11 @@ impl ProjectContext {
         }
     }
 
+    /// Chat `session` of this project, as what the app keeps for every project names it.
+    fn chat_session(&self, session: u32) -> ChatSession {
+        ChatSession::new(&self.project, session)
+    }
+
     /// What [`context_in`] made this of, for a test to read back: the project, the config root,
     /// the object caches' folder and the project held.
     #[cfg(test)]
@@ -563,11 +573,11 @@ impl ProjectContext {
 struct NoSessions;
 
 impl SessionOfRun for NoSessions {
-    fn session(&self, _: &str) -> Option<u32> {
+    fn session(&self, _: &str) -> Option<ChatSession> {
         None
     }
 
-    fn is_open(&self, _: u32) -> bool {
+    fn is_open(&self, _: &ChatSession) -> bool {
         false
     }
 }
@@ -617,7 +627,9 @@ pub fn branch_tip_as_the_person(
 
 impl HeldContext for ProjectContext {
     fn session(&self, chat: &ChatId) -> Option<u32> {
-        self.sessions.session(chat.as_str())
+        self.sessions
+            .session(chat.as_str())
+            .map(|session| session.number())
     }
 
     /// The person's window is this app's: where it holds the project, a person can answer.
@@ -635,11 +647,12 @@ impl HeldContext for ProjectContext {
 
     fn world(&self, session: u32, repo: &Repo) -> Result<OwnedWorld, String> {
         // At the ask and again at each press: a chat that has closed is nobody's to act for.
-        if !self.sessions.is_open(session) {
+        let chat = self.chat_session(session);
+        if !self.sessions.is_open(&chat) {
             return Err("this chat is not open".to_owned());
         }
         let served = self.served(repo)?;
-        let quarantine = self.quarantines.of(session, repo.as_str());
+        let quarantine = self.quarantines.of(&chat, repo.as_str());
         let (forge, account) = self.forge_of(&served, quarantine.as_deref(), Some(session))?;
         let trees: Arc<dyn Trees> = match &quarantine {
             // The ask and the press read the default branch's tip again: where main moved since
@@ -698,7 +711,8 @@ impl HeldContext for ProjectContext {
         else {
             return None;
         };
-        let said = match self.quarantines.pushed_from(session, repo.as_str()) {
+        let chat = self.chat_session(session);
+        let said = match self.quarantines.pushed_from(&chat, repo.as_str()) {
             None => NotAdopted::NotApproved(
                 "purlis no longer holds what the push was read from".to_owned(),
             )
@@ -714,7 +728,7 @@ impl HeldContext for ProjectContext {
                 .to_string(),
             },
         };
-        self.quarantines.release(session, repo.as_str());
+        self.quarantines.release(&chat, repo.as_str());
         Some(said)
     }
 }
@@ -1123,8 +1137,9 @@ impl CiPushGate {
                         fast_forward_only: *fast_forward_only,
                     },
                 };
+                let kept_as = self.context.chat_session(session);
                 self.quarantines
-                    .keep(session, repo.as_str(), quarantine, pusher);
+                    .keep(&kept_as, repo.as_str(), quarantine, pusher);
                 let asked = Requested::CiPush {
                     repo: repo.clone(),
                     branch: branch.clone(),
@@ -1134,7 +1149,7 @@ impl CiPushGate {
                 // An ask nobody waits on (withdrawn, refused, or no sink to raise it) keeps no
                 // quarantine until the chat closes.
                 if !self.context.waits_in(session, repo) {
-                    self.quarantines.release(session, repo.as_str());
+                    self.quarantines.release(&kept_as, repo.as_str());
                 }
                 Err(match said {
                     Some(said) => PushVerdict::Held(said),
@@ -1344,7 +1359,7 @@ impl HeldSinks for AppHeldSinks {
         sink_of(&held)
     }
 
-    fn forget(&self, session: u32) {
+    fn forget(&self, session: &ChatSession) {
         self.quarantines.forget(session);
     }
 

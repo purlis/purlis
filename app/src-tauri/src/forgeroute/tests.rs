@@ -411,6 +411,12 @@ fn runner() -> RunnerPeer {
     }
 }
 
+/// Chat session `number` of the one project whose chats most tests open. Which project's repos a
+/// route is made for is the start's own: a test names several to give each start its own.
+fn at(number: u32) -> ChatSession {
+    ChatSession::new(Path::new("/p"), number)
+}
+
 struct Scene {
     _root: tempfile::TempDir,
     dir: PathBuf,
@@ -542,7 +548,7 @@ impl Scene {
         self.routes
             .sessions()
             .of_run
-            .insert(session, run.to_owned());
+            .insert(at(session), run.to_owned());
         params
     }
 
@@ -928,18 +934,18 @@ fn a_restart_keeps_the_chat_and_the_old_runs_end_leaves_the_new_runs_route() {
     let old = scene
         .routes
         .guard("chat-1", "run-a", Path::new("/p/one"), None);
-    old.commit(1);
+    old.commit(at(1));
     // The restart: the same chat, a new run B, started before the old one ends.
     let new = scene
         .routes
         .guard("chat-1", "run-b", Path::new("/p/one"), None);
     let sentinel_b = new.params().expect("a route").sentinel.clone();
-    new.commit(2);
+    new.commit(at(2));
     assert!(scene.routes.is_live("run-a") && scene.routes.is_live("run-b"));
 
     // The old run's program ends, and then its session is closed.
-    scene.routes.stop_session(1);
-    scene.routes.stop_session(1);
+    scene.routes.stop_session(&at(1));
+    scene.routes.stop_session(&at(1));
 
     assert!(!scene.routes.is_live("run-a"));
     assert!(
@@ -975,9 +981,9 @@ fn a_start_that_returns_early_stops_its_route_and_one_that_opens_keeps_it_until_
     scene
         .routes
         .guard("chat-1", "run-2", Path::new("/p/one"), None)
-        .commit(9);
+        .commit(at(9));
     assert!(scene.routes.is_live("run-2"));
-    scene.routes.stop_session(9);
+    scene.routes.stop_session(&at(9));
     assert!(!scene.routes.is_live("run-2"));
 
     // A project with nothing recorded has a guard with no route, and committing it is harmless.
@@ -985,8 +991,8 @@ fn a_start_that_returns_early_stops_its_route_and_one_that_opens_keeps_it_until_
         .routes
         .guard("chat-1", "run-3", Path::new("/p/none"), None);
     assert!(none.params().is_none());
-    none.commit(10);
-    scene.routes.stop_session(10);
+    none.commit(at(10));
+    scene.routes.stop_session(&at(10));
 }
 
 /// G12b (#7208): the window is told a route was given to a chat's run once its chat is open, with
@@ -1003,7 +1009,7 @@ fn a_route_given_to_an_open_chat_is_told_with_its_repos_and_no_other_start_is() 
     scene
         .routes
         .guard("chat-1", "run-3", Path::new("/p/none"), None)
-        .commit(10);
+        .commit(at(10));
     assert!(lock(&scene.notices.given).is_empty());
 
     let guard = scene
@@ -1011,7 +1017,7 @@ fn a_route_given_to_an_open_chat_is_told_with_its_repos_and_no_other_start_is() 
         .guard("chat-1", "run-2", Path::new("/p/one"), None);
     let repos = guard.params().expect("a route").repos.clone();
     assert!(!repos.is_empty());
-    guard.commit(9);
+    guard.commit(at(9));
     assert_eq!(
         *lock(&scene.notices.given),
         [(PathBuf::from("/p/one"), 9, repos)]
@@ -1529,7 +1535,11 @@ fn an_ended_sign_in_is_told_as_ended_and_a_chat_not_yet_open_is_told_when_it_ope
     assert!(lock(&scene.notices.needed).is_empty());
 
     // Once it is open, its next request tells it once, as ended.
-    scene.routes.sessions().of_run.insert(3, "run-1".to_owned());
+    scene
+        .routes
+        .sessions()
+        .of_run
+        .insert(at(3), "run-1".to_owned());
     comment(&scene, "run-1", &params.sentinel);
     comment(&scene, "run-1", &params.sentinel);
     assert_eq!(
@@ -2222,9 +2232,9 @@ fn a_program_that_exits_while_its_start_reads_the_forge_has_what_it_kept_stopped
         &scene,
         project,
         |routes| routes.guard_reattached("chat-1", "run-1", project, None),
-        || scene.routes.stop_session(7),
+        || scene.routes.stop_session(&at(7)),
     );
-    guard.commit(7);
+    guard.commit(at(7));
 
     assert!(
         !kept_a_left_out(&scene, project),
@@ -2236,7 +2246,7 @@ fn a_program_that_exits_while_its_start_reads_the_forge_has_what_it_kept_stopped
         "no route outlives the program"
     );
     assert!(
-        !scene.routes.sessions().of_run.contains_key(&7),
+        !scene.routes.sessions().of_run.contains_key(&at(7)),
         "no route is committed to the ended session"
     );
     assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
@@ -2378,9 +2388,9 @@ fn a_run_whose_start_left_out_every_repo_is_forgotten_when_its_session_ends() {
     scene
         .routes
         .guard("chat-1", "run-1", project, None)
-        .commit(3);
+        .commit(at(3));
     assert!(kept_a_left_out(&scene, project));
-    scene.routes.stop_session(3);
+    scene.routes.stop_session(&at(3));
     assert!(
         !kept_a_left_out(&scene, project),
         "its session ended after the commit: {:?}",
@@ -2390,8 +2400,8 @@ fn a_run_whose_start_left_out_every_repo_is_forgotten_when_its_session_ends() {
     // Its program ends while the start is still opening its chat.
     lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
     let held = scene.routes.guard("chat-2", "run-2", project, None);
-    scene.routes.stop_session(4);
-    held.commit(4);
+    scene.routes.stop_session(&at(4));
+    held.commit(at(4));
     assert!(
         !kept_a_left_out(&scene, project),
         "its session ended before the commit: {:?}",
@@ -2490,12 +2500,12 @@ fn a_program_that_exits_before_its_start_commits_has_its_route_stopped_by_the_co
     let folder = scene.folder_of("run-1");
     assert!(scene.routes.is_live("run-1"));
 
-    scene.routes.stop_session(7);
+    scene.routes.stop_session(&at(7));
     assert!(
         scene.routes.is_live("run-1"),
         "nothing is mapped yet, so nothing is stopped by the exit alone"
     );
-    held.commit(7);
+    held.commit(at(7));
 
     assert!(!scene.routes.is_live("run-1"), "the commit stops it");
     assert!(!folder.exists());
@@ -2512,15 +2522,15 @@ fn an_exit_before_the_commit_stops_only_the_run_of_that_session() {
     scene
         .routes
         .guard("chat-1", "run-a", Path::new("/p/one"), None)
-        .commit(1);
+        .commit(at(1));
     let held = scene
         .routes
         .guard("chat-2", "run-b", Path::new("/p/one"), None);
 
     // Another chat's session ends while run-b is still being opened as session 2.
-    scene.routes.stop_session(1);
-    scene.routes.stop_session(2);
-    held.commit(2);
+    scene.routes.stop_session(&at(1));
+    scene.routes.stop_session(&at(2));
+    held.commit(at(2));
 
     assert!(!scene.routes.is_live("run-a") && !scene.routes.is_live("run-b"));
 
@@ -2528,13 +2538,13 @@ fn an_exit_before_the_commit_stops_only_the_run_of_that_session() {
     let held = scene
         .routes
         .guard("chat-3", "run-c", Path::new("/p/one"), None);
-    scene.routes.stop_session(3);
-    held.commit(4);
+    scene.routes.stop_session(&at(3));
+    held.commit(at(4));
     assert!(
         scene.routes.is_live("run-c"),
         "session 3 was not its session"
     );
-    scene.routes.stop_session(4);
+    scene.routes.stop_session(&at(4));
     assert!(!scene.routes.is_live("run-c"));
 }
 
@@ -2542,7 +2552,7 @@ fn an_exit_before_the_commit_stops_only_the_run_of_that_session() {
 fn exits_of_chats_with_no_route_are_not_remembered_when_nothing_is_pending() {
     let scene = Scene::new();
     for session in 0..50 {
-        scene.routes.stop_session(session);
+        scene.routes.stop_session(&at(session));
     }
     assert!(scene.routes.sessions().exited.is_empty());
 
@@ -2555,7 +2565,7 @@ fn exits_of_chats_with_no_route_are_not_remembered_when_nothing_is_pending() {
         .insert("run-r".to_owned(), PathBuf::from("/p/one"));
     let forwarded = scene.routes.for_runner(&runner(), "chat-r", "run-r");
     assert!(matches!(forwarded, RunnerForward::Desktop(_)));
-    scene.routes.stop_session(99);
+    scene.routes.stop_session(&at(99));
     assert!(scene.routes.sessions().exited.is_empty());
     assert!(scene.routes.is_live("run-r"));
 }
@@ -2574,12 +2584,12 @@ fn an_exit_remembered_while_an_earlier_start_read_never_stops_a_later_start_deal
         &scene,
         first,
         |routes| routes.guard("chat-a", "run-a", first, None),
-        || scene.routes.stop_session(5),
+        || scene.routes.stop_session(&at(5)),
     );
 
     lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
     let later = scene.routes.guard("chat-b", "run-b", second, None);
-    later.commit(5);
+    later.commit(at(5));
     assert!(
         kept_a_left_out(&scene, second),
         "an exit from before its start began is not its chat's: {:?}",
@@ -2591,7 +2601,7 @@ fn an_exit_remembered_while_an_earlier_start_read_never_stops_a_later_start_deal
         scene.routes.sessions().exited.is_empty(),
         "no start that began before the exit is still opening"
     );
-    scene.routes.stop_session(5);
+    scene.routes.stop_session(&at(5));
     assert!(
         !kept_a_left_out(&scene, second),
         "its own session's end forgets it: {:?}",
@@ -2610,11 +2620,11 @@ fn an_exit_kept_for_an_earlier_start_stops_that_start_and_not_a_later_one() {
     lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
     lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
     let earlier = scene.routes.guard("chat-a", "run-a", first, None);
-    scene.routes.stop_session(5);
+    scene.routes.stop_session(&at(5));
     let later = scene.routes.guard("chat-b", "run-b", second, None);
 
-    later.commit(5);
-    earlier.commit(5);
+    later.commit(at(5));
+    earlier.commit(at(5));
     lock(&scene.recorded.left_out).clear();
     assert!(
         scene.routes.row(second).problem,
@@ -2643,7 +2653,7 @@ fn a_start_that_begins_while_an_exits_pending_check_runs_is_not_stopped_by_that_
 
     let later = std::thread::scope(|scope| {
         let live = scene.routes.live();
-        let exit = scope.spawn(|| scene.routes.stop_session(5));
+        let exit = scope.spawn(|| scene.routes.stop_session(&at(5)));
         // Waits for the exit's thread to take `sessions`: its count is read by then.
         while scene.routes.sessions.try_lock().is_ok() {
             std::thread::yield_now();
@@ -2659,7 +2669,7 @@ fn a_start_that_begins_while_an_exits_pending_check_runs_is_not_stopped_by_that_
         later
     });
 
-    later.commit(5);
+    later.commit(at(5));
     assert!(
         kept_a_left_out(&scene, second),
         "its start began after the exit: {:?}",
@@ -2691,7 +2701,7 @@ fn a_put_back_chats_start_that_begins_while_its_programs_exit_is_checked_is_stop
                     .routes
                     .guard_reattached("chat-b", "run-b", second, None)
             });
-            let exit = scope.spawn(|| scene.routes.stop_session(5));
+            let exit = scope.spawn(|| scene.routes.stop_session(&at(5)));
             // Waits for the exit's thread to take `sessions`: its count is read by then.
             while scene.routes.sessions.try_lock().is_ok() {
                 std::thread::yield_now();
@@ -2704,14 +2714,14 @@ fn a_put_back_chats_start_that_begins_while_its_programs_exit_is_checked_is_stop
         if earlier_is_done_first {
             drop(earlier.take());
         }
-        put_back.commit(5);
+        put_back.commit(at(5));
         assert!(
             !kept_a_left_out(&scene, second),
             "nothing outlives its program (earlier start done first: {earlier_is_done_first}): {:?}",
             scene.routes.row(second)
         );
         assert!(
-            !scene.routes.sessions().of_run.contains_key(&5),
+            !scene.routes.sessions().of_run.contains_key(&at(5)),
             "nothing is committed to the ended session"
         );
         drop(earlier);
@@ -2740,14 +2750,14 @@ fn a_start_dealt_a_session_number_after_that_numbers_exit_keeps_what_it_holds() 
             scene.routes.guard("chat-a", "run-a", first, None)
         };
         let later = scene.routes.guard("chat-b", "run-b", second, None);
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
         assert!(
             !scene.routes.sessions().exited.is_empty(),
             "the exit is kept while starts are pending"
         );
 
-        later.dealing().dealt(5);
-        later.commit(5);
+        later.dealing().dealt(at(5));
+        later.commit(at(5));
         assert!(
             kept_a_left_out(&scene, second),
             "the exit came before its program was dealt 5 (kept for a put-back: \
@@ -2755,12 +2765,17 @@ fn a_start_dealt_a_session_number_after_that_numbers_exit_keeps_what_it_holds() 
             scene.routes.row(second)
         );
         assert_eq!(
-            scene.routes.sessions().of_run.get(&5).map(String::as_str),
+            scene
+                .routes
+                .sessions()
+                .of_run
+                .get(&at(5))
+                .map(String::as_str),
             Some("run-b")
         );
 
         drop(earlier);
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
         assert!(
             !kept_a_left_out(&scene, second),
             "its own session's end stops it: {:?}",
@@ -2783,21 +2798,21 @@ fn an_exit_after_a_start_was_dealt_its_session_number_stops_that_start_at_its_co
         let earlier = scene.routes.guard("chat-a", "run-a", first, None);
         let later = scene.routes.guard("chat-b", "run-b", second, None);
         if dealt_twice {
-            earlier.dealing().dealt(5);
+            earlier.dealing().dealt(at(5));
         }
-        later.dealing().dealt(5);
+        later.dealing().dealt(at(5));
         if dealt_twice {
-            earlier.dealing().dealt(5);
+            earlier.dealing().dealt(at(5));
         }
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
 
-        later.commit(5);
+        later.commit(at(5));
         assert!(
             !kept_a_left_out(&scene, second),
             "its own program exited (dealt twice: {dealt_twice}): {:?}",
             scene.routes.row(second)
         );
-        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert!(!scene.routes.sessions().of_run.contains_key(&at(5)));
         drop(earlier);
         assert!(scene.routes.sessions().exited.is_empty());
     }
@@ -2815,16 +2830,16 @@ fn an_exit_of_a_number_dealt_to_two_starts_stops_both_whichever_commits_first() 
         lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
         let earlier = scene.routes.guard("chat-a", "run-a", first, None);
         let later = scene.routes.guard("chat-b", "run-b", second, None);
-        earlier.dealing().dealt(5);
-        later.dealing().dealt(5);
-        scene.routes.stop_session(5);
+        earlier.dealing().dealt(at(5));
+        later.dealing().dealt(at(5));
+        scene.routes.stop_session(&at(5));
 
         if later_first {
-            later.commit(5);
-            earlier.commit(5);
+            later.commit(at(5));
+            earlier.commit(at(5));
         } else {
-            earlier.commit(5);
-            later.commit(5);
+            earlier.commit(at(5));
+            later.commit(at(5));
         }
 
         for run in ["run-a", "run-b"] {
@@ -2857,17 +2872,17 @@ fn an_exit_told_to_one_start_still_stops_it_after_another_commits_as_that_sessio
         } else {
             scene.routes.guard("chat-b", "run-b", second, None)
         };
-        ended.dealing().dealt(5);
-        scene.routes.stop_session(5);
-        other.dealing().dealt(5);
+        ended.dealing().dealt(at(5));
+        scene.routes.stop_session(&at(5));
+        other.dealing().dealt(at(5));
 
-        other.commit(5);
+        other.commit(at(5));
         assert_eq!(
             scene.routes.kept_left_out("run-b"),
             !put_back,
             "only a put-back chat's program can have ended before its number was dealt"
         );
-        ended.commit(5);
+        ended.commit(at(5));
         assert!(
             !scene.routes.kept_left_out("run-a"),
             "its program ended (the other put back: {put_back})"
@@ -2885,19 +2900,190 @@ fn an_exit_of_a_committed_runs_number_also_stops_a_pending_start_dealt_that_numb
     let second = Path::new("/p/bare");
     lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
     lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
-    scene.routes.guard("chat-a", "run-a", first, None).commit(5);
+    scene
+        .routes
+        .guard("chat-a", "run-a", first, None)
+        .commit(at(5));
     let pending = scene.routes.guard("chat-b", "run-b", second, None);
-    pending.dealing().dealt(5);
+    pending.dealing().dealt(at(5));
 
-    scene.routes.stop_session(5);
+    scene.routes.stop_session(&at(5));
     assert!(!scene.routes.kept_left_out("run-a"));
-    pending.commit(5);
+    pending.commit(at(5));
     assert!(
         !scene.routes.kept_left_out("run-b"),
         "its own program may be the one that ended"
     );
     assert!(scene.routes.sessions().of_run.is_empty());
     assert!(scene.routes.sessions().exited.is_empty());
+}
+
+/// #10400: each project's host deals its own numbers, so two open projects each have a chat 5. An
+/// exit, a commit and a route lookup of one reach only its own route: neither chat is stopped by
+/// the other's end, nor answered with the other's forge access.
+#[test]
+fn two_projects_chats_of_one_number_each_reach_and_stop_only_their_own_route() {
+    let scene = Scene::new();
+    let (one, two) = (Path::new("/p/one"), Path::new("/p/two"));
+    scene
+        .recorded
+        .record("/p/two", vec![(Kind::GitHub, "github.com", "other/thing")]);
+    scene.recorded.bind("/p/two", "github.com", "alice");
+    let (in_one, in_two) = (ChatSession::new(one, 5), ChatSession::new(two, 5));
+    let asks = |session: &ChatSession, url: &str| {
+        scene
+            .routes
+            .remote_refs_asking(session, url, |_, _| Some(vec!["tip".to_owned()]))
+    };
+    let (ones, twos) = (
+        "https://github.com/acme/app",
+        "https://github.com/other/thing",
+    );
+
+    scene
+        .routes
+        .guard("chat-a", "run-a", one, None)
+        .commit(in_one.clone());
+    assert!(
+        scene.routes.git_route(&in_two).is_none(),
+        "the other project's chat 5 has no route yet, and is given none"
+    );
+    scene
+        .routes
+        .guard("chat-b", "run-b", two, None)
+        .commit(in_two.clone());
+
+    assert!(scene.routes.is_live("run-a"), "the second commit took none");
+    for (session, own, others) in [(&in_one, ones, twos), (&in_two, twos, ones)] {
+        assert!(scene.routes.git_route(session).is_some());
+        assert!(asks(session, own).is_ok(), "{session:?} asks its own");
+        assert!(asks(session, others).is_err(), "{session:?} asks no other");
+    }
+
+    scene.routes.stop_session(&in_two);
+    assert!(!scene.routes.is_live("run-b"), "its own program ended");
+    assert!(scene.routes.git_route(&in_two).is_none());
+    assert!(scene.routes.is_live("run-a"), "the other's runs on");
+    assert!(asks(&in_one, ones).is_ok());
+
+    scene.routes.stop_session(&in_one);
+    assert!(
+        !scene.routes.is_live("run-a"),
+        "no route outlives its own program"
+    );
+}
+
+/// #10400: an exit in one project of a number a start of another project was dealt too is not
+/// that start's, while one in its own project is.
+#[test]
+fn an_exit_in_another_project_of_a_starts_number_does_not_stop_it() {
+    for in_its_own in [false, true] {
+        let scene = Scene::new();
+        let one = Path::new("/p/one");
+        let its = ChatSession::new(one, 5);
+        let others = ChatSession::new(Path::new("/p/two"), 5);
+        let guard = scene.routes.guard("chat-a", "run-a", one, None);
+        guard.dealing().dealt(its.clone());
+
+        scene
+            .routes
+            .stop_session(if in_its_own { &its } else { &others });
+        guard.commit(its.clone());
+
+        assert_eq!(scene.routes.is_live("run-a"), !in_its_own);
+        assert_eq!(scene.routes.git_route(&its).is_some(), !in_its_own);
+    }
+}
+
+/// #10400: what a chat was told of a missing sign-in is its own project's: the end of another
+/// project's chat of that number does not have it told again.
+#[test]
+fn another_projects_chat_of_that_number_ending_does_not_have_a_sign_in_told_again() {
+    let scene = Scene::new();
+    scene
+        .sign_ins
+        .fail("github.com", "alice", SignInState::Ended);
+    let params = scene.open("chat-1", "run-1", "/p/one", 3);
+    comment(&scene, "run-1", &params.sentinel);
+
+    scene
+        .routes
+        .stop_session(&ChatSession::new(Path::new("/elsewhere"), 3));
+    comment(&scene, "run-1", &params.sentinel);
+
+    assert_eq!(lock(&scene.notices.needed).len(), 1, "told once");
+}
+
+/// #10400: an exit told to one start goes with that start when it ends uncommitted, whether or
+/// not it was to stop its run's route, though an older start is still pending: the older one, if
+/// it opens as that number, keeps what it holds. A put-back chat's still pending is stopped by it
+/// (#10116): its program ran before the exit, so the exit may be its own.
+#[test]
+fn an_exit_told_to_a_start_that_ends_uncommitted_goes_with_it() {
+    for armed in [true, false] {
+        for put_back in [false, true] {
+            let case = format!("armed: {armed}, an older put-back: {put_back}");
+            let scene = Scene::new();
+            let project = Path::new("/p/bare");
+            lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
+            let older = if put_back {
+                scene
+                    .routes
+                    .guard_reattached("chat-o", "run-o", project, None)
+            } else {
+                scene.routes.guard("chat-o", "run-o", project, None)
+            };
+            let gone = if armed {
+                scene
+                    .routes
+                    .guard("chat-a", "run-a", Path::new("/p/one"), None)
+            } else {
+                // Its run's route is held already, so its guard stops nothing.
+                scene.open("chat-a", "run-a", "/p/one", 4);
+                scene
+                    .routes
+                    .guard_reattached("chat-a", "run-a", Path::new("/p/one"), None)
+            };
+            gone.dealing().dealt(at(5));
+            scene.routes.stop_session(&at(5));
+            assert!(!scene.routes.sessions().exited.is_empty(), "{case}");
+
+            drop(gone);
+            assert_eq!(
+                scene.routes.sessions().exited.is_empty(),
+                !put_back,
+                "{case}"
+            );
+            older.commit(at(5));
+            assert_eq!(scene.routes.kept_left_out("run-o"), !put_back, "{case}");
+            assert!(scene.routes.sessions().exited.is_empty(), "{case}");
+        }
+    }
+}
+
+/// #10400: a start stopped by an exit while its host says its program runs is told apart from one
+/// whose own program ended, so its chat can be started again with a route. Its route stays
+/// stopped either way: nothing says which program the exit was of.
+#[test]
+fn a_start_stopped_by_another_programs_exit_is_told_apart_from_one_whose_program_ended() {
+    for (said, why) in [
+        (Some(true), NotKept::AnotherProgramEnded),
+        (Some(false), NotKept::ItsProgramEnded),
+        (None, NotKept::ItsProgramEnded),
+    ] {
+        let scene = Scene::new();
+        let one = Path::new("/p/one");
+        let ended = scene.routes.guard("chat-a", "run-a", one, None);
+        let runs = scene.routes.guard("chat-b", "run-b", one, None);
+        ended.dealing().dealt(at(5));
+        runs.dealing().dealt(at(5));
+        scene.routes.stop_session(&at(5));
+
+        assert_eq!(runs.commit_while_it_runs(at(5), |_| said), Err(why));
+
+        assert!(!scene.routes.is_live("run-b"), "its host said {said:?}");
+        assert!(scene.routes.git_route(&at(5)).is_none());
+    }
 }
 
 /// #10376: a number dealt to two starts is forgotten once both are gone, though another start is
@@ -2911,18 +3097,18 @@ fn a_number_dealt_to_two_starts_is_forgotten_once_both_are_gone() {
     let first = scene.routes.guard("chat-a", "run-a", project, None);
     let second = scene.routes.guard("chat-b", "run-b", project, None);
     let too_late = second.dealing();
-    first.dealing().dealt(5);
-    second.dealing().dealt(5);
+    first.dealing().dealt(at(5));
+    second.dealing().dealt(at(5));
 
     drop(first);
     assert!(
-        scene.routes.sessions().dealt.contains_key(&5),
+        scene.routes.sessions().dealt.contains_key(&at(5)),
         "one start dealt it is still open"
     );
     drop(second);
     assert!(scene.routes.sessions().dealt.is_empty(), "both are gone");
 
-    too_late.dealt(5);
+    too_late.dealt(at(5));
     assert!(
         scene.routes.sessions().dealt.is_empty(),
         "nothing would ever forget a number dealt to a start let go of"
@@ -2939,14 +3125,14 @@ fn a_put_back_chats_start_that_opens_under_a_new_number_is_committed_to_it_alone
     let guard = scene
         .routes
         .guard_reattached("chat-1", "run-1", project, None);
-    guard.dealing().dealt(7);
+    guard.dealing().dealt(at(7));
 
-    assert_eq!(guard.commit_while_it_runs(7, |_| Some(true)), Ok(()));
+    assert_eq!(guard.commit_while_it_runs(at(7), |_| Some(true)), Ok(()));
 
     let sessions = scene.routes.sessions();
     assert_eq!(
         sessions.of_run.iter().collect::<Vec<_>>(),
-        [(&7, &"run-1".to_owned())]
+        [(&at(7), &"run-1".to_owned())]
     );
 }
 
@@ -2961,19 +3147,19 @@ fn a_put_back_chats_start_dealt_its_session_number_after_an_exit_of_it_is_still_
     lock(&scene.recorded.left_out).insert(first.to_path_buf(), vec![slow_api()]);
     lock(&scene.recorded.left_out).insert(second.to_path_buf(), vec![slow_api()]);
     let earlier = scene.routes.guard("chat-a", "run-a", first, None);
-    scene.routes.stop_session(5);
+    scene.routes.stop_session(&at(5));
     let put_back = scene
         .routes
         .guard_reattached("chat-b", "run-b", second, None);
 
-    put_back.dealing().dealt(5);
-    put_back.commit(5);
+    put_back.dealing().dealt(at(5));
+    put_back.commit(at(5));
     assert!(
         !kept_a_left_out(&scene, second),
         "nothing outlives its program: {:?}",
         scene.routes.row(second)
     );
-    assert!(!scene.routes.sessions().of_run.contains_key(&5));
+    assert!(!scene.routes.sessions().of_run.contains_key(&at(5)));
     drop(earlier);
     assert!(scene.routes.sessions().exited.is_empty());
 }
@@ -2991,7 +3177,7 @@ fn a_put_back_chats_start_whose_program_already_exited_keeps_nothing_at_its_comm
         let scene = Scene::new();
         let project = Path::new("/p/bare");
         lock(&scene.recorded.left_out).insert(project.to_path_buf(), vec![slow_api()]);
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
         assert!(
             scene.routes.sessions().exited.is_empty(),
             "nothing was pending to keep the exit for"
@@ -3001,7 +3187,7 @@ fn a_put_back_chats_start_whose_program_already_exited_keeps_nothing_at_its_comm
             .guard_reattached("chat-1", "run-1", project, None);
 
         let mut asked = Vec::new();
-        let kept = guard.commit_while_it_runs(5, |session| {
+        let kept = guard.commit_while_it_runs(at(5), |session| {
             asked.push((session, scene.routes.kept_left_out("run-1")));
             said
         });
@@ -3017,7 +3203,7 @@ fn a_put_back_chats_start_whose_program_already_exited_keeps_nothing_at_its_comm
             "nothing outlives its program: {:?}",
             scene.routes.row(project)
         );
-        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert!(!scene.routes.sessions().of_run.contains_key(&at(5)));
     }
 }
 
@@ -3029,14 +3215,14 @@ fn a_put_back_chats_route_whose_program_already_exited_is_stopped_at_its_commit(
         (None, NotKept::ItsHostDidNotSay),
     ] {
         let scene = Scene::new();
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
         let guard = scene
             .routes
             .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
         assert!(scene.routes.is_live("run-1"), "a route is made for it");
 
         assert_eq!(
-            guard.commit_while_it_runs(5, |_| said),
+            guard.commit_while_it_runs(at(5), |_| said),
             Err(why),
             "its host said {said:?}"
         );
@@ -3045,8 +3231,8 @@ fn a_put_back_chats_route_whose_program_already_exited_is_stopped_at_its_commit(
             !scene.routes.is_live("run-1"),
             "no route outlives its program"
         );
-        assert!(scene.routes.git_route(5).is_none());
-        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert!(scene.routes.git_route(&at(5)).is_none());
+        assert!(!scene.routes.sessions().of_run.contains_key(&at(5)));
         assert_eq!(scene.listener.alive.load(Ordering::SeqCst), 0);
     }
 }
@@ -3062,11 +3248,11 @@ fn a_put_back_chats_route_still_live_is_stopped_when_its_program_has_ended() {
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
 
     assert_eq!(
-        guard.commit_while_it_runs(5, |_| Some(false)),
+        guard.commit_while_it_runs(at(5), |_| Some(false)),
         Err(NotKept::ItsProgramEnded)
     );
     assert!(!scene.routes.is_live("run-1"));
-    assert!(scene.routes.git_route(5).is_none());
+    assert!(scene.routes.git_route(&at(5)).is_none());
 }
 
 /// #10201: a put-back chat whose program still runs keeps its route, and an exit that comes
@@ -3078,19 +3264,19 @@ fn a_put_back_chats_route_is_kept_while_its_program_runs_and_stopped_by_an_exit_
     let guard = scene
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
-    assert_eq!(guard.commit_while_it_runs(5, |_| Some(true)), Ok(()));
+    assert_eq!(guard.commit_while_it_runs(at(5), |_| Some(true)), Ok(()));
     assert!(
-        scene.routes.git_route(5).is_some(),
+        scene.routes.git_route(&at(5)).is_some(),
         "it runs, and keeps its route"
     );
-    scene.routes.stop_session(5);
+    scene.routes.stop_session(&at(5));
     assert!(!scene.routes.is_live("run-1"));
 
     let guard = scene
         .routes
         .guard_reattached("chat-1", "run-2", Path::new("/p/one"), None);
-    let kept = guard.commit_while_it_runs(6, |session| {
-        scene.routes.stop_session(session);
+    let kept = guard.commit_while_it_runs(at(6), |session| {
+        scene.routes.stop_session(&at(session));
         Some(true)
     });
     assert_eq!(kept, Ok(()), "its host said it runs");
@@ -3098,7 +3284,7 @@ fn a_put_back_chats_route_is_kept_while_its_program_runs_and_stopped_by_an_exit_
         !scene.routes.is_live("run-2"),
         "the exit after the answer stops it"
     );
-    assert!(!scene.routes.sessions().of_run.contains_key(&6));
+    assert!(!scene.routes.sessions().of_run.contains_key(&at(6)));
     assert!(scene.routes.sessions().exited.is_empty());
 }
 
@@ -3110,10 +3296,10 @@ fn a_started_chats_commit_never_asks_whether_its_program_runs() {
         .routes
         .guard("chat-1", "run-1", Path::new("/p/one"), None);
 
-    let kept = guard.commit_while_it_runs(5, |_| panic!("a start of its own is never asked"));
+    let kept = guard.commit_while_it_runs(at(5), |_| panic!("a start of its own is never asked"));
 
     assert_eq!(kept, Ok(()));
-    assert!(scene.routes.git_route(5).is_some());
+    assert!(scene.routes.git_route(&at(5)).is_some());
 }
 
 /// #10230: a route this app still held for a put-back chat's run is stopped by an exit that
@@ -3131,8 +3317,8 @@ fn a_put_back_chats_route_still_live_is_stopped_by_an_exit_as_its_host_answers()
             .routes
             .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
 
-        let kept = guard.commit_while_it_runs(5, |session| {
-            scene.routes.stop_session(session);
+        let kept = guard.commit_while_it_runs(at(5), |session| {
+            scene.routes.stop_session(&at(session));
             Some(true)
         });
 
@@ -3141,7 +3327,7 @@ fn a_put_back_chats_route_still_live_is_stopped_by_an_exit_as_its_host_answers()
             !scene.routes.is_live("run-1"),
             "committed before: {committed_before}"
         );
-        assert!(!scene.routes.sessions().of_run.contains_key(&5));
+        assert!(!scene.routes.sessions().of_run.contains_key(&at(5)));
         assert!(scene.routes.sessions().exited.is_empty());
     }
 }
@@ -3158,18 +3344,18 @@ fn a_put_back_chats_start_that_keeps_no_route_leaves_no_exit_kept_for_its_sessio
         let guard = scene
             .routes
             .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
-        scene.routes.stop_session(5);
+        scene.routes.stop_session(&at(5));
         assert!(
             scene
                 .routes
                 .sessions()
                 .exited
                 .keys()
-                .any(|(session, _)| *session == 5),
+                .any(|(session, _)| *session == at(5)),
             "kept for the starts pending"
         );
 
-        assert!(guard.commit_while_it_runs(5, |_| said).is_err());
+        assert!(guard.commit_while_it_runs(at(5), |_| said).is_err());
 
         assert!(
             !scene
@@ -3177,7 +3363,7 @@ fn a_put_back_chats_start_that_keeps_no_route_leaves_no_exit_kept_for_its_sessio
                 .sessions()
                 .exited
                 .keys()
-                .any(|(session, _)| *session == 5),
+                .any(|(session, _)| *session == at(5)),
             "its host said {said:?}"
         );
         drop(earlier);
@@ -3206,9 +3392,9 @@ fn a_runner_chats_route_put_back_is_kept_only_while_its_program_runs() {
         };
         guard
             .expect("a route for its runner")
-            .commit_while_it_runs(4, |session| {
+            .commit_while_it_runs(at(4), |session| {
                 if exits {
-                    scene.routes.stop_session(session);
+                    scene.routes.stop_session(&at(session));
                 }
                 said
             })
@@ -3252,7 +3438,7 @@ fn a_put_back_chats_route_not_kept_says_why_in_the_log() {
 
         let logged = logged(|| {
             guard
-                .commit_while_it_runs(5, |_| said)
+                .commit_while_it_runs(at(5), |_| said)
                 .expect_err("not kept");
         });
 
@@ -3272,7 +3458,9 @@ fn a_put_back_chats_route_not_kept_says_why_in_the_log() {
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/none"), None);
     let logged = logged(|| {
-        guard.commit_while_it_runs(5, |_| None).expect_err("asked");
+        guard
+            .commit_while_it_runs(at(5), |_| None)
+            .expect_err("asked");
     });
     assert_eq!(logged, "");
 }
@@ -3523,15 +3711,15 @@ fn a_run_is_handed_what_its_sandbox_is_wired_from_and_never_shows_the_sentinel()
 fn the_apps_git_for_a_chat_takes_the_route_of_the_run_its_session_is_and_no_other() {
     let scene = Scene::new();
     // No run is committed to the session yet.
-    assert!(scene.routes.git_route(7).is_none());
+    assert!(scene.routes.git_route(&at(7)).is_none());
     let guard = scene
         .routes
         .guard("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(guard.params().is_some());
-    guard.commit(7);
+    guard.commit(at(7));
     let route = scene
         .routes
-        .git_route(7)
+        .git_route(&at(7))
         .expect("a route for the session")
         .expect("one git can use");
     let shown = format!("{route:?}");
@@ -3541,9 +3729,9 @@ fn the_apps_git_for_a_chat_takes_the_route_of_the_run_its_session_is_and_no_othe
         "{shown}"
     );
     // Another session has none, and neither has one whose route stopped.
-    assert!(scene.routes.git_route(8).is_none());
+    assert!(scene.routes.git_route(&at(8)).is_none());
     scene.routes.stop("run-1");
-    assert!(scene.routes.git_route(7).is_none());
+    assert!(scene.routes.git_route(&at(7)).is_none());
 }
 
 #[test]
@@ -3552,14 +3740,14 @@ fn the_refs_of_a_remote_are_asked_only_for_a_repo_recorded_for_the_chats_own_run
     let own = "https://github.com/acme/app.git";
     // No run is committed to the session yet.
     assert_eq!(
-        scene.routes.remote_refs(7, own).unwrap_err(),
+        scene.routes.remote_refs(&at(7), own).unwrap_err(),
         "this chat has no forge route"
     );
     let guard = scene
         .routes
         .guard("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(guard.params().is_some());
-    guard.commit(7);
+    guard.commit(at(7));
     let not_recorded = "that remote is not a repository recorded for this chat";
     // Another host or repository is refused before anything is asked, however it is spelled.
     for url in [
@@ -3575,14 +3763,14 @@ fn the_refs_of_a_remote_are_asked_only_for_a_repo_recorded_for_the_chats_own_run
         "",
     ] {
         assert_eq!(
-            scene.routes.remote_refs(7, url).unwrap_err(),
+            scene.routes.remote_refs(&at(7), url).unwrap_err(),
             not_recorded,
             "{url}"
         );
     }
     // Another chat's number has no route of its own to ask by.
     assert_eq!(
-        scene.routes.remote_refs(8, own).unwrap_err(),
+        scene.routes.remote_refs(&at(8), own).unwrap_err(),
         "this chat has no forge route"
     );
     // The run's own repo passes the check and is asked on the run's route, never refused as
@@ -3596,7 +3784,7 @@ fn the_refs_of_a_remote_are_asked_only_for_a_repo_recorded_for_the_chats_own_run
         let mut asked = 0;
         let why = scene
             .routes
-            .remote_refs_asking(7, url, |_, _| {
+            .remote_refs_asking(&at(7), url, |_, _| {
                 asked += 1;
                 None
             })
@@ -3606,7 +3794,7 @@ fn the_refs_of_a_remote_are_asked_only_for_a_repo_recorded_for_the_chats_own_run
     }
     scene.routes.stop("run-1");
     assert_eq!(
-        scene.routes.remote_refs(7, own).unwrap_err(),
+        scene.routes.remote_refs(&at(7), own).unwrap_err(),
         "this chat has no forge route"
     );
 }
@@ -3618,13 +3806,13 @@ fn the_refs_a_recorded_remote_has_are_what_the_ask_returns_on_the_runs_route() {
         .routes
         .guard("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(guard.params().is_some());
-    guard.commit(7);
+    guard.commit(at(7));
     let tips = vec!["a".repeat(40), "b".repeat(40)];
     let mut asked = Vec::new();
     let got =
         scene
             .routes
-            .remote_refs_asking(7, "https://GitHub.com/Acme/App.git", |url, route| {
+            .remote_refs_asking(&at(7), "https://GitHub.com/Acme/App.git", |url, route| {
                 asked.push((url.to_owned(), format!("{route:?}")));
                 Some(tips.clone())
             });
@@ -3638,13 +3826,15 @@ fn the_refs_a_recorded_remote_has_are_what_the_ask_returns_on_the_runs_route() {
     assert_eq!(
         scene
             .routes
-            .remote_refs_asking(7, "https://github.com/acme/app", |_, _| None),
+            .remote_refs_asking(&at(7), "https://github.com/acme/app", |_, _| None),
         Err("the remote could not be asked which commits it has".to_owned())
     );
     assert!(
         scene
             .routes
-            .remote_refs_asking(7, "https://github.com/acme/other", |_, _| panic!("asked"))
+            .remote_refs_asking(&at(7), "https://github.com/acme/other", |_, _| panic!(
+                "asked"
+            ))
             .is_err()
     );
 }
@@ -3693,7 +3883,7 @@ fn the_apps_git_for_a_chat_goes_to_the_relay_that_proves_the_hand_off_and_never_
     let guard = scene
         .routes
         .guard("chat-1", "run-1", Path::new("/p/one"), None);
-    guard.commit(7);
+    guard.commit(at(7));
     let (relay, door) = {
         let live = scene.routes.live();
         let run = live.get("run-1").expect("a live route");
@@ -3705,7 +3895,7 @@ fn the_apps_git_for_a_chat_goes_to_the_relay_that_proves_the_hand_off_and_never_
     assert_ne!(relay, door, "the relay is not the door");
     let route = scene
         .routes
-        .git_route(7)
+        .git_route(&at(7))
         .expect("a route for the session")
         .expect("one git can use");
     let shown = format!("{route:?}");
@@ -4195,16 +4385,16 @@ fn a_chat_put_back_after_a_restart_has_the_apps_git_routed_for_it_and_is_handed_
         guard.params().is_none(),
         "a program already running is handed no new sentinel"
     );
-    guard.commit(7);
+    guard.commit(at(7));
 
     let route = scene
         .routes
-        .git_route(7)
+        .git_route(&at(7))
         .expect("a route for the session put back")
         .expect("one git can use");
     assert!(format!("{route:?}").contains("HTTPS_PROXY"), "{route:?}");
     // It goes with the session, as a started chat's does.
-    scene.routes.stop_session(7);
+    scene.routes.stop_session(&at(7));
     assert!(!scene.routes.is_live("run-1"));
 }
 
@@ -4216,9 +4406,9 @@ fn a_chat_put_back_is_given_a_route_only_where_a_started_one_would_be() {
     let guard = scene
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
-    guard.commit(7);
+    guard.commit(at(7));
 
-    assert!(scene.routes.git_route(7).is_none());
+    assert!(scene.routes.git_route(&at(7)).is_none());
     assert!(!scene.routes.is_live("run-1"));
 }
 
@@ -4234,10 +4424,10 @@ fn a_chat_put_back_whose_route_is_still_live_keeps_it_as_it_was() {
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(guard.params().is_none());
-    guard.commit(7);
+    guard.commit(at(7));
 
     assert_eq!(scene.folder_of("run-1"), folder, "the same route");
-    assert!(scene.routes.git_route(7).is_some());
+    assert!(scene.routes.git_route(&at(7)).is_some());
     let served = comment(&scene, "run-1", &params.sentinel);
     assert!(
         bearer(&served).is_some(),
@@ -4262,7 +4452,7 @@ fn a_chat_put_back_on_a_route_made_anew_is_one_whose_program_holds_no_live_senti
         guard.leaves_its_program_without_a_route(),
         "its program needs a start of its own to be handed a sentinel"
     );
-    guard.commit(7);
+    guard.commit(at(7));
 
     assert!(matches!(
         comment(&scene, "run-1", &gone.sentinel),
@@ -4279,7 +4469,7 @@ fn a_chat_put_back_whose_route_is_still_live_or_that_has_none_needs_no_new_one()
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(!guard.leaves_its_program_without_a_route());
-    guard.commit(7);
+    guard.commit(at(7));
 
     // Nothing recorded on an unpinned forge: a start would have had no route either.
     let pinned = Scene::pinning(&["github.com", "gitlab.com"]);
@@ -4287,7 +4477,7 @@ fn a_chat_put_back_whose_route_is_still_live_or_that_has_none_needs_no_new_one()
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
     assert!(!guard.leaves_its_program_without_a_route());
-    guard.commit(7);
+    guard.commit(at(7));
 }
 
 #[test]
@@ -4301,7 +4491,7 @@ fn a_chat_restarted_on_its_conversation_after_it_was_put_back_pushes_its_own_bra
     let put_back = scene
         .routes
         .guard_reattached("chat-1", "run-1", Path::new("/p/one"), None);
-    put_back.commit(7);
+    put_back.commit(at(7));
     assert!(matches!(
         push_update(&scene, "run-1", &old.sentinel, "task/forms"),
         Outcome::Refused(Refusal::WrongSentinel)
@@ -4318,16 +4508,16 @@ fn a_chat_restarted_on_its_conversation_after_it_was_put_back_pushes_its_own_bra
         .clone();
     assert!(!restarted.leaves_its_program_without_a_route());
     assert_ne!(fresh, old.sentinel, "a new sentinel, never the old one");
-    restarted.commit(8);
+    restarted.commit(at(8));
     // The put-back run ends as the restart replaces it.
-    scene.routes.stop_session(7);
+    scene.routes.stop_session(&at(7));
     assert!(!scene.routes.is_live("run-1"));
 
     // Its own branch, by the ownership record kept under the chat's id, through its own git…
     let pushed = push_update(&scene, "run-2", &fresh, "task/forms");
     assert!(matches!(pushed, Outcome::Forward(_)), "{pushed:?}");
     // …and through the app's git (`purlis worktree push`).
-    assert!(matches!(scene.routes.git_route(8), Some(Ok(_))));
+    assert!(matches!(scene.routes.git_route(&at(8)), Some(Ok(_))));
     // The old sentinel reaches nothing on the new run.
     assert!(matches!(
         push_update(&scene, "run-2", &old.sentinel, "task/forms"),
@@ -4350,7 +4540,7 @@ fn a_chat_restarted_onto_a_route_after_it_was_put_back_is_not_restarted_without_
     scene
         .routes
         .guard_reattached("steward", "run-1", project, None)
-        .commit(7);
+        .commit(at(7));
 
     scene.listener.fail.store(true, Ordering::SeqCst);
     let refused = scene
@@ -4361,7 +4551,7 @@ fn a_chat_restarted_onto_a_route_after_it_was_put_back_is_not_restarted_without_
     assert_eq!(refused, NO_ROUTE_LIKE_ITS_EARLIER_RUN);
     assert!(!scene.routes.is_live("run-2"), "nothing of it is left");
     assert!(
-        scene.routes.git_route(7).is_some(),
+        scene.routes.git_route(&at(7)).is_some(),
         "the run it was keeps its route for the app's git"
     );
 
@@ -4932,7 +5122,7 @@ fn a_runner_chats_start_holds_a_route_made_for_its_runner_until_its_session_take
             .forwarded(&runner(), "job-1", Door::Plain)
             .is_ok()
     );
-    guard.commit(4);
+    guard.commit(at(4));
     assert!(scene.routes.is_live("job-1"), "its session holds it");
 
     // A start that returns before its chat opens leaves no route behind.
@@ -5063,7 +5253,7 @@ fn a_runner_chat_put_back_is_owed_a_route_its_program_holds_and_one_still_live_i
         "nothing is handed to a running program"
     );
     assert!(anew.leaves_its_program_without_a_route());
-    anew.commit(4);
+    anew.commit(at(4));
 
     // This app still holds its route: it is kept as it is, and nothing is owed.
     let kept = scene
@@ -5227,7 +5417,7 @@ fn a_pool_runners_chat_gets_a_route_of_the_project_this_desktop_started_it_for()
             .forwarded(&runner(), "job-1", Door::Plain)
             .is_ok()
     );
-    guard.commit(4);
+    guard.commit(at(4));
     assert!(scene.routes.is_live("job-1"));
 }
 
@@ -5295,7 +5485,7 @@ fn a_pool_runners_chat_on_a_runner_not_paired_or_another_key_or_without_the_sand
         .guard_pool_runner(&runner(), "chat-9", "job-1", one, RunnerSandbox::On)
         .unwrap()
         .unwrap();
-    guard.commit(4);
+    guard.commit(at(4));
     assert_eq!(
         scene
             .routes
@@ -5330,7 +5520,7 @@ fn a_pool_runners_chat_put_back_is_owed_a_route_of_its_starts_project_and_one_st
         .expect("a route made for it");
     assert!(owed.params().is_none(), "its program is handed nothing");
     assert!(owed.leaves_its_program_without_a_route());
-    owed.commit(4);
+    owed.commit(at(4));
     assert!(scene.routes.is_live("job-1"));
 
     let kept = scene
@@ -5355,7 +5545,7 @@ fn a_runner_chat_put_back_and_owed_a_restart_has_a_route_carried_on_its_restarts
         .guard_runner_reattached(&runner(), "chat-9", "job-1", RunnerSandbox::On)
         .expect("a route for its runner");
     assert!(anew.leaves_its_program_without_a_route(), "owed a restart");
-    anew.commit(4);
+    anew.commit(at(4));
 
     // Its restart is a new run of the same chat on the same runner, started afresh.
     lock(&scene.pairing.runs).insert("job-2".to_owned(), PathBuf::from("/p/one"));

@@ -557,7 +557,7 @@ impl Journey {
             .map(|params| params.inputs.clone())
             .expect("the chat's route starts: J4 needs a loopback port and a unix socket");
         // The chat is open as its session, as the window commits a chat it started.
-        guard.commit(SESSION);
+        guard.commit(super::ChatSession::new(&project, SESSION));
         fake.must_not_see(purlis_core::forgewire::ExposeSecret::expose_secret(
             &inputs.sentinel,
         ));

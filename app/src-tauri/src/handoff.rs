@@ -500,7 +500,7 @@ pub fn answer(
         // The ref tips a remote has, for the pre-push scan (#7302): asked by the app, outside the
         // chat's sandbox, on the route of the run of the chat whose token the line carries, and
         // only of a repository recorded for that run. Never a route or a chat the line names.
-        Ask::RemoteRefs(asked) => remote_refs_answer(asked.chat, &asked.url),
+        Ask::RemoteRefs(asked) => remote_refs_answer(held, asked.chat, &asked.url),
         // What the asking chat's project needs from the person (ADR 0130 §2): the list this
         // app holds for the project it holds the chat in, never one the line names. No ticket,
         // for the record's reason: it reads.
@@ -5528,15 +5528,16 @@ mod tests;
 
 /// The answer to a hook's ask for a remote's ref tips ([`Ask::RemoteRefs`], #7302).
 #[cfg(feature = "forge-wiring")]
-fn remote_refs_answer(chat: u32, url: &str) -> Answer {
-    match crate::forgeroute::remote_refs(chat, url) {
+fn remote_refs_answer(held: &Held, chat: u32, url: &str) -> Answer {
+    let session = crate::forgeroute::ChatSession::new(held.root(), chat);
+    match crate::forgeroute::remote_refs(&session, url) {
         Ok(tips) => Answer::RemoteRefs { tips },
         Err(why) => Answer::No { why },
     }
 }
 
 #[cfg(not(feature = "forge-wiring"))]
-fn remote_refs_answer(_chat: u32, _url: &str) -> Answer {
+fn remote_refs_answer(_: &Held, _chat: u32, _url: &str) -> Answer {
     Answer::No {
         why: "this chat has no forge route".to_owned(),
     }

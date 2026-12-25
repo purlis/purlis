@@ -17233,8 +17233,12 @@ fn no_grant_with_no_sandbox() -> String {
 
 #[test]
 fn a_hook_asking_for_the_refs_of_a_chat_with_no_route_is_told_no() {
+    let plane = Plane::new();
+    let host = Pretend::default();
+    let planes = planes_on(&host);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
     assert!(matches!(
-        remote_refs_answer(987_654, "https://github.com/acme/app.git"),
+        remote_refs_answer(&held, 987_654, "https://github.com/acme/app.git"),
         Answer::No { .. }
     ));
 }
