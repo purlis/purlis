@@ -250,8 +250,8 @@ pub enum Answered {
         /// it is still hibernated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
-        /// **A tell whose text purlis cannot say the task will be handed** (#9718): why, in the
-        /// app's words. The tell is kept for the task's next turn all the same.
+        /// **A tell or an answer whose text purlis cannot say the task will be handed** (#9718):
+        /// why, in the app's words. It is kept for the task's next turn all the same.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_handed: Option<String>,
     },
@@ -2439,6 +2439,37 @@ impl Ledger {
                 !matches!(one, Landed::FollowUp | Landed::Answer | Landed::Question(_))
             });
         }
+    }
+
+    /// **Chat `chat`'s turn ended with `waiting` still waiting for it** (#9718): the app
+    /// answered its hook too late, or could not carry them all in one answer. What starts a turn
+    /// is landed again, so the chat is typed the line once more. Only for a chat whose hook asks
+    /// the app, and a few turns in a row at most. A note starts no turn, here as elsewhere, and
+    /// a task that is ending at its report is told nothing of what its work can no longer use,
+    /// as [`Self::reported`] has it. Answers whether it is to be told.
+    pub fn messages_missed(&mut self, chat: u32, waiting: &[crate::dispatchtalk::Message]) -> bool {
+        use crate::dispatchtalk::Kind;
+        let ending = self.ending(chat);
+        let landed: Vec<Landed> = waiting
+            .iter()
+            .filter_map(|message| match message.kind {
+                Kind::FollowUp | Kind::Answer if ending => None,
+                Kind::FollowUp => Some(Landed::FollowUp),
+                Kind::Answer => Some(Landed::Answer),
+                Kind::Question => Some(Landed::Question(message.chat)),
+                Kind::Note => None,
+            })
+            .collect();
+        if landed.is_empty()
+            || !self.talk.asks_for_messages(chat)
+            || !self.talk.may_be_told_again(chat)
+        {
+            return false;
+        }
+        for one in landed {
+            self.landed(chat, one);
+        }
+        true
     }
 
     /// [`Self::handed_messages`], for the reports of tasks chat `chat` dispatched.

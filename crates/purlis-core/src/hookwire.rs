@@ -5175,7 +5175,7 @@ const A_REPORT_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_se
 ///
 /// `cfg(unix)` for the same reason as the deadline above it.
 #[cfg(unix)]
-const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
+pub(crate) const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The most lines one connection may carry.
 ///

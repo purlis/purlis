@@ -3623,3 +3623,50 @@ fn the_line_typed_for_an_answered_ask_is_purlis_s_own_and_holds_none_of_the_answ
          as context, quoted as data."
     );
 }
+
+/// #9718: a turn that ended without the messages waiting for it is followed by another, a few
+/// times in a row at most, and only for a chat whose hook asks the app for them.
+#[test]
+fn a_chat_is_told_again_of_messages_its_turn_ended_without_and_never_for_ever() {
+    use crate::dispatchtalk::{Kind, Message};
+    let message = |kind| Message {
+        kind,
+        from: "steward 3".to_owned(),
+        chat: ASKER,
+        text: "Wrap up.".to_owned(),
+        instruction: Some(1),
+    };
+    let follow_up = [message(Kind::FollowUp)];
+    let mut ledger = Ledger::default();
+
+    // An older runner's hook never asks: a line would start a turn on nothing.
+    assert!(!ledger.messages_missed(TASK, &follow_up));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), []);
+
+    ledger.talk.asked_for_messages(TASK);
+    assert!(!ledger.messages_missed(TASK, &[message(Kind::Note)]));
+    assert_eq!(
+        ledger.nudge_step(TASK, WAITING),
+        [],
+        "a note starts no turn"
+    );
+
+    let mut told = || {
+        let again = ledger.messages_missed(TASK, &follow_up);
+        (again, ledger.nudge_step(TASK, WAITING).len())
+    };
+    assert_eq!(
+        [told(), told(), told(), told()],
+        [(true, 1), (true, 1), (true, 1), (false, 0)]
+    );
+
+    // Once a turn has one, the next that is missed is told of again.
+    ledger.talk.has_message(TASK, "id-9", "id-3", &follow_up[0]);
+    assert!(ledger.messages_missed(TASK, &follow_up));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), [Landed::FollowUp]);
+
+    // It reported in the turn that missed one: its work can use it no more.
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("f.json".into()));
+    assert!(!ledger.messages_missed(TASK, &[message(Kind::FollowUp), message(Kind::Answer)]));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), []);
+}

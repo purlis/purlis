@@ -133,7 +133,7 @@ pub struct Tasks {
     /// Told whenever something a wait could end on has happened.
     moved: Condvar,
     /// By chat: how many waits of its are parked on a thread now.
-    parked: Mutex<HashMap<u32, usize>>,
+    parked: Mutex<HashMap<u32, ParkedNow>>,
     /// By chat: its list being answered now, which a list it sends meanwhile shares.
     listing: Mutex<HashMap<u32, InFlight>>,
     /// The finished tasks being reopened, by their dispatch record's id ([`Tasks::reopen`]).
@@ -155,6 +155,14 @@ pub struct Tasks {
     /// as soon as their chat has started ([`started`]), for the chat its record then names as
     /// its asker, which a restart of the chat that cancelled it moves (#8564 round 2).
     cancel_once_started: Mutex<std::collections::HashSet<u32>>,
+}
+
+/// How many waits of one chat's are parked now.
+#[derive(Debug, Clone, Copy, Default)]
+struct ParkedNow {
+    all: usize,
+    /// Those among them that wait for the answer to the chat's own question.
+    for_an_answer: usize,
 }
 
 /// One finished task being reopened: the chat that was started for it, once one was, and when.
@@ -318,6 +326,17 @@ impl Tasks {
             .get(&chat)
             .copied()
             .unwrap_or_default()
+            .all
+    }
+
+    /// Whether a command of chat `chat`'s waits now for the answer to its question: it is
+    /// given the text in the app's reply, wherever the chat runs.
+    fn awaits_an_answer(&self, chat: u32) -> bool {
+        self.parked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&chat)
+            .is_some_and(|parked| parked.for_an_answer > 0)
     }
 
     /// Chat `chat`'s list under way, or a new one where none is.
@@ -338,21 +357,24 @@ impl Tasks {
     }
 
     /// A place among chat `chat`'s parked waits, let go when what this answers is dropped; or
-    /// the refusal where it has [`MOST_WAITS_A_CHAT`] already.
-    fn park(self: &Arc<Self>, chat: u32) -> Result<Parked, String> {
+    /// the refusal where it has [`MOST_WAITS_A_CHAT`] already. `for_an_answer` is a wait for
+    /// the answer to its own question.
+    fn park(self: &Arc<Self>, chat: u32, for_an_answer: bool) -> Result<Parked, String> {
         let mut parked = self.parked.lock().unwrap_or_else(PoisonError::into_inner);
         let count = parked.entry(chat).or_default();
-        if *count >= MOST_WAITS_A_CHAT {
+        if count.all >= MOST_WAITS_A_CHAT {
             return Err(format!(
                 "chat {chat} has {MOST_WAITS_A_CHAT} waits under way already, and that is the \
                  most one chat may have. Let one end first; `purlis dispatch list` shows where \
                  each task stands without waiting."
             ));
         }
-        *count += 1;
+        count.all += 1;
+        count.for_an_answer += usize::from(for_an_answer);
         Ok(Parked {
             tasks: Arc::clone(self),
             chat,
+            for_an_answer,
         })
     }
 }
@@ -361,6 +383,7 @@ impl Tasks {
 struct Parked {
     tasks: Arc<Tasks>,
     chat: u32,
+    for_an_answer: bool,
 }
 
 impl Drop for Parked {
@@ -371,8 +394,11 @@ impl Drop for Parked {
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
         if let Some(count) = parked.get_mut(&self.chat) {
-            *count = count.saturating_sub(1);
-            if *count == 0 {
+            count.all = count.all.saturating_sub(1);
+            count.for_an_answer = count
+                .for_an_answer
+                .saturating_sub(usize::from(self.for_an_answer));
+            if count.all == 0 {
                 parked.remove(&self.chat);
             }
         }
@@ -648,6 +674,11 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
             let file = held.tasks().ledger().got_answer(asker);
             if let Some(file) = file {
                 purlis_core::handback::took(held.root(), &file);
+                // Left by its asking chat, whose list may say it might not be handed over.
+                if let Some(from) = held.chats().handed_from(asker) {
+                    let (its_key, sender) = (key(held, asker), key(held, from.chat));
+                    ledger(held).talk.has_answer(asker, &its_key, &sender);
+                }
             }
             task(Answered::Noted)
         }
@@ -713,11 +744,22 @@ fn answer_now(held: &Held, asked: &Asked, connection: u64, timed: &mut Timed) ->
         }
         // The messages waiting for this chat that its turn read, and no other chat's.
         What::TookMessages { names } => {
+            let read = purlis_core::dispatchtalk::waiting(held.root(), asker);
             let taken = purlis_core::dispatchtalk::took(held.root(), asker, names);
+            // The chats are asked for their keys before the ledger is taken.
+            let its_key = key(held, asker);
+            let had: Vec<(String, Message)> = read
+                .into_iter()
+                .filter(|(name, _)| taken.contains(name))
+                .map(|(_, message)| (key(held, message.chat), message))
+                .collect();
             // A question among them has been seen by its asking chat: its time starts (#4556).
             {
                 let mut ledger = ledger(held);
                 ledger.talk.handed(&taken, now_secs(SystemTime::now()));
+                for (sender, message) in &had {
+                    ledger.talk.has_message(asker, &its_key, sender, message);
+                }
                 ledger.handed_messages(asker, || {
                     purlis_core::dispatchtalk::waiting(held.root(), asker).is_empty()
                 });
@@ -893,15 +935,18 @@ fn kept_record(
     to: Vec<(u32, String, dispatchtalk::Delivered)>,
 ) {
     let to_all = to.len() > 1;
-    record_with(held, sender, kind, instruction, to_all, to);
+    record_with(held, sender, kind, instruction, to_all, false, to);
 }
 
+/// [`kept_record`], answering what it kept. `waited_for` is a message a command of the chat's
+/// was waiting for as it was left, so its text goes in the app's reply to that command.
 fn record_with(
     held: &Held,
     sender: u32,
     kind: Kind,
     instruction: Option<u32>,
     to_all: bool,
+    waited_for: bool,
     to: Vec<(u32, String, dispatchtalk::Delivered)>,
 ) -> Vec<dispatchtalk::Delivery> {
     let to: Vec<dispatchtalk::Delivery> = to
@@ -914,7 +959,9 @@ fn record_with(
                 key(held, chat)
             },
             name,
-            not_handed: (kind == Kind::FollowUp && state == dispatchtalk::Delivered::Delivered)
+            not_handed: (matches!(kind, Kind::FollowUp | Kind::Answer)
+                && !waited_for
+                && state == dispatchtalk::Delivered::Delivered)
                 .then(|| why_not_handed(held, chat))
                 .flatten(),
             state,
@@ -952,6 +999,7 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
         Kind::FollowUp,
         Some(number),
         false,
+        false,
         vec![(to, name.clone(), dispatchtalk::Delivered::Delivered)],
     );
     Ok(task(Answered::Sent {
@@ -963,27 +1011,29 @@ fn tell(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, String> 
     }))
 }
 
-/// **Why purlis cannot say chat `to` will be handed the text of a follow-up left for it**
-/// (#9718), or `None` where it can. A message waits on this machine: a chat here reads it off
-/// disk, and one on a pool's runner asks for it over its link as its turn begins. So one whose
-/// link is down is told nothing yet, and one whose hook never asked may be of a purlis too old
-/// to.
+/// **Why purlis cannot say chat `to` will be handed the text of a follow-up left for it**, or
+/// of an answer no command of its waits for (#9718), or `None` where it can. A message waits on
+/// this machine: a chat here reads it off disk, and one on a pool's runner asks for it over its
+/// link as its turn begins. So one whose link is down is told nothing yet, and one whose hook
+/// never asked may be of a purlis too old to.
 fn why_not_handed(held: &Held, to: u32) -> Option<String> {
     let pool = held.chats().pool_of(to)?;
-    if held.chats().sessions().reconnecting().contains(&to) {
-        return Some(format!(
-            "the link to pool {pool}'s runner, where it runs, is down. It is handed the message \
-             at its next turn once the link is back"
-        ));
-    }
+    let down = held.chats().sessions().reconnecting().contains(&to);
     if ledger(held).talk.asks_for_messages(to) {
-        return None;
+        return down.then(|| {
+            format!(
+                "the link to pool {pool}'s runner, where it runs, is down. It is handed the \
+                 message at its next turn once the link is back"
+            )
+        });
     }
+    let link = if down { ", whose link is down" } else { "" };
     Some(format!(
-        "it runs on pool {pool}'s runner, and has not asked this app for its messages since the \
-         app started. On a runner whose purlis is too old to ask, it is told that a message came \
-         and never its text, until the person presses Update runner on the pool's page. An \
-         answer to a question the task asks does reach it with its text"
+        "it runs on pool {pool}'s runner{link}, and has not asked this app for its messages \
+         since it or the app last started. On a runner whose purlis is too old to ask, it is \
+         told that a message came and never its text, until the person presses Update runner on \
+         the pool's page. Until then only an answer sent while the task still waits on its \
+         question reaches it with its text"
     ))
 }
 
@@ -1044,7 +1094,7 @@ fn tell_all(held: &Held, asker: u32, said: &str) -> Result<Answer, String> {
     }
     Ok(task(Answered::SentAll {
         instruction: number,
-        to: record_with(held, asker, Kind::FollowUp, Some(number), true, to),
+        to: record_with(held, asker, Kind::FollowUp, Some(number), true, false, to),
     }))
 }
 
@@ -1213,6 +1263,7 @@ fn drain_locked(
                     sender,
                     Kind::FollowUp,
                     None,
+                    false,
                     false,
                     vec![(
                         0,
@@ -1426,6 +1477,7 @@ fn undeliverable(
         kind,
         None,
         matches!(what, purlis_core::dispatchqueue::Queued::TellAll { .. }),
+        false,
         vec![(
             to.unwrap_or(0),
             name,
@@ -2085,7 +2137,9 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         instruction: None,
     };
     let limits = limits_between(held, asker, to);
-    let number = {
+    // A reply to a command on a runner goes over its link: with that down, none reaches it.
+    let link_down = held.chats().sessions().reconnecting().contains(&to);
+    let (number, waited_for) = {
         // The hold the person's own answer is taken under ([`person_answers`]): of the two,
         // one is the answer and the other is told who gave it.
         let mut ledger = held.tasks().ledger();
@@ -2099,9 +2153,11 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
             file: Some(file),
             by_person: false,
         };
+        // Under the hold the wait looks under: one parked now finds this answer.
+        let waited_for = !link_down && held.tasks().awaits_an_answer(to);
         let number = ledger.talk.answer(to, asker, &name, given)?;
         ledger.landed(to, Landed::Answer);
-        number
+        (number, waited_for)
     };
     written_trail(held);
     crate::dispatches::answered(held, to, &message, number);
@@ -2112,11 +2168,13 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
     // Typed the line where it takes one; where it does not, its held end of turn is the
     // person's from here (#1491).
     woken(held, Wake::ToldOrSettled(to));
-    kept_record(
+    let sent = record_with(
         held,
         asker,
         Kind::Answer,
         None,
+        false,
+        waited_for,
         vec![(to, name.clone(), dispatchtalk::Delivered::Delivered)],
     );
     Ok(task(Answered::Sent {
@@ -2124,7 +2182,7 @@ fn answer_it(held: &Held, asker: u32, to: u32, said: &str) -> Result<Answer, Str
         to: name,
         instruction: None,
         not_woken: None,
-        not_handed: None,
+        not_handed: sent.into_iter().find_map(|to| to.not_handed),
     }))
 }
 
@@ -2212,6 +2270,9 @@ pub fn await_answer(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer
     let sender = asked.chat;
     let until = Instant::now() + Duration::from_secs(u64::from(dispatched::wait_secs(within_secs)));
     let mut parked = None;
+    // Whether its runner's link was seen up since the wait began: a link lost after that took
+    // the command's line with it, so nobody waits here any more (#9718).
+    let mut linked = false;
     loop {
         let Some(held) = held.upgrade() else {
             return no("this project has been closed".to_owned());
@@ -2221,19 +2282,22 @@ pub fn await_answer(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer
             Ok(from) => from.clone(),
             Err(why) => return no(why),
         };
-        // Each time the wait looks again (#3902): an answer its asking chat queued since is
-        // delivered now.
-        deliver_queued(&held, from.chat, None);
         let tasks = Arc::clone(held.tasks_shared());
+        let link_down = held.chats().sessions().reconnecting().contains(&sender);
+        linked |= !link_down;
+        // Before the queue is delivered: an answer in it is one this wait is here for (#9718).
         if parked.is_none() {
-            match tasks.park(sender) {
+            match tasks.park(sender, true) {
                 Ok(place) => parked = Some(place),
                 Err(why) => return no(why),
             }
         }
+        // Each time the wait looks again (#3902): an answer its asking chat queued since is
+        // delivered now.
+        deliver_queued(&held, from.chat, None);
         // As in [`send_up`]: a quit is no chat going.
         let asker_gone = seen(&held, from.chat).ended && !held.chats().ending();
-        let hung_up = held.hooks().asker_gone(connection);
+        let hung_up = held.hooks().asker_gone(connection) || (linked && link_down);
         let ledger = tasks.ledger();
         if let Some(given) = ledger.talk.answered(sender) {
             return task(Answered::Replied {
@@ -2257,6 +2321,9 @@ pub fn await_answer(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer
             });
         }
         if hung_up || Instant::now() >= until {
+            // Its place goes while the ledger is held: an answer given next is not taken for
+            // one this wait is still here for.
+            drop(parked.take());
             return task(Answered::Replied {
                 what: Reply::NotYet { from: from.name },
             });
@@ -2806,7 +2873,7 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
                         && seen.elapsed() < ITS_END_IS_TOLD_WITHIN
                     {
                         if parked.is_none() {
-                            match tasks.park(asked.chat) {
+                            match tasks.park(asked.chat, false) {
                                 Ok(place) => parked = Some(place),
                                 Err(why) => return no(why),
                             }
@@ -2865,7 +2932,7 @@ pub fn wait(held: &Weak<Held>, asked: &Asked, connection: u64) -> Answer {
             }
         };
         if parked.is_none() {
-            match tasks.park(asked.chat) {
+            match tasks.park(asked.chat, false) {
                 Ok(place) => parked = Some(place),
                 Err(why) => return no(why),
             }
@@ -4018,17 +4085,32 @@ fn heard_now(held: &Held, report: &Report) {
         }
         Event::Stop => {
             held.tasks().ledger().turn_ended(report.chat);
+            let missed = report.agent.is_none() && messages_missed(held, report.chat);
             // The chat's own turn, and not one that waits on work of its own (#1981, #3878).
             if report.agent.is_none()
                 && !report.detail.helpers_at_work
                 && report.detail.own_work.is_nothing()
             {
-                owing(held, report.chat);
+                owing(held, report.chat, missed);
             }
         }
         _ => {}
     }
     moved(held, report.chat);
+}
+
+/// Chat `chat`'s turn ended: where it runs on a pool's runner and messages still wait for it, it
+/// is to be told of them again (#9718, [`dispatched::Ledger::messages_missed`]). Answers
+/// whether it is.
+fn messages_missed(held: &Held, chat: u32) -> bool {
+    if !ledger(held).talk.asks_for_messages(chat) {
+        return false;
+    }
+    let waiting: Vec<Message> = dispatchtalk::waiting(held.root(), chat)
+        .into_iter()
+        .map(|(_, message)| message)
+        .collect();
+    ledger(held).messages_missed(chat, &waiting)
 }
 
 /// **What chat `chat` last said, as the ledger keeps it, told to the board the session host
@@ -4350,8 +4432,9 @@ fn output(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
 /// ended owing too, purlis sends **a report purlis made from its last message**
 /// (`crate::handoff::made_from_last_message`). Not while its turn's end is not the end of its
 /// work: a task of its own still owes a report, it is paused on a question to the chat that
-/// asked, or a stop or a cancel of it is under way, which asks for its report itself.
-fn owing(held: &Held, task: u32) {
+/// asked, a stop or a cancel of it is under way, which asks for its report itself, or the turn
+/// `missed` a message it is told of again (#9718).
+fn owing(held: &Held, task: u32, missed: bool) {
     let Some(from) = held.chats().handed_from(task) else {
         return;
     };
@@ -4361,7 +4444,8 @@ fn owing(held: &Held, task: u32) {
     // A long-running task is never asked, and has none made (#3905).
     let owes = dispatched::owes_at_turn_end(&from);
     let waits = owes
-        && (held.stopping().is_stopping(task)
+        && (missed
+            || held.stopping().is_stopping(task)
             || held.stopping().is_cancelling(task)
             || asks_its_asker(held, task)
             || !crate::handoff::owing_below(held, task).is_empty());

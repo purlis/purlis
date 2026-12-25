@@ -1776,6 +1776,8 @@ fn a_message_kept_for_a_chat_that_may_not_be_handed_it_is_never_listed_as_delive
     );
 }
 
+/// `cfg(unix)` as the size an asker reads is.
+#[cfg(unix)]
 #[test]
 fn one_answer_carries_the_oldest_messages_that_fit_and_leaves_the_rest_waiting() {
     let dir = tempfile::tempdir().expect("a directory");
@@ -1801,11 +1803,14 @@ fn one_answer_carries_the_oldest_messages_that_fit_and_leaves_the_rest_waiting()
         "{}",
         first.len()
     );
-    let answer = crate::dispatched::Answered::Messages {
+    let answer = crate::hookwire::Answer::Task(Box::new(crate::dispatched::Answered::Messages {
         waiting: first.clone(),
-    };
-    let line = serde_json::to_string(&answer).expect("a line").len() as u64;
-    assert!(line < crate::hookwire::A_LINE_IS_AT_MOST, "{line}");
+    }));
+    let line = serde_json::to_string(&answer).expect("a line").len() as u64 + 1;
+    assert!(
+        line <= crate::hookwire::A_REPORT_IS_AT_MOST,
+        "{line}: an asker reads no more"
+    );
     let names: Vec<String> = first.into_iter().map(|(name, _)| name).collect();
     took(dir.path(), TASK, &names);
     assert_eq!(
@@ -1824,4 +1829,63 @@ fn a_chat_started_again_must_ask_for_its_messages_itself() {
     talk.followed(TASK, 40);
 
     assert!(!talk.asks_for_messages(TASK) && !talk.asks_for_messages(40));
+}
+
+#[test]
+fn a_follow_up_its_task_has_is_no_longer_listed_as_one_it_may_not_be_handed() {
+    let mut talk = Talk::default();
+    let asker = key(ASKER);
+    let mut record = follow_up(3, &[TASK, SIBLING]);
+    for to in &mut record.to {
+        to.not_handed = Some("the link is down".to_owned());
+    }
+    talk.record(&asker, record);
+    let message = Message {
+        kind: Kind::FollowUp,
+        from: "steward 3".to_owned(),
+        chat: ASKER,
+        text: "Wrap up.".to_owned(),
+        instruction: Some(3),
+    };
+
+    talk.has_message(TASK, &key(TASK), &asker, &message);
+
+    let unsure: Vec<bool> = talk.records(&asker)[0]
+        .to
+        .iter()
+        .map(|to| to.not_handed.is_some())
+        .collect();
+    assert_eq!(unsure, [false, true], "the sibling's still stands");
+}
+
+/// An answer has no instruction number: it is known by its kind.
+#[test]
+fn an_answer_its_task_has_is_no_longer_listed_as_one_it_may_not_be_handed() {
+    let mut talk = Talk::default();
+    let asker = key(ASKER);
+    let mut unsure_of = |kind, instruction| {
+        let mut record = follow_up(3, &[TASK]);
+        record.kind = kind;
+        record.instruction = instruction;
+        record.to[0].not_handed = Some("the link is down".to_owned());
+        talk.record(&asker, record);
+    };
+    unsure_of(Kind::FollowUp, Some(3));
+    unsure_of(Kind::Answer, None);
+    let message = Message {
+        kind: Kind::Answer,
+        from: "steward 3".to_owned(),
+        chat: ASKER,
+        text: "The blue one.".to_owned(),
+        instruction: None,
+    };
+
+    talk.has_message(TASK, &key(TASK), &asker, &message);
+
+    let unsure: Vec<(Kind, bool)> = talk
+        .records(&asker)
+        .iter()
+        .map(|record| (record.kind, record.to[0].not_handed.is_some()))
+        .collect();
+    assert_eq!(unsure, [(Kind::FollowUp, true), (Kind::Answer, false)]);
 }

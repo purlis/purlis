@@ -275,6 +275,9 @@ pub struct Talk {
     /// **The chats on a pool's runner whose hook has asked the app for its messages** (#9718):
     /// the ones a message's text reaches. In memory alone: a chat asks at each turn.
     asks_for_messages: HashSet<u32>,
+    /// By chat: how many turns in a row ended with messages of its still waiting, that it was
+    /// told of again ([`Talk::may_be_told_again`]).
+    told_again: HashMap<u32, u8>,
     /// The questions closed unanswered and not said yet ([`Talk::take_closed_unanswered`]).
     closed_unanswered: Vec<ClosedUnanswered>,
     /// By task, each step of a question not yet written ([`Talk::take_trail`]).
@@ -469,8 +472,8 @@ pub struct Delivery {
     pub name: String,
     pub state: Delivered,
     /// **Why purlis could not say, as it was sent, that the chat would be handed its text**
-    /// (#9718), of a follow-up that was left for it. A field and no state of its own, so an
-    /// older purlis still reads the state it knows.
+    /// (#9718), of a follow-up or an answer that was left for it. A field and no state of its own,
+    /// so an older purlis still reads the state it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_handed: Option<String>,
 }
@@ -2187,11 +2190,53 @@ impl Talk {
         self.asks_for_messages.contains(&chat)
     }
 
+    /// **Whether chat `chat` may be told once more of messages its turn ended without** (#9718):
+    /// at most [`TOLD_AGAIN`] turns in a row, so a hook the app never answers in time does not
+    /// start turns for ever. A turn that has a message starts the count afresh.
+    pub fn may_be_told_again(&mut self, chat: u32) -> bool {
+        let told = self.told_again.entry(chat).or_default();
+        if *told >= TOLD_AGAIN {
+            return false;
+        }
+        *told += 1;
+        true
+    }
+
+    /// **Chat `chat` has the text of `message`** (#9718), by its key and its sender's: its
+    /// sender's list no longer says it may not be handed over.
+    pub fn has_message(&mut self, chat: u32, key: &str, sender: &str, message: &Message) {
+        self.has(chat, key, sender, message.kind, message.instruction);
+    }
+
+    /// [`Self::has_message`], of the answer a command of chat `chat`'s waited for and took.
+    pub fn has_answer(&mut self, chat: u32, key: &str, sender: &str) {
+        self.has(chat, key, sender, Kind::Answer, None);
+    }
+
+    fn has(&mut self, chat: u32, key: &str, sender: &str, kind: Kind, instruction: Option<u32>) {
+        self.told_again.remove(&chat);
+        let was_unsure = self
+            .messages
+            .records
+            .get_mut(sender)
+            .into_iter()
+            .flatten()
+            .filter(|record| record.kind == kind && record.instruction == instruction)
+            .flat_map(|record| &mut record.to)
+            .filter(|to| to.key == key)
+            .filter_map(|to| to.not_handed.take())
+            .count();
+        if was_unsure > 0 {
+            self.save();
+        }
+    }
+
     /// Chat `old` is now `new`, the same chat started again under a new number: its question
     /// and its counts follow it.
     pub fn followed(&mut self, old: u32, new: u32) {
         // Its new run's hook says so itself: it may be another purlis's.
         self.asks_for_messages.remove(&old);
+        self.told_again.remove(&old);
         if let Some(question) = self.questions.remove(&old) {
             self.questions.insert(new, question);
         }
@@ -2246,6 +2291,7 @@ impl Talk {
     pub fn forget(&mut self, chat: u32) {
         self.close_question(chat);
         self.asks_for_messages.remove(&chat);
+        self.told_again.remove(&chat);
         if let Some(known) = self.known.remove(&chat) {
             self.unclaimed.remove(&known.key);
         }
@@ -2516,9 +2562,12 @@ pub fn waiting(root: &Path, chat: u32) -> Vec<(String, Message)> {
         .collect()
 }
 
-/// The most bytes of messages one answer to a chat's hook carries: inside the most one line of
-/// the hook channel may be.
-const IN_ONE_ANSWER: usize = 6 * crate::handoff::FIRST_MESSAGE_MAX_BYTES;
+/// How many turns in a row a chat is told again of messages its last turn ended without.
+const TOLD_AGAIN: u8 = 3;
+
+/// The most bytes of messages one answer to a chat's hook carries: inside the 64 KiB an asker
+/// reads of an answer (`hookwire::A_REPORT_IS_AT_MOST`), past which it reads none of it.
+const IN_ONE_ANSWER: usize = 60 * 1024;
 
 /// [`waiting`], as many as one answer of the app's carries (#9718), oldest first and never one
 /// past another: the rest wait for the turn after.

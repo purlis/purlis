@@ -1348,10 +1348,22 @@ pub fn answer(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         Fate::Queued => return Ok(queued_said(&format!("answer to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("answer to chat {to}"))),
     };
-    let SentTo { name, .. } = sent_to(answered)?;
-    Ok(format!(
-        "{SAYS} answer sent to '{name}' (chat {to}), which carries on with it."
-    ))
+    Ok(answered_text(to, sent_to(answered)?))
+}
+
+/// What an answer to chat `to` says it became of it, from the app's answer.
+fn answered_text(to: u32, sent: SentTo) -> String {
+    let SentTo {
+        name, not_handed, ..
+    } = sent;
+    match not_handed {
+        Some(why) => format!(
+            "{SAYS} answer kept for '{name}' (chat {to}), and purlis can't say the task will be \
+             handed its text: {}.",
+            why.trim_end_matches('.')
+        ),
+        None => format!("{SAYS} answer sent to '{name}' (chat {to}), which carries on with it."),
+    }
 }
 
 /// `purlis dispatch pass-on <chat>`: a question a task asked this chat goes on to the person,

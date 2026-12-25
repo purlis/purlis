@@ -452,6 +452,31 @@ fn a_tell_whose_text_may_not_be_handed_over_says_so_and_never_that_it_was_sent()
     assert!(!said.contains("follow-up sent"), "{said}");
 }
 
+/// #9718: an answer that came after its question stopped waiting is no surer than a follow-up.
+#[test]
+fn an_answer_whose_text_may_not_be_handed_over_says_so_and_never_that_it_was_sent() {
+    let sent = |not_handed| super::SentTo {
+        name: "builder".to_owned(),
+        instruction: None,
+        not_woken: None,
+        not_handed,
+    };
+
+    let late = super::answered_text(12, sent(Some("the link is down.".to_owned())));
+    assert!(
+        late.contains("answer kept for 'builder' (chat 12)"),
+        "{late}"
+    );
+    assert!(
+        late.ends_with("purlis can't say the task will be handed its text: the link is down."),
+        "{late}"
+    );
+    assert!(!late.contains("answer sent"), "{late}");
+
+    let in_time = super::answered_text(12, sent(None));
+    assert!(in_time.contains("answer sent to 'builder'"), "{in_time}");
+}
+
 /// #9718: what waits on the app's machine reaches a chat whose own disk, a runner's, has none;
 /// a chat that finds its messages on its own disk asks the app nothing.
 #[test]
