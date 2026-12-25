@@ -365,7 +365,8 @@ pub(crate) fn in_its_slot<T>(
 enum Leaves {
     /// Nothing: each would send the same code from the beginning.
     Nothing,
-    /// Its bundle, kept, and what the runner has of it: for a send of the same work alone.
+    /// Its bundle, kept, and what the runner has of it: for a send of the same work alone, and only
+    /// where this was the first way it went, as that is the one the next send begins with.
     ItsBundle,
     /// Nothing, but each would send far less than it did.
     LessToSend,
@@ -413,7 +414,7 @@ fn sent_in_its_slot<T>(
     {
         let kept = match leaves() {
             Leaves::Nothing => false,
-            Leaves::ItsBundle => true,
+            Leaves::ItsBundle => left_out == have,
             Leaves::LessToSend => return answered,
         };
         slot.ran_out(slots::OutOfTime {
@@ -462,7 +463,8 @@ fn whole_if_refused<T>(
 }
 
 /// **A send of `refs` with no bundle that the runner did not allow** lacks those commits (#10411):
-/// here they are in the history of what it holds, which it may hold cut.
+/// here they are in the history of what it holds, which it may hold cut. A runner since #10463 says
+/// so itself, with `missing_base`; this is for one before it.
 fn lacks_if_unbundled(why: NotSent, refs: &[CodeRef], bundled: bool) -> NotSent {
     if bundled || why.code != session::NOT_ALLOWED {
         return why;
@@ -868,9 +870,14 @@ fn send_committed(
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    in_its_slot(link, project, &rel, Sends::Another, not_sent, |slot| {
-        send_committed_on(slot, link, project, root, repo, &rel, branch, sent)
-    })
+    in_its_slot(
+        link,
+        project,
+        &rel,
+        Sends::WithoutKeeping,
+        not_sent,
+        |slot| send_committed_on(slot, link, project, root, repo, &rel, branch, sent),
+    )
 }
 
 /// [`send_committed`], in the repository's `slot`.
@@ -985,9 +992,14 @@ pub(crate) fn move_workspace_to(
     sent: &Sent,
 ) -> Result<(), String> {
     for rel in clones_of(root, workspace) {
-        in_its_slot(link, project, &rel, Sends::Another, not_moved, |slot| {
-            move_clone_on(slot, link, project, root, &rel, sent)
-        })?;
+        in_its_slot(
+            link,
+            project,
+            &rel,
+            Sends::WithoutKeeping,
+            not_moved,
+            |slot| move_clone_on(slot, link, project, root, &rel, sent),
+        )?;
     }
     Ok(())
 }

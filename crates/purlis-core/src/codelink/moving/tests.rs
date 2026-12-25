@@ -286,6 +286,43 @@ fn a_move_the_runner_took_unanswered_is_made_again_onto_what_it_took() {
     );
 }
 
+/// #10463: a move whose branch names a commit a refused send left behind without its history moves
+/// nothing, whether it brought no bundle or one that carries the work alone.
+#[test]
+fn a_move_onto_a_commit_whose_history_is_not_there_is_refused_and_nothing_moves() {
+    use super::super::{Cut, bundle_branch_cut, receive};
+    let world = World::new();
+    let tip = git(&world.desktop, &["rev-parse", "fix"]);
+    let scratch = world.scratch("cut");
+    let cut = scratch.join("cut.bundle");
+    let desktop = &world.desktop;
+    let sent = bundle_branch_cut(desktop, None, "fix", &[], &cut, &scratch, Cut::Tips).unwrap();
+    receive(&world.runner, Some(&cut), &sent.refs, None).expect_err("its cut is not named");
+    git(&world.runner, &["cat-file", "-e", &tip]);
+
+    let root = git(&world.desktop, &["rev-parse", "main"]);
+    let snapshot = format!("{SNAPSHOTS}fix");
+    git(&world.desktop, &["update-ref", &snapshot, &root]);
+    let work = scratch.join("work.bundle");
+    let into = work.to_str().unwrap();
+    git(&world.desktop, &["bundle", "create", "-q", into, &snapshot]);
+
+    for (bundle, work) in [(None, &tip), (Some(work.as_path()), &root)] {
+        let named =
+            [(format!("{HEADS}fix"), &tip), (snapshot.clone(), work)].map(|(name, oid)| Ref {
+                name,
+                oid: oid.clone(),
+            });
+        let scratch = world.scratch("runner");
+        let refused = receive_over(&world.runner, &scratch, bundle, &named, "refs/heads/fix");
+        assert!(
+            matches!(&refused, Err(Refused::MissingBase { oids, .. }) if oids.contains(&tip)),
+            "{refused:?}"
+        );
+        assert_eq!(git(&world.runner, &["for-each-ref"]), "");
+    }
+}
+
 #[test]
 fn a_clone_no_move_left_is_taken_over_only_with_nothing_uncommitted_and_nothing_lost() {
     // A runner's clean work tree on a commit the desktop has is taken over.

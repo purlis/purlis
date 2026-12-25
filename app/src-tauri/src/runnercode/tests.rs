@@ -3115,7 +3115,7 @@ fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
         &link,
         &project,
         "workspaces/app/web",
-        super::Sends::Another,
+        super::Sends::WithoutKeeping,
         super::not_sent,
         |_| {
             let (start, sending) = world.starts_sending(&branches[0].0);
@@ -3136,6 +3136,62 @@ fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
     assert!(spent < waited, "{spent:?} of its time was gone as it began");
 }
 
+/// #10463: a kept bundle is found by the next start only where it is of the way that start sends
+/// first. One made again whole, after the runner refused what it held left out, ends a start of the
+/// same work too: that start would begin as the first did, and let go of what is kept.
+#[test]
+fn a_kept_bundle_of_a_send_made_again_whole_goes_to_no_start_that_waited() {
+    use crate::hostedsessions::NotSent;
+    use purlis_core::codelink::Cut;
+    use purlis_core::poollimits::{self, LimitId};
+    let world = World::new();
+    world.sessions.hold_with_the_code().expect("held");
+    let (link, project) = world.sessions.link_in_a_test().expect("held");
+    let web = world.root.join(WEB);
+    let sends = super::Sends::WithCheckout;
+    let hit = LimitId::CodeSendTime.limit().waited(20, None);
+
+    // The start that waited on a send told that the runner holds `have`: whole, it runs out.
+    let waited_on = |have: &[String]| {
+        let start = purlis_session_protocol::steps::StartId::mint();
+        std::thread::scope(|threads| {
+            let mut waiting = None;
+            let ended = super::in_its_slot(&link, &project, WEB, sends, super::not_sent, |slot| {
+                let of = start.clone();
+                let (link, project) = (&link, &project);
+                waiting = Some(threads.spawn(move || {
+                    let _start = purlis_session_protocol::steps::starting(of);
+                    super::in_its_slot(link, project, WEB, sends, super::not_sent, |_| Ok(()))
+                }));
+                once_it(&start, |now| now.name == "code_wait");
+                let leaves = || super::Leaves::ItsBundle;
+                super::sent_in_its_slot(slot, leaves, &web, have, Cut::Tips, |have, _| {
+                    Err::<(), _>(if have.is_empty() {
+                        NotSent {
+                            refused: true,
+                            code: "out_of_time".to_owned(),
+                            ..NotSent::from(poollimits::hit_on("lab", hit))
+                        }
+                    } else {
+                        NotSent {
+                            refused: true,
+                            code: "missing_base".to_owned(),
+                            ..NotSent::from("lacks a commit".to_owned())
+                        }
+                    })
+                })
+                .map_err(String::from)
+            });
+            assert!(ended.is_err());
+            waiting.expect("it started").join().unwrap()
+        })
+    };
+
+    assert_eq!(waited_on(&[]), Ok(()), "it goes on from what is kept");
+    let here = git(&web, &["rev-parse", "HEAD"]);
+    waited_on(&[here]).expect_err("nothing kept is of use to it");
+}
+
 /// #10411: **a whole send that hits the pool's Longest code send ends the start that waited on
 /// it**, which sends nothing and offers the same raise; one that failed on no limit, as where its
 /// link stayed down, hands the slot on.
@@ -3151,7 +3207,7 @@ fn a_start_waiting_on_a_whole_send_that_hits_the_limit_ends_with_it_and_offers_t
     let hit = LimitId::CodeSendTime.limit().waited(20, None);
 
     let web = world.root.join(rel);
-    let sends = super::Sends::Another;
+    let sends = super::Sends::WithoutKeeping;
 
     // What the other start's send says, told that the runner holds `have`, and what the start that
     // waited on it then gets.

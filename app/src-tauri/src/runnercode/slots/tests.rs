@@ -16,7 +16,7 @@ use crate::hostedsessions::NotSent;
 const MIB: u64 = 1 << 20;
 
 fn held(slot: &Arc<Slot>) -> HeldSlot {
-    match slot.take(Sends::Another, || None) {
+    match slot.take(Sends::WithoutKeeping, || None) {
         Waited::Held(ours) => ours,
         _ => panic!("the slot was free"),
     }
@@ -35,7 +35,7 @@ fn waits(
     slot: &Arc<Slot>,
     stops: impl Fn() -> Option<NotSent> + Send + 'static,
 ) -> (StartId, mpsc::Receiver<Ended>) {
-    waits_to_send(Sends::Another, slot, stops)
+    waits_to_send(Sends::WithoutKeeping, slot, stops)
 }
 
 /// [`waits`], of a start that `sends`.
@@ -95,7 +95,7 @@ fn out_of_time() -> OutOfTime {
 fn a_kept_bundles_slot_goes_to_a_start_of_the_same_work_and_ends_the_others() {
     let slot = Arc::default();
     let ours = held(&slot);
-    let (_, branch) = waits_to_send(Sends::Another, &slot, || None);
+    let (_, branch) = waits_to_send(Sends::WithoutKeeping, &slot, || None);
     let (_, same) = waits_to_send(Sends::WithCheckout, &slot, || None);
     let kept = OutOfTime {
         kept: true,

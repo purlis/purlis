@@ -56,7 +56,8 @@ struct SlotState {
     last: u64,
     /// The number of the send that holds it, and the try it is on.
     held: Option<(u64, Option<Going>)>,
-    /// The last send that ran out of its time and ends those that waited on it.
+    /// The last send that ran out of its time and ends those that waited on it, as
+    /// [`OutOfTime::ends`] says.
     out_of_time: Option<(u64, OutOfTime)>,
 }
 
@@ -86,7 +87,15 @@ pub(crate) enum Sends {
     /// The repository with its checkout, whose bundle is kept to be resumed.
     WithCheckout,
     /// A branch, a send ahead of a move or a move: none of them is kept, or takes what is.
-    Another,
+    WithoutKeeping,
+}
+
+impl OutOfTime {
+    /// Whether a start that waited on this send and `sends` ends with it: each but one that goes
+    /// on from its kept bundle would send the same code from the beginning.
+    fn ends(&self, sends: Sends) -> bool {
+        !(self.kept && sends == Sends::WithCheckout)
+    }
 }
 
 /// How a wait for a slot ended.
@@ -125,7 +134,7 @@ impl Slot {
         loop {
             if let (Some(since), Some((number, out))) = (since, &now.out_of_time)
                 && *number >= since
-                && !(out.kept && sends == Sends::WithCheckout)
+                && out.ends(sends)
             {
                 if let Some(waiting) = &mut waiting {
                     waiting.step.found(Cause::TimedOut);

@@ -202,7 +202,7 @@ impl Store {
     }
 
     /// **Keeps `bundle` as `whose`'s**, under `send_id`, the oldest others going until all are
-    /// within [`MOST_BYTES`]. One larger than that is not kept.
+    /// within the most bytes this store keeps ([`MOST_BYTES`]). One larger than that is not kept.
     pub fn keep(
         &self,
         whose: For<'_>,

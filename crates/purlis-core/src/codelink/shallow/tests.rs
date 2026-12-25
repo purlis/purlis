@@ -387,6 +387,24 @@ fn a_cut_commit_on_a_tip_a_refused_send_left_stays_cut() {
     assert_eq!(git(&runner, &["log", "--format=%H", "sibling"]), next);
 }
 
+/// #10463: a forge ref is not set at such a commit either: the code is left to the link.
+#[cfg(unix)]
+#[test]
+fn a_forge_ref_is_never_set_at_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (runner, tip) = world.a_tip_a_refused_send_left();
+    let held = format!("{}{tip}", super::super::quarantine::HELD);
+    let upstream = Ref {
+        name: format!("{}upstream", super::super::quarantine::FORGE),
+        oid: tip,
+    };
+
+    let set = receive_forge(&runner, None, &[(upstream, held)], &[]).unwrap();
+
+    assert_eq!(set, []);
+    assert_eq!(git(&runner, &["for-each-ref"]), "");
+}
+
 /// #10463: no branch is moved onto a commit a refused send left behind without its history.
 #[test]
 fn a_branch_is_never_moved_onto_a_commit_whose_history_is_not_there() {

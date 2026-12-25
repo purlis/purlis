@@ -128,13 +128,14 @@ pub enum Refused {
     #[error("{0}")]
     Git(String),
     /// **A bundle's base is not held** (#9345): a commit it was cut against is not here, or one
-    /// is and an object of its tree is not, as git's exit status says; never read from git's
-    /// words. The one refusal a send made again whole mends.
+    /// is and an object of its tree is not, or a ref names a commit that no bundle carried and
+    /// that is not here with its history (#10463), as git's exit status says; never read from
+    /// git's words. The one refusal a send made again whole mends.
     #[error("{}", missing_base_said(*reason, oids))]
     MissingBase { reason: Base, oids: Vec<String> },
 }
 
-/// **What of a bundle's base is not held** ([`Refused::MissingBase`]).
+/// **What of a send's base is not held** ([`Refused::MissingBase`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Base {
     /// A commit the bundle names as its prerequisite.
@@ -1090,7 +1091,7 @@ fn holds_with_history(repo: &Path, oids: &[&str]) -> Result<bool, Refused> {
 
 /// Refused [`Refused::MissingBase`] unless `repo` holds `oid` with its history, before a ref is
 /// moved onto it that no bundle carried.
-fn stands_there(repo: &Path, oid: &str) -> Result<(), Refused> {
+fn history_held(repo: &Path, oid: &str) -> Result<(), Refused> {
     if holds_with_history(repo, &[oid])? {
         return Ok(());
     }
@@ -1129,11 +1130,11 @@ fn heads_of(repo: &Path, path: &Path) -> Result<Vec<Ref>, Refused> {
 }
 
 /// **The runner takes `refs` into `repo`** (`take_code`): from the bundle at `bundle` where the
-/// desktop sent one, else from the commits `repo` holds already. Every ref named must be one
-/// [`carried`] takes, at a full commit name; a bundle may carry those refs and no other, each at
-/// the commit named; and a branch checked out in one of `repo`'s work trees is never moved under
-/// it. `repo` is made where it is not there yet, a repository with no hook and no branch of its
-/// own. Answers every branch and snapshot `repo` holds after it.
+/// desktop sent one, else from the commits `repo` holds with their history. Every ref named must be
+/// one [`carried`] takes, at a full commit name; a bundle may carry those refs and no other, each
+/// at the commit named; and a branch checked out in one of `repo`'s work trees is never moved
+/// under it. `repo` is made where it is not there yet, a repository with no hook and no branch of
+/// its own. Answers every branch and snapshot `repo` holds after it.
 ///
 /// **`checkout`**, a branch among `refs`, is checked out in `repo`'s own work tree where nothing
 /// is checked out there yet, with the uncommitted work of the branch's snapshot where `refs`
@@ -1247,7 +1248,7 @@ fn receive_as(
         .iter()
         .filter(|one| !carried_by_bundle.contains(one) && !checked_out.contains(&one.name))
     {
-        stands_there(repo, &one.oid)?;
+        history_held(repo, &one.oid)?;
         let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
         if !ran.ok() {
             return Err(git_failed(&format!("move {}", one.name), &ran));
@@ -1496,8 +1497,8 @@ fn made(repo: &Path) -> Result<(), Refused> {
 /// entry that writes `refs/purlis/forge/<role>`, which no send over the link may name
 /// ([`carried`]). Each of `refs` is a forge ref at the commit it names, with the quarantine's ref
 /// the bundle at `bundle` carries that commit under; the bundle may carry those refs and no other,
-/// checked and taken as every bundle is ([`FETCHES_WITH`]). A commit the clone holds already is
-/// set with no bundle. Answers every forge ref `repo` holds after.
+/// checked and taken as every bundle is ([`FETCHES_WITH`]). A commit the clone holds with its
+/// history is set with no bundle. Answers every forge ref `repo` holds after.
 #[cfg(unix)]
 pub(crate) fn receive_forge(
     repo: &Path,
@@ -1826,9 +1827,10 @@ fn take_back_as(
         .iter()
         .filter(|head| !carried_by_bundle.contains(head))
     {
-        if !holds_commit(repo, &head.oid) {
+        if !holds_with_history(repo, &[&head.oid])? {
             return Err(not_allowed(format!(
-                "this machine does not hold {} and the runner's bundle did not carry it",
+                "this machine does not hold {} with its history and the runner's bundle did not \
+                 carry it",
                 head.oid
             )));
         }

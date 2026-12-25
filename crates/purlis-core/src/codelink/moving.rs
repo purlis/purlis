@@ -944,7 +944,7 @@ pub fn give_work(
 fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(), Refused> {
     let Some(path) = bundle else {
         for one in named {
-            super::stands_there(repo, &one.oid)?;
+            super::history_held(repo, &one.oid)?;
         }
         return Ok(());
     };
@@ -989,7 +989,7 @@ fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(
         return Err(git_failed("take the work's bundle", &ran));
     }
     for one in named.iter().filter(|one| !carries.contains(one)) {
-        super::stands_there(repo, &one.oid)?;
+        super::history_held(repo, &one.oid)?;
     }
     Ok(())
 }
