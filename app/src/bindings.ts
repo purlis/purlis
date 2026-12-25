@@ -4898,6 +4898,20 @@ export const commands = {
 	 *  Connect, and nothing is kept then.
 	 */
 	poolSetupTrustAgain: (plane: PlaneId, pool: string, fingerprint: string) => typedError<PoolSetupShown, string>(__TAURI_INVOKE("pool_setup_trust_again", { plane, pool, fingerprint })),
+	/**  **How pool `pool` is reached now.** It contacts nothing. */
+	poolConnection: (pool: string) => typedError<PoolConnection, string>(__TAURI_INVOKE("pool_connection", { pool })),
+	/**
+	 *  **The machine at `to` met, for pool `pool`** (#10265, ADR 0123 §3): the key it shows or the CA
+	 *  its certificate is signed by, with nothing signed in and nothing kept.
+	 */
+	poolConnectionMeet: (plane: PlaneId, pool: string, to: PoolConnection) => typedError<PoolMet, string>(__TAURI_INVOKE("pool_connection_meet", { plane, pool, to })),
+	/**
+	 *  **Trust the machine at `to`, and reach pool `pool` there from now on** (#10265): met again and
+	 *  held to `fingerprint`, the one the person saw, its engine checked for the pool's image, and
+	 *  only then kept. Answers what went wrong, with nothing kept, or nothing. Once it is kept the
+	 *  pool's link is taken at once.
+	 */
+	poolConnectionTrust: (plane: PlaneId, pool: string, to: PoolConnection, fingerprint: string) => typedError<string | null, string>(__TAURI_INVOKE("pool_connection_trust", { plane, pool, to, fingerprint })),
 	/**
 	 *  **Keeps the TLS files named under Connect's Options** for a `tcp://` machine (#6267, ADR
 	 *  0123 §4): the CA, the client certificate, and the key's file or a vault entry of this project's
@@ -5228,6 +5242,12 @@ export const commands = {
 	 */
 	addClusterPool: (adding: ClusterPoolAdding) => typedError<ClusterPoolRow, LimitRefused>(__TAURI_INVOKE("add_cluster_pool", { adding })),
 	/**
+	 *  **The person gives the cluster pool `name` a changed kubeconfig, or another context of it**
+	 *  (#10265): kept only where it reaches the same Pool, in the cluster and under the operator key
+	 *  the pool pins ([`purlis_core::pools::reach_cluster_by`]). The window's alone: no chat reaches it.
+	 */
+	setClusterPoolContext: (name: string, kubeconfig: string | null, context: string) => typedError<null, string>(__TAURI_INVOKE("set_cluster_pool_context", { name, kubeconfig, context })),
+	/**
 	 *  **The person marks the cluster pool `name` as their own, or takes the mark back** (#4071, the
 	 *  person's ruling of 2026-10-30). The window's alone (`ui::WINDOW_ONLY`): no chat, Pool or
 	 *  operator reaches it. Taken back, every login opted in on the pool is forgotten, so a later
@@ -5249,6 +5269,20 @@ export const commands = {
 	 */
 	setPoolWarmsOnOpen: (name: string, on: boolean) => typedError<null, string>(__TAURI_INVOKE("set_pool_warms_on_open", { name, on })),
 	/**
+	 *  **The person declares what an hour of pool `name`'s runner costs, or that they declare none**
+	 *  (#10265, #3491). The window's alone: no chat reaches it.
+	 */
+	setPoolPrice: (name: string, price: {
+	amount: string,
+	currency: string,
+} | null) => typedError<null, string>(__TAURI_INVOKE("set_pool_price", { name, price })),
+	/**
+	 *  **The person sets how pool `name`'s browsers are watched over the link** (#10265, #3297): the
+	 *  most frames a second and the widest frame, each back to its default where it is left out. The
+	 *  window's alone: no chat reaches it.
+	 */
+	setPoolLinkFrames: (name: string, frames: number | null, width: number | null) => typedError<null, string>(__TAURI_INVOKE("set_pool_link_frames", { name, frames, width })),
+	/**
 	 *  **The person changes which of purlis's two images pool `name` uses** (#9610): a runner of
 	 *  this version's image of `kind` is made beside its runner, new chats start there, and the old
 	 *  runner keeps its chats until they end, then drains as after an update
@@ -5261,6 +5295,13 @@ export const commands = {
 	 *  pool's runner runs.
 	 */
 	setDockerPoolImageKind: (name: string, kind: PoolImageKind) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_image_kind", { name, kind })),
+	/**
+	 *  **The person changes pool `name` to a team's own image, `image`, named by its digest**
+	 *  (#10265): made as [`set_docker_pool_image_kind`] makes one, and answered as it answers. The image
+	 *  is held to what a runner needs first, as Pool setup holds one, and where it breaks that the pool
+	 *  stays as it is and its row says what is missing. The window's alone: no chat reaches it.
+	 */
+	setDockerPoolOwnImage: (name: string, image: string) => typedError<null, string>(__TAURI_INVOKE("set_docker_pool_own_image", { name, image })),
 	/**
 	 *  **The cluster pools whose Pool began minting without asking, for the person to be told** (#4442,
 	 *  the person's ruling of 2026-11-01): one Notice for each change. It holds and refuses nothing, as
@@ -7329,8 +7370,8 @@ export type AnswerPath =
  */
 { via: "signing" } | 
 /**
- *  Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
- *  Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+ *  Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+ *  Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
  */
 { via: "pool-setup" } | 
 /**
@@ -16618,6 +16659,8 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**  The team's own image it is of instead, by its digest (#10265). */
+	image?: string | null,
 	at: PoolChangeAt,
 };
 
@@ -16682,6 +16725,26 @@ export type PoolCodeSettingRow = {
 	 *  where the person set it or it could not be read.
 	 */
 	origin: PoolCodeOrigin,
+};
+
+/**
+ *  **How a pool's machine is reached**, as it is kept or as the person typed it: an `ssh://` or
+ *  `tcp://` address, and what signs in there. A file's path and a vault entry's name alone, never
+ *  what they hold.
+ */
+export type PoolConnection = {
+	route: string,
+	/**  Over SSH: the key file ssh signs in with, where one is named. Else the person's own agent. */
+	identity: string | null,
+	/**  Over TLS: the authority's file, the client certificate's, and its key's file. */
+	ca: string | null,
+	cert: string | null,
+	key: string | null,
+	/**  Over TLS: the vault entry that holds the key, in place of its file. */
+	key_vault: string | null,
+	key_name: string | null,
+	/**  The Docker context the address was read from, where it was read from one. */
+	context: string | null,
 };
 
 /**
@@ -16862,6 +16925,18 @@ export type PoolLink =
  */
 { state: "pin_changed"; change: PoolPinChanged };
 
+/**  **What the machine showed**, for the person to check before it is trusted. */
+export type PoolMet = 
+/**
+ *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
+ *  machine: `None` where it knows none.
+ */
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+/**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
+{ state: "ca"; fingerprint: string; subject: string | null; file: string } | 
+/**  It was not met, `why`. */
+{ state: "not_met"; why: string };
+
 /**
  *  **A project, and its workspaces, that name a pool** (#4678): what removing the pool sets back
  *  to this machine, which its question names first.
@@ -16922,6 +16997,15 @@ export type PoolPinChanged = {
 	now: string,
 	title: string,
 	said: string,
+};
+
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+ *  currency code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
 };
 
 /**  One of this machine's profiles, as a pool's runner stands with it. */
@@ -17048,8 +17132,8 @@ export type PoolRow = {
 	 */
 	warms_on_open?: boolean | null,
 	/**
-	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
-	 *  Finish setup. Left out once one has.
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+	 *  Overview says so. Left out once one has.
 	 */
 	unfinished?: boolean | null,
 	/**
@@ -17062,6 +17146,15 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where they declared none.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its runner's browsers are watched at over the link (#3297). */
+	frames?: number | null,
+	/**  The widest frame its runner's browsers are watched at over the link, in pixels (#3297). */
+	width?: number | null,
 };
 
 /**  One step's next action. */

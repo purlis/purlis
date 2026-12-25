@@ -9673,6 +9673,8 @@ mod forge_moved_tests;
 mod forge_route_tests;
 #[cfg(all(test, unix))]
 mod git_held_tests;
+#[cfg(all(test, unix))]
+mod judging_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

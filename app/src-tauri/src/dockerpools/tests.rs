@@ -882,7 +882,7 @@ case "$1 $2" in
 'run --rm') case "$*" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; esac ;;
 'container inspect') [ "$last" = MADE ] && sed "s/SUCCESSOR/$(cat 'AT/name')/g" 'AT/made.json' ;;
 'container ls') for a in "$@"; do case $a in id=*) echo "${a#id=}" ;; esac; done ;;
-'image inspect') echo '[{"Config":{"User":"10001:10001","Env":["HOME=/home/purlis"]}}]' ;;
+'image inspect') echo '[{"Os":"linux","Config":{"User":"10001:10001","Env":["HOME=/home/purlis"],"Entrypoint":["tini","--"],"Cmd":["purlis","serve"]}}]' ;;
 'info --format') case "$*" in *.ID*) echo engine-a ;;
   *) echo '["name=seccomp,profile=builtin","name=cgroupns"]' ;; esac ;;
 'volume inspect') echo "[{\"Name\":\"$last\",\"Driver\":\"local\",\"Options\":null,\"Labels\":null,\"CreatedAt\":\"2026-12-25T00:00:00Z\"}]" ;;
@@ -969,6 +969,37 @@ fn a_pool_whose_image_is_changed_keeps_its_sign_ins() {
     let carried = log.find("-copy ").unwrap_or_else(|| panic!("{log}"));
     let gone = format!("container rm --force --volumes {}", "a".repeat(64));
     assert!(carried < log.find(&gone).expect("removed"), "{log}");
+    assert!(kept[0].sign_in_again.is_empty(), "{kept:?}");
+}
+
+/// **A pool moved to a team's own image keeps its sign-ins too** (#10265, #10410): its old runner,
+/// which no chat runs on, has drained once the change is done, as with purlis's own images.
+#[cfg(unix)]
+#[test]
+fn a_pool_moved_to_a_teams_own_image_keeps_its_sign_ins() {
+    use crate::poolchange::{Changing, Told};
+    const TEAMS: &str = "registry.example.com/team/runner@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_that_makes_a_runner_of(config.path(), "teams", TEAMS, 1024);
+    let changing =
+        Changing::begin(&machine.config, "teams", PoolImageKind::Runner, Told::Row).unwrap();
+
+    own_image_on(
+        &machine,
+        "teams",
+        &teams_image(TEAMS).unwrap(),
+        &changing,
+        &|_| Ok(0),
+        &|_| Ok(Vec::new()),
+        &|_| Ok(None),
+    )
+    .unwrap();
+
+    let log = std::fs::read_to_string(machine.config.join("log")).unwrap();
+    let kept = purlis_core::runners::read(&machine.config).unwrap();
+    assert_eq!(kept.len(), 1, "the old runner went: {log}");
+    assert_eq!(kept[0].made.runner.image().as_str(), TEAMS);
+    assert!(log.contains("-copy "), "its sign-ins were carried: {log}");
     assert!(kept[0].sign_in_again.is_empty(), "{kept:?}");
 }
 

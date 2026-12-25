@@ -15,7 +15,7 @@ afterEach(() => {
 });
 
 /** #9952: any chat's start proves its pool, not only Try it's, and Pools may be open then. */
-it("reads the pools again as one gains its proof, so its row stops offering Finish setup", async () => {
+it("reads the pools again as one gains its proof, so its row stops saying no chat has started", async () => {
   let unfinished = true;
   mockIPC(
     (cmd) =>

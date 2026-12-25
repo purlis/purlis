@@ -427,7 +427,7 @@ export function InstallStep({
       {step.state !== "done" && <OperatorImage open={naming} changed={changed} />}
       {step.see && <SeeWhat text={step.see.text} note={step.see.note} />}
       {step.undo && (
-        <Disclosure label="Uninstalling" level={2} className="pool-setup-fold">
+        <Disclosure label="Uninstalling" level={5} className="pool-setup-fold">
           <div className="pool-setup-fold-body">
             <p className="pool-setup-does">{step.undo.note}</p>
             <CodeBlock label="Commands" text={step.undo.text} />

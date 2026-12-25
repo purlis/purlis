@@ -120,6 +120,10 @@ pub(super) fn status_said_after_words(err: &str) -> Option<u16> {
 }
 
 /// The status the last line that says one says, and whether that line said it bare.
+///
+/// The last, not the first: the CLI ends the forge's message with the status, and a message of
+/// several lines may quote another on an earlier one. What `gh` prints after it, the scope or
+/// the single sign-on the call was missing, ends in no status (#10421).
 fn said_last(err: &str) -> Option<(u16, bool)> {
     err.lines().rev().find_map(|line| {
         let line = line.trim();
@@ -528,6 +532,137 @@ mod tests {
             ("", None),
         ] {
             assert_eq!(status_said_after_words(err), status, "{err:?}");
+        }
+    }
+
+    /// What `gh api` prints of each refusal, by name: the answer's status, body and headers,
+    /// and its standard error. A message of several lines ends with the status, so the first
+    /// line that ends in one may be a quote; the lines after it, the missing scope's and the
+    /// single sign-on's, end in none (#10421).
+    type Shape = (
+        &'static str,
+        u16,
+        &'static str,
+        &'static [&'static str],
+        &'static str,
+    );
+    const GH_SAYS: [Shape; 6] = [
+        (
+            "plain",
+            404,
+            r#"{"message":"Not Found","status":"404"}"#,
+            &[],
+            "gh: Not Found (HTTP 404)\n",
+        ),
+        (
+            "errors",
+            422,
+            r#"{"message":"Validation Failed","errors":[{"message":"quoted (HTTP 404)"}]}"#,
+            &[],
+            "gh: Validation Failed (HTTP 422)\n",
+        ),
+        (
+            "scope",
+            404,
+            r#"{"message":"Not Found"}"#,
+            &["X-Accepted-OAuth-Scopes: admin:org", "X-OAuth-Scopes: repo"],
+            "gh: Not Found (HTTP 404)\ngh: This API operation needs the \"admin:org\" scope. To \
+             request it, run:  gh auth refresh -h github.com -s admin:org\n",
+        ),
+        (
+            "sso",
+            403,
+            r#"{"message":"Resource protected by organization SAML enforcement."}"#,
+            &["X-GitHub-SSO: required; url=https://github.com/orgs/acme/sso"],
+            "gh: Resource protected by organization SAML enforcement. (HTTP 403)\n\
+             Authorize in your web browser: https://github.com/orgs/acme/sso\n",
+        ),
+        (
+            "lines",
+            502,
+            r#"{"message":"upstream said Not Found (HTTP 404)\nand stopped"}"#,
+            &[],
+            "gh: upstream said Not Found (HTTP 404)\nand stopped (HTTP 502)\n",
+        ),
+        ("page", 502, "<html>", &[], "gh: HTTP 502\n"),
+    ];
+
+    #[test]
+    fn the_status_gh_says_is_the_answers_own_in_every_shape_it_prints() {
+        for (name, status, _, _, err) in GH_SAYS {
+            assert_eq!(status_said(err), Some(status), "{name}");
+            let after_words = (name != "page").then_some(status);
+            assert_eq!(status_said_after_words(err), after_words, "{name}");
+        }
+    }
+
+    /// The installed `gh`, answered with each of [`GH_SAYS`] on a socket of the test's own, says
+    /// the status this module reads.
+    #[cfg(unix)]
+    #[test]
+    fn the_real_gh_says_a_refusals_status_where_it_is_read() {
+        use std::io::{BufRead as _, BufReader, Write as _};
+
+        if crate::forklock::output(Command::new("gh").arg("--version")).is_err() {
+            let _ = writeln!(std::io::stderr(), "skipping: gh is not installed");
+            return;
+        }
+        let dir = tempfile::tempdir().expect("a directory");
+        let socket = dir.path().join("s");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("a socket");
+        std::fs::write(
+            dir.path().join("config.yml"),
+            format!("http_unix_socket: {}\n", socket.display()),
+        )
+        .expect("gh's settings");
+        // Never joined: it ends with the test's process, so a `gh` that asks nothing fails the
+        // test's own assertion rather than hanging it.
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                let mut lines = BufReader::new(&stream).lines().map_while(Result::ok);
+                let asked = lines.next().unwrap_or_default();
+                lines.take_while(|line| !line.is_empty()).for_each(drop);
+                let shape = GH_SAYS
+                    .iter()
+                    .find(|(name, ..)| asked.contains(&format!("/{name} ")));
+                let Some((_, status, body, headers, _)) = shape else {
+                    continue;
+                };
+                let kind = if body.starts_with('{') {
+                    "application/json"
+                } else {
+                    "text/html"
+                };
+                let mut head = format!(
+                    "HTTP/1.1 {status} Refused\r\nContent-Type: {kind}\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n",
+                    body.len()
+                );
+                for header in *headers {
+                    head.push_str(header);
+                    head.push_str("\r\n");
+                }
+                let _ = (&stream).write_all(format!("{head}\r\n{body}").as_bytes());
+            }
+        });
+        for (name, status, _, _, _) in GH_SAYS {
+            let mut gh = Command::new("gh");
+            gh.args(["api", name])
+                .env_clear()
+                .env("PATH", std::env::var_os("PATH").unwrap_or_default())
+                .env("HOME", dir.path())
+                .env("GH_CONFIG_DIR", dir.path())
+                .env("GH_HOST", "github.com")
+                .env("GH_TOKEN", "gho_not_a_token")
+                .env("GH_PROMPT_DISABLED", "1")
+                .env("GH_NO_UPDATE_NOTIFIER", "1")
+                .stdin(Stdio::null());
+            let out = crate::forklock::output(&mut gh).expect("gh ran");
+            let err = String::from_utf8_lossy(&out.stderr).into_owned();
+            assert!(!out.status.success(), "{name}: {err}");
+            assert_eq!(status_said(&err), Some(status), "{name}: {err}");
+            let after_words = (name != "page").then_some(status);
+            assert_eq!(status_said_after_words(&err), after_words, "{name}: {err}");
         }
     }
 
