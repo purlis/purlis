@@ -243,6 +243,21 @@ final class PairingTests: XCTestCase {
         XCTAssertTrue(keys.aside().isEmpty)
     }
 
+    @MainActor
+    func testACodeIsNotPairedWithWhileTheKeychainDoesNotSayWhatIsPaired() async throws {
+        let working = try pairedHome()
+        var unread = keys
+        unread.readPins = { _, _ in errSecInteractionNotAllowed }
+        var began = false
+        let pairer = Pairer(keys: unread, connectsWithin: 2, begins: { began = true })
+        let outcome = await pairer.pair(scanned: scanned(at: "10.255.255.1", port: 9, key: 8))
+        XCTAssertEqual(outcome, .ended("keys_failed", said: nil))
+        XCTAssertFalse(began, "a pairing began, and the computer could be asked")
+        XCTAssertEqual(keys.homes(), [working])
+        XCTAssertEqual(enclave.count, 2, "only the pairing's own two keys are there")
+        XCTAssertTrue(keys.aside().isEmpty)
+    }
+
     func testAPairingWhoseKeysCannotBeForgottenStaysToBeRemovedAgain() throws {
         let pinned = try pairedHome()
         enclave.keeps = true

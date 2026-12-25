@@ -196,6 +196,12 @@ final class LinkerTests: XCTestCase {
         XCTAssertEqual(keys.homes().map(\.keys), [second.keys])
         XCTAssertNil(keys.linkKey(first.keys))
         XCTAssertNotNil(keys.linkKey(second.keys), "the other pairing lost its keys")
+        for kind in [Keys.Kind.device, .signing] {
+            XCTAssertThrowsError(try keys.publicKey(kind, of: first.keys))
+            XCTAssertNoThrow(
+                try keys.publicKey(kind, of: second.keys), "the other pairing lost its \(kind) key")
+        }
+        XCTAssertEqual(enclave.count, 2)
         XCTAssertEqual(linker.said.home, Self.other, "the link did not go on to the other computer")
         XCTAssertEqual(linker.chosen()?.0.keys, second.keys)
         XCTAssertGreaterThan(linker.generation, connections, "no connection was made to it")

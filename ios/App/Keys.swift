@@ -59,6 +59,8 @@ struct Keys {
     var enclave: any Enclave = SecureEnclave()
     /// Deletes a Keychain item, and says what came of it: the tests say it was refused.
     var deleteItem: (CFDictionary) -> OSStatus = { SecItemDelete($0) }
+    /// Reads what is pinned from the Keychain: the tests say it did not answer.
+    var readPins: (CFDictionary, inout CFTypeRef?) -> OSStatus = { SecItemCopyMatching($0, &$1) }
 
     static let standard = Keys()
 
@@ -103,7 +105,7 @@ struct Keys {
             kSecReturnData as String: true,
         ]
         var found: CFTypeRef?
-        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        let status = readPins(query as CFDictionary, &found)
         if status == errSecItemNotFound { return [] }
         guard status == errSecSuccess, let items = found as? [[String: Any]] else {
             throw Failure.refused(status)
