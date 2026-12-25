@@ -84,11 +84,12 @@ function phone(shown: Shown, conversation: Home["conversation"], start: "inbox" 
   const draw = (now: Shown) => (
     <Phone shown={now} home={held} unlock={sampleUnlock} settleMs={0} start={start} />
   );
-  const { rerender } = render(draw(shown));
+  const { rerender, unmount } = render(draw(shown));
   // The clock may be a test's own, so typing waits on nothing.
   const user = userEvent.setup({ delay: null });
   return {
     show: (now: Shown) => rerender(draw(now)),
+    close: unmount,
     open: (name: RegExp) => user.click(screen.getByRole("row", { name })),
     leave: () => user.click(screen.getByRole("button", { name: /^Back to/ })),
     press: (name: string) => user.click(screen.getByRole("button", { name })),
@@ -151,7 +152,11 @@ describe("a chat opened again on a phone", () => {
     const { waits, answer } = byHand();
     now.answer = answer;
     await on.open(/^Order page/);
-    await act(() => vi.advanceTimersByTimeAsync(2_000));
+    // Most are answered before this: nothing is said of them.
+    await act(() => vi.advanceTimersByTimeAsync(500));
+    expect(waits).toHaveLength(1);
+    expect(screen.queryByText("Reading newer messages…")).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(1_500));
     expect(screen.getByText("Reading newer messages…")).toBeInTheDocument();
     await act(async () => waits[0].answer(page([answered(1, "Kept.")])));
     expect(screen.queryByText("Reading newer messages…")).toBeNull();
@@ -261,7 +266,19 @@ describe("what a phone forgets of its conversations", () => {
     isForgotten();
   });
 
-  it("forgets an entry the home withholds", async () => {
+  it("forgets a chat the home will not have read, where it was left before the answer", async () => {
+    await openedAfter(async (on, now) => {
+      const { waits, answer } = byHand();
+      now.answer = answer;
+      await on.open(/^Order page/);
+      expect(waits).toHaveLength(1);
+      await on.leave();
+      await act(async () => waits[0].answer({ masked: false }));
+    });
+    isForgotten();
+  });
+
+  it("draws an entry the home now withholds as not shown, in place of its words", async () => {
     await openedAfter(async (on, now) => {
       now.talk = [{ ...answered(1, ""), kind: { withheld: {} } }];
       await on.open(/^Order page/);
@@ -287,7 +304,54 @@ describe("what a phone forgets of its conversations", () => {
     isForgotten();
   });
 
-  it("counts the time the app was away, however long its clock stood still", async () => {
+  it("keeps no more of a chat that stayed on screen meanwhile, until its newest page is read whole", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { now, read } = homeOf([answered(1, "Read before.")]);
+    const on = phone(RUNNING, read, "chats");
+    await on.open(/^Order page/);
+    await untilDrawn("Read before.");
+    on.show({ ...RUNNING, reached: false });
+    await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
+    now.talk = [answered(1, "Read before."), answered(2, "Said since.")];
+    on.show(RUNNING);
+    await untilDrawn("Said since.");
+    // Only what is new was read, and it is drawn under what was there.
+    expect(read).toHaveBeenCalledWith(ORDER_PAGE, { after: 1 });
+    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    await on.leave();
+    now.answer = never;
+    await on.open(/^Order page/);
+    isForgotten();
+    await on.leave();
+    now.answer = undefined;
+    await readOnce(on, "Said since.");
+    now.answer = never;
+    await on.open(/^Order page/);
+    expect(screen.getByText("Read before.")).toBeInTheDocument();
+  });
+
+  it("keeps no more of a chat drawn from memory, where the first read once back fails", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { now, read } = homeOf([answered(1, "Read before.")]);
+    const on = phone(RUNNING, read, "chats");
+    await readOnce(on, "Read before.");
+    on.show({ ...RUNNING, reached: false });
+    await on.open(/^Order page/);
+    await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
+    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    now.answer = () => Promise.reject(new Error("lost"));
+    on.show(RUNNING);
+    await screen.findByText(/^Newer messages couldn't be read/);
+    await on.leave();
+    now.answer = never;
+    await on.open(/^Order page/);
+    isForgotten();
+  });
+
+  it.each([
+    ["forgets", 11],
+    ["keeps", 9],
+  ])("%s what it read, where the app was away for %i minutes", async (does, minutes) => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const sees = vi.spyOn(document, "visibilityState", "get");
     await openedAfter(() => {
@@ -297,9 +361,20 @@ describe("what a phone forgets of its conversations", () => {
       };
       turns("hidden");
       // No timer runs in an app that is put away: only the clock moves.
-      vi.setSystemTime(Date.now() + 11 * MINUTE);
+      vi.setSystemTime(Date.now() + minutes * MINUTE);
       turns("visible");
     });
+    if (does === "forgets") isForgotten();
+    else expect(screen.getByText("Read before.")).toBeInTheDocument();
+  });
+
+  it("forgets all of it with the layout, as when the pairing is removed", async () => {
+    const { now, read } = homeOf([answered(1, "Read before.")]);
+    const on = phone(RUNNING, read, "chats");
+    await readOnce(on, "Read before.");
+    on.close();
+    now.answer = never;
+    await phone(RUNNING, read, "chats").open(/^Order page/);
     isForgotten();
   });
 
@@ -328,6 +403,20 @@ describe("what a phone forgets of its conversations", () => {
     await on.open(/^Order page/);
     expect(drawnNow()).toBeGreaterThan(0);
     expect(drawnNow()).toBeLessThan(10);
+  });
+
+  it("keeps nothing of a chat whose newest message alone is too long to keep", async () => {
+    const long = "word ".repeat(14_000);
+    expect(long.length).toBeGreaterThan(65_536);
+    const { now, read } = homeOf([answered(1, "Read before."), answered(2, long)]);
+    const on = phone(RUNNING, read, "chats");
+    await on.open(/^Order page/);
+    await waitFor(() => expect(drawnNow()).toBe(2));
+    await on.leave();
+    now.answer = never;
+    await on.open(/^Order page/);
+    expect(screen.queryByText("Nothing to show yet")).toBeNull();
+    isForgotten();
   });
 
   it("keeps twenty chats, and lets go of the one opened longest ago", async () => {
@@ -400,5 +489,35 @@ describe("what the Inbox reads ahead", () => {
     await on.leave();
     await on.open(/^Footer links/);
     expect(screen.getByText("The later page.")).toBeInTheDocument();
+  });
+
+  it("keeps no page read ahead of a chat the home has since not let be read", async () => {
+    const { waits, answer } = byHand();
+    const on = phone(finished({ chat: FOOTER, at: NOW - 60 }), answer, "inbox");
+    await waitFor(() => expect(waits).toHaveLength(1));
+    await on.open(/^Footer links/);
+    await waitFor(() => expect(waits).toHaveLength(2));
+    await act(async () => waits[1].answer({ masked: false }));
+    expect(screen.getByText("The conversation can't be shown on a phone")).toBeInTheDocument();
+    await act(async () => waits[0].answer(page(FOOTER_TALK)));
+    await on.leave();
+    await on.open(/^Footer links/);
+    expect(drawnNow()).toBe(0);
+    expect(screen.getByText("Reading the conversation")).toBeInTheDocument();
+  });
+
+  it("keeps no page asked for before ten minutes out of reach, and answered after", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const { waits, answer } = byHand();
+    const shown = finished({ chat: FOOTER, at: NOW - 60 });
+    const on = phone(shown, answer, "inbox");
+    await waitFor(() => expect(waits).toHaveLength(1));
+    on.show({ ...shown, reached: false });
+    await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
+    on.show(shown);
+    await act(async () => waits[0].answer(page(FOOTER_TALK)));
+    await on.open(/^Footer links/);
+    expect(drawnNow()).toBe(0);
+    expect(screen.getByText("Reading the conversation")).toBeInTheDocument();
   });
 });
