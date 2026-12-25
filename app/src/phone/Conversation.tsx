@@ -48,7 +48,8 @@ const olderSaid: Record<NotRead, string> = {
     "Earlier messages can't be read now that this chat has ended. Open it on your computer to read them.",
 };
 
-const newerSaid: Record<NotRead, string> = {
+const newerSaid: Record<"reading" | NotRead, string> = {
+  reading: "Reading newer messages…",
   failed: "Newer messages couldn't be read: your computer didn't answer.",
   withheld: "Newer messages can't be shown on a phone. Open the chat on your computer.",
   ended:
@@ -228,14 +229,31 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
 /** How near its end, in px, a conversation is still at its newest. */
 const AT_THE_END = 40;
 
+/** Where a conversation stands: its oldest entry, how far it is scrolled, and where the last entry
+ *  drawn ends in the window, which what comes above or under it is measured against. */
+interface Place {
+  first: number;
+  top: number;
+  last?: { entry: string; end: number };
+  atEnd: boolean;
+}
+
+function lastDrawn(list: HTMLElement | null): Place["last"] {
+  const last = list?.querySelector<HTMLElement>(".phone-messages > li:last-child");
+  const entry = last?.dataset.entry;
+  if (last == null || entry === undefined) return undefined;
+  return { entry, end: last.getBoundingClientRect().bottom };
+}
+
 /**
  * **Where the conversation stands as it grows.** At its newest, it stays there, whatever is said,
  * however tall the composer grows. Scrolled up, it stays where it is: what older messages add
- * above is made up for by hand, since WebKit does not.
+ * above, or a newest page in place of what was kept takes away there, is made up for by hand,
+ * since WebKit does not.
  */
 function useItsPlace(entries: readonly Entry[] | undefined) {
   const list = useRef<HTMLDivElement>(null);
-  const place = useRef({ first: 0, top: 0, fromEnd: 0, atEnd: true });
+  const place = useRef<Place>({ first: 0, top: 0, atEnd: true });
   const first = entries?.[0]?.id ?? 0;
   const newest = entries?.at(-1);
   // A message you sent takes you to it, wherever you were reading.
@@ -251,9 +269,13 @@ function useItsPlace(entries: readonly Entry[] | undefined) {
     if (panel == null) return;
     const was = place.current;
     if (was.atEnd) panel.scrollTop = panel.scrollHeight;
-    else if (first < was.first) panel.scrollTop = panel.scrollHeight - was.fromEnd;
+    else if (first !== was.first && was.last !== undefined) {
+      const { entry, end } = was.last;
+      const now = list.current?.querySelector(`[data-entry="${entry}"]`)?.getBoundingClientRect();
+      if (now !== undefined) panel.scrollTop += now.bottom - end;
+    }
     was.first = first;
-    was.fromEnd = panel.scrollHeight - panel.scrollTop;
+    was.last = lastDrawn(list.current);
   }, [entries, first]);
   const isDrawn = entries !== undefined;
   useEffect(() => {
@@ -264,10 +286,10 @@ function useItsPlace(entries: readonly Entry[] | undefined) {
       const { scrollHeight, scrollTop, clientHeight } = panel;
       const isUp = scrollTop < was.top;
       was.top = scrollTop;
-      was.fromEnd = scrollHeight - scrollTop;
+      was.last = lastDrawn(list.current);
       // Only going up leaves the end: what is drawn late (a task's row) moves the end away, and
       // the scroll to where it was is heard after it.
-      was.atEnd = was.fromEnd - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
+      was.atEnd = scrollHeight - scrollTop - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
     };
     const sized = new ResizeObserver(() => {
       if (place.current.atEnd) panel.scrollTop = panel.scrollHeight;
@@ -369,7 +391,7 @@ export function Conversation({
             const one = drawn(entry, around);
             return (
               one !== undefined && (
-                <li key={entry.id} data-by={one.by}>
+                <li key={entry.id} data-entry={entry.id} data-by={one.by}>
                   {one.holds}
                 </li>
               )
