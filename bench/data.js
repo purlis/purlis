@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798183460374,
+  "lastUpdate": 1798189584984,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86226,6 +86226,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8360245,
             "unit": "ms",
             "extra": "median of 5 runs: 100.887, 101.218, 101.836, 102.010, 103.506 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "481d065dacf93979eae297625e258f0a87d25fcd",
+          "message": "A native SSH host updates side by side: new chats on the new version, old ones finish on theirs (#10269) (#10432)\n\n* Plan for a native SSH host's chats surviving restarts and updates (#10269)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native SSH host updates side by side: new chats on the new version, old ones finish on theirs (#10269)\n\nAn update installs the desktop's version beside the one there. The old version drains until its last\nchat ends, then its service is taken back and it is let go of. Each runner is named by its version,\nsince both answer with one device id and one key.\n\nFixes the relay refusing every start on a native host's one runner as a draining one's.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Native host update: name its background work, sort its wait, and keep one machine's key in the test (#10269)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T08:14:45Z",
+          "tree_id": "d664c2a19ae0567ff31c8bf2da49c72b87f04c72",
+          "url": "https://github.com/purlis/purlis/commit/481d065dacf93979eae297625e258f0a87d25fcd"
+        },
+        "date": 1798189564443,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.39818,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.386, 0.390, 0.398, 0.401, 0.405 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.483992,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.424, 16.443, 16.484, 16.507, 16.571 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.979676,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.200, 101.871, 101.980, 102.010, 102.192 ms"
           }
         ]
       }
