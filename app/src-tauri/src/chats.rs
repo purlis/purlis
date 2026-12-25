@@ -7103,6 +7103,8 @@ impl Chats {
                     prompt_key.as_ref(),
                     socket.as_deref(),
                     chat.persona.as_deref(),
+                    // Dealt as the program starts: `announce` keeps it.
+                    None,
                 )
             });
         // A chat reattached starts nothing: no line is built for it, so none refuses it (#2006).
@@ -7242,6 +7244,20 @@ impl Chats {
             #[cfg(feature = "forge-wiring")]
             if let Some(dealing) = &dealing {
                 dealing.dealt(session);
+            }
+            // Whose read-here folder that number's spool key is for (#10395). Where it can't be
+            // kept, the folder waits, as it goes, until no key is kept for a chat off the record.
+            #[cfg(unix)]
+            if let (Some(folder), Some(socket)) = (&read_here, &socket)
+                && let Err(why) = purlis_core::secrets::readherespool::numbered(
+                    &purlis_core::hookwire::spool::dir_for(socket),
+                    folder,
+                    session,
+                )
+            {
+                tracing::warn!(
+                    "purlis: chat {session}'s number was not kept with its read-here folder ({why})"
+                );
             }
             // Named on disk before its program exists (#6309): a crash after it starts leaves
             // what masks its screen, and where that fails the chat is ended below.

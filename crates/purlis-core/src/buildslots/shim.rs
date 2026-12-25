@@ -655,6 +655,9 @@ pub struct Build {
     /// The chat's own temp folder, where the fifo is made.
     pub temp: PathBuf,
     pub shape: Shape,
+    /// How many jobs the chat asked for (`CARGO_BUILD_JOBS`), where it did: the build is no wider.
+    /// cargo reads no such number under a jobserver, so it is taken here (#10429).
+    pub jobs: Option<usize>,
     /// Whether this process passes TERM, INT and HUP on to the program: the command line's run
     /// does; a test, which shares its process with others, does not.
     pub forwards_signals: bool,
@@ -688,7 +691,8 @@ impl Ended {
 /// **Runs `build`**: asks for its slot, then runs it under a private jobserver of the width it
 /// was given, telling `say` what the chat should know.
 pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&str)) -> Ended {
-    let asked = ask(asking, build.label, build.shape, say);
+    let mut asked = ask(asking, build.label, build.shape, say);
+    asked.width = asked.width.min(build.jobs.unwrap_or(usize::MAX)).max(1);
     if asked.how == How::Unslotted {
         told_unslotted_once(&build.temp, asked.width, asked.why.as_deref(), say);
     }
@@ -1012,6 +1016,9 @@ pub fn from_the_command_line(words: &[OsString], env: &dyn Fn(&str) -> Option<Os
         label,
         temp,
         shape: Shape::of_this_machine(),
+        jobs: env("CARGO_BUILD_JOBS")
+            .and_then(|jobs| jobs.to_str()?.parse().ok())
+            .filter(|jobs| *jobs > 0),
         forwards_signals: true,
         holds_build_output: json,
         still_runs_every: STILL_RUNS_EVERY,

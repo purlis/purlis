@@ -118,6 +118,9 @@ pub(super) struct Faults {
     stands: Mutex<Stands>,
     /// How many times the window asked the connector how the runner stands.
     asked: AtomicUsize,
+    /// Where a link the window opens keeps the bundles of its sends (#10411): nowhere, unless a
+    /// test says.
+    keeps_code: Mutex<Option<std::path::PathBuf>>,
 }
 
 impl Faults {
@@ -130,6 +133,7 @@ impl Faults {
             down: Mutex::new(Downed::default()),
             stands: Mutex::new(Stands::Running),
             asked: AtomicUsize::new(0),
+            keeps_code: Mutex::new(None),
         })
     }
 
@@ -300,6 +304,16 @@ impl Faults {
             faults.asked.fetch_add(1, Ordering::SeqCst);
             purlis_core::dockerpool::stopped(&faults.inspected())
         })
+    }
+
+    /// **Each project link the window opens from now on keeps its bundles in `root`** (#10411), as
+    /// one to a pool does outside tests.
+    pub(super) fn keeps_code_in(&self, root: std::path::PathBuf) {
+        *self.keeps_code.lock().unwrap() = Some(root);
+    }
+
+    pub(super) fn keeps_code(&self) -> Option<std::path::PathBuf> {
+        self.keeps_code.lock().unwrap().clone()
     }
 
     /// How many times the window asked the connector.

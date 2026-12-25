@@ -582,6 +582,7 @@ pub fn folders_chats_write(config_root: &Path) -> Vec<PathBuf> {
         PathBuf::from("/tmp"),
         PathBuf::from("/var/tmp"),
     ];
+    folders.extend(crate::sandbox::chattmp::Place::beyond_the_systems());
     folders.extend(
         crate::machine::read(config_root)
             .store

@@ -30,10 +30,14 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+mod index;
+
 /// A profile, read.
 #[derive(Debug, Clone)]
 pub struct Profile {
     rules: Vec<Rule>,
+    /// The same rules, as [`Self::allows`] reads them.
+    index: index::Index,
 }
 
 /// Why a profile could not be read: the construct and where it was.
@@ -295,16 +299,20 @@ impl Profile {
                 filters,
             });
         }
-        Ok(Profile { rules })
+        let index = index::Index::of(&rules);
+        Ok(Profile { rules, index })
     }
 
     /// Whether `op` is allowed: the last rule that matches it decides, and none refuses it.
     pub fn allows(&self, op: &Op<'_>) -> bool {
-        let name = match op {
-            Op::File { what, .. } => what.name(),
-            Op::Connect(_) => "network-outbound",
-            Op::BindUnix(_) => "network-bind",
-        };
+        self.index.allows(operation(op), op)
+    }
+
+    /// [`Self::allows`], each rule read in turn: the plain statement of what a profile means,
+    /// which the tests hold the indexed judging to (#10414). Too slow to judge a chat by.
+    #[doc(hidden)]
+    pub fn allows_in_turn(&self, op: &Op<'_>) -> bool {
+        let name = operation(op);
         let mut allowed = false;
         for rule in &self.rules {
             if !rule.ops.iter().any(|it| names(it, name)) {
@@ -448,6 +456,15 @@ impl Profile {
             }
         }
         reach
+    }
+}
+
+/// Seatbelt's word for `op`.
+fn operation(op: &Op<'_>) -> &'static str {
+    match op {
+        Op::File { what, .. } => what.name(),
+        Op::Connect(_) => "network-outbound",
+        Op::BindUnix(_) => "network-bind",
     }
 }
 
@@ -778,3 +795,6 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod judging_tests;

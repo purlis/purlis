@@ -1366,7 +1366,9 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         // the window does not read this disk (#4804).
                         purlis_core::hookchannel::HookChannels::keeping(log.clone())
                             .carrying_dispatch_messages()
-                            .recording_turns_here(),
+                            .recording_turns_here()
+                            // And its chats share the runner's memory (#10429).
+                            .sharing_memory(),
                         Confines,
                     )
                     // What a chat's end leaves, kept as the window's own host keeps it (#2494),
@@ -2969,7 +2971,8 @@ fn hook(name: &str, now: Option<&str>) -> ExitCode {
             .as_ref()
             .filter(|_| !read_back)
             .and_then(|payload| hooks::stopped_partway(payload, &purlis_core::envvar::var));
-        if let Some(line) = hooks::told_after(name, &taken, read_back, stopped) {
+        let ended = hooks::ended_for_memory(name);
+        if let Some(line) = hooks::told_after(name, ended, &taken, read_back, stopped) {
             hooks::say(&line);
         }
         return answered.print();

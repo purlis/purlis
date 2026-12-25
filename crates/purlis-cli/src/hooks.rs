@@ -246,8 +246,12 @@ pub struct Blocked {
 /// And first, a block that was the chat's own to retry (`blocked.retry_with_purlis`, #3861):
 /// told the purlis command that does it ([`purlis_core::sandboxblock::told_the_chat_to_retry`]).
 /// Never of words only read back, where no command of the call was refused.
+///
+/// And before all of it, what of the chat's was ended for want of memory (`ended`, #10429,
+/// [`ended_for_memory`]): why the command failed, where it did.
 pub fn told_after(
     word: &str,
+    ended: Vec<String>,
     blocked: &Blocked,
     read_back: bool,
     stopped: Option<String>,
@@ -270,7 +274,12 @@ pub fn told_after(
             purlis_core::sandboxblock::told_the_chat(&blocked.taken),
         )
     };
-    let said: Vec<String> = own.into_iter().chain(told).chain(stopped).collect();
+    let said: Vec<String> = ended
+        .into_iter()
+        .chain(own)
+        .chain(told)
+        .chain(stopped)
+        .collect();
     if said.is_empty() {
         return None;
     }
@@ -280,6 +289,35 @@ pub fn told_after(
         })
         .to_string(),
     )
+}
+
+/// How long a runner's host may take to say what it ended: it answers from memory.
+const ENDED_FOR_MEMORY_IS_SAID_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// **What of this chat's was ended for want of memory** since it last asked (#10429,
+/// [`purlis_core::hookwire::Ask::EndedForMemory`]), after a command on a runner. Nothing on any
+/// other machine, where no host ends anything, nor where the host does not answer.
+pub fn ended_for_memory(word: &str) -> Vec<String> {
+    use purlis_core::hookwire::{Answer, Ask, EndedForMemoryAsk};
+    if !is_a_block_word(word) || !purlis_core::sandbox::Machine::this().is_a_runner() {
+        return Vec::new();
+    }
+    let asked = |told_through| {
+        crate::brokered::asked(
+            |chat| Ask::EndedForMemory(EndedForMemoryAsk { chat, told_through }),
+            ENDED_FOR_MEMORY_IS_SAID_WITHIN,
+        )
+    };
+    match asked(None) {
+        Ok(Ok(Answer::EndedForMemory { told, through })) => {
+            // It is here, and this hook says it: the host lets go of it. Unheard, it is said again.
+            if !told.is_empty() {
+                let _ = asked(Some(through));
+            }
+            told
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// What a sandboxed chat is told after a Bash command in which git said it could not write a

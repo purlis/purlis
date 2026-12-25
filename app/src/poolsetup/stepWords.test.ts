@@ -20,6 +20,7 @@ describe("a step in words", () => {
       expect(said, step).not.toMatch(/_|\{pool\}/);
     }
     expect(stepSaid("runner_start", "lab")).toBe("Starting the runner on lab");
+    expect(stepSaid("code_wait", "lab")).toBe("Waiting for another chat to send the code to lab");
   });
 
   it("shows a step this window has no words for as it is, never a guess", () => {
