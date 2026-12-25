@@ -4132,6 +4132,9 @@ const STANDS_ON: &[(&str, &[&str])] = &[
             "count",
             "field",
             "meter",
+            // The theme's picker in a phone's Settings (#10101), and its list.
+            "popover",
+            "select",
             "text-input",
             "textarea",
             "tooltip",

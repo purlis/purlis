@@ -51,18 +51,29 @@ final class LinkerTests: XCTestCase {
         return linker
     }
 
-    private func pin(device: String? = "01JPHONE", keySet: Bool = true) throws -> PinnedHome {
+    private static let other = "01J9HME0000000000000000001"
+
+    private func pin(
+        home: String = LinkerTests.home, device: String? = "01JPHONE", keySet: Bool = true
+    ) throws -> PinnedHome {
         let id = keySet ? try keys.makeKeySet(linkKey: keys.makeLinkKey()) : UUID().uuidString
         return PinnedHome(
-            home: Self.home, key: Data(repeating: 9, count: 32), address: "10.255.255.1",
+            home: home, key: Data(repeating: 9, count: 32), address: "10.255.255.1",
             port: 9, keys: id, device: device)
     }
 
     private func paired(keySet: Bool = true) throws -> PinnedHome {
         let pinned = try pin(keySet: keySet)
         try keys.pinAside(pinned)
-        try keys.pair(pinned)
-        return pinned
+        return try keys.pair(pinned)
+    }
+
+    /// Pairs with the computer `home`, `at` a time.
+    private func paired(with home: String, at: TimeInterval) throws -> PinnedHome {
+        var pinned = try pin(home: home)
+        pinned.pairedAt = Date(timeIntervalSince1970: at)
+        try keys.pinAside(pinned)
+        return try keys.pair(pinned)
     }
 
     private func introducedAside(at: Date? = nil) throws -> PinnedHome {
@@ -172,6 +183,105 @@ final class LinkerTests: XCTestCase {
         XCTAssertEqual(said, "not_reached")
         XCTAssertTrue(keys.homes().isEmpty)
         XCTAssertNil(keys.linkKey(home.keys))
+    }
+
+    func testRemovingTheLinkedComputerLeavesTheOtherPairingAndLinksToIt() async throws {
+        let first = try paired(with: Self.home, at: 1_000)
+        let second = try paired(with: Self.other, at: 2_000)
+        let linker = linker()
+        linker.start()
+        XCTAssertEqual(linker.said.home, Self.home, "the first computer paired is the one linked")
+        let connections = linker.generation
+        _ = await linker.removeThisPhone(Self.home)
+        XCTAssertEqual(keys.homes().map(\.keys), [second.keys])
+        XCTAssertNil(keys.linkKey(first.keys))
+        XCTAssertNotNil(keys.linkKey(second.keys), "the other pairing lost its keys")
+        for kind in [Keys.Kind.device, .signing] {
+            XCTAssertThrowsError(try keys.publicKey(kind, of: first.keys))
+            XCTAssertNoThrow(
+                try keys.publicKey(kind, of: second.keys), "the other pairing lost its \(kind) key")
+        }
+        XCTAssertEqual(enclave.count, 2)
+        XCTAssertEqual(linker.said.home, Self.other, "the link did not go on to the other computer")
+        XCTAssertEqual(linker.chosen()?.0.keys, second.keys)
+        XCTAssertGreaterThan(linker.generation, connections, "no connection was made to it")
+        XCTAssertNil(linker.said.ended)
+    }
+
+    func testRemovingAnotherComputerLeavesTheLinkAsItIs() async throws {
+        let first = try paired(with: Self.home, at: 1_000)
+        _ = try paired(with: Self.other, at: 2_000)
+        let linker = linker()
+        linker.start()
+        let version = linker.said.version
+        // `stop` and `connect` each count one more, whether or not the computer is reached.
+        let connections = linker.generation
+        let said = await linker.removeThisPhone(Self.other)
+        XCTAssertEqual(said, "not_reached")
+        XCTAssertEqual(keys.homes().map(\.keys), [first.keys])
+        XCTAssertEqual(linker.said.home, Self.home)
+        XCTAssertEqual(linker.said.version, version, "the link was stopped with another's pairing")
+        XCTAssertEqual(linker.generation, connections, "the link was stopped with another's pairing")
+    }
+
+    func testAPairingThatCannotBeForgottenIsNotToldAsRemoved() async throws {
+        final class Flag { var on = false }
+        let refuses = Flag()
+        keys.deleteItem = { refuses.on ? errSecInteractionNotAllowed : SecItemDelete($0) }
+        _ = try paired(with: Self.home, at: 1_000)
+        _ = try paired(with: Self.other, at: 2_000)
+        let linker = linker()
+        linker.start()
+        refuses.on = true
+        for home in [Self.other, Self.home] {
+            let said = await linker.removeThisPhone(home)
+            XCTAssertEqual(said, "failed")
+        }
+        XCTAssertEqual(
+            keys.homes().map(\.home), [Self.home, Self.other], "nothing is left to try again")
+        refuses.on = false
+        for home in [Self.other, Self.home] {
+            let said = await linker.removeThisPhone(home)
+            XCTAssertEqual(said, "not_reached")
+        }
+        XCTAssertTrue(keys.homes().isEmpty)
+    }
+
+    func testAnActWaitingForItsOutcomeSettlesWhenItsComputerIsRemoved() async throws {
+        _ = try paired()
+        let linker = linker()
+        linker.start()
+        let settled = expectation(description: "the act settled")
+        Task {
+            let acted = await linker.outcome(ofAction: "a1") { ClientStep(send: Data(), events: []) }
+            XCTAssertEqual(acted["class"] as? String, "not_known")
+            settled.fulfill()
+        }
+        for _ in 0..<5 { await Task.yield() }
+        _ = await linker.removeThisPhone(Self.home)
+        await fulfillment(of: [settled], timeout: 5)
+    }
+
+    func testAComputerPairedLaterNeverTakesThePlaceOfTheOneTheLinkIsTo() throws {
+        // Its id sorts first, the phone's clock is set back between the two, and the first is
+        // paired again after it.
+        _ = try paired(with: Self.other, at: 3_000)
+        _ = try paired(with: Self.home, at: 2_000)
+        let again = try paired(with: Self.other, at: 1_000)
+        XCTAssertEqual(keys.homes().map(\.home), [Self.other, Self.home])
+        XCTAssertEqual(linker().chosen()?.0.keys, again.keys)
+    }
+
+    func testTheNameAComputerSaysIsKeptWithItsPairingAndThroughAnother() throws {
+        let first = try paired(with: Self.home, at: 1_000)
+        XCTAssertEqual(try keys.rename(first, to: "Studio Mac").name, "Studio Mac")
+        XCTAssertEqual(Pairer(keys: keys).paired().first?["name"] as? String, "Studio Mac")
+        _ = try paired(with: Self.home, at: 2_000)
+        XCTAssertEqual(keys.homes().map(\.name), ["Studio Mac"])
+        // One removed since is not written again.
+        keys.forget(Self.home)
+        _ = try keys.rename(first, to: "Studio Mac")
+        XCTAssertTrue(keys.homes().isEmpty)
     }
 
     func testAScreenWatchedWithNoLinkHasEndedAndKeepsNothing() async throws {
