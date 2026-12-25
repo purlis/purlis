@@ -7,7 +7,9 @@
 //! namespace or a privilege, so the same wrap works on a Linux desktop, in a Docker container
 //! and in a Kubernetes pod under their default seccomp profiles:
 //!
-//! - **Landlock** (ABI [`MIN_ABI`] or later). The chat may open, write and connect nothing by
+//! - **Landlock** (ABI [`MIN_ABI`] or later; on a native SSH host that accepted an older kernel,
+//!   the version it has, [`LANDLOCK_FLAG`], where the supervisor holds what that version's rules
+//!   leave out). The chat may open, write and connect nothing by
 //!   itself, signal nothing outside the sandbox and reach no abstract socket; it may run
 //!   programs from where its profile says ([`profile::Profile::starts_from`]).
 //! - **A seccomp filter** the chat applies to itself before its program starts. It refuses the
@@ -46,6 +48,9 @@ pub use linux::{abi, entry};
 /// keep a chat from signalling a process outside its sandbox and from reaching an abstract
 /// socket.
 pub const MIN_ABI: i32 = 6;
+
+/// The first Landlock with rules on TCP ports: ABI 4, Linux 6.7.
+pub const NETWORK_ABI: i32 = 4;
 
 /// What a kernel without [`MIN_ABI`] is told it lacks.
 pub const NEEDS_LANDLOCK: &str = "purlis's sandbox needs Landlock version 6 (Linux 6.12 or later)";
@@ -107,6 +112,12 @@ pub fn no_namespaces_line(
     out.extend(args);
     out
 }
+
+/// **The word before the older Landlock a wrap is held at** (ruling 10 on #7180, #10268), first
+/// after [`COMMAND`]: `1` to `5`, on a native SSH host whose service was told to accept a kernel
+/// before [`MIN_ABI`]. A line without it needs [`MIN_ABI`], as every chat on this machine, on a
+/// Docker pool and on a cluster does.
+pub const LANDLOCK_FLAG: &str = "--landlock";
 
 /// The words between [`COMMAND`] and the program: each piece of the profile follows one, so
 /// no single argument passes the kernel's limit on one argument's length.
@@ -198,7 +209,16 @@ fn without_namespaces(words: Vec<std::ffi::OsString>) -> i32 {
 /// A wrapped chat's arguments after purlis's own program: [`COMMAND`], the profile in pieces
 /// of whole lines, [`END`], then `program` and its `args`.
 pub fn line(profile: &str, program: String, args: Vec<String>) -> Vec<String> {
+    line_at(MIN_ABI, profile, program, args)
+}
+
+/// [`line`], held at Landlock `version`: said in the line only below [`MIN_ABI`].
+pub fn line_at(version: i32, profile: &str, program: String, args: Vec<String>) -> Vec<String> {
     let mut out = vec![COMMAND.to_owned()];
+    if version < MIN_ABI {
+        out.push(LANDLOCK_FLAG.to_owned());
+        out.push(version.to_string());
+    }
     let mut piece = String::new();
     for line in profile.split_inclusive('\n') {
         if !piece.is_empty() && piece.len() + line.len() > MOST_PIECE {
@@ -217,9 +237,23 @@ pub fn line(profile: &str, program: String, args: Vec<String>) -> Vec<String> {
     out
 }
 
-/// What [`line`] wrote, read back: the profile and the program's words, or `None` where the
+/// The Landlock version a wrap's words (those after [`COMMAND`]) are held at, and the words after
+/// it: [`MIN_ABI`] where they say none, and `None` where they say one [`line_at`] never writes.
+pub fn read_landlock(words: &[String]) -> Option<(i32, &[String])> {
+    match words {
+        [flag, rest @ ..] if flag == LANDLOCK_FLAG => {
+            let (said, rest) = rest.split_first()?;
+            let version = (1..MIN_ABI).find(|version| version.to_string() == *said)?;
+            Some((version, rest))
+        }
+        _ => Some((MIN_ABI, words)),
+    }
+}
+
+/// What [`line_at`] wrote, read back: the profile and the program's words, or `None` where the
 /// words are not such a line.
 pub fn read_line(words: &[String]) -> Option<(String, Vec<String>)> {
+    let (_, words) = read_landlock(words)?;
     let mut profile = String::new();
     let mut at = 0;
     while let Some(flag) = words.get(at) {

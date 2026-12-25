@@ -21,6 +21,7 @@ mod links_read;
 mod one_notice;
 mod read_here;
 mod run_grants;
+mod value_told;
 mod waits;
 
 /// Policy says `said` for this test, and no longer once it ends.

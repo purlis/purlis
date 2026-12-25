@@ -2185,6 +2185,7 @@ fn sent(kind: Kind, to: &str) -> Answer {
         to: to.to_owned(),
         instruction: None,
         not_woken: None,
+        not_handed: None,
     }))
 }
 
@@ -3500,4 +3501,48 @@ fn a_cancel_a_busy_app_answers_late_is_asked_again_and_says_it_is_cancelling() {
         "{}",
         text(&out.stdout)
     );
+}
+
+// ----- a chat on a pool's runner is handed its messages by the app (#9718) ------------------
+
+/// A project with a manifest and nothing else: what a hook that is handed messages reads.
+fn a_bare_project() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("a directory");
+    let plane = root(&dir);
+    std::fs::create_dir_all(&plane).expect("a project");
+    std::fs::write(plane.join("charter.toml"), "schema = 1\n").expect("a manifest");
+    dir
+}
+
+/// #9718: the app leaves a follow-up in the project on its own machine, and a chat on a pool's
+/// runner works in that runner's copy, where nothing was left. Its turn is handed the whole
+/// text all the same, once.
+#[test]
+fn a_chat_on_a_runner_is_handed_a_follow_up_s_full_text_though_it_waits_on_the_app_s_machine() {
+    purlis_core::unsteered!();
+    let (here, runner) = (a_bare_project(), a_bare_project());
+    a_follow_up_waits(&root(&here));
+    let at = root(&here);
+    let (app, _reading, _asked) = an_app_answering_tasks(&runner, move |what| match what {
+        What::Messages => Answer::Task(Box::new(Answered::Messages {
+            waiting: dispatchtalk::waiting_in_one_answer(&at, STARTED),
+        })),
+        What::TookMessages { names } => Answer::Task(Box::new(Answered::TookMessages {
+            taken: dispatchtalk::took(&at, STARTED, names),
+        })),
+        _ => Answer::No {
+            why: "not asked in this test".to_owned(),
+        },
+    });
+
+    let told = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+
+    assert!(told.contains("> Check your build."), "{told:?}");
+    assert!(told.contains("instruction 496"), "{told:?}");
+    assert!(
+        dispatchtalk::waiting(&root(&here), STARTED).is_empty(),
+        "the app took it once the turn had it"
+    );
+    let after = told_by_the_app_on_its_next_turn(&root(&runner), &app, STARTED);
+    assert!(!after.contains("Check your build."), "{after:?}");
 }

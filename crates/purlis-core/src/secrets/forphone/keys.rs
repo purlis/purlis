@@ -73,11 +73,21 @@ pub(super) fn lines_on_a_screen(joined: &str) -> Vec<bool> {
 
 /// Each private key's block in `text`, whole, in order.
 pub(super) fn blocks(text: &str) -> Vec<Range<usize>> {
+    blocks_between(&EDGE, text)
+}
+
+/// [`blocks`] of a screen's text whose rows were joined, where an edge may be cut.
+pub(super) fn blocks_on_a_screen(joined: &str) -> Vec<Range<usize>> {
+    blocks_between(&ON_A_SCREEN, joined)
+}
+
+/// Each block of `text` between a first and a last line that `edges` finds.
+fn blocks_between(edges: &Regex, text: &str) -> Vec<Range<usize>> {
     let mut found = Vec::new();
     // Where the key now open began, and where the last one closed.
     let mut open = None;
     let mut closed = 0;
-    for edge in EDGE.captures_iter(text) {
+    for edge in edges.captures_iter(text) {
         let Some(whole) = edge.get(0) else {
             continue;
         };
