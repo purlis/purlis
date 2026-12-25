@@ -3,13 +3,14 @@
 
 /**
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
- * two tabs and the tab bar, an ask marked seen or snoozed (#10102), the chats grouped, searched and as the window sends them today
+ * two tabs and the tab bar, an ask marked seen or snoozed (#10102, #10455), the chats grouped, searched and as the window sends them today
  * (#9916), the large title giving way, Settings, an ask and its answers, a
  * chat's tabs of what its branch changed and its screen (its conversation is
  * `Conversation.stories.tsx`'s), swiping back, the three text sizes, and
  * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
+import { useState, type ComponentProps } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, screen, spyOn, waitFor, within } from "storybook/test";
 import {
@@ -702,6 +703,69 @@ export const AnAskSeenAndOneSnoozed: Story = {
     await userEvent.keyboard("{Escape}");
     await untilFocused(() => seen, "Esc closes the menu, back on the row");
     expectFocusInSight();
+  },
+};
+
+/** **Only a snoozed ask is listed** (#10455): the Inbox says that nothing else waits, and the row's
+ *  menu snoozes it for another time. */
+export const OnlyASnoozedAsk: Story = {
+  args: {
+    shown: {
+      ...SHOWN,
+      snapshot: {
+        ...withAsks([INSTALL]).snapshot,
+        finished: [],
+        marks: {
+          snoozed: [{ project: INSTALL.project, ask: INSTALL.ask, until: NOW + 5_400 }],
+        },
+      },
+    },
+  },
+  decorators: [pinnedNow(new Date(NOW * 1000).toISOString())],
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByText("Nothing else waits for you")).toBeVisible();
+    await expectFingersTargets();
+    const snoozed = within(canvas.getByRole("grid", { name: "Snoozed" })).getByRole("row");
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => snoozed, "past the computer button, Tab lands on the snoozed ask");
+    expectFocusInSight();
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.getByRole("menuitem", { name: "Snooze…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await untilFocused(() => snoozed, "Esc closes the menu, back on the row");
+  },
+};
+
+/** The phone, whose computer is lost as a mark is sent to it. */
+function LosesItsComputer(args: ComponentProps<typeof Phone>) {
+  const [reached, setReached] = useState(true);
+  const act: Home["act"] = () => {
+    setReached(false);
+    return never();
+  };
+  return <Phone {...args} shown={{ ...args.shown, reached }} home={{ ...args.home, act }} />;
+}
+
+/** **A mark whose answer had not come when the computer was lost** (#10455): the Inbox says it is
+ *  late, until it is dismissed. */
+export const AMarkIsLate: Story = {
+  render: (args) => <LosesItsComputer {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    const order = canvas.getByRole("row", { name: /^Order page/ });
+    order.focus();
+    await untilFocused(() => order, "the ask");
+    await menuOfRow(userEvent);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByText(/^This mark is late/)).toBeVisible());
+    await untilFocused(() => order, "the menu closes, back on the row");
+    await pictureNow();
+    const dismiss = canvas.getByRole("button", { name: /Dismiss/ });
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => dismiss, "Shift+Tab moves to the notice's Dismiss");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByText(/^This mark is late/)).toBeNull());
   },
 };
 
