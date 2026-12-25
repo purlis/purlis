@@ -7,7 +7,9 @@
 //! chunk is sent only what is new; a run past its deadline or its size budget is refused.
 
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use purlis_core::heldact::{BaseObjects, FetchLimits, FromForge};
 use purlis_core::mergehold::HeadSha;
@@ -70,6 +72,7 @@ fn from(path: &Path) -> FromForge {
     FromForge {
         url: path.to_string_lossy().into_owned(),
         helper: None,
+        leave: None,
         cache: None,
     }
 }
@@ -114,6 +117,7 @@ fn an_address_with_user_information_lists_nothing_and_fetches_nothing() {
     let forge = FromForge {
         url: format!("user:secret@{}", s.forge.to_string_lossy()),
         helper: None,
+        leave: None,
         cache: None,
     };
     assert!(forge.advertised(&s.quarantine).is_none());
@@ -208,4 +212,46 @@ fn a_run_past_its_size_budget_is_refused_with_the_reason() {
         .fetch_all_within(&s.quarantine, &s.tips, &limits)
         .unwrap_err();
     assert!(why.contains("MiB beyond the base"), "{why}");
+}
+
+/// A forge that takes the request and never answers: git would wait on it for minutes.
+#[test]
+fn a_git_whose_credential_is_taken_back_is_ended_while_it_waits_on_the_forge() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().unwrap();
+    git(dir.path(), &["init", "-q", "."]);
+    let forge = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let called_off = Arc::new(AtomicBool::new(false));
+    let (asked, asks) = std::sync::mpsc::channel();
+    let leave: purlis_core::heldact::Leave = {
+        let (called_off, asked) = (called_off.clone(), std::sync::Mutex::new(asked));
+        Arc::new(move || {
+            asked.lock().unwrap().send(()).unwrap();
+            Ok(purlis_core::heldact::InUse {
+                called_off: called_off.clone(),
+                until: Box::new(()),
+            })
+        })
+    };
+    let from = FromForge {
+        url: format!("http://{}/acme/app.git", forge.local_addr().unwrap()),
+        helper: None,
+        leave: Some(leave),
+        cache: None,
+    };
+    let taken_back = std::thread::spawn(move || {
+        asks.recv().unwrap();
+        // Until git is there, so it is a git that waits that is ended.
+        let there = forge.accept().unwrap();
+        called_off.store(true, Ordering::Release);
+        there
+    });
+    let base = HeadSha::try_from("a".repeat(40).as_str()).unwrap();
+
+    let started = Instant::now();
+    let why = from.fetch(dir.path(), &base).unwrap_err();
+
+    assert!(why.contains("no longer here"), "{why}");
+    assert!(started.elapsed() < Duration::from_secs(30));
+    drop(taken_back.join().unwrap());
 }

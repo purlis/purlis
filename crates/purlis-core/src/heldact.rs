@@ -100,7 +100,9 @@ pub use objectcache::{
 };
 pub use prepare::{pinned, prepare};
 pub use pushread::{PushedUpdate, ReadUpdate, Reading, read_update};
-pub use quarantine::{BaseObjects, FetchLimits, FromForge, Quarantine, sweep as sweep_quarantines};
+pub use quarantine::{
+    BaseObjects, FetchLimits, FromForge, InUse, Leave, Quarantine, sweep as sweep_quarantines,
+};
 pub(crate) use recognise::asks_to_merge_later;
 pub use recognise::{Call, Recognised, Recorded, Requested, Why, recognise, valid_rev};
 pub use tag::{InvalidTag, TagName};

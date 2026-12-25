@@ -1095,6 +1095,7 @@ impl ProjectContext {
             return Ok(purlis_core::heldact::FromForge {
                 url: person.git_url.clone(),
                 helper: None,
+                leave: None,
                 cache: None,
             });
         }
@@ -1120,6 +1121,7 @@ impl ProjectContext {
         Ok(purlis_core::heldact::FromForge {
             url: url.to_owned(),
             helper: Some(helper),
+            leave: None,
             cache: None,
         })
     }

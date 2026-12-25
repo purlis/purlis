@@ -27,6 +27,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use super::ci::GitTrees;
@@ -104,6 +105,9 @@ pub trait BaseObjects {
 /// argument or variable**: the helper reads it from the keyring and answers git's pipe, and
 /// answers only for the one account's host.
 pub struct FromForge {
+    /// Asked before each git that is given the credential, where it may be taken back while that
+    /// git runs: on a native SSH host. `None` where it is the person's own.
+    pub leave: Option<Leave>,
     pub url: String,
     pub helper: Option<String>,
     /// The forge repo's object cache as this push uses it: what a push fetches into, so that it is
@@ -112,7 +116,62 @@ pub struct FromForge {
     pub cache: Option<PushCache>,
 }
 
+/// **Leave for one git to use a credential**, or why there is none now.
+pub type Leave = Arc<dyn Fn() -> Result<InUse, String> + Send + Sync>;
+
+/// A credential one git uses, until this is dropped.
+pub struct InUse {
+    /// Raised when the credential is taken back: that git is ended.
+    pub called_off: Arc<AtomicBool>,
+    /// What says to others that the credential is in use.
+    pub until: Box<dyn std::any::Any + Send>,
+}
+
+/// Where a git fetches from, and with what.
+#[derive(Clone)]
+struct Remote {
+    url: String,
+    helper: Option<String>,
+    leave: Option<Leave>,
+}
+
+impl Remote {
+    /// One network git in `dir`, ended when its credential is taken back.
+    fn git(
+        &self,
+        dir: &Path,
+        args: &[&str],
+        timeout: Duration,
+        stall: Option<Duration>,
+        watch: Option<git::Watch>,
+    ) -> Result<git::Run, String> {
+        let in_use = self.leave.as_ref().map(|leave| leave()).transpose()?;
+        let called_off = in_use.as_ref().map(|one| one.called_off.as_ref());
+        let run = git::run_network_stalling(
+            dir,
+            self.helper.as_deref(),
+            args,
+            timeout,
+            stall,
+            (watch, called_off),
+        )
+        .map_err(|why| why.to_string())?;
+        if !run.ok() && called_off.is_some_and(|off| off.load(Ordering::Acquire)) {
+            return Err("the token it was read with is no longer here".to_owned());
+        }
+        Ok(run)
+    }
+}
+
 impl FromForge {
+    fn remote(&self) -> Remote {
+        Remote {
+            url: self.url.clone(),
+            helper: self.helper.clone(),
+            leave: self.leave.clone(),
+        }
+    }
+
     /// [`BaseObjects::fetch_all`] within `limits`, each `git fetch` on [`git::NETWORK`] at most.
     pub fn fetch_all_within(
         &self,
@@ -140,6 +199,7 @@ impl FromForge {
         if self.url.contains('@') {
             return Err("a forge's address carries no user information".to_owned());
         }
+        let remote = self.remote();
         let started = Instant::now();
         let before = store_size(into);
         let mut fetched_any = false;
@@ -147,8 +207,7 @@ impl FromForge {
         for chunk in tips.chunks(limits.per_fetch.max(1)) {
             check_deadline(started, limits)?;
             match fetch_into_refs(
-                &self.url,
-                self.helper.as_deref(),
+                &remote,
                 into,
                 chunk,
                 (
@@ -164,8 +223,7 @@ impl FromForge {
                     for tip in chunk {
                         check_deadline(started, limits)?;
                         if fetch_into_refs(
-                            &self.url,
-                            self.helper.as_deref(),
+                            &remote,
                             into,
                             std::slice::from_ref(tip),
                             (
@@ -222,8 +280,7 @@ fn left(started: Instant, limits: &FetchLimits, bound: Duration) -> Duration {
 /// is sent only what is new. The name is the id, so a tip fetched twice is one ref. It may take
 /// `bound`.
 fn fetch_into_refs(
-    url: &str,
-    helper: Option<&str>,
+    remote: &Remote,
     into: &Path,
     tips: &[HeadSha],
     (ref_dir, otherwise): (&str, &str),
@@ -231,8 +288,7 @@ fn fetch_into_refs(
     stage: Option<Stage>,
 ) -> Result<(), String> {
     fetch_specs(
-        url,
-        helper,
+        remote,
         into,
         &ref_specs(tips, ref_dir),
         otherwise,
@@ -254,8 +310,7 @@ fn ref_specs(tips: &[HeadSha], ref_dir: &str) -> Vec<String> {
 /// never cut for being slow. A failure is told by git's `fatal:` or `error:` line ([`first_line`]),
 /// never by a progress line.
 fn fetch_specs(
-    url: &str,
-    helper: Option<&str>,
+    remote: &Remote,
     into: &Path,
     specs: &[String],
     otherwise: &str,
@@ -266,10 +321,9 @@ fn fetch_specs(
     let mut args = vec!["fetch", "--progress", "--no-tags"];
     args.extend(staged.iter().map(String::as_str));
     args.push("--");
-    args.push(url);
+    args.push(&remote.url);
     args.extend(specs.iter().map(String::as_str));
-    let run = git::run_network_stalling(into, helper, &args, bound, objectcache::STALL, watch)
-        .map_err(|why| why.to_string())?;
+    let run = remote.git(into, &args, bound, Some(objectcache::STALL), watch)?;
     if run.ok() {
         Ok(())
     } else {
@@ -290,8 +344,7 @@ impl BaseObjects for FromForge {
         const OTHERWISE: &str = "git could not fetch the base from the forge";
         let Some(cache) = &self.cache else {
             return fetch_into_refs(
-                &self.url,
-                self.helper.as_deref(),
+                &self.remote(),
                 into,
                 std::slice::from_ref(base),
                 ("base", OTHERWISE),
@@ -299,18 +352,17 @@ impl BaseObjects for FromForge {
                 None,
             );
         };
-        let (url, helper, tip) = (self.url.clone(), self.helper.clone(), base.clone());
+        let (remote, tip) = (self.remote(), base.clone());
         let sink = cache.cache().sink();
         // A first fill is staged and resumes, of the default branch as the early start's is, and
         // the base is fetched on top of it; a filled cache is topped up with the base alone.
         let filling = cache.cache().clone();
         let fetch: Fetch = Arc::new(move |dir, bound| {
             if !filling.is_filled() {
-                stage_default_branch(&url, helper.as_deref(), &filling, dir, bound, &sink)?;
+                stage_default_branch(&remote, &filling, dir, bound, &sink)?;
             }
             fetch_specs(
-                &url,
-                helper.as_deref(),
+                &remote,
                 dir,
                 &ref_specs(std::slice::from_ref(&tip), "base"),
                 OTHERWISE,
@@ -332,13 +384,8 @@ impl BaseObjects for FromForge {
         let bound = self.cache.as_ref().map_or(git::NETWORK, |cache| {
             cache.left().min(git::NETWORK).max(Duration::from_secs(1))
         });
-        let run = git::run_network_within(
-            into,
-            self.helper.as_deref(),
-            &["ls-remote", "--heads", "--", &self.url],
-            bound,
-        )
-        .ok()?;
+        let args = ["ls-remote", "--heads", "--", &self.url];
+        let run = self.remote().git(into, &args, bound, None, None).ok()?;
         crate::diffscan::tips(run)
     }
 
@@ -346,12 +393,13 @@ impl BaseObjects for FromForge {
         let Some(cache) = &self.cache else {
             return self.fetch_all_within(into, tips, &FetchLimits::DEFAULT);
         };
-        let (url, helper) = (self.url.clone(), self.helper.clone());
+        let (url, helper, leave) = (self.url.clone(), self.helper.clone(), self.leave.clone());
         let wanted = tips.to_vec();
         let fetch: Fetch = Arc::new(move |dir, bound| {
             let alone = FromForge {
                 url: url.clone(),
                 helper: helper.clone(),
+                leave: leave.clone(),
                 cache: None,
             };
             let limits = FetchLimits {
@@ -381,12 +429,11 @@ impl BaseObjects for FromForge {
         if self.url.contains('@') {
             return;
         }
-        let (url, helper) = (self.url.clone(), self.helper.clone());
+        let remote = self.remote();
         let sink = cache.cache().sink();
         let filling = cache.cache().clone();
-        let fetch: Fetch = Arc::new(move |dir, bound| {
-            stage_default_branch(&url, helper.as_deref(), &filling, dir, bound, &sink)
-        });
+        let fetch: Fetch =
+            Arc::new(move |dir, bound| stage_default_branch(&remote, &filling, dir, bound, &sink));
         cache.cache().start_fill(fetch);
     }
 }
@@ -396,8 +443,7 @@ impl BaseObjects for FromForge {
 /// fill either began is resumed by the other at the stage it reached. Each stage tells the cache
 /// ([`ObjectCache::stage_began`]) so that the figure and the part it reports are the stage's own.
 fn stage_default_branch(
-    url: &str,
-    helper: Option<&str>,
+    remote: &Remote,
     cache: &ObjectCache,
     dir: &Path,
     bound: Duration,
@@ -410,8 +456,7 @@ fn stage_default_branch(
         |stage| {
             cache.stage_began(stage);
             fetch_specs(
-                url,
-                helper,
+                remote,
                 dir,
                 &["+HEAD:refs/quarantine/default".to_owned()],
                 "git could not read the forge's default branch",

@@ -16,7 +16,7 @@
 //!
 //! **It fails closed**: a push that cannot be read or scanned is refused, with nothing sent.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -43,6 +43,9 @@ use crate::secrets::keyring::Secret;
 /// The most pushes read at once on this host, by all its chats: each is a `git fetch` and a
 /// repository on disk, and a chat can push as fast as it likes.
 const MOST_READING: usize = 4;
+
+/// The most repos of a project read ahead of a push at once.
+const MOST_AHEAD: usize = 4;
 
 static READING: AtomicUsize = AtomicUsize::new(0);
 
@@ -258,15 +261,32 @@ impl HostGate {
 impl PushGate for HostGate {
     /// Starts the first read of each repo, on a thread of its own: asking the forge which repo it
     /// has there is not the chat's start to wait for. One that cannot be read now is left to its
-    /// first push, which says why.
+    /// first push, which says why. Nothing is asked about a repo that is read already, one chat
+    /// does this for all of its project's, and only [`MOST_AHEAD`] are read at once.
     fn warm(&self) {
         let gate = self.clone();
         let _ = std::thread::Builder::new()
             .name("object-cache-warm".to_owned())
             .spawn(move || {
+                let Some(_ahead) = Ahead::of(&gate.config_root, &gate.project) else {
+                    return;
+                };
+                let mut reading: Vec<Arc<ObjectCache>> = Vec::new();
                 for served in gate.all_served().unwrap_or_default() {
+                    let cache = cache_of(&gate.config_root, &served);
+                    if cache.is_filled() || cache.is_filling() {
+                        continue;
+                    }
+                    loop {
+                        reading.retain(|cache| cache.is_filling());
+                        if reading.len() < MOST_AHEAD {
+                            break;
+                        }
+                        std::thread::sleep(Duration::from_secs(1));
+                    }
                     if let Ok((_, from)) = (gate.reaches)(&served, PUSH) {
                         from.warm();
+                        reading.extend(from.cache());
                     }
                 }
             });
@@ -375,6 +395,38 @@ fn still_the_one(api: &dyn Transport, forge: &Forge, served: &Served) -> Result<
     }
 }
 
+/// What was read of `served`, kept apart by the forge's own id for it: another repo that comes to
+/// have its path is never mixed in.
+fn cache_of(config_root: &Path, served: &Served) -> Arc<ObjectCache> {
+    let objects = credential::folder_path(config_root).join(credential::OBJECTS);
+    ObjectCache::of(
+        &objects.join(served.repo_id.to_string()),
+        &served.host,
+        &served.path,
+    )
+}
+
+/// The projects whose repos are being read ahead, by where their credential is.
+static AHEAD: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+
+/// A project in [`AHEAD`], taken out when dropped.
+struct Ahead((PathBuf, String));
+
+impl Ahead {
+    fn of(config_root: &Path, project: &str) -> Option<Self> {
+        let one = (config_root.to_path_buf(), project.to_owned());
+        let mut ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+        ahead.insert(one.clone()).then_some(Self(one))
+    }
+}
+
+impl Drop for Ahead {
+    fn drop(&mut self) {
+        let mut ahead = AHEAD.lock().unwrap_or_else(PoisonError::into_inner);
+        ahead.remove(&self.0);
+    }
+}
+
 /// The real [`Reaches`].
 fn over_https(
     config_root: &Path,
@@ -407,12 +459,10 @@ fn over_https(
     still_the_one(api.as_ref(), &forge, served)?;
     let helper = super::githelper::helper_for_native_host(exe, config_root, project)
         .ok_or("this machine has no credential helper for git")?;
-    let cache = ObjectCache::of(
-        &credential::folder_path(config_root).join(credential::OBJECTS),
-        &served.host,
-        &served.path,
-    );
+    let cache = cache_of(config_root, served);
+    let leave = credential::leave_to_read(config_root, project, &served.host, served.repo_id);
     let from = FromForge {
+        leave: Some(leave),
         url: format!("https://{}/{}.git", served.host, served.path),
         helper: Some(helper),
         cache: Some(cache.for_a_push(within)),

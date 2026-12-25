@@ -286,3 +286,65 @@ fn a_desktop_that_lets_the_host_go_leaves_no_credential_there() {
     assert!(!path(config.path()).exists());
     ask(config.path(), &Ask::RevokeAll).unwrap();
 }
+
+fn reads(config: &Path) -> Result<InUse, String> {
+    leave_to_read(config, PROJECT, "github.com", 7)()
+}
+
+fn soon(what: impl Fn() -> bool) -> bool {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !what() {
+        if Instant::now() >= deadline {
+            return false;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    true
+}
+
+#[test]
+fn git_reads_only_while_the_very_token_it_started_with_is_held() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    assert!(reads(config.path()).is_err(), "none is held");
+
+    set(config.path(), given(&fine_grained('a'))).unwrap();
+    let reading = reads(config.path()).unwrap();
+    set(config.path(), given(&fine_grained('a'))).unwrap();
+    std::thread::sleep(LOOKS * 3);
+    assert!(!reading.called_off.load(Ordering::Acquire), "the same one");
+
+    set(config.path(), given(&fine_grained('b'))).unwrap();
+    assert!(soon(|| reading.called_off.load(Ordering::Acquire)));
+
+    let reading = reads(config.path()).unwrap();
+    revoke(config.path(), PROJECT, None).unwrap();
+    assert!(soon(|| reading.called_off.load(Ordering::Acquire)));
+}
+
+/// What git has read, and its token, are in its memory, which such a program may look into.
+#[test]
+fn a_program_that_could_read_the_tokens_starts_only_once_no_git_reads_with_one() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    set(config.path(), given(&fine_grained('a'))).unwrap();
+    let starts =
+        || forgotten_unless_held(Some(config.path()), ProgramKind::Harness, &RunSandbox::Off);
+
+    let reading = reads(config.path()).unwrap();
+    let why = starts().unwrap_err();
+    assert!(why.contains("not started"), "{why}");
+    assert_eq!(status(config.path()).unwrap(), [], "the token is gone");
+    assert!(reads(config.path()).is_err(), "no other starts to read");
+
+    // As a git that is ended does.
+    let ended = Arc::new(AtomicBool::new(false));
+    let ends = ended.clone();
+    std::thread::spawn(move || {
+        soon(|| reading.called_off.load(Ordering::Acquire));
+        ends.store(true, Ordering::Release);
+        drop(reading);
+    });
+    starts().unwrap();
+    assert!(ended.load(Ordering::Acquire), "a read was still under way");
+}

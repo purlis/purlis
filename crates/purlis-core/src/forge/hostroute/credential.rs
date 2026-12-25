@@ -25,9 +25,14 @@
 
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::RecvTimeoutError;
+use std::time::{Duration, Instant};
 
 use purlis_same_user::PrivateDirectory;
 use purlis_session_protocol::session::{ProgramKind, RunSandbox};
+use rustix::fs::FlockOperation;
 use serde::{Deserialize, Serialize};
 use zeroize::Zeroizing;
 
@@ -37,6 +42,7 @@ use crate::forge::credential::scoped_token;
 use crate::forge::proxy::{
     self, AllowedRepo, Credential, CredentialError, CredentialRequest, CredentialSource, TokenKind,
 };
+use crate::heldact::{InUse, Leave};
 use crate::machine::FORGE_HOST_DIR;
 use crate::mergehold::Base;
 use crate::secrets::keyring::Secret;
@@ -55,6 +61,15 @@ pub(super) const OBJECTS: &str = "objects";
 
 /// The lock each read-modify-write of [`FILE`] takes.
 const LOCK: &str = "forge-host-credentials.lock";
+
+/// The lock each git that reads with a token holds a share of, while it runs ([`leave_to_read`]).
+const READING: &str = "forge-host-reading.lock";
+
+/// How often a git that reads with a token looks whether the token is still held.
+const LOOKS: Duration = Duration::from_millis(250);
+
+/// How long the gits that read with a token are waited for once it is gone: many [`LOOKS`].
+const READS_END: Duration = Duration::from_secs(if cfg!(test) { 2 } else { 10 });
 
 const VERSION: u64 = 1;
 
@@ -349,6 +364,89 @@ pub fn revoke(config_root: &Path, project: &str, host: Option<&str>) -> Result<b
     Ok(true)
 }
 
+/// **Leave for one git to read `repo_id` with the token held for `project` on `host`**: refused
+/// where none is held. It is taken back within [`LOOKS`] of the token going, or another taking its
+/// place, whichever process of this machine did it. While it is held, [`reads_ended`] waits.
+pub(super) fn leave_to_read(config_root: &Path, project: &str, host: &str, repo_id: u64) -> Leave {
+    let (config_root, project, host) = (
+        config_root.to_path_buf(),
+        project.to_owned(),
+        host.to_owned(),
+    );
+    Arc::new(move || {
+        let held = {
+            let (config_root, project, host) = (config_root.clone(), project.clone(), host.clone());
+            move || {
+                let kept = read(&config_root).ok()?.credentials.into_iter();
+                kept.filter(|one| one.project == project && one.host == host)
+                    .find(|one| one.repos.iter().any(|repo| repo.repo_id == repo_id))
+                    .map(|one| one.token.0)
+            }
+        };
+        let not_told = |why: io::Error| {
+            format!("purlis could not note that it reads with this machine's token ({why})")
+        };
+        let lock = crate::machine::locks_dir(&config_root)
+            .and_then(|dir| std::fs::File::create(dir.join(READING)))
+            .map_err(not_told)?;
+        rustix::fs::flock(&lock, FlockOperation::NonBlockingLockShared)
+            .map_err(|_| "this machine's forge tokens are being removed".to_owned())?;
+        // Looked at under the lock: a token removed before this is not read with, and one removed
+        // after it is waited for.
+        let token = held().ok_or("this machine holds no token for this repo now")?;
+        let called_off = Arc::new(AtomicBool::new(false));
+        let (until, over) = std::sync::mpsc::channel::<()>();
+        let raised = called_off.clone();
+        std::thread::Builder::new()
+            .name("forge-token-watch".to_owned())
+            .spawn(move || {
+                while over.recv_timeout(LOOKS) == Err(RecvTimeoutError::Timeout) {
+                    if held().is_none_or(|now| now != token) {
+                        raised.store(true, Ordering::Release);
+                        return;
+                    }
+                }
+            })
+            .map_err(not_told)?;
+        Ok(InUse {
+            called_off,
+            until: Box::new((lock, until)),
+        })
+    })
+}
+
+/// **Waits until no git on this machine reads with a token**, whichever process runs it, and keeps
+/// others from starting until the answer is dropped. Called once the tokens are gone, which ends
+/// each within [`LOOKS`]: what it had read, and the token, are in its memory until then.
+fn reads_ended(config_root: &Path) -> Result<Option<std::fs::File>, String> {
+    let at = crate::machine::charterd(config_root).join(READING);
+    let lock = match std::fs::File::open(at) {
+        Ok(lock) => lock,
+        // No git ever read here.
+        Err(why)
+            if matches!(
+                why.kind(),
+                io::ErrorKind::NotFound | io::ErrorKind::NotADirectory
+            ) =>
+        {
+            return Ok(None);
+        }
+        Err(why) => {
+            return Err(format!(
+                "whether git still reads with a token could not be told: {why}"
+            ));
+        }
+    };
+    let deadline = Instant::now() + READS_END;
+    while rustix::fs::flock(&lock, FlockOperation::NonBlockingLockExclusive).is_err() {
+        if Instant::now() >= deadline {
+            return Err("git still reads a repo with a token this machine held".to_owned());
+        }
+        std::thread::sleep(LOOKS / 5);
+    }
+    Ok(Some(lock))
+}
+
 /// **Forgets every credential this host holds**, as the desktop that gave them lets the host go,
 /// and what its push gate read with them.
 pub fn revoke_all(config_root: &Path) -> Result<(), String> {
@@ -367,6 +465,7 @@ fn all_removed(config_root: &Path) -> Result<(), String> {
         }
         _ => {}
     }
+    let _none_reads = reads_ended(config_root)?;
     for read in [QUARANTINES, OBJECTS] {
         // A push being read may write into it as it goes, so it is tried again.
         let mut left = Ok(());
@@ -421,7 +520,11 @@ pub fn forgotten_unless_held(
         Err(why) => Err(why.clone()),
     };
     match done {
-        Err(why) if !paired(config_root) && holds_none(config_root) => {
+        Err(why)
+            if !paired(config_root)
+                && holds_none(config_root)
+                && reads_ended(config_root).is_ok() =>
+        {
             tracing::warn!("purlis: a chat starts without the sandbox and is not recorded ({why})");
             Ok(())
         }

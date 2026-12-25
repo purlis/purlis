@@ -281,6 +281,7 @@ fn a_machine_that_holds_a_credential_starts_no_such_chat_where_it_cannot_record_
 /// A push is refused until its repo has been read once, so that starts with the chat.
 #[test]
 fn a_run_that_opens_has_its_repos_read_ahead_of_its_first_push() {
+    purlis_core::unsteered!();
     #[derive(Default)]
     struct Warmed(std::sync::atomic::AtomicUsize);
     impl PushGate for Warmed {
@@ -291,7 +292,6 @@ fn a_run_that_opens_has_its_repos_read_ahead_of_its_first_push() {
             self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
         }
     }
-    purlis_core::unsteered!();
     let host = Host::new();
     let gate = Arc::new(Warmed::default());
     let opens = || {

@@ -2878,7 +2878,15 @@ pub fn run_network_within(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Run, GitUnavailable> {
-    run_network_shaped(dir, helper, args, Vec::new(), false, timeout, (None, None))
+    run_network_shaped(
+        dir,
+        helper,
+        args,
+        Vec::new(),
+        false,
+        timeout,
+        (None, None, None),
+    )
 }
 
 /// What reads git's stderr as it is written: each chunk, as text. For the one fetch whose
@@ -2891,14 +2899,14 @@ pub type Watch = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 /// is cut after `stall` and not after hours (#7587). Nothing of what git wrote is read for a
 /// decision: only that it wrote. `watch`, where given, is handed each chunk of stderr as git
 /// writes it, so a long fetch's `--progress` lines are seen while it runs and not after; the
-/// whole of stderr is still in the answer.
+/// whole of stderr is still in the answer. `called_off`, once raised, ends git at once.
 pub fn run_network_stalling(
     dir: &Path,
     helper: Option<&str>,
     args: &[&str],
     timeout: Duration,
-    stall: Duration,
-    watch: Option<Watch>,
+    stall: Option<Duration>,
+    (watch, called_off): (Option<Watch>, Option<&AtomicBool>),
 ) -> Result<Run, GitUnavailable> {
     run_network_shaped(
         dir,
@@ -2907,7 +2915,7 @@ pub fn run_network_stalling(
         Vec::new(),
         false,
         timeout,
-        (Some(stall), watch),
+        (stall, watch, called_off),
     )
 }
 
@@ -2945,7 +2953,7 @@ pub fn run_network_in_no_repository_trusting_the_system(
         vec![("GIT_DIR".to_owned(), "/dev/null".into())],
         true,
         NETWORK,
-        (None, None),
+        (None, None, None),
     )
 }
 
@@ -2956,7 +2964,7 @@ fn run_network_with(
     args: &[&str],
     more: Vec<(String, std::ffi::OsString)>,
 ) -> Result<Run, GitUnavailable> {
-    run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None))
+    run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None, None))
 }
 
 /// **What lets a test build's git reach a forge served on loopback** (#9501): plain `http`,
@@ -2993,7 +3001,7 @@ fn run_network_shaped(
     more: Vec<(String, std::ffi::OsString)>,
     system_trust: bool,
     timeout: Duration,
-    (stall, watch): (Option<Duration>, Option<Watch>),
+    (stall, watch, called_off): (Option<Duration>, Option<Watch>, Option<&AtomicBool>),
 ) -> Result<Run, GitUnavailable> {
     let mut config: Vec<String> = NETWORK_RULE.iter().map(|s| (*s).to_string()).collect();
     // Under a chat's route there is no helper but the sentinel one it names, and none of the
@@ -3028,7 +3036,7 @@ fn run_network_shaped(
         Ok::<_, GitUnavailable>(as_text(wait_raw_watched(
             spawn_with(dir, args, &extra)?,
             timeout,
-            None,
+            called_off,
             stall,
             watch,
             GIT_DEADLINE,

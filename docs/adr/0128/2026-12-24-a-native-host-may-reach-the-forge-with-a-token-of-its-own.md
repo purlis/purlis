@@ -52,6 +52,8 @@ forge only through its person's desktop, over the link. With the desktop off, it
     is readable to. For a chat the host composes, that is
     judged by the sandbox the host put it in; for one started by the window's own command line, by
     that line.
+    A git of the host's that reads with a token is ended once that token is revoked, replaced or
+    forgotten, and such a chat starts only when none reads any more: the chat could look into it.
     The host refuses the start where it cannot forget them. It records that such a chat ran and
     takes no token from any desktop after, until the person deletes that record on the machine. A
     machine paired with a desktop also refuses the start where it cannot write that record, such as
