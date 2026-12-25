@@ -145,6 +145,8 @@ import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
 import { ChatActs } from "../phone/ChatActs";
 import { PhoneSettings } from "../phone/Settings";
+import { PhoneInbox } from "../phone/Inbox";
+import { INSTALL, sampleHome, withAsks } from "../phone/sample";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -854,6 +856,25 @@ const DIALOGS: Opened[] = [
         />,
       );
       await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
+    },
+  },
+  {
+    name: "how long to snooze an ask on a phone (#10102)",
+    file: "phone/Inbox.tsx",
+    open: async () => {
+      const { snapshot } = withAsks([INSTALL]);
+      const { act, conversation } = sampleHome();
+      render(
+        <PhoneInbox
+          shown={{ reached: true, snapshot: { ...snapshot, finished: [] } }}
+          act={act}
+          conversation={conversation}
+          onAsk={nothing}
+          onChat={nothing}
+        />,
+      );
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Order page/ }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Snooze…" }));
     },
   },
   {

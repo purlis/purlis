@@ -956,6 +956,13 @@ pub(crate) fn pool_named(named: &str) -> &str {
     named.split_once('/').map_or(named, |(pool, _)| pool)
 }
 
+/// Whether `runner` is a version of the native SSH host `pool` that `config` keeps no more
+/// (#10269): never one of another kind of pool.
+fn host_let_go(config: &Path, pool: &str, runner: &str) -> bool {
+    purlis_core::runners::host_runner_stands(config, pool, runner)
+        == Some(purlis_core::runners::Stands::LetGoOf)
+}
+
 /// What ends the browsers the window started on the pool it is told (D-2050-28).
 pub type EndingBrowsers = Arc<dyn Fn(&str) + Send + Sync>;
 
@@ -1268,6 +1275,46 @@ impl Connection {
         }
     }
 
+    /// **Each link to a version of a native SSH host let go of ends** (#10269), as its last chat
+    /// has. Unlike [`Self::links_to_gone_runners_end`], no chat is told anything went with its
+    /// runner: its machine is still the pool's, with its code and its conversation there.
+    pub fn links_to_let_go_hosts_end(&self, config: &Path) {
+        let connections: Vec<(String, Arc<Connection>)> = lock(&self.pools)
+            .iter()
+            .map(|(named, of_it)| (named.clone(), Arc::clone(of_it)))
+            .collect();
+        for (named, of_it) in connections {
+            let let_go = |runner: Option<&str>| {
+                runner.is_some_and(|runner| host_let_go(config, pool_named(&named), runner))
+            };
+            let mut ended = Vec::new();
+            lock(&of_it.projects).retain(|_, link| {
+                let keep = !let_go(link.reached_runner());
+                if !keep {
+                    ended.push(Arc::clone(link));
+                }
+                keep
+            });
+            for left in lock(&of_it.left_on_draining).values_mut() {
+                left.retain(|link| {
+                    let keep = !let_go(link.reached_runner());
+                    if !keep {
+                        ended.push(Arc::clone(link));
+                    }
+                    keep
+                });
+            }
+            for link in ended {
+                link.end();
+            }
+            if let_go(of_it.draining_runner()) {
+                of_it.no_link_comes_again();
+            } else {
+                of_it.no_link_comes_again_to(|runner| let_go(runner.map(RunnerName::as_str)));
+            }
+        }
+    }
+
     /// Every link the window holds to the runner of `pool` ends, each chat on it told it ended
     /// with its host, and whatever comes next is dialled anew.
     pub fn links_to_pool_end(&self, pool: &str) {
@@ -1516,9 +1563,10 @@ impl Connection {
         let (Some(config), Some(pool)) = (self.runners_config(), self.pool()) else {
             return false;
         };
-        purlis_core::runners::runner_for(&config, pool_named(pool)).is_ok()
-            && Roster::read(&config)
-                .is_some_and(|roster| roster.of(runner.as_str()) != Whereabouts::Kept)
+        host_let_go(&config, pool, runner.as_str())
+            || purlis_core::runners::runner_for(&config, pool_named(pool)).is_ok()
+                && Roster::read(&config)
+                    .is_some_and(|roster| roster.of(runner.as_str()) != Whereabouts::Kept)
     }
 
     /// **Whether something waits for the next link of the project at `root`**
@@ -1614,6 +1662,9 @@ impl Connection {
     /// runner is kept no more ends. A list that cannot be read, or that is empty, says nothing.
     fn leaves_a_draining_runner(&self, root: &Path) -> Option<Arc<HostLink>> {
         let (pool, config) = (self.pool()?, self.runners_config()?);
+        if let Ok(Some(_)) = purlis_core::runners::host_runner_for(&config, pool) {
+            return self.leaves_an_older_host(root, pool, &config);
+        }
         let kept = purlis_core::runners::read(&config)
             .ok()
             .filter(|kept| !kept.is_empty())?;
@@ -1646,6 +1697,30 @@ impl Connection {
         if !drains || purlis_core::runners::runner_for(&config, pool).is_err() {
             return None;
         }
+        self.leaves_its_link(root, pool)
+    }
+
+    /// [`Self::leaves_a_draining_runner`], for the native SSH host `pool` (#10269): its older
+    /// version drains, or was let go of.
+    fn leaves_an_older_host(
+        &self,
+        root: &Path,
+        pool: &str,
+        config: &Path,
+    ) -> Option<Arc<HostLink>> {
+        let runner = lock(&self.projects)
+            .get(root)
+            .and_then(|link| link.reached_runner().map(str::to_owned))?;
+        let stands = purlis_core::runners::host_runner_stands(config, pool, &runner)?;
+        if stands == purlis_core::runners::Stands::TakesChats {
+            return None;
+        }
+        self.leaves_its_link(root, pool)
+    }
+
+    /// `root`'s link kept apart for the chats already on it, and answered: the next ask dials
+    /// `pool`'s name, which reaches its runner now.
+    fn leaves_its_link(&self, root: &Path, pool: &str) -> Option<Arc<HostLink>> {
         let link = lock(&self.projects).remove(root)?;
         tracing::info!(
             "purlis: pool {pool}'s runner {} drains: a project's next chats go to the pool's \
@@ -8468,9 +8543,21 @@ impl SessionHost for HostedSessions {
                 None => return false,
             },
         };
+        let config = self.connection.runners_config();
+        // A version of a native SSH host (#10269): let go of once its last chat ended, and nothing
+        // of its chats went with it, so none is told so.
+        if let (Some(config), Some(pool)) = (config.as_deref(), self.connection.pool())
+            && let Some(stands) = purlis_core::runners::host_runner_stands(config, pool, &runner)
+        {
+            let gone = stands == purlis_core::runners::Stands::LetGoOf;
+            if let (true, Some(link)) = (gone, link) {
+                self.connection.lets_go_of_left(&self.root, link.id());
+                link.end();
+            }
+            return gone;
+        }
         // Gone for good, or left behind on another engine (#8473): either way purlis links to it
         // no more, so this host is let go of; only what its chats are told differs.
-        let config = self.connection.runners_config();
         let now = config
             .as_deref()
             .filter(|_| !runner.is_empty())
