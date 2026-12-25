@@ -637,7 +637,8 @@ fn a_build_ended_while_it_waits_says_so() {
     }
     for (signal, name) in [(1, "SIGHUP"), (15, "SIGTERM")] {
         let temp = tempfile::tempdir().unwrap();
-        let mut waiting = Command::new(std::env::current_exe().unwrap())
+        let mut again = Command::new(std::env::current_exe().unwrap());
+        again
             .args([
                 "--exact",
                 "buildslots::shim::tests::a_build_ended_while_it_waits_says_so",
@@ -645,9 +646,8 @@ fn a_build_ended_while_it_waits_says_so() {
             ])
             .env(WAITS_HERE, temp.path())
             .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::piped())
-            .spawn()
-            .unwrap();
+            .stderr(std::process::Stdio::piped());
+        let mut waiting = crate::forklock::spawn(&mut again).unwrap();
         let mut lines = BufReader::new(waiting.stderr.take().unwrap()).lines();
         let place = lines
             .by_ref()

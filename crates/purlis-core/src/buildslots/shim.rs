@@ -6,7 +6,8 @@
 //! chat's `cargo` shim runs ([`shim_text`]).
 //!
 //! - **It asks for the chat's slot** on the chat's own hook socket, with the chat's token
-//!   ([`ask`]), and waits its turn, saying its place on stderr once per change.
+//!   ([`ask`]), and waits its turn, saying its place on stderr once per change, and that it
+//!   still waits every [`STILL_WAITS_EVERY`].
 //! - **It runs the real program under a private jobserver of the slot's width** ([`Jobserver`]):
 //!   a fifo in the chat's temp folder holding `width - 1` tokens, named in `CARGO_MAKEFLAGS` and
 //!   `MAKEFLAGS` (`--jobserver-auth=fifo:PATH`), which cargo and the rustc it runs honour over
@@ -27,6 +28,8 @@
 //! - **cargo stays in this process's group**, so a kill of the group ends it too; TERM, INT and
 //!   HUP sent to this process alone are passed on to cargo, and this process then ends as cargo
 //!   did ([`Ended`]).
+//! - **A build a signal ends says so** (#10468), running ([`ended_by`]) or still waiting for its
+//!   slot ([`Watching`]): the last line of its log is why it ended, never a place in line.
 
 use std::ffi::{OsStr, OsString};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
@@ -35,7 +38,7 @@ use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 use super::{Ask, How, Label, Next, Said, Shape};
@@ -450,6 +453,8 @@ pub struct Asked {
     pub how: How,
     pub why: Option<String>,
     pub lease: Option<UnixStream>,
+    /// Whether it was told a place in line first: how its wait ended is then always said.
+    pub waited: bool,
 }
 
 /// **Asks for a slot for a build labelled `label`**, on a machine of `shape`, telling `say` its
@@ -461,18 +466,24 @@ pub fn ask(
     shape: Shape,
     say: &mut dyn FnMut(&str),
 ) -> Asked {
-    let gone_at = |width: usize, why: &str| Asked {
+    let gone_at = |width: usize, why: &str, waited: bool| Asked {
         width,
         how: How::Unslotted,
         why: Some(why.to_owned()),
         lease: None,
+        waited,
     };
-    let gone = |why: &str| gone_at(shape.width, why);
+    let gone = |why: &str, waited: bool| gone_at(shape.width, why, waited);
     let Some(asking) = asking else {
-        return gone("this command runs outside a chat purlis started");
+        return gone("this command runs outside a chat purlis started", false);
     };
     let started = Instant::now();
-    let mut told: Option<(usize, usize, usize)> = None;
+    let mut told = Waited {
+        started,
+        every: asking.still_waits_every,
+        place: None,
+        said: started,
+    };
     let mut host_went: Option<Instant> = None;
     let mut tries = 0u32;
     loop {
@@ -492,7 +503,7 @@ pub fn ask(
             let within = (asking.first_answer_within, asking.quiet_at_most);
             match answers(connection, shape, &mut told, say, within) {
                 Answered::Run(width, how, why, lease) => {
-                    if how == How::Slotted && told.is_some() {
+                    if how == How::Slotted && told.any() {
                         say(&format!(
                             "purlis: build slot taken after {}: {width} cores",
                             spoken(started.elapsed())
@@ -503,43 +514,85 @@ pub fn ask(
                         how,
                         why,
                         lease,
+                        waited: told.any(),
                     };
                 }
                 // Told a place, then nothing, though the host says it again each minute: as
                 // one past its wait would, narrow.
-                Answered::Silent if told.is_some() => {
+                Answered::Silent if told.any() => {
                     return gone_at(
                         shape.narrow(),
                         &format!(
                             "the app said nothing more for {}",
                             spoken(asking.quiet_at_most)
                         ),
+                        true,
                     );
                 }
                 Answered::Silent => {
-                    return gone(&format!(
-                        "the app did not answer within {}",
-                        spoken(asking.first_answer_within)
-                    ));
+                    return gone(
+                        &format!(
+                            "the app did not answer within {}",
+                            spoken(asking.first_answer_within)
+                        ),
+                        false,
+                    );
                 }
-                Answered::Ended if told.is_none() && host_went.is_none() => {
-                    return gone("the app ended the request without an answer");
+                Answered::Ended if !told.any() && host_went.is_none() => {
+                    return gone("the app ended the request without an answer", false);
                 }
                 Answered::Ended => {}
             }
-        } else if told.is_none() && host_went.is_none() {
-            return gone("the app's hook socket did not answer");
+        } else if !told.any() && host_went.is_none() {
+            return gone("the app's hook socket did not answer", false);
         }
         // The host went away while this waited: reach one again, a while, with jitter.
         let since = *host_went.get_or_insert_with(Instant::now);
         if since.elapsed() >= asking.reconnects_for {
-            return gone("the app went away while this build waited");
+            return gone("the app went away while this build waited", true);
         }
         tries += 1;
         let jitter = u64::from(std::process::id() % 7) * 37;
         let pause = Duration::from_millis((200u64 << tries.min(4)) + jitter)
             .min(asking.reconnects_for.saturating_sub(since.elapsed()));
         std::thread::sleep(pause);
+    }
+}
+
+/// What a waiting build has said of its wait: its last place, and when it last said anything.
+struct Waited {
+    started: Instant,
+    every: Duration,
+    place: Option<(usize, usize, usize)>,
+    said: Instant,
+}
+
+impl Waited {
+    /// Whether it was told a place at all.
+    fn any(&self) -> bool {
+        self.place.is_some()
+    }
+
+    /// **The host said it is `place` in line, `held` of `slots` slots held**: said where that
+    /// changed, and otherwise once every [`Asking::still_waits_every`], with how long it has
+    /// waited and when it goes on without a slot (#10468).
+    fn told(&mut self, place: usize, held: usize, slots: usize, narrow: usize) -> Option<String> {
+        let at = format!("{} in line, {held} of {slots} slots held.", ordinal(place));
+        let line = if self.place != Some((place, held, slots)) {
+            format!("purlis: waiting for a build slot: {at} Run long builds in the background.")
+        } else if self.said.elapsed() >= self.every {
+            format!(
+                "purlis: still waiting for a build slot after {}: {at} Past {} minutes a build \
+                 goes on without a slot, {narrow} cores wide, as soon as fewer than {slots} do.",
+                spoken(self.started.elapsed()),
+                super::WAITS_AT_MOST.as_secs() / 60
+            )
+        } else {
+            return None;
+        };
+        self.place = Some((place, held, slots));
+        self.said = Instant::now();
+        Some(line)
     }
 }
 
@@ -557,7 +610,7 @@ enum Answered {
 fn answers(
     connection: UnixStream,
     shape: Shape,
-    told: &mut Option<(usize, usize, usize)>,
+    told: &mut Waited,
     say: &mut dyn FnMut(&str),
     within: (Duration, Duration),
 ) -> Answered {
@@ -592,13 +645,8 @@ fn answers(
         };
         match Next::of(&line, shape) {
             Next::Wait { place, held, slots } => {
-                if *told != Some((place, held, slots)) {
-                    *told = Some((place, held, slots));
-                    say(&format!(
-                        "purlis: waiting for a build slot: {} in line, {held} of {slots} slots \
-                         held. Run long builds in the background.",
-                        ordinal(place)
-                    ));
+                if let Some(line) = told.told(place, held, slots, shape.narrow()) {
+                    say(&line);
                 }
             }
             Next::Run { width, how } => {
@@ -691,17 +739,31 @@ impl Ended {
 /// **Runs `build`**: asks for its slot, then runs it under a private jobserver of the width it
 /// was given, telling `say` what the chat should know.
 pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&str)) -> Ended {
+    // Caught from before the wait to after the last half ends, so no signal falls between.
+    let catching = build.forwards_signals.then(Catching::new);
+    let watching = catching
+        .as_ref()
+        .and_then(|catching| Watching::start(catching, build.label));
     let mut asked = ask(asking, build.label, build.shape, say);
+    drop(watching);
     asked.width = asked.width.min(build.jobs.unwrap_or(usize::MAX)).max(1);
     if asked.how == How::Unslotted {
-        told_unslotted_once(&build.temp, asked.width, asked.why.as_deref(), say);
+        let why = asked.why.as_deref().unwrap_or("no slot was handed");
+        if asked.waited {
+            say(&format!(
+                "purlis: this build waits no more: it goes on without a build slot, {} cores \
+                 wide ({why}).",
+                asked.width
+            ));
+        } else {
+            told_unslotted_once(&build.temp, asked.width, why, say);
+        }
     }
-    // Caught from before cargo starts to after the last half ends, so no signal falls between.
-    let catching = build.forwards_signals.then(Catching::new);
     let jobserver = Jobserver::make(&build.temp, asked.width);
     let held = (build.then.is_some() && build.holds_build_output)
         .then(|| tempfile::tempfile_in(&build.temp).ok())
         .flatten();
+    let began = Instant::now();
     let built = spawned(
         build,
         Half {
@@ -716,6 +778,13 @@ pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&
     );
     drop(asked.lease);
     drop(jobserver);
+    if let Ended::Signalled(signal) = built {
+        say(&format!(
+            "{}. {}",
+            ended_by(build.label, signal, began.elapsed()),
+            sent_by(signal)
+        ));
+    }
     match (&build.then, built) {
         (Some(run), Ended::Exited(0)) => spawned(
             build,
@@ -741,7 +810,7 @@ pub fn run(build: &Build, asking: Option<&mut Asking<'_>>, say: &mut dyn FnMut(&
 }
 
 /// Says once per chat (a mark in its temp folder) that its builds run unslotted, and why.
-fn told_unslotted_once(temp: &Path, width: usize, why: Option<&str>, say: &mut dyn FnMut(&str)) {
+fn told_unslotted_once(temp: &Path, width: usize, why: &str, say: &mut dyn FnMut(&str)) {
     let mark = temp.join(TOLD_UNSLOTTED);
     if std::fs::symlink_metadata(&mark).is_ok() {
         return;
@@ -751,9 +820,38 @@ fn told_unslotted_once(temp: &Path, width: usize, why: Option<&str>, say: &mut d
         .create_new(true)
         .open(&mark);
     say(&format!(
-        "purlis: building without a build slot, {width} cores wide ({}). Said once per chat.",
-        why.unwrap_or("no slot was handed")
+        "purlis: building without a build slot, {width} cores wide ({why}). Said once per chat."
     ));
+}
+
+/// `purlis: cargo test was ended by SIGHUP after 1m 40s`: what a build a signal ended says.
+fn ended_by(label: Label, signal: i32, after: Duration) -> String {
+    let name = nix::sys::signal::Signal::try_from(signal).map_or_else(
+        |_| format!("signal {signal}"),
+        |known| known.as_str().to_owned(),
+    );
+    format!(
+        "purlis: {} was ended by {name} after {}",
+        label.as_str(),
+        spoken(after)
+    )
+}
+
+/// What usually sends `signal`, and what to do.
+fn sent_by(signal: i32) -> &'static str {
+    use signal_hook::consts::{SIGHUP, SIGINT, SIGKILL, SIGTERM};
+    match signal {
+        SIGHUP => {
+            "Its chat's program or terminal ended, as when purlis restarts. Run it again if you \
+             still need it."
+        }
+        SIGKILL => {
+            "The system does that when memory runs out, and so does a kill -9. Run it again if \
+             you still need it."
+        }
+        SIGTERM | SIGINT => "Something asked it to stop. Run it again if you still need it.",
+        _ => "Run it again if you still need it.",
+    }
 }
 
 /// **TERM, INT and HUP, caught** while this process runs its program, to pass on to the
@@ -781,9 +879,7 @@ impl Catching {
 
     /// The signal caught since last asked, if any.
     fn take(&self) -> Option<i32> {
-        i32::try_from(self.caught.swap(0, Ordering::SeqCst))
-            .ok()
-            .filter(|signal| *signal != 0)
+        taken(&self.caught)
     }
 }
 
@@ -793,6 +889,67 @@ impl Drop for Catching {
             signal_hook::low_level::unregister(id);
         }
     }
+}
+
+/// How often [`Watching`] looks for a signal: well within the 500 ms a chat's end gives what the
+/// chat started, between its hangup and its kill.
+const LOOKS_FOR_A_SIGNAL_EVERY: Duration = Duration::from_millis(50);
+
+/// **What ends a build that still waits for its slot, on a signal** (#10468): the signal is
+/// caught, so the build can say it was ended before it ends by it, wherever its asking is
+/// (reading, connecting, or between two tries). Dropped as the wait ends, it leaves a signal it
+/// has not taken to [`waited`].
+struct Watching {
+    over: Arc<AtomicBool>,
+    looking: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Watching {
+    /// None where no thread starts: a signal is then passed on once the wait is over.
+    fn start(catching: &Catching, label: Label) -> Option<Watching> {
+        let over = Arc::new(AtomicBool::new(false));
+        let (caught, done) = (Arc::clone(&catching.caught), Arc::clone(&over));
+        let began = Instant::now();
+        let looking = std::thread::Builder::new()
+            .name("purlis-build-slot-signals".into())
+            .spawn(move || {
+                while !done.load(Ordering::SeqCst) {
+                    if let Some(signal) = taken(&caught) {
+                        let _ = writeln!(
+                            std::io::stderr(),
+                            "{}, while it waited for a build slot: it never started. {}",
+                            ended_by(label, signal, began.elapsed()),
+                            sent_by(signal)
+                        );
+                        let _ = signal_hook::low_level::emulate_default_handler(signal);
+                        std::process::exit(Ended::Signalled(signal).code());
+                    }
+                    std::thread::park_timeout(LOOKS_FOR_A_SIGNAL_EVERY);
+                }
+            })
+            .ok()?;
+        Some(Watching {
+            over,
+            looking: Some(looking),
+        })
+    }
+}
+
+impl Drop for Watching {
+    fn drop(&mut self) {
+        self.over.store(true, Ordering::SeqCst);
+        if let Some(looking) = self.looking.take() {
+            looking.thread().unpark();
+            let _ = looking.join();
+        }
+    }
+}
+
+/// The signal in `caught`, taken from it, if any.
+fn taken(caught: &AtomicUsize) -> Option<i32> {
+    i32::try_from(caught.swap(0, Ordering::SeqCst))
+        .ok()
+        .filter(|signal| *signal != 0)
 }
 
 /// One run of the program: the build half, slotted, or `cargo run`'s run half.
@@ -824,6 +981,9 @@ fn spawned(
     catching: Option<&Catching>,
     say: &mut dyn FnMut(&str),
 ) -> Ended {
+    let still = half
+        .slotted
+        .then_some((build.label, build.still_runs_every));
     let below = if half.slotted && runnable(&build.program) {
         crate::background::below_the_window(
             crate::background::Platform::this(),
@@ -837,7 +997,7 @@ fn spawned(
         let stdout = half.stdout.as_ref().and_then(|file| file.try_clone().ok());
         prepared(&mut lowered, &half, stdout);
         if let Ok(child) = crate::forklock::spawn(&mut lowered) {
-            return waited(child, catching);
+            return waited(child, catching, still, say);
         }
     }
     let mut command = Command::new(&build.program);
@@ -845,7 +1005,7 @@ fn spawned(
     let stdout = half.stdout.take();
     prepared(&mut command, &half, stdout);
     match crate::forklock::spawn(&mut command) {
-        Ok(child) => waited(child, catching),
+        Ok(child) => waited(child, catching, still, say),
         Err(err) => {
             say(&format!(
                 "purlis: {} did not start: {err}",
@@ -903,27 +1063,41 @@ fn prepared(command: &mut Command, half: &Half<'_>, stdout: Option<std::fs::File
 }
 
 /// How `child`, the program of one half, ended, waited for; with `catching`, each signal this
-/// process alone is sent is passed on to it.
-fn waited(mut child: std::process::Child, catching: Option<&Catching>) -> Ended {
+/// process alone is sent is passed on to it, and with `still`, its label and a span, `say` is told
+/// once every span that it still runs.
+fn waited(
+    mut child: std::process::Child,
+    catching: Option<&Catching>,
+    still: Option<(Label, Duration)>,
+    say: &mut dyn FnMut(&str),
+) -> Ended {
     use std::os::unix::process::ExitStatusExt as _;
-    let status = match catching {
-        None => child.wait(),
-        Some(catching) => {
-            let program = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
-            loop {
-                match child.try_wait() {
-                    Ok(Some(status)) => break Ok(status),
-                    Ok(None) => {}
-                    Err(err) => break Err(err),
-                }
-                if let Some(signal) = catching.take()
-                    && let Ok(signal) = nix::sys::signal::Signal::try_from(signal)
-                {
-                    let _ = nix::sys::signal::kill(program, signal);
-                }
-                std::thread::sleep(Duration::from_millis(20));
-            }
+    let program = nix::unistd::Pid::from_raw(i32::try_from(child.id()).unwrap_or(i32::MAX));
+    let began = Instant::now();
+    let mut said = began;
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Ok(None) => {}
+            Err(err) => break Err(err),
         }
+        if let Some(signal) = catching.and_then(Catching::take)
+            && let Ok(signal) = nix::sys::signal::Signal::try_from(signal)
+        {
+            let _ = nix::sys::signal::kill(program, signal);
+        }
+        if let Some((label, every)) = still
+            && said.elapsed() >= every
+        {
+            said = Instant::now();
+            say(&format!(
+                "purlis: {} is still running after {}. cargo prints nothing while it compiles one \
+                 large crate, so a quiet log alone does not mean it hangs.",
+                label.as_str(),
+                spoken(began.elapsed())
+            ));
+        }
+        std::thread::sleep(Duration::from_millis(20));
     };
     // A signal that came as the program ended was never passed on: this process ends by it.
     let unpassed = catching.and_then(Catching::take);
