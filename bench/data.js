@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798220776654,
+  "lastUpdate": 1798225437524,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86772,6 +86772,48 @@ window.BENCHMARK_DATA = {
             "value": 101.590624,
             "unit": "ms",
             "extra": "median of 5 runs: 101.438, 101.497, 101.591, 102.177, 102.296 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "836b36617e233c3a3f2f944265e08a6dd827f49b",
+          "message": "Fix main: forklock::status in the read-here spool test (#10474)\n\n* Fix main: forklock::status in the read-here spool test\n\nclippy disallows Command::status in purlis-core, tests included, so the macOS\nleg of one-login-proxy-listener was red after #10417.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPSWYN7D7ZC10HNCQAH6EC3\nPurlis-Persona: steward\n\n* Give the forgeroute job the 12 GB of swap the app's build has\n\nIt compiles purlis_app_lib's tests, the one large rustc of #7200, on the same\n16 GB runner, and was shut down mid-compile with exit 143 twice on #10439.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPSWYN7D7ZC10HNCQAH6EC3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T17:40:01Z",
+          "tree_id": "b552467aa6b2e3c04003ebfbd80f6bc1367be874",
+          "url": "https://github.com/purlis/purlis/commit/836b36617e233c3a3f2f944265e08a6dd827f49b"
+        },
+        "date": 1798225415599,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5740909999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.557, 0.574, 0.577, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.392229999999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.309, 16.362, 16.392, 16.456, 16.472 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.409606,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.597, 101.169, 101.410, 102.272, 102.431 ms"
           }
         ]
       }
