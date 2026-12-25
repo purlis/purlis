@@ -317,20 +317,22 @@ pub(super) struct Recorded {
     before: Option<Vec<u8>>,
 }
 
-/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet, after what
-/// the file holds, written under `shallow.lock` and renamed into place. Refused where `repo`'s
-/// git folder is not a folder of its own, or the lock is held.
+/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with all its
+/// parents, after what the file holds. A commit held without them is one a refused bundle left
+/// behind, as git keeps what it unpacked (#10411). It is written under `shallow.lock` and renamed
+/// into place. Refused where `repo`'s git folder is not a folder of its own, or the lock is held.
 pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
-    let added: Vec<String> = cut
+    let nothing = Recorded {
+        dir: None,
+        before: None,
+    };
+    let mut added: Vec<&str> = cut
         .iter()
-        .filter(|oid| !holds_commit(repo, oid))
-        .cloned()
+        .map(String::as_str)
+        .filter(|oid| !(holds_commit(repo, oid) && cuts_nothing_in(repo, oid)))
         .collect();
     if added.is_empty() {
-        return Ok(Recorded {
-            dir: None,
-            before: None,
-        });
+        return Ok(nothing);
     }
     let dir = GitDir::open(&repo.join(".git")).map_err(|_| {
         not_allowed(
@@ -340,7 +342,12 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     })?;
     let lock = dir.lock().map_err(not_recorded)?;
     let before = lock.read().map_err(not_recorded)?;
-    let text = joined(before.as_deref(), added.iter().map(String::as_str));
+    let there = String::from_utf8_lossy(before.as_deref().unwrap_or_default()).into_owned();
+    added.retain(|oid| !there.lines().any(|one| one == *oid));
+    if added.is_empty() {
+        return Ok(nothing);
+    }
+    let text = joined(before.as_deref(), added.into_iter());
     lock.commit(Some(&text)).map_err(not_recorded)?;
     Ok(Recorded {
         dir: Some(dir),

@@ -199,6 +199,12 @@ impl<'a> Keeping<'a> {
         }
     }
 
+    /// Whether the last send of the repository at `rel` left its bundle kept (#10411): not one too
+    /// large to keep, nor one that landed.
+    fn is_kept(link: &HostLink, root: &Path, rel: &str) -> bool {
+        Keeping::of(link, root, rel).is_some_and(|kept| kept.store.keeps(kept.whose()))
+    }
+
     /// The bundle to send for `bundle`, carrying `carries`, and its name: the one kept of the
     /// same work, else `bundle`, kept now.
     fn bundle(&self, bundle: &Path, carries: &[String]) -> (PathBuf, Option<resume::Naming>) {
@@ -422,7 +428,7 @@ fn whole_if_refused<T>(
         ..again
     };
     let holds_what_it_said = !first.lacks.iter().any(|oid| have.contains(oid));
-    if cut == Cut::TipsBesideHeld && holds_what_it_said {
+    if cut == Cut::Tips && holds_what_it_said {
         match once(have, Cut::TipsBesideHeld) {
             Err(again) if for_a_base(&again) => {}
             answered => return answered.map_err(and_first),
@@ -748,7 +754,9 @@ pub(crate) fn send_on(
     // A send that leaves out what the runner held last may be refused where the runner no
     // longer holds it: that send is made again, and what the runner held is not known
     // after a send that failed, so the next one asks it ([`have_of`]).
-    let ends_waiters = || true;
+    //
+    // One whose bundle is kept goes on from what the runner has of it, so the next start may land.
+    let ends_waiters = || !Keeping::is_kept(link, root, rel);
     let answered = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), once);
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
@@ -850,6 +858,7 @@ fn send_committed_on(
     forge::first(link, project, root, rel, repo, Some(branch), &mut have);
     let mut budget = budget_of(link);
     let mut carried = Vec::new();
+    // Its bundle is never kept, so the next would begin it again.
     let ends_waiters = || true;
     let held = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), |have, cut| {
         let scratch = scratch()?;
@@ -967,7 +976,8 @@ fn move_clone_on(
     let mut budget = budget_of(link);
     let mut carried = Vec::new();
     // A move's bundle is never cut: its work is taken over by its history.
-    let ends_waiters = || true;
+    // One that waited may send its tip cut, which is far less: ended only where it would not.
+    let ends_waiters = || link.cut() == Cut::Whole;
     let moved = sent_in_its_slot(slot, ends_waiters, &have, Cut::Whole, |have, _| {
         let scratch = scratch()?;
         let into = scratch.path().join("work.bundle");
