@@ -90,8 +90,7 @@ impl Hosting {
                 },
                 no_window: Followed::no_window(),
             },
-            // Not built yet: the tests are seen to fail first (#10351).
-            |one| one.follows && cfg!(any()),
+            |one| one.follows,
             |asked| {
                 Pushed::FollowForAPhone(FollowForAPhone {
                     follow: asked.number,

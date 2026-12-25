@@ -410,9 +410,6 @@ export function follow(
     }
   };
   function open() {
-    // Not built yet: the tests are seen to fail first (#10351).
-    const isBuilt: boolean = false;
-    if (!isBuilt) return;
     if (stream === undefined || left || isOver || shut !== undefined) return;
     isPaged = false;
     clearTimeout(timer);

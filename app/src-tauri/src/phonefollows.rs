@@ -267,10 +267,6 @@ fn follow_masked_by(
     sends: &Sends<'_>,
     mask: &mut dyn FnMut(TakenToFollow, Instant) -> Batch,
 ) {
-    // Not built yet: the tests are seen to fail first (#10351).
-    if cfg!(not(any())) {
-        return;
-    }
     let wakes: Wakes = {
         let following = Arc::downgrade(following);
         Arc::new(move || {

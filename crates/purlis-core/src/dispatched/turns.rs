@@ -1232,8 +1232,6 @@ impl Turns {
         since: Option<&Cursor>,
         generation: u64,
     ) -> Option<TakenToFollow> {
-        // Not built yet: the tests are seen to fail first (#10351).
-        let since = since.filter(|_| false);
         let ring = self.rings.get_mut(&chat).filter(|ring| ring.run == run)?;
         if ring.learned != generation {
             ring.learned = generation;

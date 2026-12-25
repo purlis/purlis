@@ -364,7 +364,7 @@ where
                 }
             }
             Some(id) = on_disk.recv() => {
-                if let Some(taken) = (FromHome::Taken { id }).known_at(0) {
+                if let Some(taken) = (FromHome::Taken { id }).known_at(minor) {
                     write(&mut io, &taken, within).await?;
                 }
             }

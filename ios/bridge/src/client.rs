@@ -970,8 +970,7 @@ impl State {
         let (Some(followed), Some(connection)) = (&self.followed, self.connection.as_mut()) else {
             return Ok(());
         };
-        // Not built yet: the tests are seen to fail first (#10351).
-        if cfg!(not(any())) || (protocol::VERSION.0, connection.minor) < protocol::FOLLOWS {
+        if (protocol::VERSION.0, connection.minor) < protocol::FOLLOWS {
             self.followed = None;
             step.events.push(refused_to_follow());
             return Ok(());
