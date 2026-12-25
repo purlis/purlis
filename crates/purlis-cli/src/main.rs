@@ -1773,7 +1773,14 @@ impl purlis_host::Confine for Confines {
             confining.alone,
             tell,
             askable,
-            stands.clone(),
+            purlis_core::sandbox::hosted::Outliving {
+                stands: stands.clone(),
+                blocked: confining
+                    .again
+                    .as_ref()
+                    .map(|again| again.blocked.to_vec())
+                    .unwrap_or_default(),
+            },
         )
         .inspect_err(|_| {
             if let Some(stands) = &stands {
@@ -1828,6 +1835,10 @@ impl purlis_host::Confining for HeldByServe {
 
     fn now(&self) -> purlis_host::protocol::session::ReachNow {
         self.hosted.now()
+    }
+
+    fn blocked(&self) -> Vec<String> {
+        self.hosted.blocked()
     }
 
     fn give_back(&self, port: u16) -> Result<(), String> {

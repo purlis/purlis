@@ -56,6 +56,9 @@ pub struct Again<'a> {
     pub http: std::os::fd::OwnedFd,
     pub socks: std::os::fd::OwnedFd,
     pub at: &'a Confined,
+    /// What the person had kept blocked there ([`Confining::blocked`]): refused from the first
+    /// connection its proxy takes, as some wait on its listeners already.
+    pub blocked: &'a [String],
 }
 
 /// **Where a confinement's plan was made** (#2445).
@@ -114,6 +117,10 @@ pub trait Confining: Send + Sync + 'static {
     fn change(&self, change: &ReachChange) -> Result<Vec<String>, String>;
     /// What its board of live asks holds now.
     fn now(&self) -> ReachNow;
+    /// Each host, and each service of the machine by its loopback address and port, the person
+    /// kept blocked on its board, for the next host to keep blocked too (#10269). Every one that
+    /// wraps another says the other's: one forgotten here could be reached after a restart.
+    fn blocked(&self) -> Vec<String>;
     /// `port` of the machine, which the host withdrew because no window was left to withdraw
     /// it, is carried again as its plan gave it (#2625): its window took the chat back. Never a
     /// port the window withdrew. Called under the host's state lock, so it does no more than

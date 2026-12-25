@@ -7563,7 +7563,7 @@ impl Planes {
                     {
                         held.turns.program_ended(held.root(), &id, &cwd);
                     }
-                    let changed = hooks::held_board(&board).exited(session, hooks::code_of(&exit));
+                    let changed = hooks::held_board(&board).program_ended(session, &exit);
                     // **Its sub-agents' runs end with its own** (ADR 0076 §6, #1084), in the
                     // end state and for the cause the host knows its run ended by: its own stop,
                     // or the exit status. Never a hook line, which the chat writes. Where the

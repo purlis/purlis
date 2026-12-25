@@ -108,6 +108,10 @@ pub trait Channel: Send + Sync + 'static {
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
     fn forget(&self, number: u32);
+    /// **Chat `number`, said to run on from the last host ([`Hear::left_running`]), did not**
+    /// (#10269): it ended with that host. A line for it is not read from now on, and what it
+    /// recorded of its turns stays, as it does for any chat that ended and was not closed.
+    fn did_not_run_on(&self, _number: u32) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.

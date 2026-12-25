@@ -43,7 +43,12 @@ static HELD: std::sync::LazyLock<Credentials> =
 
 /// What a service manager keeps, kept by this test.
 #[derive(Clone, Default)]
-struct Store(Arc<Mutex<HashMap<String, OwnedFd>>>, Option<usize>);
+struct Store(
+    Arc<Mutex<HashMap<String, OwnedFd>>>,
+    Option<usize>,
+    /// Whether it takes its time over what is written down.
+    Arc<AtomicBool>,
+);
 
 impl Store {
     fn names(&self) -> Vec<String> {
@@ -74,6 +79,9 @@ impl Store {
 
 impl Keep for Store {
     fn keep(&self, name: &str, what: OwnedFd) -> std::io::Result<()> {
+        if self.2.load(Ordering::SeqCst) && name.contains("state-") {
+            std::thread::sleep(Duration::from_millis(300));
+        }
         self.0.lock().unwrap().insert(name.to_owned(), what);
         Ok(())
     }
@@ -167,6 +175,11 @@ impl Channel for Hooks {
     fn forget(&self, number: u32) {
         self.say(format!("{number} is forgotten"));
     }
+
+    fn did_not_run_on(&self, number: u32) {
+        self.say(format!("{number} did not run on"));
+    }
+
     fn replied(&self, _id: u64, _reply: serde_json::Value) {}
 }
 
@@ -402,9 +415,10 @@ async fn it_runs_on_in_the_run_it_was_in() {
     assert!(next.hooks.said()[0].contains("runs on as run-2"));
 }
 
-/// The channel is told only of a chat that runs, so it lets go of what one that ended left.
+/// The channel is told only of a chat that runs, so it is told where one did not after all: as
+/// ended, and never as closed, which takes its turns with it.
 #[tokio::test]
-async fn a_chat_that_cannot_run_on_is_forgotten_by_its_projects_hooks() {
+async fn a_chat_that_cannot_run_on_is_told_to_its_projects_hooks_as_ended_and_not_as_closed() {
     let service = Service::new();
     let last = service.host();
     let window = service.window(&last).await;
@@ -415,7 +429,8 @@ async fn a_chat_that_cannot_run_on_is_forgotten_by_its_projects_hooks() {
     assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
 
     let said = next.hooks.said();
-    assert_eq!(said.last().unwrap(), "1 is forgotten", "{said:?}");
+    assert_eq!(said.last().unwrap(), "1 did not run on", "{said:?}");
+    assert!(!said.contains(&"1 is forgotten".to_owned()), "{said:?}");
 
     let service = Service::new();
     let last = service.host();
@@ -452,6 +467,32 @@ async fn nothing_runs_on_while_every_agent_is_stopped() {
 
     let next = service.host();
     let settled = next.hosting.take_over_from_the_last_host();
+
+    assert_eq!(settled, 1);
+    assert_eq!(next.runs.ended_left().len(), 1);
+    assert!(next.runs.taken_over().is_empty());
+    assert_eq!(service.store.names(), [""; 0]);
+}
+
+/// `purlis stop --all` while no host ran, which the host's own switch does not say.
+struct StoppedElsewhere;
+
+impl purlis_host::StopsElsewhere for StoppedElsewhere {
+    fn last_stop(&self) -> Option<String> {
+        Some("a stop".into())
+    }
+}
+
+#[tokio::test]
+async fn nothing_runs_on_past_a_stop_written_while_no_host_ran() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+
+    let next = service.host();
+    let hosting = next.hosting.clone().heeding(StoppedElsewhere);
+    let settled = hosting.take_over_from_the_last_host();
 
     assert_eq!(settled, 1);
     assert_eq!(next.runs.ended_left().len(), 1);
@@ -548,6 +589,70 @@ async fn what_was_allowed_for_one_attempt_is_not_allowed_again() {
     next.hosting.take_over_from_the_last_host();
 
     assert!(!next.confines.seen()[0].changes.contains(&change));
+}
+
+/// Before its proxy takes a connection, as some wait on its listeners already.
+#[tokio::test]
+async fn a_host_kept_blocked_is_kept_blocked_as_its_confinement_stands_again() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    confine(&window).await;
+    window
+        .start_program(a_confined_chat("run-1"))
+        .await
+        .unwrap();
+    window
+        .call(Command::ChangeReach {
+            confinement: CONFINEMENT.into(),
+            change: ReachChange::KeepBlocked {
+                host: "evil.example".into(),
+            },
+        })
+        .await
+        .expect("kept blocked");
+
+    let next = service.host();
+    next.hosting.take_over_from_the_last_host();
+    assert_eq!(next.confines.seen()[0].blocked, ["evil.example"]);
+
+    let after = service.host();
+    after.hosting.take_over_from_the_last_host();
+    assert_eq!(
+        after.confines.seen()[0].blocked,
+        ["evil.example"],
+        "and past a second restart"
+    );
+}
+
+/// The host may be killed the moment it has answered.
+#[tokio::test]
+async fn a_change_is_kept_before_the_window_is_told_it_was_made() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    confine(&window).await;
+    window
+        .start_program(a_confined_chat("run-1"))
+        .await
+        .unwrap();
+    let change = |change| Command::ChangeReach {
+        confinement: CONFINEMENT.into(),
+        change,
+    };
+    service.store.2.store(true, Ordering::SeqCst);
+
+    window
+        .call(change(ReachChange::KeepBlocked {
+            host: "evil.example".into(),
+        }))
+        .await
+        .expect("kept blocked");
+    let next = service.host();
+
+    service.store.2.store(false, Ordering::SeqCst);
+    next.hosting.take_over_from_the_last_host();
+    assert_eq!(next.confines.seen()[0].blocked, ["evil.example"]);
 }
 
 #[tokio::test]

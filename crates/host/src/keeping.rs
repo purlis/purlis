@@ -15,10 +15,10 @@
 //! secrets (a chat's hook token, its prompt key), and no file ever has them.
 
 use std::collections::HashMap;
-use std::io::{IoSlice, Write};
+use std::io::{IoSlice, Read, Write};
 use std::os::fd::{AsRawFd, OwnedFd, RawFd};
 use std::os::unix::fs::FileExt;
-use std::os::unix::net::UnixDatagram;
+use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use nix::sys::socket::{ControlMessage, MsgFlags, UnixAddr, sendmsg};
@@ -28,6 +28,9 @@ const FIRST: RawFd = 3;
 
 /// The most of what a last host wrote down for one program that is read.
 pub(crate) const READ_AT_MOST: u64 = 16 * 1024 * 1024;
+
+/// How long the service manager is waited on to say it has taken what it was told.
+const TAKEN_WITHIN: std::time::Duration = std::time::Duration::from_secs(5);
 
 /// The longest name a descriptor is kept under (`sd_pid_notify_with_fds(3)`).
 const LONGEST_NAME: usize = 255;
@@ -48,6 +51,11 @@ pub trait Keep: Send + Sync + 'static {
     fn let_go(&self, name: &str);
     /// How many it keeps at once: one more is dropped without a word.
     fn most(&self) -> usize;
+    /// **Returns once everything said so far has been taken**, or why that is not known. One
+    /// that takes each as it is said has nothing to wait for.
+    fn has_taken_it(&self) -> std::io::Result<()> {
+        Ok(())
+    }
     /// `whole`, for [`Self::keep`]: what [`read`] reads back.
     fn written(&self, whole: &[u8]) -> std::io::Result<OwnedFd> {
         written(whole)
@@ -115,6 +123,22 @@ impl Keep for ServiceManager {
 
     fn most(&self) -> usize {
         self.most
+    }
+
+    /// systemd reads what it is told in order, and lets go of what comes with a `BARRIER=1` as it
+    /// reads that (`sd_notify_barrier(3)`), which closes the other end of it here. What a process
+    /// said and systemd had not read as it ended may be dropped, as it is no service's any more.
+    fn has_taken_it(&self) -> std::io::Result<()> {
+        let (mut here, there) = UnixStream::pair()?;
+        self.say("BARRIER=1", &[there.as_raw_fd()])?;
+        drop(there);
+        here.set_read_timeout(Some(TAKEN_WITHIN))?;
+        match here.read(&mut [0])? {
+            0 => Ok(()),
+            _ => Err(std::io::Error::other(
+                "its service manager answered a barrier",
+            )),
+        }
     }
 }
 
@@ -248,6 +272,34 @@ mod tests {
         for bad in ["", "a\nFDSTOREREMOVE=1", "a:b", "a b", &"a".repeat(256)] {
             assert!(named(bad).is_err(), "{bad:?}");
         }
+    }
+
+    /// #10269: a host killed as soon as it answered a change must have had it kept.
+    #[test]
+    fn it_waits_until_the_service_manager_has_read_what_it_was_told() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = folder.path().join("notify");
+        let manager = UnixDatagram::bind(&at).unwrap();
+        let host = ServiceManager {
+            from: UnixDatagram::unbound().unwrap(),
+            to: at.display().to_string(),
+            most: 2,
+        };
+        let read = std::sync::Arc::new(AtomicBool::new(false));
+        let reads = std::sync::Arc::clone(&read);
+        let reading = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            let mut bytes = [0; 256];
+            reads.store(true, Ordering::SeqCst);
+            // Read with no room for what came with it, which the system then closes.
+            let long = manager.recv(&mut bytes).unwrap();
+            bytes[..long].to_vec()
+        });
+
+        host.has_taken_it().unwrap();
+
+        assert!(read.load(Ordering::SeqCst), "it did not wait");
+        assert_eq!(reading.join().unwrap(), b"BARRIER=1");
     }
 
     /// Against a socket a test reads as systemd reads its own.

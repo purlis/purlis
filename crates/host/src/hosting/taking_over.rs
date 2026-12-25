@@ -137,6 +137,8 @@ struct LeftConfined {
     unheld: Vec<u16>,
     at: Confined,
     now: session::ReachNow,
+    /// What the person kept blocked ([`Confining::blocked`]).
+    blocked: Vec<String>,
 }
 
 /// A program the last host left running, read back and found to run still.
@@ -297,6 +299,7 @@ impl Hosting {
             // What the person allowed for one attempt is held in memory alone, and a host
             // started again forgets it (Q278): written down, it could be used twice.
             left.now.next.clear();
+            left.blocked = confining.blocked();
         }
         let mut whole = whole(&left, &running.drawn(history == History::All))?;
         if whole.len() as u64 > crate::keeping::READ_AT_MOST {
@@ -316,6 +319,12 @@ impl Hosting {
         keeping.keep(&now, kept, usize::from(before.is_none()))?;
         if let Some(before) = written.insert(program.to_owned(), Written { name: now, says }) {
             keeping.let_go(&before.name);
+        }
+        // Said and not yet read, it could be lost with this host.
+        if let Err(why) = keeping.keep.has_taken_it() {
+            crate::say(&format!(
+                "what program {program} is now was handed over, and not said to be kept: {why}"
+            ));
         }
         Ok(())
     }
@@ -352,6 +361,7 @@ impl Hosting {
             unheld: held.unheld.clone(),
             at: held.confining.confined(),
             now: session::ReachNow::default(),
+            blocked: Vec::new(),
         });
         let channel = state
             .projects
@@ -499,7 +509,7 @@ impl Hosting {
     }
 
     /// `started` was to be taken back and could not be, and is settled: its project's channel,
-    /// told it runs, lets go of it.
+    /// told it runs, is told it does not. It ended and was not removed, so its turns stay.
     pub(super) fn is_not_taken_back(&self, started: &Started) {
         let at = HeldAt {
             project: started.project.clone(),
@@ -511,7 +521,7 @@ impl Hosting {
             .get(&at)
             .and_then(|held| held.channel.clone());
         if let Some(channel) = channel {
-            channel.forget(started.number);
+            channel.did_not_run_on(started.number);
         }
     }
 
@@ -711,6 +721,7 @@ impl Hosting {
                     http,
                     socks,
                     at: &left.at,
+                    blocked: &left.blocked,
                 }),
             },
             tell,
@@ -719,7 +730,9 @@ impl Hosting {
         for port in &left.confine.plan.withdrawn {
             confining.change(&session::ReachChange::WithdrawPort { port: *port })?;
         }
-        // One it does not take is asked about again, as any host not allowed is.
+        // One it does not take is asked about again, as any host not allowed is. After what is
+        // kept blocked, which stands already: an Allow ends only a block it covers whole, and one
+        // that did was the later answer.
         for allowed in &left.now.allowed_live {
             let _ = confining.change(&session::ReachChange::Allow {
                 host: allowed.host.clone(),

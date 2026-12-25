@@ -883,12 +883,11 @@ impl KeptBoard {
     /// that ends is the last thing the chats above it may have waited on, and a chat that ends is
     /// what its tasks' turns waited on.
     pub fn ended(&self, number: u32, exit: &session::Exit) {
-        let code = match exit {
-            session::Exit::Code(code) => i32::try_from(*code).ok(),
-            // A signal leaves no code behind, and it is not a clean end.
-            session::Exit::Signal(_) => None,
+        let exit = match exit {
+            session::Exit::Code(code) => crate::session::Exit::Code(*code),
+            session::Exit::Signal(signal) => crate::session::Exit::Signal(signal.clone()),
         };
-        self.board().exited(number, code);
+        self.board().program_ended(number, &exit);
         self.runs_here_no_more(number);
         self.settle();
     }
@@ -1275,6 +1274,35 @@ impl TurnsBegun {
     }
 }
 
+impl HookChannel {
+    /// Chat `number` runs here no more: a line for it is not read from now on, and what it
+    /// spooled is recorded.
+    fn hears_no_more_of(&self, number: u32) {
+        self.board.runs_here_no_more(number);
+        self.relaying.commits_nowhere(number);
+        self.tokens.forget(number);
+        self.begun.forget(number);
+        crate::hostedchats::forget(&self.root, number);
+        // And where its window closed it before it ended.
+        crate::forge::apptoken::chat_ended(&self.root, number);
+        self.relaying.chat_went(number);
+        // What it spooled is recorded and its keys dropped, off the host's runtime: a drain
+        // makes each line durable (V99i, #2003).
+        let (socket, root, log) = (self.socket.clone(), self.root.clone(), self.log.clone());
+        let drained = std::thread::Builder::new()
+            .name("purlisd-spool-ended".into())
+            .spawn(move || {
+                spool_ended(&socket, &root, log.recorder().as_deref(), number);
+            });
+        if let Err(why) = drained {
+            host_says(&format!(
+                "chat {number}'s hook spool was not drained as it was closed ({why}); it is \
+                 drained at the next hold of its project"
+            ));
+        }
+    }
+}
+
 impl purlis_host::Channel for HookChannel {
     fn report_to(&self, number: u32) -> Result<session::Reporting, String> {
         let token = self.tokens.issue(number).map_err(|why| why.to_string())?;
@@ -1325,32 +1353,18 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn forget(&self, number: u32) {
-        self.board.runs_here_no_more(number);
-        self.relaying.commits_nowhere(number);
-        self.tokens.forget(number);
-        self.begun.forget(number);
         // Its turns' refs go with it (#5427).
         if let Some(turns) = &self.turns {
             turns.removed(number);
         }
-        crate::hostedchats::forget(&self.root, number);
-        // And where its window closed it before it ended.
-        crate::forge::apptoken::chat_ended(&self.root, number);
-        self.relaying.chat_went(number);
-        // What it spooled is recorded and its keys dropped, off the host's runtime: a drain
-        // makes each line durable (V99i, #2003).
-        let (socket, root, log) = (self.socket.clone(), self.root.clone(), self.log.clone());
-        let drained = std::thread::Builder::new()
-            .name("purlisd-spool-ended".into())
-            .spawn(move || {
-                spool_ended(&socket, &root, log.recorder().as_deref(), number);
-            });
-        if let Err(why) = drained {
-            host_says(&format!(
-                "chat {number}'s hook spool was not drained as it was closed ({why}); it is \
-                 drained at the next hold of its project"
-            ));
+        self.hears_no_more_of(number);
+    }
+
+    fn did_not_run_on(&self, number: u32) {
+        if let Some(turns) = &self.turns {
+            turns.did_not_run_on(number);
         }
+        self.hears_no_more_of(number);
     }
 
     fn turns_begun(&self, number: u32) -> Option<u64> {

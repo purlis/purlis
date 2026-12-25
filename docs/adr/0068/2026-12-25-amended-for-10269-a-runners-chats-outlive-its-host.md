@@ -25,15 +25,19 @@ be confirmed** (D-10269-7 to D-10269-15).
    the ports it had. Otherwise it is ended and settled as a crash's, as every chat was before. A
    sandboxed chat never runs with part of its sandbox gone: until the next host is there, its
    proxy carries nothing. After that it carries none of the machine's own ports until its window
-   takes the chat back, and a host allowed for one attempt is forgotten (Q278). None is taken
-   back while the kill switch is stopped. *D-10269-10.*
+   takes the chat back, and a host allowed for one attempt is forgotten (Q278). A host the person
+   kept blocked stays blocked from the first connection, and a change of what a chat reaches is
+   answered only once systemd has it. None is taken back while every agent is stopped, by the
+   host's own switch or by a `purlis stop --all` written while no host ran. One that is not taken
+   back keeps its turns, so they can still be undone. *D-10269-10.*
 5. **Only a restart leaves them.** As the host hears `SIGTERM` it asks systemd what the unit's job
    is. A restart leaves the chats, and ends each browser. A stop, a remove, the machine going down
    and any answer it cannot read end them as a quit (#6700). *D-10269-11.*
 6. **A chat that ran on has no exit code to read**, as only a program's parent is told it. Its run
    ends `completed` where its session said first that it was over, and `failed` otherwise, with
    the code recorded as `lost` (V27b). A window is told "exit code not known" where a signal's
-   name goes, so the session protocol keeps its version. *D-10269-12.*
+   name goes, so the session protocol keeps its version, and shows the chat as done or failed by
+   the same rule. *D-10269-12.*
 7. **The hook socket is bound again, not kept.** A sandbox lets a chat reach it by its path, and a
    hook that finds nobody there spools its line, which the next host records under the chat's run.
    *D-10269-13.*

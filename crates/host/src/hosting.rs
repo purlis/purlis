@@ -1615,6 +1615,19 @@ impl Hosting {
         }
     }
 
+    /// Whether every agent is stopped, by this host's own switch or by a stop written elsewhere
+    /// (`purlis stop --all`), which it may not have looked at yet: one written while no host ran
+    /// is in no switch of its own.
+    #[cfg(target_os = "linux")]
+    fn is_stopped_anywhere(&self) -> bool {
+        self.inner.switch.is_stopped()
+            || self
+                .inner
+                .elsewhere
+                .get()
+                .is_some_and(|stops| stops.last_stop().is_some())
+    }
+
     /// This host writes the event log, and keeps each program's end, with `record` (#2003). Set
     /// once, as the binary builds its host; a second is let go of.
     pub fn recording_with(self, record: impl Record) -> Hosting {
@@ -4446,16 +4459,35 @@ impl Hosting {
 
     /// [`Self::keep_it_again`], for the program that runs in `confinement`.
     fn keep_what_runs_in(&self, confinement: &str) {
-        let runs = self
-            .state()
-            .confinements
-            .get(confinement)
-            .and_then(|held| match &held.owner {
-                Owner::Program(program) => Some(program.clone()),
-                Owner::Link(_) => None,
-            });
-        if let Some(program) = runs {
+        if let Some(program) = self.runs_in(confinement) {
             self.keep_it_again(&program);
+        }
+    }
+
+    /// [`Self::keep_what_runs_in`], returning once it is kept.
+    async fn what_runs_in_is_kept(&self, confinement: &str) {
+        #[cfg(target_os = "linux")]
+        if self.keeps_programs()
+            && let Some(program) = self.runs_in(confinement)
+        {
+            let hosting = self.clone();
+            let kept =
+                tokio::task::spawn_blocking(move || hosting.keep_as_it_is_now(&program)).await;
+            if let Err(why) = kept {
+                crate::say(&format!(
+                    "what changed in confinement {confinement} was not kept: {why}"
+                ));
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        let _ = confinement;
+    }
+
+    /// The program that runs in `confinement`, where one does.
+    fn runs_in(&self, confinement: &str) -> Option<String> {
+        match &self.state().confinements.get(confinement)?.owner {
+            Owner::Program(program) => Some(program.clone()),
+            Owner::Link(_) => None,
         }
     }
 
@@ -4748,6 +4780,9 @@ impl Confining for HoldingToo {
     }
     fn now(&self) -> session::ReachNow {
         self.confining.now()
+    }
+    fn blocked(&self) -> Vec<String> {
+        self.confining.blocked()
     }
     fn give_back(&self, port: u16) -> Result<(), String> {
         self.confining.give_back(port)
@@ -5573,7 +5608,9 @@ impl session::Host for Hosting {
                     }
                     not_started(why)
                 })?;
-                self.keep_what_runs_in(&confinement);
+                // Before it is answered: a host killed after that must not leave the next one a
+                // port or a host the window was told is gone.
+                self.what_runs_in_is_kept(&confinement).await;
                 Ok(Answer::ReachChanged { retry })
             }
             Command::ReachOf { confinement } => {
@@ -6409,7 +6446,7 @@ impl Hosting {
         // Nothing runs while every agent is stopped: a stop its host did not live to finish is
         // finished here.
         #[cfg(target_os = "linux")]
-        let takes_back = self.keeps_programs() && !self.inner.switch.is_stopped();
+        let takes_back = self.keeps_programs() && !self.is_stopped_anywhere();
         #[cfg(target_os = "linux")]
         let mut ready = if takes_back {
             self.ready_to_take_back(&left)

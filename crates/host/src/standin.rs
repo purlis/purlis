@@ -491,6 +491,8 @@ pub struct Confinement {
     pub alone: Vec<u16>,
     /// Where the last host's stood, where this one stands on its listeners again (#10269).
     pub again: Option<Confined>,
+    /// What it was started with kept blocked, for one started where another stood.
+    pub blocked: Vec<String>,
     pub changes: Vec<ReachChange>,
     /// Each port the host gave back to it, in order (#2625).
     pub given_back: Vec<u16>,
@@ -699,6 +701,11 @@ impl crate::confining::Confine for StandInConfines {
             planned: confining.planned,
             alone: confining.alone.to_vec(),
             again: confining.again.as_ref().map(|again| again.at.clone()),
+            blocked: confining
+                .again
+                .as_ref()
+                .map(|again| again.blocked.to_vec())
+                .unwrap_or_default(),
             changes: Vec::new(),
             given_back: Vec::new(),
             given_back_after: Vec::new(),
@@ -775,6 +782,16 @@ impl Confining for StandInConfining {
             one.given_back_after.push(one.changes.len());
         });
         Ok(())
+    }
+
+    fn blocked(&self) -> Vec<String> {
+        self.all.with(&self.id, |one| {
+            let kept = one.changes.iter().filter_map(|change| match change {
+                ReachChange::KeepBlocked { host } => Some(host.clone()),
+                _ => None,
+            });
+            one.blocked.iter().cloned().chain(kept).collect()
+        })
     }
 
     fn now(&self) -> ReachNow {
