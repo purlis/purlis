@@ -722,7 +722,7 @@ fn a_clone_the_runner_made_is_never_made_over_a_folder_here() {
         ],
     );
     assert!(
-        matches!(refused, Err(Refused::NotAllowed(_))),
+        matches!(refused, Err(Refused::MissingBase { .. })),
         "{refused:?}"
     );
     assert!(
