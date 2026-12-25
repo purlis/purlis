@@ -1388,7 +1388,7 @@ pub fn compose_ready(
         ready.sandbox = ready
             .sandbox
             .take()
-            .map(|applied| applied.with_project_tools(&machine, &cwd));
+            .map(|applied| applied.with_project_tools(&machine, &cwd, &ready.program));
     }
     let persona = persona_of(&ready.env, root);
     let sandbox = ready.sandbox.as_ref();

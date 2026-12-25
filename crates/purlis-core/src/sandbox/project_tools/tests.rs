@@ -96,7 +96,7 @@ impl Host {
         let Decided::Sandboxed(applied) = decided else {
             panic!("not sandboxed: {decided:?}");
         };
-        applied.with_project_tools(&machine, cwd)
+        applied.with_project_tools(&machine, cwd, "/opt/harness/bin/codex")
     }
 
     fn cache_home(&self) -> PathBuf {
@@ -328,25 +328,34 @@ fn a_mise_a_chat_could_have_written_is_not_used() {
     let mise = host.installs("mise", "mise");
     let bin = host.installed.join("bin");
     let search = [bin.clone()];
-    assert_eq!(mise_in(&search, &[]), Some(mise.clone()));
+    assert_eq!(mise_in(&search, &[]), Ok(mise.clone()));
     assert_eq!(
         mise_in(&search, std::slice::from_ref(&bin)),
-        None,
+        Err(WhyNot::InAChatsReach(mise.clone())),
         "in its folders"
     );
 
     mode(&mise, 0o775);
-    assert_eq!(mise_in(&search, &[]), None, "its group writes it");
+    let others = Err(WhyNot::WrittenByOthers(mise.clone()));
+    assert_eq!(mise_in(&search, &[]), others, "its group writes it");
     mode(&mise, 0o755);
     mode(&bin, 0o777);
-    assert_eq!(mise_in(&search, &[]), None, "anyone writes its folder");
+    assert_eq!(mise_in(&search, &[]), others, "anyone writes its folder");
     mode(&bin, 0o755);
 
     let real = host.clone_folder().join("mise");
     std::fs::copy(&mise, &real).unwrap();
     std::fs::remove_file(&mise).unwrap();
     std::os::unix::fs::symlink(&real, &mise).unwrap();
-    assert_eq!(mise_in(&search, &[host.root()]), None, "a link into them");
+    assert!(
+        matches!(
+            mise_in(&search, &[host.root()]),
+            Err(WhyNot::InAChatsReach(_))
+        ),
+        "a link into them"
+    );
+    std::fs::remove_file(&mise).unwrap();
+    assert_eq!(mise_in(&search, &[]), Err(WhyNot::NoMise));
 }
 
 #[test]
@@ -395,4 +404,125 @@ fn a_declared_name_never_stands_in_for_a_shell_git_or_purlis() {
         declared(&host.root(), &clone).unwrap().commands,
         ["mise", "prettier", "rg"]
     );
+}
+
+/// A chat whose clone declares Node, on a machine whose own `node` says `host-node` and whose mise
+/// is `script`.
+fn with_a_mise(script: &str) -> (Host, PathBuf, ProjectTools) {
+    let host = Host::with(FULL);
+    let mise = host.installs("mise", "mise");
+    std::fs::write(&mise, script).unwrap();
+    host.installs("node", "host-node");
+    std::fs::write(
+        host.clone_folder().join("mise.toml"),
+        "[tools]\nnode = \"24\"\n",
+    )
+    .unwrap();
+    let tools = held(&host.chat_in(&host.clone_folder()));
+    (host, mise, tools)
+}
+
+/// The first use installs what is missing, in words, and a later one does not.
+#[test]
+fn a_missing_tool_is_installed_once_and_then_run() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\ncase $1 in\nwhich) [ -e \"$TMPDIR/installed\" ] ;;\n\
+         install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) echo \"mise:$*\" ;;\nesac\n",
+    );
+    let (out, err) = said(&host.runs(&tools, "node a; node b"));
+    assert_eq!(out, "mise:exec -- node a\nmise:exec -- node b\n", "{err}");
+    assert_eq!(err.matches("installing").count(), 1, "{err}");
+}
+
+/// An install that cannot be had is never another version unsaid.
+#[test]
+fn an_install_that_fails_is_said_and_the_machines_own_is_run() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\necho refused >&2\nexit 1\n");
+    let (out, err) = said(&host.runs(&tools, "node a"));
+    assert_eq!(out, "host-node:a\n");
+    assert!(
+        err.contains("refused") && err.contains("could not install"),
+        "{err}"
+    );
+}
+
+/// An upgrade of the machine's mise may take away the one a running chat was given.
+#[test]
+fn a_mise_that_goes_while_the_chat_runs_leaves_it_the_machines_own() {
+    let (host, mise, tools) = with_a_mise("#!/bin/sh\n");
+    std::fs::remove_file(mise).unwrap();
+    let (out, err) = said(&host.runs(&tools, "node a"));
+    assert_eq!(out, "host-node:a\n");
+    assert!(err.contains("no mise"), "{err}");
+}
+
+/// A harness that is a script of Node's is not run on the Node its project declares.
+#[test]
+fn the_harness_itself_runs_on_the_machines_own() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\necho \"mise:$*\"\n");
+    let line = "node /opt/harness/bin/codex a; node ./codex";
+    let (out, err) = said(&host.runs(&tools, line));
+    assert_eq!(
+        out, "host-node:/opt/harness/bin/codex a\nmise:exec -- node ./codex\n",
+        "{err}"
+    );
+    assert_eq!(harness_pattern("codex"), "*/'codex'");
+}
+
+/// A mise others may write is not "no mise": installing it again would not help.
+#[test]
+fn a_mise_others_may_write_is_named_with_what_to_run() {
+    let host = Host::with(FULL);
+    let mise = host.installs("mise", "mise");
+    mode(&mise, 0o775);
+    host.installs("node", "host-node");
+    std::fs::write(
+        host.clone_folder().join("mise.toml"),
+        "[tools]\nnode = \"24\"\n",
+    )
+    .unwrap();
+    let tools = held(&host.chat_in(&host.clone_folder()));
+    let (out, err) = said(&host.runs(&tools, "node a"));
+    assert_eq!(out, "host-node:a\n");
+    let fix = format!("chmod go-w {}", mise.display());
+    assert!(err.contains(&fix), "{err}");
+}
+
+/// mise installs Rust where no chat writes, so the machine's own cargo is left as it was.
+#[test]
+fn rust_is_left_to_the_machines_rustup() {
+    assert!(commands_of("rust").is_empty());
+    assert_eq!(commands_of("npm:@scope/prettier"), ["prettier"]);
+}
+
+/// The shell's own start files may put a version manager first, so Claude Code is told again
+/// before each command, with the persona's tools still before the project's.
+#[test]
+fn claude_code_finds_them_first_after_the_shells_start_files() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\necho \"mise:$*\"\n");
+    let mut env = vec![
+        (
+            crate::sandbox::tools::FIRST_ON_PATH.to_owned(),
+            "/persona/bin".to_owned(),
+        ),
+        (
+            crate::sandbox::tools::CLAUDE_ENV_FILE.to_owned(),
+            "/persona/env.sh".to_owned(),
+        ),
+    ];
+    tools.arm(&mut env);
+    tools.before_each_command(&mut env).expect("written");
+    let files: Vec<&String> = env
+        .iter()
+        .filter(|(key, _)| key == crate::sandbox::tools::CLAUDE_ENV_FILE)
+        .map(|(_, file)| file)
+        .collect();
+    let [file] = files[..] else {
+        panic!("one file: {env:?}")
+    };
+    assert!(Path::new(file).starts_with(host.cache_home().join(OURS)));
+    let line = format!("PATH=/nvm/bin:$PATH; . '{file}'; echo \"$PATH\"");
+    let (out, err) = said(&host.runs(&tools, &line));
+    let first = format!("/persona/bin:{}:/nvm/bin:", tools.bin.display());
+    assert!(out.starts_with(&first), "{out}{err}");
 }

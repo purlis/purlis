@@ -52,10 +52,14 @@ pub struct Declared {
 }
 
 /// Why a chat uses the machine's own tools though its project declares some.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WhyNot {
-    /// The machine has no mise a chat may be handed ([`mise_in`]).
+    /// The machine has no mise on its `PATH`.
     NoMise,
+    /// The mise there is where a chat may write.
+    InAChatsReach(PathBuf),
+    /// The mise there, or its folder, may be written by another account than its owner.
+    WrittenByOthers(PathBuf),
     /// A chat in the basic sandbox has no cache home on Linux (#10320).
     Floor,
     /// The project's sandbox does not have the package registries preset on.
@@ -97,10 +101,9 @@ const COMMANDS: [(&[&str], &[&str]); 16] = [
     (&["node", "nodejs"], &["node", "npm", "npx", "corepack"]),
     (&["python"], &["python", "python3", "pip", "pip3"]),
     (&["go", "golang"], &["go", "gofmt"]),
-    (
-        &["rust"],
-        &["cargo", "rustc", "rustup", "rustfmt", "rustdoc"],
-    ),
+    // None: mise installs Rust with rustup, in cargo's own `bin`, which no chat writes. The
+    // machine's rustup reads the project's `rust-toolchain.toml` itself.
+    (&["rust"], &[]),
     (&["java"], &["java", "javac", "jar"]),
     (&["ruby"], &["ruby", "gem", "bundle", "bundler", "irb"]),
     (&["bun"], &["bun", "bunx"]),
@@ -214,25 +217,28 @@ pub fn declared(root: &Path, cwd: &Path) -> Option<Declared> {
 }
 
 /// **The mise a chat that may write `writable` is handed**: the first in `search`, as its real
-/// file, itself named `mise`. Neither it nor its real file is in a folder the chat writes, and
-/// neither the file nor its folder is writable by its group or by others, or owned by another
-/// account than root and this one. It only ever runs inside a chat's sandbox, so one its owner may
-/// write is taken, as mise's own installer leaves it.
-pub fn mise_in(search: &[PathBuf], writable: &[PathBuf]) -> Option<PathBuf> {
-    let found = crate::programs::find(MISE, search)?;
-    let real = found.canonicalize().ok()?;
-    if real.file_name()? != MISE {
-        return None;
+/// file, itself named `mise`; or why there is none. Neither it nor its real file is in a folder
+/// the chat writes, and neither the file nor its folder is writable by its group or by others, or
+/// owned by another account than root and this one. It only ever runs inside a chat's sandbox, so
+/// one its owner may write is taken, as mise's own installer leaves it.
+pub fn mise_in(search: &[PathBuf], writable: &[PathBuf]) -> Result<PathBuf, WhyNot> {
+    let found = crate::programs::find(MISE, search).ok_or(WhyNot::NoMise)?;
+    let real = found.canonicalize().map_err(|_| WhyNot::NoMise)?;
+    if real.file_name().is_none_or(|name| name != MISE) {
+        return Err(WhyNot::NoMise);
     }
     let inside = |path: &Path| {
         writable
             .iter()
             .any(|dir| path.starts_with(dir) || path.starts_with(super::real(dir)))
     };
-    if inside(&found) || inside(&real) || !owned_here(&real) || !owned_here(real.parent()?) {
-        return None;
+    if inside(&found) || inside(&real) {
+        return Err(WhyNot::InAChatsReach(real));
     }
-    Some(real)
+    if !owned_here(&real) || !real.parent().is_some_and(owned_here) {
+        return Err(WhyNot::WrittenByOthers(real));
+    }
+    Ok(real)
 }
 
 /// Whether `path` is root's or this account's, and nobody else may write it.
@@ -251,11 +257,27 @@ fn owned_here(_path: &Path) -> bool {
 
 impl WhyNot {
     /// Why, as a stand-in says it, and what to do.
-    fn said(self) -> &'static str {
+    fn said(&self) -> String {
         match self {
             Self::NoMise => {
                 "this machine has no mise that purlis can use. Install mise on it and start the \
                  chat again"
+            }
+            Self::InAChatsReach(mise) => {
+                return format!(
+                    "this machine's mise, {}, is where a chat can write. Install mise outside \
+                     the project and the temporary folders and start the chat again",
+                    mise.display()
+                );
+            }
+            Self::WrittenByOthers(mise) => {
+                let folder = mise.parent().unwrap_or(mise);
+                return format!(
+                    "another account can write this machine's mise, {mise}, or its folder. Make \
+                     both yours alone (`chmod go-w {mise} {folder}`) and start the chat again",
+                    mise = mise.display(),
+                    folder = folder.display()
+                );
             }
             Self::Floor => {
                 "a chat in the basic sandbox has no folder to install them in. Turn on the full \
@@ -266,6 +288,23 @@ impl WhyNot {
                  again"
             }
         }
+        .to_owned()
+    }
+}
+
+/// What the first word of an interpreter that runs the harness `program` is, as a shell's `case`
+/// matches it: the program itself, as written and as the kernel names it, or, for one found on the
+/// `PATH`, any file of its name.
+fn harness_pattern(program: &str) -> String {
+    let quoted = super::tunnel::sh_quoted;
+    if !program.contains('/') {
+        return format!("*/{}", quoted(program));
+    }
+    let real = super::real(Path::new(program)).display().to_string();
+    if real == program {
+        quoted(program)
+    } else {
+        format!("{}|{}", quoted(program), quoted(&real))
     }
 }
 
@@ -273,19 +312,25 @@ impl WhyNot {
 const TOLD: &str = "purlis-project-tools.told";
 
 /// **The stand-in for `command`, in the folder `bin`**: with mise, `command` through `mise exec`,
-/// which installs what the folder it is run in declares, if missing; without, a word of why the
-/// first time, and the machine's own.
+/// what the folder it is run in declares installed first where it is missing; without, a word of
+/// why the first time, and the machine's own.
 ///
 /// Its own folder comes off the `PATH` first, so neither mise nor the machine's command finds the
 /// stand-in again. **Then it asks whether it could write itself**: no chat can, so one that can is
 /// outside the sandbox, where nothing of the repository's may run, and it runs the machine's own.
 /// The file is opened to add to it and nothing is added.
-fn stand_in(command: &str, bin: &Path, mise: Result<&Path, WhyNot>) -> String {
+///
+/// **It is the machine's own for the harness itself** (`harness`, the program the chat is): one
+/// installed through npm starts with `#!/usr/bin/env node`, and the Node a project declares is for
+/// its code, not for the harness.
+///
+/// The install is asked for in words, not left to `mise exec`, which passes over a missing tool
+/// where nobody is at a terminal. One that fails is said each time, with the machine's own run: a
+/// chat never gets another version than the declared one unsaid.
+fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNot>) -> String {
     let quoted = |path: &Path| super::tunnel::sh_quoted(&path.display().to_string());
-    let runs = match mise {
-        Ok(mise) if command == MISE => format!("exec {} \"$@\"\n", quoted(mise)),
-        Ok(mise) => format!("exec {} exec -- {command} \"$@\"\n", quoted(mise)),
-        Err(why) => format!(
+    let once = |why: &WhyNot| {
+        format!(
             "told=\"${{TMPDIR:-/tmp}}/{TOLD}\"\n\
              if [ ! -e \"$told\" ]; then\n\
              (: >\"$told\") 2>/dev/null\n\
@@ -297,7 +342,33 @@ fn stand_in(command: &str, bin: &Path, mise: Result<&Path, WhyNot>) -> String {
                  the machine's own {command}.",
                 why.said()
             ))
-        ),
+        )
+    };
+    let runs = match mise {
+        Ok(mise) => {
+            let program = quoted(mise);
+            // Gone while the chat runs, as a package manager's upgrade takes a version's folder.
+            let gone = format!("if [ ! -x {program} ]; then\n{}fi\n", once(&WhyNot::NoMise));
+            if command == MISE {
+                format!("{gone}exec {program} \"$@\"\n")
+            } else {
+                format!(
+                    "{gone}\
+                     if ! {program} which {command} >/dev/null 2>&1; then\n\
+                     if ! {program} install </dev/null >&2; then\n\
+                     echo {} >&2\n\
+                     exec {command} \"$@\"\n\
+                     fi\n\
+                     fi\n\
+                     exec {program} exec -- {command} \"$@\"\n",
+                    super::tunnel::sh_quoted(&format!(
+                        "purlis: mise could not install what this project declares, so this is \
+                         the machine's own {command}, which may be another version."
+                    ))
+                )
+            }
+        }
+        Err(why) => once(why),
     };
     format!(
         "#!/bin/sh\n\
@@ -318,6 +389,10 @@ fn stand_in(command: &str, bin: &Path, mise: Result<&Path, WhyNot>) -> String {
          if (: >>\"$here/{command}\") 2>/dev/null; then\n\
          exec {command} \"$@\"\n\
          fi\n\
+         # The harness's own interpreter is the machine's.\n\
+         case ${{1-}} in\n\
+         {harness}) exec {command} \"$@\" ;;\n\
+         esac\n\
          {runs}",
         here = quoted(bin),
     )
@@ -325,14 +400,21 @@ fn stand_in(command: &str, bin: &Path, mise: Result<&Path, WhyNot>) -> String {
 
 impl ProjectTools {
     /// The stand-ins for `declared` in the cache home `home` of the project at `root`, run through
-    /// `mise` or, where there is none to run, saying why.
-    fn of(home: &Path, root: &Path, declared: &Declared, mise: Result<&Path, WhyNot>) -> Self {
+    /// `mise` or, where there is none to run, saying why; for a chat of the harness `program`.
+    fn of(
+        home: &Path,
+        root: &Path,
+        declared: &Declared,
+        program: &str,
+        mise: Result<&Path, &WhyNot>,
+    ) -> Self {
+        let harness = harness_pattern(program);
         let ours = home.join(OURS);
         let texts = |bin: &Path| -> Vec<(String, String)> {
             declared
                 .commands
                 .iter()
-                .map(|name| (name.clone(), stand_in(name, bin, mise)))
+                .map(|name| (name.clone(), stand_in(name, bin, &harness, mise)))
                 .collect()
         };
         // A folder for each set of stand-ins, named for what they say, so chats whose repositories
@@ -342,13 +424,7 @@ impl ProjectTools {
             .fold(String::new(), |all, (name, text)| {
                 all + &name + "\n" + &text
             });
-        let digest = crate::skills::source::review::sha256(said.as_bytes());
-        let key: String = digest
-            .trim_start_matches("sha256:")
-            .chars()
-            .take(32)
-            .collect();
-        let bin = ours.join(key);
+        let bin = ours.join(digest_of(&said));
         let env = if mise.is_ok() {
             let dir = home.join(DIR);
             let root = super::real(root);
@@ -368,7 +444,12 @@ impl ProjectTools {
             );
             env.into_iter()
                 .map(|(name, value)| (name.to_owned(), value.display().to_string()))
-                .chain([("MISE_YES".to_owned(), "1".to_owned())])
+                .chain([
+                    ("MISE_YES".to_owned(), "1".to_owned()),
+                    // Versions are looked up where the tool itself is had, never at mise's own
+                    // host, which nobody was told of.
+                    ("MISE_USE_VERSIONS_HOST".to_owned(), "0".to_owned()),
+                ])
                 .collect()
         } else {
             Vec::new()
@@ -422,14 +503,70 @@ impl ProjectTools {
             None => env.push((first.to_owned(), bin)),
         }
     }
+
+    /// **Points a Claude Code chat at a file that puts `env`'s first folders first again before
+    /// each command**, after the shell's own start files, which may put a version manager's
+    /// folder before them. In place of the persona's file, whose folder is among them. In the
+    /// cache home, where no chat writes, and named for what it says.
+    pub(super) fn before_each_command(
+        &self,
+        env: &mut Vec<(String, String)>,
+    ) -> Result<(), String> {
+        let Some(folders) = env
+            .iter()
+            .find(|(key, _)| key == super::tools::FIRST_ON_PATH)
+            .map(|(_, folders)| folders.clone())
+        else {
+            return Ok(());
+        };
+        let text = format!(
+            "# Written by purlis as a chat starts (#10270). Claude Code reads this before each\n\
+             # command (CLAUDE_ENV_FILE): the chat's own tools go first, after the shell's start\n\
+             # files. Edits here are overwritten.\n\
+             PATH={}:\"$PATH\"\nexport PATH\n",
+            super::tunnel::sh_quoted(&folders)
+        );
+        let file = self
+            .bin
+            .with_file_name(format!("{}.claude-env.sh", digest_of(&text)));
+        super::caches::write_beside(&file, text.as_bytes(), 0o644).map_err(|err| {
+            format!(
+                "purlis could not write {} for the tools this project declares ({err}), so \
+                 nothing was started.",
+                file.display()
+            )
+        })?;
+        env.retain(|(key, _)| key != super::tools::CLAUDE_ENV_FILE);
+        env.push((
+            super::tools::CLAUDE_ENV_FILE.to_owned(),
+            file.display().to_string(),
+        ));
+        Ok(())
+    }
+}
+
+/// A short name for `text`.
+fn digest_of(text: &str) -> String {
+    crate::skills::source::review::sha256(text.as_bytes())
+        .trim_start_matches("sha256:")
+        .chars()
+        .take(32)
+        .collect()
+}
+
+/// **The folder of the stand-ins of the project at `root` on `machine`**: what a run that is
+/// handed a vault's value takes no program from ([`crate::secrets::brokered`]). A stand-in runs
+/// what the project's own files say, which its chats write.
+pub fn folder_of(machine: &Machine, root: &Path) -> Option<PathBuf> {
+    Some(super::caches::root_of(machine, root)?.join(OURS))
 }
 
 impl super::Applied {
-    /// **This sandbox for a chat in `cwd` on `machine`, a native host, with the tools its project
-    /// declares** ([`self`]). As it was where the project declares none, or there is no data home
-    /// to write a stand-in in.
+    /// **This sandbox for a chat of the harness `program` in `cwd` on `machine`, a native host,
+    /// with the tools its project declares** ([`self`]). As it was where the project declares none,
+    /// or there is no data home to write a stand-in in.
     #[must_use]
-    pub fn with_project_tools(mut self, machine: &Machine, cwd: &Path) -> Self {
+    pub fn with_project_tools(mut self, machine: &Machine, cwd: &Path, program: &str) -> Self {
         let Some(declared) = declared(&self.root, cwd) else {
             return self;
         };
@@ -449,14 +586,16 @@ impl super::Applied {
                 cwd: Some(cwd),
                 ..super::At::default()
             });
-            mise_in(&search, &writes).ok_or(WhyNot::NoMise)
+            mise_in(&search, &writes)
         };
         match &mise {
             Ok(_) => self.each_cache_home(|caches| {
                 let dir = caches.root.join(DIR);
                 // A tool's archive may ship any name a program run later loads, as a crate's may
-                // ([`super::caches::CARGO_UNPACKED`]).
+                // ([`super::caches::CARGO_UNPACKED`]); and mise clones the builders of some tools
+                // into its cache.
                 caches.unpacked.push(dir.join("data"));
+                caches.unpacked.push(dir.join("cache"));
                 caches.trees.push(dir);
             }),
             Err(why) => tracing::warn!(
@@ -468,7 +607,8 @@ impl super::Applied {
             &home,
             &self.root,
             &declared,
-            mise.as_deref().map_err(|why| *why),
+            program,
+            mise.as_deref(),
         )));
         self
     }

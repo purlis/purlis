@@ -5855,6 +5855,9 @@ impl Applied {
         if let Some(tools) = &self.project_tools {
             tools.write().map_err(under)?;
             tools.arm(&mut line.env);
+            if self.harness == crate::harness::Harness::ClaudeCode {
+                tools.before_each_command(&mut line.env).map_err(under)?;
+            }
         }
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
         // first on each command's `PATH` through the one file Claude Code reads before each
