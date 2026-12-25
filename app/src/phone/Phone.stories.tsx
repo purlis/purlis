@@ -18,6 +18,7 @@ import {
   expectFocusInSight,
   expectReadableAtTwiceTheText,
   inAWindow,
+  pictureNow,
   pinnedNow,
   PHONE_BODIES,
   untilFocused,
@@ -689,6 +690,8 @@ export const AnAskSeenAndOneSnoozed: Story = {
  *  right does: each answer is a finger's, and Cancel is the first. */
 export const SnoozingAnAsk: Story = {
   play: async ({ canvas, userEvent }) => {
+    // The sheet is the window's width, so the window is a phone's: a narrow one first.
+    await inAWindow(375, 812);
     const order = canvas.getByRole("row", { name: /^Order page/ });
     order.focus();
     await untilFocused(() => order, "the ask");
@@ -709,13 +712,24 @@ export const SnoozingAnAsk: Story = {
     await waitFor(() =>
       expect(Math.abs(sheet.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThan(1),
     );
-    for (const one of answers)
-      await expect(one.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    for (const one of answers) {
+      const box = one.getBoundingClientRect();
+      await expect(box.height).toBeGreaterThanOrEqual(44);
+      await expect(box.left).toBeGreaterThanOrEqual(0);
+      await expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+      await expect(one.scrollWidth).toBeLessThanOrEqual(one.clientWidth);
+    }
     await userEvent.tab();
     await untilFocused(() => answers[1], "Tab moves to Until tomorrow");
     await userEvent.tab();
     await untilFocused(() => answers[2], "then to For 1 hour");
     expectFocusInSight();
+    // Wide enough for the whole of the story's phone, for its picture.
+    await inAWindow(414, 874);
+    await waitFor(() =>
+      expect(Math.abs(sheet.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThan(1),
+    );
+    await pictureNow();
   },
 };
 
