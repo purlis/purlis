@@ -225,6 +225,15 @@ export const GROUPED: Shown = {
   },
 };
 
+/** `GROUPED` on a home that takes a start from a phone, in both its projects (#9914). */
+export const STARTS: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    projects: (GROUPED.snapshot.projects ?? []).map((one) => ({ ...one, starts: true })),
+  },
+};
+
 export const ROUND_PRICES = "01J9ZQ3V7K8M2N4P6R8T0V2X24";
 export const FOOTER_COLOURS = "01J9ZQ3V7K8M2N4P6R8T0V2X25";
 

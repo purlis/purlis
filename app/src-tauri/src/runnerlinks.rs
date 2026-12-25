@@ -294,6 +294,11 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
 /// for each of its runners, which made every fetch of the pool fail and so no draining runner of
 /// it ever go.
 pub fn draining_to_ask(config: &Path, pool: &str) -> Vec<Result<String, String>> {
+    if purlis_core::runners::host_pools(config)
+        .is_ok_and(|hosts| hosts.iter().any(|host| host.name() == pool))
+    {
+        return crate::nativefollow::draining_to_ask(&here_in(config), pool);
+    }
     // None of that pool drains: a machine with no Docker has nothing to say of it.
     if purlis_core::runners::draining(config)
         .is_ok_and(|draining| draining.iter().all(|kept| kept.pool() != pool))
@@ -494,6 +499,10 @@ fn drains(config_root: &Path, name: &str) -> bool {
         && fresh.iter().any(|kept| kept.link_name() == name)
     {
         return false;
+    }
+    // A native SSH host's older versions do (#10269); the one its pool's new chats start on not.
+    if let Some(stands) = purlis_core::runners::host_runner_stands(config_root, pool, runner) {
+        return stands != purlis_core::runners::Stands::TakesChats;
     }
     match purlis_core::runners::read(config_root) {
         Ok(kept) => !kept

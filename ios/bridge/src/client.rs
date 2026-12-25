@@ -1364,6 +1364,24 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
                 Named::none(),
             ))
         }
+        Doing::StartChat { project, words } => {
+            let shown = view
+                .projects
+                .iter()
+                .find(|one| &one.project == project)
+                .ok_or(NotMade::Gone)?;
+            // An older home says so of no project, and would refuse it.
+            if !shown.starts || words.trim().is_empty() || words.len() > protocol::MOST_WORDS_BYTES
+            {
+                return Err(NotMade::NotOffered);
+            }
+            let place = shown.name.as_deref().unwrap_or("your project");
+            Ok((
+                false,
+                one_line(&format!("Start a chat in {place}: {words}")),
+                Named::none(),
+            ))
+        }
         Doing::Stop { chat, run } => {
             let running = view
                 .chats
@@ -1374,16 +1392,32 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
             }
             Ok((false, String::new(), Named::none()))
         }
+        // It answers nothing: it only sorts what waits, so it needs no unlock.
+        Doing::Mark {
+            project,
+            item,
+            digest,
+            ..
+        } => {
+            let shown = view
+                .asks
+                .iter()
+                .find(|one| &one.ask == item && &one.project == project)
+                .ok_or(NotMade::Gone)?;
+            if &shown.digest != digest {
+                return Err(NotMade::Changed);
+            }
+            Ok((false, String::new(), Named::none()))
+        }
         Doing::RemoveThisPhone {} => Ok((
             false,
             "Remove this phone from your computer".to_owned(),
             Named::none(),
         )),
         // Not offered by this app yet: the home would judge each, and this app draws none.
-        Doing::Reply { .. }
-        | Doing::StartAgain { .. }
-        | Doing::Start { .. }
-        | Doing::Mark { .. } => Err(NotMade::NotOffered),
+        Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } => {
+            Err(NotMade::NotOffered)
+        }
     }
 }
 

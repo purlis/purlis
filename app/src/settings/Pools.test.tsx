@@ -1670,6 +1670,20 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     fingerprint: "SHA256:abc",
   };
 
+  it("says where a signed-out profile is signed in, as a Docker pool does (#10267)", async () => {
+    natives = [BOX];
+    profileAnswers = [[a_profile("work", "signed-out")]];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    const tab = within(detail).getByRole("tab", { name: "Profiles" });
+    await waitFor(() => expect(tab).toHaveAccessibleDescription("1 signed out"));
+    await userEvent.click(tab);
+    const profiles = await within(detail).findByRole("grid", { name: "Profiles on pool box" });
+    expect(
+      within(profiles).getByRole("button", { name: "Sign in: work on pool box" }),
+    ).toBeEnabled();
+  });
+
   it("is listed with where it is, its key and whether it answers", async () => {
     natives = [BOX];
     const group = await poolsPage();
@@ -1677,7 +1691,16 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     expect(within(detail).getByText("ssh://ada@build-box")).toBeInTheDocument();
     expect(within(detail).getByText("SHA256:abc")).toBeInTheDocument();
     expect(await within(detail).findByText("Linked")).toBeInTheDocument();
-    expect(profilesAsked).toEqual([]);
+    // Every rule holds on a newer kernel, so nothing is said of them.
+    expect(within(detail).queryByText("Sandbox")).toBeNull();
+  });
+
+  it("says which sandbox rules are off on an older kernel (#10268)", async () => {
+    natives = [{ ...BOX, rules_off: "Network rules are off: an older kernel." }];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(within(detail).getByText("Sandbox")).toBeInTheDocument();
+    expect(within(detail).getByText("Network rules are off: an older kernel.")).toBeInTheDocument();
   });
 
   it("offers how it is reached in its Settings, to change in place (#10265)", async () => {

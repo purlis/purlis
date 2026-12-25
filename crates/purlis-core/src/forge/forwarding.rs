@@ -285,7 +285,7 @@ fn repos_of(repos: &[Repo]) -> Result<Vec<crate::forgewire::Repo>, crate::forgew
 
 /// A new private folder for a chat's doors in `root`, named as the desktop names a run's,
 /// `<pid>-<random>`.
-fn private_run_dir(root: &Path) -> io::Result<PathBuf> {
+pub(super) fn private_run_dir(root: &Path) -> io::Result<PathBuf> {
     use std::os::unix::fs::DirBuilderExt;
     let mut bytes = [0u8; 4];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;

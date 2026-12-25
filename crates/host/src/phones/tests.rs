@@ -135,13 +135,14 @@ impl Record for Log {
                 device,
                 act,
                 on,
+                unnamed,
                 choice,
                 outcome,
                 ..
             } => format!(
                 "{device} {act} {} {} {:?}",
                 choice.map_or("-", crate::Choice::word),
-                on.unwrap_or("-"),
+                on.unwrap_or(if *unnamed { "unnamed" } else { "-" }),
                 outcome.class()
             ),
             PhoneEvent::Refused {
@@ -427,6 +428,17 @@ impl OnThePhone {
                     assert_eq!(class, outcome.class());
                     return outcome;
                 }
+                Some(_) => {}
+                None => panic!("the link ended before the outcome"),
+            }
+        }
+    }
+
+    /// The next outcome from the home, whichever act it is of.
+    async fn next_outcome(&mut self) -> Outcome {
+        loop {
+            match self.hears().await {
+                Some(FromHome::Acted { acted, .. }) => return acted.outcome,
                 Some(_) => {}
                 None => panic!("the link ended before the outcome"),
             }
@@ -2198,8 +2210,443 @@ async fn a_phone_is_shown_what_the_window_says_the_chats_tab_shows_each_chat_nam
         [purlis_client_protocol::ProjectShown {
             project: PROJECT.into(),
             name: Some("purlis".into()),
+            starts: true,
         }]
     );
+}
+
+/// The phone's start of a chat in the project the window shows, on `words`.
+fn a_chat_started_on(words: &str) -> Doing {
+    Doing::StartChat {
+        project: PROJECT.into(),
+        words: words.into(),
+    }
+}
+
+/// The number the window starts a phone's chat under.
+const STARTED: u32 = CHAT + 5;
+
+impl Home {
+    /// Waits for the start the host hands the window, and starts its chat as the window does:
+    /// the program first, then the word that it runs.
+    async fn starts_a_chat(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
+        let start = self.is_handed_a_start().await;
+        self.starts_the_chat_of(&start).await;
+        start
+    }
+
+    async fn starts_the_chat_of(&self, start: &purlis_session_protocol::phones::StartForAPhone) {
+        self.window
+            .start_program(StartProgram {
+                run: Some(RUN.into()),
+                number: Some(STARTED),
+                ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+            })
+            .await
+            .unwrap();
+        self.window
+            .phone_started(
+                start.question,
+                &start.action,
+                AskOutcome::Done {},
+                Some(STARTED),
+            )
+            .await
+            .unwrap();
+    }
+
+    async fn is_handed_a_start(&mut self) -> purlis_session_protocol::phones::StartForAPhone {
+        loop {
+            let told = tokio::time::timeout(PATIENCE, self.told.recv()).await;
+            if let Ok(Some(Told::Pushed(Pushed::StartForAPhone(start)))) = told {
+                return start;
+            }
+            assert!(matches!(told, Ok(Some(_))), "no start was handed over");
+        }
+    }
+
+    /// Whether the window was handed any start within a moment.
+    async fn was_handed_a_start(&mut self) -> bool {
+        loop {
+            match tokio::time::timeout(Duration::from_millis(300), self.told.recv()).await {
+                Ok(Some(Told::Pushed(Pushed::StartForAPhone(_)))) => return true,
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => return false,
+            }
+        }
+    }
+
+    /// A home whose window shows its project to phones.
+    async fn showing_its_project() -> Home {
+        let home = Self::with(Vec::new()).await;
+        home.window
+            .phone_summary(PROJECT, the_chats_tab())
+            .await
+            .unwrap();
+        home
+    }
+}
+
+#[tokio::test]
+async fn a_chat_a_phone_starts_is_started_once_by_the_window_and_carries_the_actions_id() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.starts_a_chat().await;
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    assert_eq!(start.project, PROJECT);
+    assert_eq!(start.words, "Fix the footer.");
+    assert_eq!(start.by, format!("phone:{PHONE}"));
+    assert_eq!(start.action, sent.action);
+    let mut again = home.linked().await;
+    let chats = again.reads().await.chats;
+    assert_eq!(chats.len(), 1);
+    assert_eq!(chats[0].number, Some(STARTED));
+    assert_eq!(chats[0].action.as_deref(), Some(sent.action.as_str()));
+
+    // The same action again comes to what it came to, and starts nothing more.
+    assert_eq!(on.does(sent).await, Outcome::Done {});
+    assert!(!home.was_handed_a_start().await);
+    // Recorded once, with the phone and the chat, and never with the words.
+    let said = home.log.said();
+    let starts: Vec<_> = said
+        .iter()
+        .filter(|line| line.contains("start_chat"))
+        .collect();
+    assert_eq!(
+        starts,
+        [&format!("{PHONE} start_chat - {} Done", chats[0].chat)]
+    );
+}
+
+#[tokio::test]
+async fn a_chat_is_not_started_from_a_phone_without_its_unlock_or_in_a_project_no_window_shows() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    let locked = on.does(act(&snapshot, a_chat_started_on("Go."))).await;
+    let elsewhere = Doing::StartChat {
+        project: "01J9PRJCT00000000000000009".into(),
+        words: "Go.".into(),
+    };
+    let elsewhere = on.does(phone().unlocked(act(&snapshot, elsewhere))).await;
+    let empty = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on(" \n"))))
+        .await;
+
+    assert!(is_refused(&locked), "{locked:?}");
+    assert_eq!(elsewhere, Outcome::Gone {});
+    assert!(is_refused(&empty), "{empty:?}");
+    assert!(!home.was_handed_a_start().await);
+}
+
+#[tokio::test]
+async fn no_chat_is_started_from_a_phone_while_every_chat_is_stopped() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    assert!(snapshot.projects[0].starts);
+    home.window.stop_all().await.unwrap();
+
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on("Go."))))
+        .await;
+
+    let Outcome::Refused { why } = outcome else {
+        panic!("{outcome:?}");
+    };
+    assert!(why.contains("stopped"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+    assert!(!home.linked().await.reads().await.projects[0].starts);
+}
+
+#[tokio::test]
+async fn why_the_window_did_not_start_a_chat_is_what_the_phone_is_told() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.is_handed_a_start().await;
+    let why = "its harness profile is not approved";
+    let refused = AskOutcome::Refused { why: why.into() };
+    home.window
+        .phone_started(start.question, &start.action, refused, None)
+        .await
+        .unwrap();
+
+    assert_eq!(on.outcome(id).await, Outcome::Refused { why: why.into() });
+}
+
+#[tokio::test]
+async fn a_chat_that_starts_after_its_phone_was_told_its_end_is_not_known_is_recorded_as_its_own() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default())
+        .waiting_for_a_phones_start(Duration::from_millis(50));
+    let mut home = Home::of(folder, host, Vec::new()).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+
+    assert_eq!(on.does(sent.clone()).await, Outcome::NotKnown {});
+    let start = home.is_handed_a_start().await;
+    home.starts_the_chat_of(&start).await;
+
+    let chats = home.linked().await.reads().await.chats;
+    assert_eq!(chats[0].action.as_deref(), Some(sent.action.as_str()));
+    let started = format!("{PHONE} start_chat - {} Done", chats[0].chat);
+    let said = home.log.said();
+    assert!(said.contains(&started), "{said:?}");
+    assert!(!said.iter().any(|line| line.contains("footer")), "{said:?}");
+}
+
+/// A home whose window shows its project to phones, and which waits a moment alone for a start.
+async fn a_home_that_soon_stops_waiting() -> Home {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default())
+        .waiting_for_a_phones_start(Duration::from_millis(50));
+    let home = Home::of(folder, host, Vec::new()).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    home
+}
+
+/// Why the start the phone asks for on `on` was refused.
+async fn is_not_started(on: &mut OnThePhone, snapshot: &Snapshot) -> String {
+    let sent = phone().unlocked(act(snapshot, a_chat_started_on("One more.")));
+    match on.does(sent).await {
+        Outcome::Refused { why } => why,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_phones_sixth_start_in_a_minute_is_refused_and_handed_to_no_window() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    for _ in 0..5 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        let start = home.is_handed_a_start().await;
+        home.window
+            .phone_started(start.question, &start.action, AskOutcome::Gone {}, None)
+            .await
+            .unwrap();
+        assert_eq!(on.outcome(id).await, Outcome::Gone {});
+    }
+
+    let why = is_not_started(&mut on, &snapshot).await;
+
+    assert!(why.contains("in the last minute"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+}
+
+#[tokio::test]
+async fn a_phones_third_start_waits_for_one_of_two_under_way_also_once_neither_is_waited_for() {
+    let mut home = a_home_that_soon_stops_waiting().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+        starts.push(home.is_handed_a_start().await);
+    }
+
+    let why = is_not_started(&mut on, &snapshot).await;
+    assert!(why.contains("still starting"), "{why}");
+    assert!(!home.was_handed_a_start().await);
+
+    // The window says the end of one: there is room for another.
+    home.starts_the_chat_of(&starts[0]).await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+    home.is_handed_a_start().await;
+}
+
+#[tokio::test]
+async fn a_start_refused_after_its_phone_was_told_its_end_is_not_known_is_recorded_without_why() {
+    let mut home = a_home_that_soon_stops_waiting().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+    assert_eq!(on.does(sent).await, Outcome::NotKnown {});
+    let start = home.is_handed_a_start().await;
+
+    let why = "its profile is not approved".to_owned();
+    home.window
+        .phone_started(
+            start.question,
+            &start.action,
+            AskOutcome::Refused { why },
+            None,
+        )
+        .await
+        .unwrap();
+
+    let said = home.log.said();
+    let refused = format!("{PHONE} start_chat - - NothingDone");
+    assert!(said.contains(&refused), "{said:?}");
+    let told = |word: &str| said.iter().any(|line| line.contains(word));
+    assert!(!told("footer") && !told("approved"), "{said:?}");
+}
+
+impl Home {
+    /// The window's link ends, and the host hears it.
+    async fn the_windows_link_ends(&mut self) {
+        self.window.end_link();
+        while tokio::time::timeout(PATIENCE, self.told.recv())
+            .await
+            .expect("the link ends")
+            .is_some()
+        {}
+    }
+
+    /// The window links again and holds its project there, as it does after its link ended.
+    async fn the_window_links_again(&mut self) {
+        let (window, told) = linked_to(&self.host, Scope::LocalUi).await;
+        window
+            .hold_project(PROJECT, self.folder.path().to_str().unwrap())
+            .await
+            .unwrap();
+        window.hold_asks(PROJECT, Vec::new()).await.unwrap();
+        window
+            .phone_summary(PROJECT, the_chats_tab())
+            .await
+            .unwrap();
+        (self.window, self.told) = (Arc::new(window), told);
+    }
+}
+
+#[tokio::test]
+async fn a_start_whose_windows_link_ended_is_recorded_and_opens_once_the_window_links_again() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let mut starts = Vec::new();
+    for _ in 0..2 {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Fix the footer.")));
+        on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        starts.push(home.is_handed_a_start().await);
+    }
+
+    home.the_windows_link_ends().await;
+    // Both are told at once, in either order.
+    for _ in &starts {
+        assert_eq!(on.next_outcome().await, Outcome::NotKnown {});
+    }
+    home.the_window_links_again().await;
+
+    // The window is still starting both.
+    let why = is_not_started(&mut on, &snapshot).await;
+    assert!(why.contains("still starting"), "{why}");
+    let start = &starts[0];
+    home.starts_the_chat_of(start).await;
+
+    let chats = home.linked().await.reads().await.chats;
+    assert_eq!(chats[0].action.as_deref(), Some(start.action.as_str()));
+    let started = format!("{PHONE} start_chat - {} Done", chats[0].chat);
+    let said = home.log.said();
+    assert!(said.contains(&started), "{said:?}");
+    // And there is room for another.
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    home.is_handed_a_start().await;
+}
+
+#[tokio::test]
+async fn a_chat_that_ended_before_its_window_said_it_started_is_recorded_by_its_id() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+    let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+    let start = home.is_handed_a_start().await;
+    let program = home
+        .window
+        .start_program(StartProgram {
+            run: Some(RUN.into()),
+            number: Some(STARTED),
+            ..StartProgram::of(PROJECT, session::ProgramKind::Harness)
+        })
+        .await
+        .unwrap();
+    home.window.close(&program).await.unwrap();
+
+    home.window
+        .phone_started(
+            start.question,
+            &start.action,
+            AskOutcome::Done {},
+            Some(STARTED),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(on.outcome(id).await, Outcome::Done {});
+    let said = home.log.said();
+    let started = format!("{PHONE} start_chat - {program} Done");
+    assert!(said.contains(&started), "{said:?}");
+}
+
+#[tokio::test]
+async fn a_chat_this_host_cannot_name_is_recorded_as_started_and_unnamed() {
+    let mut home = Home::showing_its_project().await;
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+    // A chat on a pool's runner is none of this host's programs; nor may it have a number.
+    for number in [Some(STARTED), None] {
+        let sent = phone().unlocked(act(&snapshot, a_chat_started_on("Go.")));
+        let id = on.asks_for(serde_json::to_value(&sent).unwrap()).await;
+        let start = home.is_handed_a_start().await;
+        home.window
+            .phone_started(start.question, &start.action, AskOutcome::Done {}, number)
+            .await
+            .unwrap();
+        assert_eq!(on.outcome(id).await, Outcome::Done {});
+    }
+
+    let said = home.log.said();
+    let unnamed = format!("{PHONE} start_chat - unnamed Done");
+    let times = said.iter().filter(|line| **line == unnamed).count();
+    assert_eq!(times, 2, "{said:?}");
+}
+
+#[tokio::test]
+async fn a_window_before_1_126_is_never_asked_to_start_a_chat_and_its_project_takes_none() {
+    let folder = tempfile::tempdir().unwrap();
+    let host = Hosting::running_with_its_switch_in(folder.path(), Echoes, StandIns::default());
+    let at_1_124 = Speaks::new([Version {
+        major: 1,
+        minor: 124,
+    }]);
+    let mut home = Home::with_a_window_of(folder, host, Vec::new(), at_1_124).await;
+    home.window
+        .phone_summary(PROJECT, the_chats_tab())
+        .await
+        .unwrap();
+    let mut on = home.linked().await;
+    let snapshot = on.reads().await;
+
+    assert!(!snapshot.projects[0].starts);
+    let outcome = on
+        .does(phone().unlocked(act(&snapshot, a_chat_started_on("Go."))))
+        .await;
+    assert!(is_refused(&outcome), "{outcome:?}");
+    assert!(!home.was_handed_a_start().await);
 }
 
 #[tokio::test]
@@ -2282,6 +2729,7 @@ async fn a_project_a_window_names_reaches_a_following_phone_of_1_4_and_never_one
         [purlis_client_protocol::ProjectShown {
             project: PROJECT.into(),
             name: Some("purlis".into()),
+            starts: true,
         }]
     );
     // The older phone's next frame is the next change it knows, and never the projects.

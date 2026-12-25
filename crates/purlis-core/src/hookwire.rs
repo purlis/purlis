@@ -1752,6 +1752,41 @@ pub enum Ask {
     /// else. It answers [`Answer::Said`] with no lines.
     /// No ticket, for a record's reason: it changes nothing but the app's log.
     VaultReadHere(VaultReadHereAsk),
+    /// **A value a `purlis` command read from a vault, or stored in one, in this chat** (#9917,
+    /// [`crate::secrets::tells`]). The app masks it in what a phone is shown
+    /// ([`crate::secrets::seen::Teller`]), and keeps nothing else of it. It answers
+    /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
+    /// for a record's reason: all it can do is mask more on a phone.
+    VaultValueRead(VaultValueReadAsk),
+}
+
+/// The longest value one [`VaultValueReadAsk`] may carry, in bytes: well inside a line of the
+/// channel for a value of ordinary text.
+pub const A_VALUE_TOLD_IS_AT_MOST: usize = 32 * 1024;
+
+/// **A value read from a vault in a chat** ([`Ask::VaultValueRead`]). Its `Debug` never says the
+/// value, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultValueReadAsk {
+    /// The chat it was read in, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The value as it was read.
+    pub value: String,
+}
+
+impl std::fmt::Debug for VaultValueReadAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultValueReadAsk")
+            .field("chat", &self.chat)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for VaultValueReadAsk {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.value);
+    }
 }
 
 /// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
@@ -3096,6 +3131,7 @@ impl Ask {
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
             Self::VaultReadHere(read) => read.chat,
+            Self::VaultValueRead(read) => read.chat,
         }
     }
 }
@@ -5175,7 +5211,7 @@ const A_REPORT_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_se
 ///
 /// `cfg(unix)` for the same reason as the deadline above it.
 #[cfg(unix)]
-const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
+pub(crate) const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The most lines one connection may carry.
 ///

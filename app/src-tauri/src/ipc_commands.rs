@@ -783,6 +783,8 @@ macro_rules! app_commands {
                 dockerpools::add_docker_pool,
                 dockerpools::native_host_key,
                 dockerpools::add_native_host,
+                hostforge::native_host_forge,
+                hostforge::revoke_native_host_forge_token,
                 dockerpools::remove_docker_pool,
                 dockerpools::forget_docker_pool,
                 dockerpools::docker_pool_link,
@@ -1019,6 +1021,8 @@ macro_rules! app_commands {
                 vaults::vault_setup_cancel,
                 // A forge token, taken from the window once (#1814, ADR 0077 §4).
                 forgeaccounts::forge_sign_in_with_token,
+                // The token of a native SSH host, on its way to that host (#10267).
+                hostforge::give_native_host_forge_token,
                 // The clipboard's text, for a Paste pressed in a terminal's menu (ADR 0052
                 // amended 2026-10-14): what is on the clipboard may be a vault's value.
                 pasteread::clipboard_text,

@@ -2195,7 +2195,7 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
                 return Err(crate::dockerpools::refused_said(&why.0));
             }
             changing.making();
-            let to = Release {
+            let to = Release::Image {
                 kind,
                 image: &image,
                 only_where_needed: false,

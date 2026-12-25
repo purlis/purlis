@@ -241,7 +241,7 @@ function Where({
             value="native"
             icon={<Server size={18} />}
             title={<span className="pool-setup-choice">A Linux machine without Docker</span>}
-            detail="Reached over SSH. Your chats run right on it, as your account there, using the tools and sign-ins it already has. It needs systemd and Linux 6.12 or later."
+            detail="Reached over SSH. Your chats run right on it, as your account there, with its tools and sign-ins. It needs systemd, and Linux 6.12 or later is best."
           />
           <OptionCard
             value="cluster"

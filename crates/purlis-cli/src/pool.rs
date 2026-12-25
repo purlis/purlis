@@ -802,6 +802,11 @@ fn added_native(config: &std::path::Path, asked: &poolsetup::native::Native) -> 
         "Pool {} is added: purlis is installed on that machine, and chats run there.",
         asked.name
     ));
+    let kept = purlis_core::runners::host_runner_for(config, asked.name.trim())
+        .map_err(|why| why.to_string())?;
+    if let Some(off) = kept.and_then(|(_, kept)| kept.rules_off()) {
+        println!("{off}");
+    }
     Ok(0)
 }
 

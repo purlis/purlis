@@ -81,6 +81,7 @@ const DRAINS_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_se
 /// Each draining runner with no chat left goes; nothing else is looked at.
 #[cfg(unix)]
 async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
+    crate::nativefollow::drained(app, config).await;
     if purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty()) {
         return;
     }
@@ -114,6 +115,8 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
 /// One look: this version's two images, then each pool and each draining runner.
 #[cfg(unix)]
 async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
+    // Machines without Docker first (#10269): they follow the release's own binary, not its image.
+    crate::nativefollow::look(app, config).await;
     // Nothing to do on a machine that keeps no pool, and nothing is asked of the network.
     if purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
         && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty())
@@ -784,7 +787,7 @@ fn on_the_other_kinds_image(pool: &purlis_core::runners::Pool, named: &Named) ->
 /// done, what failed, and each pool that builds code left where it is, a line each.
 #[cfg(unix)]
 pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
-    use purlis_core::driver::{Driver as _, OnDocker, Release};
+    use purlis_core::driver::{Driver as _, OnDocker, Release::Image as ToImage};
 
     let mut said = Vec::new();
     let pools = purlis_core::runners::pools(&machine.config).unwrap_or_default();
@@ -812,7 +815,7 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
             // contract is kept, with the sign-ins in its home. **One on the other kind's image
             // needs it whatever its contract** (#10241): an update that ran over a kind change
             // left a pool said to build code on the image with no tools.
-            let to = Release {
+            let to = ToImage {
                 kind,
                 image,
                 only_where_needed: !on_the_other_kinds_image(pool, named),

@@ -164,6 +164,9 @@ pub struct NativeHostRow {
     pub route: String,
     /// The fingerprint of the host key confirmed for it.
     pub fingerprint: String,
+    /// Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268).
+    #[specta(optional)]
+    pub rules_off: Option<String>,
 }
 
 /// A native SSH host as the person typed it (#10266).
