@@ -44,8 +44,8 @@
       "files": [],
       "buildArgs": {},
       "image": {
-        "ref": "ghcr.io/purlis/purlis-parity-ssh-runner-systemd@sha256:b99a1a2c2f7a6ed4298ae08dc69011ebd8497cd6fb1ea3badbd77a265ceeb239",
-        "source": "sha256:03cfb82201f09bb6789c68a65a03521bc41b09884cd861f8383b53d95f22ef24"
+        "ref": "ghcr.io/purlis/purlis-parity-ssh-runner-systemd@sha256:d32234c8e69d9b83251a13284c8340567348a1d3b0ff683be5295d7a9c268a35",
+        "source": "sha256:89d4e138771202b411d7814e0316ceb26f5ca03bb4588ee529adef20d39373e1"
       }
     }
   }
