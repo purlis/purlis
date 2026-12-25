@@ -18,7 +18,7 @@ import { emit } from "@tauri-apps/api/event";
 import { theFrameNow } from "./frame.testkit";
 import App from "./App";
 import { chatList } from "./menus.testkit";
-import type { LevelWhy, Moved, OlderSandbox } from "./bindings";
+import type { FinishedTask, LevelWhy, Moved, OlderSandbox } from "./bindings";
 import { RESTART_WAITS_FOR_THE_TURN } from "./ChatNotices";
 import { ChatsHere, fixedChats, nothingKnown, type State } from "./chatState";
 import { forgetDismissals } from "./dismissals";
@@ -145,6 +145,12 @@ type Core = {
   levels?: LevelWhy[];
   /** The chats hibernated as the view is drawn. */
   hibernated?: number[];
+  /** The finished rows the core lists. */
+  finished?: FinishedTask[];
+  /** Set where the core has closed chat 4, so it takes no ask for a restart of it. */
+  closed?: boolean;
+  /** Why the core does not reopen a finished task, where it does not. */
+  notReopened?: string;
 };
 
 function core(now: Core) {
@@ -181,6 +187,13 @@ function core(now: Core) {
       // Answered, as the core always does: the window asks which chats are hibernated after it.
       if (cmd === "chats_noticed") return [];
       if (cmd === "hibernated_chats") return now.hibernated ?? [];
+      if (cmd === "finished_tasks") return now.finished ?? [];
+      if (cmd === "ask_chat_restart" && now.closed)
+        throw new Error("purlis did not restart chat 4: it is not open.");
+      if (cmd === "reopen_finished_task") {
+        if (now.notReopened !== undefined) throw new Error(now.notReopened);
+        return { ...CHAT, session: 9, resumed: "c1" };
+      }
       if (cmd === "restart_chat_without_sandbox") return { ...CHAT, session: 11, resumed: "c1" };
       if (cmd === "restart_chat") {
         if (now.refused !== undefined) throw new Error(now.refused);
@@ -242,6 +255,73 @@ const RESTARTED_NOW = [{ ...RESTARTED[0], now: true }];
 // The Notices are the Inbox's (#1695): the side opens on it, as a person would open it.
 beforeEach(() => inboxOpenAtLaunch());
 afterEach(() => forgetInboxOpen());
+
+/** Chat 4's finished row, as the core lists it once its program ended and it was closed. */
+const FINISHED: FinishedTask = {
+  id: "01K6talk",
+  asker: 2,
+  name: "claude 4",
+  chat: 4,
+  chat_id: null,
+  persona: null,
+  how: "unreported",
+  outcome: "ended without a report",
+  folds: false,
+  report: "",
+  changed: null,
+  ended: null,
+  place: "alpha",
+  branch: null,
+  reopens: true,
+  not_reopened: null,
+  did_not_start: false,
+  attempts: 0,
+  waits: null,
+};
+const ENDED: Moved = { ...WAITING, state: "done", moved_at: 3, sequence: 3 };
+
+/** #10472: a task with a tab of its own whose program ended is closed in the core, and its pane
+ *  keeps its last screen under the ended band. */
+describe("Resume on the band of a task whose program ended by itself", () => {
+  const press = async () =>
+    userEvent.click(await screen.findByRole("button", { name: "Resume" }));
+
+  it("starts it again on its conversation, in its own pane", async () => {
+    const { asked } = await aChat({ closed: true, finished: [FINISHED] });
+    await act(() => moved(ENDED));
+
+    await press();
+
+    expect(await screen.findByText("session 9")).toBeInTheDocument();
+    expect(asked("reopen_finished_task").map((one) => one.id)).toEqual(["01K6talk"]);
+    expect(screen.queryByText("session 4")).toBeNull();
+    expect(screen.queryByText(/it is not open/)).toBeNull();
+  });
+
+  it("says why it did not start again, where it did not", async () => {
+    const why = "its profile 'claude' is not signed in on pool builds.";
+    await aChat({ closed: true, finished: [FINISHED], notReopened: why });
+    await act(() => moved(ENDED));
+
+    await press();
+
+    expect((await screen.findAllByText(new RegExp(why))).length).toBeGreaterThan(0);
+    expect(screen.getByText("session 4")).toBeInTheDocument();
+  });
+
+  it("says there is no conversation to start it on, where its row has none", async () => {
+    const row = { ...FINISHED, reopens: false };
+    const { asked } = await aChat({ closed: true, finished: [row] });
+    await act(() => moved(ENDED));
+
+    await press();
+
+    expect((await screen.findAllByText(/named no conversation to resume/)).length).toBeGreaterThan(
+      0,
+    );
+    expect(asked("reopen_finished_task")).toEqual([]);
+  });
+});
 
 describe("Restart chat on a chat's tab", () => {
   it("restarts a chat whose turn has ended at once, on its conversation, in its own pane", async () => {
@@ -372,6 +452,23 @@ describe("Restart chat on a chat's tab", () => {
     await act(() =>
       emit("project-ready", { plane: PLANE, outcome: { kind: "ready", back: 1, wanted: 1 } }),
     );
+
+    await waitFor(() => expect(asked("restart_chat")).toEqual(RESTARTED));
+    expect(await screen.findByText("session 9")).toBeInTheDocument();
+  });
+
+  // #10472: the core owes it one by itself once its pool is signed in again.
+  it("restarts a chat the core comes to owe a restart by itself, and none for another project's", async () => {
+    const { asked, core: now } = await aChat();
+    await act(() => moved(WAITING));
+    await settled();
+    now.owed = [4];
+
+    await act(() => emit("restarts-owed", "/home/dev/another"));
+    await settled();
+    expect(asked("restart_chat")).toEqual([]);
+
+    await act(() => emit("restarts-owed", PLANE));
 
     await waitFor(() => expect(asked("restart_chat")).toEqual(RESTARTED));
     expect(await screen.findByText("session 9")).toBeInTheDocument();

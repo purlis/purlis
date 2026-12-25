@@ -72,6 +72,7 @@ enum Asked {
 struct Recorded {
     status: Option<i32>,
     there: Vec<PathBuf>,
+    emptied: Vec<PathBuf>,
     asked: RefCell<Vec<Asked>>,
 }
 
@@ -80,6 +81,7 @@ impl Recorded {
         Self {
             status,
             there: Vec::new(),
+            emptied: Vec::new(),
             asked: RefCell::new(Vec::new()),
         }
     }
@@ -88,6 +90,7 @@ impl Recorded {
         Self {
             status: None,
             there: vec![path],
+            emptied: Vec::new(),
             asked: RefCell::new(Vec::new()),
         }
     }
@@ -111,6 +114,10 @@ impl Look for Recorded {
             .borrow_mut()
             .push(Asked::LookedFor(path.to_path_buf()));
         self.there.iter().any(|p| p == path)
+    }
+
+    fn is_emptied(&self, path: &Path) -> bool {
+        self.emptied.iter().any(|p| p == path)
     }
 }
 
@@ -201,6 +208,46 @@ fn a_status_answering_one_beside_a_sign_in_file_cannot_tell() {
             "{kind}"
         );
     }
+}
+
+/// **A sign-in file its harness emptied holds no sign-in** (#10472): Claude Code empties its own
+/// and leaves it in place once a renewal is refused, so a chat on it would only stop at once.
+#[test]
+fn a_status_answering_one_beside_an_emptied_sign_in_file_is_signed_out() {
+    for (kind, file) in [
+        ("claude", "/profiles/work/config/.credentials.json"),
+        ("codex", "/profiles/work/config/auth.json"),
+    ] {
+        let mut look = Recorded::answering(Some(1));
+        look.there = vec![PathBuf::from(file)];
+        look.emptied = vec![PathBuf::from(file)];
+
+        assert_eq!(
+            standing(&profile(kind), &look),
+            Standing::SignedOut,
+            "{kind}"
+        );
+    }
+}
+
+/// Told by its size, so a sign-in nobody may read still counts as one.
+#[cfg(unix)]
+#[test]
+fn a_sign_in_file_is_known_to_be_emptied_by_its_size_and_never_opened() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let holding = |name: &str, words: &str| {
+        let file = dir.path().join(name);
+        std::fs::write(&file, words).unwrap();
+        std::fs::set_permissions(&file, std::fs::Permissions::from_mode(0o000)).unwrap();
+        file
+    };
+
+    assert!(ThisMachine.is_emptied(&holding("nothing", "")));
+    assert!(ThisMachine.is_emptied(&holding("an-empty-object", "{}\n")));
+    assert!(!ThisMachine.is_emptied(&holding("a-sign-in", r#"{"made-up":"sign-in"}"#)));
+    assert!(!ThisMachine.is_emptied(&dir.path().join("not-there")));
+    assert!(!ThisMachine.is_emptied(dir.path()));
 }
 
 /// A built-in profile names no folder: its harness's default folder is looked in.

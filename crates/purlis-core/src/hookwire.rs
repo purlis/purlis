@@ -319,6 +319,9 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // And whether that was its sign-in (#10438).
+                sign_in_refused: event == Event::StopFailure
+                    && field("error").as_deref() == Some("authentication_failed"),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
@@ -2815,7 +2818,11 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    Alive {},
+    Alive {
+        /// How far it has got, in the person's words, where the work can tell (#10494).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
     /// A chat's theme draft is started or saved ([`Ask::ThemeDraft`], #2332): every line the
     /// app said, its exit status, and whether the draft was **made** by this ask, a copy of its
     /// kept folder or a new theme, rather than there already. The command makes its working copy
@@ -4590,11 +4597,22 @@ impl Asking {
     /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
     /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        self.ask_hearing(ask, within, &mut |_| {})
+    }
+
+    /// [`Self::ask`], handing `heard` how far the work has got each time the app says it
+    /// (#10494).
+    pub fn ask_hearing(
+        &mut self,
+        ask: &Ask,
+        within: std::time::Duration,
+        heard: &mut dyn FnMut(&str),
+    ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
         let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
         loop {
-            let answer = self.ask_on_this_connection(&line, within);
+            let answer = self.ask_on_this_connection(&line, within, heard);
             let Ok(Answer::No { why }) = &answer else {
                 return answer;
             };
@@ -4615,6 +4633,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
+        heard: &mut dyn FnMut(&str),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4643,7 +4662,11 @@ impl Asking {
             }
             read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
-                Answer::Alive {} => {}
+                Answer::Alive { said } => {
+                    if let Some(said) = said {
+                        heard(&said);
+                    }
+                }
                 answer => return Ok(answer),
             }
         }

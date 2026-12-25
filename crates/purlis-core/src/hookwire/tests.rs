@@ -1116,6 +1116,46 @@ fn a_clone_that_shows_no_life_is_given_up_on_at_the_askers_bound() {
     );
 }
 
+/// #10494: what the work says of how far it has got reaches the command that waits on it.
+#[cfg(unix)]
+#[test]
+fn an_asker_hears_how_far_the_work_has_got_before_its_answer() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let path = dir.path().join("hooks.sock");
+    let listener = Listener::bind(dir.path(), &path).expect("a socket");
+    let token = listener.tokens().issue_to_this_process(3).expect("a token");
+    let _reading = listener.each_answering(
+        Box::new(|_| {}),
+        Box::new(|_, _| {
+            if let Some(pulse) = alive::held() {
+                pulse.beat_saying(Some("Fetching from origin: Downloading, 40%".to_owned()));
+            }
+            Answer::Said {
+                lines: vec![],
+                code: 0,
+            }
+        }),
+    );
+    let mut heard = Vec::new();
+
+    let answer = Asking::on(&path, Some(token)).expect("connected").ask_hearing(
+        &Ask::Git(Box::new(GitAsk {
+            chat: 3,
+            workspace: "alpha".to_owned(),
+            work: GitWork::CloneUpdate {
+                repo: "widget".to_owned(),
+                step: UpdateStep::Start { base: None },
+            },
+            alive: true,
+        })),
+        std::time::Duration::from_secs(5),
+        &mut |said| heard.push(said.to_owned()),
+    );
+
+    assert!(matches!(answer, Ok(Answer::Said { code: 0, .. })), "{answer:?}");
+    assert_eq!(heard, ["Fetching from origin: Downloading, 40%"]);
+}
+
 #[cfg(unix)]
 #[test]
 fn an_asker_that_does_not_read_alive_lines_is_sent_only_its_answer() {

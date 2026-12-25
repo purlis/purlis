@@ -2554,6 +2554,29 @@ fn carries_again_after_a_sign_in(pool: &str, name: &str) {
     if let Err(why) = carries {
         tracing::warn!("purlis: a drain of pool {pool} will not carry {name}: {why}");
     }
+    if let Some(app) = APP.get() {
+        chats_carry_on(app, pool, name);
+    }
+}
+
+/// The event a project's windows are sent as purlis owes chats of it a restart by itself: each
+/// reads `owed_restarts` again. It carries the project.
+pub const RESTARTS_OWED: &str = "restarts-owed";
+
+/// **The chats stopped at `name`'s refused sign-in on pool `pool` carry on** (#10472), in every
+/// open project: each is owed a restart ([`crate::chats::Chats::signed_in_again`]), and its
+/// windows are told to make it.
+fn chats_carry_on(app: &tauri::AppHandle, pool: &str, name: &str) {
+    let Some(planes) = tauri::Manager::try_state::<crate::planes::Planes>(app) else {
+        return;
+    };
+    for held in planes.every_held() {
+        if held.chats().ending() || held.chats().signed_in_again(pool, name).is_empty() {
+            continue;
+        }
+        let plane = held.plane_id().clone();
+        crate::windows::emit_for_plane(app, &plane, RESTARTS_OWED, plane.clone());
+    }
 }
 
 /// Pool `pool`'s runner answered `standing` for `name`: one signed in there, or whose harness

@@ -69,3 +69,69 @@ fn a_fetch_with_plain_reflogs_moves_the_remote_tracking_branch() {
     );
     assert_eq!(tracking.out.trim(), theirs.out.trim());
 }
+
+/// What a pulse wrote to its asker.
+#[derive(Clone, Default)]
+struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// #10494: whoever waits on a long fetch hears that it moves, and how far it has got.
+#[test]
+fn a_fetch_tells_its_asker_how_far_it_has_got() {
+    let (_dir, root, _upstream, clone) = a_clone();
+    let written = Written::default();
+    let pulse = crate::hookwire::alive::Pulse::to(written.clone());
+
+    crate::hookwire::alive::within(Some(&pulse), || fetch_remote(&root, &clone, "origin", None))
+        .expect("fetched");
+
+    let said = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    let first = said.lines().next().expect("it said something");
+    assert!(first.contains("Fetching from origin"), "{said}");
+}
+
+/// #10494: a fetch no longer ends for being slow, so one that has stopped moving has to end for
+/// that, and say it.
+#[cfg(unix)]
+#[test]
+fn a_fetch_that_has_stopped_moving_is_ended_and_says_it_stalled() {
+    let (_dir, root, upstream, clone) = a_clone();
+    // `upload-pack` waits for ever on a FIFO where its refs are.
+    let refs = upstream.join(".git/packed-refs");
+    let made = crate::forklock::status(std::process::Command::new("mkfifo").arg(&refs)).unwrap();
+    assert!(made.success());
+    let patience = Patience {
+        silent: std::time::Duration::from_millis(400),
+        ..FETCHING
+    };
+
+    let stalled = fetch_remote_within(&root, &clone, "origin", None, patience).unwrap_err();
+
+    assert!(stalled.contains("was silent for"), "{stalled}");
+}
+
+/// #10494: git's progress comes before what it says went wrong, and is not why.
+#[test]
+fn what_went_wrong_with_a_fetch_is_not_its_progress() {
+    let said = "remote: Enumerating objects: 9, done.\n\
+                remote: Counting objects:  50% (1/2)\rremote: Counting objects: 100% (2/2), done.\n\
+                Receiving objects:  11% (1/9), 2.00 MiB | 1.00 MiB/s\r\
+                fatal: early EOF\nfatal: fetch-pack: invalid index-pack output\n";
+    assert_eq!(why_it_failed(said), "fatal: early EOF");
+    let stalled = "git was silent for 120 s and was stopped\nReceiving objects:  11% (1/9)\r";
+    assert_eq!(
+        why_it_failed(stalled),
+        "git was silent for 120 s and was stopped"
+    );
+    assert_eq!(why_it_failed(""), "");
+}

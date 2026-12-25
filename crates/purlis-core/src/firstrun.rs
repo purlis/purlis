@@ -506,7 +506,7 @@ fn signed_in(harness: Harness, look: &Looking<'_>) -> bool {
 
 /// The longest an empty JSON object is likely to be written: `{}`, with whitespace and a
 /// newline around it. A provider's entry is well past it.
-const EMPTY_OBJECT: u64 = 8;
+pub(crate) const EMPTY_OBJECT: u64 = 8;
 
 fn nonempty_file(path: &Path) -> bool {
     longer_than(path, 0)

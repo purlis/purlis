@@ -8607,6 +8607,65 @@ fn a_shell_or_monitor_its_tool_starts_has_its_host_note_the_chat_s_strays_and_no
     chats.close(session).expect("closed");
 }
 
+/// #10472: only the chats that stopped at that very sign-in are started again on the new one,
+/// once, and each is told to carry on.
+#[test]
+fn a_chat_stopped_at_a_refused_sign_in_is_owed_a_restart_once_its_pool_is_signed_in_again() {
+    use purlis_core::hookwire::{Conversation, Report};
+    use purlis_core::state::{Detail, Event};
+    let host = Pretend::default();
+    host.on_pool("builds");
+    host.runs_on_pool(1, "builds");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    let said = |event, sign_in_refused| {
+        let report = Report {
+            chat: session,
+            event,
+            conversation: Conversation::Named(ID.to_owned()),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                sign_in_refused,
+                ..Detail::default()
+            },
+        };
+        chats.heard_own_work(&report, Some(ID));
+    };
+
+    said(Event::StopFailure, false);
+    assert!(
+        chats.signed_in_again("builds", "work").is_empty(),
+        "another error is no sign-in's"
+    );
+
+    said(Event::StopFailure, true);
+    said(Event::UserPromptSubmit, false);
+    assert!(
+        chats.signed_in_again("builds", "work").is_empty(),
+        "it moves again by itself"
+    );
+
+    said(Event::StopFailure, true);
+    assert!(chats.signed_in_again("elsewhere", "work").is_empty());
+    assert!(chats.signed_in_again("builds", "spare").is_empty());
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+    assert_eq!(chats.owed_restarts(), [session]);
+    let told = lock(&chats.owed).get(&session).cloned().unwrap_or_default();
+    assert!(
+        told.len() == 1 && told[0].contains("Carry on"),
+        "{told:?}"
+    );
+    assert!(
+        chats.signed_in_again("builds", "work").is_empty(),
+        "once for each refusal"
+    );
+}
+
 #[test]
 fn a_turn_under_way_is_recorded_from_its_prompt_to_its_end_and_clear_forgets_everything_5750() {
     use purlis_core::hookwire::{Conversation, Output, Report};

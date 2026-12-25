@@ -18,6 +18,9 @@
 //! - **Carried over the relay** (#4161): where the session host hears the line and the window
 //!   runs the clone, the window holds a pulse that replies [`super::relay::Replied::Alive`]
 //!   ([`Pulse::saying`]), and the host beats the pulse on the asker's connection for each.
+//! - **Says how far it has got, where the work can tell** (#10494): a fetch's beat carries its
+//!   progress ([`Pulse::beat_saying`]), which the asker prints. The relay carries the beat alone:
+//!   what a runner's chat fetches, its own host runs and says itself.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -39,15 +42,15 @@ pub struct Pulse {
 
 struct Beating {
     /// What says it, which answers whether it could. `None` once ended, or once it could not.
-    say: Option<Box<dyn FnMut() -> bool + Send>>,
+    say: Option<Box<dyn FnMut(Option<String>) -> bool + Send>>,
     last: Option<Instant>,
 }
 
 impl Pulse {
     /// A pulse that writes its lines to `stream`.
     pub fn to(mut stream: impl Write + Send + 'static) -> Arc<Self> {
-        Self::saying(move || {
-            let Ok(mut line) = serde_json::to_vec(&super::Answer::Alive {}) else {
+        Self::telling(move |said| {
+            let Ok(mut line) = serde_json::to_vec(&super::Answer::Alive { said }) else {
                 return false;
             };
             line.push(b'\n');
@@ -59,7 +62,12 @@ impl Pulse {
     }
 
     /// A pulse that says it by `say`, which answers whether it could.
-    pub fn saying(say: impl FnMut() -> bool + Send + 'static) -> Arc<Self> {
+    pub fn saying(mut say: impl FnMut() -> bool + Send + 'static) -> Arc<Self> {
+        Self::telling(move |_| say())
+    }
+
+    /// [`Self::saying`], handing `say` how far the work has got, where the beat told it.
+    fn telling(say: impl FnMut(Option<String>) -> bool + Send + 'static) -> Arc<Self> {
         Arc::new(Self {
             to: Mutex::new(Beating {
                 say: Some(Box::new(say)),
@@ -70,6 +78,11 @@ impl Pulse {
 
     /// Says the ask is alive, unless it was said less than [`EVERY`] ago.
     pub fn beat(&self) {
+        self.beat_saying(None);
+    }
+
+    /// [`Self::beat`], with `said` telling how far the work has got, in the person's words.
+    pub fn beat_saying(&self, said: Option<String>) {
         let mut beating = self.to.lock().unwrap_or_else(PoisonError::into_inner);
         if beating.last.is_some_and(|last| last.elapsed() < EVERY) {
             return;
@@ -77,7 +90,7 @@ impl Pulse {
         let Some(say) = beating.say.as_mut() else {
             return;
         };
-        if say() {
+        if say(said) {
             beating.last = Some(Instant::now());
         } else {
             beating.say = None;

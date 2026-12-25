@@ -449,6 +449,25 @@ fn a_branch_an_earlier_task_s_folder_is_still_on_starts_no_chat_and_says_what_to
     assert_eq!(git(&first, &["rev-parse", "HEAD"]), work, "left as it was");
 }
 
+/// An earlier task's folder that is gone holds nothing, whatever git still has on record of it
+/// (#10472).
+#[test]
+fn a_branch_whose_earlier_folder_is_gone_is_checked_out_again() {
+    let world = World::new();
+    let folder = world.send();
+    let first = stand(&world.runner, WS, &folder).expect("it stands there");
+    std::fs::remove_dir_all(&first).unwrap();
+
+    let second = BranchFolder {
+        piece: "again-3c4d".into(),
+        ..folder
+    };
+    let stood = stand(&world.runner, WS, &second).expect("the branch is free");
+
+    assert_ne!(stood, first);
+    assert_eq!(git(&stood, &["rev-parse", "HEAD"]), world.cut);
+}
+
 #[test]
 fn a_name_the_file_system_reads_as_one_that_runs_here_is_one_that_runs_here() {
     // The long s and the Kelvin sign open as `s` and `k` where names ignore case.

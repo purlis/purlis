@@ -2621,6 +2621,71 @@ fn a_named_branch_that_cannot_be_stood_on_is_refused_and_nothing_is_left() {
     assert!(first.path.exists());
 }
 
+/// The folders git has a record of in the clone.
+fn on_record(f: &support::Fixture) -> String {
+    support::git(&f.clone, &["worktree", "list", "--porcelain"]).stdout
+}
+
+#[test]
+fn a_folder_that_is_gone_does_not_keep_a_new_task_off_its_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    let first = cut_on(&f, &repo).expect("the first task's folder");
+    std::fs::remove_dir_all(&first.path).unwrap();
+    // Another gone folder, on another branch, is nobody's business here.
+    let other = f.plane.join("elsewhere");
+    let shown = other.display().to_string();
+    support::git(&f.clone, &["worktree", "add", "-q", "-b", "other", &shown]);
+    std::fs::remove_dir_all(&other).unwrap();
+
+    let second = cut_on(&f, &repo).expect("the branch is free");
+
+    assert_eq!(second.branch, "pr");
+    assert!(second.path.join("pr-work").is_file());
+    let left = on_record(&f);
+    assert!(!left.contains(&first.piece), "{left}");
+    assert!(left.contains("elsewhere"), "only that branch's record goes: {left}");
+}
+
+/// A removal that ended and left its lock behind (#10472): git never calls a locked record one
+/// it can prune.
+#[test]
+fn a_gone_folder_still_locked_by_purliss_own_removal_does_not_keep_its_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    let first = cut_on(&f, &repo).expect("the first task's folder");
+    let shown = first.path.display().to_string();
+    let reason = "purlis is removing this folder (01JGF00000000000000000000A)";
+    support::git(&f.clone, &["worktree", "lock", "--reason", reason, &shown]);
+    std::fs::remove_dir_all(&first.path).unwrap();
+
+    let second = cut_on(&f, &repo).expect("the branch is free");
+
+    assert!(second.path.join("pr-work").is_file());
+    let left = on_record(&f);
+    assert!(!left.contains(&first.piece), "{left}");
+}
+
+/// Someone else's lock may say the folder is only away, as on a drive that is not mounted.
+#[test]
+fn a_gone_folder_someone_else_locked_keeps_its_branch() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    let first = cut_on(&f, &repo).expect("the first task's folder");
+    let shown = first.path.display().to_string();
+    support::git(&f.clone, &["worktree", "lock", "--reason", "on my drive", &shown]);
+    std::fs::remove_dir_all(&first.path).unwrap();
+
+    let refused = cut_on(&f, &repo).unwrap_err().say();
+
+    assert!(refused.contains("is checked out in"), "{refused}");
+    let left = on_record(&f);
+    assert!(left.contains(&first.piece), "{left}");
+}
+
 /// A task that ended on the remote's branch `pr`, which the default holds whole: what git would
 /// call merged, and so would delete.
 fn an_ended_task_on_a_merged_branch(f: &support::Fixture) -> (Repo, Cut, dispatchrecord::Record) {

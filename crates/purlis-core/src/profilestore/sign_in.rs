@@ -119,6 +119,13 @@ pub trait Look {
     }
     /// Whether something is at `path`, by its name, without opening it.
     fn is_there(&self, path: &Path) -> bool;
+    /// **Whether the file at `path` was emptied**, by its size alone and without opening it: no
+    /// longer than an empty JSON object, which no sign-in fits in (#10472). A look with no disk of
+    /// its own knows of none.
+    fn is_emptied(&self, path: &Path) -> bool {
+        let _ = path;
+        false
+    }
     /// **The program of the version `record` is pinned to, where this machine installs it**
     /// (#3446, #4007): on a runner keeping it for its desktop with a pin, that version once it
     /// is installed, which a status is asked of in place of a harness on `PATH`. `None` for
@@ -178,6 +185,11 @@ impl Look for ThisMachine {
 
     fn is_there(&self, path: &Path) -> bool {
         std::fs::symlink_metadata(path).is_ok()
+    }
+
+    fn is_emptied(&self, path: &Path) -> bool {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|meta| meta.is_file() && meta.len() <= crate::firstrun::EMPTY_OBJECT)
     }
 
     fn pinned_program(&self, record: &MachineProfile) -> Option<PathBuf> {

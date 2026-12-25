@@ -289,6 +289,26 @@ fn a_prune_is_asked_to_show_life_as_it_goes_and_a_removal_is_not() {
 }
 
 #[test]
+fn an_update_is_waited_for_as_long_as_its_fetch_moves() {
+    // #10494: a fetch over a slow link outlasts any one wait, so its wait is on a silence, and
+    // the app ends a silent fetch, and says so, before this command gives up on it.
+    for work in [
+        GitWork::WorktreeUpdate {
+            repo: "api".to_owned(),
+            piece: "lane".to_owned(),
+            step: hookwire::UpdateStep::Start { base: None },
+        },
+        GitWork::CloneUpdate {
+            repo: "api".to_owned(),
+            step: hookwire::UpdateStep::Start { base: None },
+        },
+    ] {
+        assert!(git_ask(4, "alpha", work.clone()).alive, "{work:?}");
+    }
+    assert!(A_PIECE_UPDATE_TAKES_AT_MOST > git::NETWORK + hookwire::alive::EVERY);
+}
+
+#[test]
 fn a_prune_given_up_on_says_plainly_whether_anything_was_removed() {
     // #5439: "it may still be running it" was read as "it may have worked".
     let cause = "Resource temporarily unavailable (os error 35)";

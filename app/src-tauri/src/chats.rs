@@ -1217,6 +1217,11 @@ pub struct Chats {
     /// session host keeps what its record said ([`Self::begin_put_back`]). With it, each piece
     /// by name and whether a turn is under way (#5750, [`Own`]).
     own_work: Mutex<HashMap<u32, Own>>,
+    /// **The chats on a pool stopped at a sign-in that was refused** (#10472), by number: each is
+    /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`]), and
+    /// is let go as soon as it moves again. In memory alone: after a relaunch a chat's next
+    /// refused turn says it again.
+    stopped_at_sign_in: Mutex<std::collections::HashSet<u32>>,
     /// **What a chat's harness named while its start was under way** (#5170), by the chat's
     /// number, with the run a `/clear` began: an entry from the moment the start is announced, so
     /// before its program runs, until the chat is listed as open and takes what it holds. The
@@ -2124,6 +2129,7 @@ impl Chats {
             folders: Mutex::new(HashMap::new()),
             attendance: Mutex::new(HashMap::new()),
             own_work: Mutex::new(HashMap::new()),
+            stopped_at_sign_in: Mutex::new(std::collections::HashSet::new()),
             going: crate::goingaway::Going::default(),
             presses: Arc::default(),
             reattached_starts: Mutex::new(HashMap::new()),
@@ -3919,6 +3925,28 @@ impl Chats {
             return;
         }
         lock(&self.owed).entry(session).or_default().push(told);
+    }
+
+    /// **Profile `profile` is signed in again on pool `pool`** (#10472): each chat there that
+    /// stopped as that sign-in was refused is owed a restart on the new one, told to carry on.
+    /// Its program holds the sign-in it was refused on, and `/login` in a runner's chat signs
+    /// nothing in. Answers the chats owed one, for their windows to restart them.
+    pub fn signed_in_again(&self, pool: &str, profile: &str) -> Vec<u32> {
+        // Copied out: a lock is never taken while another of these is held.
+        let stopped: Vec<u32> = lock(&self.stopped_at_sign_in).iter().copied().collect();
+        let mut carrying_on: Vec<u32> = stopped
+            .into_iter()
+            .filter(|chat| {
+                self.pool_of(*chat).as_deref() == Some(pool)
+                    && self.profile_of(*chat).as_deref() == Some(profile)
+            })
+            .collect();
+        carrying_on.sort_unstable();
+        for chat in &carrying_on {
+            lock(&self.stopped_at_sign_in).remove(chat);
+            self.owe_restart(*chat, carry_on_signed_in(pool, profile));
+        }
+        carrying_on
     }
 
     /// **Owes chat `session` a restart the person asked for** (#1428): Restart chat on its
@@ -9369,6 +9397,16 @@ impl Chats {
         let Some(said) = its_own_word(report, now) else {
             return;
         };
+        match said {
+            Heard::Failed if report.detail.sign_in_refused => {
+                lock(&self.stopped_at_sign_in).insert(report.chat);
+            }
+            // Idle at its prompt is where a refused turn leaves it.
+            Heard::Idle => {}
+            Heard::Ended(_) | Heard::Failed | Heard::Began | Heard::Cleared => {
+                lock(&self.stopped_at_sign_in).remove(&report.chat);
+            }
+        }
         let now_at = jiff::Timestamp::now().as_second();
         self.own_changed(report.chat, |own| match said {
             Heard::Ended(said) => {
@@ -11717,6 +11755,16 @@ impl Own {
     pub(crate) fn all_named(&self, named: &[String]) -> bool {
         self.pieces.iter().all(|piece| named.contains(&piece.id))
     }
+}
+
+/// What a chat stopped at a refused sign-in is told as it starts again on the new one (#10472).
+fn carry_on_signed_in(pool: &str, profile: &str) -> String {
+    format!(
+        "⬢ purlis: '{}' is signed in again on pool {}. This chat had stopped because that sign-in \
+         was refused, so purlis restarted it. Carry on with what you were doing.",
+        purlis_core::shown::short(profile),
+        purlis_core::shown::short(pool)
+    )
 }
 
 /// What a report of the chat's own harness says of its own work and its turn (#5747, #5750).

@@ -13,6 +13,7 @@
 //! chat whose app cannot be reached, or whose socket is answered by something that is not the
 //! app, is refused: nothing runs here for it.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -57,7 +58,8 @@ pub fn forwarded(workspace: &str, work: GitWork, within: Duration) -> Forwarded 
 
 /// The ask chat `chat` sends for `work` in `workspace`. A clone's wait follows its liveness
 /// (#4080), and so does a push's: it may upload large files first (#4399). So does a prune's,
-/// which reads every branch folder of the workspace, as many as there are (#5439).
+/// which reads every branch folder of the workspace, as many as there are (#5439), and an update's,
+/// whose fetch runs for as long as it moves (#10494).
 pub(crate) fn git_ask(chat: u32, workspace: &str, work: GitWork) -> GitAsk {
     GitAsk {
         chat,
@@ -67,6 +69,8 @@ pub(crate) fn git_ask(chat: u32, workspace: &str, work: GitWork) -> GitAsk {
             GitWork::Clone { .. }
                 | GitWork::Create { .. }
                 | GitWork::WorktreePush { .. }
+                | GitWork::WorktreeUpdate { .. }
+                | GitWork::CloneUpdate { .. }
                 | GitWork::WorktreePrune { .. }
         ),
         work,
@@ -117,17 +121,21 @@ fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     match reach::reach(&cwd, &purlis_core::envvar::var, within) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
-            answered(asking.ask(&of(reached.chat), within))
+            // How far a long fetch has got, as the app says it (#10494).
+            let mut heard = |said: &str| {
+                let _ = writeln!(std::io::stderr(), "  {said}");
+            };
+            answered(asking.ask_hearing(&of(reached.chat), within, &mut heard))
         }
         Err(Unreached::NotAChat) => Forwarded::NotTaken,
         Err(not) => Forwarded::Refused(not.said().unwrap_or_default()),
     }
 }
 
-/// How long the app may take to update a branch folder, or stay silent pushing one: a fetch and
-/// a push each held to git's network limit, and a rebase and a handful of local calls (qw387). A
-/// push's upload of its large files says it is alive as it goes, so this bounds silence there
-/// (#4399).
+/// How long the app may stay silent updating a branch folder or pushing one: a fetch ended once
+/// it has said nothing for git's network limit (#10494) and a push held to it, and a rebase and a
+/// handful of local calls (qw387). A fetch that moves and a push's upload of its large files
+/// (#4399) say they are alive as they go, so neither is given up on for being long.
 pub const A_PIECE_UPDATE_TAKES_AT_MOST: Duration =
     Duration::from_secs(3 * git::NETWORK.as_secs() + 8 * git::READ.as_secs());
 
