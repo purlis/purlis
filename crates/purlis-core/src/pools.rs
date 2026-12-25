@@ -1110,6 +1110,10 @@ pub fn follow_when_needed_as(
 /// ([`runners::succeed_as_locked`]), so a change that fails leaves the pool as it was, and nothing
 /// reads the new image with the old kind (#10241). The runner kept, or `None` where the pool is of
 /// `image` already.
+///
+/// **`image` may be a team's own, and so may the one the pool leaves** (#10265): the person chose
+/// it, where an update never does. The caller has held a team's to the runner contract first
+/// ([`Docker::contract_problems`]), which pulls it and can take minutes the pools' lock must not.
 pub fn change_kind(
     config_root: &Path,
     docker: &Docker,
@@ -1252,7 +1256,7 @@ fn follow_with(
         runners::set_pool_image_kind_locked(config_root, name, kind, &locked)?;
         return Ok(None);
     }
-    if !pool.image().is_purlis_own() || !image.is_purlis_own() {
+    if matches!(to, To::Same(..)) && !(pool.image().is_purlis_own() && image.is_purlis_own()) {
         return Err(Refused::Other(format!(
             "pool {name} runs {}, which is not purlis's own runner image, so purlis does not \
              move it to another",
@@ -3210,6 +3214,43 @@ pub fn add_cluster(
         }
     });
     kept.map_err(|why| forgotten_cluster(config_root, pool.name(), why))
+}
+
+/// **The cluster pool `name` signs in to its cluster with `context` of `kubeconfig` from now on**
+/// (#10265), through `kubectl`: a kubeconfig that changed, or a context renamed in it, without the
+/// pool being added again.
+///
+/// **It has to reach the pool's own Pool, in the cluster and under the operator key the pool
+/// pins** ([`crate::clusterpool::PoolPin::followed`]), so its runner, its claim and its pin stay as
+/// they are. What refuses it changes nothing. The pool keeps its own copy of the context and holds
+/// the programs its kubectl runs, as when it was added ([`add_cluster`]).
+pub fn reach_cluster_by(
+    config_root: &Path,
+    kubectl: &crate::clusterpool::Kubectl,
+    name: &str,
+    kubeconfig: &Path,
+    context: &str,
+) -> Result<(), Refused> {
+    let said = |why: crate::clusterpool::Refused| Refused::Other(why.to_string());
+    let pool = runners::cluster_pools(config_root)?
+        .into_iter()
+        .find(|pool| pool.name() == name)
+        .ok_or_else(|| {
+            Refused::Other(format!("no cluster pool named {name} is on this machine"))
+        })?;
+    let taken_from = kubectl.clone().pointed_at(kubeconfig, context);
+    let seen = taken_from.pool(pool.pool()).map_err(said)?;
+    pool.pin()?.followed(&seen, runners::now()).map_err(said)?;
+    let kept = taken_from.context_kept().map_err(said)?;
+    let kept = crate::clusterpool::plugins_pinned(&kept, &taken_from).map_err(said)?;
+    let holds = programs_run(
+        &taken_from,
+        &kept,
+        crate::profiles::home()
+            .map(|home| crate::sandbox::real(&home))
+            .as_deref(),
+    )?;
+    runners::reach_cluster_at(config_root, &pool, context, &kept, holds)
 }
 
 /// `why`, once the cluster pool `name`'s record and its copy of the context are forgotten. The

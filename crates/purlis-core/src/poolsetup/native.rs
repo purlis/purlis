@@ -102,6 +102,42 @@ pub fn key_shown(on: &str, identity: Option<&str>) -> Result<HostKey, Refused> {
     met(on, identity).map(|met| met.key)
 }
 
+/// **[`key_shown`], with the key the person's own ssh knows for the machine**: what a change of a
+/// pool's connection shows (#10265).
+pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, Refused> {
+    let met = met(on, identity)?;
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let known = connect::resolve(&met.ssh, &met.route)
+        .ok()
+        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref()));
+    Ok(super::connecting::Met {
+        key: met.key,
+        known,
+    })
+}
+
+/// **The native SSH host `name`, reached at `on` instead** (#10265), met there and held to
+/// `trust`, the fingerprint the person confirmed; and its runner. Nothing is kept: the caller
+/// links to that runner there ([`OnSshHost::reached_as`]), so another machine is never taken for
+/// the pool's, and then keeps it ([`sshhost::reach_at`]).
+pub fn another_way(
+    config: &Path,
+    name: &str,
+    on: &str,
+    identity: Option<&str>,
+    trust: &str,
+) -> Result<(HostPool, HostKept), Refused> {
+    let (pool, kept) = crate::runners::host_runner_for(config, name)?.ok_or_else(|| {
+        Refused::Other(format!(
+            "no pool named {} is a machine reached over SSH here",
+            crate::shown::short(name)
+        ))
+    })?;
+    let met = met(on, identity)?;
+    confirmed(&met.route, &met.key, Some(trust))?;
+    Ok((pool.reached_by(met.route, met.key)?, kept))
+}
+
 /// **Removes the native SSH host `name`**: `unpair` has its host forget this desktop, its
 /// machine's service manager stops the host and every chat on it, and the pool is forgotten here
 /// whatever the machine answers. What may be left there is said, with what removes it.

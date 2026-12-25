@@ -3195,8 +3195,8 @@ impl Chats {
     }
 
     /// **A chat started on a runner counts its pool as tried** (#9925), as Try it's own chat
-    /// does: the pool chat `session` reached keeps the proof, so Pools offers no Finish setup on
-    /// it. Off the start's path, on a thread of its own, so a start never waits on the file or
+    /// does: the pool chat `session` reached keeps the proof, so Pools no longer says that no
+    /// chat has started on it. Off the start's path, on a thread of its own, so a start never waits on the file or
     /// the pools' lock; kept only the first time. What can't be kept is logged.
     #[cfg(unix)]
     fn its_pool_was_tried(&self, session: u32) {
