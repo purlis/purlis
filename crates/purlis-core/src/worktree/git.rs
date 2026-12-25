@@ -1092,6 +1092,7 @@ fn programs_held(
         network: false,
         writes_index: false,
         system_trust: extra.system_trust,
+        leads: false,
         #[cfg(unix)]
         holding: None,
         quarantined: extra.quarantined.clone(),
@@ -1388,8 +1389,11 @@ struct Extra {
     writes_index: bool,
     /// Whether the variables [`is_trust`] names are kept out of [`CREDENTIAL_ENV`].
     system_trust: bool,
+    /// Whether git leads a process group of its own even in a command that keeps the rest in its
+    /// own ([`group::lead_always`]).
+    leads: bool,
     /// A file whose `flock` git holds a copy of for as long as it runs
-    /// ([`run_untimed_holding`]).
+    /// ([`run_untimed_holding`], [`OnLoan`]).
     #[cfg(unix)]
     holding: Option<std::fs::File>,
     /// **A runner's forge quarantine** (#9362, [`run_quarantined`]): the bare repository git is
@@ -2035,7 +2039,11 @@ fn spawn_with(dir: &Path, args: &[&str], extra: &Extra) -> Result<Child, GitUnav
     .stdout(Stdio::piped())
     .stderr(Stdio::piped());
     // What a deadline or a stop ends is git and everything git started ([`group`]).
-    lead(&mut cmd);
+    if extra.leads {
+        group::lead_always(&mut cmd);
+    } else {
+        lead(&mut cmd);
+    }
     #[cfg(unix)]
     if let Some(held) = &extra.holding {
         use std::os::fd::AsFd as _;
@@ -2878,7 +2886,24 @@ pub fn run_network_within(
     args: &[&str],
     timeout: Duration,
 ) -> Result<Run, GitUnavailable> {
-    run_network_shaped(dir, helper, args, Vec::new(), false, timeout, (None, None))
+    run_network_shaped(
+        dir,
+        helper,
+        args,
+        Vec::new(),
+        false,
+        timeout,
+        (None, None, None),
+    )
+}
+
+/// **A token one git reads with that may be taken back while it runs**: git and all it starts are
+/// ended once `called_off` is raised, and each holds a copy of `lock`, so an `flock` on it lasts
+/// until the last of them has gone, whatever becomes of this process.
+#[derive(Clone, Copy)]
+pub struct OnLoan<'a> {
+    pub called_off: &'a AtomicBool,
+    pub lock: &'a std::fs::File,
 }
 
 /// What reads git's stderr as it is written: each chunk, as text. For the one fetch whose
@@ -2891,14 +2916,15 @@ pub type Watch = std::sync::Arc<dyn Fn(&str) + Send + Sync>;
 /// is cut after `stall` and not after hours (#7587). Nothing of what git wrote is read for a
 /// decision: only that it wrote. `watch`, where given, is handed each chunk of stderr as git
 /// writes it, so a long fetch's `--progress` lines are seen while it runs and not after; the
-/// whole of stderr is still in the answer.
+/// whole of stderr is still in the answer. `loan` is the token it reads with, where that may be
+/// taken back.
 pub fn run_network_stalling(
     dir: &Path,
     helper: Option<&str>,
     args: &[&str],
     timeout: Duration,
-    stall: Duration,
-    watch: Option<Watch>,
+    stall: Option<Duration>,
+    (watch, loan): (Option<Watch>, Option<OnLoan<'_>>),
 ) -> Result<Run, GitUnavailable> {
     run_network_shaped(
         dir,
@@ -2907,7 +2933,7 @@ pub fn run_network_stalling(
         Vec::new(),
         false,
         timeout,
-        (Some(stall), watch),
+        (stall, watch, loan),
     )
 }
 
@@ -2945,7 +2971,7 @@ pub fn run_network_in_no_repository_trusting_the_system(
         vec![("GIT_DIR".to_owned(), "/dev/null".into())],
         true,
         NETWORK,
-        (None, None),
+        (None, None, None),
     )
 }
 
@@ -2956,7 +2982,7 @@ fn run_network_with(
     args: &[&str],
     more: Vec<(String, std::ffi::OsString)>,
 ) -> Result<Run, GitUnavailable> {
-    run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None))
+    run_network_shaped(dir, helper, args, more, false, NETWORK, (None, None, None))
 }
 
 /// **What lets a test build's git reach a forge served on loopback** (#9501): plain `http`,
@@ -2993,7 +3019,7 @@ fn run_network_shaped(
     more: Vec<(String, std::ffi::OsString)>,
     system_trust: bool,
     timeout: Duration,
-    (stall, watch): (Option<Duration>, Option<Watch>),
+    (stall, watch, loan): (Option<Duration>, Option<Watch>, Option<OnLoan<'_>>),
 ) -> Result<Run, GitUnavailable> {
     let mut config: Vec<String> = NETWORK_RULE.iter().map(|s| (*s).to_string()).collect();
     // Under a chat's route there is no helper but the sentinel one it names, and none of the
@@ -3008,6 +3034,12 @@ fn run_network_shaped(
         pass.extend(route.pass.iter().cloned());
     }
     config.extend(loopback_http(args).map(str::to_owned));
+    if loan.is_some() {
+        // A clean-up git leaves behind would keep the lock, and has no token. A dead transfer is
+        // git's own to end where this process is no longer there to.
+        config.extend(NO_AUTOMATIC_GC.map(str::to_owned));
+        config.extend(crate::cloning::low_speed_settings());
+    }
     if verb(args) == Some("clone") {
         pass.push((LFS_SKIP_SMUDGE.to_owned(), "1".into()));
     }
@@ -3017,6 +3049,9 @@ fn run_network_shaped(
         network: true,
         system_trust,
         pass,
+        leads: loan.is_some(),
+        #[cfg(unix)]
+        holding: loan.map(|loan| loan.lock.try_clone()).transpose()?,
         ..Extra::default()
     };
     let extra = match held(dir, args, extra)? {
@@ -3028,7 +3063,7 @@ fn run_network_shaped(
         Ok::<_, GitUnavailable>(as_text(wait_raw_watched(
             spawn_with(dir, args, &extra)?,
             timeout,
-            None,
+            loan.map(|loan| loan.called_off),
             stall,
             watch,
             GIT_DEADLINE,

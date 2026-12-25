@@ -845,6 +845,37 @@ fn a_wired_clones_filter_is_left_no_helper_off_the_network() {
     assert_eq!(helpers_read(&on).first(), Some(&"!the-rules"), "{}", on.out);
 }
 
+/// The lock such a git holds keeps chats without the sandbox from starting (#10267).
+#[test]
+fn a_git_with_a_token_on_loan_leaves_no_clean_up_behind_and_ends_a_dead_transfer_itself() {
+    let repo = repo();
+    let lock = std::fs::File::create(repo.path().join("reading.lock")).unwrap();
+    let called_off = AtomicBool::new(false);
+    let loan = OnLoan {
+        called_off: &called_off,
+        lock: &lock,
+    };
+
+    let run = run_network_stalling(
+        repo.path(),
+        None,
+        &["var", "-l"],
+        READ,
+        None,
+        (None, Some(loan)),
+    )
+    .expect("git runs");
+
+    for setting in [
+        "gc.auto=0",
+        "maintenance.auto=false",
+        "http.lowspeedlimit=1",
+        "http.lowspeedtime=",
+    ] {
+        assert!(run.out.contains(setting), "{setting}: {}", run.out);
+    }
+}
+
 #[test]
 fn a_link_in_the_lfs_store_holds_the_filter_outside_a_wired_clone_too() {
     // #4400: the filter would write a chat's bytes where the link says, outside its sandbox.

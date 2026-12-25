@@ -292,6 +292,7 @@ fn a_ci_file_change_is_still_held_and_an_empty_pack_still_let_by_on_a_cache_a_st
     let from = purlis_core::heldact::FromForge {
         url: s.forge.to_string_lossy().into_owned(),
         helper: None,
+        leave: None,
         cache: Some(cache.for_a_push(PUSH)),
     };
     let quarantines = tempfile::tempdir().unwrap();

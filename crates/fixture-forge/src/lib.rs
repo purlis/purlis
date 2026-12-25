@@ -48,7 +48,7 @@ mod http;
 mod pktline;
 mod tls;
 
-pub use tls::ring_provider;
+pub use tls::{Tls, make as certified, ring_provider};
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::BufReader;
