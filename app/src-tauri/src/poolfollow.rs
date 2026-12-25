@@ -880,7 +880,7 @@ pub fn follow_and_drain(
 
 /// **Looks at each draining runner of pool `pool` now** (#10410), as [`follow_and_drain`] does at
 /// its next look: one with no chat left, and nothing left to bring back, goes with its sign-ins
-/// carried to the pool's runner, and any other stays. For a change of the pool's image, whose old
+/// carried to the pool's runner, and any other stays. For a change of the pool's runner, whose old
 /// runner is often idle already: left to the next look, minutes away, a chat started meanwhile is
 /// refused as not signed in.
 #[cfg(unix)]
@@ -892,6 +892,22 @@ pub fn drain_pool(
     held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) -> Vec<String> {
     drain_looked(machine, Some(pool), chats_on, left_on, held_on)
+}
+
+/// **[`drain_pool`], as the last step of a change of pool `pool`'s runner** (#10410, #10425), before
+/// the change is done, so a chat started then finds its sign-in there. What keeps the old runner is
+/// the next look's to ask again, and fails no change.
+#[cfg(unix)]
+pub(crate) fn drain_as_the_change_ends(
+    machine: &Machine,
+    pool: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) {
+    for line in drain_pool(machine, pool, chats_on, left_on, held_on) {
+        tracing::warn!("purlis: {line}");
+    }
 }
 
 #[cfg(unix)]
@@ -1156,10 +1172,13 @@ fn drain_looked(
                 continue;
             }
         }
-        // **Nor does a runner go under a sign-in the window drives** (#10410): it runs there as
-        // no chat does, so the runner does not count it, and removed, it would take the sign-in
-        // with it.
-        if !kept.unpaired && crate::poolprofiles::signing_in_on(kept.pool()) {
+        // **Nor does a runner go under a sign-in the window drives** (#10410), **or one done in a
+        // terminal** (#10428): it runs there as no chat does, so the runner does not count it, and
+        // removed, it would take the sign-in with it.
+        if !kept.unpaired
+            && (crate::poolprofiles::signing_in_on(kept.pool())
+                || purlis_core::terminalsignin::running_on(&machine.config, kept.pool()))
+        {
             said.push(format!(
                 "draining runner {} stays while a sign-in runs on pool {}",
                 kept.name(),

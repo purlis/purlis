@@ -9412,8 +9412,11 @@ impl Chats {
         report: &purlis_core::hookwire::Report,
         now: Option<&str>,
     ) -> Option<bool> {
-        let _ = (report, now);
-        None
+        match its_own_word(report, now)? {
+            Heard::Failed => report.detail.sign_in_refused.then_some(true),
+            Heard::Ended(_) => Some(false),
+            Heard::Began | Heard::Idle | Heard::Cleared => None,
+        }
     }
 
     /// **What a chat's own harness said, in `report`, of the folder it works in now** (#6367):

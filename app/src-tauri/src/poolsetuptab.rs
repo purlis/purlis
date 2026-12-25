@@ -2248,7 +2248,7 @@ pub(crate) fn move_on(
              Remove the pool in Settings › Pools and add it again."
         ));
     }
-    let _ = (chats_on, left_on, held_on);
+    crate::poolfollow::drain_as_the_change_ends(machine, pool, chats_on, left_on, held_on);
     Ok(())
 }
 

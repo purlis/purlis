@@ -5125,8 +5125,9 @@ export const commands = {
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
 	/**
-	 *  **The pools whose runner took another's place, with the profiles to sign in again there**
-	 *  (#10174), as this machine keeps them: no runner is asked. The window's alone
+	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
+	 *  (#10174), as this machine keeps them, or since a sign-in there ended
+	 *  ([`crate::signinsended`], #10438). No runner is asked. The window's alone
 	 *  (`ui::WINDOW_ONLY`).
 	 */
 	poolsSignInAgain: () => typedError<PoolSignInAgain[], string>(__TAURI_INVOKE("pools_sign_in_again")),
@@ -17418,11 +17419,16 @@ export type PoolSetupTrustedAndCreated = {
 	refused: string | null,
 };
 
-/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+/**
+ *  **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+ *  (#10174), or since their sign-in there ended (#10438).
+ */
 export type PoolSignInAgain = {
 	pool: string,
 	/**  The profiles signed in on the runner it replaced. */
 	profiles: string[],
+	/**  The profiles whose sign-in on it ended, and none of `profiles`. */
+	ended: string[],
 };
 
 /**

@@ -1420,7 +1420,7 @@ fn replace_on(
     let docker = machine.for_pool(name)?.docker;
     purlis_core::pools::replace(&machine.config, &docker, name, &desktop)
         .map_err(|why| refused_said(&why.to_string()))?;
-    let _ = (chats_on, left_on, held_on);
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
     Ok(())
 }
 
@@ -1776,11 +1776,7 @@ fn change_kind_on(
         &desktop,
     )
     .map_err(|why| refused_said(&why.to_string()))?;
-    // Before the change is done, so a chat started then finds its sign-in there (#10410). What
-    // keeps the old runner is the next look's to ask again, and fails no change.
-    for line in crate::poolfollow::drain_pool(machine, name, chats_on, left_on, held_on) {
-        tracing::warn!("purlis: {line}");
-    }
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
     Ok(())
 }
 

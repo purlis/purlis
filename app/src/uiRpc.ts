@@ -13501,11 +13501,16 @@ export type PoolSetupTrustedAndCreated = {
 	refused: string | null,
 };
 
-/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+/**
+ *  **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+ *  (#10174), or since their sign-in there ended (#10438).
+ */
 export type PoolSignInAgain = {
 	pool: string,
 	/**  The profiles signed in on the runner it replaced. */
 	profiles: string[],
+	/**  The profiles whose sign-in on it ended, and none of `profiles`. */
+	ended: string[],
 };
 
 /**

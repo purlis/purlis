@@ -63,8 +63,11 @@ pub fn heard(
 
 /// Whether the runner a link reached is one kept draining.
 fn drains(config: &Path, reached: Option<&str>) -> bool {
-    let _ = (config, reached);
-    false
+    let Some(reached) = reached else {
+        return false;
+    };
+    purlis_core::runners::draining(config)
+        .is_ok_and(|kept| kept.iter().any(|one| one.reached() == reached))
 }
 
 fn is_ended(pool: &str, profile: &str) -> bool {
@@ -102,8 +105,18 @@ pub fn over(pool: &str, profile: &str) {
 pub fn on<'a>(
     kept: impl IntoIterator<Item = (&'a str, Option<&'a [String]>)>,
 ) -> BTreeMap<String, Vec<String>> {
-    let _ = kept;
-    BTreeMap::new()
+    let held = ended();
+    kept.into_iter()
+        .filter_map(|(pool, chosen)| {
+            let names: Vec<String> = held
+                .get(pool)?
+                .iter()
+                .filter(|name| chosen.is_none_or(|chosen| chosen.contains(name)))
+                .cloned()
+                .collect();
+            (!names.is_empty()).then(|| (pool.to_owned(), names))
+        })
+        .collect()
 }
 
 #[cfg(test)]
