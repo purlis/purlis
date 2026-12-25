@@ -248,6 +248,7 @@ mod pinproposals;
 mod planes;
 mod planewatch;
 mod poolchange;
+mod poolconnection;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
@@ -5065,8 +5066,8 @@ pub fn run() {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
                 }));
             }
-            // A pool that gained its proof is offered no Finish setup in a Pools already open
-            // (#9952).
+            // A pool that gained its proof is no longer said to wait for a first chat in a Pools
+            // already open (#9952).
             #[cfg(unix)]
             {
                 let window = app.handle().clone();

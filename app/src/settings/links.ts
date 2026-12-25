@@ -178,6 +178,26 @@ export function askSettingsAction(plane: string, action: string): void {
 export const PROFILE_SIGN_IN = "charter-profile-sign-in";
 
 /**
+ * **A new chat on a pool** (#4483, #10265): the end of a pool's setup, in Settings › Pools. The
+ * project's window opens the picker with that pool on its Runs on row; the person presses Start.
+ */
+export const NEW_CHAT_ON_POOL = "purlis-new-chat-on-pool";
+
+/** What it asked of a project's window: the pool, and the workspace its trial chat started in. */
+export type NewChatOnPoolAsk = { plane: string; pool: string; workspace?: string };
+
+/** Asks the window of the project `plane` for a new chat on pool `pool`. */
+export function askNewChatOnPool(plane: string, pool: string, workspace?: string): void {
+  leaveSettingsFor({
+    plane,
+    go: () =>
+      window.dispatchEvent(
+        new CustomEvent<NewChatOnPoolAsk>(NEW_CHAT_ON_POOL, { detail: { plane, pool, workspace } }),
+      ),
+  });
+}
+
+/**
  * **Sign a profile out on a pool's runner in a terminal** (#4124): for a harness whose sign-out
  * asks which sign-in goes. The project's window opens a shell tab and the core types it.
  */

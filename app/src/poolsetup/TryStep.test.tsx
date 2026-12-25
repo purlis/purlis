@@ -327,7 +327,7 @@ describe("TryStep", () => {
 });
 
 describe("TryStep's proof, in Pools (#9925)", () => {
-  it("has Pools read again once the try passes, so the pool's row offers no Finish setup", async () => {
+  it("has Pools read again once the try passes, so the pool's row knows a chat has started there", async () => {
     const calls = core({ docker_pools: () => ({ pools: [] }) });
     draw(PASSED);
     await waitFor(() => expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true));

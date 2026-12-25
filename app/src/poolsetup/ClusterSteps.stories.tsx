@@ -10,8 +10,8 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupAction, PoolSetupShown, PoolSetupStep } from "../bindings";
-import { PoolSetupTab } from "../PoolSetupTab";
-import { expectFocusInSight } from "../stories.testkit";
+import { PoolSetup } from "../PoolSetup";
+import { expectFocusInSight, picturedWhole, tabInto } from "../stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -102,16 +102,17 @@ function faked(answer: PoolSetupShown) {
 }
 
 const meta = {
-  component: PoolSetupTab,
+  component: PoolSetup,
+  afterEach: picturedWhole,
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div style={{ height: 720, display: "flex" }}>
+      <div style={{ inlineSize: "46rem" }}>
         <Story />
       </div>
     ),
   ],
-} satisfies Meta<typeof PoolSetupTab>;
+} satisfies Meta<typeof PoolSetup>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -168,8 +169,12 @@ export const ContextsUnderOptions: Story = {
     await userEvent.click(context);
     await userEvent.click(await within(document.body).findByRole("option", { name: "prod-eu" }));
     await waitFor(() => expect(within(document.body).queryByRole("listbox")).toBeNull(), CLOSES);
-    await expect(canvas.getByRole("button", { name: /Context/ })).toHaveTextContent("prod-eu");
-    await expectFocusInSight();
+    const picked = canvas.getByRole("button", { name: /Context/ });
+    await expect(picked).toHaveTextContent("prod-eu");
+    // Reached by the keyboard, which scrolls to it: the story's own press does not.
+    picked.blur();
+    await tabInto(() => picked);
+    expectFocusInSight();
   },
 };
 
@@ -568,9 +573,10 @@ export const TheKeyToCheckBeforeAdding: Story = {
     await userEvent.click(await canvas.findByRole("button", { name: "Add the pool here" }));
     const pin = await canvas.findByRole("button", { name: "Pin the key and add the pool" });
     await canvas.findByText(KEY);
-    pin.focus();
-    await expect(pin).toHaveFocus();
-    await expectFocusInSight();
+    // It is the button pressed, still focused, with the key now over it: walked to anew.
+    pin.blur();
+    await tabInto(() => pin);
+    expectFocusInSight();
   },
 };
 
@@ -697,9 +703,10 @@ export const ATeammatePastesTheirAdminsKey: Story = {
     await userEvent.click(canvas.getByRole("button", { name: "Check the key" }));
     await canvas.findByText(ADMINS_KEY);
     const pin = await canvas.findByRole("button", { name: "Pin the key and add the pool" });
-    pin.focus();
-    await expect(pin).toHaveFocus();
-    await expectFocusInSight();
+    // It is the button pressed, still focused, with the key now over it: walked to anew.
+    pin.blur();
+    await tabInto(() => pin);
+    expectFocusInSight();
   },
 };
 
