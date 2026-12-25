@@ -300,7 +300,7 @@ final class LinkerTests: XCTestCase {
         XCTAssertEqual(replaced.said?["is"] as? String, "ended")
     }
 
-    func testAConversationFollowedWithNoLinkWaitsForOneAndEndsWithItsPairing() async throws {
+    func testAConversationOfAChatNotYetHeardOfIsRefusedAndEndsWithItsPairing() async throws {
         _ = try paired()
         let linker = linker()
         linker.start()
@@ -314,6 +314,7 @@ final class LinkerTests: XCTestCase {
 
         _ = await linker.removeThisPhone(Self.home)
         let over = await linker.nextOf(follow: second, after: 0)
-        XCTAssertEqual(over.said.map { $0["is"] as? String }, ["ended"])
+        // Nothing was read of the computer yet, so the page is told to read this chat by page.
+        XCTAssertEqual(over.said.map { $0["is"] as? String }, ["refused", "ended"])
     }
 }

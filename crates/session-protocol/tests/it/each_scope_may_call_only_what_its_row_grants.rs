@@ -738,6 +738,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "phone_summary",
             "phone_read",
             "phone_screen",
+            "phone_conversation",
+            "forget_phone_conversations",
             "phone_marked",
             "phone_started",
             "follow_asks",
