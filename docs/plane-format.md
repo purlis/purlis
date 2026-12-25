@@ -9091,7 +9091,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Tier:** Machine, device-bound, transient — it lasts as long as the run; the app sweeps it.
 - **Written by:** `forgeroute::ForgeRoutes::start_scoped`, which `ForgeRoutes::guard` and a
   runner's forward start a route through, makes the folder, and the route's end removes it
-  (`app/src-tauri/src/forgeroute/`); the listener binds the socket and writes the CA in it.
+  (`app/src-tauri/src/forgeroute/`); the listener binds the socket and writes the CA in it. The app
+  keeps the certificate in memory too and writes the file again before its own git uses it, where
+  it is not there or not what was made: macOS clears what nothing touched for three days from the
+  temporary directory (#10387).
 - **Git:** not in a repository.
 
 ### `app/spool/<n>/`

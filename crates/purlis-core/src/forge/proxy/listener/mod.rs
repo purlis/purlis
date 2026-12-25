@@ -427,6 +427,9 @@ pub struct RunRoute {
     pub door: SocketAddr,
     /// The authority's certificate (public), for git's `sslCAInfo` and glab's `GLAB_CA_CERT`.
     pub ca_cert: std::path::PathBuf,
+    /// The same certificate, as it was made: what [`Self::ca_cert`] is written from again where
+    /// the system cleared it out of a temporary folder (#10387).
+    pub ca_pem: String,
     /// The hosts the door terminates.
     pub hosts: Vec<String>,
 }
@@ -447,7 +450,8 @@ impl RunRoute {
         };
         let pem = connect
             .ca_certificate_pem()
-            .ok_or_else(|| io::Error::other("the door made no authority"))?;
+            .ok_or_else(|| io::Error::other("the door made no authority"))?
+            .to_owned();
         let ca_cert = dir.join("ca.pem");
         write_public(&ca_cert, pem.as_bytes())?;
         Ok(Self {
@@ -456,6 +460,7 @@ impl RunRoute {
             socket: path,
             door,
             ca_cert,
+            ca_pem: pem,
             hosts,
         })
     }

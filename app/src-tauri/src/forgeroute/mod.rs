@@ -378,6 +378,8 @@ pub struct Bound {
     /// reaches the door through its own egress proxy, which is handed [`Bound::door`].
     pub egress_url: String,
     pub ca: PathBuf,
+    /// What [`Bound::ca`] holds, kept to write it again where the system cleared it ([`keep_ca`]).
+    pub ca_pem: String,
     /// The listener's `CONNECT` door, on loopback.
     pub door: std::net::SocketAddr,
     /// The run's hand-off secret for the door, given to the chat's egress proxy with its address.
@@ -2219,6 +2221,7 @@ impl ForgeRoutes {
 
     /// The route git takes for a live run, read from the one snapshot of it the caller holds.
     fn route_of(live: &Live) -> std::io::Result<purlis_core::worktree::git::NetworkRoute> {
+        keep_ca(live)?;
         // **Never the bare door**: it answers 407 to a CONNECT that lacks the hand-off proof, which
         // git cannot send. The relay proves it, and asks the administrator's pin on each connection.
         let Some(relay) = live.relay.as_ref().map(|relay| relay.addr()) else {
@@ -2326,6 +2329,19 @@ impl ForgeRoutes {
         }
     }
 
+    /// Each running chat of `project` whose certificate file is not there and cannot be put back
+    /// ([`keep_ca`]), with why: the git purlis runs for it has no route.
+    fn without_certificate(&self, project: &Path) -> Vec<String> {
+        let mut without: Vec<String> = self
+            .live()
+            .values()
+            .filter(|live| live.project == project)
+            .filter_map(|live| Some(format!("{}: {}", live.chat, keep_ca(live).err()?)))
+            .collect();
+        without.sort();
+        without
+    }
+
     /// `host/path` of each repo whose forge rules a running chat of `project` could not read with
     /// its sign-in (#9296): the open side of the route's lock on new branches.
     fn forge_rules_unread(&self, project: &Path) -> Vec<String> {
@@ -2374,6 +2390,13 @@ impl ForgeRoutes {
             return RouteRow::problem(
                 "the forge proxy is not running".to_owned(),
                 "restart purlis; chats keep their token connections until it runs".to_owned(),
+            );
+        }
+        let certificates = self.without_certificate(project);
+        if !certificates.is_empty() {
+            return RouteRow::problem(
+                certificates.join("; "),
+                "restart the chat: its route is made again, with a new certificate file".to_owned(),
             );
         }
         let without: Vec<String> = hosts
@@ -2999,6 +3022,44 @@ fn make_private_dir(dir: &Path) -> io::Result<()> {
     {
         std::fs::create_dir(dir)
     }
+}
+
+/// **`live`'s certificate file, there and whole for the git about to be handed its path**
+/// (#10387). The route folder is in this user's temporary directory on macOS, where the system
+/// deletes what nothing touched for three days, and a chat's route may live far longer: the file
+/// went, and every push and update purlis ran for that chat failed. So it is read before each use
+/// and written again, from the copy in memory, where it is not what was made. The folder is made
+/// again too, this user's alone, where it went with it. A link in the file's place is removed,
+/// never followed. The error is said to the chat and by the doctor.
+fn keep_ca(live: &Live) -> io::Result<()> {
+    let Some(bound) = &live.bound else {
+        return Err(io::Error::other("this chat's forge route has stopped"));
+    };
+    let is_whole = std::fs::symlink_metadata(&bound.ca).is_ok_and(|found| found.is_file())
+        && std::fs::read_to_string(&bound.ca).is_ok_and(|held| held == bound.ca_pem);
+    if is_whole {
+        return Ok(());
+    }
+    let put_back = || {
+        ensure_root(&live.inputs.root)?;
+        ensure_root(&live.dir)?;
+        match std::fs::remove_file(&bound.ca) {
+            Err(refused) if refused.kind() != io::ErrorKind::NotFound => return Err(refused),
+            _ => {}
+        }
+        // `create_new` never follows a link.
+        let mut file = std::fs::File::create_new(&bound.ca)?;
+        io::Write::write_all(&mut file, bound.ca_pem.as_bytes())
+    };
+    put_back().map_err(|refused| {
+        io::Error::new(
+            refused.kind(),
+            format!(
+                "the forge route's certificate file {} is gone and could not be put back: {refused}",
+                bound.ca.display()
+            ),
+        )
+    })
 }
 
 /// Removes the folders in `root` this module made for an app that is gone: a real directory
