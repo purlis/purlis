@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798239901126,
+  "lastUpdate": 1798240715908,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87066,6 +87066,48 @@ window.BENCHMARK_DATA = {
             "value": 101.582626,
             "unit": "ms",
             "extra": "median of 5 runs: 101.117, 101.262, 101.583, 101.726, 101.822 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "ff5ccf3463bd6eac5450c9cd2aef7cb50ea6115c",
+          "message": "Phone Inbox: a mark is sent once, says what became of it, and leaves the keyboard somewhere (#10455) (#10499)\n\n* Tests: the phone Inbox's marks, their notices and their focus (#10455)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQDXH86M988A4N7TZ20YFRC\nPurlis-Persona: steward\n\n* The phone Inbox's marks: sent once, said when late or not sent, and the keyboard kept (#10455)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQDXH86M988A4N7TZ20YFRC\nPurlis-Persona: steward\n\n* The new stories' pictures, as CI drew them, and the theme test's Inbox takes its asks (#10455)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQDXH86M988A4N7TZ20YFRC\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T22:29:39Z",
+          "tree_id": "e333c9f52eba3262ea34b331794a89900fc4b0d4",
+          "url": "https://github.com/purlis/purlis/commit/ff5ccf3463bd6eac5450c9cd2aef7cb50ea6115c"
+        },
+        "date": 1798240696492,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.707038,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.686, 0.692, 0.707, 0.707, 0.716 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6377445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.408, 16.497, 16.638, 16.683, 16.742 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.91728599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.896, 101.706, 101.917, 102.145, 102.769 ms"
           }
         ]
       }
