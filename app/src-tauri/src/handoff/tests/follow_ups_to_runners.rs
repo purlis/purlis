@@ -215,6 +215,23 @@ fn an_answer_that_comes_after_its_question_stopped_waiting_arrives_with_its_text
     assert!(handed_on_the_runner(&held, &id, task).is_empty());
 }
 
+/// An older runner loses the late answer to its first question. The one its second question's
+/// command waits for does not make the first a message it had.
+#[test]
+fn an_answer_that_was_lost_is_still_listed_so_once_a_later_one_arrives() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_task_of_a_chat_here_on_a_runner();
+    asks_a_question(&held, &id, task);
+    the_blue_one(&held, &id, steward, task);
+    turn(&held, task, Event::UserPromptSubmit);
+    asks_a_question(&held, &id, task);
+    let waiting = waits_for_its_answer(&held, &id, task);
+    the_blue_one(&held, &id, steward, task);
+    waiting.join().expect("answered");
+    over_the_link(&held, &id, task, What::GotAnswer);
+
+    assert_eq!(unsure_answers(&held, steward), [true, false]);
+}
+
 #[test]
 fn a_late_answer_to_a_runner_that_never_asked_for_messages_is_not_said_to_be_sent() {
     let (_plane, _host, _planes, id, held, steward, task) = a_task_of_a_chat_here_on_a_runner();

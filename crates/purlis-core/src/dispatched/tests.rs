@@ -3661,7 +3661,7 @@ fn a_chat_is_told_again_of_messages_its_turn_ended_without_and_never_for_ever() 
     );
 
     // Once a turn has one, the next that is missed is told of again.
-    ledger.talk.has_message(TASK, "id-9", "id-3", &follow_up[0]);
+    ledger.talk.has_messages(TASK, &["it.json".to_owned()]);
     assert!(ledger.messages_missed(TASK, &follow_up));
     assert_eq!(ledger.nudge_step(TASK, WAITING), [Landed::FollowUp]);
 

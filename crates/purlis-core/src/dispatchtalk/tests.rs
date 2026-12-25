@@ -27,6 +27,7 @@ fn follow_up(instruction: u32, to: &[u32]) -> Record {
                 name: format!("task {chat}"),
                 state: Delivered::Delivered,
                 not_handed: None,
+                waits_in: None,
             })
             .collect(),
         queued: false,
@@ -171,6 +172,7 @@ fn a_list_says_who_acknowledged_an_instruction_and_who_has_not() {
                     why: "'task 9' (chat 9) has finished.".to_owned(),
                 },
                 not_handed: None,
+                waits_in: None,
             }],
             queued: true,
         },
@@ -1836,19 +1838,13 @@ fn a_follow_up_its_task_has_is_no_longer_listed_as_one_it_may_not_be_handed() {
     let mut talk = Talk::default();
     let asker = key(ASKER);
     let mut record = follow_up(3, &[TASK, SIBLING]);
-    for to in &mut record.to {
+    for (to, file) in record.to.iter_mut().zip(["task.json", "sibling.json"]) {
         to.not_handed = Some("the link is down".to_owned());
+        to.waits_in = Some(file.to_owned());
     }
     talk.record(&asker, record);
-    let message = Message {
-        kind: Kind::FollowUp,
-        from: "steward 3".to_owned(),
-        chat: ASKER,
-        text: "Wrap up.".to_owned(),
-        instruction: Some(3),
-    };
 
-    talk.has_message(TASK, &key(TASK), &asker, &message);
+    talk.has_messages(TASK, &["task.json".to_owned()]);
 
     let unsure: Vec<bool> = talk.records(&asker)[0]
         .to
@@ -1858,34 +1854,27 @@ fn a_follow_up_its_task_has_is_no_longer_listed_as_one_it_may_not_be_handed() {
     assert_eq!(unsure, [false, true], "the sibling's still stands");
 }
 
-/// An answer has no instruction number: it is known by its kind.
+/// Two answers to one task are alike but for the file each waits in: having the second is not
+/// having the first, which an older runner lost.
 #[test]
-fn an_answer_its_task_has_is_no_longer_listed_as_one_it_may_not_be_handed() {
+fn a_second_answer_its_task_has_leaves_the_first_listed_as_one_it_may_not_be_handed() {
     let mut talk = Talk::default();
     let asker = key(ASKER);
-    let mut unsure_of = |kind, instruction| {
+    for file in ["first.json", "second.json"] {
         let mut record = follow_up(3, &[TASK]);
-        record.kind = kind;
-        record.instruction = instruction;
+        record.kind = Kind::Answer;
+        record.instruction = None;
         record.to[0].not_handed = Some("the link is down".to_owned());
+        record.to[0].waits_in = Some(file.to_owned());
         talk.record(&asker, record);
-    };
-    unsure_of(Kind::FollowUp, Some(3));
-    unsure_of(Kind::Answer, None);
-    let message = Message {
-        kind: Kind::Answer,
-        from: "steward 3".to_owned(),
-        chat: ASKER,
-        text: "The blue one.".to_owned(),
-        instruction: None,
-    };
+    }
 
-    talk.has_message(TASK, &key(TASK), &asker, &message);
+    talk.has_messages(TASK, &["second.json".to_owned()]);
 
-    let unsure: Vec<(Kind, bool)> = talk
+    let unsure: Vec<bool> = talk
         .records(&asker)
         .iter()
-        .map(|record| (record.kind, record.to[0].not_handed.is_some()))
+        .map(|record| record.to[0].not_handed.is_some())
         .collect();
-    assert_eq!(unsure, [(Kind::FollowUp, true), (Kind::Answer, false)]);
+    assert_eq!(unsure, [true, false]);
 }

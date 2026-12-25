@@ -476,6 +476,10 @@ pub struct Delivery {
     /// so an older purlis still reads the state it knows.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_handed: Option<String>,
+    /// The name of the file it waits in ([`leave`]), while `not_handed` stands: what says which
+    /// message the chat has once its turn, or a command of its, has taken one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_in: Option<String>,
 }
 
 impl Delivery {
@@ -2202,31 +2206,34 @@ impl Talk {
         true
     }
 
-    /// **Chat `chat` has the text of `message`** (#9718), by its key and its sender's: its
-    /// sender's list no longer says it may not be handed over.
-    pub fn has_message(&mut self, chat: u32, key: &str, sender: &str, message: &Message) {
-        self.has(chat, key, sender, message.kind, message.instruction);
-    }
-
-    /// [`Self::has_message`], of the answer a command of chat `chat`'s waited for and took.
-    pub fn has_answer(&mut self, chat: u32, key: &str, sender: &str) {
-        self.has(chat, key, sender, Kind::Answer, None);
-    }
-
-    fn has(&mut self, chat: u32, key: &str, sender: &str, kind: Kind, instruction: Option<u32>) {
+    /// **Chat `chat` has the text of the messages that waited in `files`** (#9718), by name: the
+    /// list of the chat that sent each no longer says it may not be handed over. By the file and
+    /// by nothing else, since two answers are otherwise alike, and a sender started again is
+    /// another number.
+    pub fn has_messages(&mut self, chat: u32, files: &[String]) {
+        if files.is_empty() {
+            return;
+        }
         self.told_again.remove(&chat);
-        let was_unsure = self
+        let mut was_unsure = false;
+        for to in self
             .messages
             .records
-            .get_mut(sender)
-            .into_iter()
+            .values_mut()
             .flatten()
-            .filter(|record| record.kind == kind && record.instruction == instruction)
             .flat_map(|record| &mut record.to)
-            .filter(|to| to.key == key)
-            .filter_map(|to| to.not_handed.take())
-            .count();
-        if was_unsure > 0 {
+        {
+            if to
+                .waits_in
+                .as_ref()
+                .is_some_and(|file| files.contains(file))
+            {
+                to.waits_in = None;
+                to.not_handed = None;
+                was_unsure = true;
+            }
+        }
+        if was_unsure {
             self.save();
         }
     }

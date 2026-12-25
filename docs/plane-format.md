@@ -9217,7 +9217,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   open question**.
   - A chat a follow-up or an answer was for, in an entry of `records`, may carry `not_handed`
     (#9718): why purlis could not say, as it was sent, that a chat on a pool's runner would be
-    handed its text. It is removed once the chat has the text.
+    handed its text. Beside it, `waits_in` is the name of the message's file in `said-<n>/`. Both
+    are removed once the chat has the text.
   - An entry of `questions` is `number`, `task` (by number), `text`, `asker` (the chat asked, by number), `standing`
     (`with_asking_chat`, or `reached_person` with `why`: `passed_on`, `no_reply` or `asker_gone`,
     `at`, and the asking chat's one-line `note`), `file` (the file's name in that chat's

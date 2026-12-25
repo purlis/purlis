@@ -24,6 +24,10 @@ that came later was lost the same way.
    down or the task's hook has not asked the app for its messages since it or the app last started. A
    runner with an older purlis never asks. `dispatch_answer` says the same of an answer no command
    of the task's still waits for. `dispatch list` says the same until the task has it.
-4. **`RUNNER_CONTRACT` does not rise.** An update keeps a pool's runner (ADR 0078 as amended
-   2026-12-20), so a runner gets this when the person presses **Update runner**. Until then item 3
-   tells the sender.
+4. **`RUNNER_CONTRACT` stays 2, as an exception.** By its own rule (`runnerimage.rs`,
+   `docs/runner-image.md`) the contract rises with anything a desktop needs that an older runner
+   cannot do, and this is such a thing. It was ruled to stay, so an update still keeps a pool's
+   runner (ADR 0078 as amended 2026-12-20). **Update runner** starts a runner of the new version
+   for new chats, which have this; for an image of the person's own, a newer image does. A chat
+   already running stays on its old runner and never gets it. Item 3 tells its sender, and an
+   answer sent while the chat waits on a question of its own does reach it.
