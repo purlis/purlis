@@ -16555,6 +16555,11 @@ export type PolicyState = {
 	/**  Each value of `[policy]` purlis could not read, in one sentence, enforced meanwhile. */
 	refused: string[],
 	/**
+	 *  What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
+	 *  that key is off, and nothing else is enforced for it (#10502).
+	 */
+	merge_lineage_refused: string | null,
+	/**
 	 *  The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
 	 *  where the project's level is no sandbox: said beside the press that would make it so.
 	 */

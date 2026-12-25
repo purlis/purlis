@@ -89,6 +89,20 @@ describe("the project's policy in Settings", () => {
     ).toBeTruthy();
   });
 
+  it("says a merge_lineage value purlis cannot read, and never that every family is enforced", async () => {
+    core({
+      ...WATCH,
+      merge_lineage_refused: "purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.",
+    });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const said = await screen.findByText(/purlis can't read/);
+    expect(said.textContent).toBe(
+      "purlis can't read [merge_lineage] ({ reach = 7 }), so it is off.",
+    );
+    expect(screen.queryByText(/every family is enforced/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
+  });
+
   it("offers the sealed press for a loosening, and sends the digest it showed", async () => {
     const sent = core({
       ...WATCH,

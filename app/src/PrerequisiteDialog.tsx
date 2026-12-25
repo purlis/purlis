@@ -138,12 +138,14 @@ export function whyOf(entry: PolicyPrerequisite): string {
  * **One plain clause of what a row's loosening does, by its kind** (ADR 0130 §4). The kind is
  * the pair of words the core gives each kind of row (`policypress.rs` `state_of_standing`): a
  * family's mode, the sandbox's level, the merge route held, a dispatch deny, lineage, a
- * protected branch.
+ * protected branch, `[merge_lineage]`.
  */
 export function consequenceOf(row: PolicyWaiting): string {
   if (row.family === "sandbox")
     return row.committed === "off" ? "chats run with no sandbox" : "chats run in the Basic sandbox";
   if (row.accepted === "held") return "chats merge through the forge route";
+  if (row.family === "merge_lineage")
+    return "a chat may merge a request from any task below it once another chat has vouched for it, and may give a branch to a running task";
   if (row.accepted === "protected") return "chats may push to that branch through the forge route";
   if (row.accepted === "denied" && row.committed === "allowed")
     return "a chat may push the branch of a task it dispatched once that task ends";
