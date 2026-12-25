@@ -457,12 +457,15 @@ impl Pool {
 
     /// When [`Self::tick`] next has something to do: the first waiter's wait ends, or a place
     /// is due to be said again ([`SAYS_A_PLACE_AGAIN_EVERY`]). A wait's end is not due while
-    /// [`Shape::most_overflowing`] build past their wait, which only an end can change.
+    /// [`Shape::most_overflowing`] build past their wait, nor for a chat one of whose builds
+    /// does, which only an end can change: due in the past, the polling thread would spin
+    /// (#10468).
     pub fn next_due(&self) -> Option<Instant> {
         let waits_end = (self.overflow.len() < self.shape.most_overflowing())
             .then(|| {
                 self.waiting
                     .iter()
+                    .filter(|waiter| !self.overflow.values().any(|h| h.owner == waiter.owner))
                     .filter_map(|waiter| self.ages.get(&waiter.owner))
                     .map(|age| age.since + WAITS_AT_MOST)
                     .min()
