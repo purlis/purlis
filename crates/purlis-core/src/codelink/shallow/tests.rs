@@ -662,6 +662,74 @@ fn a_put_back_shallow_file_is_no_wider_open_than_git_makes_one() {
     assert_eq!(mode & 0o7133, 0, "{mode:o}");
 }
 
+/// #10463: an update of the clone, which no take waits on, leaves the cut a take recorded for a
+/// commit it is still bringing: without it the branch's history would end in one that is missing.
+#[test]
+fn an_update_beside_a_take_leaves_the_cut_of_a_commit_still_on_its_way() {
+    let world = World::new();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let recorded = super::record(&runner, &sent.shallow).unwrap();
+
+    uncut_what_is_held(&runner).unwrap();
+
+    let cut = std::fs::read_to_string(world.shallow_file()).unwrap();
+    assert_eq!(cut.trim(), world.tip());
+    let bundle = into.to_str().unwrap();
+    let fix = "refs/heads/fix:refs/heads/fix";
+    git(&runner, &["fetch", "-q", "--no-tags", bundle, fix]);
+    recorded.ended(&runner, true);
+    assert_eq!(git(&runner, &["log", "--format=%H", "fix"]), world.tip());
+    git(&runner, &["fsck", "--strict"]);
+}
+
+/// #10463: the desktop keeps no runner's branch at a commit it holds without its history, and
+/// keeps none of the others named with it.
+#[test]
+fn a_runners_branch_is_never_kept_at_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (here, tip) = world.a_tip_a_refused_send_left();
+    world.sends_cut("fix", &here);
+    let before = git(&here, &["for-each-ref"]);
+    let named = [("fix", world.tip()), ("sibling", tip.clone())].map(|(branch, oid)| Ref {
+        name: format!("refs/heads/{branch}"),
+        oid,
+    });
+
+    let refused = take_back(&here, "builds", None, &named);
+
+    assert!(
+        matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains(&tip)),
+        "{refused:?}"
+    );
+    assert_eq!(git(&here, &["for-each-ref"]), before);
+}
+
+/// #10463: a runner's branch named at a file, a folder or a tag is kept nowhere, though all of it
+/// is there.
+#[test]
+fn a_runners_branch_is_never_kept_at_what_is_no_commit() {
+    let world = World::new();
+    let desktop = &world.desktop;
+    let identity = ["-c", "user.name=Test", "-c", "user.email=test"];
+    let tag = ["-c", "tag.gpgSign=false", "tag", "-a", "-m", "one", "v1"];
+    git(desktop, &[&identity[..], &tag[..]].concat());
+
+    for what in ["fix:fix.txt", "fix^{tree}", "v1"] {
+        let named = Ref {
+            name: "refs/heads/fix".into(),
+            oid: git(desktop, &["rev-parse", what]),
+        };
+        let refused = take_back(desktop, "builds", None, &[named]);
+        assert!(
+            matches!(refused, Err(Refused::NotAllowed(_))),
+            "{what}: {refused:?}"
+        );
+        assert_eq!(git(desktop, &["for-each-ref", "refs/remotes"]), "");
+    }
+}
+
 /// #9929: **the desktop's clone keeps its whole history** after it fetches back from a runner that
 /// holds the branch cut: the cut is the runner's, never the desktop's.
 #[test]

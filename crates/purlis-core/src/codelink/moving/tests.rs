@@ -286,6 +286,34 @@ fn a_move_the_runner_took_unanswered_is_made_again_onto_what_it_took() {
     );
 }
 
+/// #10463: work coming back whose branch or snapshot names a file or a folder, and no commit, is
+/// refused, and nothing here changes.
+#[test]
+fn work_coming_back_that_names_no_commit_is_refused_and_nothing_moves() {
+    let world = World::new();
+    let desktop = &world.desktop;
+    let tip = git(desktop, &["rev-parse", "fix"]);
+    let (refs, files) = (git(desktop, &["for-each-ref"]), status(desktop));
+
+    for what in ["fix:README", "fix^{tree}"] {
+        let other = git(desktop, &["rev-parse", what]);
+        for (branch, snapshot) in [(&other, &tip), (&tip, &other)] {
+            let named = [(HEADS, branch), (SNAPSHOTS, snapshot)].map(|(under, oid)| Ref {
+                name: format!("{under}fix"),
+                oid: oid.clone(),
+            });
+            let scratch = world.scratch("take");
+            let refused = take_work_back(desktop, &scratch, &[], "builds", None, &named);
+            assert!(
+                matches!(&refused, Err(Refused::MissingBase { oids, .. }) if *oids == [other.clone()]),
+                "{what}: {refused:?}"
+            );
+            assert_eq!(git(desktop, &["for-each-ref"]), refs);
+            assert_eq!(status(desktop), files);
+        }
+    }
+}
+
 /// #10463: a move whose branch names a commit a refused send left behind without its history moves
 /// nothing, whether it brought no bundle or one that carries the work alone.
 #[test]

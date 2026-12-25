@@ -943,10 +943,7 @@ pub fn give_work(
 /// history.
 fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(), Refused> {
     let Some(path) = bundle else {
-        for one in named {
-            super::history_held(repo, &one.oid)?;
-        }
-        return Ok(());
+        return super::history_held(repo, &named.iter().collect::<Vec<_>>());
     };
     let carries = super::heads_of(repo, path)?;
     for one in &carries {
@@ -988,10 +985,8 @@ fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(
     if !ran.ok() {
         return Err(git_failed("take the work's bundle", &ran));
     }
-    for one in named.iter().filter(|one| !carries.contains(one)) {
-        super::history_held(repo, &one.oid)?;
-    }
-    Ok(())
+    let not_sent: Vec<&Ref> = named.iter().filter(|one| !carries.contains(one)).collect();
+    super::history_held(repo, &not_sent)
 }
 
 /// Forgets every ref [`fetch_incoming`] fetched.

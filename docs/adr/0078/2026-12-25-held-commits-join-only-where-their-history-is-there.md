@@ -13,13 +13,15 @@ missing. A branch could also be moved onto such a tip with no bundle at all.
    to their first commit or to one recorded as cut. That is git's own check of a fetch
    (`git rev-list --objects <commits> --not --all`): what a ref of the repository reaches is there
    already, and the rest is walked, files included. Until then the commit stays recorded as cut.
-2. **No branch is moved onto a commit that fails that check.** Where the bundle did not carry the
-   commit a ref names, and the runner does not have it with its history, the runner answers
-   `missing_base` naming it, as it does for a bundle's own base. The send is then made again, cut
-   beside what the runner holds and then whole, where before it was refused as `not_allowed`. The
-   desktop still reads `not_allowed` to a send with no bundle as before, for an older runner. A
-   move's take, the take of what came from the forge, and the desktop's own take of a runner's
-   branches ask the same of a commit they are not sent.
+   An update of the clone, which joins cut commits too and which no take waits on, never drops the
+   record of a commit that is not there: a take records its cut before it brings the commit.
+2. **No branch is moved onto a commit that fails that check**, nor onto what is no commit. Where
+   the bundle did not carry the commit a ref names, and the runner does not have it with its
+   history, the runner answers `missing_base` naming it, as it does for a bundle's own base. The
+   send is then made again, cut beside what the runner holds and then whole, where before it was
+   refused as `not_allowed`. The desktop still reads `not_allowed` to a send with no bundle as
+   before, for an older runner. A move's take, the take of what came from the forge, and the
+   desktop's own take of a runner's branches ask the same of a commit they are not sent.
 3. **A clone's kept bundle is for the start that sends that clone with its checkout.** This narrows
    item 4 of "chats that start together share one send". Where such a send runs out of Longest
    code send and its bundle is kept, a start that waited to send the same goes on from it. One that
@@ -33,9 +35,13 @@ missing. A branch could also be moved onto such a tip with no bundle at all.
    the runner holds only commits this clone does not know, the send carries all of it, so one that
    runs out of its time ends the starts that waited on it as any whole send does.
 
-*Residual, stated.* The check trusts what a ref of the repository reaches. A branch that stood on
-missing history before this change is not mended by it, and a commit may still be joined to that
-history.
+*Residuals, stated.* The check trusts what a ref of the repository reaches.
+
+- A branch that stood on missing history before this change is not mended by it, nor by sending the
+  whole history again, and a commit may still be joined to that history.
+- A chat that points a ref of its own at a tip a refused send left makes the check pass for that
+  tip. It can write to that repository already, so it gains nothing there, but the other chats that
+  share the repository may then get a branch whose history is broken.
 
 **Why not have a branch's send use the kept bundle.** It carries other refs, and the uncommitted
 work of the clone's checkout, which a branch's send never takes to a runner.

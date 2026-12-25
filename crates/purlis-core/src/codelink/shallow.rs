@@ -331,7 +331,7 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     let mut added: Vec<&str> = cut
         .iter()
         .map(String::as_str)
-        .filter(|oid| !(holds_commit(repo, oid) && cuts_nothing_in(repo, oid)))
+        .filter(|oid| !joined_in(repo, oid))
         .collect();
     if added.is_empty() {
         return Ok(nothing);
@@ -362,7 +362,11 @@ impl Recorded {
     /// keeps only the cut commits that still stand on something `repo` does not hold.
     pub(super) fn ended(self, repo: &Path, taken: bool) {
         let back = if taken {
-            uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+            // This take is over and no other of this repository is under way, so a commit that
+            // is not there is one no take still brings.
+            uncut(&repo.join(".git"), |oid| {
+                !holds_commit(repo, oid) || joined_in(repo, oid)
+            })
         } else if let Some(dir) = &self.dir {
             dir.lock()
                 .and_then(|lock| lock.commit(self.before.as_deref()))
@@ -376,9 +380,10 @@ impl Recorded {
 }
 
 /// **Drops from `git_dir`'s `shallow` file each commit that `cuts_nothing` says of** (#9929): one
-/// the repository does not hold, or whose parents it holds with their history, which git cut but
-/// which stands on what came since. Nothing is written where nothing is dropped, or where there is
-/// no file.
+/// whose parents the repository holds with their history, which git cut but which stands on what
+/// came since. One it does not hold may be said of only where no take of the repository can be
+/// under way: a take records its cut before it brings the commit ([`record`]). Nothing is written
+/// where nothing is dropped, or where there is no file.
 pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std::io::Result<()> {
     // Most repositories hold no cut, and take no lock to say so.
     if !std::fs::symlink_metadata(git_dir.join(SHALLOW)).is_ok_and(|found| found.is_file()) {
@@ -417,16 +422,17 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
 /// **Drops from the `shallow` file of the clone at `repo` each cut commit whose parents it now
 /// holds with their history** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that
 /// deepened a base down to a tip's parents joins the tip to it, which git does not do itself where
-/// the forge never had the tip.
+/// the forge never had the tip. A cut commit that is not there stays recorded: a take may be
+/// bringing it now, and would leave its branch's history broken without the line (#10463).
 pub(crate) fn uncut_what_is_held(repo: &Path) -> std::io::Result<()> {
-    uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
+    uncut(&repo.join(".git"), |oid| joined_in(repo, oid))
 }
 
-/// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents
+/// Whether `oid`, cut in `repo`, stands on what is there: `repo` holds it, and all its parents
 /// with all they stand on ([`holds_with_history`]).
-fn cuts_nothing_in(repo: &Path, oid: &str) -> bool {
+fn joined_in(repo: &Path, oid: &str) -> bool {
     if !an_oid(oid) || !holds_commit(repo, oid) {
-        return true;
+        return false;
     }
     match run(repo, &["cat-file", "commit", oid]) {
         Ok(ran) if ran.ok() => {

@@ -1075,12 +1075,13 @@ fn whole(repo: &Path, oids: &[String]) -> Result<bool, Refused> {
 /// **Whether `repo` holds `oids` with all they stand on** (#10463): each commit and its files,
 /// down to the first commit or to one recorded as cut. git's own check of what a fetch brought:
 /// what a ref reaches is there already, and the rest is walked. [`holds_commit`] says less, as git
-/// keeps what a refused bundle carried, without what it stood on.
+/// keeps what a refused bundle carried, without what it stood on. False where one is a tree, a
+/// blob or a tag: the walk passes each, and none is a commit a branch may name.
 fn holds_with_history(repo: &Path, oids: &[&str]) -> Result<bool, Refused> {
     if oids.is_empty() {
         return Ok(true);
     }
-    if !oids.iter().all(|oid| an_oid(oid)) {
+    if !oids.iter().all(|oid| an_oid(oid)) || !all_commits(repo, oids) {
         return Ok(false);
     }
     let mut args = vec!["rev-list", "--objects", "--quiet"];
@@ -1089,15 +1090,32 @@ fn holds_with_history(repo: &Path, oids: &[&str]) -> Result<bool, Refused> {
     Ok(run(repo, &args)?.ok())
 }
 
-/// Refused [`Refused::MissingBase`] unless `repo` holds `oid` with its history, before a ref is
-/// moved onto it that no bundle carried.
-fn history_held(repo: &Path, oid: &str) -> Result<(), Refused> {
-    if holds_with_history(repo, &[oid])? {
+/// Of `oids`, those `repo` does not hold with their history ([`holds_with_history`]). One walk
+/// where it holds them all, as each walk reads every ref; each is asked apart only where not.
+fn without_history(repo: &Path, oids: &[&str]) -> Result<Vec<String>, Refused> {
+    let mut lacks: Vec<String> = Vec::new();
+    if !holds_with_history(repo, oids)? {
+        for oid in oids {
+            // A branch and its snapshot may name the same commit: it is named once.
+            if !lacks.iter().any(|one| one == oid) && !holds_with_history(repo, &[*oid])? {
+                lacks.push((*oid).to_owned());
+            }
+        }
+    }
+    Ok(lacks)
+}
+
+/// Refused [`Refused::MissingBase`] unless `repo` holds each of `refs`' commits with its history,
+/// before a ref is moved onto one that no bundle carried.
+fn history_held(repo: &Path, refs: &[&Ref]) -> Result<(), Refused> {
+    let oids: Vec<&str> = refs.iter().map(|one| one.oid.as_str()).collect();
+    let lacks = without_history(repo, &oids)?;
+    if lacks.is_empty() {
         return Ok(());
     }
     Err(Refused::MissingBase {
         reason: Base::History,
-        oids: vec![oid.to_owned()],
+        oids: lacks,
     })
 }
 
@@ -1244,11 +1262,12 @@ fn receive_as(
         }
         None => Vec::new(),
     };
-    for one in refs
+    let not_sent: Vec<&Ref> = refs
         .iter()
         .filter(|one| !carried_by_bundle.contains(one) && !checked_out.contains(&one.name))
-    {
-        history_held(repo, &one.oid)?;
+        .collect();
+    history_held(repo, &not_sent)?;
+    for one in not_sent {
         let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
         if !ran.ok() {
             return Err(git_failed(&format!("move {}", one.name), &ran));
@@ -1823,17 +1842,18 @@ fn take_back_as(
         }
         None => Vec::new(),
     };
-    for head in heads
+    let not_sent: Vec<&Ref> = heads
         .iter()
         .filter(|head| !carried_by_bundle.contains(head))
-    {
-        if !holds_with_history(repo, &[&head.oid])? {
-            return Err(not_allowed(format!(
-                "this machine does not hold {} with its history and the runner's bundle did not \
-                 carry it",
-                head.oid
-            )));
-        }
+        .collect();
+    let oids: Vec<&str> = not_sent.iter().map(|head| head.oid.as_str()).collect();
+    if let Some(lacks) = without_history(repo, &oids)?.first() {
+        return Err(not_allowed(format!(
+            "this machine does not hold {lacks} with its history and the runner's bundle did not \
+             carry it"
+        )));
+    }
+    for head in not_sent {
         let ran = run(repo, &["update-ref", &remote(&head.name)?, &head.oid])?;
         if !ran.ok() {
             return Err(git_failed("keep the runner's branch", &ran));
@@ -2202,8 +2222,11 @@ fn all_reached_from(repo: &Path, oids: &[String], from: &[String]) -> bool {
 
 /// Whether each of `oids` is itself a commit `repo` holds: one git, which answers a name it does
 /// not hold as missing, and a tree, a blob or a tag as what it is.
-fn all_commits(repo: &Path, oids: &[String]) -> bool {
-    let asked: String = oids.iter().map(|oid| format!("{oid}\n")).collect();
+fn all_commits(repo: &Path, oids: &[impl AsRef<str>]) -> bool {
+    let asked: String = oids
+        .iter()
+        .map(|oid| format!("{}\n", oid.as_ref()))
+        .collect();
     let Ok(ran) = git::run_with_input(
         repo,
         &["cat-file", "--batch-check=%(objecttype)"],
