@@ -450,7 +450,9 @@ fn reads_ended(config_root: &Path) -> Result<Option<std::fs::File>, String> {
             return Err(not_told(why.into()));
         }
         if Instant::now() >= deadline {
-            return Err("git still reads a repo with a token this machine held".to_owned());
+            return Err("a git process here still reads a repo with a token this machine held; if it does not \
+                 end, stop the git processes left on this machine"
+                .to_owned());
         }
         std::thread::sleep(LOOKS / 5);
     }

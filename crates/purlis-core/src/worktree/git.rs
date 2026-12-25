@@ -3034,6 +3034,12 @@ fn run_network_shaped(
         pass.extend(route.pass.iter().cloned());
     }
     config.extend(loopback_http(args).map(str::to_owned));
+    if loan.is_some() {
+        // A clean-up git leaves behind would keep the lock, and has no token. A dead transfer is
+        // git's own to end where this process is no longer there to.
+        config.extend(NO_AUTOMATIC_GC.map(str::to_owned));
+        config.extend(crate::cloning::low_speed_settings());
+    }
     if verb(args) == Some("clone") {
         pass.push((LFS_SKIP_SMUDGE.to_owned(), "1".into()));
     }
