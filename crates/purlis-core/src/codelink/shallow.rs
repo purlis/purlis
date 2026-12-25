@@ -22,14 +22,15 @@
 //! place over whatever stood there ([`record`]). Every name is reached from the git folder held
 //! open without following a link, and the file as it stood is read under the lock. git then
 //! checks the bundle against it as it checks any shallow clone's fetch, and a refused take puts
-//! the file back as it was. A good take drops each cut commit whose parents are all held now
-//! ([`uncut`]), so a later whole send fills a cut history in.
+//! the file back as it was. A good take drops each cut commit whose parents are all held now with
+//! all they stand on ([`uncut`]), so a later whole send fills a cut history in. A parent alone is
+//! not enough (#10463): git keeps the commits a refused bundle carried, without what they stood on.
 
 use std::path::Path;
 
 use super::{
     Bundled, FETCHES_WITH, Ref, Refused, Sent, an_oid, bundle, git_failed, git_missing,
-    holds_commit, not_allowed, run, text_of,
+    holds_commit, holds_with_history, not_allowed, run, text_of,
 };
 use crate::worktree::git;
 
@@ -317,8 +318,8 @@ pub(super) struct Recorded {
     before: Option<Vec<u8>>,
 }
 
-/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with all its
-/// parents, after what the file holds. A commit held without them is one a refused bundle left
+/// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with its
+/// parents and all they stand on, after what the file holds. A commit held without them is one a refused bundle left
 /// behind, as git keeps what it unpacked (#10411). It is written under `shallow.lock` and renamed
 /// into place. Refused where `repo`'s git folder is not a folder of its own, or the lock is held.
 pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
@@ -374,8 +375,8 @@ impl Recorded {
 }
 
 /// **Drops from `git_dir`'s `shallow` file each commit that `cuts_nothing` says of** (#9929): one
-/// the repository does not hold, or whose parents it holds all of, which git cut but which stands
-/// on what came since. Nothing is written where nothing is dropped, or where there is no file.
+/// the repository does not hold, or whose parents it holds with their history, which git cut but
+/// which stands on what came since. Nothing is written where nothing is dropped, or where there is no file.
 pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std::io::Result<()> {
     // Most repositories hold no cut, and take no lock to say so.
     if !std::fs::symlink_metadata(git_dir.join(SHALLOW)).is_ok_and(|found| found.is_file()) {
@@ -402,20 +403,24 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
 }
 
 /// **Drops from the `shallow` file of the clone at `repo` each cut commit whose parents it now
-/// holds all of** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that deepened a
+/// holds with their history** (#10067), as a taken send does ([`Recorded::ended`]): a fetch that deepened a
 /// base down to a tip's parents joins the tip to it, which git does not do itself where the forge
 /// never had the tip.
 pub(crate) fn uncut_what_is_held(repo: &Path) -> std::io::Result<()> {
     uncut(&repo.join(".git"), |oid| cuts_nothing_in(repo, oid))
 }
 
-/// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents.
+/// Whether `oid`, cut in `repo`, cuts nothing: `repo` does not hold it, or holds all its parents
+/// with all they stand on ([`holds_with_history`]).
 fn cuts_nothing_in(repo: &Path, oid: &str) -> bool {
     if !an_oid(oid) || !holds_commit(repo, oid) {
         return true;
     }
     match run(repo, &["cat-file", "commit", oid]) {
-        Ok(ran) if ran.ok() => parents_of(&ran.out).all(|parent| holds_commit(repo, parent)),
+        Ok(ran) if ran.ok() => {
+            let parents: Vec<&str> = parents_of(&ran.out).collect();
+            holds_with_history(repo, &parents).unwrap_or(false)
+        }
         _ => false,
     }
 }

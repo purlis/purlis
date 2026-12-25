@@ -141,6 +141,8 @@ pub enum Base {
     Prerequisite,
     /// An object of a prerequisite commit's tree, the commit itself held.
     Objects,
+    /// A commit a ref names that no bundle carried, or what it stands on (#10463).
+    History,
 }
 
 /// How many commits a missing base's sentence names: [`Refused::MissingBase`]'s `oids` carry
@@ -162,6 +164,9 @@ pub(crate) fn missing_base_said(reason: Base, oids: &[String]) -> String {
         }
     };
     match (reason, oids.len()) {
+        (Base::History, _) => {
+            format!("{named} is not there with its history, so nothing was moved onto it")
+        }
         (Base::Prerequisite, _) => format!(
             "the runner does not hold {named}, which the bundle needs, so nothing was taken"
         ),
@@ -1066,6 +1071,35 @@ fn whole(repo: &Path, oids: &[String]) -> Result<bool, Refused> {
     Ok(run(repo, &args)?.ok())
 }
 
+/// **Whether `repo` holds `oids` with all they stand on** (#10463): each commit and its files,
+/// down to the first commit or to one recorded as cut. git's own check of what a fetch brought:
+/// what a ref reaches is there already, and the rest is walked. [`holds_commit`] says less, as git
+/// keeps what a refused bundle carried, without what it stood on.
+fn holds_with_history(repo: &Path, oids: &[&str]) -> Result<bool, Refused> {
+    if oids.is_empty() {
+        return Ok(true);
+    }
+    if !oids.iter().all(|oid| an_oid(oid)) {
+        return Ok(false);
+    }
+    let mut args = vec!["rev-list", "--objects", "--quiet"];
+    args.extend(oids);
+    args.extend(["--not", "--all"]);
+    Ok(run(repo, &args)?.ok())
+}
+
+/// Refused [`Refused::MissingBase`] unless `repo` holds `oid` with its history, before a ref is
+/// moved onto it that no bundle carried.
+fn stands_there(repo: &Path, oid: &str) -> Result<(), Refused> {
+    if holds_with_history(repo, &[oid])? {
+        return Ok(());
+    }
+    Err(Refused::MissingBase {
+        reason: Base::History,
+        oids: vec![oid.to_owned()],
+    })
+}
+
 /// Of `oids`, the commits `repo` holds without every object of their trees.
 fn objects_short(repo: &Path, oids: &[String]) -> Vec<String> {
     oids.iter()
@@ -1213,12 +1247,7 @@ fn receive_as(
         .iter()
         .filter(|one| !carried_by_bundle.contains(one) && !checked_out.contains(&one.name))
     {
-        if !holds_commit(repo, &one.oid) {
-            return Err(not_allowed(format!(
-                "the runner does not hold {} and the bundle did not carry it, so {} was not moved",
-                one.oid, one.name
-            )));
-        }
+        stands_there(repo, &one.oid)?;
         let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
         if !ran.ok() {
             return Err(git_failed(&format!("move {}", one.name), &ran));
@@ -1551,7 +1580,7 @@ pub(crate) fn receive_forge(
         .iter()
         .filter(|(one, _)| !carried_by_bundle.contains(&one.name.as_str()))
     {
-        if holds_commit(repo, &one.oid) && whole(repo, std::slice::from_ref(&one.oid))? {
+        if holds_with_history(repo, &[&one.oid])? {
             let ran = run(repo, &["update-ref", &one.name, &one.oid])?;
             if !ran.ok() {
                 return Err(git_failed(&format!("move {}", one.name), &ran));
@@ -2484,7 +2513,7 @@ fn code_refused(why: Refused) -> purlis_host::protocol::session::Refusal {
     let data = match &why {
         Refused::MissingBase { reason, oids } => session::RefusalData {
             reason: Some(match reason {
-                Base::Prerequisite => session::RefusalReason::Prerequisite,
+                Base::Prerequisite | Base::History => session::RefusalReason::Prerequisite,
                 Base::Objects => session::RefusalReason::Objects,
             }),
             oids: oids.clone(),

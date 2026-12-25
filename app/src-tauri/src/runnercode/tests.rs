@@ -3115,6 +3115,7 @@ fn a_starts_wait_for_another_chats_send_is_no_part_of_its_own_sends_time() {
         &link,
         &project,
         "workspaces/app/web",
+        super::Sends::Another,
         super::not_sent,
         |_| {
             let (start, sending) = world.starts_sending(&branches[0].0);
@@ -3149,42 +3150,62 @@ fn a_start_waiting_on_a_whole_send_that_hits_the_limit_ends_with_it_and_offers_t
     let rel = "workspaces/app/web";
     let hit = LimitId::CodeSendTime.limit().waited(20, None);
 
-    // What the other start's send says, and what the start that waited on it then gets.
-    let waits_on = |other: &dyn Fn() -> NotSent| {
+    let web = world.root.join(rel);
+    let sends = super::Sends::Another;
+
+    // What the other start's send says, told that the runner holds `have`, and what the start that
+    // waited on it then gets.
+    let waits_on = |have: &[String], other: &dyn Fn() -> NotSent| {
         let start = purlis_session_protocol::steps::StartId::mint();
         std::thread::scope(|threads| {
             let mut waiting = None;
-            let ended = super::in_its_slot(&link, &project, rel, super::not_sent, |slot| {
+            let ended = super::in_its_slot(&link, &project, rel, sends, super::not_sent, |slot| {
                 let of = start.clone();
                 let (link, project) = (&link, &project);
                 waiting = Some(threads.spawn(move || {
                     let _start = purlis_session_protocol::steps::starting(of);
                     poollimits::attempt(|| {
-                        super::in_its_slot(link, project, rel, super::not_sent, |_| Ok(()))
+                        super::in_its_slot(link, project, rel, sends, super::not_sent, |_| Ok(()))
                     })
                 }));
                 once_it(&start, |now| now.name == "code_wait");
-                super::sent_in_its_slot(slot, || true, &[], Cut::Tips, |_, _| Err::<(), _>(other()))
-                    .map_err(String::from)
+                let leaves = || super::Leaves::Nothing;
+                super::sent_in_its_slot(slot, leaves, &web, have, Cut::Tips, |_, _| {
+                    Err::<(), _>(other())
+                })
+                .map_err(String::from)
             });
             assert!(ended.is_err());
             waiting.expect("it started").join().unwrap()
         })
     };
 
-    let (ended, refused) = waits_on(&|| NotSent {
+    let runs_out = || NotSent {
         refused: true,
         code: "out_of_time".to_owned(),
         ..NotSent::from(poollimits::hit_on("lab", hit))
-    });
+    };
+    let (ended, refused) = waits_on(&[], &runs_out);
     let said = ended.expect_err("it would run out the same way");
     assert!(said.contains("another chat was sending it"), "{said}");
     assert!(said.contains(&hit.said()), "{said}");
     let refused = refused.expect("the limit to raise");
     assert_eq!((refused.pool.as_str(), refused.hits), ("lab", vec![hit]));
 
-    let (ended, refused) = waits_on(&|| NotSent::from("the link is down".to_owned()));
+    let (ended, refused) = waits_on(&[], &|| NotSent::from("the link is down".to_owned()));
     assert_eq!((ended, refused), (Ok(()), None), "it has the slot");
+
+    // #10440: whole is what left nothing out, whatever the runner said it holds.
+    let not_here = "f".repeat(40);
+    let (ended, _) = waits_on(std::slice::from_ref(&not_here), &runs_out);
+    ended.expect_err("a commit this clone does not hold leaves nothing out");
+    let here = git(&web, &["rev-parse", "HEAD"]);
+    let (ended, refused) = waits_on(&[not_here, here], &runs_out);
+    assert_eq!(
+        (ended, refused),
+        (Ok(()), None),
+        "it was a difference alone"
+    );
 }
 
 /// #10411: a real send of a branch, whose bundle is not kept, that the runner gives up as out of

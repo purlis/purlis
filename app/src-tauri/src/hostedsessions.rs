@@ -6186,12 +6186,20 @@ impl HostedSessions {
         // waits on, and a large send keeps it for minutes. Sends of it go one at a time, and a
         // start that waited says how far the other's has got (#10411) and finds the code
         // sent.
-        crate::runnercode::in_its_slot(link, project, "", crate::runnercode::not_sent, |slot| {
-            if sent_on_it() {
-                return Ok(());
-            }
-            self.sends_the_code_on(slot, link, project)
-        })
+        let sends = crate::runnercode::Sends::WithCheckout;
+        crate::runnercode::in_its_slot(
+            link,
+            project,
+            "",
+            sends,
+            crate::runnercode::not_sent,
+            |slot| {
+                if sent_on_it() {
+                    return Ok(());
+                }
+                self.sends_the_code_on(slot, link, project)
+            },
+        )
     }
 
     /// [`Self::sends_the_code`], in the slot of the project's own repository.

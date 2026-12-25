@@ -45,7 +45,7 @@ mod toolarge;
 mod tries;
 
 pub(crate) use forge::Asks as ForgeAsks;
-pub(crate) use slots::{HeldSlot, Progress};
+pub(crate) use slots::{HeldSlot, Progress, Sends};
 pub(crate) use toolarge::notices as too_large_to_fetch;
 #[cfg(test)]
 pub(crate) use toolarge::refused_for_tests;
@@ -329,12 +329,13 @@ fn have_of(link: &HostLink, project: &str, rel: &str, sent: &Sent) -> Vec<String
 }
 
 /// **`work`, as the one send of the repository at `rel` to `link`'s runner** (#10411): waited for
-/// where another chat's goes, as [`slots`] says. A wait that ends without the slot is worded by
-/// `said`, as a send that did not land is.
+/// where another chat's goes, as [`slots`] says, by what it `sends`. A wait that ends without the
+/// slot is worded by `said`, as a send that did not land is.
 pub(crate) fn in_its_slot<T>(
     link: &HostLink,
     project: &str,
     rel: &str,
+    sends: Sends,
     said: impl Fn(&str, &NotSent) -> String,
     work: impl FnOnce(&HeldSlot) -> Result<T, String>,
 ) -> Result<T, String> {
@@ -343,7 +344,7 @@ pub(crate) fn in_its_slot<T>(
         project: project.to_owned(),
         rel: rel.to_owned(),
     });
-    match slot.take(|| link.stops_a_wait()) {
+    match slot.take(sends, || link.stops_a_wait()) {
         slots::Waited::Held(held) => work(&held),
         slots::Waited::Stopped(why) => Err(said(rel, &why)),
         slots::Waited::OutOfTime(out) => {
@@ -360,23 +361,36 @@ pub(crate) fn in_its_slot<T>(
     }
 }
 
-/// **[`whole_if_refused`], offering only the limits of the send that answers**, and told to those
-/// that waited on `slot` where it went whole, hit the pool's Longest code send and `ends_waiters`:
-/// each of them would run out the same way, as nothing of it is kept to go on from. That limit is
-/// read as the one it hit, never from a clock here: a runner held to whole seconds may say so
-/// first, and a send whose link stayed down to the end hit none, which others' links need not
-/// share.
+/// **What a whole send out of its time leaves those that waited on it.**
+enum Leaves {
+    /// Nothing: each would send the same code from the beginning.
+    Nothing,
+    /// Its bundle, kept, and what the runner has of it: for a send of the same work alone.
+    ItsBundle,
+    /// Nothing, but each would send far less than it did.
+    LessToSend,
+}
+
+/// **[`whole_if_refused`] of `repo`, offering only the limits of the send that answers**, and told
+/// to those that waited on `slot` where it went whole and hit the pool's Longest code send: each of
+/// them would run out the same way, but for what it `leaves`. That limit is read as the one it hit,
+/// never from a clock here: a runner held to whole seconds may say so first, and a send whose link
+/// stayed down to the end hit none, which others' links need not share.
+///
+/// **Whole is what left nothing out** (#10440): one told only of commits this clone does not hold
+/// carries all of it too.
 fn sent_in_its_slot<T>(
     slot: &HeldSlot,
-    ends_waiters: impl FnOnce() -> bool,
+    leaves: impl FnOnce() -> Leaves,
+    repo: &Path,
     have: &[String],
     cut: Cut,
     mut once: impl FnMut(&[String], Cut) -> Result<T, NotSent>,
 ) -> Result<T, NotSent> {
     let mut hit = None;
-    let mut whole = false;
+    let mut left_out = Vec::new();
     let answered = whole_if_refused(have, cut, |have, cut| {
-        whole = have.is_empty();
+        left_out = have.to_vec();
         let (answered, hit_by_it) = purlis_core::poollimits::attempt(|| once(have, cut));
         hit = hit_by_it;
         answered
@@ -388,14 +402,24 @@ fn sent_in_its_slot<T>(
         let limit = purlis_core::poollimits::LimitId::CodeSendTime;
         hit.hits.iter().any(|one| one.limit == limit)
     });
+    let whole = || {
+        !left_out
+            .iter()
+            .any(|oid| codelink::a_held_commit(repo, oid))
+    };
     if let Err(why) = &answered
-        && whole
         && out_of_time
-        && ends_waiters()
+        && whole()
     {
+        let kept = match leaves() {
+            Leaves::Nothing => false,
+            Leaves::ItsBundle => true,
+            Leaves::LessToSend => return answered,
+        };
         slot.ran_out(slots::OutOfTime {
             why: why.why.clone(),
             hit,
+            kept,
         });
     }
     answered
@@ -662,7 +686,7 @@ pub(crate) fn send(
     rel: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    in_its_slot(link, project, rel, not_sent, |slot| {
+    in_its_slot(link, project, rel, Sends::WithCheckout, not_sent, |slot| {
         send_on(slot, link, project, root, rel, sent)
     })
 }
@@ -755,9 +779,16 @@ pub(crate) fn send_on(
     // longer holds it: that send is made again, and what the runner held is not known
     // after a send that failed, so the next one asks it ([`have_of`]).
     //
-    // One whose bundle is kept goes on from what the runner has of it, so the next start may land.
-    let ends_waiters = || !Keeping::is_kept(link, root, rel);
-    let answered = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), once);
+    // One whose bundle is kept goes on from what the runner has of it, so the next start of the
+    // same work may land.
+    let leaves = || {
+        if Keeping::is_kept(link, root, rel) {
+            Leaves::ItsBundle
+        } else {
+            Leaves::Nothing
+        }
+    };
+    let answered = sent_in_its_slot(slot, leaves, &repo, &have, link.cut(), once);
     let (held, left_out) = answered.map_err(|why| {
         lock(sent).remove(rel);
         not_sent(rel, &why)
@@ -837,7 +868,7 @@ fn send_committed(
     branch: &str,
     sent: &Sent,
 ) -> Result<(), String> {
-    in_its_slot(link, project, &rel, not_sent, |slot| {
+    in_its_slot(link, project, &rel, Sends::Another, not_sent, |slot| {
         send_committed_on(slot, link, project, root, repo, &rel, branch, sent)
     })
 }
@@ -859,8 +890,8 @@ fn send_committed_on(
     let mut budget = budget_of(link);
     let mut carried = Vec::new();
     // Its bundle is never kept, so the next would begin it again.
-    let ends_waiters = || true;
-    let held = sent_in_its_slot(slot, ends_waiters, &have, link.cut(), |have, cut| {
+    let leaves = || Leaves::Nothing;
+    let held = sent_in_its_slot(slot, leaves, repo, &have, link.cut(), |have, cut| {
         let scratch = scratch()?;
         let into = scratch.path().join("ahead.bundle");
         codelink::bundle_branch_cut(repo, None, branch, have, &into, scratch.path(), cut)
@@ -954,7 +985,7 @@ pub(crate) fn move_workspace_to(
     sent: &Sent,
 ) -> Result<(), String> {
     for rel in clones_of(root, workspace) {
-        in_its_slot(link, project, &rel, not_moved, |slot| {
+        in_its_slot(link, project, &rel, Sends::Another, not_moved, |slot| {
             move_clone_on(slot, link, project, root, &rel, sent)
         })?;
     }
@@ -977,8 +1008,11 @@ fn move_clone_on(
     let mut carried = Vec::new();
     // A move's bundle is never cut: its work is taken over by its history.
     // One that waited may send its tip cut, which is far less: ended only where it would not.
-    let ends_waiters = || link.cut() == Cut::Whole;
-    let moved = sent_in_its_slot(slot, ends_waiters, &have, Cut::Whole, |have, _| {
+    let leaves = || match link.cut() {
+        Cut::Whole => Leaves::Nothing,
+        _ => Leaves::LessToSend,
+    };
+    let moved = sent_in_its_slot(slot, leaves, &repo, &have, Cut::Whole, |have, _| {
         let scratch = scratch()?;
         let into = scratch.path().join("work.bundle");
         codelink::work_of(&repo, scratch.path(), &leave_out)
