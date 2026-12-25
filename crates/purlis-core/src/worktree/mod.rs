@@ -489,6 +489,14 @@ impl Refusal {
                 "'{name}' cannot name a branch's folder: use letters, digits, '.', '_' and '-', \
                  starting with a letter or digit."
             ),
+            Self::PieceGoesElsewhere {
+                piece,
+                why: crate::contain::Elsewhere::Packages,
+            } => format!(
+                "purlis will not cut a branch called '{piece}': npm puts packages in folders of \
+                 that name, and a sandboxed chat may write there what a later program loads. Use \
+                 another name."
+            ),
             Self::PieceGoesElsewhere { piece, .. } => format!(
                 "purlis will not cut a branch called '{piece}': Windows reads that name as \
                  something else, so its folder would not be where purlis put it. Put a letter \

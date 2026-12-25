@@ -324,9 +324,96 @@ fn a_project_below_a_node_modules_keeps_its_own_names_at_the_floor() {
     let package = project.join("app/node_modules/p");
     assert!(writes(&package.join(".vscode/tasks.json")));
     assert!(!profile.may_move(&package, &project.join("app/p")));
-    assert!(writes(Path::new(
-        "/home/a/node_modules/q/.vscode/tasks.json"
-    )));
+    let outside = Path::new("/home/a/node_modules/q");
+    assert!(writes(&outside.join(".vscode/tasks.json")));
+    // Nor is a folder moved between the packages around the project and the project: one filled
+    // out there would bring the names in with it.
+    assert!(!profile.may_move(outside, &project.join("app")));
+    assert!(!profile.may_move(&project.join("app"), outside));
+    assert!(profile.may_move(&project.join("app"), &project.join("lib")));
+    assert!(profile.may_move(outside, Path::new("/home/a/node_modules/r")));
+}
+
+/// #10344: at the full sandbox too, where a chat in a branch folder of such a project was granted a
+/// folder above both.
+#[test]
+fn a_project_below_a_node_modules_of_a_granted_folder_keeps_its_own_names() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    use std::path::Path;
+    let code = Path::new("/code");
+    let project = code.join("node_modules/project");
+    let branch = project.join("workspaces/w/.worktrees/r/b");
+    let own = crate::sandbox::seatbelt::Own {
+        packages: true,
+        allow: vec!["(subpath \"/code\")".to_owned()],
+        roots: vec![code.to_path_buf()],
+        projects: vec![project.clone()],
+        ..Default::default()
+    };
+    let text =
+        crate::sandbox::seatbelt::profile(&[], &own, &branch, Path::new("/scratch"), &[], None)
+            .expect("rules");
+    let profile = Profile::parse(&text).expect("it reads");
+    let writes = |path: &Path| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path,
+            kind: Kind::Regular,
+        })
+    };
+    assert!(writes(&project.join("src/main.rs")));
+    assert!(!writes(&project.join(".vscode/tasks.json")));
+    assert!(!writes(&branch.join(".vscode/tasks.json")));
+    let package = code.join("node_modules/q");
+    assert!(writes(&package.join(".vscode/tasks.json")));
+    assert!(!profile.may_move(&package, &project.join("app")));
+}
+
+/// #10344: a folder a chat writes may lie below a `node_modules` of another it writes. The outer
+/// one's rules free the names there, so nothing is moved from it into the inner one.
+#[test]
+fn a_written_folder_below_a_node_modules_of_another_takes_nothing_moved_in() {
+    use crate::sandbox::seatbelt::planted_rules_but;
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    use std::path::{Path, PathBuf};
+    let outer = PathBuf::from("/code");
+    let inner = outer.join("node_modules/@scope/project");
+    for roots in [
+        [outer.clone(), inner.clone()],
+        [inner.clone(), outer.clone()],
+    ] {
+        let rules: Vec<String> = roots
+            .iter()
+            .flat_map(|root| planted_rules_but(root, &[], true).expect("rules"))
+            .collect();
+        let text = format!("(version 1)\n(allow default)\n{}", rules.join("\n"));
+        let profile = Profile::parse(&text).expect("it reads");
+        let writes = |path: &Path| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind: Kind::Regular,
+            })
+        };
+        let package = outer.join("node_modules/q");
+        assert!(writes(&package.join(".vscode/tasks.json")));
+        for held in [".vscode/tasks.json", "app/.envrc", ".git/hooks/pre-commit"] {
+            assert!(!writes(&inner.join(held)), "{held}");
+        }
+        assert!(!profile.may_move(&package, &inner.join("app")));
+        assert!(!profile.may_move(&inner.join("app"), &package));
+        assert!(profile.may_move(&inner.join("app"), &inner.join("lib")));
+        // Nor is the inner one moved aside with a folder above it.
+        for above in ["node_modules/@scope", "node_modules"] {
+            let path = &outer.join(above);
+            let moved = Op::File {
+                what: FileOp::Unlink,
+                path,
+                kind: Kind::Directory,
+            };
+            assert!(!profile.allows(&moved), "{above}");
+        }
+    }
 }
 
 /// #10344: a lifted folder is written whole, a `node_modules` in it too, and no other copy of the

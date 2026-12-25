@@ -30,8 +30,15 @@ On Linux, where purlis's own wrap holds the chat:
 - **The look of 2026-11-05 names a link that leads into a `node_modules`**, wherever that one is, from
   anywhere else in the chat's folders, as it does one that leads to where cargo unpacks. A link that
   is itself called `node_modules` and leads to one, an install shared, is not named.
-- **At the floor, a project that lies below a `node_modules` is no package in it**: its own names are
-  held from its root down, as at the full sandbox.
+- **A project that lies below a `node_modules` is no package in it**: its own names are held from its
+  root down, at the floor and in a wider folder granted at the full sandbox. A project here is the
+  chat's own, or one this machine has open or remembers.
+- **Such a project's folder is an edge too**, and so is a folder the chat writes that lies below a
+  `node_modules`, at either sandbox. Else a folder filled among the packages around it, where the
+  names are free, would bring them in when moved. The folders above it are held as entries, so it is
+  not moved aside with one of them either.
+- **purlis makes no workspace, repo or branch folder named `node_modules`**, since its own checkout
+  would be read as packages. One already there is still listed and removed.
 - **macOS is unchanged**, for the reason given on 2026-12-23: Seatbelt cannot keep a folder from
   being moved out whole.
 
@@ -55,5 +62,13 @@ project's own settings and those of its branch folders, is held as before.
   there.
 - At the floor npm uses the home's own cache, where the names stay held, so a git dependency npm clones
   there is still refused.
+- A folder below a `node_modules` that is no project purlis knows, such as a plain clone put there, is
+  read as a package at the floor.
+- So is a workspace, repo or branch folder already named `node_modules`, or one given that name by a
+  workspace rename, by a transfer from another machine or without purlis.
+- The look reads nothing in a `node_modules`. A chat in a project below one, granted a folder above
+  both, is told of no link in that project.
+- A package that ships a `node_modules` below one of the held names (`.claude/skills/s/node_modules`)
+  is still left without those files, by the rule that a held folder stays held.
 - The other tools' caches still hold the names outside a `node_modules`. Go's module cache unpacks
   what a module ships at its own path, so a module that ships a `.vscode` is still refused there.

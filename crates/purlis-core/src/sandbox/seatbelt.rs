@@ -90,7 +90,7 @@ pub struct Own {
     /// written in a `node_modules`, at any depth (#10344). On Linux alone, where the wrap keeps a
     /// folder from being moved out of one whole ([`packages_on`]).
     pub packages: bool,
-    /// The projects whose own names the floor holds whatever is above them: one that lies below a
+    /// The projects whose own names are held whatever is above them: one that lies below a
     /// `node_modules` itself is no package in it.
     pub projects: Vec<PathBuf>,
     /// Whole rules, after every denial class.
@@ -355,6 +355,17 @@ pub fn packages_on(os: super::Os) -> bool {
     os == super::Os::Linux
 }
 
+/// The projects of `own` that lie below a `node_modules`, where a wider rule frees the names a
+/// package ships ([`Own::projects`]). None where nothing is freed.
+fn below_packages(own: &Own) -> Vec<PathBuf> {
+    own.projects
+        .iter()
+        .filter(|_| own.packages)
+        .map(|project| real(project))
+        .filter(|project| project.iter().any(|part| part == NODE_MODULES))
+        .collect()
+}
+
 /// Every `node_modules` below `root`, itself a regular expression's start (`^/w/`), and what is in
 /// each. The folder itself is inside, so it is not renamed to another name with its packages in it.
 fn in_node_modules(root: &str) -> String {
@@ -362,7 +373,7 @@ fn in_node_modules(root: &str) -> String {
 }
 
 /// The folder npm, pnpm and yarn put a project's packages in.
-pub(super) const NODE_MODULES: &str = "node_modules";
+pub(crate) const NODE_MODULES: &str = "node_modules";
 
 /// **What keeps a held folder held whatever is made in it** (#10344): the rule that a
 /// `node_modules` below one of the names in [`PLANTED`] frees nothing there. Without it,
@@ -431,7 +442,7 @@ fn planted_body(planted: &super::Planted) -> String {
 /// name, never where a link there points: a chat may write beside `registry/src`, and one it
 /// swapped for a link to its project would otherwise free every name in the project at the next
 /// start. With `packages`, the names a package ships may be written in a `node_modules` below
-/// `root` too ([`Own::packages`]).
+/// `root` too ([`Own::packages`]), and a `root` that lies below one is an edge ([`edge_of`]).
 pub fn planted_rules_but(
     root: &Path,
     unpacked: &[PathBuf],
@@ -447,6 +458,11 @@ pub fn planted_rules_but(
         let folder = string(&folder.display().to_string())?;
         but.push_str(&format!(" (require-not (subpath {folder}))"));
     }
+    let edge = if packages && root.iter().any(|part| part == NODE_MODULES) {
+        edge_of(&root)?
+    } else {
+        Vec::new()
+    };
     let root = format!("^{}/", escaped(&root.display().to_string()));
     let modules = if packages {
         format!(
@@ -478,6 +494,28 @@ pub fn planted_rules_but(
         .collect::<Result<Vec<_>, &'static str>>()?;
     if packages {
         rules.extend(held_above_node_modules(&root, &but, &[])?);
+    }
+    rules.extend(edge);
+    Ok(rules)
+}
+
+/// **What keeps a folder from being moved into `folder`, or out of it** (#10344), where `folder`
+/// lies below a `node_modules`: around it the names may be written, by a wider rule than its own,
+/// and a folder filled there would bring them in. The rule refuses no write, since nothing is both
+/// below `folder` and not: the Linux wrap reads from it where nothing may be moved across. Each
+/// folder above it is held as an entry, so `folder` is never moved aside with one of them, filled
+/// where its own rules no longer name it, and moved back.
+fn edge_of(folder: &Path) -> Result<Vec<String>, &'static str> {
+    let below = string(&format!("^{}/", escaped(&folder.display().to_string())))?;
+    let name = string(&folder.display().to_string())?;
+    let mut rules = vec![format!(
+        "(deny file-write* file-link (require-all (regex {below}) (require-not (subpath {name}))))"
+    )];
+    for above in folder.ancestors().skip(1) {
+        if above.parent().is_some() {
+            let above = string(&above.display().to_string())?;
+            rules.push(format!("(deny file-write* (literal {above}))"));
+        }
     }
     Ok(rules)
 }
@@ -998,6 +1036,15 @@ pub fn profile(
     // (#10320, #10344): from there the Linux wrap moves no folder out.
     let mut roots = vec![cwd.to_path_buf(), tmp.to_path_buf()];
     roots.extend(own.roots.iter().cloned());
+    // A project below a `node_modules` in one of these is no package in it (#10344).
+    let written: Vec<PathBuf> = roots.iter().map(|root| real(root)).collect();
+    for project in below_packages(own) {
+        if !written.contains(&project) && written.iter().any(|root| project.starts_with(root)) {
+            for rule in planted_rules_but(&project, &own.unpacked, own.packages)? {
+                line(rule);
+            }
+        }
+    }
     for root in &roots {
         for rule in planted_rules_but(root, &own.unpacked, own.packages)? {
             line(rule);
@@ -1135,12 +1182,8 @@ pub fn floor_profile(
     }
     // A project below a `node_modules` is no package in it: its own names are held from its root
     // down, and nothing is moved out of a `node_modules` of its own (#10344).
-    let below_one = own
-        .projects
-        .iter()
-        .filter(|project| own.packages && real(project).iter().any(|part| part == NODE_MODULES));
-    for project in below_one {
-        for rule in planted_rules_but(project, &[], own.packages)? {
+    for project in below_packages(own) {
+        for rule in planted_rules_but(&project, &[], own.packages)? {
             line(rule);
         }
     }
