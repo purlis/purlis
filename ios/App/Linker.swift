@@ -64,11 +64,46 @@ final class Linker {
         /// said is number `version`.
         var waiting: [(number: Int, said: [String: Any])] = []
         /// Whether batches were let go of, and no start has taken their place yet.
-        var lacksSome = false
+        private(set) var lacksSome = false
 
         var said: [[String: Any]] { waiting.map(\.said) }
 
         static var ended: [String: Any] { ["is": "ended"] }
+
+        /// Whether it is to be followed afresh now that the page asks: batches were let go of.
+        mutating func isToStartAfresh() -> Bool {
+            guard lacksSome else { return false }
+            lacksSome = false
+            return true
+        }
+
+        /// Takes what it says next, and answers whether the page has more to hear.
+        mutating func hears(_ next: [String: Any]) -> Bool {
+            var next = next
+            switch next["is"] as? String {
+            case "start", "withheld":
+                // They replace whatever the page has yet to take: it is not to be drawn any more.
+                waiting = []
+                lacksSome = false
+            case "moved":
+                if lacksSome { return false }
+                let rest = waiting.filter { $0.said["is"] as? String != "moved" }
+                if waiting.count - rest.count >= Self.most {
+                    // A start not taken yet stays: what the page draws is to go.
+                    waiting = rest
+                    lacksSome = true
+                    return false
+                }
+            case let kind:
+                // The follow is over. A chat gone is told as whole, which it is not where some of
+                // it was let go of: the page then reads it by page.
+                if lacksSome, kind == "gone" { next = ["is": "refused"] }
+                lacksSome = false
+            }
+            version += 1
+            waiting.append((number: version, said: next))
+            return true
+        }
     }
 
     /// What a watch of a chat's screen shows now.
@@ -322,8 +357,7 @@ final class Linker {
     /// What the follow `follow` said past `after`, once it has said something. The page has taken
     /// what is before it. A follow replaced or over says it ended.
     func nextOf(follow: Int, after: Int) async -> Conversation {
-        if follow == conversation.follow, conversation.lacksSome, let client {
-            conversation.lacksSome = false
+        if follow == conversation.follow, let client, conversation.isToStartAfresh() {
             took(client.follow(chat: conversation.chat, since: nil))
         }
         if let now = batches(past: after, of: follow) { return now }
@@ -351,31 +385,7 @@ final class Linker {
 
     /// Takes what the conversation followed says next.
     func converses(_ said: [String: Any]) {
-        guard conversation.follow != 0 else { return }
-        var said = said
-        switch said["is"] as? String {
-        case "start", "withheld":
-            // They replace whatever the page has yet to take: it is not to be drawn any more.
-            conversation.waiting = []
-            conversation.lacksSome = false
-        case "moved":
-            if conversation.lacksSome { return }
-            let rest = conversation.waiting.filter { $0.said["is"] as? String != "moved" }
-            if conversation.waiting.count - rest.count >= Conversation.most {
-                // A start not taken yet stays: what the page draws is to go.
-                conversation.waiting = rest
-                conversation.lacksSome = true
-                return
-            }
-        case let kind:
-            // The follow is over. A chat gone is told as whole, which it is not where some of it
-            // was let go of: the page then reads it by page.
-            if conversation.lacksSome, kind == "gone" { said = ["is": "refused"] }
-            conversation.lacksSome = false
-        }
-        let number = conversation.version + 1
-        conversation.version = number
-        conversation.waiting.append((number: number, said: said))
+        guard conversation.follow != 0, conversation.hears(said) else { return }
         tellReaders()
     }
 

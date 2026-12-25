@@ -383,4 +383,42 @@ final class LinkerTests: XCTestCase {
         let next = await linker.nextOf(follow: follow, after: 1)
         XCTAssertEqual(kinds(next), ["refused"])
     }
+
+    /// A conversation that let go of batches its page did not take, and is followed afresh.
+    private func followedAfresh() -> Linker.Conversation {
+        var conversation = Linker.Conversation(follow: 1, chat: "c1")
+        for n in 0...Linker.Conversation.most {
+            _ = conversation.hears(["is": "moved", "n": n])
+        }
+        XCTAssertTrue(conversation.lacksSome)
+        XCTAssertEqual(kinds(conversation), [])
+        XCTAssertTrue(conversation.isToStartAfresh())
+        return conversation
+    }
+
+    func testAChatGoneBeforeTheFreshStartIsNotSaidToBeWhole() {
+        var conversation = followedAfresh()
+        XCTAssertTrue(conversation.hears(["is": "gone"]))
+        XCTAssertEqual(kinds(conversation), ["refused"])
+    }
+
+    func testAConversationIsFollowedAfreshOnceUntilItsStartComes() {
+        var conversation = followedAfresh()
+        XCTAssertFalse(conversation.isToStartAfresh())
+        // A batch of the follow before says nothing of what was let go of.
+        XCTAssertFalse(conversation.hears(["is": "moved"]))
+        XCTAssertTrue(conversation.hears(["is": "start"]))
+        XCTAssertTrue(conversation.hears(["is": "moved"]))
+        XCTAssertTrue(conversation.hears(["is": "gone"]))
+        XCTAssertEqual(kinds(conversation), ["start", "moved", "gone"])
+    }
+
+    func testAConversationThatLacksSomeAgainIsFollowedAfreshAgain() {
+        var conversation = followedAfresh()
+        _ = conversation.hears(["is": "start"])
+        for n in 0...Linker.Conversation.most {
+            _ = conversation.hears(["is": "moved", "n": n])
+        }
+        XCTAssertTrue(conversation.isToStartAfresh())
+    }
 }

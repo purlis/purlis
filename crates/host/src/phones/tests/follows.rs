@@ -352,6 +352,57 @@ async fn a_start_takes_the_place_of_a_batch_not_yet_taken() {
     assert!(!on.is_sent_a_batch().await);
 }
 
+impl OnThePhone {
+    /// What it is sent up to the word to let go of the conversations it keeps, of its follow.
+    async fn until_told_to_forget(&mut self) -> Vec<String> {
+        let mut followed = Vec::new();
+        loop {
+            match self.hears().await.expect("the link goes on") {
+                FromHome::Change(change) if change.moved == (Moved::ForgetConversations {}) => {
+                    return followed;
+                }
+                FromHome::Conversation { shown, .. } => followed.push(in_short(&shown)),
+                _ => {}
+            }
+        }
+    }
+}
+
+/// It was made without the value learned, and would be taken for what the phone is to hold now.
+#[tokio::test]
+async fn a_start_not_taken_yet_is_never_sent_after_word_to_let_go_of_conversations() {
+    let (home, mut on, _, follow, replaced) = a_phone_behind("the reply").await;
+    let mut before = home.sends(follow, start(2, vec![an_entry(2, "made before")]));
+    taken(replaced).await;
+    waits(&mut before).await;
+
+    home.window.forget_phone_conversations().await.unwrap();
+
+    taken(before).await;
+    assert_eq!(on.until_told_to_forget().await, ["start long"]);
+    assert!(!on.is_sent_a_batch().await);
+    // The phone lacks what was let go of, so changes alone are nothing to it: a start is.
+    home.sent(follow, moved(3, "a change")).await;
+    assert!(!on.is_sent_a_batch().await);
+    home.sent(follow, start(4, vec![an_entry(2, "***")])).await;
+    assert_eq!(on.next_in_short().await, "start ***");
+    home.sent(follow, moved(5, "the next")).await;
+    assert_eq!(on.next_in_short().await, "moved the next");
+}
+
+/// The follow is over for the window by then, and what waits for the phone's link is not.
+#[tokio::test]
+async fn the_last_words_not_taken_yet_are_let_go_of_too_and_gone_still_comes() {
+    let (home, mut on, _, follow, waiting) = a_phone_behind("the last reply").await;
+    home.sent(follow, PhoneConversation::Gone {}).await;
+
+    home.window.forget_phone_conversations().await.unwrap();
+
+    taken(waiting).await;
+    assert_eq!(on.until_told_to_forget().await, ["start long"]);
+    assert_eq!(on.next_in_short().await, "gone");
+}
+
 #[tokio::test]
 async fn word_that_nothing_can_be_sent_takes_the_place_of_a_batch_and_the_follow_goes_on() {
     let (home, mut on, _, follow, waiting) = a_phone_behind("the reply").await;

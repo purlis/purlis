@@ -56,7 +56,7 @@ function followed({ top, kept }: { top?: number; kept?: Kept } = {}) {
   let talk: Talk = kept === undefined ? { is: "reading" } : { is: "shown", ...kept };
   const drawn: Talk[] = [];
   const opened: { since?: { epoch: string; count: number }; isLeft: boolean }[] = [];
-  let tell: (one: FollowSaid) => void = () => undefined;
+  const tells: ((one: FollowSaid) => void)[] = [];
   const reads: { page?: PageOf; answer: (got: Read<Conversation>) => void }[] = [];
   const following = follow(
     (of) => new Promise((answer) => reads.push({ page: of, answer })),
@@ -70,7 +70,7 @@ function followed({ top, kept }: { top?: number; kept?: Kept } = {}) {
       opens: (since, told) => {
         const one = { since, isLeft: false };
         opened.push(one);
-        tell = told;
+        tells.push(told);
         return () => {
           one.isLeft = true;
         };
@@ -93,7 +93,9 @@ function followed({ top, kept }: { top?: number; kept?: Kept } = {}) {
     opened,
     reads,
     read,
-    says: (one: FollowSaid) => tell(one),
+    says: (one: FollowSaid) => tells.at(-1)?.(one),
+    /** What the `n`th follow says, whether or not another took its place. */
+    saysOn: (n: number, one: FollowSaid) => tells[n](one),
     is: () => talk,
     shown,
     texts: () =>
@@ -344,6 +346,76 @@ describe("a followed conversation the home says to let go of", () => {
     expect(phone.is()).toEqual({ is: "ended" });
   });
 
+  it("is followed afresh, from nothing held", () => {
+    const phone = toldToForget();
+    expect(phone.opened).toEqual([
+      { since: undefined, isLeft: true },
+      { since: undefined, isLeft: false },
+    ]);
+  });
+
+  it("holds none of a start that was made before and came after, once the chat is gone", () => {
+    const phone = toldToForget();
+    phone.saysOn(0, start("b", 2, [said(1, "made before")]));
+    phone.says({ is: "gone" });
+    expect(phone.is()).toEqual({ is: "ended" });
+  });
+
+  it("is followed afresh once in two seconds, however often it is told to let go", () => {
+    vi.useFakeTimers();
+    const phone = toldToForget();
+    phone.following.forget();
+    phone.following.forget();
+    expect(phone.opened).toHaveLength(2);
+    // Of a follow asked for before the last word: it is drawn, and not yet to be kept.
+    phone.says(start("b", 1, [said(1, "masked in part")]));
+    expect(phone.texts()).toEqual(["masked in part"]);
+    vi.advanceTimersByTime(2_000);
+    expect(phone.opened).toHaveLength(3);
+    phone.says(start("c", 1, [said(1, "as it is")]));
+    phone.says({ is: "gone" });
+    expect(phone.texts()).toEqual(["as it is"]);
+  });
+
+  it("holds none of its words once the link is lost before the new start", () => {
+    const phone = toldToForget();
+    phone.following.away();
+    expect(phone.is()).toEqual({ is: "failed" });
+    // The next link alone brings nothing back.
+    phone.following.open();
+    expect(phone.is()).toEqual({ is: "failed" });
+    phone.says(start("b", 1, [said(1, "as it is")]));
+    expect(phone.texts()).toEqual(["as it is"]);
+  });
+
+  it("holds none of its words where it is told so while the link is lost", () => {
+    const phone = followed();
+    phone.says(start("a", 1, [said(1, "as it was")]));
+    phone.following.away();
+    expect(phone.texts()).toEqual(["as it was"]);
+    phone.following.forget();
+    expect(phone.is()).toEqual({ is: "failed" });
+  });
+
+  it("draws no older page that was asked for before, and reads it again after the start", async () => {
+    const phone = followed();
+    phone.says(start("a", 6, [said(5, "as it was")], 5));
+    phone.following.older();
+    const before = await phone.read(0);
+    expect(before.page).toEqual({ before: 5 });
+    phone.following.forget();
+    before.answer(page("a", 6, [said(4, "made before")], 4));
+    // Long enough for an answer to be drawn.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(phone.texts()).toEqual(["as it was"]);
+    phone.says(start("b", 6, [said(5, "as it is")], 5));
+    const again = await phone.read(1);
+    expect(again.page).toEqual({ before: 5 });
+    again.answer(page("b", 6, [said(4, "read since")], 4));
+    await vi.waitFor(() => expect(phone.texts()).toEqual(["read since", "as it is"]));
+    expect(phone.shown().older).toBeUndefined();
+  });
+
   it("keeps the words of a start that came since, once the chat is gone", () => {
     const phone = toldToForget();
     phone.says(start("b", 1, [said(1, "as it is")]));
@@ -363,6 +435,60 @@ describe("a conversation read by page", () => {
     expect(phone.texts()).toEqual(["entry 1"]);
     answer({ masked: false });
     await vi.waitFor(() => expect(phone.is()).toEqual({ is: "withheld" }));
+  });
+
+  it("draws no page that was asked for before the home said to let go, and is read whole", async () => {
+    const phone = followed();
+    phone.says({ is: "refused" });
+    const before = await phone.read(0);
+    expect(before.page).toBeUndefined();
+    phone.following.forget();
+    before.answer(page("a", 1, [said(1, "made before")]));
+    const whole = await phone.read(1);
+    expect(whole.page).toBeUndefined();
+    whole.answer(page("b", 1, [said(1, "as it is")]));
+    await vi.waitFor(() => expect(phone.texts()).toEqual(["as it is"]));
+    const drawn = phone.drawn.flatMap((one) => (one.is === "shown" ? one.entries : []));
+    expect(drawn).toEqual([said(1, "as it is")]);
+  });
+});
+
+describe("a conversation whose older page the home will not have read", () => {
+  it("holds none of its words where it is followed, and draws the start that comes", async () => {
+    const phone = followed();
+    phone.says(start("a", 6, [said(5)], 5));
+    phone.following.older();
+    const { page: of, answer } = await phone.read(0);
+    expect(of).toEqual({ before: 5 });
+    answer({ masked: false });
+    await vi.waitFor(() => expect(phone.is()).toEqual({ is: "withheld" }));
+    // What moved is of nothing held, so the newest page is asked for.
+    phone.says(moved("a", 7, [said(6)]));
+    expect(phone.opened.at(-1)?.since).toBeUndefined();
+    expect(phone.opened).toHaveLength(2);
+    phone.says(start("a", 7, [said(5), said(6)], 5));
+    expect(phone.texts()).toEqual(["entry 5", "entry 6"]);
+  });
+
+  it("holds none of its words where it is read by page", async () => {
+    const phone = followed();
+    phone.says({ is: "refused" });
+    (await phone.read(0)).answer(page("a", 6, [said(5)], 5));
+    await vi.waitFor(() => expect(phone.texts()).toEqual(["entry 5"]));
+    phone.following.older();
+    const { page: of, answer } = await phone.read(1);
+    expect(of).toEqual({ before: 5 });
+    answer({ masked: false });
+    await vi.waitFor(() => expect(phone.is()).toEqual({ is: "withheld" }));
+  });
+
+  it("keeps its words where that page alone is too large to send", async () => {
+    const phone = followed();
+    phone.says(start("a", 6, [said(5)], 5));
+    phone.following.older();
+    (await phone.read(0)).answer({ masked: false, tooLarge: true });
+    await vi.waitFor(() => expect(phone.shown().older).toBe("withheld"));
+    expect(phone.texts()).toEqual(["entry 5"]);
   });
 });
 
@@ -484,6 +610,44 @@ describe("an open chat whose home is followed", () => {
     expect(count().length).toBeGreaterThan(0);
     says({ is: "gone" });
     expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+  });
+
+  it("keeps nothing of a start that was made before the home said to let go", async () => {
+    const { user, follows, says, show } = phone();
+    await openChat(user);
+    says(HELD);
+    show({ ...RUNNING, forgotten: 1 });
+    act(() => follows[0].told(HELD));
+    await user.click(screen.getByRole("button", { name: /^Back to/ }));
+    await openChat(user);
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+  });
+
+  it("draws none of its words once the link is lost before the new start", async () => {
+    const { user, says, show } = phone();
+    await openChat(user);
+    says(HELD);
+    show({ ...RUNNING, forgotten: 1 });
+    expect(count().length).toBeGreaterThan(0);
+    show({ ...RUNNING, forgotten: 1, reached: false });
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+    show({ ...RUNNING, forgotten: 1 });
+    expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
+    says(HELD);
+    expect(count().length).toBeGreaterThan(0);
+  });
+
+  it("is not drawn from memory once an older page of it is kept to the computer", async () => {
+    const { user, says } = phone({
+      conversation: () => Promise.resolve({ masked: false }),
+    });
+    await openChat(user);
+    says(start("a", 4, [...FOOTER_TALK], FOOTER_TALK[0].id));
+    await user.click(screen.getByRole("button", { name: "Show earlier messages" }));
+    await waitFor(() => expect(screen.queryByRole("list", { name: "Messages" })).toBeNull());
     await user.click(screen.getByRole("button", { name: /^Back to/ }));
     await openChat(user);
     expect(screen.queryByRole("list", { name: "Messages" })).toBeNull();
