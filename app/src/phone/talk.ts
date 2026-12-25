@@ -19,6 +19,9 @@
  * - **A chat read before is drawn at once** from the page's memory (`memory.ts`, #10350), and the
  *   newest page, read whole behind it, takes its place: an entry may have changed, been masked
  *   anew or gone since, which a read of what is new alone would not say.
+ * - **A read that is rejected says nothing of the chat's words**, so what is drawn stays: the
+ *   computer did not answer, could not read it now, or has the run no more. Where it will not have
+ *   the chat read on a phone, it answers so (`masked: false`), and the words go.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, Entry, Home, PageOf, Read } from "./home";
@@ -326,10 +329,20 @@ export function useTalk({
   const readFor = useRef<{ moved?: string; changed?: string }>(undefined);
   useEffect(() => {
     const kept = memory.open(chat, run);
+    // The mark of the newest page that what is drawn stands on: none while it is from memory.
+    let stoodOn: number | undefined;
     const now = follow(
-      (page) => (page === undefined ? conversation(chat) : conversation(chat, page)),
+      async (page) => {
+        const began = memory.begins();
+        const got = await (page === undefined ? conversation(chat) : conversation(chat, page));
+        // Heard here, so it is dropped where the chat was left meanwhile, too. An older page not
+        // shown says nothing of the newest ones, which are what is kept.
+        if (!got.masked && (page === undefined || "after" in page)) memory.drop(chat);
+        if (page === undefined) stoodOn = began;
+        return got;
+      },
       (talk) => {
-        memory.keep(chat, run, talk);
+        if (talk.is === "shown" && stoodOn !== undefined) memory.keep(chat, run, talk, stoodOn);
         setGot({ of, talk });
       },
       () => !isRunning.current,

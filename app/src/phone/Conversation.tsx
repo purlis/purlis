@@ -286,10 +286,11 @@ function useItsPlace(entries: readonly Entry[] | undefined) {
       const { scrollHeight, scrollTop, clientHeight } = panel;
       const isUp = scrollTop < was.top;
       was.top = scrollTop;
-      was.last = lastDrawn(list.current);
       // Only going up leaves the end: what is drawn late (a task's row) moves the end away, and
       // the scroll to where it was is heard after it.
       was.atEnd = scrollHeight - scrollTop - clientHeight <= AT_THE_END || (was.atEnd && !isUp);
+      // At the end nothing is measured against it.
+      if (!was.atEnd) was.last = lastDrawn(list.current);
     };
     const sized = new ResizeObserver(() => {
       if (place.current.atEnd) panel.scrollTop = panel.scrollHeight;

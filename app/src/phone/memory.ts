@@ -13,12 +13,13 @@
  *   where the home will not have the chat read, and once the home was out of reach for
  *   {@link AWAY_AT_MOST}: what it learned to mask meanwhile, it could not say. The chat on screen
  *   stays drawn then, and is gone once it is left.
+ * - **What was dropped is not kept again** from a page asked for before, nor from what a screen
+ *   still draws of one: only from a newest page asked for since ({@link TalkMemory.begins}).
  * - **It is bounded**: the newest entries of a chat, a page of them at most, and
  *   {@link CHATS_AT_MOST} chats, the one opened longest ago dropped first.
  */
 import { useLayoutEffect, useMemo, useState } from "react";
 import type { Conversation, Entry, Home, Read, Shown, Snapshot } from "./home";
-import type { Talk } from "./talk";
 
 /** The most chats kept. */
 const CHATS_AT_MOST = 20;
@@ -44,8 +45,8 @@ interface Held {
   opened: number;
 }
 
-/** The newest entries of `all` there is room for. */
-function newestOf({ entries, earlier, fromStart }: Kept): Kept {
+/** The newest entries there is room for: none where the newest alone is too long. */
+function newestOf({ entries, earlier, fromStart }: Kept): Kept | undefined {
   let from = entries.length;
   let characters = 0;
   while (from > 0 && entries.length - from < ENTRIES_AT_MOST) {
@@ -54,6 +55,7 @@ function newestOf({ entries, earlier, fromStart }: Kept): Kept {
     from -= 1;
   }
   if (from === 0) return { entries, earlier, fromStart };
+  if (from === entries.length) return undefined;
   const newest = entries.slice(from);
   return { entries: newest, earlier: newest[0]?.id, fromStart };
 }
@@ -66,19 +68,25 @@ export class TalkMemory {
   private home = "";
   private opens = 0;
   private awaySince?: number;
+  /** How many times something was dropped, and at which of them each chat, and all of them, last
+   *  were. */
+  private drops = 0;
+  private readonly droppedAt = new Map<string, number>();
+  private allDroppedAt = 0;
 
   /** Hears what the home holds now: another home, chat or run leaves nothing of the one before. */
   hears({ home, store, chats }: Snapshot) {
     const from = `${home} ${store}`;
-    if (from !== this.home) this.held.clear();
+    if (from !== this.home) this.dropAll();
     this.home = from;
+    const were = this.runs;
     this.runs = new Map(chats.map(({ chat, run }) => [chat, run]));
-    for (const [chat, { run }] of this.held) if (!this.isIn(chat, run)) this.held.delete(chat);
+    for (const [chat, run] of were) if (!this.isIn(chat, run)) this.drop(chat);
   }
 
   /** Hears whether the home is in reach. */
   reaches(isReached: boolean) {
-    if (this.isStale()) this.held.clear();
+    if (this.isStale()) this.dropAll();
     if (isReached) this.awaySince = undefined;
     else this.awaySince ??= Date.now();
   }
@@ -96,22 +104,33 @@ export class TalkMemory {
     return this.of(chat, run);
   }
 
-  /** Keeps what the page of an open chat has of it now, or drops it where the home will not have
-   *  it read. */
-  keep(chat: string, run: string | undefined, talk: Talk) {
-    if (talk.is === "withheld" || (talk.is === "shown" && talk.newer === "withheld"))
-      this.held.delete(chat);
-    else if (talk.is === "shown") this.put(chat, run, talk, (this.opens += 1));
+  /** The mark of a read of a newest page that begins now: what comes of it is kept with
+   *  {@link keep} only where the chat was not dropped since. */
+  begins(): number {
+    return this.drops;
+  }
+
+  /** Keeps what the page of an open chat has of it now, which stands on the newest page whose read
+   *  had the mark `began`. */
+  keep(chat: string, run: string | undefined, kept: Kept, began: number) {
+    if (this.isSince(chat, began)) this.put(chat, run, kept, (this.opens += 1));
+  }
+
+  /** Drops what is kept of `chat`, and whatever a read that began before now says of it. */
+  drop(chat: string) {
+    this.held.delete(chat);
+    this.droppedAt.set(chat, (this.drops += 1));
   }
 
   /** What takes the answer of a read of `chat` made ahead now. An answer that comes after the
-   *  chat's own page read it, or after its run is over, is not kept. */
+   *  chat's own page read it, after it was dropped, or after its run is over, is not kept. */
   ahead(chat: string): (read: Read<Conversation>) => void {
     const run = this.runs.get(chat);
     const was = this.held.get(chat);
+    const began = this.begins();
     return (read) => {
-      if (!read.masked) this.held.delete(chat);
-      else if (this.held.get(chat) === was) {
+      if (!read.masked) this.drop(chat);
+      else if (this.isSince(chat, began) && this.held.get(chat) === was) {
         const { entries, earlier, from_start: fromStart } = read.shown;
         this.put(chat, run, { entries, earlier, fromStart }, was?.opened ?? 0);
       }
@@ -120,11 +139,24 @@ export class TalkMemory {
 
   private put(chat: string, run: string | undefined, kept: Kept, opened: number) {
     if (!this.isIn(chat, run) || this.isStale()) return;
-    this.held.set(chat, { run, kept: newestOf(kept), opened });
+    const newest = newestOf(kept);
+    if (newest === undefined) return this.drop(chat);
+    this.held.set(chat, { run, kept: newest, opened });
     if (this.held.size <= CHATS_AT_MOST) return;
     // Of those never opened, the last one read ahead goes: the Inbox reads its top row first.
     const [oldest] = [...this.held].reduce((a, b) => (b[1].opened <= a[1].opened ? b : a));
-    this.held.delete(oldest);
+    this.drop(oldest);
+  }
+
+  private dropAll() {
+    this.held.clear();
+    this.droppedAt.clear();
+    this.allDroppedAt = this.drops += 1;
+  }
+
+  /** Whether a read with the mark `began` began after `chat` was last dropped. */
+  private isSince(chat: string, began: number) {
+    return began >= Math.max(this.allDroppedAt, this.droppedAt.get(chat) ?? 0);
   }
 
   private isIn(chat: string, run?: string) {
