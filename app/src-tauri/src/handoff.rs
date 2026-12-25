@@ -536,6 +536,9 @@ pub fn answer(
             told: Vec::new(),
             through: 0,
         },
+        // A value a `purlis` command read in the asking chat (#9917): no ticket, as all it does is
+        // have this app mask it. Never logged, and kept only as this app keeps what it reads.
+        Ask::VaultValueRead(read) => crate::vaults::value_read_in_chat(held, &read),
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.

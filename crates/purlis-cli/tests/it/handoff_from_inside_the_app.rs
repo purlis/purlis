@@ -282,7 +282,8 @@ fn opens_as_nine(tickets: &Tickets, connection: u64, ask: Ask) -> Answer {
         | Ask::PoolStatus(_)
         | Ask::PoolStandings(_)
         | Ask::VaultReadHere(_)
-        | Ask::EndedForMemory(_) => Answer::No {
+        | Ask::EndedForMemory(_)
+        | Ask::VaultValueRead(_) => Answer::No {
             why: "not a handoff".to_owned(),
         },
     }

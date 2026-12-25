@@ -109,6 +109,104 @@ fn a_removed_pool_takes_its_runner_with_it() {
     assert!(host_runners(config.path()).unwrap().is_empty());
 }
 
+/// `kept`'s machine with version `version` beside it.
+fn at_version(kept: &HostKept, version: &str) -> HostKept {
+    HostKept {
+        version: version.into(),
+        binary: format!("/home/ada/.config/purlis/server/{version}/purlis"),
+        ..kept.clone()
+    }
+}
+
+fn move_to(config: &Path, was: &HostKept, now: &HostKept) -> Result<(), Refused> {
+    move_host_locked(config, was, now, &lock(config))
+}
+
+#[test]
+fn a_moved_pool_reaches_its_new_version_and_its_old_one_by_that_runners_own_name() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let (pool, old) = (a_pool("box"), a_runner("box"));
+    keep(config, &pool, &old).unwrap();
+    let new = at_version(&old, "1.2.4");
+    move_to(config, &old, &new).unwrap();
+
+    assert_eq!(host_runners(config).unwrap(), std::slice::from_ref(&new));
+    assert_eq!(host_draining(config).unwrap(), std::slice::from_ref(&old));
+    let reached = |name: &str| host_runner_for(config, name).unwrap().unwrap().1;
+    assert_eq!(reached("box"), new);
+    assert_eq!(reached(&format!("box/{}", old.runner_name())), old);
+    assert_eq!(reached(&format!("box/{}", new.runner_name())), new);
+    assert_ne!(old.runner_name(), new.runner_name(), "one key, two names");
+    let named = |kept: &HostKept| format!("box/{}@", kept.runner_name());
+    for kept in [&old, &new] {
+        assert!(
+            kept.reached().starts_with(&named(kept)),
+            "as its links report"
+        );
+    }
+
+    let stands = |kept: &HostKept| host_runner_stands(config, "box", &kept.runner_name());
+    assert_eq!(stands(&new), Some(Stands::TakesChats));
+    assert_eq!(stands(&old), Some(Stands::Draining));
+    forget_drained_host(config, &old).unwrap();
+    assert_eq!(stands(&old), Some(Stands::LetGoOf));
+    assert_eq!(host_runner_stands(config, "other", "any"), None);
+    assert!(host_runner_for(config, &format!("box/{}", old.runner_name())).is_err());
+    assert_eq!(reached("box"), new, "the pool stays on its new version");
+}
+
+#[test]
+fn a_move_that_lost_its_place_or_met_another_machine_changes_nothing() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let old = a_runner("box");
+    keep(config, &a_pool("box"), &old).unwrap();
+    let new = at_version(&old, "1.2.4");
+    let elsewhere = HostKept {
+        pinned: a_runner("box").pinned,
+        ..new.clone()
+    };
+    let why = move_to(config, &old, &elsewhere).unwrap_err().to_string();
+    assert!(why.contains("another one"), "{why}");
+    assert!(move_to(config, &old, &old).is_err(), "to itself");
+    assert_eq!(host_runners(config).unwrap(), std::slice::from_ref(&old));
+
+    move_to(config, &old, &new).unwrap();
+    // Another look found the pool on the old version before the move.
+    assert!(move_to(config, &old, &at_version(&old, "1.2.5")).is_err());
+    // Back to a version that still drains there.
+    assert!(move_to(config, &new, &old).is_err());
+    assert_eq!(host_runners(config).unwrap(), [new]);
+    assert_eq!(host_draining(config).unwrap(), [old]);
+}
+
+#[test]
+fn a_removed_pool_takes_its_draining_runners_with_it() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let old = a_runner("box");
+    keep(config, &a_pool("box"), &old).unwrap();
+    move_to(config, &old, &at_version(&old, "1.2.4")).unwrap();
+    super::super::forget_pool_locked(config, "box", &lock(config)).unwrap();
+    assert!(host_draining(config).unwrap().is_empty());
+}
+
+#[test]
+fn a_draining_row_is_read_only_as_it_is_written() {
+    let row = draining_to_row(&a_runner("box"));
+    assert!(runner_from_row(&row).is_some());
+    assert_eq!(row_drains(&row), Some(true));
+    for said in [serde_json::json!(false), serde_json::json!("true")] {
+        let mut row = row.clone();
+        row["draining"] = said;
+        assert!(runner_from_row(&row).is_none(), "{row}");
+    }
+}
+
 #[test]
 fn a_row_whose_binary_could_mean_more_to_a_shell_is_not_read() {
     let row = runner_to_row(&a_runner("box"));

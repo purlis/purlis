@@ -257,6 +257,7 @@ impl Form {
             },
             prompt: crate::harness::model::Prompt::Unsaid,
             writes: None,
+            summed_from: self.message.clone(),
         }
     }
 

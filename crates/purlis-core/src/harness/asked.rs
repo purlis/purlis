@@ -179,7 +179,7 @@ pub fn codex_app_server(method: &str, params: &Value) -> Option<Ask> {
     ];
     let mut ask = asking(action, options);
     if let Some(root) = root {
-        ask.summary = Summary::of(&format!("Allow writes anywhere under {root}"));
+        ask = ask.summed_by(&format!("Allow writes anywhere under {root}"));
     }
     Some(Ask {
         channel: Channel::CodexAppServer {
@@ -311,7 +311,7 @@ pub fn acp_request_permission(params: &Value) -> Ask {
         .as_str()
         .filter(|title| !title.trim().is_empty())
     {
-        ask.summary = Summary::of(title);
+        ask = ask.summed_by(title);
     }
     Ask {
         risk: if kind == "delete" {
