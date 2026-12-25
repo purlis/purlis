@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798232075046,
+  "lastUpdate": 1798237380625,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86940,6 +86940,48 @@ window.BENCHMARK_DATA = {
             "value": 101.629787,
             "unit": "ms",
             "extra": "median of 5 runs: 101.609, 101.615, 101.630, 102.494, 102.530 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "490ddab57aed67c1b4314a60ccdd551d7dc36249",
+          "message": "A chat's build says how its wait or run stands, and how it ended (#10468) (#10483)\n\n* Red tests: a build's log says how its wait or run stands or ended (#10468)\n\nTests only, with the two spans they set (STILL_WAITS_EVERY, STILL_RUNS_EVERY), which\nnothing reads yet. The fix is the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPPNB5NM7NX1H3HV4RDP6G6\nPurlis-Persona: steward\n\n* Red tests: name the job count main's Build now asks for (#10468)\n\nStill tests only: main gained Build::jobs (#10446), so the tests did not compile.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPPNB5NM7NX1H3HV4RDP6G6\nPurlis-Persona: steward\n\n* A chat's build says how its wait or run stands, and how it ended (#10468)\n\nA slotted build's log could not tell waiting, working and gone apart. A build a signal\nended stopped in silence, and one still in line left its place as its last line. Both now\nname the signal and how long they had been going. A build held at one place says every 10\nminutes that it still waits, and a running one every 30 minutes that it still runs; silence\nnever frees a slot. The pool's thread no longer spins on a waiter whose chat already builds\nnarrow.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPPNB5NM7NX1H3HV4RDP6G6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T21:21:09Z",
+          "tree_id": "05dac8e003601e9fc03332d044761ae938e5c4b0",
+          "url": "https://github.com/purlis/purlis/commit/490ddab57aed67c1b4314a60ccdd551d7dc36249"
+        },
+        "date": 1798237355310,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5268735,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.526, 0.527, 0.527, 0.538, 0.538 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.247117,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.194, 16.240, 16.247, 16.292, 16.675 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.235531,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.405, 101.884, 102.236, 102.677, 103.240 ms"
           }
         ]
       }
