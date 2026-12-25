@@ -330,6 +330,120 @@ fn join_train_reads_only_the_line_final_status_as_not_joining() {
     assert!(got.is_err(), "{got:?}");
 }
 
+/// **A request is not queued only by the merge call's own 405 or 422** (#10346), the status last
+/// on the refusal's line: a failure whose message quotes one is an error, and so is a bare one.
+#[test]
+fn request_auto_merge_reads_only_the_line_final_status_as_not_mergeable() {
+    let mut wrong = Vec::new();
+    for over in BOTH {
+        let asked = |status, message: &'static str| {
+            asked_to_merge(Host(
+                over,
+                Box::new(move |path| match path {
+                    MERGE => said(status, message),
+                    path => mergeable_later(path),
+                }),
+            ))
+        };
+        for status in [405, 422] {
+            let got = asked(status, "refused");
+            assert!(
+                matches!(got, Ok(AutoMerge::NotQueued(_))),
+                "{over:?} {status}: {got:?}"
+            );
+        }
+        for quoted in [
+            "upstream answered (HTTP 405)",
+            "upstream answered (HTTP 422)",
+        ] {
+            let got = asked(502, quoted);
+            if !got
+                .as_ref()
+                .is_err_and(|why| why.to_string().contains("(HTTP 502)"))
+            {
+                wrong.push(format!("{over:?} {quoted}: {got:?}"));
+            }
+        }
+    }
+    for err in [
+        "glab: HTTP 405\n",
+        "glab: upstream said (HTTP 405)\nglab: HTTP 405\n",
+    ] {
+        let got = asked_to_merge(Says(MERGE, err));
+        if got.is_ok() {
+            wrong.push(format!("{err:?}: {got:?}"));
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+const MERGE: &str = "projects/acme%2Fapi/merge_requests/7/merge";
+
+/// A project with no merge train, whose request 7 has a pipeline running.
+fn mergeable_later(path: &str) -> (u16, Value) {
+    match path {
+        "projects/acme%2Fapi" => (200, json!({"merge_trains_enabled": false})),
+        "projects/acme%2Fapi/merge_requests/7" => {
+            (200, json!({"head_pipeline": {"status": "running"}}))
+        }
+        "metadata" => (200, json!({"version": "19.4.0", "enterprise": true})),
+        _ => panic!("no read of {path}"),
+    }
+}
+
+fn asked_to_merge(host: impl Transport + 'static) -> Result<AutoMerge, ForgeError> {
+    let pr = Pr {
+        number: 7,
+        url: String::new(),
+    };
+    GitLab(Asker {
+        forge: Forge::default_of(Kind::GitLab),
+        transports: Arc::new(Fixed(Arc::new(host))),
+    })
+    .request_auto_merge(&Caller::command(), "acme/api", &pr, "abc")
+}
+
+/// `glab` says this on its standard error of the one path, and [`mergeable_later`] answers the
+/// others.
+struct Says(&'static str, &'static str);
+
+impl Transport for Says {
+    fn send(&self, _: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+        let Endpoint::Rest { path, .. } = &call.endpoint else {
+            panic!("these are read over REST");
+        };
+        if path == self.0 {
+            return Ok(Reply::of(1, String::new(), self.1.to_owned()));
+        }
+        let (status, body) = mergeable_later(path);
+        Ok(reply(Over::Glab, status, &body))
+    }
+
+    fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+        Ok(())
+    }
+}
+
+/// **A bare `glab: HTTP 404` is never "not there"** (#10346): it names no message of GitLab's, so
+/// it does not say that no group has the name, nor that a made project is gone.
+#[test]
+fn a_bare_404_is_no_absent_group_and_no_deleted_project() {
+    let bare = Reply::of(1, String::new(), "glab: HTTP 404\n".to_owned());
+    assert!(!super::no_such_group(&bare));
+    let made = MadeRepo::answered(
+        ForgeRef("3".to_owned()),
+        "tanuki/api".to_owned(),
+        String::new(),
+        "https://gitlab.com/tanuki/api.git".to_owned(),
+    );
+    let gone = GitLab(Asker {
+        forge: Forge::default_of(Kind::GitLab),
+        transports: Arc::new(Fixed(Arc::new(Bare))),
+    })
+    .delete_created_repo(&Caller::command(), &made);
+    assert!(gone.is_err(), "{gone:?}");
+}
+
 /// A host that answers every call with `glab`'s bare `HTTP 404`.
 struct Bare;
 

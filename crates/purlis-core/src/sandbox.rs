@@ -3129,6 +3129,16 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 reach: Reach::AndBelow,
                 any_case: machine.os == Os::MacOs,
             });
+            // ...and every chat's read-here folder (#9961, `secrets::readherespool`): no chat
+            // lists, reads or writes another's. Its own is given back after this ([`At::read_here`]).
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(id).join(crate::hoststart::READ_HERE),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
         }
     }
     // A list that is not whole is never held by the store alone.
@@ -5077,6 +5087,9 @@ pub struct Applied {
     /// What [`Self::answered`] found to say once about an older Claude Code, and the version it
     /// names, marked said once a tab shows it ([`older_shown`]).
     older: Option<(String, ClaudeCodeVersion)>,
+    /// The version its Claude Code answered ([`Self::answered`]); none until then, or where the
+    /// answer held none.
+    claude_code: Option<ClaudeCodeVersion>,
     /// The hosts its project or person listed that it was not given
     /// ([`Compiled::hosts_not_given`]).
     hosts_not_given: Vec<String>,
@@ -5099,6 +5112,74 @@ pub struct Applied {
 /// The first Claude Code whose sandbox takes a proxy's ports from `--settings` (#1665):
 /// `sandbox.network.httpProxyPort` and `socksProxyPort`.
 pub const CLAUDE_CODE_TAKES_PROXY_PORTS: (u32, u32, u32) = (2, 1, 285);
+
+/// **The Claude Code purlis supports**, as it answers `--version`: the one build CI installs, and so
+/// the newest whose reading of a `denyWrite` or Edit rule's glob was measured (#9961). Those globs
+/// are all that keeps a chat's commands, at the floor, and its Edit tool, at either level, from
+/// writing in another's read-here folder ([`claude::Settings::spooling_reads_here`]), so a chat on a
+/// newer one, or one older than [`CLAUDE_CODE_MEASURED_FROM`], is given no folder and the whole spool
+/// stays denied ([`Applied::keeps_reads_here`]).
+/// The pin itself, so raising it raises this: the merge queue runs that build's own sandbox on those
+/// settings before a new pin lands.
+const CLAUDE_CODE_SUPPORTED: &str =
+    include_str!("../../../tests/fixtures/harness-versions/claude.txt");
+
+/// **The oldest Claude Code whose reading of those globs was measured** (#9961): an older one may read
+/// one as the path it matches and nothing below it. Raised, never lowered, but for a build the same
+/// test ran on.
+const CLAUDE_CODE_MEASURED_FROM: ClaudeCodeVersion = (2, 1, 357);
+
+/// What the app logs of chat `chat`, given no read-here folder because its rules would be `bytes` long
+/// with one ([`Applied::keeps_reads_here`]).
+pub(crate) fn no_room_for_reads_here(chat: &str, bytes: usize) -> String {
+    format!(
+        "purlis: chat {chat} has no read-here folder, because its sandbox's rules would be {} KB with \
+         one and its commands may not start past {} KB; a vault read it makes in its own process \
+         while no app listens leaves no line. Said once for this project while purlis runs",
+        bytes.div_ceil(1024),
+        seatbelt::MOST_PROFILE / 1024
+    )
+}
+
+/// The projects [`no_room_for_reads_here`] was logged for in this process, by their root.
+static NO_ROOM_SAID: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether [`no_room_for_reads_here`] is still to be logged for the project at `root`: once in this
+/// process, since every chat of a project whose rules are too long is given no folder.
+pub(crate) fn no_room_is_new_for(root: &Path) -> bool {
+    NO_ROOM_SAID
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf())
+}
+
+/// A read-here folder in `spool` whose rules are as long as any's: a project's folder and a chat's own,
+/// as long as they are named, with a letter wherever one may be, which a glob writes in both cases.
+fn longest_reads_here(spool: &Path) -> PathBuf {
+    let own = format!("{}.{}", "9".repeat(39), "a".repeat(32));
+    spool.join("a".repeat(16)).join(own)
+}
+
+/// **How long the rules of a Claude Code chat of the project at `root` would be on `machine` with a
+/// read-here folder in `spool`, where that is too long for it to be given one**: what `purlis doctor`
+/// says ([`Applied::keeps_reads_here`] says it as a chat starts). `None` where they fit, and where
+/// Claude Code's own sandbox runs no chat.
+pub(crate) fn no_room_for_reads_here_in(
+    root: &Path,
+    machine: &Machine,
+    spool: &Path,
+) -> Option<usize> {
+    if machine.os != Os::MacOs {
+        return None;
+    }
+    match decide(Harness::ClaudeCode, root, machine, &|_| true, None, None) {
+        Ok(Some(Decided::Sandboxed(applied))) => {
+            applied.too_long_with(&longest_reads_here(spool), Some(root), &[])
+        }
+        _ => None,
+    }
+}
 
 /// A Claude Code version, as `--version` answers it: (0, 0, 0) for an answer with none.
 pub type ClaudeCodeVersion = (u32, u32, u32);
@@ -5139,6 +5220,7 @@ impl Applied {
             return;
         }
         let version = program::claude_code_version(answer);
+        self.claude_code = version;
         self.through_proxy = version.is_some_and(|it| it >= CLAUDE_CODE_TAKES_PROXY_PORTS);
         self.older = None;
         if self.through_proxy {
@@ -5163,6 +5245,57 @@ impl Applied {
             ),
             key,
         ));
+    }
+
+    /// **Whether this chat may be given a read-here folder of its own** (#9961): not in Claude Code's
+    /// own sandbox, at either level, on a version that was not measured, or one that did not say which
+    /// it is; nor for chat `chat`, in `cwd` with the settings `armed`, whose rules with a folder in
+    /// `spool` would be too long for its commands to start ([`Self::too_long_with`]), which is logged
+    /// with the vaults' lines, once for a project. Asked before the folder is made.
+    pub fn keeps_reads_here(
+        &self,
+        spool: Option<&Path>,
+        cwd: Option<&Path>,
+        armed: &[String],
+        chat: Option<&str>,
+    ) -> bool {
+        let Some(spool) = spool.filter(|_| self.reads_its_globs_as_measured()) else {
+            return false;
+        };
+        let too_long = self.too_long_with(&longest_reads_here(spool), cwd, armed);
+        if let Some(bytes) = too_long
+            && no_room_is_new_for(&self.root)
+        {
+            let chat = chat.unwrap_or("with no id");
+            tracing::warn!(target: "purlis::vaults", "{}", no_room_for_reads_here(chat, bytes));
+        }
+        too_long.is_none()
+    }
+
+    /// Whether what holds the other read-here folders from this chat is read as it was measured: for
+    /// Claude Code's own sandbox, only on a version from [`CLAUDE_CODE_MEASURED_FROM`] to
+    /// [`CLAUDE_CODE_SUPPORTED`], and not on one that did not say which it is.
+    fn reads_its_globs_as_measured(&self) -> bool {
+        !matches!(*self.form, Form::ClaudeCode(_))
+            || self
+                .claude_code
+                .zip(program::claude_code_version(CLAUDE_CODE_SUPPORTED))
+                .is_some_and(|(it, newest)| (CLAUDE_CODE_MEASURED_FROM..=newest).contains(&it))
+    }
+
+    /// How long a Claude Code chat's rules in `cwd` would be with the read-here folder `folder`, the deny
+    /// rules its settings in `armed` carry after purlis's own among them, where that is past
+    /// [`seatbelt::MOST_PROFILE`]: Claude Code hands them to its sandbox on the command line, as a wrap
+    /// hands `sandbox-exec` its profile, and past what macOS takes there the chat could run no command.
+    /// `None` where they fit, and for every other form. A settings file Claude Code reads itself, the
+    /// person's own among them, is not counted.
+    fn too_long_with(&self, folder: &Path, cwd: Option<&Path>, armed: &[String]) -> Option<usize> {
+        let Form::ClaudeCode(settings) = self.form_in(cwd) else {
+            return None;
+        };
+        let bytes = settings.spooling_reads_here(Some(folder)).rule_text()
+            + settings.rule_text_besides(armed);
+        (bytes > seatbelt::MOST_PROFILE).then_some(bytes)
     }
 
     /// The sentence a chat on a Claude Code older than [`CLAUDE_CODE_TAKES_PROXY_PORTS`] says as
@@ -5610,6 +5743,10 @@ impl Applied {
         let at = &At {
             no_opt_out: locked.is_some(),
             cwd: Some(cwd),
+            read_here: at.read_here.filter(|folder| {
+                self.reads_its_globs_as_measured()
+                    && self.too_long_with(folder, at.cwd, &words.armed).is_none()
+            }),
             ..*at
         };
         // A chat whose network goes through purlis's proxy is never started without it (#1665):
@@ -5651,6 +5788,13 @@ impl Applied {
             line.env
                 .retain(|(key, _)| !caches.env.iter().any(|(set, _)| set == key));
             line.env.extend(caches.env.iter().cloned());
+        }
+        // Its own read-here folder (#9961), named to its `secret exec` where its sandbox has it.
+        if let Some(folder) = at.read_here {
+            line.env.push((
+                crate::hookwire::READ_HERE_ENV.to_owned(),
+                folder.display().to_string(),
+            ));
         }
         // A wrapped chat at the floor on macOS connects over IPv4: asked for here, and set where
         // its whole environment is known ([`ipv4`]).
@@ -6172,6 +6316,11 @@ pub struct At<'a> {
     pub cwd: Option<&'a Path>,
     /// The socket its hooks report on, where the app listens on one.
     pub hook_socket: Option<&'a Path>,
+    /// **Its own read-here folder** (#9961, [`crate::secrets::readherespool`]): the one folder of
+    /// the read-here spool its sandbox lets it write, made by its start before it runs
+    /// ([`crate::hoststart::read_here_folder`], for a window's start and a host's alike). None
+    /// where its socket is not the project's own, or it runs on a pool's runner.
+    pub read_here: Option<&'a Path>,
     /// What [`Applied::confine`] started for it.
     pub confinement: Option<&'a Confinement>,
     /// Whether an administrator's policy forbids starting a chat without the sandbox
@@ -8422,6 +8571,7 @@ pub(crate) fn applied_of(
         // Claude Code on its own sandbox waits for its program's answer ([`Applied::answered`]).
         through_proxy: harness != Harness::ClaudeCode || wrapped,
         older: None,
+        claude_code: None,
         hosts_not_given: compiled.hosts_not_given.clone(),
         usual_folders: usual_home_folders(compiled.level, machine),
         forge_relative: forge_folders_relative(machine),

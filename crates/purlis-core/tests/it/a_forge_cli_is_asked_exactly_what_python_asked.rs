@@ -516,15 +516,21 @@ mod child {
 
         // A 404 on the USER listing is a failure too, and never a second probe.
         let user = Scene::new("user-404.test");
-        user.gh_api("orgs/o/repos?per_page=100&page=1", 1, "", "HTTP 404");
-        user.gh_api("users/o/repos?per_page=100&page=1", 1, "", "HTTP 404");
+        for list in ["orgs", "users"] {
+            user.gh_api(
+                &format!("{list}/o/repos?per_page=100&page=1"),
+                1,
+                "",
+                "gh: Not Found (HTTP 404)",
+            );
+        }
         assert_eq!(
             user.forge("github")
                 .backend()
                 .owned(&Caller::command(), &Owner::new("o")),
             Err(ForgeError::new(
                 "listing repos for GitHub owner 'o' failed (users/o/repos?per_page=100&page=1): \
-                 HTTP 404"
+                 gh: Not Found (HTTP 404)"
                     .into()
             ))
         );

@@ -339,11 +339,14 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// log then has a line for it, naming the chat, the vault and `keys`, never a value; the chat's
 /// own process cannot write that log.
 ///
-/// **When it is said.** Only where an app listens on the chat's socket and did not take the
-/// exec: an app that has not yet set up what runs one, or one older than the line, which
-/// refuses it. Where no app listens nothing is said, as nothing can be, and the chat's process
-/// cannot keep it for later either: its sandbox denies the spool a hook line is kept in
-/// (`hookwire::deliver_armed`). So that case still has no line (#9961).
+/// **When it is said.** Where an app listens on the chat's socket and did not take the exec:
+/// an app that has not yet set up what runs one, or one older than the line, which refuses it.
+/// **Where no app hears it, it is kept for later** (#9961): what is answered then
+/// ([`Unheard`]) keeps the line in the chat's own read-here folder, the one folder its sandbox
+/// grants it for this, once the exec says which keys it read, and the app logs it on its next
+/// read of that spool. An app that hears the line and refuses it has it refused: nothing is kept
+/// then. Every other hook line a sandboxed chat's process misses stays lost, as
+/// `hookwire::deliver_armed` says (#7178).
 ///
 /// Only in a sandboxed chat: by its mark, or, where the mark is gone, by where this process
 /// runs ([`super::setup::sandboxed_chat`]), as [`forwarded`] judges it. The person's terminal,
@@ -354,11 +357,70 @@ fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
 /// typed where a key belongs can pass that rule, so the app names in its line only the names
 /// the vault holds and counts the rest ([`names_the_vault_holds`]). Nothing waits on the
 /// answer but [`A_READ_HERE_TAKES_AT_MOST`], and none changes what the command does.
-pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) {
+pub fn read_here(ctx: &Ctx, vault: &str, keys: &[String]) -> Unheard {
     if super::keyhold::is_the_app() {
-        return;
+        return Unheard::default();
     }
-    let _ = read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx));
+    match read_here_where(ctx, vault, keys, &|| super::setup::sandboxed_chat(ctx)) {
+        ReadHere::Unheard(unheard) => unheard,
+        ReadHere::Heard | ReadHere::Nobody => Unheard::default(),
+    }
+}
+
+/// What came of telling the app of a read here ([`read_here_where`]).
+pub(crate) enum ReadHere {
+    /// The app took the line.
+    Heard,
+    /// There was nobody to tell, or the app refused the line: nothing is kept.
+    Nobody,
+    /// No app heard it.
+    Unheard(Unheard),
+}
+
+/// **A read-here line no app heard** (#9961), to be kept once what the exec read is known
+/// ([`Self::read`]). One let go of before that, as where the read failed or was stopped, is kept
+/// naming no key, so a name that is no key the exec resolved is never written. The default holds
+/// no line and keeps nothing.
+#[derive(Default)]
+#[must_use = "the line is kept as it goes, so hold it until the keys are read"]
+pub struct Unheard {
+    #[cfg(unix)]
+    line: Option<Line>,
+}
+
+/// The line, the chat's token and prompt key that sign it, and the folder it goes in.
+#[cfg(unix)]
+struct Line {
+    folder: PathBuf,
+    token: crate::hookwire::ChatToken,
+    key: crate::skillspan::PromptSalt,
+    read: crate::hookwire::VaultReadHereAsk,
+}
+
+impl Unheard {
+    /// Keeps the line, naming `keys`: the keys the exec resolved, and no others. The vault's own
+    /// answer for each is what says it is a key, so nothing is asked of its provider again.
+    #[cfg_attr(not(unix), allow(unused_variables, unused_mut))]
+    pub(crate) fn read(mut self, keys: &[String]) {
+        #[cfg(unix)]
+        if let Some(line) = &mut self.line {
+            let mut keys = names_told(keys);
+            keys.sort();
+            keys.dedup();
+            line.read.keys = keys;
+        }
+    }
+}
+
+#[cfg(unix)]
+impl Drop for Unheard {
+    /// A line that cannot be kept is lost, as it was before, and the command goes on: the read
+    /// is the command's, and nothing about it waits on the log.
+    fn drop(&mut self) {
+        if let Some(line) = self.line.take() {
+            let _ = super::readherespool::append(&line.folder, &line.token, &line.key, &line.read);
+        }
+    }
 }
 
 /// How long a `secret exec` read here waits for the app to take its log line
@@ -384,37 +446,58 @@ pub(crate) fn names_told(keys: &[String]) -> Vec<String> {
 }
 
 /// [`read_here`], with where this process runs asked of `located` only when the environment
-/// names the app's socket and a chat but carries no mark. Whether the app took the line.
+/// names the app's socket and a chat but carries no mark.
 #[cfg(unix)]
 pub(crate) fn read_here_where(
     ctx: &Ctx,
     vault: &str,
     keys: &[String],
     located: &dyn Fn() -> super::setup::Sandboxed,
-) -> bool {
-    use crate::hookwire::{Ask, Asking, ChatToken, VaultReadHereAsk};
+) -> ReadHere {
+    use crate::hookwire::relay::NOBODY_HEARS;
+    use crate::hookwire::{Answer, Ask, Asking, ChatToken, NOTHING_ANSWERS, VaultReadHereAsk};
     let env = |name: &str| ctx.env.get(name);
     let Some(socket) = env(crate::hookwire::SOCKET_ENV).filter(|s| !s.is_empty()) else {
-        return false;
+        return ReadHere::Nobody;
     };
     let Some(chat) = chat_number(&env) else {
-        return false;
+        return ReadHere::Nobody;
     };
     if !crate::sandbox::chat_is_sandboxed_in(&env) && located() == super::setup::Sandboxed::No {
-        return false;
+        return ReadHere::Nobody;
     }
-    let Ok(mut asking) = Asking::on(Path::new(&socket), ChatToken::read(&env)) else {
-        return false;
-    };
-    let line = Ask::VaultReadHere(VaultReadHereAsk {
+    let token = ChatToken::read(&env);
+    let mut read = VaultReadHereAsk {
         chat,
         vault: vault.to_owned(),
         keys: names_told(keys),
-    });
-    matches!(
-        asking.ask(&line, A_READ_HERE_TAKES_AT_MOST),
-        Ok(crate::hookwire::Answer::Said { .. })
-    )
+    };
+    let line = Ask::VaultReadHere(read.clone());
+    let asked = Asking::on(Path::new(&socket), token.clone())
+        .and_then(|mut asking| asking.ask(&line, A_READ_HERE_TAKES_AT_MOST));
+    match asked {
+        Ok(Answer::Said { .. }) => ReadHere::Heard,
+        // The session host holds the socket while no window does, and answers that nobody hears.
+        Ok(Answer::No { why }) if why != NOBODY_HEARS && why != NOTHING_ANSWERS => ReadHere::Nobody,
+        Ok(Answer::No { .. }) | Err(_) => {
+            // Named by its start only where its sandbox has the folder.
+            let folder = env(crate::hookwire::READ_HERE_ENV).filter(|folder| !folder.is_empty());
+            // What it typed for a key may be a value: a file names only what was resolved.
+            read.keys.clear();
+            ReadHere::Unheard(Unheard {
+                line: folder
+                    .zip(token)
+                    .zip(crate::skillspan::PromptSalt::read(&env))
+                    .map(|((folder, token), key)| Line {
+                        folder: PathBuf::from(folder),
+                        token,
+                        key,
+                        read,
+                    }),
+            })
+        }
+        Ok(_) => ReadHere::Nobody,
+    }
 }
 
 /// Where there is no unix socket there is no app to tell.
@@ -424,8 +507,8 @@ pub(crate) fn read_here_where(
     _vault: &str,
     _keys: &[String],
     _located: &dyn Fn() -> super::setup::Sandboxed,
-) -> bool {
-    false
+) -> ReadHere {
+    ReadHere::Nobody
 }
 
 /// What would read a vault in a chat, for [`refused_in_this_chat`].
@@ -2356,7 +2439,8 @@ pub fn keys_for(ctx: &Ctx, persona: Option<&str>, vault: &str) -> Result<Vec<Str
 /// `--env`, `--file` or `--dotenv`, and a value typed where a key belongs can pass the key-name
 /// rule, so the line names only what the vault's own listing holds and counts the rest. A
 /// vault this process cannot list holds none of them. Names only, from the listing, never a
-/// value: the persona is not asked here, as the line records a claim rather than grants one.
+/// value. The persona is not asked here: a caller that knows the chat's asks [`authorise`] first,
+/// since a listing can run the vault's provider.
 pub fn names_the_vault_holds(ctx: &Ctx, vault: &str, named: &[String]) -> (Vec<String>, usize) {
     let held = cmd::provider(ctx, vault)
         .and_then(|v| cmd::keys(ctx, &v))
@@ -3346,12 +3430,14 @@ pub fn not_answered(mut writer: Box<dyn Write + Send>) {
 }
 
 /// The variables of the asker's environment a child never starts with: the chat's hook channel,
-/// its token and its prompt key (the child cannot reach the socket, and needs none of them), and
+/// its token, its prompt key and its read-here folder (the child cannot reach the socket, and
+/// needs none of them), and
 /// the ones the wrap sets itself. Each under its old prefix too ([`not_handed_on`]).
 const NOT_HANDED_ON: &[&str] = &[
     crate::hookwire::SOCKET_ENV,
     crate::hookwire::TOKEN_ENV,
     crate::hookwire::PROMPT_KEY_ENV,
+    crate::hookwire::READ_HERE_ENV,
 ];
 
 /// Whether `key` is one of [`NOT_HANDED_ON`], under the purlis prefix or an old one the window

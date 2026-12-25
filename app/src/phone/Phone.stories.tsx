@@ -36,6 +36,7 @@ import {
   sampleUnlock,
   SHOWN,
   STARTS,
+  TROUBLED,
   withAsks,
 } from "./sample";
 
@@ -637,6 +638,30 @@ export const InboxWithMarks: Story = {
     await userEvent.tab();
     await userEvent.tab();
     await untilFocused(() => first, "Tab lands on what waits first");
+    expectFocusInSight();
+  },
+};
+
+/**
+ * **Chats that are stuck or failed** (#10103) stand between the asks and the finished work, each a
+ * row as Chats draws it, and open the chat.
+ */
+export const InboxStuckOrFailed: Story = {
+  args: { shown: TROUBLED },
+  play: async ({ canvas, userEvent }) => {
+    const trouble = within(canvas.getByRole("grid", { name: "Stuck or failed" }));
+    const [stuck, failed] = trouble.getAllByRole("row");
+    await expect(stuck).toHaveAccessibleName(/^Round prices to 0\.05, Chat, Stuck\?/);
+    await expect(failed).toHaveAccessibleName(/^Footer colours, Chat, Failed/);
+    await expectFingersTargets();
+    await openRow(userEvent, "Stuck or failed", /^Footer colours/, "Footer colours");
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => canvas.getByRole("button", { name: "Back to Inbox" }), "Back");
+    await userEvent.keyboard("{Enter}");
+    await untilFocused(
+      () => canvas.getByRole("row", { name: /^Footer colours/ }),
+      "Back returns to the row that was opened",
+    );
     expectFocusInSight();
   },
 };

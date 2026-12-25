@@ -7,7 +7,7 @@
 use std::path::PathBuf;
 
 use super::{
-    grants_held_row, kept_for, kept_row, local_ports_row, relayed_internal_row,
+    grants_held_row, kept_for, kept_row, local_ports_row, reads_here_row, relayed_internal_row,
     replaced_by_sign_in_row,
 };
 use crate::doctor::Row;
@@ -48,6 +48,23 @@ fn a_managed_file_purlis_cannot_read_is_a_warning() {
 #[test]
 fn nothing_is_said_where_no_administrator_turns_it_on() {
     assert_eq!(local_ports_row(&LocalBinding::Off), None);
+}
+
+// The `sandbox read-here lines` row (#9961): rules too long for a chat to keep one are said, with how
+// long they are and what makes them shorter; nothing is said where they fit.
+
+#[test]
+fn rules_too_long_for_a_read_here_line_are_a_warning_that_says_how_long() {
+    let row = reads_here_row(Some(800 * 1024 + 1)).expect("a row");
+    assert_eq!(row.name, "sandbox read-here lines");
+    assert_eq!(row.status, Status::Warn);
+    assert!(
+        row.detail.contains("801 KB") && row.detail.contains("768 KB"),
+        "{}",
+        row.detail
+    );
+    assert!(row.hint.contains("git repository"), "{}", row.hint);
+    assert_eq!(reads_here_row(None), None);
 }
 
 // The `sandbox grants held` row (#1927): what this machine keeps that policy holds is said,

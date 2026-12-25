@@ -234,6 +234,43 @@ export const STARTS: Shown = {
   },
 };
 
+export const ROUND_PRICES = "01J9ZQ3V7K8M2N4P6R8T0V2X24";
+export const FOOTER_COLOURS = "01J9ZQ3V7K8M2N4P6R8T0V2X25";
+
+/** `GROUPED` with a chat that may be stuck and one that failed (#10103). */
+export const TROUBLED: Shown = {
+  ...GROUPED,
+  snapshot: {
+    ...GROUPED.snapshot,
+    chats: [
+      {
+        ...IN_SITE,
+        chat: FOOTER_COLOURS,
+        number: 14,
+        state: "ended",
+        name: "Footer colours",
+        kind: "chat",
+        chat_state: "failed",
+        last: NOW - 8_000,
+        line: "Changing the link colour in the footer.",
+      },
+      {
+        ...IN_SHOP,
+        ...RECEIPTS,
+        chat: ROUND_PRICES,
+        number: 13,
+        state: "running",
+        name: "Round prices to 0.05",
+        kind: "chat",
+        chat_state: "stuck",
+        last: NOW - 2_700,
+        line: "Running the price tests again.",
+      },
+      ...GROUPED.snapshot.chats,
+    ],
+  },
+};
+
 /** `GROUPED` as the window sends it today (#10130): no Chat state, no time and no change. */
 export const GROUPED_TODAY: Shown = {
   ...GROUPED,

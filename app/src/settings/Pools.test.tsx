@@ -1776,7 +1776,7 @@ describe("A cluster pool (#3292)", () => {
     expect(within(group).queryByRole("switch", { name: "This is my own" })).toBeNull();
   });
 
-  it("names the profiles to sign in again before a change of image makes a new runner (#10174)", async () => {
+  it("says before a change of image when the sign-ins move, and why not sooner (#10174, #10410)", async () => {
     pools = [a_pool("build-box")];
     const group = await poolsGroup();
     // Its runner has said where each stands: claude is signed in there, and work is not.
@@ -1786,9 +1786,16 @@ describe("A cluster pool (#3292)", () => {
     await userEvent.click(
       await within(group).findByRole("radio", { name: "Runs chats and builds code" }),
     );
-    expect(
-      within(group).getByText(/New chats start on a new runner, where you sign in again: claude\./),
-    ).toBeInTheDocument();
+    const said = within(group).getByText(/^New chats start on a new runner/);
+    expect(said).toHaveTextContent(
+      "Sign-ins (claude) move once nothing on the old runner is left to finish or bring back.",
+    );
+    expect(said).toHaveTextContent(
+      "Until then, new chats ask you to sign in, because only one runner holds a sign-in at a time.",
+    );
+    expect(said).toHaveTextContent(
+      "If a chat ran without the sandbox, sign-ins don't move, and you sign in again.",
+    );
   });
 
   it("changes what a pool runs on a press, to the image that builds code (#9610)", async () => {

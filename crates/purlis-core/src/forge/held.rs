@@ -215,9 +215,10 @@ fn json_of(reply: &Reply) -> Value {
 }
 
 /// Whether the forge answered that the thing asked is not there: a `404`, the transport's status
-/// where it saw one, else the one said last on its line (#10261), never one a message quotes.
+/// where it saw one, else the one said last on its line after the forge's message (#10261), never
+/// one a message quotes, nor the CLI's bare `HTTP 404` (#10346).
 fn not_there(reply: &Reply) -> bool {
-    reply.refused_with() == Some(404)
+    reply.refused_in_words() == Some(404)
 }
 
 fn text<'a>(value: &'a Value, key: &str) -> Option<&'a str> {

@@ -1180,31 +1180,8 @@ fn only_a_docker_pools_page_lists_the_limits_shaping_its_runner_and_what_waits()
 #[cfg(unix)]
 #[test]
 fn a_stop_between_two_asks_says_its_reason() {
-    let login = purlis_core::profilestore::sign_in::Login {
-        program: "/bin/sh".to_owned(),
-        args: vec!["-c".to_owned(), "sleep 30".to_owned()],
-        env: Vec::new(),
-        cleared: Vec::new(),
-        pin: None,
-    };
-    let driving = driven::drive_with(&login, "claude", None, None, driven::LONGEST, || {
-        Standing::SignedOut
-    })
-    .unwrap();
-    let flow = NEXT_SIGN_IN.fetch_add(1, Ordering::SeqCst);
     let pool = "a-stop-between-two-asks";
-    SIGN_INS
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .push(SignIn {
-            flow,
-            pool: pool.to_owned(),
-            name: "work".to_owned(),
-            wait: 1,
-            driving: Arc::new(driving),
-            judged: None,
-            timed: driven::Timed::started(pool, true),
-        });
+    let flow = a_sign_in_held_on(pool);
 
     cancel_sign_ins_on(pool);
 

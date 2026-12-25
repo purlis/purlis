@@ -642,20 +642,31 @@ pub(super) const GITLAB_ACTIVE: [&str; 7] = [
 /// GitLab's refusals of the merge call that mean "this MR cannot be merged now": 405 (not
 /// mergeable) and 422 (it cannot be set to merge). Any other refusal — a 409 for a head that
 /// moved past `sha`, a 401 — is an error.
-pub(super) const GITLAB_NOT_MERGEABLE: [&str; 2] = ["(HTTP 405)", "(HTTP 422)"];
+pub(super) const GITLAB_NOT_MERGEABLE: [u16; 2] = [405, 422];
+
+/// Whether `why`, a refusal's words, ends with one of `statuses` after the forge's own message
+/// (#10346): never one the message quotes, nor `glab`'s bare `HTTP 405`.
+pub(super) fn refused_as(why: &str, statuses: &[u16]) -> bool {
+    super::cli::status_said_after_words(why).is_some_and(|status| statuses.contains(&status))
+}
+
+/// Whether `why` is GitHub's GraphQL refusal in one of `words`. GitHub gives those with no
+/// failing status, so a refusal that ends with one, a proxy's 502 that quotes the words, is
+/// not it (#10346).
+pub(super) fn github_refused_saying(why: &str, words: &[&str]) -> bool {
+    super::cli::status_said(why).is_none() && words.iter().any(|w| why.contains(w))
+}
 
 /// `Queued` for a call that succeeded, `NotQueued` with the forge's words for a refusal that
-/// names one of `nothing_to_wait_for`, and an error for every other failure.
+/// `nothing_to_wait_for` reads as one, and an error for every other failure.
 pub(super) fn not_queued_when(
     said: Result<Result<(), String>, ForgeError>,
-    nothing_to_wait_for: &[&str],
+    nothing_to_wait_for: impl Fn(&str) -> bool,
     doing: &str,
 ) -> Result<AutoMerge, ForgeError> {
     match said? {
         Ok(()) => Ok(AutoMerge::Queued),
-        Err(why) if nothing_to_wait_for.iter().any(|w| why.contains(w)) => {
-            Ok(AutoMerge::NotQueued(why))
-        }
+        Err(why) if nothing_to_wait_for(&why) => Ok(AutoMerge::NotQueued(why)),
         Err(why) => Err(ForgeError::new(format!("{doing} failed: {why}"))),
     }
 }

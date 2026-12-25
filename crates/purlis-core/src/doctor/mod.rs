@@ -649,6 +649,7 @@ impl Doctor {
         rows.extend(sandbox::forge_hosts(self));
         rows.extend(sandbox::blocks(self));
         rows.extend(sandbox::local_ports(self));
+        rows.extend(sandbox::reads_here(self));
         rows.extend(sandbox::grants_held(self));
         rows.extend(sandbox::relayed_internal(self));
         rows.extend(sandbox::replaced_by_sign_in(self));

@@ -339,6 +339,9 @@ pub(crate) struct AfterClose {
     timeline: Option<String>,
     /// Its id, where its kept screen goes with it (SC-4b, #7631).
     screen: Option<String>,
+    /// Its read-here folders just before it closed, where no session of it is left open: they go
+    /// (#9961), and one a start makes since does not.
+    gone: Vec<String>,
 }
 
 /// A gate a test puts before a close's files ([`Held::closed_after`]), for one project by its
@@ -2280,6 +2283,16 @@ impl Held {
             .chats
             .recorded_chat(session)
             .and_then(|chat| chat.identity.resumed_from);
+        // Its read-here folders, read while it is still open: a chat put back under its id once it
+        // is not may make one before it is open itself (#9961). None where it is being started again
+        // already, asked after they are read, since one of them may be that start's: they go with the
+        // chat's next close, or as ones left behind.
+        let read_here = id
+            .as_deref()
+            .map(|id| (id, self.hooks.read_here_folders(id)))
+            .filter(|(id, _)| !self.chats.starting_again(session, id))
+            .map(|(_, folders)| folders)
+            .unwrap_or_default();
         let closed = self.chats.close(session);
         if hibernated && !gone_as_one {
             self.chats.superseded(session);
@@ -2331,6 +2344,11 @@ impl Held {
             worktree,
             timeline,
             screen,
+            gone: if ended.is_some() {
+                read_here
+            } else {
+                Vec::new()
+            },
         };
         (closed, after)
     }
@@ -2345,6 +2363,7 @@ impl Held {
             worktree,
             timeline,
             screen,
+            gone: read_here,
         } = after;
         #[cfg(test)]
         tests_pause::at_the_files_of_a_close(&self.root);
@@ -2356,6 +2375,7 @@ impl Held {
         }
         // Its spool key does not outlive it (V99i): what its hooks spooled is recorded.
         self.hooks.chat_ended(session);
+        self.hooks.read_here_goes(&read_here);
         // A worktree whose branch is merged goes with its chat (#1453). On a thread of its
         // own, which holds no lock of this app's: it reads the dispatch's record and runs git,
         // and neither a close nor the thread that hears a program end waits for it.
@@ -5571,6 +5591,12 @@ impl Planes {
                         crate::dispatched::waits_as(&held, chat, turn_ends)
                     })
             })
+        });
+        // A chat's read-here folders are named by its lasting id, and its hooks' lines carry its
+        // number (#10234). Weak for the handoff's reason.
+        held.hooks.ids_by({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |chat| held.upgrade()?.chats.id_of(chat))
         });
         held.hooks.when_heard({
             let held = Arc::downgrade(&held);
