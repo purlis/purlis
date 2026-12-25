@@ -295,6 +295,7 @@ pub mod runnerimage;
 pub mod runnerinstall;
 #[cfg(unix)]
 pub mod runnerlink;
+pub mod runnermemory;
 #[cfg(unix)]
 pub mod runners;
 pub mod runnertaint;
@@ -314,6 +315,7 @@ pub use purlis_terminal::session;
 pub mod sessionrecord;
 pub mod sessionresume;
 pub mod settings;
+pub mod shellexpand;
 pub mod shellguard;
 pub mod shellseg;
 pub mod shellsubst;

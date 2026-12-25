@@ -14,7 +14,7 @@
 //!   fresh repository, the base fetched from the forge with the person's credential, the chat's
 //!   pack taken in by git, which hashes every object. **One quarantine per push**, kept for its
 //!   ask, so the ask, the press and the files the push sends are read from the same objects
-//!   ([`Quarantines`]). A push goes on only when [`check_push_vouched`] says it changes no CI file; a
+//!   ([`Quarantines`]). A push goes on only when [`read_update`] says it changes no CI file; a
 //!   refusal, or an unreadable `ci_config_path`, sends nothing.
 //!
 //! **Tier** (ADR 0069): the quarantines are Machine, device-bound and rebuildable
@@ -39,9 +39,9 @@ use purlis_core::forge::transport::Transport;
 use purlis_core::forge::{Forge, ForgeError};
 use purlis_core::forgewire::{ExposeSecret, SecretString};
 use purlis_core::heldact::{
-    Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushCheck,
-    Quarantine, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
-    check_push_vouched, follow_published, published_as_approved,
+    Act, FetchingTrees, Handoff, HeldContext, NoClone, NotAdopted, OwnedWorld, PushedUpdate,
+    Quarantine, Reading, Recorded, Requested, TipFiles, Trees, Unavailable, WorkflowCredential,
+    follow_published, published_as_approved, read_update,
 };
 use purlis_core::mergehold::{Base, HeadSha, Repo, Request};
 use purlis_core::secrets::keyring::Secret;
@@ -834,13 +834,13 @@ impl PushGate for CiPushGate {
                     let Ok(from) = gate.context.fetch_source(&served, &url) else {
                         continue;
                     };
-                    purlis_core::heldact::FromForge {
+                    let from = purlis_core::heldact::FromForge {
                         cache: gate
                             .cache_of(&served)
                             .map(|cache| cache.for_a_push(purlis_core::heldact::PUSH)),
                         ..from
-                    }
-                    .warm();
+                    };
+                    purlis_core::heldact::BaseObjects::warm(&from);
                 }
             });
     }
@@ -911,7 +911,6 @@ impl CiPushGate {
         for update in &push.updates {
             let budget = purlis_core::heldact::PUSH.saturating_sub(started.elapsed());
             // A delete moves no file; a tag or another ref is not a branch the policy lets by.
-            let created = update.old.bytes().all(|b| b == b'0');
             if update.new.bytes().all(|b| b == b'0') {
                 continue;
             }
@@ -931,7 +930,6 @@ impl CiPushGate {
                 branch,
                 tip,
                 old: &update.old,
-                created,
                 fast_forward_only: update.fast_forward_only,
                 pack: &push.pack,
                 host: &push.host,
@@ -954,7 +952,6 @@ struct Update<'a> {
     tip: HeadSha,
     /// The tip the push says the branch starts from (all zeros where it makes the branch).
     old: &'a str,
-    created: bool,
     /// The chat holds the branch by the person's Allow, so the push must be a fast-forward of the
     /// branch's tip on the forge (floor item 6 of ADR 0125's 2026-11-27 amendment; #7841).
     fast_forward_only: bool,
@@ -986,140 +983,30 @@ impl CiPushGate {
             branch,
             tip,
             old,
-            created,
             fast_forward_only,
             pack,
             host,
             repo_path,
             at,
         } = update;
-        let created = *created;
-        let refuse = |why: String| {
-            Err(Self::refuse(format!(
-                "purlis did not send this push: {why}"
-            )))
-        };
-        // The base is the branch's tip on the forge, and the push must start from it: a push
-        // that names another old tip is not the push whose diff is read here. A new branch's
-        // base is the default branch's.
-        // The default branch's name, as the forge said it with its tip: what a push that only
-        // lacks its newer CI files is told to merge (#8377).
-        let mut default_name = None;
-        let base = match (created, forge.branch_tip(repo, branch)) {
-            (false, Ok(Some(base))) if base.as_str().eq_ignore_ascii_case(old) => base,
-            (false, Ok(_)) => {
-                return refuse("its branch is not at the commit the push starts from.".to_owned());
-            }
-            (true, Ok(Some(_))) => {
-                return refuse("it makes a branch that is there already.".to_owned());
-            }
-            (true, Ok(None)) => match forge.default_branch(repo) {
-                Ok((name, base)) => {
-                    default_name = Some(name);
-                    base
-                }
-                Err(why) => {
-                    return refuse(format!("it could not read the default branch ({why})."));
-                }
+        let read = read_update(
+            &self.parent,
+            forge,
+            from,
+            repo,
+            &PushedUpdate {
+                branch,
+                tip,
+                old,
+                fast_forward_only: *fast_forward_only,
+                pack,
             },
-            (_, Err(why)) => {
-                return refuse(format!("it could not read the branch ({why})."));
-            }
-        };
-        // An unreadable `ci_config_path` is a refusal, never a push let through.
-        let config = match forge.ci_config_path(repo) {
-            Ok(config) => config,
-            Err(why) => {
-                return refuse(format!("it could not read where the CI files are ({why})."));
-            }
-        };
-        let quarantine = match Quarantine::open(&self.parent, &base, from) {
-            Ok(quarantine) => quarantine,
-            Err(why) => return refuse(format!("it could not read the base ({why}).")),
-        };
-        // The default branch's tip now: what a new branch's base is, and what a branch that is
-        // there is read against, which a push over it (a rebase) holds only by reference: its
-        // commits are read in too.
-        let default_tip = if created {
-            base.clone()
-        } else {
-            match forge.default_branch(repo) {
-                Ok((name, default_tip)) => {
-                    default_name = Some(name);
-                    default_tip
-                }
-                Err(why) => {
-                    return refuse(format!("it could not read the default branch ({why})."));
-                }
-            }
-        };
-        if !created && let Err(why) = quarantine.also_have(from, &default_tip) {
-            return refuse(format!(
-                "it could not read the default branch's commits ({why})."
-            ));
-        }
-        // A thin pack may be built on any branch the forge advertises (an integration branch a
-        // task branch is cut from), and a push may send no new objects at all (an empty pack) when
-        // its tip is already in the repo: either way the advertised tips are fetched, and only if
-        // the pack needs them. A tip that is in none of them is refused, whatever the forge
-        // resolves by id (a fork's commit, a dangling one).
-        if let Err(why) = quarantine.take_in_known(pack, tip, &base, from) {
-            return refuse(format!("git did not take its objects in ({why})."));
-        }
-        // **No force push onto a branch that was someone else's** (floor item 6 of ADR 0125's
-        // 2026-11-27 amendment; #7841): a branch the chat holds by the person's Allow moves only
-        // forward. The new tip must descend from the branch's tip on the forge, read as the
-        // person just now, by git over the forge's objects and the push's own. Refused with no
-        // ask: no level or press reaches the floor.
-        if *fast_forward_only && !created {
-            match quarantine.descends(&base, tip) {
-                Ok(true) => {}
-                Ok(false) => {
-                    return refuse(format!(
-                        "{} was not this chat's before the person let it push it, so it may only \
-                         add to the branch's history, and this push replaces it. Fetch the \
-                         branch, put your commits on top of it, and push again.",
-                        branch.as_str()
-                    ));
-                }
-                Err(why) => {
-                    return refuse(format!(
-                        "it could not tell whether it only adds to {} ({why}).",
-                        branch.as_str()
-                    ));
-                }
-            }
-        }
-        let already = (!created).then_some(&base);
-        // A CI file the push holds as a protected branch it merged has it on the forge now (an
-        // integration branch a merge of the default branch was made into) is no change of its own
-        // (#8588), where one such branch holds them all (#8715). The forge's protected branches
-        // are read only for a push that would otherwise be held or refused.
-        let checked = check_push_vouched(
-            forge.kind(),
-            config.as_deref(),
-            &quarantine,
-            &default_tip,
-            already,
-            tip,
-            || forge.protected_tips(repo),
         );
-        match checked {
-            PushCheck::NoCiFiles => Ok(()),
-            PushCheck::Refuse(why) => refuse(why),
-            // Only the default branch moved since this branch merged it: nothing of the branch's
-            // own is judged, so nobody is asked and no second sign-in is named (#8377). Not sent
-            // either: the merge the sentence names clears it.
-            PushCheck::BehindDefault(files) => {
-                let default = default_name.as_ref().map_or("", |name| name.as_str());
-                Err(Self::refuse(purlis_core::heldact::behind_default_said(
-                    default, &files,
-                )))
-            }
-            PushCheck::CannotCheck(why) => {
-                Err(Self::refuse(purlis_core::heldact::cannot_check_said(&why)))
-            }
-            PushCheck::Hold(_) => {
+        match read {
+            Reading::Clean(_) => Ok(()),
+            Reading::Refuse(why) => Err(Self::refuse(why)),
+            Reading::ChangesCi(read) => {
+                let quarantine = read.quarantine;
                 // The ask is made from the quarantine this push was read in, and the press
                 // reads the same one again.
                 // Whose push it is, as the route would have recorded it had it gone on: what the
@@ -1223,6 +1110,7 @@ impl ProjectContext {
             return Ok(purlis_core::heldact::FromForge {
                 url: person.git_url.clone(),
                 helper: None,
+                leave: None,
                 cache: None,
             });
         }
@@ -1248,6 +1136,7 @@ impl ProjectContext {
         Ok(purlis_core::heldact::FromForge {
             url: url.to_owned(),
             helper: Some(helper),
+            leave: None,
             cache: None,
         })
     }

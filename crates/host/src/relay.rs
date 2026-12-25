@@ -1985,6 +1985,7 @@ async fn push_on(
             | Pushed::WatchForAPhone(_)
             | Pushed::UnwatchForAPhone { .. }
             | Pushed::MarkForAPhone(_)
+            | Pushed::StartForAPhone(_)
             | Pushed::PhonesChanged {}
             | Pushed::AtAPhone { .. } => {}
             pushed => client.tell(pushed).await,

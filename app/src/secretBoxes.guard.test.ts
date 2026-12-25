@@ -27,6 +27,8 @@ const SECRET_BOXES: Record<string, number> = {
   "VaultSignIn.tsx": 1,
   "ForgeTokenSignIn.tsx": 1,
   "SecretAskNotice.tsx": 1,
+  // The forge token given to a machine without Docker (#10267).
+  "settings/HostForge.tsx": 1,
 };
 
 function views(dir = SRC): string[] {

@@ -2206,6 +2206,8 @@ export const commands = {
 	addDockerPool: __WINDOW_ONLY_RESULT,
 	nativeHostKey: __WINDOW_ONLY_RESULT,
 	addNativeHost: __WINDOW_ONLY_RESULT,
+	nativeHostForge: __WINDOW_ONLY_RESULT,
+	revokeNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	removeDockerPool: __WINDOW_ONLY_RESULT,
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
@@ -2929,6 +2931,7 @@ export const commands = {
 	vaultSetupChange: __WINDOW_ONLY_RESULT,
 	vaultSetupCancel: __WINDOW_ONLY_RESULT,
 	forgeSignInWithToken: __WINDOW_ONLY_RESULT,
+	giveNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	clipboardText: __WINDOW_ONLY_RESULT,
 };
 
@@ -2985,7 +2988,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -5494,6 +5497,11 @@ export type ChatNoticed = {
 	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
+	/**
+	 *  **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
+	 */
+	memory_ended: MemoryEndedShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -8951,6 +8959,35 @@ export type Hibernation =
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
 
+/**  What came of giving a machine a token. */
+export type HostForgeGiven = {
+	rows: HostForgeRow[],
+	left_out: HostForgeLeftOut[],
+};
+
+/**  A repo a token was not given for. */
+export type HostForgeLeftOut = {
+	path: string,
+	why: string,
+};
+
+/**  One forge the project's repos are on, and what a machine holds for it. */
+export type HostForgeRow = {
+	/**  `github` or `gitlab`. */
+	kind: string,
+	/**  The forge, as a sentence names it (`GitHub`, `GitLab`). */
+	title: string,
+	host: string,
+	/**  The project's confirmed repos there: what a token is given for. */
+	repos: string[],
+	/**  The repos the machine holds a token for; none where it holds no token for this forge. */
+	held: string[] | null,
+	/**  The forge's page that makes a token. */
+	create_at: string,
+	/**  The forge's page that lists the person's tokens, to delete one there. */
+	tokens_at: string,
+};
+
 /**
  *  The project's hosts as they changed (`sandbox::local::HostsChange`): each spelled as the
  *  sandbox writes it.
@@ -10120,6 +10157,19 @@ export type MemoryEdited =
  */
 { kind: "stale"; now: MemoryView | null };
 
+/**
+ *  **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+ *  it, each size as a person reads one.
+ */
+export type MemoryEndedShown = {
+	/**  What the runner has. */
+	total: string,
+	/**  The chat's process purlis ended; none where the system ended one, and whose is not known. */
+	process: ProcessEndedShown | null,
+	/**  How many have been told of this chat so far: another is another report. */
+	times: number,
+};
+
 /**  Which store a memory is in. */
 export type MemoryScope = 
 /**  A workspace's journal, `workspaces/<name>/memory/`. */
@@ -10488,6 +10538,8 @@ export type NativeHostRow = {
 	route: string,
 	/**  The fingerprint of the host key confirmed for it. */
 	fingerprint: string,
+	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
+	rules_off?: string | null,
 };
 
 /**
@@ -13748,6 +13800,20 @@ export type Pressure = { kind: "off" } |
 export type PricePerHour = {
 	amount: string,
 	currency: string,
+};
+
+/**  **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers. */
+export type ProcessEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  What it used. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  How many chats shared the runner. */
+	chats: number,
 };
 
 /**

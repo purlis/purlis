@@ -28,7 +28,7 @@ fn append(folder: &Path, token: &ChatToken, read: &VaultReadHereAsk) -> io::Resu
 
 /// [`super::keep_started_as`], for the start whose folder it is.
 fn keep_started_as(keys: &Path, folder: &Path, persona: Option<&str>) -> io::Result<()> {
-    super::keep_started_as(keys, folder, &key_of(folder), persona)
+    super::keep_started_as(keys, folder, &key_of(folder), persona, None)
 }
 
 /// [`super::ended`], of every folder the chat has now.
@@ -38,7 +38,7 @@ fn ended(
     chat: &str,
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
-    super::ended(project, keys, &folders_of(project, chat)?, each)
+    super::ended(project, keys, &folders_of(project, keys, chat)?, each)
 }
 
 /// A project whose hook socket is its own, `.purlis/app/hooks.sock`, with keys issued to chats
@@ -391,6 +391,47 @@ fn a_folder_that_does_not_open_holds_up_no_other_chats_lines() {
     );
 }
 
+/// #10234: another chat's folder is left shut, so one that does not open is not even said.
+#[test]
+fn a_line_heard_from_one_chat_opens_no_other_chats_folder() {
+    use std::os::unix::fs::PermissionsExt;
+    let project = project();
+    let again = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    keep_started_as(&project.keys, &again, None).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["OLD"])).unwrap();
+    append(&again, &project.seven, &read(7, &["NEW"])).unwrap();
+    append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
+    let mode = |mode| {
+        std::fs::set_permissions(&project.eights, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    // Shut to its owner, and open to others, which refuses it for a root user too: a read that
+    // tried it would say so.
+    mode(0o007);
+    let mut heard = Vec::new();
+    let counted = heard_from(&project.project, &project.keys, SEVEN, &mut |item| {
+        heard.push(item);
+    });
+    mode(0o700);
+
+    assert_eq!(
+        counted.unwrap(),
+        Drained {
+            claims: 2,
+            rejected: 0
+        },
+        "{heard:?}"
+    );
+    for key in ["OLD", "NEW"] {
+        let claim = Heard::Claim(read(7, &[key]), StartedAs::As(None));
+        assert!(heard.contains(&claim), "each start's line: {heard:?}");
+    }
+    // The other chat's line waits for the read of every folder.
+    assert_eq!(
+        drained(&project).0,
+        [Heard::Claim(read(8, &["TOKEN"]), StartedAs::As(None))]
+    );
+}
+
 #[test]
 fn reads_at_the_same_time_hand_each_line_on_once() {
     const LINES: usize = 20;
@@ -543,7 +584,7 @@ fn a_line_whose_start_the_app_kept_no_record_of_is_dropped_and_counted() {
     }
     // And no record is kept under a key that does not name the folder.
     let other = salt("8b");
-    assert!(super::keep_started_as(&project.keys, &project.sevens, &other, None).is_err());
+    assert!(super::keep_started_as(&project.keys, &project.sevens, &other, None, None).is_err());
 }
 
 #[test]
@@ -580,6 +621,64 @@ fn folders_that_are_no_chats_are_emptied_over_a_few_reads_and_hold_up_no_chats_l
     );
 }
 
+/// #10395: the number a start is dealt goes in its record beside its persona and key, which stay, and
+/// clean-up is told it with the chat's id. No record is made for a folder that has none.
+#[test]
+fn a_starts_number_is_kept_in_its_record_and_told_as_its_folder_is_looked_at() {
+    let project = project();
+    keep_started_as(&project.keys, &project.sevens, Some("devops")).unwrap();
+    numbered(&project.keys, &project.sevens, 7).unwrap();
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+    assert_eq!(
+        drained(&project).0,
+        [Heard::Claim(
+            read(7, &["TOKEN"]),
+            StartedAs::As(Some("devops".into()))
+        )]
+    );
+
+    let told = std::cell::RefCell::new(Vec::new());
+    left_behind(&project.project, &project.keys, &|chat, number| {
+        told.borrow_mut().push((chat.to_owned(), number));
+        true
+    })
+    .unwrap();
+    let mut told = told.into_inner();
+    told.sort();
+    assert_eq!(
+        told,
+        [(SEVEN.to_owned(), Some(7)), (EIGHT.to_owned(), None)]
+    );
+
+    let unkept = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    assert!(numbered(&project.keys, &unkept, 7).is_err());
+    let name = unkept.file_name().unwrap().to_str().unwrap();
+    assert_eq!(started_as(&project.keys, name), StartedAs::Unknown);
+}
+
+/// #10395: names that are no chat's take no chat's place, however many there are and wherever the disk
+/// lists them: a chat's line is read, and its folder found and taken, among more than one read lists.
+#[test]
+fn a_chats_folder_is_found_among_more_names_than_one_read_lists() {
+    let project = project();
+    for n in 0..8 * NAMES_LOOKED_AT {
+        std::fs::write(project.project.join(format!("x{n}")), b"").unwrap();
+    }
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+    append(&project.eights, &project.eight, &read(8, &["TOKEN"])).unwrap();
+    let (heard, _) = drained(&project);
+    for chat in [7, 8] {
+        let claim = Heard::Claim(read(chat, &["TOKEN"]), StartedAs::As(None));
+        assert!(
+            heard.contains(&claim),
+            "chat {chat}'s line waits: {heard:?}"
+        );
+    }
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+    assert!(project.eights.is_dir(), "another chat's stays");
+}
+
 #[test]
 fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start_goes_on() {
     use std::os::unix::fs::PermissionsExt;
@@ -596,6 +695,76 @@ fn the_apps_own_folders_opened_to_others_are_shut_again_and_every_read_and_start
         ready(&project.spool, &project.root, EIGHT, &salt("9c")).expect("a later start's folder");
         assert_eq!(mode_of(folder), 0o700);
     }
+}
+
+/// #10395: a folder locked again now and then, as one is put back, keeps no start from having its own:
+/// nothing slow is done between the two, and it is tried again.
+#[test]
+fn a_folder_locked_again_and_again_still_has_each_later_starts_folder_made() {
+    use std::os::unix::fs::PermissionsExt;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+    let project = project();
+    let (over, locked) = (AtomicBool::new(false), AtomicUsize::new(0));
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            while !over.load(Ordering::SeqCst) {
+                let shut = std::fs::Permissions::from_mode(0o500);
+                std::fs::set_permissions(&project.project, shut).unwrap();
+                locked.fetch_add(1, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_millis(1));
+            }
+        });
+        let made: Vec<_> = (1..=20)
+            .map(|start| {
+                let before = locked.load(Ordering::SeqCst);
+                while locked.load(Ordering::SeqCst) == before {
+                    std::thread::yield_now();
+                }
+                let key = salt(&format!("{start:02x}"));
+                ready(&project.spool, &project.root, EIGHT, &key)
+            })
+            .collect();
+        over.store(true, Ordering::SeqCst);
+        for one in made {
+            let one = one.expect("a later start's folder");
+            assert_eq!(one.parent(), Some(project.project.as_path()));
+        }
+    });
+    let open = std::fs::Permissions::from_mode(0o700);
+    std::fs::set_permissions(&project.project, open).unwrap();
+    assert_eq!(files_in(&project.project), 22);
+}
+
+/// #10395: what one folder left behind holds takes no other's turn to go, and the record of a start
+/// whose folder is gone goes once it is old.
+#[test]
+fn one_full_folder_left_behind_keeps_no_other_and_a_record_without_a_folder_goes() {
+    let project = project();
+    for n in 0..2 * TAKEN_OUT_OF_ONE_LEFT_BEHIND {
+        std::fs::write(project.sevens.join(format!("x{n}")), b"").unwrap();
+    }
+    let record = |folder: &Path| {
+        let name = folder.file_name().unwrap().to_str().unwrap();
+        started_as_file(&project.keys, name)
+    };
+    let days_ago = std::time::SystemTime::now() - 3 * LEFT_BEHIND_AFTER;
+    let aged = |path: &Path| {
+        let file = std::fs::File::open(path).unwrap();
+        file.set_modified(days_ago).unwrap();
+    };
+    let lost = ready(&project.spool, &project.root, SEVEN, &salt("9c")).unwrap();
+    keep_started_as(&project.keys, &lost, None).unwrap();
+    std::fs::remove_dir(&lost).unwrap();
+    left_behind(&project.project, &project.keys, &|_, _| false).unwrap();
+    assert!(record(&lost).is_file(), "made lately");
+
+    for path in [&project.sevens, &project.eights, &record(&lost)] {
+        aged(path);
+    }
+    left_behind(&project.project, &project.keys, &|_, _| false).unwrap();
+    assert!(project.sevens.is_dir(), "more than one folder's part");
+    assert!(!project.eights.exists(), "it waited on the other");
+    assert!(!record(&lost).exists());
 }
 
 /// Linux alone: macOS refuses such a name.

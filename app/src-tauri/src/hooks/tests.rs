@@ -2855,6 +2855,80 @@ fn a_running_chats_spooled_line_is_recorded_once_the_chat_is_heard_from_again() 
     assert!(!spool::holds_lines(&spooling, 7), "the spool is empty");
 }
 
+/// #10234: a line heard from one chat has that chat's read-here folder read, by the id its number is
+/// given, and leaves every other chat's as it is.
+#[cfg(unix)]
+#[test]
+fn a_line_heard_from_one_chat_reads_its_read_here_folder_and_no_other_chats() {
+    use purlis_core::hookwire::{VaultReadHereAsk, spool};
+    use purlis_core::secrets::readherespool;
+    const SEVEN: &str = "01J9CHAT000000000000000007";
+    const EIGHT: &str = "01J9CHAT000000000000000008";
+    let dir = tempfile::tempdir().expect("a directory");
+    let at = Where {
+        within: dir.path().to_path_buf(),
+        socket: dir.path().join(".purlis/app/hooks.sock"),
+    };
+    let plane: PlaneId = serde_json::from_value(serde_json::json!(dir.path())).expect("a plane id");
+    let root = plane.root().to_path_buf();
+    let hooks =
+        Hooks::listening_on(plane, &at, Arc::new(|_| {}), Arc::new(|_| {})).expect("listening");
+    hooks.ids_by(Arc::new(|chat| match chat {
+        7 => Some(SEVEN.to_owned()),
+        8 => Some(EIGHT.to_owned()),
+        _ => None,
+    }));
+    let all = crate::vaults::read_here_spool().expect("a spool");
+    let started = |id: &str, key: &str| {
+        let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
+        let folder = readherespool::ready(&all, &root, id, &key).expect("made");
+        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None, None)
+            .expect("kept");
+        (folder, key)
+    };
+    let keeps = |chat: u32, token: &_, (folder, key): &(PathBuf, _)| {
+        let read = VaultReadHereAsk {
+            chat,
+            vault: "team".to_owned(),
+            keys: vec!["TOKEN".to_owned()],
+        };
+        readherespool::append(folder, token, key, &read).expect("a line");
+    };
+    let lines = |folder: &Path| std::fs::read_dir(folder).expect("listed").count();
+    let (seven, eight) = (hooks.token_for(7), hooks.token_for(8));
+    let (sevens, eights) = (started(SEVEN, "7a"), started(EIGHT, "8b"));
+    keeps(8, &eight, &eights);
+
+    // Twice: the second look is after the whole of the first, on the one thread that looks.
+    for call in ["toolu_one", "toolu_two"] {
+        keeps(7, &seven, &sevens);
+        assert_eq!(lines(&sevens.0), 1);
+        let call = purlis_core::hookwire::ToolCall {
+            chat: 7,
+            tool_hook: "posttooluse".to_owned(),
+            tool: Some("Read".to_owned()),
+            call: Some(call.to_owned()),
+            args: None,
+            decision: purlis_core::hookwire::Decision::None,
+            rule: None,
+            arm: None,
+            hook_ms: 1,
+            agent: None,
+            at_ms: 0,
+            skill: None,
+        };
+        let delivered = purlis_core::hookwire::deliver_tool(&at.socket, Some(&seven), &call)
+            .expect("delivered");
+        assert_eq!(delivered, purlis_core::hookwire::Delivered::Taken);
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while lines(&sevens.0) > 0 && std::time::Instant::now() < until {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert_eq!(lines(&sevens.0), 0, "the heard chat's line is read");
+    }
+    assert_eq!(lines(&eights.0), 1, "the other chat's line was read too");
+}
+
 #[test]
 fn the_run_a_clear_begins_is_told_with_the_conversation_it_moved_to() {
     // ADR 0066's `clear`: the event log begins the run, and the record has to hold it as
@@ -3819,6 +3893,36 @@ fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
 
     builds.take(2, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
     assert_eq!(*told.lock().unwrap(), [asked]);
+}
+
+/// A runner's host's report of a process ended for want of memory (#10429) is heard only from the
+/// host its chat runs on, as an undeclared run is.
+#[test]
+fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{MemoryEnded, ProcessEnded, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
+    hooks.when_memory_ended({
+        let told = Arc::clone(&told);
+        Arc::new(move |ended| told.lock().unwrap().push(ended))
+    });
+    let ended = MemoryEnded {
+        chat: 7,
+        total: 44 << 30,
+        process: Some(ProcessEnded {
+            program: "rustc".into(),
+            used: 12 << 30,
+            chat_used: 24 << 30,
+            share: 13 << 30,
+            chats: 3,
+        }),
+    };
+
+    here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [ended]);
 }
 
 #[test]

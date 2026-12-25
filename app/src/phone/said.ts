@@ -112,6 +112,23 @@ export function outcomeSaid(outcome: Outcome, label: string): string {
   return NOT_KNOWN;
 }
 
+/** What is said where no one can say whether a mark arrived. */
+export const MARK_NOT_KNOWN =
+  "purlis can't tell whether your computer kept this mark. Check the list, then try again.";
+
+/** **Why a mark was not made**, in words, or nothing where it was. */
+export function markFailed(outcome: Outcome): string | undefined {
+  if ("done" in outcome) return undefined;
+  if ("changed" in outcome) return "This ask changed before your mark arrived. Read it again.";
+  if ("gone" in outcome || "answered_elsewhere" in outcome)
+    return "The chat no longer asks this, so there was nothing to mark.";
+  if ("too_old" in outcome)
+    return "What you saw was out of date, so nothing was marked. Try again.";
+  if ("refused" in outcome)
+    return `Your computer didn't keep this mark: ${oneLine(outcome.refused.why)}.`;
+  return MARK_NOT_KNOWN;
+}
+
 /** **What is said of an answer waiting for the computer to be reached.** */
 export const waitingSaid = (label: string): string =>
   `Your answer, ${label}, will be sent when your computer can be reached, if that's within 24 hours.`;

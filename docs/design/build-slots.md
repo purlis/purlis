@@ -63,6 +63,9 @@ disk, so it is no new store (ADR 0069).
   cores.
 - Smaller slots keep a long, mostly serial test run from idling half the machine while others
   queue.
+- **On Linux, T is no more than the memory holds** (#10429): one compiler for each 2 GiB the
+  machine has, or its container may use where that is less. A runner of 11 CPUs and 44 GB keeps 2
+  slots of 5. A cluster's runner of 4 GiB on a 64-core node has 1 slot of 2, not 16 of 4.
 - No override and no setting in this design. Add one if a machine needs it.
 
 ### Taking a slot
@@ -85,6 +88,12 @@ disk, so it is no new store (ADR 0069).
      (`purlis secret exec`, which builds that program's environment from nothing).
    - Pointing a command at a shim on `PATH` is the standard masquerade pattern ccache uses, and
      how purlis already hands persona tools.
+   - **A chat inside purlis's own wrap on Linux**, which every sandboxed chat on a runner is, has
+     the shim in its own temporary folder, beside its `ssh`, first on its harness's `PATH`
+     (#10429). It could change that shim, as it could its own `PATH`: only what the wrap holds
+     ever runs it. Until #10429 such a chat had no shim and each ran its builds as wide as the
+     machine. Its `CARGO_BUILD_JOBS` is a slot's width too, for a build that does not meet the
+     shim, unless the runner's own environment sets it.
 2. **Finding the real cargo.** The shim takes the next `cargo` on `PATH` that is not the shim
    itself (compared by file identity, not by path). It stops with an error if it would start
    itself again.
@@ -121,6 +130,9 @@ disk, so it is no new store (ADR 0069).
    makes a pipe that is passed by descriptor number. A program between cargo and a nested
    cargo that closes extra descriptors (node, Python's `close_fds`) breaks that, and it cannot
    break a path.
+   - **K is no more than the chat's own `CARGO_BUILD_JOBS`**, where that is a positive number
+     (#10429). cargo reads no such number under a jobserver, so the shim does, for the fifo, the
+     test threads and the run half alike. A `-j` on the line is still not read.
    - It sets `RUST_TEST_THREADS=K` and `NEXTEST_TEST_THREADS=K` where the chat has not set
      them, because test binaries size their threads from the core count and never ask a
      jobserver. nextest's processes can still run threads of their own, so this bound is soft.

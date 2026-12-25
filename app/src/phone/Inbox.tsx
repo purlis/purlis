@@ -2,29 +2,65 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the finished
- * work they have not looked at. Every row opens something; **none answers**, so an Allow is only
- * ever on the ask's own card, under its whole words. How many asks wait is counted on the tab
- * bar's Inbox and over the list.
+ * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the chats
+ * that are stuck or failed, then the finished work they have not looked at. Every row opens
+ * something; **none answers**, so an Allow is only ever on the ask's own card, under its whole
+ * words. How many asks wait is counted on the tab bar's Inbox and over the list.
+ *
+ * **A stuck or failed chat** (#10103) is one the computer says is so (`stuckOrFailed`), drawn as
+ * Chats draws it. It is no ask, so the tab's count leaves it out (ADR 0121), and it is not listed
+ * again as finished.
  *
  * **A finished row says the first lines of what its chat said last** (#10104), read once the row is
  * in sight (`lastSaid.ts`), so the list never waits for them.
+ *
+ * **An ask is marked seen or snoozed from its row** (#10102, the phone design's "Gestures"): a
+ * swipe left marks it seen, a swipe right asks how long to snooze it, and the row's menu holds
+ * both. The computer keeps the marks (#9757), so what is drawn is only what it sends: a seen ask
+ * still waits, with a badge, and a snoozed one is listed apart and not counted. Neither is offered
+ * while the computer is not reached, since a mark is not kept to be sent later.
  *
  * **The answers this phone keeps for a day are listed last** (#9765): each Deny made without
  * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
  * told, for example that the ask was already answered on the computer.
  */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { AlarmClock, Eye } from "lucide-react";
+import { backAtSaid, snoozeEnds, type SnoozeFor } from "../AsksSnooze";
+import { Notice } from "../Notice";
+import { clockNow } from "../rowClock";
 import { Badge, Count } from "../ui/badge/Badge";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
+import { Dialog } from "../ui/dialog/Dialog";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
+import type { RowAction } from "../ui/list/RowSwipe";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
-import { stateOf, stateSaid } from "./grouped";
-import { chatOf, inOrder, type Ask, type Chat, type Finished, type Home, type Shown } from "./home";
+import { chatRow } from "./Chats";
+import { stateOf, stateSaid, stuckOrFailed } from "./grouped";
+import {
+  byMark,
+  chatOf,
+  isSeen,
+  type Ask,
+  type Chat,
+  type Finished,
+  type Home,
+  type Mark,
+  type Shown,
+} from "./home";
 import { useLastSaid, type LastSaid } from "./lastSaid";
 import { PhonePage } from "./Page";
-import { NOT_MASKED_SAID, ago, askerSaid, chatSaid, keptSaid, oneLine } from "./said";
+import {
+  MARK_NOT_KNOWN,
+  NOT_MASKED_SAID,
+  ago,
+  askerSaid,
+  chatSaid,
+  keptSaid,
+  markFailed,
+  oneLine,
+} from "./said";
 
 /** How many asks wait, as a screen reader hears the count. */
 export const waitingSaid = (count: number) =>
@@ -53,6 +89,9 @@ const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
   ask.ask_chat === undefined
     ? chatOf(ask, chats)
     : chats.find((chat) => chat.chat === ask.ask_chat);
+
+/** What a stuck or failed chat's row says where the home sent no line of it. */
+const SEE_WHY = "Open the chat to see why.";
 
 const SEE_WHAT_IT_DID = "Open the chat to see what it did.";
 
@@ -96,9 +135,37 @@ function InSight({
   return <span ref={holds}>{children}</span>;
 }
 
+/** **How long to snooze an ask**, asked in a sheet: Cancel snoozes nothing. */
+function SnoozeSheet({
+  ask,
+  onSnooze,
+  onClose,
+}: {
+  ask: Ask;
+  onSnooze: (until: number) => void;
+  onClose: () => void;
+}) {
+  const answer = (chosen: Exclude<SnoozeFor, "new-ask">) => () => {
+    const until = snoozeEnds(chosen, new Date(clockNow()));
+    if (until !== null) onSnooze(until);
+    onClose();
+  };
+  return (
+    <Dialog
+      size="sheet"
+      title={`Snooze ${askerSaid(ask)}?`}
+      description="It comes back when its chat asks something new, or at the time you choose if that comes first."
+      onClose={onClose}
+      alternative={{ children: "Until tomorrow", onPress: answer("tomorrow") }}
+      main={{ children: "For 1 hour", onPress: answer("hour") }}
+    />
+  );
+}
+
 export function PhoneInbox({
   shown,
   conversation,
+  act,
   heading,
   end,
   standing,
@@ -108,6 +175,8 @@ export function PhoneInbox({
   shown: Shown;
   /** Reads a chat's conversation, for what a finished one said last. */
   conversation: Home["conversation"];
+  /** Sends a mark. */
+  act: Home["act"];
   /** Its heading, which takes the keyboard where the row that was left is gone. */
   heading?: (element: HTMLHeadingElement | null) => void;
   /** What stands at the bar's end: the computer button. */
@@ -118,55 +187,125 @@ export function PhoneInbox({
   onChat: (chat: string) => void;
 }) {
   const { snapshot } = shown;
-  const finished = snapshot.finished ?? NONE;
+  const trouble = useMemo(() => stuckOrFailed(snapshot), [snapshot]);
+  const finished = useMemo(
+    () =>
+      (snapshot.finished ?? NONE).filter((one) => !trouble.some((chat) => chat.chat === one.chat)),
+    [snapshot, trouble],
+  );
   const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached);
-  const asks = inOrder(snapshot.asks);
+  const { waiting, snoozed } = byMark(snapshot);
+  const [snoozing, setSnoozing] = useState<Ask>();
+  const [notMarked, setNotMarked] = useState<string>();
+  const mark = (ask: Ask, as: Mark) => {
+    setNotMarked(undefined);
+    act({
+      mark: { project: ask.project, item: ask.ask, digest: ask.digest, mark: as },
+    }).then(
+      ({ outcome }) => setNotMarked(markFailed(outcome)),
+      () => setNotMarked(MARK_NOT_KNOWN),
+    );
+  };
+  const actionsOf = (ask: Ask, seen: boolean): RowAction[] => {
+    const snooze: RowAction = {
+      id: "snooze",
+      label: "Snooze…",
+      icon: <AlarmClock aria-hidden />,
+      swipe: "start",
+      onAction: () => setSnoozing(ask),
+    };
+    if (seen) return [snooze];
+    const see: RowAction = {
+      id: "seen",
+      label: "Mark seen",
+      icon: <Eye aria-hidden />,
+      swipe: "end",
+      onAction: () => mark(ask, { seen: {} }),
+    };
+    return [see, snooze];
+  };
+  /** An ask's row. `back` says when a snoozed one comes back, and it is offered no marks. */
+  const askRow = (ask: Ask, back?: string) => {
+    const asker = askerSaid(ask);
+    const says = oneLine(ask.says.replace(/\s*\n\s*/g, " "));
+    const chatMark = markOf(askerOf(ask, snapshot.chats));
+    const risk = ask.risk === undefined ? "" : ". High risk";
+    const seen = back === undefined && isSeen(ask, snapshot);
+    const marked = back === undefined ? (seen ? ". Seen" : "") : `. ${back}`;
+    return (
+      <ListRow
+        key={ask.ask}
+        id={ask.ask}
+        textValue={`${asker}: ${says}${risk}${marked}${chatMark.heard}`}
+        menuActions={shown.reached && back === undefined ? actionsOf(ask, seen) : undefined}
+      >
+        {chatMark.lead}
+        <RowLabel>{asker}</RowLabel>
+        {ask.since !== undefined && <RowTrail>{ago(ask.since, snapshot.now)}</RowTrail>}
+        <RowBelow clamp={2}>
+          {seen && (
+            <span className="phone-below-badge">
+              <Badge>Seen</Badge>
+            </span>
+          )}
+          {ask.risk !== undefined && (
+            <span className="phone-below-badge">
+              <Badge variant="waiting">High risk</Badge>
+            </span>
+          )}
+          {back === undefined ? says : `${back}. ${says}`}
+        </RowBelow>
+      </ListRow>
+    );
+  };
   const kept = shown.answers ?? [];
   const named = (id: string) => snapshot.chats.find((chat) => chat.chat === id);
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
       {standing}
-      {asks.length === 0 && finished.length === 0 && (
+      {notMarked !== undefined && (
+        <Notice cause="phone-mark" tone="trouble" onDismiss={() => setNotMarked(undefined)}>
+          {notMarked}
+        </Notice>
+      )}
+      {snoozing !== undefined && (
+        <SnoozeSheet
+          ask={snoozing}
+          onSnooze={(until) => mark(snoozing, { snoozed: { until } })}
+          onClose={() => setSnoozing(undefined)}
+        />
+      )}
+      {waiting.length === 0 && trouble.length === 0 && finished.length === 0 && (
         <EmptyState
           variant="panel"
           headline="Nothing waits for you"
           body="When a chat asks you something or finishes, it shows here."
         />
       )}
-      {asks.length > 0 && (
+      {waiting.length > 0 && (
         <section aria-labelledby="phone-waiting">
           <h2 className="phone-section ui-text-label">
             <span id="phone-waiting">Waiting for you</span>
-            <Count variant="waiting" said={waitingSaid(asks.length)}>
-              {asks.length}
+            <Count variant="waiting" said={waitingSaid(waiting.length)}>
+              {waiting.length}
             </Count>
           </h2>
           <List aria-labelledby="phone-waiting" size="touch" onAction={(key) => onAsk(String(key))}>
-            {asks.map((ask) => {
-              const asker = askerSaid(ask);
-              const says = oneLine(ask.says.replace(/\s*\n\s*/g, " "));
-              const mark = markOf(askerOf(ask, snapshot.chats));
-              const risk = ask.risk === undefined ? "" : ". High risk";
-              return (
-                <ListRow
-                  key={ask.ask}
-                  id={ask.ask}
-                  textValue={`${asker}: ${says}${risk}${mark.heard}`}
-                >
-                  {mark.lead}
-                  <RowLabel>{asker}</RowLabel>
-                  {ask.since !== undefined && <RowTrail>{ago(ask.since, snapshot.now)}</RowTrail>}
-                  <RowBelow clamp={2}>
-                    {ask.risk !== undefined && (
-                      <span className="phone-below-badge">
-                        <Badge variant="waiting">High risk</Badge>
-                      </span>
-                    )}
-                    {says}
-                  </RowBelow>
-                </ListRow>
-              );
-            })}
+            {waiting.map((ask) => askRow(ask))}
+          </List>
+        </section>
+      )}
+      {trouble.length > 0 && (
+        <section aria-labelledby="phone-trouble">
+          <h2 id="phone-trouble" className="phone-section ui-text-label">
+            Stuck or failed
+          </h2>
+          <List
+            aria-labelledby="phone-trouble"
+            size="touch"
+            onAction={(key) => onChat(String(key))}
+          >
+            {trouble.map((chat) => chatRow(chat, shown, { noLine: SEE_WHY }))}
           </List>
         </section>
       )}
@@ -198,6 +337,23 @@ export function PhoneInbox({
                 </ListRow>
               );
             })}
+          </List>
+        </section>
+      )}
+      {snoozed.length > 0 && (
+        <section aria-labelledby="phone-snoozed">
+          <h2 id="phone-snoozed" className="phone-section ui-text-label">
+            Snoozed
+          </h2>
+          <List aria-labelledby="phone-snoozed" size="touch" onAction={(key) => onAsk(String(key))}>
+            {snoozed.map(({ ask, until }) =>
+              askRow(
+                ask,
+                until === undefined
+                  ? "Snoozed until its chat asks again"
+                  : `Snoozed until ${backAtSaid(until, new Date(clockNow()))}`,
+              ),
+            )}
           </List>
         </section>
       )}

@@ -5091,6 +5091,20 @@ export const commands = {
 	 */
 	addNativeHost: (adding: NativeHostAdding) => typedError<NativeHostRow, string>(__TAURI_INVOKE("add_native_host", { adding })),
 	/**
+	 *  **What the machine of pool `pool` holds for the open project `open`**, forge by forge: asked of
+	 *  the machine now, so it fails while the machine cannot be reached.
+	 */
+	nativeHostForge: (pool: string, plane: PlaneId) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("native_host_forge", { pool, plane })),
+	/**
+	 *  **Has the machine of pool `pool` forget the token it holds** for the open project on the forge
+	 *  host `host`: its chats' next request there finds none. It fails where the machine cannot be
+	 *  reached, which then still holds it. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
+	 */
+	revokeNativeHostForgeToken: (pool: string, plane: PlaneId, host: string) => typedError<HostForgeRow[], string>(__TAURI_INVOKE("revoke_native_host_forge_token", { pool, plane, host })),
+	/**
 	 *  **Removes the pool `name`**: this desktop is taken out of its runner's peers over a link of
 	 *  its own while the runner answers, then its container and home volume are removed, and the
 	 *  pool with them. What could not be removed is answered, with how to remove it; nothing when
@@ -6842,6 +6856,15 @@ export const commands = {
 	 */
 	forgeSignInWithToken: (kind: string, host: string, token: ForgeToken) => typedError<ForgeAccountRow, string>(__TAURI_INVOKE("forge_sign_in_with_token", { kind, host, token })),
 	/**
+	 *  **Gives the machine of pool `pool` the pasted `token`** for the open project's confirmed repos on
+	 *  the forge `kind` at `host`, checked with the forge first. It takes the place of the one the
+	 *  machine held for them. The person's press alone.
+	 * 
+	 *  Refused from a window that does not show the project: only its own window or one of its tab
+	 *  windows changes what its chats reach (#10003).
+	 */
+	giveNativeHostForgeToken: (pool: string, plane: PlaneId, kind: string, host: string, token: ForgeToken) => typedError<HostForgeGiven, string>(__TAURI_INVOKE("give_native_host_forge_token", { pool, plane, kind, host, token })),
+	/**
 	 *  The clipboard's text, for the window to paste into the terminal the person pressed Paste
 	 *  on ([`pasted`]). None where the clipboard holds no text. Read off the window's thread: a
 	 *  clipboard another program serves can take its time.
@@ -6902,7 +6925,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -9411,6 +9434,11 @@ export type ChatNoticed = {
 	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
+	/**
+	 *  **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
+	 */
+	memory_ended: MemoryEndedShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -12868,6 +12896,35 @@ export type Hibernation =
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
 
+/**  What came of giving a machine a token. */
+export type HostForgeGiven = {
+	rows: HostForgeRow[],
+	left_out: HostForgeLeftOut[],
+};
+
+/**  A repo a token was not given for. */
+export type HostForgeLeftOut = {
+	path: string,
+	why: string,
+};
+
+/**  One forge the project's repos are on, and what a machine holds for it. */
+export type HostForgeRow = {
+	/**  `github` or `gitlab`. */
+	kind: string,
+	/**  The forge, as a sentence names it (`GitHub`, `GitLab`). */
+	title: string,
+	host: string,
+	/**  The project's confirmed repos there: what a token is given for. */
+	repos: string[],
+	/**  The repos the machine holds a token for; none where it holds no token for this forge. */
+	held: string[] | null,
+	/**  The forge's page that makes a token. */
+	create_at: string,
+	/**  The forge's page that lists the person's tokens, to delete one there. */
+	tokens_at: string,
+};
+
 /**
  *  The project's hosts as they changed (`sandbox::local::HostsChange`): each spelled as the
  *  sandbox writes it.
@@ -14037,6 +14094,19 @@ export type MemoryEdited =
  */
 { kind: "stale"; now: MemoryView | null };
 
+/**
+ *  **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+ *  it, each size as a person reads one.
+ */
+export type MemoryEndedShown = {
+	/**  What the runner has. */
+	total: string,
+	/**  The chat's process purlis ended; none where the system ended one, and whose is not known. */
+	process: ProcessEndedShown | null,
+	/**  How many have been told of this chat so far: another is another report. */
+	times: number,
+};
+
 /**  Which store a memory is in. */
 export type MemoryScope = 
 /**  A workspace's journal, `workspaces/<name>/memory/`. */
@@ -14405,6 +14475,8 @@ export type NativeHostRow = {
 	route: string,
 	/**  The fingerprint of the host key confirmed for it. */
 	fingerprint: string,
+	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
+	rules_off?: string | null,
 };
 
 /**
@@ -17665,6 +17737,20 @@ export type Pressure = { kind: "off" } |
 export type PricePerHour = {
 	amount: string,
 	currency: string,
+};
+
+/**  **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers. */
+export type ProcessEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  What it used. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  How many chats shared the runner. */
+	chats: number,
 };
 
 /**

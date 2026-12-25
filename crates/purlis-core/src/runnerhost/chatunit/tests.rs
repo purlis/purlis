@@ -36,6 +36,7 @@ fn service() -> Service {
         binary: "/nonexistent-home/purlis".into(),
         version: Some("1.2.3".into()),
         config_home: None,
+        landlock: None,
     }
 }
 
@@ -102,6 +103,55 @@ fn a_chat_of_a_host_systemd_keeps_is_a_scope_of_its_own() {
             .contains(&("XDG_RUNTIME_DIR".into(), "/run/user/501".into())),
         "systemd-run finds the user manager"
     );
+}
+
+/// The sandbox a chat is wrapped in starts nothing in an environment purlis did not build, so what
+/// `systemd-run` needs, and what it may set, stops at it (#10267).
+#[test]
+fn a_program_starts_in_the_environment_it_has_without_a_unit() {
+    let units = ChatUnits::of(&here(Keeper::SystemdUser, "systemd 257"), &service())
+        .unwrap()
+        .unwrap();
+    let starts_with = |env: &[(&str, &str)]| {
+        let mut chat = Spec::new("/usr/bin/env", a_chat().size);
+        chat.env_clear = true;
+        chat.env = env.iter().map(|(k, v)| (k.into(), v.into())).collect();
+        let spec = units.named(chat, "01j");
+        let at = spec.args.iter().position(|word| word == "--").unwrap();
+        // As `systemd-run` becomes the program: in its own environment, and its unit's id.
+        let ran = crate::forklock::output(
+            std::process::Command::new(&spec.args[at + 1])
+                .args(&spec.args[at + 2..])
+                .env_clear()
+                .envs(spec.env)
+                .env("INVOCATION_ID", "0123456789abcdef"),
+        )
+        .unwrap();
+        assert!(ran.status.success(), "{ran:?}");
+        String::from_utf8(ran.stdout).unwrap()
+    };
+
+    assert_eq!(starts_with(&[("ITS_OWN", "1")]), "ITS_OWN=1\n");
+    assert_eq!(
+        starts_with(&[("XDG_RUNTIME_DIR", "/its/own")]),
+        "XDG_RUNTIME_DIR=/its/own\n",
+        "one of its own stays"
+    );
+}
+
+/// `env` reads a word with `=` before its program as a variable, and would start the next one.
+#[test]
+fn a_purlis_whose_path_env_would_misread_starts_nothing_and_says_so() {
+    let service = Service {
+        binary: "/nonexistent-home/a=b/purlis".into(),
+        ..service()
+    };
+
+    let Err(why) = ChatUnits::of(&here(Keeper::SystemdUser, "systemd 257"), &service) else {
+        panic!("it starts chats");
+    };
+
+    assert!(why.contains("/nonexistent-home/a=b/purlis"), "{why}");
 }
 
 #[test]

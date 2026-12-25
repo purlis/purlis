@@ -17,9 +17,9 @@ import type {
 import { needSays } from "./chatState";
 import { mergePressed } from "./asks";
 import { refusedWord } from "./copy";
+import { KEPT_FOR_MS } from "./inboxRules";
 import {
   INBOX_UPDATE_KEPT,
-  KEPT_FOR_MS,
   KIND_SAID,
   LIVE,
   arrivedUpdates,
@@ -552,6 +552,7 @@ describe("a chat that reads Stuck? (#6014, ADR 0121 decision 19)", () => {
           unlocked: [],
           lockUnread: [],
           undeclared: null,
+          memoryEnded: null,
         },
         4: {
           stuck: null,
@@ -561,6 +562,7 @@ describe("a chat that reads Stuck? (#6014, ADR 0121 decision 19)", () => {
           unlocked: [],
           lockUnread: [],
           undeclared: null,
+          memoryEnded: null,
         },
       },
       nameOf,

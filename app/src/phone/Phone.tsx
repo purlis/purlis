@@ -12,6 +12,8 @@
  *   Settings) takes the whole height, so what you do there stands at the bottom, in reach of a
  *   thumb. Back and the edge swipe return to the tab.
  * - **Settings is no tab**: the computer button at the top end of both tabs' first screens.
+ * - **New chat** is a button beside it on Chats, only where the computer says a project takes a
+ *   start from a phone (#9914). The chat it starts takes its screen's place, so Back goes to Chats.
  * - **A screen opened from another is pushed on the tab you are on**: an ask opened from a chat
  *   goes back to that chat, on the part of it (Conversation, Changes, Screen) you were on.
  * - **Where there is room for both** (`phone.css`, by the layout's own width, so one interface
@@ -23,7 +25,7 @@
  * back puts it on the row that opened it.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
-import { Inbox as InboxIcon, Laptop, MessagesSquare } from "lucide-react";
+import { Inbox as InboxIcon, Laptop, MessagesSquare, Plus } from "lucide-react";
 import { IconButton } from "../ui/button/Button";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { TabBar } from "../ui/tab-bar/TabBar";
@@ -32,6 +34,7 @@ import { FilePage } from "./ChangesPage";
 import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
 import {
+  byMark,
   chatOf,
   keptFor,
   type Ask,
@@ -41,6 +44,8 @@ import {
   type Unlock,
 } from "./home";
 import { PhoneInbox, waitingSaid } from "./Inbox";
+import { useReads, useTalkMemory } from "./memory";
+import { NewChat, startable } from "./NewChat";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
 import { Standing } from "./Standing";
@@ -59,7 +64,8 @@ type Place =
   | { at: "ask"; ask: Ask }
   | { at: "chat"; chat: string; tab: ChatTab }
   | { at: "file"; file: ChangedFile }
-  | { at: "settings" };
+  | { at: "settings" }
+  | { at: "new" };
 
 /** An ask's card, which stays as it last stood once the home lets the ask go, so what came of
  *  an answer is still read. */
@@ -118,6 +124,8 @@ export function Phone({
   start?: PhoneTab;
 }) {
   const [tab, setTab] = useState<PhoneTab>(start);
+  const memory = useTalkMemory(shown);
+  const reads = useReads(home, memory);
   const [stacks, setStacks] = useState<Record<PhoneTab, readonly Place[]>>({
     inbox: [],
     chats: [],
@@ -169,6 +177,7 @@ export function Phone({
   const titleOf = (one: Place): string => {
     if (one.at === "ask") return askerSaid(one.ask);
     if (one.at === "settings") return "Settings";
+    if (one.at === "new") return "New chat";
     return one.at === "file" ? oneLine(one.file.path) : named(one.chat);
   };
   const under = stack.at(-2);
@@ -185,6 +194,16 @@ export function Phone({
         aria-label="Your computer and settings"
         icon={<Laptop aria-hidden size={22} />}
         onPress={() => fromList({ at: "settings" })}
+      />
+    );
+  const newChat =
+    startable(shown).length === 0 ? undefined : (
+      <IconButton
+        size="touch"
+        variant="ghost"
+        aria-label="New chat"
+        icon={<Plus aria-hidden size={22} />}
+        onPress={() => fromList({ at: "new" })}
       />
     );
 
@@ -224,7 +243,8 @@ export function Phone({
             key={place.chat}
             chat={chat}
             shown={shown}
-            home={home}
+            home={reads.home}
+            memory={memory}
             unlock={unlock}
             back={back}
             tab={place.tab}
@@ -237,6 +257,17 @@ export function Phone({
       }
       case "file":
         return <FilePage key={place.file.path} file={place.file} back={back} />;
+      case "new":
+        return (
+          <NewChat
+            key="new"
+            shown={shown}
+            back={back}
+            act={home.act}
+            unlock={unlock}
+            onStarted={(chat) => setStack(tab, (was) => [...was.slice(0, -1), toChat(chat)])}
+          />
+        );
       case "settings":
         return (
           <PhonePage key="settings" title="Settings" back={back}>
@@ -245,7 +276,7 @@ export function Phone({
         );
     }
   };
-  const asks = snapshot.asks.length;
+  const asks = byMark(snapshot).waiting.length;
   return (
     <main className="phone" data-open={isOpen || undefined}>
       <div className="phone-panes">
@@ -261,7 +292,8 @@ export function Phone({
               shown={shown}
               end={computer}
               standing={<Standing shown={shown} />}
-              conversation={home.conversation}
+              conversation={reads.ahead}
+              act={home.act}
               heading={(element) => {
                 headings.current.inbox = element;
               }}
@@ -281,7 +313,12 @@ export function Phone({
           >
             <PhoneChats
               shown={shown}
-              end={computer}
+              end={
+                <>
+                  {newChat}
+                  {computer}
+                </>
+              }
               standing={<Standing shown={shown} />}
               heading={(element) => {
                 headings.current.chats = element;

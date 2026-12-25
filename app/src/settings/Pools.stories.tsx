@@ -181,7 +181,9 @@ const meta = {
     // name another story's faked core answered for is asked again here, so its profiles' line is
     // this core's.
     await Promise.all(
-      [...(kept.pools ?? []), ...(kept.clusters ?? [])].map((one) => askProfiles(one.name)),
+      [...(kept.pools ?? []), ...(kept.clusters ?? []), ...(kept.native ?? [])].map((one) =>
+        askProfiles(one.name),
+      ),
     );
     return () => {
       stopAddingAPool();
@@ -372,6 +374,23 @@ const changing = (id: number, at: PoolChange["at"]): PoolRow => ({
   changing: { id, kind: "dev_lane", at },
 });
 
+/** **Another image picked, before Change runner** (#10410): when sign-ins move, and why not sooner. A
+ *  pool of its own name, as what is picked is kept by it. */
+export const ImagePicked: Story = {
+  parameters: { kept: { pools: [{ ...BUILDS, name: "tools" }] } satisfies Kept },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "tools");
+    await openTab(detail, /^Settings/);
+    await userEvent.click(
+      await within(detail).findByRole("radio", { name: "Runs chats and builds code" }),
+    );
+    await within(detail).findByText(/^New chats start on a new runner\./);
+    const change = within(detail).getByRole("button", { name: "Change runner" });
+    await tabInto(() => change);
+    expectFocusInSight();
+  },
+};
+
 /** **A change of a pool's runner, in progress** (#10241): what it does now and its steps, in the
  *  Overview, and the pool's line says it too. Words only: no control of its own. */
 export const RunnerChanging: Story = {
@@ -485,6 +504,29 @@ export const AMachineWithoutDocker: Story = {
   play: async ({ canvas }) => {
     const { detail } = await thePool(canvas, "box");
     await expect(within(detail).getByText("ssh://ada@build-box")).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
+/** **The same on an older kernel** (#10268): which of the sandbox's rules are off there. */
+export const AMachineOnAnOlderKernel: Story = {
+  parameters: {
+    kept: {
+      native: [
+        {
+          ...BOX,
+          rules_off:
+            "Network rules are off: this machine's kernel is older than Linux 6.7. File rules " +
+            "still apply, and purlis itself still checks each connection and each signal.",
+        },
+      ],
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText(/^Network rules are off: /)).toBeVisible();
     const overview = within(detail).getByRole("tab", { name: "Overview" });
     await tabInto(() => overview);
     expectFocusInSight();

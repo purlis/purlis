@@ -108,6 +108,8 @@ mod doing;
 mod e2eforge;
 mod editortab;
 #[cfg(unix)]
+mod nativefollow;
+#[cfg(unix)]
 mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
@@ -161,6 +163,7 @@ mod hibernation;
 mod homepush;
 mod hooks;
 mod host;
+mod hostforge;
 mod inboxupdates;
 mod machineprofiles;
 mod mainwatch;
@@ -237,6 +240,7 @@ mod personas;
 mod phonereads;
 mod phones;
 mod phonescreens;
+mod phonestart;
 mod piecefiles;
 mod pin;
 mod pinproposals;
@@ -5491,7 +5495,7 @@ pub fn run() {
                 .telling_noticed({
                     let batches = batches.clone();
                     std::sync::Arc::new(move |told: stuck::ChatNoticed| {
-                        batches.tell(chatevents::ChatEvent::Noticed(told));
+                        batches.tell(chatevents::ChatEvent::Noticed(Box::new(told)));
                     })
                 })
                 // Each chat's router extension is asked with the app's one executor (SK-15b),

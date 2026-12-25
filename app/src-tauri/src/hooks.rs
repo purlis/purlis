@@ -348,6 +348,10 @@ pub struct Hooks {
     /// A slot filled after the fact, for `answering`'s reason; until it is, a chat waits on
     /// nothing and every end of turn is the person's.
     waits: Arc<Mutex<Option<WaitsOf>>>,
+    /// Asked the lasting id of a chat heard from, whose read-here folders are named by it (#10234).
+    /// A slot filled after the fact, for `answering`'s reason; until it is, no folder is read as a
+    /// chat is heard from, and its lines wait for its end or the project's next open.
+    ids: Arc<Mutex<Option<IdsOf>>>,
     /// Told each session record a chat's `charter session record` says it saved (ADR 0064) — a
     /// slot filled after the fact, for `answering`'s reason.
     saved: Arc<Mutex<Option<SavedHeard>>>,
@@ -375,6 +379,9 @@ pub struct Hooks {
     /// Told of each run a runner's host refused of a program its chat's persona declares no tool
     /// for (#9736), as its line comes: a slot filled after the fact, as `committed` is.
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
+    /// comes: a slot filled after the fact, as `committed` is.
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -456,7 +463,13 @@ pub struct Relayed {
     committed: Arc<Mutex<Option<Commits>>>,
     /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
 }
+
+/// Told of a process of a chat's ended for want of memory on its runner (#10429), as
+/// [`Undeclareds`] is of a refused run.
+pub type MemoryEndeds = Arc<dyn Fn(purlis_core::hookwire::MemoryEnded) + Send + Sync + 'static>;
 
 /// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
 /// been found to come from the host its chat runs on. **Called on the link's own thread**, as
@@ -600,6 +613,17 @@ impl Relayed {
             }
             return;
         }
+        if let purlis_core::hookwire::relay::Heard::MemoryEnded(ended) = heard {
+            let told = self
+                .memory_ended
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(told) = told {
+                told(ended);
+            }
+            return;
+        }
         if let Some(waiting) = self
             .waiting
             .lock()
@@ -721,6 +745,7 @@ impl Relayed {
             said_taken: Arc::clone(&self.said_taken),
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
+            memory_ended: Arc::clone(&self.memory_ended),
         })
     }
 
@@ -2437,6 +2462,9 @@ pub type Heard = Arc<dyn Fn(&Report) + Send + Sync + 'static>;
 /// The second argument says the report is that turn's end, and not the nudge after one.
 pub type WaitsOf = Arc<dyn Fn(u32, bool) -> purlis_core::state::Waits + Send + Sync + 'static>;
 
+/// The lasting id of chat `session` (ADR 0066), where it is open and has one.
+pub type IdsOf = Arc<dyn Fn(u32) -> Option<String> + Send + Sync + 'static>;
+
 /// What is told that chat `session` is now in conversation `id`: the id its own harness
 /// reported, that the board adopted or followed — and, where the move began a run (`/clear`,
 /// ADR 0066), that run's id, which is the chat's current run from now on.
@@ -2534,6 +2562,7 @@ impl Hooks {
             calls: Arc::new(Mutex::new(None)),
             all_reports: Arc::new(Mutex::new(None)),
             waits: Arc::new(Mutex::new(None)),
+            ids: Arc::new(Mutex::new(None)),
             saved: Arc::new(Mutex::new(None)),
             events: Arc::new(Mutex::new(None)),
             secret_ask_steps: crate::secretasksteps::Steps::default(),
@@ -2547,6 +2576,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2618,6 +2648,7 @@ impl Hooks {
             said_taken: Arc::clone(&hooks.said_taken),
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
+            memory_ended: Arc::clone(&hooks.memory_ended),
         }));
         hooks
     }
@@ -2637,6 +2668,7 @@ impl Hooks {
         let calls: Arc<Mutex<Option<Called>>> = Arc::new(Mutex::new(None));
         let all_reports: Arc<Mutex<Option<Heard>>> = Arc::new(Mutex::new(None));
         let waits: Arc<Mutex<Option<WaitsOf>>> = Arc::new(Mutex::new(None));
+        let ids: Arc<Mutex<Option<IdsOf>>> = Arc::new(Mutex::new(None));
         let saved: Arc<Mutex<Option<SavedHeard>>> = Arc::new(Mutex::new(None));
         let events: Arc<Mutex<Option<Events>>> = Arc::new(Mutex::new(None));
         let asks = Arc::new(HookAsks::new(Arc::new(Asks::new())));
@@ -2678,12 +2710,18 @@ impl Hooks {
             let dir = purlis_core::hookwire::spool::dir_for(&socket);
             let root = plane.root().to_path_buf();
             let events = Arc::clone(&events);
-            let socket = socket.clone();
+            #[cfg(unix)]
+            let (socket, ids) = (socket.clone(), Arc::clone(&ids));
             watching_spools(move |chat| {
-                // And the chats' read-here lines, kept while no app listened (#9961): this
-                // app's log, not the event log, so read whoever holds that.
+                // And the chat's own read-here lines, kept while no app listened (#9961, #10234):
+                // this app's log, not the event log, so read whoever holds that.
                 #[cfg(unix)]
-                crate::vaults::read_here_kept(&root, &socket);
+                {
+                    let ids = ids.lock().unwrap_or_else(PoisonError::into_inner).clone();
+                    if let Some(id) = ids.and_then(|ids| ids(chat)) {
+                        crate::vaults::read_here_heard(&root, &socket, &id);
+                    }
+                }
                 let held = events
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
@@ -3099,6 +3137,7 @@ impl Hooks {
             calls,
             all_reports,
             waits,
+            ids,
             saved,
             events,
             secret_ask_steps: crate::secretasksteps::Steps::default(),
@@ -3110,6 +3149,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             doings,
             skill_runs,
             blocked,
@@ -3711,8 +3751,8 @@ impl Hooks {
     /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
     pub fn read_here_folders(&self, id: &str) -> Vec<String> {
         #[cfg(unix)]
-        if self.socket.is_some() {
-            return crate::vaults::read_here_folders(self.plane.root(), id);
+        if let Some(socket) = &self.socket {
+            return crate::vaults::read_here_folders(self.plane.root(), socket, id);
         }
         let _ = id;
         Vec::new()
@@ -3775,6 +3815,11 @@ impl Hooks {
     /// Who says, from now on, what a chat waits on as the end of its turn is applied (#1491).
     pub fn waits_by(&self, waits: WaitsOf) {
         *self.waits.lock().unwrap_or_else(PoisonError::into_inner) = Some(waits);
+    }
+
+    /// Who says, from now on, the lasting id of a chat heard from (#10234).
+    pub fn ids_by(&self, ids: IdsOf) {
+        *self.ids.lock().unwrap_or_else(PoisonError::into_inner) = Some(ids);
     }
 
     /// Applies `report` as the socket's listener does, with what its chat waits on read first,
@@ -3880,6 +3925,14 @@ impl Hooks {
             .undeclared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
+    }
+
+    /// Who is told of each process of a chat's its runner ended for want of memory (#10429).
+    pub fn when_memory_ended(&self, told: MemoryEndeds) {
+        *self
+            .memory_ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told what a chat's turn put out (#1981), once the board has judged the line its

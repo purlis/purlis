@@ -16,13 +16,13 @@ fn real(path: &Path) -> PathBuf {
 
 /// A started sandbox for `harness` on `os`, where the app made the route folder `root`: found
 /// from `$TMPDIR` on macOS and `$XDG_RUNTIME_DIR` on Linux, as the app finds it.
-struct Started {
+pub(super) struct Started {
     _plane: tempfile::TempDir,
     _home: tempfile::TempDir,
     _runtime: tempfile::TempDir,
     root: PathBuf,
-    cwd: PathBuf,
-    applied: Applied,
+    pub(super) cwd: PathBuf,
+    pub(super) applied: Applied,
 }
 
 fn started(harness: Harness, os: Os) -> Started {
@@ -30,7 +30,7 @@ fn started(harness: Harness, os: Os) -> Started {
 }
 
 /// [`started`], for a chat running as `persona`.
-fn started_as(harness: Harness, os: Os, persona: Option<&str>) -> Started {
+pub(super) fn started_as(harness: Harness, os: Os, persona: Option<&str>) -> Started {
     let plane = tempfile::tempdir().expect("a plane");
     // A persona's chat is guarded only where the sandbox holds the person's credentials back,
     // which the full sandbox does and the plain floor does not.

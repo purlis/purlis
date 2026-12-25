@@ -81,6 +81,7 @@ const DRAINS_LOOKED_AT_EVERY: std::time::Duration = std::time::Duration::from_se
 /// Each draining runner with no chat left goes; nothing else is looked at.
 #[cfg(unix)]
 async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
+    crate::nativefollow::drained(app, config).await;
     if purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty()) {
         return;
     }
@@ -114,6 +115,8 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
 /// One look: this version's two images, then each pool and each draining runner.
 #[cfg(unix)]
 async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
+    // Machines without Docker first (#10269): they follow the release's own binary, not its image.
+    crate::nativefollow::look(app, config).await;
     // Nothing to do on a machine that keeps no pool, and nothing is asked of the network.
     if purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
         && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty())
@@ -156,7 +159,10 @@ async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
 
 /// The window's links to a runner kept no more end, so its chats say they ended (#4168).
 #[cfg(unix)]
-fn links_to_gone_runners_end<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
+pub(crate) fn links_to_gone_runners_end<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    config: &std::path::Path,
+) {
     if let Some(host) = tauri::Manager::try_state::<crate::sessionhost::SessionHost>(app) {
         host.connection().links_to_gone_runners_end(config);
     }
@@ -781,7 +787,7 @@ fn on_the_other_kinds_image(pool: &purlis_core::runners::Pool, named: &Named) ->
 /// done, what failed, and each pool that builds code left where it is, a line each.
 #[cfg(unix)]
 pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
-    use purlis_core::driver::{Driver as _, OnDocker, Release};
+    use purlis_core::driver::{Driver as _, OnDocker, Release::Image as ToImage};
 
     let mut said = Vec::new();
     let pools = purlis_core::runners::pools(&machine.config).unwrap_or_default();
@@ -809,7 +815,7 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
             // contract is kept, with the sign-ins in its home. **One on the other kind's image
             // needs it whatever its contract** (#10241): an update that ran over a kind change
             // left a pool said to build code on the image with no tools.
-            let to = Release {
+            let to = ToImage {
                 kind,
                 image,
                 only_where_needed: !on_the_other_kinds_image(pool, named),
@@ -871,7 +877,73 @@ pub fn follow_and_drain(
         };
         said.extend(follow_pools(machine, &named));
     }
-    for kept in purlis_core::runners::draining(&machine.config).unwrap_or_default() {
+    said.extend(drain_looked(machine, None, chats_on, left_on, held_on));
+    said
+}
+
+/// **Looks at each draining runner of pool `pool` now** (#10410), as [`follow_and_drain`] does at
+/// its next look: one with no chat left, and nothing left to bring back, goes with its sign-ins
+/// carried to the pool's runner, and any other stays. For a change of the pool's image, whose old
+/// runner is often idle already: left to the next look, minutes away, a chat started meanwhile is
+/// refused as not signed in.
+#[cfg(unix)]
+pub fn drain_pool(
+    machine: &Machine,
+    pool: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Vec<String> {
+    drain_looked(machine, Some(pool), chats_on, left_on, held_on)
+}
+
+#[cfg(unix)]
+type Turns = std::collections::BTreeMap<Waiting, std::sync::Arc<std::sync::Mutex<()>>>;
+
+/// **Whose turn it is to look at each draining runner** (#10410): looks come from a timer and from
+/// a change of a pool's image, and two at once would each seed from it and drain it. The
+/// second would find its code being taken already, seed nothing, and remove the home the first
+/// still reads.
+#[cfg(unix)]
+fn lock_turns() -> std::sync::MutexGuard<'static, Turns> {
+    static TURNS: std::sync::Mutex<Turns> =
+        std::sync::Mutex::new(std::collections::BTreeMap::new());
+    TURNS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The draining runners' part of a look: every pool's, or `pool`'s alone.
+#[cfg(unix)]
+fn drain_looked(
+    machine: &Machine,
+    pool: Option<&str>,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Vec<String> {
+    let mut said = Vec::new();
+    for listed in purlis_core::runners::draining(&machine.config).unwrap_or_default() {
+        if pool.is_some_and(|pool| pool != listed.pool()) {
+            continue;
+        }
+        let of = (
+            machine.config.clone(),
+            listed.pool().to_owned(),
+            listed.name().to_owned(),
+        );
+        let turn = lock_turns().entry(of).or_default().clone();
+        let _turn = turn
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        // Read again in its turn: the look before may have removed it, or held it.
+        let Some(kept) = purlis_core::runners::named(&machine.config, listed.name())
+            .ok()
+            .flatten()
+            .filter(|kept| kept.draining)
+        else {
+            continue;
+        };
         // A runner of a pool on another machine that can't be reached now is looked at next
         // time, on its own engine: never on this machine's (#6266).
         let Ok(on) = machine.for_pool(kept.pool()) else {
@@ -1087,6 +1159,17 @@ pub fn follow_and_drain(
                 continue;
             }
         }
+        // **Nor does a runner go under a sign-in the window drives** (#10410): it runs there as
+        // no chat does, so the runner does not count it, and removed, it would take the sign-in
+        // with it.
+        if !kept.unpaired && crate::poolprofiles::signing_in_on(kept.pool()) {
+            said.push(format!(
+                "draining runner {} stays while a sign-in runs on pool {}",
+                kept.name(),
+                kept.pool()
+            ));
+            continue;
+        }
         // **A runner goes only with its work fetched** (#5393): its last chat's end is told apart
         // from its fetch, which waits its turn, and a project whose window is closed has not
         // fetched at all. One already unpaired takes no link, so nothing more can come from it.
@@ -1144,6 +1227,8 @@ pub fn follow_and_drain(
         })
         .collect();
     lock_left().retain(|at, _| at.0 != machine.config || draining.contains(at));
+    // One a look holds, or waits for, stays.
+    lock_turns().retain(|_, turn| std::sync::Arc::strong_count(turn) > 1);
     lock_said_owed().retain(|at, _| at.0 != machine.config || draining.contains(at));
     said
 }

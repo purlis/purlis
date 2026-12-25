@@ -44,8 +44,10 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// (#10104): a chat's conversation, read a page at a time ([`Reads::Conversation`],
 /// [`ReadOf::page`]). 1.6 (#9918): a chat's terminal screen watched as masked text, one at a time
 /// ([`FromClient::Watch`], [`FromHome::Screen`]), and its history read a page at a time
-/// ([`Reads::History`]).
-pub const VERSION: (u16, u16) = (1, 6);
+/// ([`Reads::History`]). 1.7 (#9914): a chat started on its first message in a project that says it
+/// takes a start ([`Doing::StartChat`], [`ProjectShown::starts`]), and on a chat an action started
+/// that action's id ([`ChatShown::action`]).
+pub const VERSION: (u16, u16) = (1, 7);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -64,6 +66,10 @@ pub const CONVERSATION: (u16, u16) = (1, 5);
 /// (#9918). A home before it cannot read those frames at all and ends the link, so a client never
 /// sends it one.
 pub const SCREEN: (u16, u16) = (1, 6);
+
+/// The version whose home starts a chat a client asks for (#9914). A home before it does not know
+/// the action and refuses it.
+pub const STARTS: (u16, u16) = (1, 7);
 
 /// The most rows of a screen a client is sent.
 pub const MOST_SCREEN_ROWS: usize = 200;
@@ -573,21 +579,29 @@ pub struct Snapshot {
 
 impl Snapshot {
     /// This snapshot as a client of `minor` is sent it: one before 1.3 knows no seen or snoozed
-    /// marks, and one before 1.4 nothing of what the Chats tab needs.
+    /// marks, one before 1.4 nothing of what the Chats tab needs, and one before 1.7 nothing of a
+    /// start.
     pub fn known_at(mut self, minor: u16) -> Self {
         self.marks = std::mem::take(&mut self.marks).known_at(minor);
         if minor < CHATS.1 {
             self.projects = Vec::new();
             self.home_name = None;
+            self.asks = self
+                .asks
+                .into_iter()
+                .map(|ask| ask.known_at(minor))
+                .collect();
+        }
+        if minor < STARTS.1 {
             self.chats = self
                 .chats
                 .into_iter()
                 .map(|chat| chat.known_at(minor))
                 .collect();
-            self.asks = self
-                .asks
+            self.projects = self
+                .projects
                 .into_iter()
-                .map(|ask| ask.known_at(minor))
+                .map(|project| project.known_at(minor))
                 .collect();
         }
         self
@@ -601,6 +615,19 @@ pub struct ProjectShown {
     /// Its name, as the window shows it, masked. None where it could not be masked.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub name: Option<String>,
+    /// Whether a client may start a chat in it now ([`Doing::StartChat`], 1.7).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub starts: bool,
+}
+
+impl ProjectShown {
+    /// This project as a client of `minor` is sent it: one before 1.7 is not told of a start.
+    pub fn known_at(self, minor: u16) -> Self {
+        Self {
+            starts: self.starts && minor >= STARTS.1,
+            ..self
+        }
+    }
 }
 
 /// **A chat that finished a turn** and waits for the person (1.2).
@@ -744,12 +771,19 @@ pub struct ChatShown {
     /// home does not know it without reading the whole change.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub changed: Option<ChangedShown>,
+    /// The id of the action that started it (1.7, ADR 0135 §2), so the client that made the action
+    /// knows its chat. None for a chat no client's action started, or once the home restarted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 impl ChatShown {
-    /// This chat as a client of `minor` is sent it: one before 1.4 is sent nothing of what the
-    /// Chats tab needs.
-    pub fn known_at(self, minor: u16) -> Self {
+    /// This chat as a client of `minor` is sent it: one before 1.7 is sent no action's id, and one
+    /// before 1.4 nothing of what the Chats tab needs.
+    pub fn known_at(mut self, minor: u16) -> Self {
+        if minor < STARTS.1 {
+            self.action = None;
+        }
         if minor >= CHATS.1 {
             return self;
         }
@@ -883,12 +917,18 @@ impl Moved {
     }
 
     /// This change as a client of `minor` is sent it, where it [knows it](Self::known_at): its
-    /// marks, its chat and its ask with only the fields that client's version has.
+    /// marks, its chat, its ask and its projects with only the fields that client's version has.
     pub fn as_known_at(self, minor: u16) -> Self {
         match self {
             Self::Marks(marks) => Self::Marks(marks.known_at(minor)),
             Self::Chat(chat) => Self::Chat(Box::new(chat.known_at(minor))),
             Self::Ask(ask) => Self::Ask(Box::new(ask.known_at(minor))),
+            Self::Projects(projects) => Self::Projects(
+                projects
+                    .into_iter()
+                    .map(|project| project.known_at(minor))
+                    .collect(),
+            ),
             moved => moved,
         }
     }
@@ -951,6 +991,9 @@ pub enum Doing {
         workspace: String,
         persona: String,
     },
+    /// Start a chat in `project` on its first message `words` (1.7). The home picks everything
+    /// else: the persona, the harness and the folder it works in.
+    StartChat { project: String, words: String },
     /// Mark an item as seen, or snooze it until a time of the home's.
     Mark {
         project: String,
@@ -980,6 +1023,7 @@ impl Doing {
             Self::Stop { .. } => "stop",
             Self::StartAgain { .. } => "start_again",
             Self::Start { .. } => "start",
+            Self::StartChat { .. } => "start_chat",
             Self::Mark { .. } => "mark",
             Self::RemoveThisPhone {} => "remove_this_phone",
         }
@@ -993,7 +1037,7 @@ impl Doing {
                 Some(chat)
             }
             Self::Mark { item, .. } => Some(item),
-            Self::Start { .. } | Self::RemoveThisPhone {} => None,
+            Self::Start { .. } | Self::StartChat { .. } | Self::RemoveThisPhone {} => None,
         }
     }
 
@@ -1007,6 +1051,7 @@ impl Doing {
             | Self::Send { .. }
             | Self::StartAgain { .. }
             | Self::Start { .. }
+            | Self::StartChat { .. }
             | Self::RemoveThisPhone {} => true,
             Self::Stop { .. } | Self::Mark { .. } => false,
         }
