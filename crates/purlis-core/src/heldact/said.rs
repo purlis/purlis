@@ -11,6 +11,11 @@
 use super::{NOBODY_HERE, Refused, Requested, Shown, Why};
 use crate::mergehold::{Base, LandAs, MergeKey, Request};
 
+/// The noun of a CI-file push, and what [`asked`] says once the person has been asked: what
+/// [`is_a_held_push`] tells a held push by.
+const CI_PUSHES: &str = "pushes that change CI files";
+const ASKED: &str = "It has asked the person;";
+
 /// The noun an act is told with, and the verb of its press.
 fn words(requested: &Requested) -> (&'static str, &'static str, &'static str) {
     match requested {
@@ -24,7 +29,7 @@ fn words(requested: &Requested) -> (&'static str, &'static str, &'static str) {
         },
         Requested::Tag { .. } => ("tags", "tag", "the tag"),
         Requested::Release { .. } => ("releases", "release", "the release"),
-        Requested::CiPush { .. } => ("pushes that change CI files", "push", "the push"),
+        Requested::CiPush { .. } => (CI_PUSHES, "push", "the push"),
         Requested::Fork { .. } => ("forks", "fork", "the fork"),
     }
 }
@@ -35,10 +40,17 @@ fn words(requested: &Requested) -> (&'static str, &'static str, &'static str) {
 /// happens when they approve it in Asks."*
 pub fn asked(requested: &Requested) -> String {
     let (nouns, _, the) = words(requested);
-    format!(
-        "purlis holds {nouns}. It has asked the person; {the} happens when they approve it in \
-         Asks."
-    )
+    format!("purlis holds {nouns}. {ASKED} {the} happens when they approve it in Asks.")
+}
+
+/// **Whether `text`, what git printed of a refused push, says that a CI-file push waits on the
+/// person**, who may yet publish it (#10487): they were asked ([`asked`]), or nobody was there
+/// and it is queued for them ([`NOBODY_HERE`]). Never [`not_asked`]'s other sentences, whose push
+/// will not happen.
+pub fn is_a_held_push(text: &str) -> bool {
+    [ASKED, NOBODY_HERE]
+        .iter()
+        .any(|then| text.contains(&format!("purlis holds {CI_PUSHES}. {then}")))
 }
 
 /// **The ask, named**, so the chat can say which one it waits on: its number, what it is of and

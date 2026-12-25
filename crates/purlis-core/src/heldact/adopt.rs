@@ -21,6 +21,11 @@
 //!    the branch folder's index and its working tree, uncommitted changes and all, stay as they
 //!    were. A branch the chat moved since it asked is left where it is, and said.
 //!
+//! **A chat on a pool's runner has its branch in the runner's clone**, which the app does not
+//! write (#10487): [`follow_published`] then finds no branch here to move, and the runner's own
+//! next `purlis worktree push` or `update` follows the published commit by the same rule
+//! (`pieceupdate::heldpush`).
+//!
 //! The commit object is the only thing the clone lacks: its tree is the tip's, and each parent is
 //! in the tip's history, which the chat's clone has, since it pushed that tip.
 //!
@@ -127,7 +132,8 @@ pub fn follow_published(
     )
     .map_err(|_| {
         not(format!(
-            "the chat's clone has no branch {}",
+            "this machine's clone has no branch {}. A chat on a pool's runner has it there, and its \
+             next `purlis worktree push` or `purlis worktree update` moves it",
             branch.as_str()
         ))
     })?;
