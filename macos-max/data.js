@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798180359818,
+  "lastUpdate": 1798182944674,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -48390,6 +48390,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 114, 138, 133, 116, 119, 123, 128, 129, 125 ms; worst 138 ms; commit 13b2e1de982af09168af43dfb38db5fbd26d7c5b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950",
+          "message": "Guards read a git or ssh word as the shell expands it: braces, and a verb xargs places (#10291)\n\n* Guards read a git or ssh word as the shell expands it: braces, and a verb xargs places (Fixes #10225)\n\nThe git and credential arms are also asked of the line with every brace\nexpansion written out and with a git verb xargs fills in from its input read\nas each write verb; a refusal of any reading stands, so nothing the line alone\nis refused for is let through. gh repo edit turning auto-merge on is held as\nthe API's spelling is.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Changelog fragment for #10225\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Read only the braces of a command that names a program the guards read (#10225)\n\nA brace is written out only in a simple command one of whose words, expanded, is a program\nthe git, credential or floor arms read by name; elsewhere (a regex quantifier, a loop range,\na script a heredoc hands another language) it is left as written. A word whose quote never\ncloses, and a heredoc body, are read as the shell reads them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Answer a brace too large to read as None, not Err(()) (#10225)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Take the guard oracle's marker off for this round\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Expand the words of every command and handed script as the shell does (#10225)\n\nThe guards now write out a brace on each word the lexer gives, after a\nredirection or a substitution too, in the scripts a line hands to a shell,\nand on each line with its parameter words taken. A brace the shells read\ndifferently, or one too large to write out, is refused as unreadable in a\ngit or ssh command. A word xargs places is read past its wrappers and its\nlong options, for every verb git has, where it lands in a program an arm\nreads. Derived texts are held to the command size cap, and their reading\nis timed with the other hostile shapes.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Fill a word xargs places only where a program an arm reads may run it (#10225)\n\nA word placed into a program no arm reads, past git's --, or into a shell\nscript that neither names such a program nor runs the word as a command,\nis left as it stands. A loop over a brace is held as its words written\nout plainly are, which the floor refuses unattended past what it reads.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Fill no word xargs places where nothing it places is read (#10225)\n\nA git whose fixed verb only reads, whatever it is given, reads whatever is\nplaced; a forge's own CLI reads no git flag. A verb and a flag filled from\ndifferent commands are written into texts of their own, so no text spells\nthem as one command's. What the lexer meets while looking for words to\nwrite out says nothing of the line: the arms read the line and each text\ngiven them, and tell of what they cannot read themselves.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Lex a line for its braces only where one may expand (#10225)\n\nOnly a brace with a comma or a range at its own depth expands, two dots\nsplit by quotes included, so a large body whose only braces are parameter\nwords is read as written and no reader lexes it again: the hashed large\nbody's cold reads stay where #10330 pinned them.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Take the guard oracle's marker off for the next round of fixes\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Hold a brace or an xargs-placed word the shells may read apart as unreadable (#10225)\n\nA brace the two shells may expand differently, anywhere on the line, now\nmakes the line unreadable instead of being filtered first. Scripts that\nfind runs are expanded too. A word xargs places is filled only in its\nplain shape; any other shape that feeds a forge, ssh or a shell is\nunreadable. All derived text shares one byte budget, and a run of such\nxargs is read in linear time.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Take the guard oracle's marker off for the next round of fixes\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Hold words xargs hands a program that runs what it is handed as unreadable (#10225)\n\nA word xargs appends to, or places in, a secret exec, a forge CLI behind\nany word, or a program that runs a command or script it is handed (one\nthe wrapper reading does not peel) is now unreadable, as is such a\nprogram run by a script xargs hands words to. Before, these were filled\nwith nothing, which read as harmless without looking.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Hold words xargs hands past a wrapper that reads them again as unreadable (#10225)\n\nA secret exec placed without a separator, one that names no command\nyet, or a runner that rereads its words runs what the words xargs adds\nmake of it, not the program the wrapper reading names. Such a line, and\na word placed past a secret exec, is now unreadable.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Read a package runner's xargs words as its package's own (#10225)\n\nA package runner that names its package plainly runs that package, so\nthe words xargs hands it are read as the package's. One that names none\n(an option first, a filled word) may run whatever it is handed, and is\nunreadable, as are the env-setting and concurrent runners such packages\nare.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAEM92WS6HP4127JWSAJK3DA\nPurlis-Persona: steward\n\n* Take the guard oracle's marker off again\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T05:40:40Z",
+          "tree_id": "21571d3daa2206c9dd78eabea186fd5aab03ae2c",
+          "url": "https://github.com/purlis/purlis/commit/8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950"
+        },
+        "date": 1798182923080,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 43, 40, 39, 40, 38, 44, 41, 44, 40 ms; worst 46 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 46, 44, 46, 44, 43, 44, 45, 46, 46 ms; worst 53 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 55, 52, 50, 50, 57, 50, 52, 50, 50, 51 ms; worst 57 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 50, 47, 48, 65, 56, 47, 51, 45, 48 ms; worst 65 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 38, 53, 42, 46, 38, 55, 41, 50, 45 ms; worst 55 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 307, 306, 305, 330, 326, 312, 302, 307, 347 ms; worst 347 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 67, 51, 39, 43, 43, 48, 38, 42, 40, 42 ms; worst 67 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 121, 126, 137, 122, 126, 137, 138, 114, 131 ms; worst 138 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 42, 40, 43, 40, 43, 37, 41, 54, 41 ms; worst 58 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 39, 38, 40, 40, 39, 39, 39, 37, 39 ms; worst 40 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 46, 43, 41, 41, 45, 40, 42, 41, 44 ms; worst 46 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 32, 45, 45, 40, 44, 39, 42, 44, 41 ms; worst 58 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 53, 40, 42, 41, 48, 42, 47, 49, 45 ms; worst 53 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 268, 274, 260, 257, 263, 264, 265, 282, 255 ms; worst 282 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 44, 40, 46, 45, 42, 36, 53, 65, 44 ms; worst 65 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 127, 124, 128, 127, 122, 127, 129, 128, 145, 123 ms; worst 145 ms; commit 8e21ef6478a13a0bb4c56ffd102ee75b0ff9f950, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
