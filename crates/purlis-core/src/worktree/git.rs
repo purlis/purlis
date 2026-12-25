@@ -3622,7 +3622,7 @@ fn wait_raw_watched(
                 Vec::new()
             };
             stop(&mut child);
-            halfpacks::remove(&left[..0]);
+            halfpacks::remove(&left);
             break None;
         }
         std::thread::sleep(Duration::from_millis(10));

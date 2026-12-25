@@ -67,6 +67,10 @@ pub(crate) fn git_ask(chat: u32, workspace: &str, work: GitWork) -> GitAsk {
             work,
             GitWork::Clone { .. }
                 | GitWork::Create { .. }
+                | GitWork::WorktreeAdd { .. }
+                | GitWork::WorktreeCut { .. }
+                | GitWork::WorktreeUpdate { .. }
+                | GitWork::CloneUpdate { .. }
                 | GitWork::WorktreePush { .. }
                 | GitWork::WorktreePrune { .. }
         ),
