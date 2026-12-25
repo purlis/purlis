@@ -792,3 +792,202 @@ fn a_pools_row_says_where_the_change_of_its_runner_has_got_to() {
     drop(changing);
     assert_eq!(at(), Some(PoolChangeAt::Done));
 }
+
+/// purlis's image that builds code, as a pool is changed to it.
+#[cfg(unix)]
+const BUILDS: &str = "ghcr.io/purlis/purlis-runner@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+/// A machine in `config` that keeps the pool `pool`, of the image that runs chats, whose runner
+/// of its name the profile `claude` was chosen for. Its `docker` logs what it is asked, removes what
+/// it is asked to, and makes one runner of [`BUILDS`], which it prints as it was made.
+#[cfg(unix)]
+fn a_machine_that_makes_a_runner_that_builds(config: &std::path::Path, pool: &str) -> Machine {
+    use purlis_core::dockerpool::{
+        ContainerId, Docker, Image, Made, Runner, SECCOMP_PROFILE, User, device_tag, successor_name,
+    };
+    use purlis_core::runners;
+    use purlis_session_protocol::hostlink::{LinkKey, Pinned};
+    use std::os::unix::fs::PermissionsExt;
+
+    let docker = config.join("docker");
+    let machine = Machine {
+        config: config.to_path_buf(),
+        docker: Docker::at(docker.clone()).with_settings_in(config.join("docker-settings")),
+        keyring: std::sync::Arc::new(purlis_core::secrets::keyring::FileStore::at(
+            config.join("keyring.json"),
+        )),
+    };
+    let ours = machine.desktop_made().unwrap().pinned();
+    let answers = |device: &str| Pinned {
+        device: device.into(),
+        key: LinkKey::generate().unwrap().public(),
+    };
+
+    let builds = Image::pinned(BUILDS).unwrap();
+    let successor = successor_name(pool, &builds);
+    let container = format!("purlis-runner-{successor}-{}", device_tag(&ours.device));
+    let profile: serde_json::Value = serde_json::from_str(SECCOMP_PROFILE).unwrap();
+    let made = serde_json::json!([{
+        "Id": "c".repeat(64),
+        "Name": format!("/{container}"),
+        "State": { "Running": true },
+        "Image": BUILDS.rsplit_once('@').unwrap().1,
+        "AppArmorProfile": "", "ProcessLabel": "", "MountLabel": "",
+        "HostConfig": {
+            "Privileged": false,
+            "SecurityOpt": ["no-new-privileges", format!("seccomp={profile}")],
+            "CapAdd": null, "CapDrop": ["ALL"], "NetworkMode": "bridge", "PidMode": "",
+            "IpcMode": "private", "UTSMode": "", "UsernsMode": "", "CgroupnsMode": "private",
+            "Devices": [], "DeviceRequests": null, "Binds": null, "VolumesFrom": null,
+            "ReadonlyRootfs": true,
+            "Tmpfs": { "/tmp": "rw,nosuid,nodev,noexec,size=1024m" },
+            "NanoCpus": 2_000_000_000u64, "Memory": 4_294_967_296u64,
+            "MemorySwap": 4_294_967_296u64, "PidsLimit": 1024, "OomKillDisable": null,
+            "Runtime": "runc", "PortBindings": {}, "PublishAllPorts": false
+        },
+        "NetworkSettings": { "Networks": { "bridge": {} } },
+        "Mounts": [{
+            "Type": "volume", "Name": format!("{container}-home"),
+            "Destination": "/home/purlis", "Driver": "local", "RW": true
+        }],
+        "Config": {
+            "User": "10001:10001", "Image": BUILDS, "Labels": { "purlis.runner": successor }
+        }
+    }]);
+    std::fs::write(config.join("made.json"), made.to_string()).unwrap();
+    let paired = purlis_core::runnerlink::to_line(&answers("01JB0RUNNER0000000000000001"));
+    std::fs::write(config.join("paired"), format!("{paired}\n")).unwrap();
+    let id = "c".repeat(64);
+    let script = r#"#!/bin/sh
+echo "$*" >> 'AT/log'
+case "$*" in *_no-namespaces*)
+  prev=; for a in "$@"; do [ "$prev" = --cidfile ] && echo MADE > "$a"; prev=$a; done; exit 0 ;;
+esac
+for last in "$@"; do :; done
+case "$1 $2" in
+'run --detach') echo MADE ;;
+'run --rm') case "$*" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; esac ;;
+'container inspect') [ "$last" = MADE ] && cat 'AT/made.json' ;;
+'container ls') for a in "$@"; do case $a in id=*) echo "${a#id=}" ;; esac; done ;;
+'image inspect') echo '[{"Config":{"User":"10001:10001","Env":["HOME=/home/purlis"]}}]' ;;
+'info --format') case "$*" in *.ID*) echo engine-a ;;
+  *) echo '["name=seccomp,profile=builtin","name=cgroupns"]' ;; esac ;;
+'volume inspect') echo "[{\"Name\":\"$last\",\"Driver\":\"local\",\"Options\":null,\"Labels\":null,\"CreatedAt\":\"2026-12-25T00:00:00Z\"}]" ;;
+'exec '*) case "$*" in *--pair*) cat > /dev/null; cat 'AT/paired' ;; *) exit 1 ;; esac ;;
+esac
+exit 0
+"#;
+    let script = script
+        .replace("AT/", &format!("{}/", config.display()))
+        .replace("MADE", &id);
+    std::fs::write(&docker, script).unwrap();
+    std::fs::set_permissions(&docker, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    runners::record_pool(config, &pool_of(&adding(pool)).unwrap()).unwrap();
+    let locked = runners::lock(config);
+    let old = Made {
+        container: ContainerId::new(&"a".repeat(64)).unwrap(),
+        runner: Runner::new(
+            pool,
+            Image::pinned(IMAGE).unwrap(),
+            User::new(10001, 10001).unwrap(),
+            "/home/purlis",
+        )
+        .unwrap(),
+    };
+    let device = answers("01JB0RUNNER0000000000000000");
+    runners::keep_for_its_pool(config, pool, &old, &device, &ours, &locked).unwrap();
+    // Made since the mark (ruled 2026-11-08), so its sign-ins may be carried.
+    runners::note_locked(
+        config,
+        pool,
+        |kept| {
+            kept.engine = Some("engine-a".to_owned());
+            kept.home_created = Some("2026-12-24T00:00:00Z".to_owned());
+        },
+        &locked,
+    )
+    .unwrap();
+    drop(locked);
+    runners::set_pool_profiles(config, pool, Some(vec!["claude".to_owned()])).unwrap();
+    machine
+}
+
+/// Changes the pool `pool` to the image that builds code, its old runner saying `chats` run on
+/// it: the runners kept since, and what docker was asked.
+#[cfg(unix)]
+fn changed_to_build(
+    machine: &Machine,
+    pool: &str,
+    chats: u32,
+) -> (Vec<purlis_core::runners::Kept>, String) {
+    use crate::poolchange::{Changing, Told};
+    let kind = PoolImageKind::DevLane;
+    let changing = Changing::begin(&machine.config, pool, kind, Told::Row).unwrap();
+    change_kind_on(
+        machine,
+        pool,
+        kind,
+        BUILDS,
+        &changing,
+        &|_| Ok(chats),
+        &|_| Ok(Vec::new()),
+        &|_| Ok(None),
+    )
+    .unwrap();
+    let log = std::fs::read_to_string(machine.config.join("log")).unwrap();
+    (purlis_core::runners::read(&machine.config).unwrap(), log)
+}
+
+/// **A pool whose image is changed keeps its sign-ins** (#10410): once the change is said to be
+/// done, the old runner, which no chat runs on, has drained, its sign-ins carried to the new one.
+/// It was left to the next look, up to five minutes away, and a chat started before that was
+/// refused as not signed in.
+#[cfg(unix)]
+#[test]
+fn a_pool_whose_image_is_changed_keeps_its_sign_ins() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_that_makes_a_runner_that_builds(config.path(), "builds");
+
+    let (kept, log) = changed_to_build(&machine, "builds", 0);
+
+    let names: Vec<&str> = kept.iter().map(|one| one.name()).collect();
+    assert_eq!(names, ["builds-fedcba98"], "the old runner went: {log}");
+    let carried = log.find("-copy ").unwrap_or_else(|| panic!("{log}"));
+    let gone = format!("container rm --force --volumes {}", "a".repeat(64));
+    assert!(carried < log.find(&gone).expect("removed"), "{log}");
+    assert!(kept[0].sign_in_again.is_empty(), "{kept:?}");
+}
+
+/// **A sign-in is never on two runners** (#4055, ADR 0095): while a chat runs on the old runner, a
+/// change of image carries nothing, and the new runner names the profile to sign in again.
+#[cfg(unix)]
+#[test]
+fn a_pool_whose_image_is_changed_while_a_chat_runs_names_the_profiles_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_that_makes_a_runner_that_builds(config.path(), "builds");
+
+    let (kept, log) = changed_to_build(&machine, "builds", 1);
+
+    assert_eq!(kept.len(), 2, "the old runner keeps its chat: {kept:?}");
+    assert!(!log.contains("-copy "), "{log}");
+    let new = kept.iter().find(|one| !one.draining).unwrap();
+    assert_eq!(new.sign_in_again, ["claude"]);
+}
+
+/// **A change of image never ends a sign-in the person is doing** (#10410): it runs on the old
+/// runner, which does not count it as a chat, so the runner stays until it ends.
+#[cfg(unix)]
+#[test]
+fn a_pool_whose_image_is_changed_during_a_sign_in_keeps_the_runner_it_runs_on() {
+    let config = tempfile::tempdir().unwrap();
+    let pool = "signing-in";
+    let machine = a_machine_that_makes_a_runner_that_builds(config.path(), pool);
+    crate::poolprofiles::a_sign_in_held_on(pool);
+
+    let (kept, log) = changed_to_build(&machine, pool, 0);
+    crate::poolprofiles::cancel_sign_ins_on(pool);
+
+    assert_eq!(kept.len(), 2, "the runner it runs on stays: {kept:?}");
+    assert!(!log.contains("-copy "), "{log}");
+}
