@@ -2,10 +2,14 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the finished
- * work they have not looked at. Every row opens something; **none answers**, so an Allow is only
- * ever on the ask's own card, under its whole words. How many asks wait is counted on the tab
- * bar's Inbox and over the list.
+ * **The phone's Inbox tab** (#9763, #10099): what waits for the person first, then the chats
+ * that are stuck or failed, then the finished work they have not looked at. Every row opens
+ * something; **none answers**, so an Allow is only ever on the ask's own card, under its whole
+ * words. How many asks wait is counted on the tab bar's Inbox and over the list.
+ *
+ * **A stuck or failed chat** (#10103) is one the computer says is so (`stuckOrFailed`), drawn as
+ * Chats draws it. It is no ask, so the tab's count leaves it out (ADR 0121), and it is not listed
+ * again as finished.
  *
  * **A finished row says the first lines of what its chat said last** (#10104), read once the row is
  * in sight (`lastSaid.ts`), so the list never waits for them.
@@ -14,13 +18,14 @@
  * signal, waiting to be sent or with what it came to, so one sent after its ask has gone is still
  * told, for example that the ask was already answered on the computer.
  */
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, type ReactNode } from "react";
 import { Badge, Count } from "../ui/badge/Badge";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { EmptyState } from "../ui/empty-state/EmptyState";
 import { List, ListRow } from "../ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "../ui/list/Row";
-import { stateOf, stateSaid } from "./grouped";
+import { chatRow } from "./Chats";
+import { stateOf, stateSaid, stuckOrFailed } from "./grouped";
 import { chatOf, inOrder, type Ask, type Chat, type Finished, type Home, type Shown } from "./home";
 import { useLastSaid, type LastSaid } from "./lastSaid";
 import { PhonePage } from "./Page";
@@ -53,6 +58,9 @@ const askerOf = (ask: Ask, chats: readonly Chat[]): Chat | undefined =>
   ask.ask_chat === undefined
     ? chatOf(ask, chats)
     : chats.find((chat) => chat.chat === ask.ask_chat);
+
+/** What a stuck or failed chat's row says where the home sent no line of it. */
+const SEE_WHY = "Open the chat to see why.";
 
 const SEE_WHAT_IT_DID = "Open the chat to see what it did.";
 
@@ -118,7 +126,12 @@ export function PhoneInbox({
   onChat: (chat: string) => void;
 }) {
   const { snapshot } = shown;
-  const finished = snapshot.finished ?? NONE;
+  const trouble = useMemo(() => stuckOrFailed(snapshot), [snapshot]);
+  const finished = useMemo(
+    () =>
+      (snapshot.finished ?? NONE).filter((one) => !trouble.some((chat) => chat.chat === one.chat)),
+    [snapshot, trouble],
+  );
   const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached);
   const asks = inOrder(snapshot.asks);
   const kept = shown.answers ?? [];
@@ -126,7 +139,7 @@ export function PhoneInbox({
   return (
     <PhonePage title="Inbox" large heading={heading} end={end}>
       {standing}
-      {asks.length === 0 && finished.length === 0 && (
+      {asks.length === 0 && trouble.length === 0 && finished.length === 0 && (
         <EmptyState
           variant="panel"
           headline="Nothing waits for you"
@@ -167,6 +180,20 @@ export function PhoneInbox({
                 </ListRow>
               );
             })}
+          </List>
+        </section>
+      )}
+      {trouble.length > 0 && (
+        <section aria-labelledby="phone-trouble">
+          <h2 id="phone-trouble" className="phone-section ui-text-label">
+            Stuck or failed
+          </h2>
+          <List
+            aria-labelledby="phone-trouble"
+            size="touch"
+            onAction={(key) => onChat(String(key))}
+          >
+            {trouble.map((chat) => chatRow(chat, shown, { noLine: SEE_WHY }))}
           </List>
         </section>
       )}
