@@ -5,7 +5,7 @@
  *  waits for, what it never sends, and what is never drawn. Its look, keyboard and axe are its
  *  stories' (`Phone.stories.tsx`). */
 import type { ReactNode } from "react";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { DRAWN_JUST_NOW } from "./AskPage";
@@ -480,6 +480,123 @@ describe("the Chats tab", () => {
     expect(
       row(/^Order page: Run this command/).querySelector('[data-scope="chat-mark"]'),
     ).toBeNull();
+  });
+});
+
+describe("an ask's marks", () => {
+  const named = { project: INSTALL.project, item: INSTALL.ask, digest: INSTALL.digest };
+  const order = () => row(/^Order page: Run this command/);
+  /** `INSTALL` waiting, with the marks the home sends of it. */
+  const marked = (marks: Shown["snapshot"]["marks"]): Shown => {
+    const shown = withAsks([INSTALL]);
+    return { ...shown, snapshot: { ...shown.snapshot, marks } };
+  };
+  /** A finger carries `on` across by `across`, and lets go. */
+  const swipe = (on: HTMLElement, across: number) => {
+    const touch = { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, clientY: 10 };
+    fireEvent.pointerDown(on, { ...touch, clientX: 200 });
+    fireEvent.pointerMove(on, { ...touch, clientX: 200 + across });
+    fireEvent.pointerUp(on, { ...touch, clientX: 200 + across });
+  };
+  const openMenu = async (user: ReturnType<typeof userEvent.setup>, on: HTMLElement) => {
+    act(() => on.focus());
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    return screen.findByRole("menu");
+  };
+
+  it("marks an ask seen on a swipe left, with no unlock, and does not open it", async () => {
+    const { act: acts } = phone();
+    swipe(order(), -150);
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(1));
+    expect(acts).toHaveBeenCalledWith({ mark: { ...named, mark: { seen: {} } } });
+    expect(screen.queryByRole("heading", { level: 2, name: "Order page" })).toBeNull();
+  });
+
+  it("asks how long on a swipe right, and snoozes for what is chosen", async () => {
+    const { act: acts, user } = phone();
+    swipe(order(), 150);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    expect(acts).not.toHaveBeenCalled();
+    const before = Math.floor(Date.now() / 1000);
+    await user.click(button("For 1 hour"));
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(1));
+    const [doing] = acts.mock.calls[0];
+    if (!("mark" in doing) || !("snoozed" in doing.mark.mark)) throw new Error("not a snooze");
+    expect(doing.mark).toMatchObject(named);
+    expect(doing.mark.mark.snoozed.until - before).toBeGreaterThanOrEqual(3_600);
+    expect(doing.mark.mark.snoozed.until - before).toBeLessThan(3_700);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("snoozes nothing when the question is cancelled", async () => {
+    const { act: acts, user } = phone();
+    swipe(order(), 150);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    await user.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("has both in the row's menu", async () => {
+    const { act: acts, user } = phone();
+    const menu = await openMenu(user, order());
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((one) => one.textContent)).toEqual(["Mark seen", "Snooze…"]);
+    await user.click(items[0]);
+    await waitFor(() =>
+      expect(acts).toHaveBeenCalledWith({ mark: { ...named, mark: { seen: {} } } }),
+    );
+  });
+
+  it("shows an ask seen on the computer as seen, still waiting, and offers only Snooze", async () => {
+    const seen = [{ project: INSTALL.project, ask: INSTALL.ask }];
+    const { user } = phone({ shown: marked({ seen }) });
+    const waiting = screen.getByRole("grid", { name: "Waiting for you" });
+    const ask = within(waiting).getByRole("row", { name: /^Order page: .*\. Seen/ });
+    expect(within(ask).getByText("Seen")).toBeInTheDocument();
+    const menu = await openMenu(user, ask);
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((one) => one.textContent)).toEqual(["Snooze…"]);
+  });
+
+  it("lists an ask snoozed on the computer apart, uncounted, and still opens it", async () => {
+    const until = NOW + 7_200;
+    const snoozed = [{ project: INSTALL.project, ask: INSTALL.ask, until }];
+    const { user, show } = phone({ shown: marked({ snoozed }) });
+    expect(screen.queryByRole("grid", { name: "Waiting for you" })).toBeNull();
+    expect(tab("Inbox")).not.toHaveAccessibleDescription();
+    const apart = screen.getByRole("grid", { name: "Snoozed" });
+    expect(
+      within(apart).getByRole("row", { name: /^Order page: .*Snoozed until/ }),
+    ).toBeInTheDocument();
+    show(marked(undefined));
+    expect(screen.getByRole("grid", { name: "Waiting for you" })).toBeInTheDocument();
+    expect(screen.queryByRole("grid", { name: "Snoozed" })).toBeNull();
+    show(marked({ snoozed }));
+    await user.click(within(screen.getByRole("grid", { name: "Snoozed" })).getByRole("row"));
+    await screen.findByRole("heading", { level: 2, name: "Order page" });
+  });
+
+  it("offers neither while the computer is not reached", async () => {
+    const { act: acts } = phone({ shown: { ...withAsks([INSTALL]), reached: false } });
+    swipe(order(), -150);
+    swipe(order(), 150);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("says when the computer did not keep a mark, until it is dismissed", async () => {
+    const refused = vi.fn<Home["act"]>(() =>
+      Promise.resolve<Acted>({
+        class: "nothing_done",
+        outcome: { refused: { why: "the record could not be written" } },
+      }),
+    );
+    const { user } = phone({ home: { act: refused } });
+    swipe(order(), -150);
+    await screen.findByText(/the record could not be written/);
+    await user.click(screen.getByRole("button", { name: /Dismiss/ }));
+    await waitFor(() => expect(screen.queryByText(/could not be written/)).toBeNull());
   });
 });
 

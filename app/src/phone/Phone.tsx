@@ -34,6 +34,7 @@ import { FilePage } from "./ChangesPage";
 import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
 import {
+  byMark,
   chatOf,
   keptFor,
   type Ask,
@@ -271,7 +272,7 @@ export function Phone({
         );
     }
   };
-  const asks = snapshot.asks.length;
+  const asks = byMark(snapshot).waiting.length;
   return (
     <main className="phone" data-open={isOpen || undefined}>
       <div className="phone-panes">
@@ -288,6 +289,7 @@ export function Phone({
               end={computer}
               standing={<Standing shown={shown} />}
               conversation={home.conversation}
+              act={home.act}
               heading={(element) => {
                 headings.current.inbox = element;
               }}
