@@ -95,6 +95,7 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
       report: (chat) => link.read<Report>(chat, "report"),
       changes: (chat) => link.read<Changes>(chat, "changes"),
       conversation: (chat, page) => link.read<Conversation>(chat, "conversation", page),
+      follow: (chat, since, told) => link.converse(chat, since, told),
       screen: (chat, told) => link.watch(chat, told),
       history: (chat, before) =>
         link.read<ScreenHistory>(chat, "history", before === undefined ? undefined : { before }),
@@ -141,7 +142,12 @@ export function Live({ link, onPairing }: { link: Link; onPairing: () => void })
   return (
     <div className="phone-live">
       <Phone
-        shown={{ snapshot, reached: said.reached, answers }}
+        shown={{
+          snapshot,
+          reached: said.reached,
+          answers,
+          forgotten: said.forgotten,
+        }}
         home={home}
         unlock={link.unlock}
         settings={pairingButton}

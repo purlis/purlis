@@ -3151,9 +3151,19 @@ impl HostLink {
             },
         );
         let lost = Arc::clone(&shared);
+        // Phones are this machine's own host's alone.
+        let forgets = relaying
+            .is_none()
+            .then(|| has_phones_forget(Arc::clone(&client)));
         let hearing = runtime
             .spawn(async move {
-                hearing.await;
+                match forgets {
+                    Some(forgets) => tokio::select! {
+                        () = hearing => {}
+                        () = forgets => {}
+                    },
+                    None => hearing.await,
+                }
                 reconnect(&lost, Reconnect::Over);
                 // Off the runtime: each end told reads and moves the window's board.
                 let _ =
@@ -5376,12 +5386,68 @@ async fn a_phones_screen(
     }
 }
 
+/// Sends the phone that follows `follow` the batch `shown`, and says what the host made of it once
+/// the phone's link took it. That is waited for: the link ends the wait if it ends.
+async fn a_phones_conversation(
+    client: &Client,
+    follow: u64,
+    shown: purlis_session_protocol::phones::PhoneConversation,
+) -> crate::phonescreens::Took {
+    use crate::phonescreens::Took;
+    match client.phone_conversation(follow, shown).await {
+        Ok(()) => Took::Watched,
+        Err(why)
+            if why.refusal().is_some_and(|refusal| {
+                refusal.code == purlis_session_protocol::session::NOT_WATCHED
+            }) =>
+        {
+            Took::NotWatched
+        }
+        Err(_) => Took::Failed,
+    }
+}
+
+/// How what this process remembers stood as phones were last told to let go of the conversations
+/// they keep.
+static FORGOTTEN_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// **Has phones let go of the conversations they keep each time this process learns a value to
+/// mask** (#10351), and once as the link begins where it learned one while there was none: over the
+/// link of `client`, to this machine's own host, for as long as this is polled. Values learned while one word
+/// is on its way are told by one more.
+async fn has_phones_forget(client: Arc<Client>) {
+    use purlis_core::secrets::seen;
+    use purlis_session_protocol::session::FOLLOWS_CONVERSATIONS;
+    if client.version() < FOLLOWS_CONVERSATIONS {
+        return std::future::pending().await;
+    }
+    let learned = Arc::new(tokio::sync::Notify::new());
+    let told: seen::Remembered = {
+        let learned = Arc::clone(&learned);
+        Arc::new(move || learned.notify_one())
+    };
+    seen::when_remembered(&told);
+    loop {
+        let knew = seen::generation();
+        if knew != FORGOTTEN_AT.load(Ordering::Relaxed) {
+            if client.forget_phone_conversations().await.is_err() {
+                // The link is over, and the next one tells it.
+                return std::future::pending().await;
+            }
+            FORGOTTEN_AT.store(knew, Ordering::Relaxed);
+        }
+        learned.notified().await;
+    }
+}
+
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
     // Whether this link said a phone has the person, which its loss takes back (#9757).
     let mut said_at_a_phone = false;
     // The screens phones watch through this link, which end with it (#9918).
-    let mut screens = crate::phonescreens::Screens::default();
+    let mut screens = crate::phonescreens::AtWork::<crate::phonescreens::Following>::default();
+    // The conversations they follow, too (#10351).
+    let mut follows = crate::phonescreens::AtWork::<crate::phonefollows::Following>::default();
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5599,6 +5665,46 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 }
             }
             Told::Pushed(Pushed::UnwatchForAPhone { watch }) => screens.ends(watch),
+            // A phone follows a chat's conversation (#10351): sent from a thread of its own for as
+            // long as it does, since it masks, and waits on what moves.
+            Told::Pushed(Pushed::FollowForAPhone(follow)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&follow.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let following = follows.begins(&follow);
+                let number = follow.follow;
+                let on = tokio::runtime::Handle::current();
+                let sends = {
+                    let client = Arc::clone(&client);
+                    move |shown, came_to: Box<dyn FnOnce(crate::phonescreens::Took) + Send>| {
+                        let client = Arc::clone(&client);
+                        on.spawn(async move {
+                            came_to(a_phones_conversation(&client, number, shown).await);
+                        });
+                    }
+                };
+                let spawned = std::thread::Builder::new()
+                    .name("a phone's chat".to_owned())
+                    .spawn(move || match here {
+                        Some(here) => here.send_a_phone(&follow, &following, &sends),
+                        None => sends(
+                            purlis_session_protocol::phones::PhoneConversation::Gone {},
+                            Box::new(|_| {}),
+                        ),
+                    });
+                if let Err(why) = spawned {
+                    tracing::warn!("purlis: a phone could not be sent a chat ({why})");
+                    let client = Arc::clone(&client);
+                    tokio::spawn(async move {
+                        let shown = purlis_session_protocol::phones::PhoneConversation::Refused {
+                            why: "purlis's window on your computer could not send this chat"
+                                .to_owned(),
+                        };
+                        a_phones_conversation(&client, number, shown).await
+                    });
+                }
+            }
+            Told::Pushed(Pushed::UnfollowForAPhone { follow }) => follows.ends(follow),
             // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
             // since it writes a file.
             Told::Pushed(Pushed::MarkForAPhone(mark)) => {

@@ -19,8 +19,8 @@ use std::time::{Duration, Instant};
 
 use futures::{SinkExt as _, StreamExt as _};
 use purlis_client_protocol::{
-    Acted, CONVERSATION, Cursor, FromClient, FromHome, MAGIC, MOST_CLIENT_FRAME_BYTES, Moved,
-    READS, Reading, Reads, SCREEN, ScreenShown, VERSION,
+    Acted, CONVERSATION, Cursor, FOLLOWS, Followed, FromClient, FromHome, MAGIC,
+    MOST_CLIENT_FRAME_BYTES, Moved, READS, Reading, Reads, SCREEN, ScreenShown, VERSION,
 };
 use purlis_session_protocol::hostlink::Heard;
 use purlis_session_protocol::version::{self, Refused, Speaks, Version};
@@ -77,6 +77,10 @@ const MOST_AT_WORK: usize = 8;
 const LOOKED_ENOUGH: &str = "this phone has looked at too many screens in a minute: wait a moment, \
                              and try again";
 
+/// Why a phone that began to follow too many conversations follows no more of them yet.
+const FOLLOWED_ENOUGH: &str = "this phone has opened too many chats in a minute: wait a moment, and \
+                               try again";
+
 /// The most bytes one frame to a phone is: above the most the host holds of every project's asks,
 /// and its chats.
 const MOST_HOME_FRAME_BYTES: usize = 4 * 1024 * 1024;
@@ -132,7 +136,31 @@ async fn seen(hosting: &Hosting, device: &str, came: bool) {
 struct Watched {
     id: u64,
     sent: u64,
-    watching: Watching,
+    watching: Watching<ScreenShown>,
+}
+
+/// **The one conversation a link follows** (#10351): the id the phone gave it, and the follow, which
+/// ends as this is dropped.
+struct FollowedChat {
+    id: u64,
+    watching: Watching<Followed>,
+}
+
+/// What the link that follows `followed` is sent next, and never where it follows nothing.
+async fn next_batch(followed: Option<&FollowedChat>) -> Followed {
+    match followed {
+        Some(followed) => followed.watching.next().await,
+        None => std::future::pending().await,
+    }
+}
+
+/// `shown`, as the frame a phone that follows as `id` is sent now.
+fn a_batch(hosting: &Hosting, id: u64, shown: Followed) -> FromHome {
+    FromHome::Conversation {
+        id,
+        at_ms: hosting.phones_clock_ms(),
+        shown: Box::new(shown),
+    }
 }
 
 /// The next screen of what `watched` watches, and never where nothing is watched.
@@ -143,14 +171,21 @@ async fn next_screen(watched: Option<&Watched>) -> ScreenShown {
     }
 }
 
-/// Notes that `device` watches the chat `chat` in its run `run`, off the runtime.
-async fn a_watch_is_recorded(hosting: &Hosting, device: &str, chat: String, run: String) {
+/// Which of a chat a phone began to be shown.
+#[derive(Clone, Copy)]
+enum Began {
+    Watching,
+    Following,
+}
+
+/// Notes that `device` began to be shown the chat `chat` in its run `run`, off the runtime.
+async fn is_recorded(began: Began, hosting: &Hosting, device: &str, chat: String, run: String) {
     let (hosting, device) = (hosting.clone(), device.to_owned());
     let _ = tokio::task::spawn_blocking(move || {
-        hosting.recorded(&PhoneEvent::Watched {
-            device: &device,
-            chat: &chat,
-            run: &run,
+        let (device, chat, run) = (&device, &chat, &run);
+        hosting.recorded(&match began {
+            Began::Watching => PhoneEvent::Watched { device, chat, run },
+            Began::Following => PhoneEvent::Followed { device, chat, run },
         });
     })
     .await;
@@ -191,6 +226,9 @@ where
     let mut shown: HashMap<String, Instant> = HashMap::new();
     let mut at_work: JoinSet<FromHome> = JoinSet::new();
     let mut watched: Option<Watched> = None;
+    let mut followed: Option<FollowedChat> = None;
+    // Each action of the phone's that is on disk, by the id it was sent as.
+    let (kept, mut on_disk) = tokio::sync::mpsc::unbounded_channel::<u64>();
     let mut woken = hosting.asks_woken();
     let mut look = tokio::time::interval(LOOKED_EVERY);
     look.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
@@ -235,12 +273,19 @@ where
                             .filter(|(_, at)| at.elapsed() < SETTLES_FOR)
                             .map(|(digest, _)| digest.clone())
                             .collect();
+                        let kept = kept.clone();
                         at_work.spawn(async move {
-                            let outcome = hosting
-                                .act_of_a_phone(&device, act, |digest| {
-                                    just_shown.iter().any(|one| one == digest)
-                                })
-                                .await;
+                            let (keeps, is_kept) = tokio::sync::oneshot::channel();
+                            let too_soon =
+                                |digest: &str| just_shown.iter().any(|one| one == digest);
+                            let act = hosting.act_of_a_phone(&device, act, too_soon, keeps);
+                            // Said before this task ends, so before what the action came to.
+                            let says = async {
+                                if is_kept.await.is_ok() {
+                                    let _ = kept.send(id);
+                                }
+                            };
+                            let ((), outcome) = tokio::join!(says, act);
                             FromHome::Acted { id, acted: Box::new(Acted::from(outcome)) }
                         });
                     }
@@ -288,35 +333,44 @@ where
                         }
                         let watching = hosting.watch_for_a_phone(device, &chat, &run);
                         if watching.is_shown() {
-                            a_watch_is_recorded(hosting, device, chat, run).await;
+                            is_recorded(Began::Watching, hosting, device, chat, run).await;
                         }
                         watched = Some(Watched { id, sent: 0, watching });
                     }
                     Ok(FromClient::Unwatch { id }) => {
                         watched = watched.take().filter(|one| one.id != id);
                     }
+                    // A phone before 1.8 knows no such frame, and is sent no batch.
+                    Ok(FromClient::FollowChat { .. } | FromClient::UnfollowChat { .. })
+                        if minor < FOLLOWS.1 => {}
+                    Ok(FromClient::FollowChat { id, chat, run, since }) => {
+                        // The first ends before the second begins: a link follows one.
+                        drop(followed.take());
+                        if !phones.may_follow(device) {
+                            let enough = Followed::Refused { why: FOLLOWED_ENOUGH.to_owned() };
+                            write(&mut io, &a_batch(hosting, id, enough), within).await?;
+                            continue;
+                        }
+                        let watching = hosting.follow_for_a_phone(device, &chat, &run, since);
+                        if watching.is_shown() {
+                            is_recorded(Began::Following, hosting, device, chat, run).await;
+                        }
+                        followed = Some(FollowedChat { id, watching });
+                    }
+                    Ok(FromClient::UnfollowChat { id }) => {
+                        followed = followed.take().filter(|one| one.id != id);
+                    }
                     Err(why) => return Err(Refused::Malformed(why.to_string())),
+                }
+            }
+            Some(id) = on_disk.recv() => {
+                if let Some(taken) = (FromHome::Taken { id }).known_at(minor.min(0)) {
+                    write(&mut io, &taken, within).await?;
                 }
             }
             Some(done) = at_work.join_next() => {
                 if let Some(acted) = done.ok().and_then(|acted| acted.known_at(minor)) {
                     write(&mut io, &acted, within).await?;
-                }
-            }
-            screen = next_screen(watched.as_ref()), if watched.is_some() => {
-                let over = matches!(screen, ScreenShown::Gone {});
-                if let Some(one) = watched.as_mut() {
-                    one.sent += 1;
-                    let frame = FromHome::Screen {
-                        id: one.id,
-                        n: one.sent,
-                        at: hosting.phones_clock(),
-                        screen: Box::new(screen),
-                    };
-                    write(&mut io, &frame, within).await?;
-                }
-                if over {
-                    watched = None;
                 }
             }
             _ = woken.changed(), if following.is_some() => {
@@ -335,6 +389,32 @@ where
                     hosting.phone_attends(device, link);
                 } else {
                     hosting.phone_unheard(device, link);
+                }
+            }
+            // Behind an ask and whatever else moved, which is looked for again after each batch.
+            shown = next_batch(followed.as_ref()), if followed.is_some() => {
+                let over = matches!(shown, Followed::Refused { .. } | Followed::Gone {});
+                if let Some(one) = &followed {
+                    write(&mut io, &a_batch(hosting, one.id, shown), within).await?;
+                }
+                if over {
+                    followed = None;
+                }
+            }
+            screen = next_screen(watched.as_ref()), if watched.is_some() => {
+                let over = matches!(screen, ScreenShown::Gone {});
+                if let Some(one) = watched.as_mut() {
+                    one.sent += 1;
+                    let frame = FromHome::Screen {
+                        id: one.id,
+                        n: one.sent,
+                        at: hosting.phones_clock(),
+                        screen: Box::new(screen),
+                    };
+                    write(&mut io, &frame, within).await?;
+                }
+                if over {
+                    watched = None;
                 }
             }
         }
@@ -465,7 +545,11 @@ where
                     shown.insert(ask.digest.clone(), at);
                 }
             }
-            FromHome::Acted { .. } | FromHome::ReadAnswer { .. } | FromHome::Screen { .. } => {}
+            FromHome::Acted { .. }
+            | FromHome::ReadAnswer { .. }
+            | FromHome::Screen { .. }
+            | FromHome::Conversation { .. }
+            | FromHome::Taken { .. } => {}
         }
     }
     Ok(Following {

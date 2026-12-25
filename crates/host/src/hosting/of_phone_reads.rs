@@ -702,7 +702,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
 }
 
 /// One entry of a conversation, in the client protocol's words.
-fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
+pub(super) fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
     EntryShown {
         id: entry.id,
         at: entry.at,
@@ -713,6 +713,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
                 from_a_phone,
                 act,
                 delivered,
+                action,
             } => EntryKind::Sent {
                 text,
                 by: if from_a_phone {
@@ -726,6 +727,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
                 } else {
                     client::Delivery::Waiting
                 },
+                action,
             },
             PhoneEntryKind::Asked { text } => EntryKind::Asked { text },
             PhoneEntryKind::Ran { line, exit, failed } => EntryKind::Ran { line, exit, failed },
@@ -749,6 +751,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
             },
             PhoneEntryKind::Withheld {} => EntryKind::Withheld {},
         },
+        at_ms: entry.at_ms,
     }
 }
 
@@ -793,10 +796,12 @@ fn for_a_phone(read: PhoneRead) -> Reading {
             entries,
             earlier,
             from_start,
+            cursor,
         } => Reading::Shown(ReadShown::Conversation {
             entries: entries.into_iter().map(entry_for_a_phone).collect(),
             earlier,
             from_start,
+            cursor: cursor.map(super::of_phone_follows::cursor_for_a_phone),
         }),
         PhoneRead::History { rows, earlier } => {
             Reading::Shown(ReadShown::History { rows, earlier })

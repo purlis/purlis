@@ -297,7 +297,13 @@ fn what_is_heard_of_a_chat_after_it_closed_is_ignored() {
 fn purlis_s_line_waits_until_a_turn_begins_and_a_phone_s_message_until_the_hook_reads_it() {
     let mut turns = Turns::default();
     for (by, number) in [(SentBy::Purlis, None), (SentBy::Phone, Some(1))] {
-        turns.sent(7, RUN, 1, Masked::sent("go on".to_owned(), by), number);
+        turns.sent(
+            7,
+            RUN,
+            1,
+            Masked::sent("go on".to_owned(), by, None),
+            number,
+        );
     }
     let states = |turns: &Turns| -> Vec<Delivery> {
         kinds(turns)
@@ -320,7 +326,7 @@ fn only_the_message_the_hook_read_is_delivered() {
     // The first was taken back from the hook, and the record has not let go of it yet.
     let mut turns = Turns::default();
     for (text, number) in [("first", 1), ("second", 2)] {
-        let message = Masked::sent(text.to_owned(), SentBy::Phone);
+        let message = Masked::sent(text.to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number));
     }
     turns.phone_read(7, &[2]);
@@ -1160,7 +1166,10 @@ fn the_ledger_reaches_the_turn_record_only_to_keep_read_and_forget_it() {
             reached.push(within.unwrap_or("outside any function"));
         }
     }
-    assert_eq!(reached, ["keep_turns", "read_turns", "forget"]);
+    assert_eq!(
+        reached,
+        ["keep_turns", "read_turns", "follow_turns", "forget"]
+    );
     assert!(
         !source.contains("pub turns"),
         "the turn record is a field others reach"
@@ -1421,7 +1430,7 @@ fn a_text_a_hook_cut_is_withheld_where_a_value_could_run_past_its_end() {
 fn a_message_that_never_reached_the_chat_is_not_kept_as_sent() {
     let mut turns = Turns::default();
     let sent = |turns: &mut Turns, text: &str, number: u32| {
-        let message = Masked::sent(text.to_owned(), SentBy::Phone);
+        let message = Masked::sent(text.to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number)).expect("kept")
     };
     sent(&mut turns, "first", 1);
@@ -1441,7 +1450,7 @@ fn a_message_that_never_reached_the_chat_is_not_kept_as_sent() {
 fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
     // Another turn began while it waited, and it was then taken back unread.
     let mut turns = Turns::default();
-    let message = Masked::sent("go on".to_owned(), SentBy::Phone);
+    let message = Masked::sent("go on".to_owned(), SentBy::Phone, None);
     let id = turns.sent(7, RUN, 1, message, Some(1)).expect("kept");
     turns.turn_began(7, RUN);
     let [Kind::Sent { state, .. }] = &kinds(&turns)[..] else {
@@ -1461,7 +1470,7 @@ fn a_phone_s_message_no_turn_read_goes_once_a_later_line_is_not_taken() {
     let mut ledger = Ledger::default();
     let number = ledger.from_a_phone(7, "go on".to_owned());
     ledger.keep_turns(|turns| {
-        let message = Masked::sent("go on".to_owned(), SentBy::Phone);
+        let message = Masked::sent("go on".to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number));
     });
     ledger.line_typed(7);
@@ -1827,4 +1836,422 @@ fn an_entry_cut_before_a_value_was_remembered_while_its_page_was_masked_is_withh
 
     assert!(matches!(same.entries[0].kind, Kind::Answered { .. }));
     assert_eq!(moved.entries[0].kind, Kind::Withheld);
+}
+
+/// What a reader holds of chat 7's run, as a phone that follows it does: its entries by their ids,
+/// and its cursor.
+#[derive(Default)]
+struct Reader {
+    held: std::collections::BTreeMap<u64, Entry>,
+    cursor: Option<Cursor>,
+    /// The oldest entry of the page it last started from: it holds all from there on, and of those
+    /// before it only what changed since.
+    from: u64,
+}
+
+impl Reader {
+    /// Reads on from its cursor, as though `generation` were what is remembered, and says whether it
+    /// had to start again.
+    fn reads(&mut self, turns: &mut Turns, generation: u64) -> bool {
+        let taken = turns
+            .take_followed_under(7, RUN, self.cursor.as_ref(), generation)
+            .expect("the run's ring");
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        let Batch::Whole(Followed { starts, read }) = taken.masked_under(|| generation, until)
+        else {
+            panic!("nothing was learned, and there was time");
+        };
+        if starts {
+            self.held.clear();
+            self.from = read.entries.first().map_or(0, |entry| entry.id);
+        }
+        for entry in read.entries {
+            self.held.insert(entry.id, entry);
+        }
+        self.cursor = Some(read.cursor);
+        starts
+    }
+}
+
+/// The kind of what a phone's message `text` is kept as, sent by the action `action`.
+fn from_a_phone(text: &str, action: &str) -> Masked {
+    Masked::sent(text.to_owned(), SentBy::Phone, Some(action.to_owned()))
+}
+
+fn an_ask(ask: &str) -> Masked {
+    Masked::of(Kind::Ask {
+        ask: ask.to_owned(),
+        title: "May it?".to_owned(),
+        outcome: None,
+    })
+}
+
+fn a_task(chat: u32) -> Kind {
+    Kind::Task {
+        chat,
+        name: "A task".to_owned(),
+        ended: None,
+    }
+}
+
+fn a_task_that_ended(outcome: &str) -> Masked {
+    Masked::task_ended(TaskEnded {
+        outcome: outcome.to_owned(),
+        says: None,
+    })
+}
+
+#[test]
+fn every_path_that_changes_an_entry_moves_the_count() {
+    type Change = fn(&mut Turns);
+    let changes: [(&str, Change); 14] = [
+        ("an entry is kept", |turns| {
+            turns.keeps(7, RUN, 1, answered("a"));
+        }),
+        ("a prompt", |turns| turns.prompted(7, RUN, 1, asks("go"))),
+        ("a phone's message", |turns| {
+            turns.sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4));
+        }),
+        ("the hook reads it", |turns| turns.phone_read(7, &[4])),
+        ("purlis's own line", |turns| {
+            let line = Masked::sent("a line".to_owned(), SentBy::Purlis, None);
+            turns.sent(7, RUN, 1, line, None);
+        }),
+        ("a turn takes it", |turns| turns.turn_began(7, RUN)),
+        ("an ask", |turns| {
+            turns.asked(7, RUN, 1, "a1", an_ask("a1"));
+        }),
+        ("the ask ends", |turns| {
+            turns.ask_ended(7, "a1", &Masked::ask_ended("Allow"));
+        }),
+        ("another ask", |turns| {
+            turns.asked(7, RUN, 1, "a2", an_ask("a2"));
+        }),
+        ("it no longer waits", |turns| {
+            turns.asks_no_longer_wait(|_, _| false, &Masked::ask_ended("no longer waiting"));
+        }),
+        ("a task", |turns| turns.keeps(7, RUN, 1, a_task(9))),
+        ("the task is started again", |turns| {
+            turns.task_followed(9, 10);
+        }),
+        ("the task ends", |turns| {
+            turns.task_ended(7, 10, &a_task_that_ended("done"));
+        }),
+        ("a level-3 tool call", |turns| {
+            turns.hears(7, RUN, 1, &whole(a_tool_call("Read a file")));
+        }),
+    ];
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("first"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    for (what, change) in changes {
+        let before = turns.rings[&7].count;
+        change(&mut turns);
+        assert_eq!(turns.rings[&7].count, before + 1, "{what}");
+        assert!(!reader.reads(&mut turns, 1), "{what} starts again");
+        let whole = turns.read(7, RUN).expect("the run's ring");
+        assert_eq!(
+            reader.held.values().cloned().collect::<Vec<_>>(),
+            whole.entries,
+            "{what} is read by whoever follows"
+        );
+    }
+}
+
+#[test]
+fn a_message_delivered_already_moves_nothing_when_another_turn_begins() {
+    let mut turns = Turns::default();
+    turns.sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4));
+    turns.phone_read(7, &[4]);
+    let count = turns.rings[&7].count;
+    turns.phone_read(7, &[4]);
+    turns.turn_began(7, RUN);
+    assert_eq!(turns.rings[&7].count, count);
+}
+
+#[test]
+fn a_reader_with_nothing_to_read_is_told_so_and_not_started_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    assert!(reader.reads(&mut turns, 1), "it held nothing");
+    let taken = turns
+        .take_followed_under(7, RUN, reader.cursor.as_ref(), 1)
+        .expect("the run's ring");
+    assert!(!taken.starts);
+    assert!(taken.taken.held.is_empty());
+}
+
+#[test]
+fn a_cursor_older_than_a_dropped_change_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut slow = Reader::default();
+    slow.reads(&mut turns, 1);
+    turns.keeps(7, RUN, 1, answered("b"));
+    let mut quick = Reader::default();
+    quick.reads(&mut turns, 1);
+    // Drops both, `b` among them, which only the quick one has read.
+    for _ in 0..ENTRIES_KEPT {
+        turns.keeps(7, RUN, 1, answered("c"));
+    }
+    let dropped_at = turns.rings[&7].dropped_at;
+    assert_eq!(dropped_at, 2);
+    let ring = &turns.rings[&7];
+    // More than a page moved after both: only whether what was dropped was read is asked here.
+    assert!(slow.cursor.as_ref().is_some_and(|at| at.count < dropped_at));
+    assert!(
+        ring.moved_after(slow.cursor.as_ref().expect("read"))
+            .is_none()
+    );
+    let after_the_drop = Cursor {
+        count: ring.count - 1,
+        ..ring.cursor()
+    };
+    assert_eq!(
+        ring.moved_after(&after_the_drop).map(|one| one.len()),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_change_of_an_entry_that_was_dropped_with_it_starts_again() {
+    let mut turns = Turns::default();
+    turns.asked(7, RUN, 1, "a1", an_ask("a1"));
+    for _ in 1..ENTRIES_KEPT {
+        turns.keeps(7, RUN, 1, answered("b"));
+    }
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    turns.ask_ended(7, "a1", &Masked::ask_ended("Allow"));
+    turns.keeps(7, RUN, 1, answered("c"));
+    assert!(
+        reader.reads(&mut turns, 1),
+        "how the ask ended was dropped before it was read"
+    );
+}
+
+#[test]
+fn an_entry_taken_back_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let id = turns
+        .sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4))
+        .expect("kept");
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    turns.not_sent(7, RUN, id);
+    assert!(reader.reads(&mut turns, 1));
+    assert_eq!(reader.held.len(), 1);
+
+    turns.sent(7, RUN, 1, from_a_phone("again", "A2"), Some(5));
+    reader.reads(&mut turns, 1);
+    turns.none_sent(7);
+    assert!(reader.reads(&mut turns, 1));
+    // One that takes back nothing leaves every reader where it is.
+    turns.none_sent(7);
+    assert!(!reader.reads(&mut turns, 1));
+}
+
+#[test]
+fn more_than_a_page_of_changes_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    for _ in 0..PAGE_MOST_ENTRIES {
+        turns.keeps(7, RUN, 1, answered("b"));
+    }
+    assert!(!reader.reads(&mut turns, 1), "a page of them");
+    for _ in 0..=PAGE_MOST_ENTRIES {
+        turns.keeps(7, RUN, 1, answered("c"));
+    }
+    assert!(reader.reads(&mut turns, 1), "one more than a page");
+    let long = "d".repeat(ENTRY_MOST_BYTES);
+    for _ in 0..=PAGE_MOST_BYTES / ENTRY_MOST_BYTES {
+        turns.keeps(7, RUN, 1, answered(&long));
+    }
+    assert!(reader.reads(&mut turns, 1), "more text than a page");
+}
+
+#[test]
+fn a_value_learned_starts_again_and_a_cursor_of_another_ring_does_too() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    assert!(!reader.reads(&mut turns, 1));
+    assert!(reader.reads(&mut turns, 2), "a value was learned");
+    assert!(!reader.reads(&mut turns, 2), "once");
+
+    // The window started again: another record of the same run, with as many changes.
+    let mut anew = Turns::default();
+    anew.keeps(7, RUN, 1, answered("a"));
+    assert!(reader.reads(&mut anew, 2));
+    // A count no ring reached names no place in it.
+    let past = Cursor {
+        count: 9,
+        ..anew.rings[&7].cursor()
+    };
+    assert!(anew.rings[&7].moved_after(&past).is_none());
+}
+
+#[test]
+fn a_value_learned_as_a_batch_is_masked_lets_go_of_the_batch() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let later = || Instant::now() + std::time::Duration::from_secs(60);
+    let taken = |turns: &mut Turns| {
+        turns
+            .take_followed_under(7, RUN, None, 1)
+            .expect("the run's ring")
+    };
+    assert_eq!(
+        taken(&mut turns).masked_under(|| 2, later()),
+        Batch::Learned
+    );
+    let past = Instant::now();
+    assert_eq!(taken(&mut turns).masked_under(|| 1, past), Batch::TooSlow);
+    assert!(matches!(
+        taken(&mut turns).masked_under(|| 1, later()),
+        Batch::Whole(_)
+    ));
+}
+
+#[test]
+fn whoever_follows_a_chat_is_woken_by_what_moves_it_and_by_nothing_else() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let woken = Arc::new(AtomicUsize::new(0));
+    let wakes: Wakes = {
+        let woken = Arc::clone(&woken);
+        Arc::new(move || {
+            woken.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let times = || woken.load(Ordering::SeqCst);
+    let mut ledger = Ledger::default();
+    ledger.keep_turns(|turns| turns.keeps(7, RUN, 1, answered("a")));
+    ledger.keep_turns(|turns| turns.wake(7, &wakes));
+    assert_eq!(times(), 0, "what is there is there already");
+    ledger.keep_turns(|turns| turns.keeps(8, RUN, 1, answered("b")));
+    ledger.keep_turns(|turns| turns.none_sent(7));
+    assert_eq!(times(), 0, "nothing of it moved");
+    ledger.keep_turns(|turns| turns.keeps(7, RUN, 1, answered("c")));
+    assert_eq!(times(), 1);
+    ledger.keep_turns(|turns| turns.keeps(7, "run-b", 1, answered("d")));
+    assert_eq!(times(), 2, "another run");
+    ledger.forget(7, None);
+    assert_eq!(times(), 3, "it closed");
+    drop(wakes);
+    ledger.keep_turns(|turns| turns.keeps(8, RUN, 1, answered("e")));
+    assert!(ledger.turns.followers.is_empty(), "nobody follows");
+}
+
+/// One thing that happens to a chat, for the property below.
+#[derive(Debug, Clone)]
+enum Happens {
+    Answers(usize),
+    Sends(u32),
+    Reads(u32),
+    TakesBack(u32),
+    TakesAllBack,
+    TurnBegins,
+    Asks(u8),
+    AskEnds(u8),
+    Many(usize),
+    LearnsAValue,
+    /// The reader is there, and reads what it has not.
+    Follows,
+}
+
+fn a_thing_that_happens() -> impl proptest::strategy::Strategy<Value = Happens> {
+    use proptest::prelude::*;
+    prop_oneof![
+        3 => (1..64_usize).prop_map(Happens::Answers),
+        1 => Just(Happens::Answers(ENTRY_MOST_BYTES + 1)),
+        2 => (0..4_u32).prop_map(Happens::Sends),
+        2 => (0..4_u32).prop_map(Happens::Reads),
+        1 => (0..4_u32).prop_map(Happens::TakesBack),
+        1 => Just(Happens::TakesAllBack),
+        1 => Just(Happens::TurnBegins),
+        2 => (0..4_u8).prop_map(Happens::Asks),
+        2 => (0..4_u8).prop_map(Happens::AskEnds),
+        1 => (1..ENTRIES_KEPT).prop_map(Happens::Many),
+        1 => Just(Happens::LearnsAValue),
+        5 => Just(Happens::Follows),
+    ]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+
+    /// Whatever happens to a chat, and however seldom its follower is there, what the follower holds
+    /// of the entries the home still holds is what the home has: an entry changed, taken back or
+    /// masked without a value learned since never stays as it was.
+    #[test]
+    fn what_moved_after_a_cursor_put_over_what_was_held_there_gives_the_same_conversation(
+        things in proptest::collection::vec(a_thing_that_happens(), 1..40)
+    ) {
+        let mut turns = Turns::default();
+        turns.keeps(7, RUN, 1, answered("first"));
+        let mut reader = Reader::default();
+        let mut generation = 1;
+        let mut sent = HashMap::new();
+        for thing in things.iter().chain([&Happens::Follows]) {
+            match thing {
+                Happens::Answers(bytes) => turns.keeps(7, RUN, 1, answered(&"a".repeat(*bytes))),
+                Happens::Sends(number) => {
+                    let message = from_a_phone("go on", "A1");
+                    if let Some(id) = turns.sent(7, RUN, 1, message, Some(*number)) {
+                        sent.insert(*number, id);
+                    }
+                }
+                Happens::Reads(number) => turns.phone_read(7, &[*number]),
+                Happens::TakesBack(number) => {
+                    if let Some(id) = sent.remove(number) {
+                        turns.not_sent(7, RUN, id);
+                    }
+                }
+                Happens::TakesAllBack => turns.none_sent(7),
+                Happens::TurnBegins => turns.turn_began(7, RUN),
+                Happens::Asks(ask) => {
+                    let ask = format!("ask {ask}");
+                    turns.asked(7, RUN, 1, &ask, an_ask(&ask));
+                }
+                Happens::AskEnds(ask) => {
+                    turns.ask_ended(7, &format!("ask {ask}"), &Masked::ask_ended("Allow"));
+                }
+                Happens::Many(count) => {
+                    for _ in 0..*count {
+                        turns.keeps(7, RUN, 1, answered("one of many"));
+                    }
+                }
+                Happens::LearnsAValue => generation += 1,
+                Happens::Follows => {
+                    let starts = reader.reads(&mut turns, generation);
+                    let home = turns
+                        .take_at_most(7, RUN, Page::Newest, usize::MAX, usize::MAX)
+                        .expect("the run's ring")
+                        .masked_under(|| generation);
+                    let oldest = home.entries.first().map_or(0, |entry| entry.id);
+                    let from = reader.from.max(oldest);
+                    let held: Vec<&Entry> =
+                        reader.held.values().filter(|one| one.id >= from).collect();
+                    let has: Vec<&Entry> =
+                        home.entries.iter().filter(|one| one.id >= from).collect();
+                    proptest::prop_assert_eq!(&held, &has);
+                    for one in &home.entries {
+                        // One older than the page it started from changed since, and is held as it is.
+                        if let Some(changed) = reader.held.get(&one.id) {
+                            proptest::prop_assert_eq!(changed, one);
+                        }
+                    }
+                    if starts {
+                        proptest::prop_assert!(held.len() <= PAGE_MOST_ENTRIES);
+                    }
+                }
+            }
+        }
+    }
 }

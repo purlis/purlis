@@ -9,7 +9,9 @@
 
 import type {
   Acted,
+  ChatCursor,
   Doing,
+  FollowSaid,
   PageOf,
   Proof,
   Read,
@@ -28,8 +30,11 @@ interface Handler {
 }
 
 function handler(): Handler | undefined {
-  const kit = (globalThis as { webkit?: { messageHandlers?: Record<string, Handler | undefined> } })
-    .webkit;
+  const kit = (
+    globalThis as {
+      webkit?: { messageHandlers?: Record<string, Handler | undefined> };
+    }
+  ).webkit;
   return kit?.messageHandlers?.purlis;
 }
 
@@ -127,6 +132,8 @@ export interface LinkSaid {
   snapshot?: string;
   /** The answers this phone keeps for a day (#9765), as a JSON list. */
   answers?: string;
+  /** Goes up each time the conversations the page keeps are let go of, but the one it follows. */
+  forgotten?: number;
 }
 
 /** What a read of a chat is of: the client protocol's words. */
@@ -149,6 +156,14 @@ export interface Link {
   /** Watches a chat's terminal screen (#9918) until what it answers is called: `told` is handed
    *  each whole screen in place of the one before, and hears at the end why there are no more. */
   watch(chat: string, told: (said: ScreenSaid) => void): () => void;
+  /** Follows a chat's conversation (#10351), from `since` where the page holds some of it, over
+   *  every link the phone makes, until what it answers is called: `told` is handed each batch, in
+   *  order, and hears at the end why there are no more. */
+  converse(
+    chat: string,
+    since: ChatCursor | undefined,
+    told: (said: FollowSaid) => void,
+  ): () => void;
 }
 
 /** The native half's live link. */
@@ -172,7 +187,9 @@ export const link: Link = {
       if (watch !== undefined) ask({ ask: "screen_unwatch", watch }).catch(() => undefined);
     };
     const follow = async () => {
-      const begun = (await ask({ ask: "screen_watch", chat })) as { watch: number };
+      const begun = (await ask({ ask: "screen_watch", chat })) as {
+        watch: number;
+      };
       watch = begun.watch;
       // Left while it was asked for: the watch it made is let go of.
       if (left) return unwatch();
@@ -193,6 +210,42 @@ export const link: Link = {
     return () => {
       left = true;
       unwatch();
+    };
+  },
+  converse: (chat, since, told) => {
+    let left = false;
+    let follow: number | undefined;
+    const unfollow = () => {
+      if (follow !== undefined) ask({ ask: "chat_unfollow", follow }).catch(() => undefined);
+    };
+    const go = async () => {
+      const begun = (await ask(
+        since === undefined
+          ? { ask: "chat_follow", chat }
+          : { ask: "chat_follow", chat, since: JSON.stringify(since) },
+      )) as { follow: number };
+      follow = begun.follow;
+      // Left while it was asked for: the follow it made is let go of.
+      if (left) return unfollow();
+      for (let after = 0; ;) {
+        const now = (await ask({ ask: "chat_next", follow, after })) as {
+          version: number;
+          said: FollowSaid[];
+        };
+        for (const one of now.said) {
+          if (left) return;
+          told(one);
+          if (one.is === "ended" || one.is === "gone" || one.is === "refused") return;
+        }
+        after = now.version;
+      }
+    };
+    go().catch(() => {
+      if (!left) told({ is: "ended" });
+    });
+    return () => {
+      left = true;
+      unfollow();
     };
   },
 };

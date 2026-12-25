@@ -61,11 +61,20 @@
 //! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`]. A
 //! page at most [`PAGE_MOST_ENTRIES`] entries and [`PAGE_MOST_BYTES`] bytes of text.
 //!
+//! **Followed by a cursor** (#10351, ADR 0135): each ring counts what is added to it and changed in
+//! it, and has an epoch, a random id, which is another one whenever what a reader holds could no
+//! longer be put right by what moved: a new run, a value learned to mask, an entry taken back.
+//! [`Turns::take_followed`] answers a [`Cursor`] with the whole of what moved after it, or with the
+//! newest page to start again from. Whoever follows a chat is told as its ring moves
+//! ([`Turns::wake`]), from inside the ledger, and only that it did.
+//!
 //! **Nothing prints its words.** No type here that holds a chat's text derives `Debug`: each
 //! says its shape and numbers, never its text.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::{Arc, Weak};
+use std::time::Instant;
 
 use crate::harness::model::{Said, Turn};
 
@@ -273,7 +282,8 @@ pub enum Kind {
     Sent {
         text: String,
         by: SentBy,
-        act: Option<u64>,
+        /// The id of the phone's action that sent it, where one did.
+        action: Option<String>,
         state: Delivery,
     },
     /// A prompt: typed at the computer, or, at level 3, the one purlis sent.
@@ -305,10 +315,12 @@ pub enum Kind {
 impl fmt::Debug for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Sent { by, act, state, .. } => f
+            Self::Sent {
+                by, action, state, ..
+            } => f
                 .debug_struct("Sent")
                 .field("by", by)
-                .field("act", act)
+                .field("action", action)
                 .field("state", state)
                 .finish_non_exhaustive(),
             Self::Asked { .. } => f.debug_struct("Asked").finish_non_exhaustive(),
@@ -376,9 +388,14 @@ impl Kind {
 
     /// **Itself with every text masked for a phone**, or [`Kind::Withheld`] where any one cannot
     /// be.
-    fn masked(mut self) -> Self {
+    fn masked(self) -> Self {
+        self.masked_with(crate::secrets::forphone::masked_for_a_phone)
+    }
+
+    /// [`Self::masked`], each text by `mask`.
+    fn masked_with(mut self, mask: impl Fn(&str) -> Option<String>) -> Self {
         for text in self.texts_mut() {
-            match crate::secrets::forphone::masked_for_a_phone(text) {
+            match mask(text) {
                 Some(masked) => *text = masked,
                 None => return Self::Withheld,
             }
@@ -494,12 +511,13 @@ impl Masked {
         Self::under(kind, under, true)
     }
 
-    /// A message `by` sends, which waits for the chat's next turn.
-    pub fn sent(text: String, by: SentBy) -> Self {
+    /// A message `by` sends, which waits for the chat's next turn, by the phone's action `action`
+    /// where one sent it.
+    pub fn sent(text: String, by: SentBy, action: Option<String>) -> Self {
         Self::of(Kind::Sent {
             text,
             by,
-            act: None,
+            action,
             state: Delivery::Waiting,
         })
     }
@@ -662,7 +680,7 @@ impl Unmasked {
 pub struct Entry {
     /// Its number in its ring, from 1, never used again in that ring.
     pub id: u64,
-    /// When it was heard, in seconds since 1970, as the caller's clock said.
+    /// When it was heard, in milliseconds since 1970, as the caller's clock said.
     pub at: u64,
     /// The turn it was heard in: 0 before the first turn began.
     pub turn: u32,
@@ -694,12 +712,22 @@ struct Held {
     ask: Option<String>,
     /// The number a phone's message is kept for the chat's hook under ([`Turns::sent`]).
     message: Option<u32>,
+    /// The ring's count as this was last changed.
+    moved: u64,
 }
 
 /// **One chat's ring, for one run.**
 #[derive(Default)]
 struct Ring {
     run: String,
+    /// What a [`Cursor`] of it names: another once what was read of it cannot be put right.
+    epoch: String,
+    /// The [`crate::secrets::seen::generation`] that epoch was made under.
+    learned: u64,
+    /// How many entries were added or changed in place, over all its epochs.
+    count: u64,
+    /// The highest count of an entry dropped at the bounds.
+    dropped_at: u64,
     /// The runs of the chat this ring's run followed, the newest last, at most [`RUNS_PASSED`].
     passed: VecDeque<String>,
     held: VecDeque<Held>,
@@ -730,6 +758,8 @@ impl fmt::Debug for Ring {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ring")
             .field("run", &self.run)
+            .field("epoch", &self.epoch)
+            .field("count", &self.count)
             .field("entries", &self.held.len())
             .field("bytes", &self.bytes)
             .field("next", &self.next)
@@ -744,10 +774,45 @@ impl Ring {
     fn of(run: &str, passed: VecDeque<String>) -> Self {
         Self {
             run: run.to_owned(),
+            epoch: new_epoch(),
+            learned: crate::secrets::seen::generation(),
             passed,
             next: 1,
             ..Self::default()
         }
+    }
+
+    /// Its cursor now.
+    fn cursor(&self) -> Cursor {
+        Cursor {
+            epoch: self.epoch.clone(),
+            count: self.count,
+        }
+    }
+
+    /// An entry was added, or changed in place: the count it is known by.
+    fn counted(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// The entries that moved after `since`, or none where they would not put right what a reader
+    /// at `since` holds: it read another epoch, a change it has not read was dropped at the bounds,
+    /// or more moved than one page holds.
+    fn moved_after(&self, since: &Cursor) -> Option<Vec<&Held>> {
+        if since.epoch != self.epoch || since.count > self.count || since.count < self.dropped_at {
+            return None;
+        }
+        let moved: Vec<&Held> = self
+            .held
+            .iter()
+            .filter(|held| held.moved > since.count)
+            .collect();
+        let bytes: usize = moved
+            .iter()
+            .map(|held| held.entry.kind.clone().bytes())
+            .sum();
+        (moved.len() <= PAGE_MOST_ENTRIES && bytes <= PAGE_MOST_BYTES).then_some(moved)
     }
 
     /// Forgets the level-3 message gathered so far, and what was before it.
@@ -763,15 +828,20 @@ impl Ring {
     fn delivered(&mut self, reached: impl Fn(SentBy, Option<u32>) -> bool) {
         for held in &mut self.held {
             if let Kind::Sent { state, by, .. } = &mut held.entry.kind
+                && *state != Delivery::Delivered
                 && reached(*by, held.message)
             {
                 *state = Delivery::Delivered;
+                self.count += 1;
+                held.moved = self.count;
             }
         }
     }
 
-    /// Lets go of each entry `goes` picks.
+    /// Lets go of each entry `goes` picks. What moved cannot say that one is gone, so a reader of
+    /// the ring starts again.
     fn let_go(&mut self, goes: impl Fn(&Entry) -> bool) {
+        let held_before = self.held.len();
         let mut gone = 0;
         self.held.retain_mut(|held| {
             let goes = goes(&held.entry);
@@ -781,6 +851,9 @@ impl Ring {
             !goes
         });
         self.bytes -= gone;
+        if self.held.len() != held_before {
+            self.epoch = new_epoch();
+        }
     }
 
     /// Keeps `words`, heard at `at` in turn `turn`.
@@ -796,6 +869,7 @@ impl Ring {
             cut,
         } = words;
         let bytes = kind.bytes();
+        let moved = self.counted();
         self.held.push_back(Held {
             entry: Entry {
                 id: self.next,
@@ -807,6 +881,7 @@ impl Ring {
             cut_under: cut.then_some(under),
             ask,
             message: None,
+            moved,
         });
         self.next += 1;
         self.bytes += bytes;
@@ -821,6 +896,7 @@ impl Ring {
             };
             self.bytes -= oldest.entry.kind.bytes();
             self.dropped = true;
+            self.dropped_at = self.dropped_at.max(oldest.moved);
         }
     }
 
@@ -864,7 +940,90 @@ impl Ring {
         .into_iter()
         .flatten()
         .min();
+        self.count += 1;
+        held.moved = self.count;
         self.drop_past_bounds();
+    }
+}
+
+/// A random id no ring had before.
+fn new_epoch() -> String {
+    ulid::Ulid::generate().to_string()
+}
+
+/// **How far a reader has followed one ring** (#10351, ADR 0135): the ring's epoch, and how many
+/// changes had been made to it. It says nothing of what they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    pub epoch: String,
+    pub count: u64,
+}
+
+/// What is told that the ring of a chat it follows moved ([`Turns::wake`]). It is called while the
+/// ledger is held, so it does no more than wake whoever takes what moved.
+pub type Wakes = Arc<dyn Fn() + Send + Sync>;
+
+/// One [`Wakes`], as [`Turns`] keeps it.
+struct Follower {
+    chat: u32,
+    wakes: Weak<dyn Fn() + Send + Sync>,
+    /// The chat's cursor as it was last told.
+    told_at: Option<Cursor>,
+}
+
+/// **What moved after a cursor, or a page to start again from, taken and not yet masked**
+/// ([`Turns::take_followed`]).
+#[derive(Debug)]
+pub struct TakenToFollow {
+    starts: bool,
+    taken: Taken,
+    /// The [`crate::secrets::seen::generation`] its epoch vouches for.
+    learned: u64,
+}
+
+/// **One batch of what a chat's follower reads**, each entry masked. Its [`Read::cursor`] is where
+/// the reader is once it has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// True where the reader lets go of all it holds and holds this page alone, and false where
+    /// each entry takes its place among what it holds, by its id.
+    pub starts: bool,
+    pub read: Read,
+}
+
+/// What masking a batch came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Batch {
+    Whole(Followed),
+    /// A value was learned since it was taken, so its masks may have looked past it, and its epoch
+    /// is over: it is let go of, and another is taken.
+    Learned,
+    /// It was not masked in time.
+    TooSlow,
+}
+
+impl TakenToFollow {
+    /// **The batch, each entry masked again**, by `until`.
+    pub fn masked(self, until: Instant) -> Batch {
+        self.masked_under(crate::secrets::seen::generation, until)
+    }
+
+    /// [`Self::masked`], as though `generation` answered how what is remembered stands.
+    fn masked_under(self, generation: impl Fn() -> u64, until: Instant) -> Batch {
+        let read = self.taken.masked_by(&generation, |text| {
+            crate::secrets::forphone::masked_for_a_phone_by(text, until)
+        });
+        if generation() != self.learned {
+            return Batch::Learned;
+        }
+        // An entry there was no time for reads as withheld, which it may not be.
+        if Instant::now() > until {
+            return Batch::TooSlow;
+        }
+        Batch::Whole(Followed {
+            starts: self.starts,
+            read,
+        })
     }
 }
 
@@ -887,6 +1046,8 @@ pub struct Taken {
     held: Vec<(Entry, Option<u64>)>,
     older_held: bool,
     from_start: bool,
+    /// Where the ring stood as it was taken.
+    cursor: Cursor,
 }
 
 impl fmt::Debug for Taken {
@@ -919,6 +1080,15 @@ impl Taken {
     /// [`Self::masked`], as though `generation` answered how what is remembered stands. It is
     /// asked after the entry is masked, so a value remembered while it was is newer than the cut.
     fn masked_under(self, generation: impl Fn() -> u64) -> Read {
+        self.masked_by(generation, crate::secrets::forphone::masked_for_a_phone)
+    }
+
+    /// [`Self::masked_under`], each text by `mask`.
+    fn masked_by(
+        self,
+        generation: impl Fn() -> u64,
+        mask: impl Fn(&str) -> Option<String>,
+    ) -> Read {
         let earlier = self
             .held
             .first()
@@ -929,7 +1099,7 @@ impl Taken {
                 .held
                 .into_iter()
                 .map(|(entry, cut_under)| {
-                    let kind = entry.kind.masked();
+                    let kind = entry.kind.masked_with(&mask);
                     let vouched = cut_under.is_none_or(|under| under == generation());
                     Entry {
                         kind: if vouched { kind } else { Kind::Withheld },
@@ -939,6 +1109,7 @@ impl Taken {
                 .collect(),
             earlier,
             from_start: self.from_start,
+            cursor: self.cursor,
         }
     }
 }
@@ -953,6 +1124,8 @@ pub struct Read {
     pub earlier: Option<u64>,
     /// False where older entries were dropped at the bounds.
     pub from_start: bool,
+    /// Where the ring stood as this was taken.
+    pub cursor: Cursor,
 }
 
 /// **Every chat's turn record, as the window holds it.** In memory only.
@@ -962,6 +1135,7 @@ pub struct Turns {
     /// The chats that closed, whose late events are ignored. A chat's number is dealt once in a
     /// launch, so none comes back under one.
     forgotten: HashSet<u32>,
+    followers: Vec<Follower>,
 }
 
 impl fmt::Debug for Turns {
@@ -969,6 +1143,7 @@ impl fmt::Debug for Turns {
         f.debug_struct("Turns")
             .field("rings", &self.rings)
             .field("forgotten", &self.forgotten.len())
+            .field("followers", &self.followers.len())
             .finish()
     }
 }
@@ -996,6 +1171,95 @@ impl Turns {
             *ring = Ring::of(run, passed);
         }
         Some(ring)
+    }
+
+    /// **Hands itself to `keep`, then tells each who follows a chat whose ring moved meanwhile**: the
+    /// one way in for whoever feeds it, so no path that changes an entry can leave a follower
+    /// asleep.
+    pub(super) fn kept(&mut self, keep: impl FnOnce(&mut Self)) {
+        keep(self);
+        self.wake_who_follows();
+    }
+
+    fn wake_who_follows(&mut self) {
+        let Self {
+            rings, followers, ..
+        } = self;
+        followers.retain_mut(|one| {
+            let Some(wakes) = one.wakes.upgrade() else {
+                return false;
+            };
+            let now = rings.get(&one.chat).map(Ring::cursor);
+            if now != one.told_at {
+                one.told_at = now;
+                wakes();
+            }
+            true
+        });
+    }
+
+    /// **`wakes` is called each time chat `chat`'s ring moves, starts afresh or goes**, for as long
+    /// as its owner keeps it. It is not called for what is there already.
+    pub fn wake(&mut self, chat: u32, wakes: &Wakes) {
+        self.followers.push(Follower {
+            chat,
+            wakes: Arc::downgrade(wakes),
+            told_at: self.rings.get(&chat).map(Ring::cursor),
+        });
+    }
+
+    /// **What a reader at `since` of chat `chat`'s ring for run `run` has not read**, to be masked
+    /// once the caller has let go of the ledger: each entry that moved, whole and as it is now, or
+    /// the newest page to start again from where that would not put right what the reader holds.
+    /// None where it holds no ring for that run.
+    ///
+    /// A value learned since the last one was taken starts a new epoch here, as all that was read
+    /// before was masked without it.
+    pub fn take_followed(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&Cursor>,
+    ) -> Option<TakenToFollow> {
+        self.take_followed_under(chat, run, since, crate::secrets::seen::generation())
+    }
+
+    /// [`Self::take_followed`], as though `generation` were what is remembered now.
+    fn take_followed_under(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&Cursor>,
+        generation: u64,
+    ) -> Option<TakenToFollow> {
+        // Not built yet: the tests are seen to fail first (#10351).
+        let since = since.filter(|_| false);
+        let ring = self.rings.get_mut(&chat).filter(|ring| ring.run == run)?;
+        if ring.learned != generation {
+            ring.learned = generation;
+            ring.epoch = new_epoch();
+        }
+        let moved = since
+            .and_then(|since| ring.moved_after(since))
+            .map(|moved| Taken {
+                held: moved
+                    .into_iter()
+                    .map(|held| (held.entry.clone(), held.cut_under))
+                    .collect(),
+                older_held: false,
+                from_start: !ring.dropped,
+                cursor: ring.cursor(),
+            });
+        let starts = moved.is_none();
+        let taken = match moved {
+            Some(moved) => moved,
+            None => self.take(chat, run, Page::Newest)?,
+        };
+        Some(TakenToFollow {
+            starts,
+            taken,
+            learned: generation,
+        })
     }
 
     /// **Keeps `words`, heard of chat `chat` in run `run` at `at`.**
@@ -1182,11 +1446,15 @@ impl Turns {
     /// **Task `old` is now `new`**: the same task, started again under a new number, so how it ends
     /// is still found.
     pub fn task_followed(&mut self, old: u32, new: u32) {
-        for held in self.rings.values_mut().flat_map(|ring| &mut ring.held) {
-            if let Kind::Task { chat, .. } = &mut held.entry.kind
-                && *chat == old
-            {
-                *chat = new;
+        for ring in self.rings.values_mut() {
+            for held in &mut ring.held {
+                if let Kind::Task { chat, .. } = &mut held.entry.kind
+                    && *chat == old
+                {
+                    *chat = new;
+                    ring.count += 1;
+                    held.moved = ring.count;
+                }
             }
         }
     }
@@ -1385,6 +1653,7 @@ impl Turns {
                 .collect(),
             older_held: first > 0,
             from_start: !ring.dropped,
+            cursor: ring.cursor(),
         })
     }
 
@@ -1405,6 +1674,7 @@ impl Turns {
     pub fn forget(&mut self, chat: u32) {
         self.rings.remove(&chat);
         self.forgotten.insert(chat);
+        self.wake_who_follows();
     }
 }
 

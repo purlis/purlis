@@ -7,13 +7,14 @@
  * bottom, and the message each turn ended on.
  *
  * - **It opens at its newest and follows what comes**, as a messaging app does, until you scroll
- *   up; older messages read above leave what you are reading where it was.
+ *   up; older messages read above, and a conversation the computer sends again whole, leave what you
+ *   are reading where it was.
  * - **Every word is the home's, masked before it was sent.** An entry the home could not mask says
  *   so in its place, and one of a kind this phone does not know is left out.
  * - **It draws, and does nothing else**: an ask is answered on its own screen, and a task opens as
  *   the chat it is.
  */
-import { useEffect, useLayoutEffect, useRef, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, type ReactNode, type RefObject } from "react";
 import { ChevronRight, CornerLeftUp, SquareTerminal } from "lucide-react";
 import { ChatText } from "../ChatText";
 import { Button } from "../ui/button/Button";
@@ -26,7 +27,7 @@ import { stateOf, stateSaid } from "./grouped";
 import type { Ask, Chat, Entry, EntryKind, Shown } from "./home";
 import { BeingRead, MAY_HOLD_A_SECRET, NotAnswered, OnTheComputer } from "./Reading";
 import { ago, chatSaid, oneLine, whole } from "./said";
-import type { NotRead, Talk } from "./talk";
+import type { NotRead, Stream, Talk } from "./talk";
 
 /** The word an ask ends on that stopped waiting with no answer. */
 const NO_LONGER_WAITS = "no longer waiting";
@@ -48,7 +49,8 @@ const olderSaid: Record<NotRead, string> = {
     "Earlier messages can't be read now that this chat has ended. Open it on your computer to read them.",
 };
 
-const newerSaid: Record<NotRead, string> = {
+const newerSaid: Record<NotRead | "over", string> = {
+  over: "This chat has ended.",
   failed: "Newer messages couldn't be read: your computer didn't answer.",
   withheld: "Newer messages can't be shown on a phone. Open the chat on your computer.",
   ended:
@@ -225,17 +227,30 @@ function drawn({ at, kind }: Entry, around: Around): Drawn | undefined {
   return undefined;
 }
 
+const rowsOf = (list: HTMLElement | null) => [
+  ...(list?.querySelectorAll<HTMLElement>("[data-entry]") ?? []),
+];
+/** How far below the top of `panel` the row stands. */
+const topIn = (panel: HTMLElement, row: HTMLElement) =>
+  row.getBoundingClientRect().top - panel.getBoundingClientRect().top;
+
 /** How near its end, in px, a conversation is still at its newest. */
 const AT_THE_END = 40;
 
 /**
  * **Where the conversation stands as it grows.** At its newest, it stays there, whatever is said,
  * however tall the composer grows. Scrolled up, it stays where it is: what older messages add
- * above is made up for by hand, since WebKit does not.
+ * above is made up for by hand, since WebKit does not. Sent again whole, it comes back to the entry
+ * that was at the top of the view, which `topRef` names as the new start comes and `backTo` names
+ * until it is drawn.
  */
-function useItsPlace(entries: readonly Entry[] | undefined) {
+function useItsPlace(
+  entries: readonly Entry[] | undefined,
+  backTo: number | undefined,
+  topRef: RefObject<Stream["top"] | undefined>,
+) {
   const list = useRef<HTMLDivElement>(null);
-  const place = useRef({ first: 0, top: 0, fromEnd: 0, atEnd: true });
+  const place = useRef({ first: 0, top: 0, fromEnd: 0, atEnd: true, below: 0, isSought: false });
   const first = entries?.[0]?.id ?? 0;
   const newest = entries?.at(-1);
   // A message you sent takes you to it, wherever you were reading.
@@ -250,17 +265,41 @@ function useItsPlace(entries: readonly Entry[] | undefined) {
     const panel = list.current?.closest<HTMLElement>('[role="tabpanel"]');
     if (panel == null) return;
     const was = place.current;
+    const isHeld = first !== 0 && backTo !== undefined && first <= backTo;
+    // Until the entry is held, no scroll moves the place: the shorter list makes its own.
+    was.isSought = backTo !== undefined && !isHeld;
+    if (was.isSought) return;
+    const back = isHeld
+      ? rowsOf(list.current).find((row) => Number(row.dataset.entry) >= backTo)
+      : undefined;
     if (was.atEnd) panel.scrollTop = panel.scrollHeight;
+    else if (back !== undefined) panel.scrollTop += topIn(panel, back) - was.below;
     else if (first < was.first) panel.scrollTop = panel.scrollHeight - was.fromEnd;
     was.first = first;
     was.fromEnd = panel.scrollHeight - panel.scrollTop;
-  }, [entries, first]);
+  }, [entries, first, backTo]);
+  useEffect(() => {
+    topRef.current = () => {
+      const panel = list.current?.closest<HTMLElement>('[role="tabpanel"]');
+      if (panel == null || place.current.atEnd) return undefined;
+      const row = rowsOf(list.current).find(
+        (one) => topIn(panel, one) + one.getBoundingClientRect().height > 0,
+      );
+      if (row === undefined) return undefined;
+      place.current.below = topIn(panel, row);
+      return Number(row.dataset.entry);
+    };
+    return () => {
+      topRef.current = undefined;
+    };
+  }, [topRef]);
   const isDrawn = entries !== undefined;
   useEffect(() => {
     const panel = list.current?.closest<HTMLElement>('[role="tabpanel"]');
     if (!isDrawn || panel == null) return;
     const scrolled = () => {
       const was = place.current;
+      if (was.isSought) return;
       const { scrollHeight, scrollTop, clientHeight } = panel;
       const isUp = scrollTop < was.top;
       was.top = scrollTop;
@@ -317,11 +356,19 @@ function About({ chat, shown, onChat }: Around) {
 
 export function Conversation({
   talk,
+  topRef,
   onOlder,
   onAgain,
   ...around
-}: Around & { talk: Talk; onOlder: () => void; onAgain: () => void }) {
-  const list = useItsPlace(talk.is === "shown" ? talk.entries : undefined);
+}: Around & {
+  talk: Talk;
+  /** Told which entry the person has scrolled back to, by what it holds while this is drawn. */
+  topRef: RefObject<Stream["top"] | undefined>;
+  onOlder: () => void;
+  onAgain: () => void;
+}) {
+  const has = talk.is === "shown" ? talk : undefined;
+  const list = useItsPlace(has?.entries, has?.place, topRef);
   const { shown } = around;
   if (talk.is === "reading") return <BeingRead what="conversation" />;
   if (talk.is === "failed") return <NotAnswered what="conversation" onAgain={onAgain} />;
@@ -335,7 +382,7 @@ export function Conversation({
       />
     );
   if (talk.is === "withheld") return <OnTheComputer what="conversation" tooLarge={talk.tooLarge} />;
-  const { entries, earlier, fromStart, older, newer } = talk;
+  const { entries, earlier, fromStart, older, newer, isBehind } = talk;
   const olderNotRead = older === "reading" ? undefined : older;
   return (
     <div ref={list} className="phone-talk">
@@ -369,7 +416,7 @@ export function Conversation({
             const one = drawn(entry, around);
             return (
               one !== undefined && (
-                <li key={entry.id} data-by={one.by}>
+                <li key={entry.id} data-by={one.by} data-entry={entry.id}>
                   {one.holds}
                 </li>
               )
@@ -380,7 +427,9 @@ export function Conversation({
       <p role="status" className="phone-line ui-text-secondary">
         {!shown.reached
           ? "Your computer can't be reached. This is the chat as it last was."
-          : newer !== undefined && newerSaid[newer]}
+          : isBehind
+            ? "Reading newer messages…"
+            : newer !== undefined && newerSaid[newer]}
       </p>
     </div>
   );

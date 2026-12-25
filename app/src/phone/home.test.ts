@@ -45,6 +45,7 @@ type Frame = {
     moved: { finished?: Finished; marks?: Marks; chat?: Chat; ask?: Ask; projects?: Project[] };
   };
   screen?: { screen: { shown?: Screen } };
+  conversation?: { shown: { start?: Conversation; moved?: Conversation } };
   read_answer?: { read: { shown?: Shown } & Record<string, unknown> };
 };
 
@@ -236,7 +237,7 @@ describe("the client protocol's recorded frames", () => {
   it("answer a read of a conversation with entries of every kind the phone knows, and no other", () => {
     // Every field of each kind, said once, so the types and these cannot part.
     const kinds: { [K in EntryKind as keyof K]: Required<Record<keyof K[keyof K], true>> } = {
-      sent: { text: true, by: true, act: true, state: true },
+      sent: { text: true, by: true, action: true, state: true },
       asked: { text: true },
       ran: { line: true, exit: true, failed: true },
       answered: { text: true },
@@ -244,20 +245,34 @@ describe("the client protocol's recorded frames", () => {
       task: { chat: true, name: true, ended: true },
       withheld: {},
     };
-    const pages = frames.flatMap((frame) => {
+    const read = frames.flatMap((frame) => {
       const shown = frame.read_answer?.read.shown;
       return shown !== undefined && "conversation" in shown ? [shown.conversation] : [];
     });
+    // And what a home sends of one that is followed.
+    const batches = frames.flatMap(({ conversation }) => {
+      const { start, moved } = conversation?.shown ?? {};
+      return [start, moved].flatMap((one) => (one === undefined ? [] : [one]));
+    });
+    expect(batches.length).toBeGreaterThan(1);
+    const pages = [...read, ...batches];
     const entries = pages.flatMap((page) => page.entries);
     for (const page of pages)
-      expect(unknown(page, { entries: true, earlier: true, from_start: true })).toEqual([]);
+      expect(
+        unknown(page, { entries: true, earlier: true, from_start: true, cursor: true }),
+      ).toEqual([]);
     for (const entry of entries) {
-      expect(unknown(entry, { id: true, at: true, turn: true, kind: true })).toEqual([]);
+      expect(unknown(entry, { id: true, at: true, turn: true, kind: true, at_ms: true })).toEqual(
+        [],
+      );
       const said = Object.entries(entry.kind);
       expect(said.length).toBe(1);
       for (const [kind, one] of said) {
         expect(Object.keys(kinds)).toContain(kind);
-        expect(unknown(one as object, kinds[kind as keyof typeof kinds])).toEqual([]);
+        // `act` is a number no home has ever sent, retired in protocol 1.8 for `action`.
+        const isKnown = (field: string) => !(kind === "sent" && field === "act");
+        const other = unknown(one as object, kinds[kind as keyof typeof kinds]).filter(isKnown);
+        expect(other).toEqual([]);
       }
     }
     const seen = new Set(entries.flatMap((entry) => Object.keys(entry.kind)));

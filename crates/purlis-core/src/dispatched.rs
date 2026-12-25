@@ -805,7 +805,8 @@ pub struct Ledger {
     /// **By chat, its turn record for the run it is in** (ADR 0138, #10143): what was sent
     /// and asked, what it ran and answered, its asks and tasks, masked when kept and again
     /// when read. **In memory only**, and display only: nothing in this ledger reads it. Only
-    /// [`Self::keep_turns`], [`Self::read_turns`] and [`Self::forget`] reach it.
+    /// [`Self::keep_turns`], [`Self::read_turns`], [`Self::follow_turns`] and [`Self::forget`]
+    /// reach it.
     turns: turns::Turns,
 }
 
@@ -1592,13 +1593,24 @@ impl Ledger {
     /// **Hands the turn record to `keep`**, to keep what was heard of a chat (ADR 0138): it
     /// answers nothing back, so nothing in this ledger decides by it.
     pub fn keep_turns(&mut self, keep: impl FnOnce(&mut turns::Turns)) {
-        keep(&mut self.turns);
+        self.turns.kept(keep);
     }
 
     /// **The page `page` of chat `chat`'s turn record for run `run`**, to be masked once this
     /// ledger is let go of ([`turns::Taken::masked`]).
     pub fn read_turns(&self, chat: u32, run: &str, page: turns::Page) -> Option<turns::Taken> {
         self.turns.take(chat, run, page)
+    }
+
+    /// **What a reader at `since` of chat `chat`'s turn record for run `run` has not read**
+    /// (#10351), to be masked once this ledger is let go of ([`turns::TakenToFollow::masked`]).
+    pub fn follow_turns(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&turns::Cursor>,
+    ) -> Option<turns::TakenToFollow> {
+        self.turns.take_followed(chat, run, since)
     }
 
     /// Chat `chat` has closed. `task_of` is its asking chat and its name, where it was a task:

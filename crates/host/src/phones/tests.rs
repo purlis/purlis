@@ -34,6 +34,7 @@ use super::*;
 use crate::standin::StandIns;
 use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
 
+mod follows;
 mod screens;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -130,6 +131,9 @@ impl Record for Log {
             PhoneEvent::Linked { device } => format!("linked {device}"),
             PhoneEvent::Watched { device, chat, run } => {
                 format!("{device} watched {chat} in {run}")
+            }
+            PhoneEvent::Followed { device, chat, run } => {
+                format!("{device} followed {chat} in {run}")
             }
             PhoneEvent::Did {
                 device,
@@ -327,8 +331,13 @@ impl Home {
 
     /// A phone linked under `pace` that speaks client protocol 1.`minor`.
     async fn linked_speaking(&self, pace: Pace, minor: u16) -> OnThePhone {
+        self.linked_over(pace, minor, 1 << 20).await
+    }
+
+    /// [`Self::linked_speaking`], over a link that holds `room` bytes its phone has not read.
+    async fn linked_over(&self, pace: Pace, minor: u16, room: usize) -> OnThePhone {
         let linked = self.admitted(&phone()).expect("a paired phone is admitted");
-        let (ours, theirs) = duplex(1 << 20);
+        let (ours, theirs) = duplex(room);
         let (hear, heard) = Heard::starting();
         let served = tokio::spawn(serving::serve(
             self.host.clone(),
@@ -1595,10 +1604,15 @@ fn a_page_of(count: u64) -> purlis_session_protocol::phones::PhoneRead {
                 kind: PhoneEntryKind::Answered {
                     text: "The token is ***.".into(),
                 },
+                at_ms: Some((1_797_500_000 + id) * 1000),
             })
             .collect(),
         earlier: Some(1),
         from_start: true,
+        cursor: Some(purlis_session_protocol::phones::PhoneChatCursor {
+            epoch: "01J9ZQ4B000000000000000001".into(),
+            count: count + 4,
+        }),
     }
 }
 
@@ -1627,9 +1641,14 @@ async fn a_page_of_a_conversation_is_asked_of_the_window_and_reaches_the_phone_a
                 kind: EntryKind::Answered {
                     text: "The token is ***.".into()
                 },
+                at_ms: Some(1_797_500_001_000),
             }],
             earlier: Some(1),
             from_start: true,
+            cursor: Some(purlis_client_protocol::ChatCursor {
+                epoch: "01J9ZQ4B000000000000000001".into(),
+                count: 5,
+            }),
         })
     );
     assert_eq!(handed.what, PhoneReads::Conversation);

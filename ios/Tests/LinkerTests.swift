@@ -189,4 +189,21 @@ final class LinkerTests: XCTestCase {
         XCTAssertEqual(replaced.version, 8)
         XCTAssertEqual(replaced.said?["is"] as? String, "ended")
     }
+
+    func testAConversationFollowedWithNoLinkWaitsForOneAndEndsWithItsPairing() async throws {
+        _ = try paired()
+        let linker = linker()
+        linker.start()
+        let first = linker.converse(chat: "c1", since: nil)
+        // Another takes its place, and what still reads the first hears that it ended.
+        let second = linker.converse(chat: "c1", since: #"{"epoch":"e","count":3}"#)
+        XCTAssertNotEqual(first, second)
+        let replaced = await linker.nextOf(follow: first, after: 7)
+        XCTAssertEqual(replaced.version, 8)
+        XCTAssertEqual(replaced.said.map { $0["is"] as? String }, ["ended"])
+
+        _ = await linker.removeThisPhone(Self.home)
+        let over = await linker.nextOf(follow: second, after: 0)
+        XCTAssertEqual(over.said.map { $0["is"] as? String }, ["ended"])
+    }
 }

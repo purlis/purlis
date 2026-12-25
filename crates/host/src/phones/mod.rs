@@ -62,7 +62,27 @@ const REFUSALS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// of a terminal.
 pub(crate) const MOST_LOOKS: u32 = 30;
 
+/// When each phone's minute began, and how many it has had in it, by its device id.
+type Paced = HashMap<String, (Instant, u32)>;
+
+/// Whether `device` has had fewer than `most` in this minute, and one more now where it has.
+fn may_once_more(paced: &Mutex<Paced>, device: &str, most: u32) -> bool {
+    let now = Instant::now();
+    let mut paced = paced.lock().unwrap_or_else(PoisonError::into_inner);
+    paced.retain(|_, (began, _)| now.duration_since(*began) < LOOKS_EVERY);
+    let (_, count) = paced.entry(device.to_owned()).or_insert((now, 0));
+    let may = *count < most;
+    if may {
+        *count += 1;
+    }
+    may
+}
+
 const LOOKS_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// The most conversations one phone begins to follow in each [`LOOKS_EVERY`], over all its links
+/// (#10351): one for each chat opened, and one for each link that came back.
+pub(crate) const MOST_FOLLOWS: u32 = 60;
 
 /// The longest a phone's snooze holds, in seconds (#9757): a week, well past the window's own
 /// longest, until tomorrow at 09:00. A later time a phone gives is kept as this.
@@ -145,7 +165,9 @@ pub(crate) struct Phones {
     /// The refusals of each phone.
     refusals: Mutex<HashMap<String, Refusals>>,
     /// When the minute each phone looks at screens in began, and how many it has looked at.
-    looks: Mutex<HashMap<String, (Instant, u32)>>,
+    looks: Mutex<Paced>,
+    /// The same, of the conversations it began to follow.
+    follows: Mutex<Paced>,
     /// What every phone is shown, and its revisions.
     pub(crate) view: Mutex<view::View>,
 }
@@ -217,6 +239,7 @@ impl Phones {
             }),
             refusals: Mutex::default(),
             looks: Mutex::default(),
+            follows: Mutex::default(),
             view: Mutex::default(),
         }
     }
@@ -445,13 +468,13 @@ impl Phones {
     /// **Whether the phone `device` may look at one more screen now**, which it then has: no more
     /// than [`MOST_LOOKS`] in a minute, whatever links it asks on.
     pub(crate) fn may_look(&self, device: &str) -> bool {
-        let now = Instant::now();
-        let mut looks = self.looks.lock().unwrap_or_else(PoisonError::into_inner);
-        looks.retain(|_, (began, _)| now.duration_since(*began) < LOOKS_EVERY);
-        let (_, count) = looks.entry(device.to_owned()).or_insert((now, 0));
-        let may = *count < MOST_LOOKS;
-        *count += u32::from(may);
-        may
+        may_once_more(&self.looks, device, MOST_LOOKS)
+    }
+
+    /// **Whether the phone `device` may begin to follow one more conversation now**, which it then
+    /// has: no more than [`MOST_FOLLOWS`] in a minute, whatever links it asks on.
+    pub(crate) fn may_follow(&self, device: &str) -> bool {
+        may_once_more(&self.follows, device, MOST_FOLLOWS)
     }
 
     fn write(&self, phones: &[PhoneRecord]) -> Result<(), String> {

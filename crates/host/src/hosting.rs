@@ -52,6 +52,8 @@
 //! window is gone for a
 //! moment; the window's own stop, or every window letting go of the project, ends it.
 
+mod of_phone_feeds;
+mod of_phone_follows;
 mod of_phone_reads;
 mod of_phone_screens;
 mod of_phone_starts;
@@ -92,8 +94,8 @@ use crate::recording::{Ended, Record, RecordsNothing, Stopped};
 use crate::serving::Window;
 
 #[cfg(test)]
-pub(crate) use of_phone_screens::SILENT_FOR;
-pub(crate) use of_phone_screens::Watching;
+pub(crate) use of_phone_feeds::SILENT_FOR;
+pub(crate) use of_phone_feeds::Watching;
 
 /// A start, as the host hands it to its [`Compose`]: the project it is in, the number the chat
 /// was dealt there, and what the client asked for.
@@ -800,8 +802,8 @@ struct State {
     phone_reads: of_phone_reads::Reads,
     /// The chats phones start, handed to a window (#9914).
     phone_starts: of_phone_starts::Starts,
-    /// The screens phones watch (#9918).
-    phone_screens: of_phone_screens::Watches,
+    /// The screens phones watch (#9918) and the conversations they follow (#10351).
+    phone_feeds: of_phone_feeds::PhoneFeeds,
     /// The window that started this host, if one did.
     window: Option<Window>,
     /// Each project being saved, at the place it is held: one saver each (#2002, #2178).
@@ -850,6 +852,8 @@ struct Subscriber {
     /// Whether its link shows a phone a chat's screen, and reads its history (1.124, #9918): a
     /// window's.
     screens: bool,
+    /// Whether its link sends a phone the conversation it follows (1.127, #10351): a window's.
+    follows: bool,
     /// Whether its link is told whether the person is at a phone (1.120, #9757): a window's.
     at_a_phone: bool,
     /// Whether its link keeps a phone's mark of an ask (1.120, #9757): a window's.
@@ -2357,7 +2361,7 @@ impl Hosting {
         ]);
         let action = once.action.clone();
         let outcome = self
-            .worked_once(action, words, move |mut working, words| async move {
+            .worked_once(action, words, None, move |mut working, words| async move {
                 let came_to = working
                     .carry_an_answer_through(&by, &chat, &ask, &answer, &once, &words)
                     .await;
@@ -2370,7 +2374,14 @@ impl Hosting {
     /// **Has `work` done for `action` once at a time**, whether or not whoever asked waits: the
     /// same action sent again meanwhile is told what the first comes to, and another under its id
     /// is refused.
-    async fn worked_once<F, W>(&self, action: String, words: String, work: F) -> AskOutcome
+    /// `kept` is told once the action is on disk, where this is the first time it is worked on.
+    async fn worked_once<F, W>(
+        &self,
+        action: String,
+        words: String,
+        kept: Option<tokio::sync::oneshot::Sender<()>>,
+        work: F,
+    ) -> AskOutcome
     where
         F: FnOnce(AtWork, String) -> W + Send + 'static,
         W: Future<Output = (AtWork, AskOutcome)> + Send + 'static,
@@ -2386,6 +2397,7 @@ impl Hosting {
                     action,
                     taken: None,
                     fresh: false,
+                    kept,
                 };
                 tokio::spawn(async move {
                     let (working, came_to) = work(working, words).await;
@@ -3250,8 +3262,9 @@ impl Hosting {
                     hosted.ended = true;
                     hosted.exit = Some(exit.clone());
                 }
-                // A phone that watches its screen is told it is there no more (#9918).
-                state.phone_screens.program_ended(&ended);
+                // A phone that watches its screen is told it is there no more (#9918), and one
+                // that follows its conversation, behind its last words (#10351).
+                state.phone_feeds.program_ended(&ended);
                 // A program's end is the moment its work is done: its project's saver hears it.
                 if let Some(saving) = state.saving.get(&at) {
                     saving.poke(Poke::ProgramEnded);
@@ -5068,6 +5081,10 @@ impl Hosting {
 impl session::Host for Hosting {
     /// Said in this host's log where it came late (#6437).
     fn answered(&self, word: &'static str, waited: Duration, ran: Duration) {
+        // A batch of a conversation is answered once a phone's link took it, however long that is.
+        if word == "phone_conversation" {
+            return;
+        }
         crate::lateness::say_if_late(word, waited, ran);
     }
 
@@ -5482,6 +5499,10 @@ impl session::Host for Hosting {
             Command::PhoneScreen { watch, screen } => {
                 self.phone_screen(link_of(peer), watch, screen)
             }
+            Command::PhoneConversation { follow, shown } => {
+                self.phone_conversation(link_of(peer), follow, shown).await
+            }
+            Command::ForgetPhoneConversations {} => self.forget_phone_conversations().await,
             Command::PhoneMarked { question, outcome } => {
                 self.state()
                     .phone_reads
@@ -5604,8 +5625,9 @@ impl session::Host for Hosting {
             state.phone_reads.link_gone(link_of(peer));
             // A chat it was starting for a phone: it says that end on its next link (#9914).
             state.phone_starts.link_gone(link_of(peer), Instant::now());
-            // A screen it showed a phone: nothing shows it now (#9918).
-            state.phone_screens.link_gone(link_of(peer));
+            // A screen it showed a phone, and a conversation: nothing sends them now (#9918,
+            // #10351).
+            state.phone_feeds.link_gone(link_of(peer));
         }
         self.grades_of_a_link_gone(link_of(peer));
         // The last window going: what ends with its window ends first, and is gone before its
@@ -5677,6 +5699,8 @@ impl session::Host for Hosting {
                 converses: peer.version() >= session::READS_CONVERSATIONS
                     && peer.scope().may(Power::HoldAsks),
                 screens: peer.version() >= session::SHOWS_SCREENS
+                    && peer.scope().may(Power::HoldAsks),
+                follows: peer.version() >= session::FOLLOWS_CONVERSATIONS
                     && peer.scope().may(Power::HoldAsks),
                 at_a_phone: peer.version() >= session::TELLS_AT_A_PHONE
                     && peer.scope().may(Power::Phones),
@@ -6224,6 +6248,8 @@ struct AtWork {
     taken: Option<(String, String)>,
     /// Whether this is the first this host hears of it: not one whose outcome it had kept.
     fresh: bool,
+    /// Whom to tell that its id is on disk, so it is not done twice (#10351).
+    kept: Option<tokio::sync::oneshot::Sender<()>>,
 }
 
 impl Drop for AtWork {
@@ -6264,9 +6290,10 @@ impl AtWork {
         .await;
     }
 
-    /// Writes that work on `named` begins, durably and off the runtime.
+    /// Writes that work on `named` begins, durably and off the runtime, and tells whoever waits for
+    /// that.
     async fn begin(
-        &self,
+        &mut self,
         named: Named<'_>,
         now: u64,
     ) -> Result<std::io::Result<Known>, tokio::task::JoinError> {
@@ -6276,7 +6303,7 @@ impl AtWork {
             named.by.to_owned(),
             named.words.to_owned(),
         );
-        tokio::task::spawn_blocking(move || {
+        let begun = tokio::task::spawn_blocking(move || {
             let named = Named {
                 action: &action,
                 by: &by,
@@ -6284,7 +6311,13 @@ impl AtWork {
             };
             answers.begin(named, now)
         })
-        .await
+        .await;
+        if matches!(begun, Ok(Ok(Known::New)))
+            && let Some(kept) = self.kept.take()
+        {
+            let _ = kept.send(());
+        }
+        begun
     }
 
     /// What `answer` comes to: its id is this call's alone to work on.
@@ -6456,6 +6489,7 @@ mod an_answer_at_work {
             action: once.action.clone(),
             taken: Some(("P".into(), "A".into())),
             fresh: true,
+            kept: None,
         };
 
         let ended = tokio::spawn(async move {

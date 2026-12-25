@@ -580,9 +580,11 @@ fn conversation(held: &Held, chat: u32, run: &str, page: Option<PhonePage>) -> P
             entries: Vec::new(),
             earlier: None,
             from_start: began_here,
+            cursor: None,
         };
     };
     PhoneRead::Conversation {
+        cursor: Some(crate::phonefollows::cursor_told(&read.cursor)),
         entries: read.entries.into_iter().map(entry).collect(),
         earlier: read.earlier,
         from_start: began_here && read.from_start,
@@ -590,21 +592,23 @@ fn conversation(held: &Held, chat: u32, run: &str, page: Option<PhonePage>) -> P
 }
 
 /// One entry of a turn record, already masked, as the session protocol says it.
-fn entry(entry: turns::Entry) -> PhoneEntry {
+pub(crate) fn entry(entry: turns::Entry) -> PhoneEntry {
     PhoneEntry {
         id: entry.id,
-        at: entry.at,
+        at: entry.at / 1000,
+        at_ms: Some(entry.at),
         turn: (entry.turn > 0).then_some(entry.turn),
         kind: match entry.kind {
             turns::Kind::Sent {
                 text,
                 by,
-                act,
+                action,
                 state,
             } => PhoneEntryKind::Sent {
                 text,
                 from_a_phone: by == turns::SentBy::Phone,
-                act,
+                act: None,
+                action,
                 delivered: state == turns::Delivery::Delivered,
             },
             turns::Kind::Asked { text } => PhoneEntryKind::Asked { text },
@@ -1394,7 +1398,7 @@ mod tests {
             record.turn_began(lead, "R1");
             for at in 2..=60 {
                 let said = answered(format!("{at}: used {value}."));
-                record.keep(lead, "R1", at, turns::Masked::of(said));
+                record.keep(lead, "R1", at * 1000, turns::Masked::of(said));
             }
         });
         purlis_core::secrets::seen::remember(&value);
@@ -1403,6 +1407,7 @@ mod tests {
                 entries,
                 earlier,
                 from_start,
+                ..
             } => (entries, earlier, from_start),
             other => panic!("{other:?}"),
         };
@@ -1435,6 +1440,7 @@ mod tests {
                 entries: Vec::new(),
                 earlier: None,
                 from_start,
+                cursor: None,
             },
             "a run nothing was heard of yet has an empty one"
         );

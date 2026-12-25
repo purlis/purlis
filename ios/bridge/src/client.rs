@@ -33,8 +33,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use purlis_client_protocol::{
-    self as protocol, Act, Acted, Cursor, Doing, Follow, FromClient, FromHome, Moved, Outcome,
-    PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot, signed,
+    self as protocol, Act, Acted, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
+    FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot,
+    signed,
 };
 use zeroize::Zeroizing;
 
@@ -99,6 +100,12 @@ pub enum ClientEvent {
     /// The screen the page watches, as it is now, as the page's `ScreenSaid` in JSON: in place of
     /// the one before. Never one of a watch that ended.
     Screen { screen: String },
+    /// What the conversation the page follows says next, as the page's `FollowSaid` in JSON: each
+    /// matters, and they come in order. Never one of a follow that ended.
+    Conversation { said: String },
+    /// Every conversation the page keeps, but the one it follows, is let go of: the home learned a
+    /// value to mask, or began to show itself afresh.
+    Forget,
     /// The link ended, and why. Nothing more is read of it.
     Ended { why: LinkEnded },
     /// What is kept for the day moved: Swift writes `kept` where it outlives the app, and hands
@@ -129,6 +136,11 @@ impl std::fmt::Debug for ClientEvent {
                 .debug_struct("Screen")
                 .field("screen", &screen.len())
                 .finish(),
+            Self::Conversation { said } => f
+                .debug_struct("Conversation")
+                .field("said", &said.len())
+                .finish(),
+            Self::Forget => f.write_str("Forget"),
             Self::Ended { why } => f.debug_struct("Ended").field("why", why).finish(),
             Self::Kept { kept, answers } => f
                 .debug_struct("Kept")
@@ -260,6 +272,17 @@ struct Connection {
     sent: HashMap<u64, String>,
     /// The id of the one screen watched on it. It goes with the link, and no other takes it up.
     watching: Option<u64>,
+    /// The id the conversation followed was asked for as on it, once it was.
+    following: Option<u64>,
+}
+
+/// **The one conversation the page follows** (#10351), over every link until the page follows it no
+/// more or the home ends it.
+struct Chased {
+    chat: String,
+    run: String,
+    /// How far the page has been given it: none has nothing.
+    since: Option<ChatCursor>,
 }
 
 /// An action sent, or to be sent, until its outcome comes.
@@ -307,6 +330,7 @@ struct State {
     /// How many reads were asked for.
     asked: u64,
     reading: Vec<Waiting>,
+    followed: Option<Chased>,
 }
 
 /// **This phone's client of one home.**
@@ -354,6 +378,7 @@ impl Client {
                 kept_moved: false,
                 asked: 0,
                 reading: Vec::new(),
+                followed: None,
             }),
         }))
     }
@@ -433,6 +458,7 @@ impl Client {
             next: 0,
             sent: HashMap::new(),
             watching: None,
+            following: None,
         });
         for pending in &mut state.pending {
             pending.sent = false;
@@ -559,6 +585,48 @@ impl Client {
         let mut state = self.state();
         let mut step = ClientStep::default();
         state.stop_watching(&mut step);
+        step
+    }
+
+    /// **Follows the conversation of the chat `chat`** (`docs/phone-follow.md`), in the run the home
+    /// last showed it in, in place of any followed before, and from `since`, the protocol's
+    /// `ChatCursor` in JSON, where the page holds some of it. What it says comes as `Conversation`,
+    /// in this step or a later one, on this link and each after it. Where it can't be followed, this
+    /// step says so, and the page reads it by page.
+    pub fn follow(&self, chat: String, since: Option<String>) -> ClientStep {
+        let mut state = self.state();
+        let mut step = ClientStep::default();
+        state.stop_following(&mut step);
+        let run = state
+            .view
+            .as_ref()
+            .and_then(|view| view.chats.iter().find(|one| one.chat == chat))
+            .and_then(|one| one.run.clone());
+        let Some(run) = run else {
+            step.events.push(refused_to_follow());
+            return step;
+        };
+        state.followed = Some(Chased {
+            chat,
+            run,
+            // One this cannot read is none: the home sends the newest page.
+            since: since.and_then(|since| serde_json::from_str(&since).ok()),
+        });
+        let has_said_hello = state
+            .connection
+            .as_ref()
+            .is_some_and(|connection| matches!(connection.inside, Inside::Frames));
+        if has_said_hello && state.ask_to_follow(&mut step).is_err() {
+            state.end(&mut step, LinkEnded::NotUnderstood);
+        }
+        step
+    }
+
+    /// **Follows no conversation any more.** Nothing where none is followed.
+    pub fn unfollow(&self) -> ClientStep {
+        let mut state = self.state();
+        let mut step = ClientStep::default();
+        state.stop_following(&mut step);
         step
     }
 }
@@ -887,6 +955,49 @@ impl State {
         }
     }
 
+    /// **Sends the follow of the conversation the page follows**, where it follows one, on the link
+    /// whose home said its version. A home before 1.8 cannot read the frame at all, and would end
+    /// the link, so the page is told to read by page.
+    fn ask_to_follow(&mut self, step: &mut ClientStep) -> Result<(), LinkEnded> {
+        let (Some(followed), Some(connection)) = (&self.followed, self.connection.as_mut()) else {
+            return Ok(());
+        };
+        // Not built yet: the tests are seen to fail first (#10351).
+        if cfg!(not(any())) || (protocol::VERSION.0, connection.minor) < protocol::FOLLOWS {
+            self.followed = None;
+            step.events.push(refused_to_follow());
+            return Ok(());
+        }
+        connection.next += 1;
+        let id = connection.next;
+        connection.following = Some(id);
+        let frame = framed_u32(&FromClient::FollowChat {
+            id,
+            chat: followed.chat.clone(),
+            run: followed.run.clone(),
+            since: followed.since.clone(),
+        })?;
+        self.say_inside(&frame, step)
+    }
+
+    /// Tells the home that the conversation followed is followed no more, where one is.
+    fn stop_following(&mut self, step: &mut ClientStep) {
+        self.followed = None;
+        let Some(id) = self
+            .connection
+            .as_mut()
+            .and_then(|connection| connection.following.take())
+        else {
+            return;
+        };
+        let sent = framed_u32(&FromClient::UnfollowChat { id })
+            .ok()
+            .is_some_and(|frame| self.say_inside(&frame, step).is_ok());
+        if !sent {
+            self.end(step, LinkEnded::NotUnderstood);
+        }
+    }
+
     /// Ends the link open now, saying why. A home that no longer knows this phone takes no
     /// action of it, so nothing waits for one: each is told so, and nothing is kept.
     fn end(&mut self, step: &mut ClientStep, why: LinkEnded) {
@@ -1144,6 +1255,8 @@ impl State {
                     let follow = FromClient::Follow(Follow { since });
                     let said = framed_u32(&follow)?;
                     self.say_inside(&said, step)?;
+                    // With it, and not after its answer: one round trip brings both back.
+                    self.ask_to_follow(step)?;
                 }
                 Inside::Frames => {
                     let Some(frame) = frame_u32(&mut connection.read)? else {
@@ -1161,6 +1274,14 @@ impl State {
     fn took(&mut self, said: FromHome, now: Instant, step: &mut ClientStep) {
         match said {
             FromHome::Snapshot(snapshot) => {
+                // The home could not go on from what this phone had, so nor may what it kept. An
+                // older home has no word for it, and none is made up.
+                let forgets = self.connection.as_ref().is_some_and(|connection| {
+                    (protocol::VERSION.0, connection.minor) >= protocol::FOLLOWS
+                });
+                if forgets {
+                    step.events.push(ClientEvent::Forget);
+                }
                 self.view = Some(*snapshot);
                 self.viewed(now, step);
             }
@@ -1194,6 +1315,7 @@ impl State {
                         .asks
                         .retain(|one| !(one.ask == ask && one.project == project)),
                     Moved::Nothing {} => {}
+                    Moved::ForgetConversations {} => step.events.push(ClientEvent::Forget),
                     Moved::Finished(finished) => {
                         view.finished.retain(|one| one.chat != finished.chat);
                         view.finished.push(*finished);
@@ -1239,6 +1361,35 @@ impl State {
                 step.events.push(ClientEvent::Read {
                     read: waiting.read,
                     answer: for_the_page(waiting.what, *read),
+                });
+            }
+            // The action is kept there, and `acted` will say what it came to: a retry is sent
+            // under the same id, so nothing here waits on this.
+            FromHome::Taken { .. } => {}
+            FromHome::Conversation { id, shown, .. } => {
+                let Some(connection) = self.connection.as_mut() else {
+                    return;
+                };
+                // One of a follow that ended, on its way as it did, is nobody's.
+                if connection.following != Some(id) {
+                    return;
+                }
+                let since = match &*shown {
+                    Followed::Start { cursor, .. } | Followed::Moved { cursor, .. } => {
+                        Some(cursor.clone())
+                    }
+                    Followed::OpenOnYourComputer {} => None,
+                    Followed::Refused { .. } | Followed::Gone {} => {
+                        connection.following = None;
+                        self.followed = None;
+                        None
+                    }
+                };
+                if let Some(followed) = self.followed.as_mut() {
+                    followed.since = since;
+                }
+                step.events.push(ClientEvent::Conversation {
+                    said: conversation_for_the_page(*shown),
                 });
             }
             FromHome::Screen { id, screen, .. } => {
@@ -1456,10 +1607,14 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             entries,
             earlier,
             from_start,
+            cursor,
         }) if what == Reads::Conversation => {
             let mut shown = serde_json::json!({ "entries": entries, "from_start": from_start });
             if let Some(earlier) = earlier {
                 shown["earlier"] = earlier.into();
+            }
+            if let Some(cursor) = cursor {
+                shown["cursor"] = serde_json::json!(cursor);
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
@@ -1501,6 +1656,41 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
         ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
         ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
         ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
+    }
+}
+
+/// The page's `FollowSaid` of a conversation it can't follow, and reads by page.
+const FOLLOW_REFUSED: &str = r#"{"is":"refused"}"#;
+
+fn refused_to_follow() -> ClientEvent {
+    ClientEvent::Conversation {
+        said: FOLLOW_REFUSED.to_owned(),
+    }
+}
+
+/// **What the home said of a conversation followed is to the page**: its `FollowSaid`, in JSON.
+fn conversation_for_the_page(shown: Followed) -> String {
+    match shown {
+        Followed::Start {
+            cursor,
+            entries,
+            earlier,
+            from_start,
+        } => {
+            let mut said = serde_json::json!({
+                "is": "start", "cursor": cursor, "entries": entries, "from_start": from_start,
+            });
+            if let Some(earlier) = earlier {
+                said["earlier"] = earlier.into();
+            }
+            said.to_string()
+        }
+        Followed::Moved { cursor, entries } => {
+            serde_json::json!({ "is": "moved", "cursor": cursor, "entries": entries }).to_string()
+        }
+        Followed::OpenOnYourComputer {} => r#"{"is":"withheld"}"#.to_owned(),
+        Followed::Refused { .. } => FOLLOW_REFUSED.to_owned(),
+        Followed::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }
 }
 
