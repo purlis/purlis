@@ -1754,7 +1754,7 @@ pub enum Ask {
     VaultReadHere(VaultReadHereAsk),
     /// **A value a `purlis` command read from a vault, or stored in one, in this chat** (#9917,
     /// [`crate::secrets::tells`]). The app masks it in what a phone is shown
-    /// ([`crate::secrets::seen::tell`]), and keeps nothing else of it. It answers
+    /// ([`crate::secrets::seen::Teller`]), and keeps nothing else of it. It answers
     /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
     /// for a record's reason: all it can do is mask more on a phone.
     VaultValueRead(VaultValueReadAsk),

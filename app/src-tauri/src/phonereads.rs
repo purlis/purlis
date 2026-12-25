@@ -459,20 +459,27 @@ fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed
 /// **The finished chats of `waiting`, newest first**: each with the first line of what it said,
 /// masked.
 fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<ChatFinished> {
+    // Masked before anything is held.
+    let until = Instant::now() + MOST_LIST_TIME;
+    let waiting: Vec<(Waiting, Option<String>)> = waiting
+        .into_iter()
+        .map(|one| {
+            let says = first_line_masked(&one.said, until);
+            (one, says)
+        })
+        .collect();
     let mut seen = first_seen
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     let mut still = HashMap::new();
-    let until = Instant::now() + MOST_LIST_TIME;
     let mut finished: Vec<ChatFinished> = waiting
         .into_iter()
-        .map(|one| {
+        .map(|(one, says)| {
             let at = match seen.get(&one.chat) {
                 Some((was, at)) if *was == one.said => *at,
                 _ => now,
             };
-            let says = first_line_masked(&one.said, until);
             still.insert(one.chat, (one.said, at));
             ChatFinished {
                 chat: one.chat,
@@ -1325,7 +1332,7 @@ mod tests {
     #[test]
     fn a_value_a_command_read_in_a_chat_is_masked_in_what_a_phone_reads() {
         use purlis_core::hookwire::{Answer, VaultValueReadAsk};
-        let (_dir, held, lead, _task) = two_chats();
+        let (_dir, held, lead, task) = two_chats();
         // Built from parts so no line of this file holds the value whole.
         let value = format!("{}-{}", "Hn4told", "by-its-command-9w");
         answered(&held, lead, &format!("It is {value}, as asked."));
@@ -1349,6 +1356,11 @@ mod tests {
         for refused in ["q7z", "      ", &"x".repeat(1 << 20)] {
             assert!(matches!(tells(lead, refused), Answer::No { .. }));
         }
+        // Once a chat is closed, what it told is no open chat's.
+        assert!(matches!(tells(task, &value), Answer::Said { .. }));
+        assert!(held.values_told().has(task));
+        let _ = held.close_chat(task);
+        assert!(!held.values_told().has(task) && held.values_told().has(lead));
     }
 
     #[test]

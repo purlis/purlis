@@ -28,6 +28,7 @@ use purlis_session_protocol::session::{self, Answer, Command};
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
 use purlis_core::harness::hooked::HookAsks;
 use purlis_core::harness::model::{Action, Choice, ChoiceKind, ChoiceScope, Risk};
+use purlis_core::secrets::{forphone, seen};
 
 /// How long the host has to take a project's asks.
 const TAKEN_WITHIN: Duration = Duration::from_secs(5);
@@ -164,6 +165,8 @@ pub(crate) struct AsksInTheHost {
     summary_given: Mutex<Option<(PhoneSummary, std::time::Instant)>>,
     /// Whether the host said a phone is paired, and when it said so.
     paired: Mutex<Option<(bool, std::time::Instant)>>,
+    /// What has the asks given again as this process learns a value to mask in them (#9917).
+    learned: Mutex<Option<seen::Remembered>>,
 }
 
 impl AsksInTheHost {
@@ -234,7 +237,16 @@ impl AsksInTheHost {
                 }
             });
         match started {
-            Ok(_) => *moved = Some(tell),
+            Ok(_) => {
+                let given_again: seen::Remembered = {
+                    let tell = Mutex::new(tell.clone());
+                    Arc::new(move || {
+                        let _ = lock(&tell).send(());
+                    })
+                };
+                *lock(&self.learned) = Some(given_again);
+                *moved = Some(tell);
+            }
             Err(why) => tracing::warn!(
                 "purlis: this project's asks were not given to the session host: {why}"
             ),
@@ -625,6 +637,7 @@ pub(crate) fn may_carry(
 fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> Option<AskShown> {
     let whole = shown_whole(&raised);
     let ask = raised.id.to_string();
+    let whole_text = raised.ask.action.said();
     // When it was raised is in its id, so it is the same each time the ask is given.
     let since = purlis_core::eventlog::written_at_ms(&ask).map(|at| at / 1000);
     let ends = since
@@ -638,7 +651,7 @@ fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> O
         .map(|option| AskChoice {
             id: option.id.clone(),
             // The harness's words, masked and drawn inertly as the ask's own line is.
-            label: crate::asking::said_inertly(&option.label),
+            label: masked_for_a_client(&crate::asking::said_inertly(&option.label), &option.label),
             allows: option.kind == ChoiceKind::Allow,
             in_the_window: in_the_window(option, whole),
         })
@@ -649,9 +662,9 @@ fn one(raised: Raised, timed_out: bool, chain: &dyn Fn(u32) -> Vec<String>) -> O
         chat: drawn.session,
         chain: chain(drawn.session)
             .iter()
-            .map(|name| crate::asking::said_inertly(name))
+            .map(|name| masked_for_a_client(&crate::asking::said_inertly(name), name))
             .collect(),
-        says: drawn.says,
+        says: masked_for_a_client(&drawn.says, &whole_text),
         choices,
         risk: risk_said(risk).map(str::to_owned),
         since,
@@ -667,13 +680,42 @@ fn in_the_window(option: &Choice, whole: bool) -> bool {
     option.scope != ChoiceScope::Once || (option.kind == ChoiceKind::Allow && !whole)
 }
 
-/// Whether the ask's one line is the whole of the command it would run: not cut, put on one
-/// line, masked or escaped.
+/// The most of an ask's text that is looked through for a told value: an ask shows one line of it.
+const LOOKED_THROUGH: usize = 8 * 1024;
+
+/// **`line`, which an ask shows of `text`, as a client other than this window is shown it**: with
+/// each value a chat told masked too ([`seen::found_for_a_phone`]), and a mask alone where one that
+/// `text` holds may still stand on it in part. What this window draws is not changed.
+fn masked_for_a_client(line: &str, text: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut at = 0;
+    for span in seen::found_in(line) {
+        out.push_str(&line[at..span.start]);
+        out.push_str(forphone::MASK);
+        at = span.end;
+    }
+    out.push_str(&line[at..]);
+    let text = &text[..text.floor_char_boundary(LOOKED_THROUGH)];
+    let cut = line.ends_with('…');
+    let still = seen::found_in(text).into_iter().any(|span| {
+        let held = text[span].split_whitespace().collect::<Vec<_>>().join(" ");
+        cut || (!held.is_empty() && out.contains(&crate::asking::said_inertly(&held)))
+    });
+    if still {
+        forphone::MASK.to_owned()
+    } else {
+        out
+    }
+}
+
+/// Whether the ask's one line is the whole of the command it would run, as every client is shown
+/// it: not cut, put on one line, masked or escaped.
 fn shown_whole(raised: &Raised) -> bool {
     let said = raised.ask.action.said();
     matches!(raised.ask.action, Action::Command { .. })
         && raised.ask.summary.as_str() == said
         && crate::asking::said_inertly(&said) == said
+        && seen::found_in(&said).is_empty()
 }
 
 fn risk_said(risk: Risk) -> Option<&'static str> {

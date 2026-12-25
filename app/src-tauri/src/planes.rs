@@ -552,7 +552,7 @@ pub struct Held {
     /// Each open chat's Chat state and when it came into it, as the window's page worked them
     /// out and told them for a phone (#10130). In memory only.
     shown_for_phones: crate::phonereads::ShownByThePage,
-    /// How many vault values each chat's own commands told this window of (#9917).
+    /// The vault values each open chat's own commands told this window of (#9917).
     values_told: crate::vaults::ValuesTold,
     /// The window, each time a hibernated chat's unsent text changes (SC-4d, #7633).
     hibernation_told: crate::hibernation::Teller,
@@ -1300,7 +1300,7 @@ impl Held {
         &self.shown_for_phones
     }
 
-    /// How many vault values each chat's own commands told this window of (#9917).
+    /// The vault values each open chat's own commands told this window of (#9917).
     pub(crate) fn values_told(&self) -> &crate::vaults::ValuesTold {
         &self.values_told
     }
@@ -2310,6 +2310,7 @@ impl Held {
         // a chat started again in its place is marked afresh.
         self.held_dispatches.forget(session);
         self.task_modes.forget(session);
+        // What its commands told this window of makes room for what the others tell (#9917).
         // And when it last moved, which `purlis.chats` says (#6235).
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).
@@ -3013,6 +3014,8 @@ impl Held {
         // And the places the person refused it to move its work to (#4862), so a restart
         // doesn't ask them again.
         self.runner_dispatches.followed(session, started);
+        // And the vault values its commands told this window of (#9917).
+        self.values_told.followed(session, started);
     }
 
     /// A chat `session` handed work to, shown as `from`, has reported back to it, and the

@@ -118,7 +118,7 @@ fn a_value_is_printed_in_a_chat_once_the_app_took_it_and_not_where_it_did_not() 
         assert_eq!((code, printed), (1, String::new()));
         let said = rec.said();
         assert!(
-            said.contains("Try again") && !said.contains(TOKEN),
+            said.contains("not printed") && !said.contains(TOKEN),
             "{said}"
         );
     }

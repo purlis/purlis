@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A value a `purlis` command reads from a vault in a chat is told to the app** (#9917), which
-//! masks it in what a phone is shown of a chat ([`super::seen::tell`]).
+//! masks it in what a phone is shown of a chat ([`super::seen::Teller`]).
 //!
 //! **Over the chat's own hook socket and nothing else** ([`crate::hookwire::Ask::VaultValueRead`]):
 //! a socket only this user reaches, on a line that carries the chat's token. The value goes and
@@ -10,7 +10,7 @@
 //! holds. It is never spooled, logged or kept: the app makes its own digests of it and lets it go.
 //!
 //! **Told as it is read, and printed only once it was taken** ([`before_it_is_printed`]): `purlis
-//! secret get --reveal` in a chat says to try again where the app did not take the value. A command
+//! secret get --reveal` in a chat says why where the app did not take the value. A command
 //! that hands a value on without printing it goes on either way, and never waits for longer than
 //! [`A_VALUE_IS_TOLD_WITHIN`].
 
@@ -50,14 +50,14 @@ pub(super) fn the_app(ctx: &Ctx, value: &str) -> Told {
         return Told::NotToTell;
     }
     if !may_be_told(value) {
-        return Told::Not("it is too long".to_owned());
+        return Told::Not("it is too long to be masked".to_owned());
     }
     let env = |name: &str| ctx.env.get(name);
     let reached = env(crate::hookwire::SOCKET_ENV)
         .filter(|socket| !socket.is_empty())
         .zip(super::brokered::chat_number(&env));
     let Some((socket, chat)) = reached else {
-        return Told::Not("this chat does not say how to reach it".to_owned());
+        return Told::Not("this chat does not say how to reach the window".to_owned());
     };
     let told = Ask::VaultValueRead(VaultValueReadAsk {
         chat,
@@ -68,8 +68,10 @@ pub(super) fn the_app(ctx: &Ctx, value: &str) -> Told {
     match answer {
         Ok(Answer::Said { .. }) => Told::Taken,
         Ok(Answer::No { why }) => Told::Not(why),
-        Ok(_) => Told::Not("its answer was not one to this".to_owned()),
-        Err(_) => Told::Not("it did not answer in time".to_owned()),
+        Ok(_) => Told::Not("the window gave another answer, so try again in a moment".to_owned()),
+        Err(_) => {
+            Told::Not("the window did not answer in time, so try again in a moment".to_owned())
+        }
     }
 }
 
@@ -85,9 +87,8 @@ pub(super) fn before_it_is_printed(ctx: &Ctx, value: &str) -> Result<(), VaultEr
     match the_app(ctx, value) {
         Told::Taken | Told::NotToTell => Ok(()),
         Told::Not(why) => Err(VaultError::new(format!(
-            "The value is not printed: purlis's window masks a value printed in a chat, and did not \
-             take this one ({why}). Try again in a moment, or hand it to a command with `purlis \
-             secret exec`."
+            "The value is not printed, since purlis's window could not take it to mask it in this \
+             chat: {why}. You can also hand it to a command with `purlis secret exec`."
         ))),
     }
 }

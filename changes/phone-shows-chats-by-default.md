@@ -5,4 +5,4 @@
   your phone, with the vault secrets purlis knows shown as `***`, those a `purlis` command read in
   a chat among them (#9917).
 - **`purlis secret get --reveal` in a chat prints a value once purlis's window can mask it.** If the
-  window doesn't answer, it says to try again (#9917).
+  window can't take the value, it says why and what to do (#9917).

@@ -19,10 +19,12 @@
 //! then on every text is said to hold one ([`holds`]). A lock some thread poisoned is still
 //! read. What it knows is what this process read since it started.
 //!
-//! **What a chat told the app it read is kept apart** ([`tell`], [`super::tells`]): it is looked for
+//! **What a chat told the app it read is kept apart** ([`Teller`], [`super::tells`]): it is looked for
 //! only in what a phone is shown ([`found_for_a_phone`]), so no chat changes a line the window
 //! shows the person or keeps. However many values are told, a text is gone over at most
-//! [`A_TOLD_PART`] times for them, and what is kept of them has an end ([`TOLD_AT_MOST`]).
+//! [`A_TOLD_PART`] times for them, and what is kept of them has an end: of one chat ([`A_CHAT_TELLS_AT_MOST`]), and
+//! of all of them ([`TOLD_AT_MOST`]), past which each chat still has room of its own
+//! ([`A_CHATS_OWN`]).
 //!
 //! **A search holds nothing up**: it goes over what was remembered as it began, with no lock held.
 //!
@@ -39,6 +41,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::ops::Range;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hmac::{Hmac, KeyInit as _, Mac};
@@ -52,19 +55,33 @@ pub const PIECE: usize = 8;
 
 pub(super) type Digest = [u8; 32];
 
-/// How many bytes together of a value a chat told are that value ([`tell`]). A shorter value is
+/// How many bytes together of are that value ([`Teller::tell`]). A shorter value is
 /// looked for whole.
 pub const A_TOLD_PART: usize = 16;
 
-/// The most bytes of told values kept, of all chats together ([`tell`]).
+/// The most bytes of told values kept, of all chats together, but for each one's own
+/// ([`A_CHATS_OWN`]).
 pub const TOLD_AT_MOST: usize = 512 * 1024;
+
+/// The most bytes of values kept of one chat.
+pub const A_CHAT_TELLS_AT_MOST: usize = 128 * 1024;
+
+/// The most different values kept of one chat.
+pub const VALUES_A_CHAT_TELLS: usize = 256;
+
+/// The bytes there is room for of each open chat, however much the others told: one value as long
+/// as any may be.
+pub const A_CHATS_OWN: usize = crate::hookwire::A_VALUE_TOLD_IS_AT_MOST;
+
+/// How many closed chats' values are kept at most, while there is room for them.
+const CLOSED_KEPT: usize = 64;
 
 /// What the process remembers: the digests of the values it read, by their length in bytes.
 #[derive(Default, Clone)]
 struct Seen {
-    by_length: BTreeMap<usize, BTreeSet<Digest>>,
+    by_length: Arc<BTreeMap<usize, BTreeSet<Digest>>>,
     /// The digest of each run of [`PIECE`] bytes of each value that has one.
-    pieces: BTreeSet<Digest>,
+    pieces: Arc<BTreeSet<Digest>>,
     /// A value was read and could not be remembered: every text is then said to hold one.
     blind: bool,
     /// How many times what is remembered has changed ([`generation`]).
@@ -73,9 +90,17 @@ struct Seen {
     told: Arc<Told>,
 }
 
-/// The digests of what chats told ([`tell`]).
+/// The digests of what chats told ([`Teller`]), each chat's apart.
 #[derive(Default, Clone)]
 struct Told {
+    chats: BTreeMap<u64, Arc<OfAChat>>,
+    /// Those that closed. Their values make room for those of the open ones.
+    closed: BTreeSet<u64>,
+}
+
+/// The digests of what one chat told.
+#[derive(Default, Clone)]
+struct OfAChat {
     /// The bytes of the values taken.
     bytes: usize,
     /// Each value as it was told.
@@ -84,6 +109,17 @@ struct Told {
     short: BTreeMap<usize, BTreeSet<Digest>>,
     /// Each run of [`A_TOLD_PART`] bytes of every other.
     runs: BTreeSet<Digest>,
+}
+
+/// Why a value told was not kept ([`Teller::tell`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotKept {
+    /// Its chat told as many as are kept of one.
+    ThisChat,
+    /// The open chats together told as much as is kept of them.
+    Together,
+    /// This process has no key to keep a value by.
+    NoKey,
 }
 
 /// One value to be told, digested before anything is held.
@@ -125,29 +161,76 @@ impl Telling {
 }
 
 impl Told {
-    /// Takes `telling`, or none of it where that is more than [`TOLD_AT_MOST`] bytes.
-    fn takes(&mut self, telling: Telling) -> bool {
-        if self.bytes.saturating_add(telling.bytes) > TOLD_AT_MOST {
-            return false;
+    /// This with `telling`, told by `chat`, kept too, or why it is not. None where it was already.
+    ///
+    /// **What some chats told leaves each other chat its room**: the values of those that closed go
+    /// first, in the order they began to tell, and a chat's first [`A_CHATS_OWN`] bytes are taken
+    /// whatever the rest told.
+    fn taking(&self, chat: u64, telling: Telling) -> Result<Option<Self>, NotKept> {
+        let mine = self.chats.get(&chat).cloned().unwrap_or_default();
+        if mine.whole.contains(&telling.whole) {
+            return Ok(None);
         }
-        if self.whole.insert(telling.whole) {
-            self.bytes += telling.bytes;
-            if let Some((length, short)) = telling.short {
-                self.short.entry(length).or_default().insert(short);
-            }
-            self.runs.extend(telling.runs);
+        let bytes = mine.bytes.saturating_add(telling.bytes);
+        if mine.whole.len() >= VALUES_A_CHAT_TELLS || bytes > A_CHAT_TELLS_AT_MOST {
+            return Err(NotKept::ThisChat);
         }
-        true
+        let mut next = self.clone();
+        next.chats.remove(&chat);
+        while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
+            let Some(gone) = next.closed.first().copied().filter(|_| false) else {
+                break;
+            };
+            next.chats.remove(&gone);
+        }
+        if next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
+            return Err(NotKept::Together);
+        }
+        let mut mine = Arc::unwrap_or_clone(mine);
+        mine.bytes = bytes;
+        mine.whole.insert(telling.whole);
+        if let Some((length, short)) = telling.short {
+            mine.short.entry(length).or_default().insert(short);
+        }
+        mine.runs.extend(telling.runs);
+        next.chats.insert(chat, Arc::new(mine));
+        Ok(Some(next))
+    }
+
+    /// This once `chat` is closed.
+    fn closing(&self, chat: u64) -> Self {
+        let mut next = self.clone();
+        if next.chats.contains_key(&chat) {
+            next.closed.insert(chat);
+        }
+        while next.closed.len() > CLOSED_KEPT {
+            let Some(gone) = next.closed.pop_first() else {
+                break;
+            };
+            next.chats.remove(&gone);
+        }
+        next
+    }
+
+    /// The bytes of every value kept.
+    fn bytes(&self) -> usize {
+        self.chats.values().map(|one| one.bytes).sum()
     }
 
     /// Where in `text` a told value stands, or [`A_TOLD_PART`] bytes or more of one: `text` is gone
     /// over once for each length shorter than that, and once for every other value together.
     fn found_in(&self, keyed: &Hmac<Sha256>, text: &str) -> Vec<Range<usize>> {
-        let runs = (!self.runs.is_empty()).then_some((&A_TOLD_PART, &self.runs));
+        let short: BTreeSet<usize> = self
+            .chats
+            .values()
+            .flat_map(|one| one.short.keys().copied())
+            .collect();
+        let long = self.has_runs().then_some(A_TOLD_PART);
         let mut found = Vec::new();
-        for (length, digests) in self.short.iter().chain(runs) {
-            for (at, run) in text.as_bytes().windows(*length).enumerate() {
-                if digests.contains(&digest(keyed, run)) {
+        for length in short.into_iter().chain(long) {
+            for (at, run) in text.as_bytes().windows(length).enumerate() {
+                let run = digest(keyed, run);
+                if self.chats.values().any(|one| one.has(length, &run)) {
                     found.push(at..at + length);
                 }
             }
@@ -155,12 +238,31 @@ impl Told {
         found
     }
 
+    fn has_runs(&self) -> bool {
+        self.chats.values().any(|one| !one.runs.is_empty())
+    }
+
     /// The most bytes a search of a text for a told value has to see together.
     fn longest(&self) -> Option<usize> {
-        if self.runs.is_empty() {
-            self.short.keys().next_back().copied()
+        if self.has_runs() {
+            return Some(A_TOLD_PART);
+        }
+        self.chats
+            .values()
+            .filter_map(|one| one.short.keys().next_back().copied())
+            .max()
+    }
+}
+
+impl OfAChat {
+    /// Whether `run`, `length` bytes digested, is what is looked for of a value.
+    fn has(&self, length: usize, run: &Digest) -> bool {
+        if length == A_TOLD_PART {
+            self.runs.contains(run)
         } else {
-            Some(A_TOLD_PART)
+            self.short
+                .get(&length)
+                .is_some_and(|short| short.contains(run))
         }
     }
 }
@@ -207,8 +309,7 @@ impl Seen {
                 continue;
             }
             let changed = match keyed {
-                Some(keyed) => self
-                    .by_length
+                Some(keyed) => Arc::make_mut(&mut self.by_length)
                     .entry(bytes.len())
                     .or_default()
                     .insert(digest(keyed, bytes)),
@@ -230,7 +331,7 @@ impl Seen {
     fn remember_pieces(&mut self, keyed: &Hmac<Sha256>, value: &str) {
         let squeezed = zeroize::Zeroizing::new(super::forphone::squeezed(value).0);
         for one in [value, squeezed.as_str()] {
-            self.pieces.extend(
+            Arc::make_mut(&mut self.pieces).extend(
                 one.as_bytes()
                     .windows(PIECE)
                     .filter(|run| run.iter().any(|byte| *byte != run[0]))
@@ -285,12 +386,9 @@ impl Seen {
     fn knows(&self, keyed: Option<&Hmac<Sha256>>, value: &str) -> bool {
         self.blind
             || keyed.is_some_and(|keyed| {
-                let value = (value.len(), digest(keyed, value.as_bytes()));
-                self.told.whole.contains(&value.1)
-                    || self
-                        .by_length
-                        .get(&value.0)
-                        .is_some_and(|digests| digests.contains(&value.1))
+                self.by_length
+                    .get(&value.len())
+                    .is_some_and(|digests| digests.contains(&digest(keyed, value.as_bytes())))
             })
     }
 
@@ -325,7 +423,7 @@ impl Seen {
         };
         let bytes = text.as_bytes();
         let mut found: Vec<Range<usize>> = Vec::new();
-        for (length, digests) in &self.by_length {
+        for (length, digests) in self.by_length.iter() {
             for (at, run) in bytes.windows(*length).enumerate() {
                 if digests.contains(&digest(keyed, run)) {
                     found.push(at..at + length);
@@ -373,39 +471,78 @@ pub fn remember(value: &str) {
     }
 }
 
-/// **Whether `value` itself is one [`remember`] or [`tell`] was given**: the whole of it, byte for
-/// byte. True of any value once one could not be remembered.
+/// **Whether `value` itself is one [`remember`] was given**: the whole of it, byte for byte. True of
+/// any value once one could not be remembered.
 pub fn knows(value: &str) -> bool {
     seen().knows(keyed(), value)
 }
 
-/// **Takes `value`, which a command in a chat read from a vault** ([`super::tells`]): from now on
-/// [`found_for_a_phone`] finds it, trimmed, and any [`A_TOLD_PART`] bytes together of it. Whether it
-/// was taken: not once [`TOLD_AT_MOST`] bytes are, or where this process has no key to keep it by.
-pub fn tell(value: &str) -> bool {
-    let Some(keyed) = keyed() else {
-        return false;
-    };
-    if seen().knows(Some(keyed), value) {
-        return true;
+/// **One chat, as it tells this process the values its commands read from a vault**
+/// ([`super::tells`]). Once this is let go of the chat is closed, and what it told makes room for
+/// what the open ones tell.
+#[derive(Debug)]
+pub struct Teller(u64);
+
+impl Default for Teller {
+    fn default() -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
-    let telling = Telling::of(keyed, value);
-    let taken = {
-        let mut held = held();
-        let seen = Arc::make_mut(&mut held);
-        let taken = Arc::make_mut(&mut seen.told).takes(telling);
-        if taken {
-            seen.generation = seen.generation.wrapping_add(1);
-        }
-        taken
-    };
-    if taken {
-        told_remembered();
-    }
-    taken
 }
 
-/// **[`found_in`], with every value a chat told found too** ([`tell`]): for what a phone is shown
+impl Teller {
+    /// **Takes `value`**: from now on [`found_for_a_phone`] finds it, trimmed, and any
+    /// [`A_TOLD_PART`] bytes together of it. Otherwise why it is not kept.
+    pub fn tell(&self, value: &str) -> Result<(), NotKept> {
+        let keyed = keyed().ok_or(NotKept::NoKey)?;
+        if seen().knows(Some(keyed), value) {
+            return Ok(());
+        }
+        let telling = Telling::of(keyed, value);
+        let changed = {
+            let _one_at_a_time = changing();
+            let next = seen().told.taking(self.0, telling)?;
+            let changed = next.is_some();
+            if let Some(next) = next {
+                now_told(next);
+            }
+            changed
+        };
+        if changed {
+            told_remembered();
+        }
+        Ok(())
+    }
+}
+
+impl Drop for Teller {
+    fn drop(&mut self) {
+        let _one_at_a_time = changing();
+        let next = seen().told.closing(self.0);
+        now_told(next);
+    }
+}
+
+/// Held while what chats told is changed, so what is remembered is held only as the new takes the
+/// place of the old, and never as it is made.
+fn changing() -> MutexGuard<'static, ()> {
+    static CHANGING: Mutex<()> = Mutex::new(());
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What chats told is `next` from now on. What it was is let go of with nothing held.
+fn now_told(next: Told) {
+    let next = Arc::new(next);
+    let was = {
+        let mut held = held();
+        let seen = Arc::make_mut(&mut held);
+        seen.generation = seen.generation.wrapping_add(1);
+        std::mem::replace(&mut seen.told, next)
+    };
+    drop(was);
+}
+
+/// **[`found_in`], with every value a chat told found too** ([`Teller::tell`]): for what a phone is shown
 /// and nothing else.
 pub fn found_for_a_phone(text: &str) -> Vec<Range<usize>> {
     seen().found_for_a_phone(keyed(), text)
@@ -453,7 +590,7 @@ pub fn generation() -> u64 {
 }
 
 /// **The length in bytes of the longest value [`remember`] holds**, or of what is looked for of one
-/// a chat told ([`tell`]) where that is longer: `None` while there is none, and `usize::MAX` once a
+/// a chat told ([`Teller::tell`]) where that is longer: `None` while there is none, and `usize::MAX` once a
 /// value could not be remembered, as any length could then be one.
 pub fn longest() -> Option<usize> {
     let seen = seen();
@@ -490,12 +627,42 @@ mod tests {
         pub(super) static DIGESTED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     }
 
+    /// Has a chat of its own, open for as long as the test runs, tell `value`.
+    fn tell(value: &str) -> bool {
+        let teller = Teller::default();
+        let kept = teller.tell(value).is_ok();
+        std::mem::forget(teller);
+        kept
+    }
+
+    /// A value of `bytes` bytes, unlike that of any other `at`.
+    fn telling(at: usize, bytes: usize) -> Telling {
+        Telling {
+            bytes,
+            whole: digest(keyed().unwrap(), &at.to_le_bytes()),
+            short: None,
+            runs: Vec::new(),
+        }
+    }
+
+    /// What is kept once chats 1 to 4 told as much as is kept of all chats together.
+    fn full() -> Told {
+        (1..=4).fold(Told::default(), |told, chat: u8| {
+            told.taking(
+                u64::from(chat),
+                telling(usize::from(chat), A_CHAT_TELLS_AT_MOST),
+            )
+            .unwrap()
+            .unwrap()
+        })
+    }
+
     #[test]
     fn a_told_value_is_found_for_a_phone_and_changes_no_other_text() {
         let value = "told-by-a-chat-Rm4 and its words";
         assert!(tell(value));
-        assert!(tell(value), "told again, it is taken as it was");
-        assert!(knows(value));
+        assert!(tell(value), "another chat tells it too");
+        assert!(!knows(value), "it is none this process read");
         let text = format!("run {value} now");
         let at = 4..4 + value.len();
         assert_eq!(found_for_a_phone(&text), std::slice::from_ref(&at));
@@ -523,11 +690,12 @@ mod tests {
 
     #[test]
     fn a_text_is_gone_over_no_more_often_for_many_told_values_than_for_a_few() {
+        let teller = Teller::default();
         for length in 4_usize..260 {
             let value: String = (0..length)
                 .map(|at| char::from(b'a' + u8::try_from((at * at + length) % 26).unwrap()))
                 .collect();
-            assert!(tell(&value));
+            assert_eq!(teller.tell(&value), Ok(()));
         }
         let text = "0123456789 ".repeat(400);
         // Of the values of this process, only those told: other tests remember some of their own.
@@ -540,22 +708,69 @@ mod tests {
     }
 
     #[test]
-    fn told_values_are_kept_up_to_a_bound_and_none_past_it() {
-        let keyed = keyed().unwrap();
-        let one = |at: usize| format!("{at:08}-{}", "Qz5 told ".repeat(900));
-        // All but the room of three is taken already.
-        let mut told = Told {
-            bytes: TOLD_AT_MOST - 3 * one(0).len(),
-            ..Told::default()
-        };
-        let mut taken = 0;
-        while told.takes(Telling::of(keyed, &one(taken))) {
-            taken += 1;
-            assert!(taken < 10, "there is no end to it");
+    fn a_chat_tells_so_many_values_and_so_many_bytes_and_another_chat_its_own() {
+        let mut told = Told::default();
+        for at in 0..VALUES_A_CHAT_TELLS {
+            told = told.taking(1, telling(at, 20)).unwrap().unwrap();
         }
-        assert_eq!((taken, told.bytes), (3, TOLD_AT_MOST));
-        assert!(!told.found_in(keyed, &one(0)).is_empty());
-        assert!(!told.takes(Telling::of(keyed, "one more")));
+        let one_more = |told: &Told, chat, bytes| told.taking(chat, telling(1000, bytes)).err();
+        assert_eq!(one_more(&told, 1, 20), Some(NotKept::ThisChat));
+        assert!(
+            told.taking(1, telling(0, 20)).unwrap().is_none(),
+            "it has it"
+        );
+        told = told
+            .taking(2, telling(0, A_CHAT_TELLS_AT_MOST))
+            .unwrap()
+            .unwrap();
+        assert_eq!(one_more(&told, 2, 1), Some(NotKept::ThisChat));
+        assert_eq!(one_more(&told, 3, 20), None);
+    }
+
+    #[test]
+    fn what_some_chats_told_leaves_every_other_chat_room_of_its_own() {
+        let mut told = full();
+        assert_eq!(told.bytes(), TOLD_AT_MOST);
+        for chat in 5..9 {
+            told = told
+                .taking(chat, telling(1, A_CHATS_OWN))
+                .expect("a chat has room of its own")
+                .unwrap();
+            assert_eq!(
+                told.taking(chat, telling(2, 1)).err(),
+                Some(NotKept::Together)
+            );
+        }
+        assert_eq!(told.chats.len(), 8, "no open chat's values are let go of");
+    }
+
+    #[test]
+    fn what_a_closed_chat_told_makes_room_for_an_open_one() {
+        let told = full().closing(2);
+        assert!(told.chats.contains_key(&2), "nothing needs its room yet");
+        let told = told
+            .taking(5, telling(1, A_CHAT_TELLS_AT_MOST))
+            .expect("the closed chat's room is free")
+            .unwrap();
+        assert_eq!(told.chats.keys().copied().collect::<Vec<_>>(), [1, 3, 4, 5]);
+        assert_eq!(told.bytes(), TOLD_AT_MOST);
+        // And of many closed ones that told little, only so many are kept.
+        let many = (0..100).fold(Told::default(), |told, chat| {
+            let told = told.taking(chat, telling(1, 20)).unwrap().unwrap();
+            told.closing(chat)
+        });
+        assert_eq!(many.chats.len(), CLOSED_KEPT);
+    }
+
+    #[test]
+    fn a_teller_let_go_of_is_a_closed_chat() {
+        let teller = Teller::default();
+        assert_eq!(teller.tell("told-and-closed-Fd8 it was"), Ok(()));
+        let chat = teller.0;
+        assert!(!seen().told.closed.contains(&chat));
+        drop(teller);
+        assert!(seen().told.closed.contains(&chat));
+        assert!(!found_for_a_phone("told-and-closed-Fd8 it was").is_empty());
     }
 
     #[test]

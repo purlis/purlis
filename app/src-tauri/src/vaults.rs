@@ -488,72 +488,96 @@ fn read_here_also(root: &std::path::Path, chat: u32, now: std::time::Instant) ->
 
 /// **Remembers the value a `purlis` command read, or stored, in a chat**
 /// ([`purlis_core::hookwire::Ask::VaultValueRead`], #9917): masked from now on in what a phone is
-/// shown (`purlis_core::secrets::seen::tell`), and never kept as itself.
+/// shown (`purlis_core::secrets::seen::Teller`), and never kept as itself.
 ///
 /// Refused, with nothing remembered, for a chat this app does not hold open, a value that may not
-/// be told (`purlis_core::secrets::tells::may_be_told`), and one past what is kept of one chat
-/// ([`VALUES_A_CHAT_TELLS`], [`BYTES_A_CHAT_TELLS`]) or of all of them, which the app's log then
-/// says by its chat alone.
+/// be told (`purlis_core::secrets::tells::may_be_told`), and one there is no room for, of its chat
+/// or of all of them, which the app's log then says by its chat alone.
 pub(crate) fn value_read_in_chat(
     held: &crate::planes::Held,
     read: &purlis_core::hookwire::VaultValueReadAsk,
 ) -> purlis_core::hookwire::Answer {
-    use purlis_core::secrets::seen;
+    use purlis_core::secrets::seen::NotKept;
     let no = |why: &str| purlis_core::hookwire::Answer::No {
-        why: format!("purlis did not take this value: {why}"),
+        why: why.to_owned(),
     };
-    if !held
-        .chats()
-        .open_now()
-        .iter()
-        .any(|open| open.session == read.chat)
-    {
+    let is_open = || {
+        held.chats()
+            .open_now()
+            .iter()
+            .any(|open| open.session == read.chat)
+    };
+    if !is_open() {
         return no(&format!("chat {} is not open in this project", read.chat));
     }
     if !purlis_core::secrets::tells::may_be_told(&read.value) {
         return no("it is too short, too long or blank");
     }
-    if seen::knows(&read.value) {
-        return said();
+    let kept = held.values_told().tell(read.chat, &read.value);
+    if !is_open() {
+        // It closed meanwhile, and nothing else says so again.
+        held.values_told().closed(read.chat);
     }
-    if held.values_told().takes(read.chat, read.value.len()) && seen::tell(&read.value) {
+    let Err(why) = kept else {
         return said();
-    }
+    };
     tracing::warn!(
         target: "purlis::vaults",
         chat = read.chat,
-        "chat {} read more vault values than purlis keeps to mask",
+        "purlis has no room to mask another vault value chat {} read ({why:?})",
         read.chat,
     );
-    no("this chat has read more values than purlis keeps to mask, so read it in a new chat")
+    no(match why {
+        NotKept::ThisChat => {
+            "this chat has read as many values as purlis masks for one chat, so read it in a new \
+             chat"
+        }
+        NotKept::Together => {
+            "purlis has no room to mask another value for now, so try again once another chat has \
+             closed"
+        }
+        NotKept::NoKey => "purlis could not make the key it masks values by, so start it again",
+    })
 }
 
-/// The most different values one chat may tell this app of (#9917): each is kept as digests for as
-/// long as the app runs.
-const VALUES_A_CHAT_TELLS: usize = 256;
-
-/// The most bytes the values one chat told are together. What is kept of a value grows with them.
-const BYTES_A_CHAT_TELLS: usize = 128 * 1024;
-
-/// How many values each chat of a project told this app of, and their bytes together.
+/// Each chat of a project that told this app a value it read, until it is closed (#9917).
 #[derive(Default)]
-pub(crate) struct ValuesTold(std::sync::Mutex<std::collections::BTreeMap<u32, (usize, usize)>>);
+pub(crate) struct ValuesTold(std::sync::Mutex<Tellers>);
+
+type Tellers = std::collections::BTreeMap<u32, std::sync::Arc<purlis_core::secrets::seen::Teller>>;
 
 impl ValuesTold {
-    /// Whether one more, of `bytes`, is taken of chat `chat`, and counts it.
-    fn takes(&self, chat: u32, bytes: usize) -> bool {
-        let mut chats = self
-            .0
+    fn chats(&self) -> std::sync::MutexGuard<'_, Tellers> {
+        self.0
             .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        let (values, together) = chats.entry(chat).or_default();
-        let takes =
-            *values < VALUES_A_CHAT_TELLS && together.saturating_add(bytes) <= BYTES_A_CHAT_TELLS;
-        if takes {
-            *values += 1;
-            *together += bytes;
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Takes `value`, which chat `chat` read, or says why not.
+    fn tell(&self, chat: u32, value: &str) -> Result<(), purlis_core::secrets::seen::NotKept> {
+        let teller = std::sync::Arc::clone(self.chats().entry(chat).or_default());
+        teller.tell(value)
+    }
+
+    /// Chat `old` is now `new`: the same chat, started again, with what it told.
+    pub(crate) fn followed(&self, old: u32, new: u32) {
+        let mut chats = self.chats();
+        if let Some(teller) = chats.remove(&old) {
+            drop(teller);
+            chats.remove(&new);
         }
-        takes
+    }
+
+    /// Chat `chat` was closed: what it told makes room for what the open ones tell.
+    pub(crate) fn closed(&self, chat: u32) {
+        let gone = self.chats().remove(&chat);
+        drop(gone);
+    }
+
+    /// Whether chat `chat` told a value and is not closed.
+    #[cfg(test)]
+    pub(crate) fn has(&self, chat: u32) -> bool {
+        self.chats().contains_key(&chat)
     }
 }
 
@@ -2883,13 +2907,20 @@ mod told_tests {
     use super::*;
 
     #[test]
-    fn a_chat_tells_so_many_values_and_so_many_bytes_and_another_chat_its_own() {
+    fn a_chat_started_again_keeps_what_it_told_and_a_closed_one_leaves_its_room() {
+        use purlis_core::secrets::seen::{NotKept, VALUES_A_CHAT_TELLS};
         let told = ValuesTold::default();
-        assert!((0..VALUES_A_CHAT_TELLS).all(|_| told.takes(1, 20)));
-        assert!(!told.takes(1, 20), "one more value");
-        assert!(told.takes(2, BYTES_A_CHAT_TELLS));
-        assert!(!told.takes(2, 1), "one more byte");
-        assert!(told.takes(3, 20));
+        for at in 0..VALUES_A_CHAT_TELLS {
+            assert_eq!(told.tell(1, &format!("n{at:04}-told")), Ok(()));
+        }
+        assert_eq!(told.tell(1, "one-more-Hc3"), Err(NotKept::ThisChat));
+        assert_eq!(told.tell(2, "one-more-Hc3"), Ok(()));
+        told.followed(1, 3);
+        assert!(!told.has(1));
+        assert_eq!(told.tell(3, "one-more-Hc3"), Err(NotKept::ThisChat));
+        told.closed(3);
+        assert!(!told.has(3) && told.has(2));
+        assert_eq!(told.tell(3, "one-more-Hc3"), Ok(()));
     }
 }
 

@@ -369,6 +369,82 @@ fn what_is_not_shown_whole_is_allowed_in_the_window_alone_and_denied_anywhere() 
 }
 
 #[test]
+fn an_ask_that_holds_a_value_a_chat_told_is_masked_for_a_client_and_allowed_in_the_window_alone() {
+    // Built from parts so no line of this file holds the value whole.
+    let value = format!("{}-{}", "Vb6ask", "told-by-its-chat");
+    let (hooks, now) = (holding(&bash(&format!("echo {value}"))), Instant::now());
+    let before = shown(&hooks, now, &nobody).remove(0);
+    assert_eq!(before.says, format!("Run a command: echo {value}"));
+    assert!(allows_outside_the_window(&before));
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+
+    let ask = shown(&hooks, now, &nobody).remove(0);
+    assert_eq!(ask.says, "Run a command: echo ***");
+    assert!(!allows_outside_the_window(&ask), "{ask:?}");
+    for choice in &ask.choices {
+        let answer = AnswerToCarry {
+            ask: ask.ask.clone(),
+            ..to_carry(&choice.id, "phone:01M82PHONE", "D")
+        };
+        assert_eq!(
+            may_carry(&hooks, now, &answer).is_ok(),
+            !choice.in_the_window,
+            "{choice:?}"
+        );
+    }
+    assert!(ask.choices.iter().any(|choice| !choice.in_the_window));
+    // The window draws the ask as it did.
+    let drawn = crate::asking::permission(hooks.pending(now).remove(0)).expect("a chat's");
+    assert_eq!(drawn.says, before.says);
+}
+
+#[test]
+fn a_line_cut_in_a_told_value_or_laid_out_anew_is_a_mask_alone_for_a_client() {
+    let teller = seen::Teller::default();
+    let short = "Gq2 cut\nin 9";
+    assert_eq!(teller.tell(short), Ok(()));
+    assert_eq!(
+        masked_for_a_client("echo Gq2 c…", &format!("echo {short}")),
+        "***"
+    );
+    let anew = "echo Gq2 cut in 9 now";
+    assert_eq!(
+        masked_for_a_client(anew, &format!("echo {short} now")),
+        "***"
+    );
+    assert_eq!(
+        masked_for_a_client("echo Gq2…", "echo Gq2 and more"),
+        "echo Gq2…"
+    );
+}
+
+#[test]
+fn the_host_is_given_the_asks_again_as_a_chat_tells_a_value() {
+    let host = Scripted::new((0..20).map(|_| held()).collect());
+    let asks = Arc::new(showing(vec![an_ask()]));
+    let given = host.clone();
+    asks.moved(move |_| Some(given.clone()), |_| None::<Scripted>);
+    let until = Instant::now() + Duration::from_secs(20);
+    while host.sent().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Let the first list be the last one asked for so far.
+    std::thread::sleep(Duration::from_millis(50));
+    let before = host.sent().len();
+    assert!(before > 0, "it was given them once");
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell("Kp7-told-as-an-ask-waits"), Ok(()));
+
+    while host.sent().len() == before && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(host.sent().len() > before, "it was given them again");
+}
+
+#[test]
 fn an_ask_given_again_later_is_the_same_ask() {
     let (hooks, now) = (holding(&bash("ls")), Instant::now());
 
