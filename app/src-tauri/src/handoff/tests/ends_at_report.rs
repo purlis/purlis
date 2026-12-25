@@ -72,7 +72,7 @@ fn settles(held: &Held, task: u32) {
 }
 
 /// The task reports mid-turn, its turn ends, and it has had its moment: purlis ends it.
-fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
+pub(super) fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
     works(held, task);
     let said = reports(held, id, task);
     assert!(
@@ -83,7 +83,7 @@ fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
     settles(held, task);
 }
 
-fn finished_under(held: &Held, asker: u32) -> Vec<crate::finished::FinishedTask> {
+pub(super) fn finished_under(held: &Held, asker: u32) -> Vec<crate::finished::FinishedTask> {
     crate::finished::listed(held)
         .into_iter()
         .filter(|row| row.asker == asker)

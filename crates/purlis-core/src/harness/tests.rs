@@ -1279,6 +1279,7 @@ fn sandboxed_claude_line(
         &crate::sandbox::At {
             cwd: Some(&cwd),
             hook_socket: socket,
+            read_here: None,
             confinement: None,
             no_opt_out: false,
             purlis: None,
@@ -1404,6 +1405,7 @@ fn a_claude_code_chat_armed_for_another_folder_is_not_handed_the_socket() {
             &crate::sandbox::At {
                 cwd: Some(cwd),
                 hook_socket: Some(&socket),
+                read_here: None,
                 confinement: None,
                 no_opt_out: false,
                 purlis: None,

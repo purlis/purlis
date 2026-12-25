@@ -334,6 +334,7 @@ fn a_host_on(tmp: &Path) -> (PathBuf, crate::hoststart::Kit) {
         git_hooks: None,
         skill_sets: Some(root.join("data").join(crate::hoststart::SKILL_SETS)),
         chat_settings: None,
+        read_here: None,
     };
     (plane, kit)
 }
@@ -2308,6 +2309,7 @@ fn a_chats_tab_says_what_the_repo_skills_it_was_armed_with_leave_out_and_reads_t
         git_hooks: None,
         skill_sets: None,
         chat_settings: None,
+        read_here: None,
     };
     let read =
         crate::hoststart::ChatSkills::read(true, &plane, Some(Harness::Codex), Some(&api), None);

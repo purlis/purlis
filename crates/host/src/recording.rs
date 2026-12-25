@@ -140,6 +140,8 @@ pub enum PhoneEvent<'a> {
         act: &'a str,
         /// The id of what it names, where the host knew it.
         on: Option<&'a str>,
+        /// It started a chat this host cannot name, as one on a pool's runner is not.
+        unnamed: bool,
         /// What an answer chose, as the host holds its ask, or that it was a stop.
         choice: Option<Choice>,
         outcome: &'a purlis_session_protocol::asks::AskOutcome,

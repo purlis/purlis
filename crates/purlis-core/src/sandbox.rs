@@ -2817,6 +2817,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
                 deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
             }
+            // The forge credentials a native SSH host holds (#10267): the whole folder, so the file
+            // a write makes beside them too. Chats push through the host's route, never with these.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::machine::FORGE_HOST_DIR),
+                Access::ReadWrite,
+            );
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,
@@ -3124,6 +3131,16 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             paths.push(Denial {
                 class: Class::Integrity,
                 path: data.join(id).join(crate::codelink::kept::DIR),
+                access: Access::ReadWrite,
+                named: None,
+                reach: Reach::AndBelow,
+                any_case: machine.os == Os::MacOs,
+            });
+            // ...and every chat's read-here folder (#9961, `secrets::readherespool`): no chat
+            // lists, reads or writes another's. Its own is given back after this ([`At::read_here`]).
+            paths.push(Denial {
+                class: Class::Integrity,
+                path: data.join(id).join(crate::hoststart::READ_HERE),
                 access: Access::ReadWrite,
                 named: None,
                 reach: Reach::AndBelow,
@@ -5077,6 +5094,9 @@ pub struct Applied {
     /// What [`Self::answered`] found to say once about an older Claude Code, and the version it
     /// names, marked said once a tab shows it ([`older_shown`]).
     older: Option<(String, ClaudeCodeVersion)>,
+    /// The version its Claude Code answered ([`Self::answered`]); none until then, or where the
+    /// answer held none.
+    claude_code: Option<ClaudeCodeVersion>,
     /// The hosts its project or person listed that it was not given
     /// ([`Compiled::hosts_not_given`]).
     hosts_not_given: Vec<String>,
@@ -5099,6 +5119,74 @@ pub struct Applied {
 /// The first Claude Code whose sandbox takes a proxy's ports from `--settings` (#1665):
 /// `sandbox.network.httpProxyPort` and `socksProxyPort`.
 pub const CLAUDE_CODE_TAKES_PROXY_PORTS: (u32, u32, u32) = (2, 1, 285);
+
+/// **The Claude Code purlis supports**, as it answers `--version`: the one build CI installs, and so
+/// the newest whose reading of a `denyWrite` or Edit rule's glob was measured (#9961). Those globs
+/// are all that keeps a chat's commands, at the floor, and its Edit tool, at either level, from
+/// writing in another's read-here folder ([`claude::Settings::spooling_reads_here`]), so a chat on a
+/// newer one, or one older than [`CLAUDE_CODE_MEASURED_FROM`], is given no folder and the whole spool
+/// stays denied ([`Applied::keeps_reads_here`]).
+/// The pin itself, so raising it raises this: the merge queue runs that build's own sandbox on those
+/// settings before a new pin lands.
+const CLAUDE_CODE_SUPPORTED: &str =
+    include_str!("../../../tests/fixtures/harness-versions/claude.txt");
+
+/// **The oldest Claude Code whose reading of those globs was measured** (#9961): an older one may read
+/// one as the path it matches and nothing below it. Raised, never lowered, but for a build the same
+/// test ran on.
+const CLAUDE_CODE_MEASURED_FROM: ClaudeCodeVersion = (2, 1, 357);
+
+/// What the app logs of chat `chat`, given no read-here folder because its rules would be `bytes` long
+/// with one ([`Applied::keeps_reads_here`]).
+pub(crate) fn no_room_for_reads_here(chat: &str, bytes: usize) -> String {
+    format!(
+        "purlis: chat {chat} has no read-here folder, because its sandbox's rules would be {} KB with \
+         one and its commands may not start past {} KB; a vault read it makes in its own process \
+         while no app listens leaves no line. Said once for this project while purlis runs",
+        bytes.div_ceil(1024),
+        seatbelt::MOST_PROFILE / 1024
+    )
+}
+
+/// The projects [`no_room_for_reads_here`] was logged for in this process, by their root.
+static NO_ROOM_SAID: std::sync::Mutex<std::collections::BTreeSet<PathBuf>> =
+    std::sync::Mutex::new(std::collections::BTreeSet::new());
+
+/// Whether [`no_room_for_reads_here`] is still to be logged for the project at `root`: once in this
+/// process, since every chat of a project whose rules are too long is given no folder.
+pub(crate) fn no_room_is_new_for(root: &Path) -> bool {
+    NO_ROOM_SAID
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .insert(root.to_path_buf())
+}
+
+/// A read-here folder in `spool` whose rules are as long as any's: a project's folder and a chat's own,
+/// as long as they are named, with a letter wherever one may be, which a glob writes in both cases.
+fn longest_reads_here(spool: &Path) -> PathBuf {
+    let own = format!("{}.{}", "9".repeat(39), "a".repeat(32));
+    spool.join("a".repeat(16)).join(own)
+}
+
+/// **How long the rules of a Claude Code chat of the project at `root` would be on `machine` with a
+/// read-here folder in `spool`, where that is too long for it to be given one**: what `purlis doctor`
+/// says ([`Applied::keeps_reads_here`] says it as a chat starts). `None` where they fit, and where
+/// Claude Code's own sandbox runs no chat.
+pub(crate) fn no_room_for_reads_here_in(
+    root: &Path,
+    machine: &Machine,
+    spool: &Path,
+) -> Option<usize> {
+    if machine.os != Os::MacOs {
+        return None;
+    }
+    match decide(Harness::ClaudeCode, root, machine, &|_| true, None, None) {
+        Ok(Some(Decided::Sandboxed(applied))) => {
+            applied.too_long_with(&longest_reads_here(spool), Some(root), &[])
+        }
+        _ => None,
+    }
+}
 
 /// A Claude Code version, as `--version` answers it: (0, 0, 0) for an answer with none.
 pub type ClaudeCodeVersion = (u32, u32, u32);
@@ -5139,6 +5227,7 @@ impl Applied {
             return;
         }
         let version = program::claude_code_version(answer);
+        self.claude_code = version;
         self.through_proxy = version.is_some_and(|it| it >= CLAUDE_CODE_TAKES_PROXY_PORTS);
         self.older = None;
         if self.through_proxy {
@@ -5163,6 +5252,57 @@ impl Applied {
             ),
             key,
         ));
+    }
+
+    /// **Whether this chat may be given a read-here folder of its own** (#9961): not in Claude Code's
+    /// own sandbox, at either level, on a version that was not measured, or one that did not say which
+    /// it is; nor for chat `chat`, in `cwd` with the settings `armed`, whose rules with a folder in
+    /// `spool` would be too long for its commands to start ([`Self::too_long_with`]), which is logged
+    /// with the vaults' lines, once for a project. Asked before the folder is made.
+    pub fn keeps_reads_here(
+        &self,
+        spool: Option<&Path>,
+        cwd: Option<&Path>,
+        armed: &[String],
+        chat: Option<&str>,
+    ) -> bool {
+        let Some(spool) = spool.filter(|_| self.reads_its_globs_as_measured()) else {
+            return false;
+        };
+        let too_long = self.too_long_with(&longest_reads_here(spool), cwd, armed);
+        if let Some(bytes) = too_long
+            && no_room_is_new_for(&self.root)
+        {
+            let chat = chat.unwrap_or("with no id");
+            tracing::warn!(target: "purlis::vaults", "{}", no_room_for_reads_here(chat, bytes));
+        }
+        too_long.is_none()
+    }
+
+    /// Whether what holds the other read-here folders from this chat is read as it was measured: for
+    /// Claude Code's own sandbox, only on a version from [`CLAUDE_CODE_MEASURED_FROM`] to
+    /// [`CLAUDE_CODE_SUPPORTED`], and not on one that did not say which it is.
+    fn reads_its_globs_as_measured(&self) -> bool {
+        !matches!(*self.form, Form::ClaudeCode(_))
+            || self
+                .claude_code
+                .zip(program::claude_code_version(CLAUDE_CODE_SUPPORTED))
+                .is_some_and(|(it, newest)| (CLAUDE_CODE_MEASURED_FROM..=newest).contains(&it))
+    }
+
+    /// How long a Claude Code chat's rules in `cwd` would be with the read-here folder `folder`, the deny
+    /// rules its settings in `armed` carry after purlis's own among them, where that is past
+    /// [`seatbelt::MOST_PROFILE`]: Claude Code hands them to its sandbox on the command line, as a wrap
+    /// hands `sandbox-exec` its profile, and past what macOS takes there the chat could run no command.
+    /// `None` where they fit, and for every other form. A settings file Claude Code reads itself, the
+    /// person's own among them, is not counted.
+    fn too_long_with(&self, folder: &Path, cwd: Option<&Path>, armed: &[String]) -> Option<usize> {
+        let Form::ClaudeCode(settings) = self.form_in(cwd) else {
+            return None;
+        };
+        let bytes = settings.spooling_reads_here(Some(folder)).rule_text()
+            + settings.rule_text_besides(armed);
+        (bytes > seatbelt::MOST_PROFILE).then_some(bytes)
     }
 
     /// The sentence a chat on a Claude Code older than [`CLAUDE_CODE_TAKES_PROXY_PORTS`] says as
@@ -5610,6 +5750,10 @@ impl Applied {
         let at = &At {
             no_opt_out: locked.is_some(),
             cwd: Some(cwd),
+            read_here: at.read_here.filter(|folder| {
+                self.reads_its_globs_as_measured()
+                    && self.too_long_with(folder, at.cwd, &words.armed).is_none()
+            }),
             ..*at
         };
         // A chat whose network goes through purlis's proxy is never started without it (#1665):
@@ -5651,6 +5795,13 @@ impl Applied {
             line.env
                 .retain(|(key, _)| !caches.env.iter().any(|(set, _)| set == key));
             line.env.extend(caches.env.iter().cloned());
+        }
+        // Its own read-here folder (#9961), named to its `secret exec` where its sandbox has it.
+        if let Some(folder) = at.read_here {
+            line.env.push((
+                crate::hookwire::READ_HERE_ENV.to_owned(),
+                folder.display().to_string(),
+            ));
         }
         // A wrapped chat at the floor on macOS connects over IPv4: asked for here, and set where
         // its whole environment is known ([`ipv4`]).
@@ -6172,6 +6323,11 @@ pub struct At<'a> {
     pub cwd: Option<&'a Path>,
     /// The socket its hooks report on, where the app listens on one.
     pub hook_socket: Option<&'a Path>,
+    /// **Its own read-here folder** (#9961, [`crate::secrets::readherespool`]): the one folder of
+    /// the read-here spool its sandbox lets it write, made by its start before it runs
+    /// ([`crate::hoststart::read_here_folder`], for a window's start and a host's alike). None
+    /// where its socket is not the project's own, or it runs on a pool's runner.
+    pub read_here: Option<&'a Path>,
     /// What [`Applied::confine`] started for it.
     pub confinement: Option<&'a Confinement>,
     /// Whether an administrator's policy forbids starting a chat without the sandbox
@@ -7652,6 +7808,9 @@ pub enum NotStarted {
     /// this system (D-1423-1): the chat is not started, and never started unconfined.
     /// [`Self::said`] names the policy and who set it.
     RequiredWithoutBackend(Os),
+    /// A chat that came from a paired phone runs only in the sandbox
+    /// ([`Made::came_from_a_phone`]): why the sandbox was not applied.
+    FromAPhone(String),
 }
 
 impl NotStarted {
@@ -7891,6 +8050,16 @@ impl NotStarted {
                 }
             ),
             Self::OptOutLocked(why) => format!("{why} Nothing was started."),
+            Self::FromAPhone(why) => {
+                let why = why
+                    .strip_prefix("This chat runs with no sandbox: ")
+                    .unwrap_or(why);
+                format!(
+                    "A chat started from your phone, or by one that was, runs only in the \
+                     sandbox: {} Nothing was started.",
+                    why.trim_end()
+                )
+            }
             // The Windows backend is M46, #565.
             Self::RequiredWithoutBackend(os) => format!(
                 "purlis has no sandbox backend on {} yet, and policy requires the sandbox for \
@@ -8409,6 +8578,7 @@ pub(crate) fn applied_of(
         // Claude Code on its own sandbox waits for its program's answer ([`Applied::answered`]).
         through_proxy: harness != Harness::ClaudeCode || wrapped,
         older: None,
+        claude_code: None,
         hosts_not_given: compiled.hosts_not_given.clone(),
         usual_folders: usual_home_folders(compiled.level, machine),
         forge_relative: forge_folders_relative(machine),
@@ -8931,8 +9101,14 @@ pub enum Made {
     Resume,
     /// The app, starting a chat again from its record: a relaunch, a restart, a start in the
     /// place of one that could not resume. A chat another chat asked for is [`Self::Asked`]
-    /// at every later start too.
+    /// at every later start too, and one a paired phone started is [`Self::Phone`].
     Relaunch,
+    /// The person, from their paired phone (#9914), at its first start and every later one, as
+    /// its record says ([`crate::reopen::Chat::from_a_phone`]). **It runs in the sandbox or does
+    /// not start** ([`decide_granted`]): no level of `off` is read for it, and where the sandbox
+    /// cannot be applied it is refused. Only the opt-out the person gives one start in the window
+    /// lifts it.
+    Phone,
     /// Another chat asked for it.
     Asked {
         how: Asking,
@@ -8941,6 +9117,10 @@ pub enum Made {
         /// never from a request. `None`, or an empty chain, where the record cannot say, and
         /// then a person's `off` is not honoured.
         above: Option<Vec<Option<String>>>,
+        /// Whether the chat that asked came from a paired phone (#9914), itself or through the
+        /// chats above it, as its record says. This one is then held to the sandbox as that one
+        /// is ([`Made::came_from_a_phone`]).
+        from_a_phone: bool,
     },
 }
 
@@ -8957,6 +9137,7 @@ pub enum Via {
     Window,
     Resume,
     Relaunch,
+    Phone,
     Dispatch,
     Handoff,
 }
@@ -8968,6 +9149,7 @@ impl Via {
             Self::Window => "local-ui",
             Self::Resume => "resume",
             Self::Relaunch => "relaunch",
+            Self::Phone => "phone",
             Self::Dispatch => "dispatch",
             Self::Handoff => "handoff",
         }
@@ -8978,6 +9160,7 @@ impl Via {
     fn actor(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Window | Self::Resume => ("human", "operator", "local-ui"),
+            Self::Phone => ("human", "operator", "phone"),
             Self::Relaunch => ("host", "purlis", "relaunch"),
             Self::Dispatch | Self::Handoff => ("agent", "a chat", self.word()),
         }
@@ -8985,6 +9168,21 @@ impl Via {
 }
 
 impl Made {
+    /// **Whether the chat came from a paired phone** (#9914): the person started it there, or a
+    /// chat that came from there asked for it. It runs in the sandbox or does not start, never
+    /// below the project's own level, and without the words of a profile that switch its
+    /// harness's prompts off.
+    pub fn came_from_a_phone(&self) -> bool {
+        matches!(
+            self,
+            Self::Phone
+                | Self::Asked {
+                    from_a_phone: true,
+                    ..
+                }
+        )
+    }
+
     /// How the audit names it; `None` for [`Self::Unnamed`], which never lifts anything.
     fn via(&self) -> Option<Via> {
         match self {
@@ -8992,6 +9190,7 @@ impl Made {
             Self::Window => Some(Via::Window),
             Self::Resume => Some(Via::Resume),
             Self::Relaunch => Some(Via::Relaunch),
+            Self::Phone => Some(Via::Phone),
             Self::Asked {
                 how: Asking::Dispatch,
                 ..
@@ -9054,7 +9253,7 @@ pub fn your_level_read_as(
     // A start that does not say how it was made, or whose chain purlis cannot read whole, is
     // never read as a shorter chain: never `off`, and never below the project's own level.
     let unread = || not_off(own).map(|level| level.min(personal::base_read_as(root, plane, locks)));
-    match made {
+    let level = match made {
         Made::Unnamed | Made::Asked { above: None, .. } => unread(),
         Made::Asked {
             above: Some(above), ..
@@ -9080,8 +9279,19 @@ pub fn your_level_read_as(
                 .unwrap_or(personal::Choice::On);
             Some(own.unwrap_or(unset).min(theirs))
         }
-        Made::Window | Made::Resume | Made::Relaunch => own,
+        Made::Phone | Made::Window | Made::Resume | Made::Relaunch => own,
+    };
+    if !made.came_from_a_phone() {
+        return level;
     }
+    // Never `off`, and never below the project's own level: with neither read as "no level", so
+    // nothing after this falls back to a project that has no sandbox.
+    Some(
+        level
+            .unwrap_or(unset)
+            .min(personal::base_read_as(root, plane, locks))
+            .min(personal::Choice::Floor),
+    )
 }
 
 /// **`level`, within `bound`**, the one place a start reads a person's level through (#2071,
@@ -9116,7 +9326,34 @@ fn yours_lifted(yours: Option<(personal::Choice, Via)>) -> Option<Lifted> {
 }
 
 /// [`decide`], for a chat a person let do `chat` besides (#1342).
+///
+/// **A chat that came from a phone is sandboxed or refused** ([`Made::came_from_a_phone`],
+/// #9914), whatever the answer would have been: nobody is at the computer to read that it started
+/// without one.
 pub fn decide_granted(
+    harness: Harness,
+    root: &Path,
+    machine: &Machine,
+    has: &dyn Fn(&str) -> bool,
+    person: &Person<'_>,
+    persona: Option<&str>,
+    chat: &grant::Grants,
+) -> Result<Option<Decided>, NotStarted> {
+    let decided = decide_as_made(harness, root, machine, has, person, persona, chat)?;
+    if !person.made.came_from_a_phone() || person.opt_out.is_some() {
+        return Ok(decided);
+    }
+    match decided {
+        Some(Decided::Sandboxed(_)) => Ok(decided),
+        Some(Decided::Floorless(why)) => Err(NotStarted::FromAPhone(why)),
+        Some(Decided::Unsandboxed(_)) | None => Err(NotStarted::FromAPhone(
+            "purlis could not apply the sandbox here.".to_owned(),
+        )),
+    }
+}
+
+/// [`decide_granted`], before a chat that came from a phone is held to the sandbox.
+fn decide_as_made(
     harness: Harness,
     root: &Path,
     machine: &Machine,

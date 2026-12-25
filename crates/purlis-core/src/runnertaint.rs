@@ -13,7 +13,9 @@
 //! is let go of only once its runner is (#3702). A cluster runner has no container: it is kept
 //! as the SHA-256 of its claim's uid, in the same form ([`cluster_runner_id`], #4071), so a claim
 //! made again is a new runner. A native SSH host has none either: it is kept as the SHA-256 of its
-//! device id, which it keeps when it is added again, as it keeps what the chat could change (#10266).
+//! device id, which it keeps when it is added again, as it keeps what the chat could change
+//! (#10266): in a list of its own, `"hosts"`, there only once one is marked, and never let go of,
+//! whether or not this machine keeps the host now (#10267).
 //!
 //! **It fails closed**: a file that cannot be read safely, or is not as this module writes it,
 //! counts every runner as one a chat ran on without the sandbox.
@@ -33,7 +35,7 @@ pub fn refused_on(pool: &str) -> String {
          without the sandbox, beside what runs a browser, or may have (its start was not \
          answered, or the window could not say how a chat it took back there runs), so purlis \
          no longer trusts that runner with one. Remove the pool and add it again to make a new \
-         runner."
+         runner. A machine without Docker stays the same one, so this holds for good there."
     )
 }
 
@@ -42,7 +44,8 @@ pub fn refused_on(pool: &str) -> String {
 pub fn sent_nothing_on(pool: &str) -> String {
     format!(
         "purlis sends pool {pool}'s runner no vault value and no token: a chat ran there without \
-         the sandbox, or may have. Remove the pool and add it again to make a new runner."
+         the sandbox, or may have. Remove the pool and add it again to make a new runner. \
+         A machine without Docker stays the same one, so this holds for good there."
     )
 }
 
@@ -51,7 +54,8 @@ pub fn sent_nothing_on(pool: &str) -> String {
 pub fn signs_nothing_in_on(pool: &str) -> String {
     format!(
         "purlis signs nothing in on pool {pool}'s runner: a chat ran there without the sandbox, \
-         or may have. Remove the pool and add it again to make a new runner."
+         or may have. Remove the pool and add it again to make a new runner. \
+         A machine without Docker stays the same one, so this holds for good there."
     )
 }
 
@@ -74,13 +78,28 @@ pub fn taints(
     )
 }
 
-/// The containers kept, or `None` where the file is there and cannot be read as this module
-/// writes it.
-fn read(config_root: &Path) -> Option<Vec<String>> {
+/// The marks kept: of runners that are made again as new ones, and of native SSH hosts.
+#[derive(Default)]
+struct Marks {
+    containers: Vec<String>,
+    hosts: Vec<String>,
+}
+
+impl Marks {
+    fn holds(&self, id: &str) -> bool {
+        self.containers
+            .iter()
+            .chain(&self.hosts)
+            .any(|kept| kept == id)
+    }
+}
+
+/// The marks kept, or `None` where the file is there and cannot be read as this module writes it.
+fn read(config_root: &Path) -> Option<Marks> {
     let path = crate::machine::dir(config_root).join(FILE);
     let text = match purlis_same_user::read_private_file(&path) {
         Ok(text) => text,
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(Vec::new()),
+        Err(why) if why.kind() == std::io::ErrorKind::NotFound => return Some(Marks::default()),
         Err(_) => return None,
     };
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
@@ -88,25 +107,29 @@ fn read(config_root: &Path) -> Option<Vec<String>> {
     if fields.get("version").and_then(serde_json::Value::as_u64) != Some(1)
         || fields
             .keys()
-            .any(|key| !matches!(key.as_str(), "version" | "containers"))
+            .any(|key| !matches!(key.as_str(), "version" | "containers" | "hosts"))
     {
         return None;
     }
-    fields
-        .get("containers")?
-        .as_array()?
-        .iter()
-        .map(|id| {
-            let id = id.as_str()?;
-            ContainerId::new(id).ok().map(|_| id.to_owned())
-        })
-        .collect()
+    let ids = |list: &serde_json::Value| -> Option<Vec<String>> {
+        list.as_array()?
+            .iter()
+            .map(|id| {
+                let id = id.as_str()?;
+                ContainerId::new(id).ok().map(|_| id.to_owned())
+            })
+            .collect()
+    };
+    Some(Marks {
+        containers: ids(fields.get("containers")?)?,
+        hosts: fields.get("hosts").map_or(Some(Vec::new()), ids)?,
+    })
 }
 
 /// **Whether a chat ran without the sandbox on the runner whose container is `container`**, as
 /// this machine keeps it in `config_root`: yes too where the file cannot be read.
 pub fn ran_unsandboxed(config_root: &Path, container: &ContainerId) -> bool {
-    read(config_root).is_none_or(|kept| kept.iter().any(|id| id == container.as_str()))
+    read(config_root).is_none_or(|kept| kept.holds(container.as_str()))
 }
 
 /// **Keeps that a chat ran without the sandbox on the runner whose container is `container`**,
@@ -131,8 +154,8 @@ pub fn mark_pool(config_root: &Path, pool: &str) -> Result<(), String> {
     let still = kept_runners(config_root)?;
     let of_pool: Vec<String> = still
         .iter()
-        .filter(|(of, _)| of == pool)
-        .map(|(_, id)| id.clone())
+        .filter(|kept| kept.pool == pool)
+        .map(|kept| kept.id.clone())
         .collect();
     if of_pool.is_empty() {
         return Err(format!(
@@ -155,9 +178,16 @@ fn native_host_id(device: &str) -> String {
     crate::runnerlink::hex_of(&sha2::Sha256::digest(device.as_bytes()))
 }
 
-/// The pool and id of every runner kept in `config_root`, of any kind, or why they cannot be
-/// read.
-fn kept_runners(config_root: &Path) -> Result<Vec<(String, String)>, String> {
+/// A runner this machine keeps, as it is marked here.
+struct KeptRunner {
+    pool: String,
+    id: String,
+    /// It is a native SSH host.
+    native: bool,
+}
+
+/// Every runner kept in `config_root`, of any kind, or why they cannot be read.
+fn kept_runners(config_root: &Path) -> Result<Vec<KeptRunner>, String> {
     let said = |why: crate::runners::Refused| {
         format!("purlis could not keep that a chat ran without the sandbox: {why}")
     };
@@ -165,29 +195,33 @@ fn kept_runners(config_root: &Path) -> Result<Vec<(String, String)>, String> {
     let mut cluster = crate::runners::cluster_runners(config_root).map_err(said)?;
     cluster.extend(crate::runners::fresh_runners(config_root).map_err(said)?);
     let native = crate::runners::host_runners(config_root).map_err(said)?;
+    let kept = |pool: &str, id: String, native: bool| KeptRunner {
+        pool: pool.to_owned(),
+        id,
+        native,
+    };
     Ok(docker
         .iter()
         .map(|runner| {
-            (
-                runner.pool().to_owned(),
-                runner.made.container.as_str().to_owned(),
-            )
+            let id = runner.made.container.as_str().to_owned();
+            kept(runner.pool(), id, false)
         })
         .chain(
             cluster
                 .iter()
-                .map(|kept| (kept.name.clone(), cluster_runner_id(&kept.claimed.uid))),
+                .map(|one| kept(&one.name, cluster_runner_id(&one.claimed.uid), false)),
         )
         .chain(
             native
                 .iter()
-                .map(|kept| (kept.name.clone(), native_host_id(&kept.pinned.device))),
+                .map(|one| kept(&one.name, native_host_id(&one.pinned.device), true)),
         )
         .collect())
 }
 
-/// Writes `marked` beside those kept before of the runners in `still`, under the runners' lock.
-fn keep(config_root: &Path, still: &[(String, String)], marked: &[String]) -> Result<(), String> {
+/// Writes `marked` beside those kept before of the runners in `still`, and every native host's,
+/// under the runners' lock.
+fn keep(config_root: &Path, still: &[KeptRunner], marked: &[String]) -> Result<(), String> {
     let Some(before) = read(config_root) else {
         return Err(format!(
             "purlis could not keep that a chat ran without the sandbox: {} is not as purlis \
@@ -195,12 +229,23 @@ fn keep(config_root: &Path, still: &[(String, String)], marked: &[String]) -> Re
             crate::machine::dir(config_root).join(FILE).display()
         ));
     };
-    let mut kept: Vec<String> = before
-        .into_iter()
-        .filter(|id| still.iter().any(|(_, kept)| kept == id) && !marked.contains(id))
-        .collect();
-    kept.extend(marked.iter().cloned());
-    let text = serde_json::json!({ "version": 1, "containers": kept });
+    let mut hosts = before.hosts;
+    let mut containers = Vec::new();
+    // A host marked before it had a list of its own is among the containers.
+    for id in before.containers.into_iter().chain(marked.iter().cloned()) {
+        let list = match still.iter().find(|kept| kept.id == id) {
+            Some(kept) if kept.native => &mut hosts,
+            None if !marked.contains(&id) => continue,
+            _ => &mut containers,
+        };
+        if !list.contains(&id) {
+            list.push(id);
+        }
+    }
+    let mut text = serde_json::json!({ "version": 1, "containers": containers });
+    if !hosts.is_empty() {
+        text["hosts"] = hosts.into();
+    }
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
         .and_then(|folder| folder.replace_file(FILE, format!("{text:#}\n").as_bytes()))
         .map_err(|why| format!("purlis could not keep that a chat ran without the sandbox: {why}"))
@@ -218,8 +263,8 @@ pub fn pool_ran_unsandboxed(config_root: &Path, pool: &str) -> bool {
         return true;
     };
     kept.iter()
-        .filter(|(of, _)| of == pool)
-        .any(|(_, runner)| marked.contains(runner))
+        .filter(|kept| kept.pool == pool)
+        .any(|kept| marked.holds(&kept.id))
 }
 
 #[cfg(test)]

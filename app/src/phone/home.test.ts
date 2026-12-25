@@ -90,9 +90,14 @@ const CHAT: Required<Record<keyof Chat, true>> = {
   harness: true,
   branch: true,
   changed: true,
+  action: true,
 };
 const CHANGED = ["files", "added", "removed"];
-const PROJECT: Required<Record<keyof Project, true>> = { project: true, name: true };
+const PROJECT: Required<Record<keyof Project, true>> = {
+  project: true,
+  name: true,
+  starts: true,
+};
 const FINISHED: Required<Record<keyof Finished, true>> = { chat: true, says: true, at: true };
 const MARKS: Required<Record<keyof Marks, true>> = {
   quiet: true,

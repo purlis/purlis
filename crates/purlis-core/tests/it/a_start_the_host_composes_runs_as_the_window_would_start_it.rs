@@ -78,6 +78,7 @@ impl Project {
             // Claude Code chat's on macOS, which denies each held name under every spelling,
             // passes that length on a runner.
             chat_settings: Some(self.bin.path().join("chat-settings")),
+            read_here: Some(self.bin.path().join("read-here")),
         }
     }
 
@@ -620,6 +621,74 @@ fn a_sandboxed_composed_start_runs_in_the_confinement_the_host_started_for_it() 
         set(&launch, purlis_core::hookwire::SANDBOXED_ENV).as_deref(),
         Some("1")
     );
+}
+
+/// #9961: a sandboxed start the host composes is given its own read-here folder, in the kit's
+/// spool, as a start the window composes is (`chats/tests.rs` in the app, the same helper): the
+/// folder is there, its line names it, and its sandbox lets it write that folder. Not where its
+/// hooks do not report on the project's own socket, whose host alone keeps the key a line is
+/// checked under.
+#[cfg(unix)]
+#[test]
+fn a_sandboxed_composed_start_is_given_its_own_read_here_folder_and_the_grant_for_it() {
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let key = session::PromptKey::mint().expect("a key");
+    let started = |socket: &Path| {
+        let host = Host {
+            tmp: Some(tempfile::tempdir().unwrap()),
+            ..Host::default()
+        };
+        hoststart::compose_ready(
+            &Starting {
+                root: project.root(),
+                number: 3,
+                start: &asking(|_| {}),
+                reporting: Some(&session::Reporting {
+                    socket: socket.display().to_string(),
+                    token: "token-3".into(),
+                }),
+                started_by: "remote-link",
+                prompt_key: Some(&key),
+            },
+            a_sandboxed_opencode_start(&project),
+            &project.kit(),
+            &host,
+        )
+        .expect("composed")
+    };
+
+    let launch = started(&project.root().join(".purlis/app/hooks.sock"));
+    let folder = set(&launch, purlis_core::hookwire::READ_HERE_ENV).expect("its folder");
+    assert!(Path::new(&folder).is_dir(), "{folder}");
+    assert!(
+        Path::new(&folder).starts_with(project.bin.path().join("read-here")),
+        "{folder}"
+    );
+    let name = Path::new(&folder).file_name().unwrap().to_string_lossy();
+    let id = ulid::Ulid::from_string("01J9CHAT000000000000000000").expect("an id");
+    assert!(
+        name.starts_with(&format!("{:039}.", u128::from(id))),
+        "{name}"
+    );
+    assert!(
+        words(&launch).iter().any(|word| word.lines().any(|rule| {
+            rule.starts_with("(allow file-read* file-write-data (subpath ") && rule.contains(&*name)
+        })),
+        "its profile opens that folder"
+    );
+
+    assert_eq!(
+        purlis_core::secrets::readherespool::started_as(
+            &project.root().join(".purlis/app/spool"),
+            &name
+        ),
+        purlis_core::secrets::readherespool::StartedAs::As(Some("steward".to_owned())),
+        "its persona is kept beside its key"
+    );
+
+    let elsewhere = started(Path::new("/tmp/purlis-sockets/abc/hooks.sock"));
+    assert_eq!(set(&elsewhere, purlis_core::hookwire::READ_HERE_ENV), None);
 }
 
 /// R-227, Q238: a start the host composes reads no level of the person's, so its start event
@@ -1875,6 +1944,120 @@ fn a_probe_by_a_launch_of_its_own_is_refused() {
     let why = spec_of(&project, &start, &host).expect_err("refused");
 
     assert_eq!(why, hoststart::NO_PROBE_BY_ITS_WORDS);
+}
+
+/// Set on the run of a test that has a config home of its own.
+#[cfg(unix)]
+const ITS_OWN_CONFIG: &str = "STARTS_FORGET_FORGE_TOKENS_HOME";
+
+/// Whether this is the run of `test` that has a config home of its own; where it is not, that run
+/// is made here.
+#[cfg(unix)]
+fn has_a_config_home_of_its_own(test: &str) -> bool {
+    if std::env::var_os(ITS_OWN_CONFIG).is_some() {
+        return true;
+    }
+    let home = tempfile::tempdir().unwrap();
+    let test = format!("a_start_the_host_composes_runs_as_the_window_would_start_it::{test}");
+    purlis_core::testrun::rerun_steered(
+        &[&test],
+        &[
+            (purlis_core::machine::HOME_VAR, home.path().as_os_str()),
+            (ITS_OWN_CONFIG, home.path().as_os_str()),
+        ],
+    );
+    false
+}
+
+/// How many forge tokens this machine still holds of the one it is given, after `starts`.
+#[cfg(unix)]
+fn forge_tokens_left_after(
+    starts: impl FnOnce() -> Result<purlis_core::session::Spec, String>,
+) -> usize {
+    use purlis_core::forge::hostroute::credential::{self, Given, HostRepo, Token};
+
+    let config = purlis_core::machine::config_root().unwrap();
+    fs::create_dir_all(&config).unwrap();
+    // What the last such start left, after which the machine takes no token.
+    let _ = fs::remove_file(credential::path(&config).with_file_name(credential::RAN_UNHELD));
+    let given = Given {
+        project: "01JGFJJZ000000000000000000".to_owned(),
+        kind: "github".to_owned(),
+        host: "github.com".to_owned(),
+        // Of a fine-grained token's shape, and worth nothing.
+        token: Token::new(format!("{}{}", "github_pat_", "a".repeat(82))),
+        repos: vec![HostRepo {
+            path: "acme/app".to_owned(),
+            repo_id: 7,
+            default_branch: "main".to_owned(),
+            node_id: None,
+        }],
+    };
+    credential::set(&config, given).unwrap();
+    starts().expect("it starts");
+    credential::status(&config).unwrap().len()
+}
+
+/// #10267: a program that could read this machine's forge tokens starts after they are gone.
+#[cfg(unix)]
+#[test]
+fn a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_launch_by_its_words_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let root = tempfile::tempdir().unwrap();
+    let left_after = |kind, args: &[&str]| {
+        let mut start = asking(|start| start.launch = Some(a_shells_launch(args)));
+        start.kind = kind;
+        forge_tokens_left_after(|| {
+            hoststart::spec(
+                &Starting {
+                    root: root.path(),
+                    number: 3,
+                    start: &start,
+                    reporting: None,
+                    started_by: "terminal",
+                    prompt_key: None,
+                },
+                purlis_core::engine::Size::MIN,
+                &Kit::default(),
+                &Host::default(),
+            )
+        })
+    };
+
+    // The person's own terminal, which they open.
+    assert_eq!(left_after(ProgramKind::Shell, &["-l"]), 1);
+    assert_eq!(left_after(ProgramKind::Harness, &["-l"]), 0);
+    assert_eq!(
+        left_after(
+            ProgramKind::Harness,
+            &[purlis_linux_sandbox::COMMAND, "--", "claude"]
+        ),
+        0,
+        "another program's word that it is purlis's sandbox is not taken"
+    );
+}
+
+/// #10267: as a launch by its words does.
+#[cfg(unix)]
+#[test]
+fn a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens() {
+    purlis_core::unsteered!();
+    if !has_a_config_home_of_its_own(
+        "a_start_the_host_composes_outside_the_sandbox_forgets_the_machines_forge_tokens",
+    ) {
+        return;
+    }
+    let project = Project::on("claude");
+    let start = asking(|start| start.without_sandbox = true);
+
+    let left = forge_tokens_left_after(|| spec_of(&project, &start, &Host::default()));
+
+    assert_eq!(left, 0);
 }
 
 /// The window's own launch of `/bin/sh` with `args`, and nothing else.

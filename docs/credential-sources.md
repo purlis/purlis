@@ -124,6 +124,12 @@ The token lives in the keyring or in the process's memory as a `SecretString`: z
 kept out of the log from the moment it is read, in no `Debug` and no error. Nothing here writes one
 to a file, an argument or an environment a chat reads.
 
+**The one exception is a native SSH host's own token** (`forge::hostroute::credential`, #10267): a
+machine with no desktop beside it has no keyring to rely on, so the token the person gave it is in a
+`0600` file that every sandboxed chat is held out of, and that the host removes before it starts a
+chat without the sandbox. It is a fine-grained GitHub token or a GitLab project token, never the
+person's sign-in, and is served for the repos it was given for alone (ADR 0128, amended 2026-12-24).
+
 ## What `serve`, pool tools and the operator do today
 
 - **`purlis serve`** touches no forge credential. A headless `serve` reads one through `Credentials`

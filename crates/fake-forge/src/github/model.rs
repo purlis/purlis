@@ -14,7 +14,7 @@ pub(crate) const API: &str = "https://api.github.com/repos/acme/app";
 pub(crate) const HTML: &str = "https://github.com/acme/app";
 /// The repo's id, which [`crate::FakeForge`]'s `GET repos/acme/app` answers and GitHub's `Link`
 /// header names pages by (`repositories/41/…`).
-pub(crate) const REPO_ID: u64 = 41;
+pub const REPO_ID: u64 = 41;
 /// `acme/app`'s default branch: a closing keyword in a pull request's body links an issue only
 /// when the pull request is to it, and only a merge into it closes the issue.
 pub(crate) const DEFAULT_BRANCH: &str = "main";

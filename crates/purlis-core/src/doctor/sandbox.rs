@@ -260,6 +260,37 @@ fn local_ports_row(binding: &crate::sandbox::claude::LocalBinding) -> Option<Row
     }
 }
 
+/// The `sandbox read-here lines` row (#9961): where the rules of this project's Claude Code chats are
+/// too long for one to be given a read-here folder, so a vault read it makes in its own process while
+/// no app listens leaves no line. Only there, and never in the preflight or inside a chat's sandbox,
+/// which compile no rules: any other run prints the rows it always printed.
+pub(super) fn reads_here(d: &Doctor) -> Option<Row> {
+    if d.preflight || d.confined || !d.has_plane {
+        return None;
+    }
+    let machine = crate::sandbox::Machine::this();
+    let spool = crate::hoststart::read_here_here()?;
+    reads_here_row(crate::sandbox::no_room_for_reads_here_in(
+        &d.root, &machine, &spool,
+    ))
+}
+
+/// The row [`reads_here`] prints for rules `bytes` long, where that is too long.
+fn reads_here_row(bytes: Option<usize>) -> Option<Row> {
+    Some(Row::warn(
+        "sandbox read-here lines",
+        format!(
+            "Claude Code chats keep none: with a folder for them, a chat's sandbox rules would be \
+             {} KB, and past {} KB its commands may not start. A vault read a chat makes in its own \
+             process while no app listens is not logged",
+            bytes?.div_ceil(1024),
+            crate::sandbox::seatbelt::MOST_PROFILE / 1024
+        ),
+        "Chats start and their commands run. Each git repository in the project's folder adds rules: \
+         move out the ones this project does not need.",
+    ))
+}
+
 /// The `forge sign-in replaces` row (ADR 0128, "Migration"): the project's tool lines that hand a
 /// chat a GitHub App token (`mint = "github-app"`) or a vault forge token, which the person's
 /// sign-in replaces. Only where the `forge-wiring` feature is on and the project has one: any
