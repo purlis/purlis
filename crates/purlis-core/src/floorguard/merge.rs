@@ -1095,25 +1095,30 @@ fn lone_api_call(call: &str, name: &str, quoted: bool) -> bool {
 /// of the line and a comparison per reference (#7423).
 fn digit_bound_name(cmd: &str) -> Option<String> {
     use std::cell::RefCell;
-    /// The line, the reading it was read on, what it met that is read twice, and its name.
+    /// The line, the reading it was read on, whether it could not be read whole, what it met
+    /// that is read twice, and its name.
     type Kept = (
         String,
         crate::shellseg::ReadingNow,
+        Option<crate::shellseg::Unread>,
         crate::shellseg::Met,
         Option<String>,
     );
     thread_local! {
         static LAST: RefCell<Option<Kept>> = const { RefCell::new(None) };
     }
-    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and what a walk
-    // met in it that is read twice, which a hit reports again ([`crate::shellseg::Met`]).
+    // Kept with the reading it was found on ([`crate::shellseg::reading_now`]), and with what the
+    // walk reported to the scopes around it, which a hit reports again: that the line could not
+    // be read whole ([`crate::shellseg::Unread`], #10340), and what it met that is read twice
+    // ([`crate::shellseg::Met`]).
     let reading = crate::shellseg::reading_now();
-    if let Some((met, name)) = LAST.with(|last| {
+    if let Some((unread, met, name)) = LAST.with(|last| {
         last.borrow()
             .as_ref()
             .filter(|(text, read, ..)| text == cmd && *read == reading)
-            .map(|(_, _, met, name)| (*met, name.clone()))
+            .map(|(_, _, unread, met, name)| (*unread, *met, name.clone()))
     }) {
+        crate::shellseg::report_unread(unread);
         met.report();
         return name;
     }
@@ -1130,15 +1135,19 @@ fn digit_bound_name(cmd: &str) -> Option<String> {
         .expect("compiles")
     });
     let trimmed = cmd.trim_matches([' ', '\t', '\n']);
-    let (name, met) = crate::shellseg::met_within(|| {
-        one.captures(trimmed)
-            .or_else(|| looped.captures(trimmed))
-            .and_then(|c| c.get(1))
-            .map(|m| m.as_str())
-            .filter(|name| digit_bound(cmd, name))
-            .map(str::to_owned)
+    let ((name, unread), met) = crate::shellseg::met_within(|| {
+        crate::shellseg::unread_within(|| {
+            one.captures(trimmed)
+                .or_else(|| looped.captures(trimmed))
+                .and_then(|c| c.get(1))
+                .map(|m| m.as_str())
+                .filter(|name| digit_bound(cmd, name))
+                .map(str::to_owned)
+        })
     });
-    LAST.with(|last| *last.borrow_mut() = Some((cmd.to_owned(), reading, met, name.clone())));
+    LAST.with(|last| {
+        *last.borrow_mut() = Some((cmd.to_owned(), reading, unread, met, name.clone()));
+    });
     name
 }
 
@@ -3122,5 +3131,21 @@ mod tests {
         assert!(filled_in("{-}XPUT", None));
         assert!(filled_in("-{X}PUT", None));
         assert!(!brace_expansion("a{}b"));
+    }
+
+    /// #10340: the kept answer says the line could not be read whole each time, as the reading
+    /// it was kept from did, so a line asked about again is judged no more leniently.
+    #[test]
+    fn a_kept_digit_bound_name_reports_a_line_not_read_whole_each_time() {
+        let cmd = "for id in $(gh api repos/o/r/issues --jq '.[].number'); do \
+                   gh api \"repos/o/r/pulls/$id\" ${x:-$(true) # a}; done";
+        for round in 0..3 {
+            let (_, unread) = crate::shellseg::unread_within(|| super::digit_bound_name(cmd));
+            assert_eq!(
+                unread,
+                Some(crate::shellseg::Unread::NoEnd),
+                "round {round}"
+            );
+        }
     }
 }
