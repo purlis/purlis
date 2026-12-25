@@ -32,7 +32,7 @@ import type { Look } from "../../app/src/phone/look";
 import { PhonePage } from "../../app/src/phone/Page";
 import { Phone } from "../../app/src/phone/Phone";
 import {
-  computerSaid,
+  computersSaid,
   PhoneSettings,
   type PairedComputer,
   type Standing,
@@ -163,8 +163,8 @@ export function Live({
       said={removed}
       onRemove={(id) => {
         const home = homes.find((one) => one.home === id);
-        const shown = computers.find((one) => one.id === id);
-        if (home !== undefined && shown !== undefined) onRemove(home, computerSaid(shown));
+        const name = computersSaid(computers).get(id);
+        if (home !== undefined && name !== undefined) onRemove(home, name);
       }}
       onAdd={onAdd}
       look={look}

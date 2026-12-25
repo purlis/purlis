@@ -9,6 +9,9 @@
 
 - **The iPhone app follows the phone's light and dark**, and its *Increase Contrast*. It was always
   dark; choose Purlis under *Theme* in its Settings to keep it so (#10101).
+- **A computer paired with the iPhone stays paired until you remove it.** A code for the same
+  computer under a different key is not taken: the app says to remove the pairing first, then add
+  the computer again (#10101).
 
 ### Fixed
 

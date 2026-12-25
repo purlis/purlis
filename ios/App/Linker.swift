@@ -64,8 +64,12 @@ final class Linker {
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
     private var client: Client? {
-        // A read the old client held is never answered by the new one.
-        didSet { if client !== oldValue { answerEveryRead() } }
+        // What the old client held is never answered by the new one.
+        didSet {
+            guard client !== oldValue else { return }
+            answerEveryRead()
+            settleEveryAct()
+        }
     }
     private var connection: NWConnection?
     /// Counts connections, so what an old one says late is not taken as the new one's.
@@ -150,6 +154,8 @@ final class Linker {
                     prepared.signs, with: .signing, of: pinned.keys, reason: prepared.reason)
             }
         }.value
+        // Its computer was removed while the person was asked: nothing is kept to send.
+        guard self.client === client else { return ["is": "failed", "why": Self.notLinked] }
         switch signature {
         case .success(let made):
             signed[prepared.action] = made
@@ -273,13 +279,25 @@ final class Linker {
         for one in waiting.values { one.resume(returning: nil) }
     }
 
+    /// Answers every act still waiting for its outcome that no one can say what came of it: the
+    /// client that would have heard is gone. What was signed for it is let go too.
+    private func settleEveryAct() {
+        signed = [:]
+        let waiting = outcomes
+        outcomes = [:]
+        for one in waiting.values {
+            one.resume(returning: ["class": "not_known", "outcome": ["not_known": [String: Any]()]])
+        }
+    }
+
     /// **Removes this phone from the computer, then forgets the pairing here** (ADR 0136 §8). The
     /// removal is signed after the phone's unlock. A computer not reached keeps its record until
     /// the person removes it there. The answer says which: `removed`; `not_reached`, where the
     /// computer was not reached or gave no outcome in time; `unconfirmed`, where it was reached
-    /// and did not say it removed the phone, or the removal could not be signed; or `declined`,
-    /// when nothing was forgotten. The other pairings stay: where the link was to this computer,
-    /// it goes on to one of theirs.
+    /// and did not say it removed the phone, or the removal could not be signed; `declined`, when
+    /// nothing was forgotten; or `failed`, where the phone could not delete all it keeps of the
+    /// pairing, which stays listed to be removed again. The other pairings stay: where the link was
+    /// to this computer, it goes on to one of theirs.
     func removeThisPhone(_ home: String) async -> String {
         var computer = "not_reached"
         if said.reached, pinned?.home == home, !trying {
@@ -297,11 +315,10 @@ final class Linker {
         }
         // Another computer's link stays as it is.
         guard pinned?.home == home else {
-            keys.forget(home)
-            return computer
+            return keys.forget(home) ? computer : "failed"
         }
         stop()
-        keys.forget(home)
+        let forgotten = keys.forget(home)
         pinned = nil
         // The removed pairing's client goes too, and a read it held is answered.
         client = nil
@@ -310,7 +327,7 @@ final class Linker {
         // On with a computer the phone is still paired with, if any.
         attempts = 0
         start()
-        return computer
+        return forgotten ? computer : "failed"
     }
 
     /// What sending the action came to, or none where the computer gave no outcome within

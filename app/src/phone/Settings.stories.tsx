@@ -102,7 +102,7 @@ export const OutOfReach: Story = {
   decorators: [pinnedNow("2026-12-24T12:00:00Z")],
   play: async ({ canvas }) => {
     await expect(canvas.getByText("Out of reach · heard 12 min ago")).toBeVisible();
-    await expect(canvas.getByRole("status")).toHaveTextContent("Remove this phone there too");
+    await expect(canvas.getByText(/Remove this phone there too/)).toBeVisible();
   },
 };
 

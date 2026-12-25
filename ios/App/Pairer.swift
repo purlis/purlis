@@ -10,7 +10,8 @@ import UIKit
 /// connection with Network's TCP, never over a cellular network, the bytes on it all Rust's
 /// (`Pairing`); signs with the Secure Enclave's keys, the signing key after the phone's unlock;
 /// shows the number once the computer waits for it; and makes the pairing the computer's once it
-/// is paired. A pairing that does not pair leaves the one the phone had.
+/// is paired. A pairing that does not pair leaves the one the phone had, and a code with another
+/// key for a computer the phone is paired with is refused before anything is made or sent.
 ///
 /// The page asks in two steps, each answered when it has come to something: `pair` scans and goes
 /// as far as the number, and `pairWait` waits for the person to type it on the computer.
@@ -117,6 +118,11 @@ final class Pairer {
         guard let pairing = try? Pairing(scanned: text, linkKey: linkKey) else {
             return .ended("not_a_code", said: nil)
         }
+        let read = pairing.home()
+        // Refused before the computer is asked for anything, so neither side has a new pairing.
+        if let had = keys.homes().first(where: { $0.home == read.home }), had.key != read.key {
+            return .ended("other_key", said: nil)
+        }
         // A pairing kept aside and tried on the live link is let go before this one's keys exist.
         begins()
         let id: String
@@ -127,7 +133,6 @@ final class Pairer {
         } catch {
             return .ended("keys_failed", said: nil)
         }
-        let read = pairing.home()
         let pinned = PinnedHome(
             home: read.home, key: read.key, address: read.address, port: read.port, keys: id)
         do {
@@ -296,8 +301,10 @@ final class Going {
                 pinned.pairedAt = Date()
                 pinned.introduced = false
                 do {
-                    try keys.pair(pinned)
+                    pinned = try keys.pair(pinned)
                     end(.paired(pinned))
+                } catch Keys.Failure.otherKey {
+                    end(.ended("other_key", said: nil))
                 } catch {
                     end(.ended("keys_failed", said: nil))
                 }

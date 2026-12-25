@@ -894,9 +894,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "Follow it again; and that the lines above it could not be read, under the button that " +
       "reads them again",
   },
-  "phone/Settings.tsx": {
+  "phone/Announced.tsx": {
     count: 1,
-    why: "what removing a pairing came to (#10101), under the computers in the phone's Settings",
+    why:
+      "what removing a pairing came to (#10101), said aloud over the phone's screens and drawn " +
+      "by the one that follows, beside what to do next",
   },
   "phone/UnlockStep.tsx": {
     count: 1,

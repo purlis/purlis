@@ -5,13 +5,14 @@
  * **The phone's first screen** (#9910): pairing it with a computer (#9911) until it is paired,
  * then what that computer shows, live (#9912, `Live`). Settings (#10101) and Add a computer are
  * screens of it. It holds the pairings, so a removal's outcome is still read once the computer
- * it was read from is gone.
+ * it was read from is gone, and says it aloud over whichever screen comes next (`Announced`).
  */
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Announced } from "../../app/src/phone/Announced";
 import type { Look } from "../../app/src/phone/look";
 import { PhonePage } from "../../app/src/phone/Page";
-import { computerSaid, removalSaid, type Removal } from "../../app/src/phone/Settings";
-import type { Hello, Link, PairedHome, Pairing } from "./bridge";
+import { removalSaid } from "../../app/src/phone/Settings";
+import type { Hello, Link, PairedHome, Pairing, Removed } from "./bridge";
 import { Live } from "./Live";
 import { PairWithComputer } from "./PairWithComputer";
 
@@ -90,12 +91,12 @@ export function Inbox({
     setAt(to);
   };
 
-  const remove = async (home: PairedHome, name = computerSaid(home)) => {
+  const remove = async (home: PairedHome, name: string) => {
     if (removing !== undefined) return;
     setRemoving(home.home);
     // The tabs go with the computer they show: Settings stays by itself, and says what came of it.
     go("settings");
-    const removal = await pairing.unpair(home.home).catch((): Removal => "failed");
+    const removal = await pairing.unpair(home.home).catch((): Removed => "failed");
     if (gone.current) return;
     // Said first: with the last pairing gone, the screen that comes next says it.
     setSaid(removalSaid(removal, name));
@@ -103,9 +104,10 @@ export function Inbox({
     if (!gone.current) setRemoving(undefined);
   };
 
-  if (homes === undefined) return null;
+  const over = (screen: ReactNode) => <Announced said={said}>{screen}</Announced>;
+  if (homes === undefined) return over(null);
   if (homes.length > 0 && at !== "adding")
-    return (
+    return over(
       <Live
         link={link}
         homes={homes}
@@ -119,10 +121,10 @@ export function Inbox({
         look={look}
         onLook={onLook}
         hello={hello}
-      />
+      />,
     );
   if (homes.length > 0)
-    return (
+    return over(
       <div className="phone-live">
         <main className="phone">
           <PhonePage
@@ -144,9 +146,9 @@ export function Inbox({
             />
           </PhonePage>
         </main>
-      </div>
+      </div>,
     );
-  return (
+  return over(
     <main className="phone-shell">
       <header className="phone-shell-head">
         <h1>Inbox</h1>
@@ -166,6 +168,6 @@ export function Inbox({
           <p className="phone-facts">{`Client protocol ${hello.protocol}`}</p>
         )}
       </footer>
-    </main>
+    </main>,
   );
 }

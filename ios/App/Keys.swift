@@ -23,9 +23,9 @@ struct PinnedHome: Codable, Equatable {
     var service: String?
     var host: String?
     var pairedAt: Date?
-    /// When the computer was first paired, where it has been paired again since: its place in the
-    /// list stays.
-    var firstPairedAt: Date?
+    /// Its place among the phone's computers: a counter, as the phone's clock may be set back. One
+    /// paired by an app that kept none comes before those that have one.
+    var order: Int?
     /// The computer's name, as a link to it last said it (#10101).
     var name: String?
     /// The phone introduced itself and did not hear whether it was paired: its keys are kept, so
@@ -68,6 +68,8 @@ struct Keys {
         case noPasscode
         /// The person did not unlock.
         case unlockCancelled
+        /// The phone has a pairing with this computer, under another key of the computer's.
+        case otherKey
         /// The Keychain or the Secure Enclave refused.
         case refused(OSStatus)
     }
@@ -82,16 +84,17 @@ struct Keys {
     /// Every computer this phone is paired with, in the order they were first paired, so one
     /// added never takes the place of the one the phone shows.
     func homes() -> [PinnedHome] {
-        let since = { (home: PinnedHome) in home.firstPairedAt ?? home.pairedAt ?? .distantPast }
-        return pins(endingWith: "/home").sorted { (since($0), $0.home) < (since($1), $1.home) }
+        (try? pins(endingWith: "/home")) ?? []
     }
 
     /// The pairings under way, or introduced and not heard of since.
     func aside() -> [PinnedHome] {
-        pins(endingWith: "/aside")
+        (try? pins(endingWith: "/aside")) ?? []
     }
 
-    private func pins(endingWith suffix: String) -> [PinnedHome] {
+    /// What is pinned under a name ending with `suffix`, in order. Throws where the Keychain does
+    /// not say, which is not the same as nothing pinned.
+    private func pins(endingWith suffix: String) throws -> [PinnedHome] {
         let query: [String: Any] = [
             kSecClass as String: kSecClassGenericPassword,
             kSecAttrService as String: service,
@@ -100,16 +103,18 @@ struct Keys {
             kSecReturnData as String: true,
         ]
         var found: CFTypeRef?
-        guard SecItemCopyMatching(query as CFDictionary, &found) == errSecSuccess,
-            let items = found as? [[String: Any]]
-        else { return [] }
+        let status = SecItemCopyMatching(query as CFDictionary, &found)
+        if status == errSecItemNotFound { return [] }
+        guard status == errSecSuccess, let items = found as? [[String: Any]] else {
+            throw Failure.refused(status)
+        }
         return items.compactMap { item in
             guard (item[kSecAttrAccount as String] as? String)?.hasSuffix(suffix) == true,
                 let data = item[kSecValueData as String] as? Data
             else { return nil }
             return try? JSONDecoder().decode(PinnedHome.self, from: data)
         }
-        .sorted { $0.home < $1.home }
+        .sorted { ($0.order ?? 0, $0.home) < ($1.order ?? 0, $1.home) }
     }
 
     /// Pins a pairing under way, aside from the computer's pairing.
@@ -117,16 +122,23 @@ struct Keys {
         try keep(try JSONEncoder().encode(home), as: "\(home.keys)/aside")
     }
 
-    /// **Makes `home` the computer's pairing**: what was paired with it before is forgotten, keys
-    /// and all, the pairing under way is no longer aside, and every other pairing kept aside for
-    /// the same computer goes with its keys, so none can come back in its place.
+    /// **Makes `home` the computer's pairing**, and gives it as it is kept: the pairing under way
+    /// is no longer aside, and every other pairing kept aside for the same computer goes with its
+    /// keys, so none can come back in its place. Paired again under the same key of the computer's,
+    /// it takes the place and the name of the pairing before, whose key set is forgotten. Under
+    /// another key it is refused (`otherKey`) and nothing changes: the person removes the pairing
+    /// they have first.
     @discardableResult
     func pair(_ home: PinnedHome) throws -> PinnedHome {
-        let before = homes().first { $0.home == home.home }
+        let had = try pins(endingWith: "/home")
+        let before = had.first { $0.home == home.home }
         var home = home
         if let before {
-            home.firstPairedAt = before.firstPairedAt ?? before.pairedAt
+            guard before.key == home.key else { throw Failure.otherKey }
+            home.order = before.order
             home.name = home.name ?? before.name
+        } else {
+            home.order = (had.compactMap(\.order).max() ?? 0) + 1
         }
         try keep(try JSONEncoder().encode(home), as: "\(home.home)/home")
         delete(account: "\(home.keys)/aside")
@@ -163,21 +175,30 @@ struct Keys {
     }
 
     /// Forgets a pairing under way, keys and all, unless a pairing holds the same key set: then
-    /// only what was pinned aside goes, and the pairing keeps its keys.
-    func forgetAside(_ home: PinnedHome) {
-        delete(account: "\(home.keys)/aside")
-        guard !homes().contains(where: { $0.keys == home.keys }) else { return }
-        forgetKeySet(home.keys)
+    /// only what was pinned aside goes, and the pairing keeps its keys. Whether it is all gone.
+    @discardableResult
+    func forgetAside(_ home: PinnedHome) -> Bool {
+        guard let homes = try? pins(endingWith: "/home") else { return false }
+        if !homes.contains(where: { $0.keys == home.keys }) {
+            // What is pinned goes last: it names the keys, for another try.
+            guard forgetKeySet(home.keys) else { return false }
+        }
+        return delete(account: "\(home.keys)/aside")
     }
 
     /// Forgets the pairing with the computer `home` on this phone: its keys and what was pinned,
-    /// and every pairing kept aside for it, so a removed pairing never comes back.
+    /// and every pairing kept aside for it, so a removed pairing never comes back. Whether it is
+    /// all gone: where something of it could not be deleted the pairing stays listed, so it can be
+    /// removed again.
     @discardableResult
     func forget(_ home: String) -> Bool {
-        for pinned in homes() where pinned.home == home { forgetKeySet(pinned.keys) }
-        delete(account: "\(home)/home")
-        for pinned in aside() where pinned.home == home { forgetAside(pinned) }
-        return true
+        guard let homes = try? pins(endingWith: "/home"),
+            let asides = try? pins(endingWith: "/aside")
+        else { return false }
+        var gone = true
+        for pinned in homes where pinned.home == home { gone = forgetKeySet(pinned.keys) && gone }
+        for pinned in asides where pinned.home == home { gone = forgetAside(pinned) && gone }
+        return gone && delete(account: "\(home)/home")
     }
 
     /// **The answers kept for a day for the computer of key set `id`** (#9765), as Rust wrote
@@ -263,11 +284,16 @@ struct Keys {
         return try enclave.sign(bytes, tag: tag(kind, id), unlock: unlock)
     }
 
-    private func forgetKeySet(_ id: String) {
-        enclave.forget(tag: tag(.device, id))
-        enclave.forget(tag: tag(.signing, id))
-        delete(account: "\(id)/link")
-        delete(account: "\(id)/kept")
+    /// Forgets all it can of the key set `id`. Whether nothing of it is left.
+    @discardableResult
+    private func forgetKeySet(_ id: String) -> Bool {
+        let gone = [
+            enclave.forget(tag: tag(.device, id)),
+            enclave.forget(tag: tag(.signing, id)),
+            delete(account: "\(id)/link"),
+            delete(account: "\(id)/kept"),
+        ]
+        return gone.allSatisfy { $0 }
     }
 
     private func tag(_ kind: Kind, _ id: String) -> Data {
@@ -297,13 +323,16 @@ struct Keys {
         guard status == errSecSuccess else { throw Failure.refused(status) }
     }
 
-    private func delete(account: String) {
-        _ = deleteItem(
+    /// Whether nothing is kept under `account` now.
+    @discardableResult
+    private func delete(account: String) -> Bool {
+        let status = deleteItem(
             [
                 kSecClass as String: kSecClassGenericPassword,
                 kSecAttrService as String: service,
                 kSecAttrAccount as String: account,
             ] as CFDictionary)
+        return status == errSecSuccess || status == errSecItemNotFound
     }
 
     /// **What an install of the app before this one left, wiped** (ADR 0136 §8). The Keychain

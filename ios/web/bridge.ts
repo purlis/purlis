@@ -78,6 +78,8 @@ export type PairingEnded =
   | "no_passcode"
   | "unlock_cancelled"
   | "keys_failed"
+  /** The phone has a pairing with this computer under another key, and keeps it. */
+  | "other_key"
   | "not_a_code"
   | "not_private";
 
@@ -93,8 +95,9 @@ export type PairingSaid =
 /** What removing a pairing did on the computer: removed this phone; could not reach it, or heard
  *  nothing back in time; was reached and did not say it removed the phone (in both, it keeps the
  *  phone until the person removes it there); or nothing, as the phone wasn't unlocked and the
- *  pairing stays. */
-export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined";
+ *  pairing stays. `failed`: the phone could not delete all it keeps of the pairing, which stays
+ *  listed. */
+export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined" | "failed";
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {

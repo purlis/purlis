@@ -122,6 +122,12 @@ and the app's version and client protocol.
   was paired with; showing them all together is #10097. Settings says which. Removing that one goes
   on to the next; removing another leaves the link as it is. A computer not linked now is not told,
   so Settings says to remove the phone there too.
+- **A pairing stays until it is removed.** A code for a paired computer under the same key pairs it
+  again in its place and under its name; under another key it is refused before anything is made or
+  sent (`Keys.pair`, `Pairer.pair`). The computers are kept in order by a counter, not the clock.
+- **A removal says it is done only once all the phone kept of the pairing is deleted.** Otherwise
+  the computer stays listed, to be removed again. What waited for that computer's answer is told
+  that no one can say what came of it.
 - **The theme** is kept in the app's defaults (`Look.swift`). *Same as the phone* is Purlis in the
   iPhone's light or dark; a named theme is drawn dark.
 - **Not yet:** notifications and quiet on this phone (#9767).

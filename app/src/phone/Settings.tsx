@@ -54,9 +54,26 @@ export type Named = Pick<PairedComputer, "id" | "name" | "address">;
 export const computerSaid = ({ name, address }: Pick<PairedComputer, "name" | "address">) =>
   name === undefined || name.trim() === "" ? `Computer at ${address}` : oneLine(name);
 
-/** **What each of `computers` is called**, by its id. */
+/** **What each of `computers` is called**, by its id: its name, and where another could be read as
+ *  the same, its address too, then the end of its id, so a removal is always of the one meant. */
 export function computersSaid(computers: readonly Named[]): ReadonlyMap<string, string> {
-  return new Map(computers.map((one) => [one.id, computerSaid(one)]));
+  const each = computers.map((one) => {
+    const said = computerSaid(one);
+    const unnamed = said === computerSaid({ address: one.address });
+    const where = unnamed ? said : `${said} (${one.address})`;
+    return {
+      id: one.id,
+      ways: [said, where, `${where}, ID ${one.id.slice(-6)}`, `${where}, ID ${one.id}`],
+    };
+  });
+  const same = (a: string, b: string) => a.toLowerCase() === b.toLowerCase();
+  return new Map(
+    each.map(({ id, ways }) => {
+      const others = each.filter((one) => one.id !== id).flatMap((one) => one.ways);
+      const own = ways.find((way) => !others.some((other) => same(way, other)));
+      return [id, own ?? ways[ways.length - 1]];
+    }),
+  );
 }
 
 const THERE_TOO = "Remove this phone there too, under Settings, Phones, Paired phones.";
@@ -101,9 +118,9 @@ function standingSaid(standing: Standing, now: number): string {
   }
 }
 
-/** What removing `leaving` will do, said before it is done. */
-function leavingSaid(leaving: PairedComputer, others: number): string {
-  const name = others === 0 ? "your computer" : computerSaid(leaving);
+/** What removing `leaving`, called `called`, will do, said before it is done. */
+function leavingSaid(leaving: PairedComputer, called: string, others: number): string {
+  const name = others === 0 ? "your computer" : called;
   const reached = leaving.standing.is === "reached";
   return [
     reached
@@ -132,7 +149,7 @@ export function PhoneSettings({
   computers: readonly PairedComputer[];
   /** The computer whose pairing is being removed: nothing else is removed meanwhile. */
   removing?: string;
-  /** What the last removal came to. */
+  /** What the last removal came to. It is only drawn here: `Announced` says it aloud. */
   said?: string;
   onRemove: (id: string) => void;
   onAdd: () => void;
@@ -146,6 +163,8 @@ export function PhoneSettings({
   const now = useNow();
   const [asking, setAsking] = useState<PairedComputer>();
   const many = computers.length > 1;
+  const names = computersSaid(computers);
+  const nameOf = (one: PairedComputer) => names.get(one.id) ?? computerSaid(one);
   const shownNow = computers.find((one) => one.standing.is !== "not_shown");
   return (
     <>
@@ -156,7 +175,7 @@ export function PhoneSettings({
         <div className="phone-group">
           <Card>
             {computers.map((one) => {
-              const name = computerSaid(one);
+              const name = nameOf(one);
               const busy = removing === one.id;
               return (
                 <div key={one.id} className="phone-computer" role="group" aria-label={name}>
@@ -178,9 +197,7 @@ export function PhoneSettings({
               );
             })}
           </Card>
-          <p role="status" className="phone-line ui-text-secondary">
-            {said}
-          </p>
+          <p className="phone-line ui-text-secondary">{said}</p>
           <Button size="touch" variant="secondary" onPress={onAdd}>
             Add a computer
           </Button>
@@ -188,7 +205,7 @@ export function PhoneSettings({
         <p className="phone-group-note ui-text-meta">
           {many
             ? `This version shows one computer's chats at a time${
-                shownNow === undefined ? "" : `, now those on ${computerSaid(shownNow)}`
+                shownNow === undefined ? "" : `, now those on ${nameOf(shownNow)}`
               }. Each computer is paired on its own, and removing one leaves the others.`
             : "You can pair another computer too. This version shows one computer's chats at a time, and stays on this one."}
         </p>
@@ -231,11 +248,13 @@ export function PhoneSettings({
         onClose={() => setAsking(undefined)}
         title={
           many && asking !== undefined
-            ? `Remove the pairing with ${computerSaid(asking)}?`
+            ? `Remove the pairing with ${nameOf(asking)}?`
             : "Remove this pairing?"
         }
         initialFocus="cancel"
-        description={asking === undefined ? "" : leavingSaid(asking, computers.length - 1)}
+        description={
+          asking === undefined ? "" : leavingSaid(asking, nameOf(asking), computers.length - 1)
+        }
         main={{
           children: "Remove pairing",
           variant: "danger",

@@ -9,7 +9,7 @@
  * to those the phone has (#10101), pushed over Settings; removing one is Settings' own.
  */
 import { useEffect, useRef, useState } from "react";
-import { computerSaid } from "../../app/src/phone/Settings";
+import { computersSaid } from "../../app/src/phone/Settings";
 import { Button } from "../../app/src/ui/button/Button";
 import { EmptyState } from "../../app/src/ui/empty-state/EmptyState";
 import type { PairedHome, Pairing, PairingSaid } from "./bridge";
@@ -29,7 +29,8 @@ const HOW_TO_PAIR =
 function addedSaid(added: PairedHome, had: readonly PairedHome[]): string {
   if (had.some((one) => one.home === added.home))
     return "This phone was paired with it before, and uses the new pairing from now on.";
-  const shown = had.length === 0 ? "the other computer" : computerSaid(had[0]);
+  const names = computersSaid(had.map(({ home, name, address }) => ({ id: home, name, address })));
+  const shown = (had.length > 0 && names.get(had[0].home)) || "the other computer";
   return `This version shows one computer's chats at a time, and stays on ${shown}. To see the new computer's chats, remove the pairing with ${shown} in Settings.`;
 }
 
@@ -129,7 +130,8 @@ export function PairWithComputer({
         <EmptyState
           headline="No computer is paired with this phone"
           body={step.said ?? HOW_TO_PAIR}
-          role={step.said === undefined ? undefined : "status"}
+          // What a removal came to is said aloud over the screens (`Announced`), and once.
+          role={step.said === undefined || step.said === said ? undefined : "status"}
           action={
             <Button variant="primary" size="touch" onPress={scan}>
               Scan pairing code
