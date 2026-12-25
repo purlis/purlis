@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798195843899,
+  "lastUpdate": 1798196080337,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -86352,6 +86352,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9879895,
             "unit": "ms",
             "extra": "median of 5 runs: 101.510, 101.711, 101.988, 102.333, 102.989 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d96d34f1d2d9a5757466e417b51b98a0d7fae7bf",
+          "message": "Retro (#9987): npm run check before push; window events after the write (#10343)\n\nAdds app's `npm run check` (format, typecheck, lint, unit tests incl. the\nguard tests) and points AGENTS.md's Checks at it as the pre-push run.\nAdds to CONTRIBUTING.md section 5, which the review's Standards axis reads,\nthat a window event about a write is sent after the write succeeds and from\nevery path that makes it (#10292, #10324).\n\nRefs #9987\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAKAVDYREG13NQ6WK9D1VPRB\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T10:08:02Z",
+          "tree_id": "999c5a61711ddf57b851e853dd16ef465546967d",
+          "url": "https://github.com/purlis/purlis/commit/d96d34f1d2d9a5757466e417b51b98a0d7fae7bf"
+        },
+        "date": 1798196061027,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.700115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.681, 0.694, 0.700, 0.703, 0.706 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6400425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.395, 16.564, 16.640, 16.718, 16.736 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.686384,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.998, 101.249, 101.686, 101.840, 103.673 ms"
           }
         ]
       }
