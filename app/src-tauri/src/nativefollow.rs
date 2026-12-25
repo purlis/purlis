@@ -29,17 +29,23 @@ pub async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path) {
     if runners::host_pools(config).is_ok_and(|pools| pools.is_empty()) {
         return;
     }
-    done(app, config, "native_hosts_moved_to_this_version", |here| {
-        let version = crate::runnerlinks::desktop_version();
-        let mut said = follow(
-            here,
-            version,
-            &purlis_core::poolsetup::native::this_versions_asset(),
-        );
-        said.extend(let_go_of_drained(here));
-        said
-    })
+    let here = here_in(config);
+    let looked = crate::off_the_window_background(
+        "native_hosts_moved_to_this_version",
+        "moving machines without Docker",
+        move || {
+            let version = crate::runnerlinks::desktop_version();
+            let mut said = follow(
+                &here,
+                version,
+                &purlis_core::poolsetup::native::this_versions_asset(),
+            );
+            said.extend(let_go_of_drained(&here));
+            Ok(said)
+        },
+    )
     .await;
+    done(app, config, looked);
 }
 
 /// Each older version with no chat left goes; nothing else is looked at.
@@ -47,25 +53,19 @@ pub async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path) {
     if runners::host_draining(config).is_ok_and(|draining| draining.is_empty()) {
         return;
     }
-    done(app, config, "drained_native_hosts_let_go", |here| {
-        let_go_of_drained(here)
-    })
+    let here = here_in(config);
+    let looked = crate::off_the_window_background(
+        "drained_native_hosts_let_go",
+        "letting go of older versions on machines without Docker",
+        move || Ok(let_go_of_drained(&here)),
+    )
     .await;
+    done(app, config, looked);
 }
 
-/// `work` off the window, what it said in the log, and the window's links to what it let go ended.
-async fn done<R: Runtime>(
-    app: &tauri::AppHandle<R>,
-    config: &Path,
-    job: &'static str,
-    work: impl FnOnce(&Here) -> Vec<String> + Send + 'static,
-) {
-    let here = here_in(config);
-    let done = crate::off_the_window_background(job, "moving machines without Docker", move || {
-        Ok::<_, String>(work(&here))
-    })
-    .await;
-    match done {
+/// What a look said in the log, and the window's links to what it let go ended.
+fn done<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path, looked: Result<Vec<String>, String>) {
+    match looked {
         Ok(said) => {
             for line in said {
                 tracing::warn!("purlis: {line}");

@@ -515,7 +515,12 @@ fn a_native_hosts_older_version_keeps_its_chat_until_it_is_let_go_of() {
     use purlis_core::runners::{HostPool, lock as pools_lock, sshhost};
 
     let runtime = a_runtime();
-    let (was, now) = (a_version("1.2.3"), a_version("1.2.4"));
+    let was = a_version("1.2.3");
+    // An update keeps the machine's key: another one is refused as another machine.
+    let now = purlis_core::runners::HostKept {
+        pinned: was.pinned.clone(),
+        ..a_version("1.2.4")
+    };
     let names = [was.runner_name(), now.runner_name()];
     let pool = Pool::of(names, Duration::ZERO, &runtime);
     let config = pool.config.path();
