@@ -801,7 +801,7 @@ pub(super) fn closes_counting_reads(
 
 /// A steward chat and its task, which has reported (purlis made its report from its last
 /// message) and stays open: a finished task its asking chat may close.
-fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+pub(super) fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
     let (plane, host, planes, id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_saying(&held, task, "Looked.");
