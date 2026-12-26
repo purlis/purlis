@@ -144,9 +144,11 @@ import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
 import { ChatActs } from "../phone/ChatActs";
+import { Drafts } from "../phone/drafts";
 import { PhoneSettings } from "../phone/Settings";
 import { PhoneInbox } from "../phone/Inbox";
-import { INSTALL, sampleHome, withAsks } from "../phone/sample";
+import { INSTALL, NESTED, sampleHome, withAsks } from "../phone/sample";
+import { ChatTasks } from "../phone/Tasks";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -849,6 +851,7 @@ const DIALOGS: Opened[] = [
       render(
         <ChatActs
           chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
+          drafts={new Drafts()}
           reached
           waiting={0}
           act={() => new Promise(() => undefined)}
@@ -856,6 +859,15 @@ const DIALOGS: Opened[] = [
         />,
       );
       await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
+    },
+  },
+  {
+    name: "an open chat's tasks on a phone (#9915)",
+    file: "phone/Tasks.tsx",
+    open: async () => {
+      const chat = NESTED.snapshot.chats[0];
+      render(<ChatTasks chat={chat} shown={NESTED} onSwitch={nothing} />);
+      await userEvent.click(screen.getByRole("button", { name: /^9 tasks/ }));
     },
   },
   {

@@ -4,12 +4,38 @@
 /** How the Chats tab orders what the home sends (#9916): groups, tasks, done chats, search, and
  *  nothing made up for what the home leaves out. */
 import { describe, expect, it } from "vitest";
-import { grouped, isDone, isFound, isGrouped, stateSaid, whereSaid, type Group } from "./grouped";
+import {
+  grouped,
+  isDone,
+  isFound,
+  isGrouped,
+  standingsOf,
+  standingsSaid,
+  stateSaid,
+  treeRows,
+  treesOf,
+  wayTo,
+  whereSaid,
+  type Branch,
+} from "./grouped";
 import type { Chat, Snapshot } from "./home";
-import { GROUPED, GROUPED_TODAY, INSTALL, SHOWN } from "./sample";
+import {
+  CARD_DECLINES,
+  GROUPED,
+  GROUPED_TODAY,
+  INSTALL,
+  NESTED,
+  ORDER_PAGE,
+  PAYMENT_TESTS,
+  RETRY_TIMING,
+  SHOWN,
+} from "./sample";
 
-const names = (rows: Group["live"]) =>
-  rows.map((row) => `${row.level === 2 ? "  " : ""}${row.chat.name ?? ""}`);
+/** The chats of `trees` by name, each two spaces in for each level, with every fold open. */
+const names = (trees: readonly Branch[]) =>
+  treeRows(trees, () => true)
+    .filter((row) => row.is === "chat")
+    .map((row) => "  ".repeat(row.level - 1) + (row.of.chat.name ?? ""));
 
 const chat = (over: Partial<Chat> & { chat: string }): Chat => ({
   project: "p",
@@ -37,7 +63,7 @@ describe("the chats by project and workspace", () => {
     ]);
   });
 
-  it("puts what waits for you first, each task under the chat that started it, and says where a task waits", () => {
+  it("puts what waits for you first, each task under the chat that started it, and says what holds one that waits", () => {
     const checkout = projects[0]?.groups[0];
     expect(names(checkout?.live ?? [])).toEqual([
       "Order page",
@@ -45,7 +71,7 @@ describe("the chats by project and workspace", () => {
       "Cart totals",
       "  Tax rounding",
     ]);
-    expect(checkout?.live.map((row) => row.taskWaits)).toEqual([false, false, true, false]);
+    expect(checkout?.live.map((tree) => tree.holdsAsk)).toEqual([true, true]);
     expect(checkout?.waits).toBe(true);
   });
 
@@ -70,7 +96,7 @@ describe("the chats by project and workspace", () => {
       ]);
       expect(names(group?.done ?? [])).toEqual([]);
       expect(names(group?.live ?? [])).toEqual(["Top", "  Task"]);
-      expect(group?.live[0]?.taskWaits).toBe(true);
+      expect(group?.live[0]?.holdsAsk).toBe(true);
     });
 
     it("keeps a done chat out of the fold while a task under it still runs", () => {
@@ -147,10 +173,11 @@ describe("the chats by project and workspace", () => {
     expect(names(rows ?? [])).toEqual(["first", "second"]);
   });
 
-  it("stands a task whose starter is in another workspace at its own group's top", () => {
+  it("lists a task under its chat though it works in another workspace, once, and counts it there", () => {
     const groups = grouped(
       [
-        chat({ chat: "lead", name: "lead", workspace: "a", workspace_name: "a" }),
+        chat({ chat: "lead", name: "lead", workspace: "a", workspace_name: "a", last: 10 }),
+        chat({ chat: "other", name: "other", workspace: "c", workspace_name: "c", last: 20 }),
         chat({
           chat: "t",
           name: "task",
@@ -158,14 +185,27 @@ describe("the chats by project and workspace", () => {
           parent: "lead",
           workspace: "b",
           workspace_name: "b",
+          chat_state: "needs",
         }),
       ],
       at([]),
     )[0]?.groups;
-    expect(groups?.map((group) => names(group.live))).toEqual([["lead"], ["task"]]);
+    expect(groups?.map((group) => names(group.live))).toEqual([["lead", "  task"], ["other"]]);
+    expect(groups?.[0]).toMatchObject({ title: "a", waits: true, count: 1 });
   });
 
-  it("puts a task's own tasks under the same chat, and lists every chat of a loop of starters", () => {
+  it("stands a chat that was handed the work at the top, not under the chat that handed it on", () => {
+    const groups = grouped(
+      [
+        chat({ chat: "a", name: "a", kind: "chat" }),
+        chat({ chat: "b", name: "b", kind: "chat", parent: "a" }),
+      ],
+      at([]),
+    )[0]?.groups;
+    expect(names(groups?.[0]?.live ?? [])).toEqual(["a", "b"]);
+  });
+
+  it("puts a task's own tasks under it, and lists every chat of a loop of starters", () => {
     const rows = grouped(
       [
         chat({ chat: "a", name: "a" }),
@@ -176,12 +216,80 @@ describe("the chats by project and workspace", () => {
       ],
       at([]),
     )[0]?.groups[0]?.live;
-    expect(names(rows ?? [])).toEqual(["a", "  b", "  c", "x", "  y"]);
+    expect(names(rows ?? [])).toEqual(["a", "  b", "    c", "x", "  y"]);
   });
 
   it("names a workspace the home could not send whole by no name of its own", () => {
     const groups = grouped([chat({ chat: "a", workspace: "secret-name" })], at([]))[0]?.groups;
     expect(groups?.[0]).toMatchObject({ title: "A workspace", named: false });
+  });
+});
+
+describe("a chat's whole tree", () => {
+  const { snapshot } = NESTED;
+  const trees = treesOf(snapshot.chats, snapshot);
+
+  it("puts what holds something that waits for you first, at every level", () => {
+    expect(names(trees)).toEqual([
+      "Order page",
+      "  Tax rounding",
+      "  Payment tests",
+      "    Card declines",
+      "      Retry timing",
+      "        Clock in tests",
+      "    Refund totals",
+      "    Receipts in euro",
+      "  Address form",
+      "    Postcode lookup",
+      "Cart totals",
+    ]);
+  });
+
+  it("draws two levels, and a line one level in for what is deeper, unfolded one level at a time", () => {
+    const drawn = (...open: string[]) =>
+      treeRows(trees.slice(0, 1), (id) => open.includes(id)).map(
+        (row) => `${row.level} ${row.is === "fold" ? row.of.inside.length : row.of.chat.name}`,
+      );
+    expect(drawn()).toEqual([
+      "1 Order page",
+      "2 Tax rounding",
+      "2 Payment tests",
+      "3 5",
+      "2 Address form",
+      "3 1",
+    ]);
+    expect(drawn(PAYMENT_TESTS).slice(3, 8)).toEqual([
+      "3 5",
+      "3 Card declines",
+      "4 2",
+      "3 Refund totals",
+      "3 Receipts in euro",
+    ]);
+  });
+
+  it("counts what is inside at every depth by what needs a look and what is at work", () => {
+    const [order] = trees;
+    expect(order?.inside).toHaveLength(9);
+    expect(standingsSaid(standingsOf(order?.inside ?? [], snapshot))).toBe(
+      "2 waiting on you, 1 failed, 4 working",
+    );
+    expect(standingsSaid(standingsOf([], snapshot))).toBe("");
+  });
+
+  it("counts a chat that asks as waiting for you alone, whatever its Chat state", () => {
+    const asks = [{ ...INSTALL, ask_chat: "a" }];
+    const one = chat({ chat: "a", chat_state: "working" });
+    expect(standingsOf([one], at([one], { asks }))).toMatchObject({ needs: 1, working: 0 });
+  });
+
+  it("finds the way to a chat from the one at its top, and none to one not listed", () => {
+    expect(wayTo(RETRY_TIMING, trees).map((one) => one.chat.chat)).toEqual([
+      ORDER_PAGE,
+      PAYMENT_TESTS,
+      CARD_DECLINES,
+      RETRY_TIMING,
+    ]);
+    expect(wayTo("gone", trees)).toEqual([]);
   });
 });
 
@@ -207,7 +315,7 @@ describe("what the home did not send", () => {
   it("takes a chat as waiting for you by an ask from it where the home sent no Chat state", () => {
     const today = grouped(GROUPED_TODAY.snapshot.chats, GROUPED_TODAY.snapshot);
     expect(names(today[0]?.groups[0]?.live ?? [])[0]).toBe("Order page");
-    expect(today[0]?.groups[0]?.live.some((row) => row.taskWaits)).toBe(false);
+    expect(today[0]?.groups[0]?.live.map((tree) => tree.holdsAsk)).toEqual([true, false]);
   });
 
   it("says where a chat is by what the home named, and nothing where it named nothing", () => {
