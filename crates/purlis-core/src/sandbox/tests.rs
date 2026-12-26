@@ -2201,6 +2201,10 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             Homes::charter_data(&machine(Os::Linux))
                 .expect("a data home")
                 .join(crate::browserlogins::DIR),
+            // The host's event log, with its lock and its args key.
+            Homes::charter_data(&machine(Os::Linux))
+                .expect("a data home")
+                .join(crate::eventlog::EVENTS),
             // The session host's socket folder (#1997), where the host itself takes it.
             crate::hostsocket::socket_for(None)
                 .parent()

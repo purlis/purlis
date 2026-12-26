@@ -180,6 +180,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -1160,6 +1161,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         noted_secs,
         liveness: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
@@ -1211,6 +1213,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1230,6 +1233,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1270,6 +1274,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -1368,6 +1373,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
@@ -2118,18 +2124,29 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: true,
         liveness: None,
     };
     assert_eq!(
-        list_text(&[finished(9), finished(0)]),
+        list_text(&[
+            finished(9),
+            finished(0),
+            Row {
+                was: Some(7),
+                ..finished(0)
+            }
+        ]),
         format!(
-            "2 tasks dispatched by this chat:\n\
+            "3 tasks dispatched by this chat:\n\
              - chat 9 · 'check the queue' · devops · {place} · reported: done · started 3m \
              ago · finished, its program has ended\n\
              - finished earlier, under a chat number no longer known · 'check the queue' · devops · {place} · \
-             reported: done · started 3m ago · finished, its program has ended",
+             reported: done · started 3m ago · finished, its program has ended\n\
+             - finished earlier, as chat 7 (`purlis dispatch close 7` clears it) · 'check the \
+             queue' · devops · {place} · reported: done · started 3m ago · finished, its program \
+             has ended",
             place = Place::Workspace("alpha".to_owned()).said()
         )
     );
@@ -3412,6 +3429,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         last_note: None,
         noted_secs: None,
         waits_to_start: true,
+        was: None,
         waiting: Some(4),
         finished: false,
         liveness: None,

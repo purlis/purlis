@@ -258,6 +258,28 @@ impl Ledger {
     }
 }
 
+impl Ledger {
+    /// **The ended dispatches chat `asker` asked for that the chat `worker` worked** (#10458),
+    /// newest first: only those are read. `worker` is matched by its id where it has one, and
+    /// else **by the number each record was opened under, whether or not the record names an
+    /// id**: the caller has only the number. `asker` is matched by its id alone
+    /// ([`super::asked_by`]), so a number names no other chat's task.
+    pub fn ended_for(&self, root: &Path, asker: &ChatRef, worker: &ChatRef) -> Vec<Record> {
+        if asker.id.is_none() {
+            return Vec::new();
+        }
+        self.ended
+            .iter()
+            .filter(|entry| entry.asker_id == asker.id)
+            .filter(|entry| match worker.id {
+                Some(_) => entry.chat_id == worker.id,
+                None => entry.chat == worker.chat,
+            })
+            .filter_map(|entry| super::read(root, &entry.id))
+            .collect()
+    }
+}
+
 /// The ids the summary of the project at `root` holds, where it reads.
 pub(super) fn ended_ids(root: &Path) -> impl Iterator<Item = String> {
     held(root).into_keys()
