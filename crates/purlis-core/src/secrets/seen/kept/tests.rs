@@ -831,6 +831,57 @@ fn a_file_that_lands_after_the_keyring_did_not_take_an_epoch_is_not_taken() {
 }
 
 #[test]
+fn a_file_of_a_write_that_failed_once_it_was_there_is_not_taken_where_the_keyring_took_no_epoch() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts(dir.path());
+    seen::remember("a value of the write that failed 6m");
+    let asked = keyring.clone();
+    {
+        let _meanwhile = crate::rewrite::hook::set(move |file, written| {
+            asked.does(|| Err(io::Error::other("the keyring is locked")));
+            seen::remember("a value learned as it is written 6n");
+            // The file is in its place, and the write says it failed.
+            std::fs::copy(written, file)?;
+            Err(io::Error::other("the disk went away"))
+        });
+        assert!(!write_what_is_owed());
+    }
+    is_stopped();
+    let _ = std::fs::remove_file(dir.path().join(UNWRITTEN));
+
+    let started = keyring.starts(dir.path());
+
+    assert!(!seen::holds("a value of the write that failed 6m"));
+    assert_eq!(unknown_before(), Some(started));
+}
+
+#[test]
+fn a_file_that_could_not_be_removed_is_removed_as_the_next_value_is_learned() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts_with_a_file_of(dir.path(), "a value of the last write 6p");
+    let (file, aside) = (dir.path().join(FILE), dir.path().join("aside"));
+    keyring.does(|| Err(io::Error::other("the keyring is locked")));
+    // A folder in its place, which is not removed as a file is.
+    std::fs::rename(&file, &aside).unwrap();
+    std::fs::create_dir(&file).unwrap();
+    seen::remember("a value learned as it stays 6q");
+    std::fs::remove_dir(&file).expect("it is still there");
+    std::fs::rename(&aside, &file).unwrap();
+    std::fs::remove_file(dir.path().join(UNWRITTEN)).unwrap();
+
+    seen::remember("a value learned after it 6r");
+
+    assert!(!file.exists());
+    assert!(dir.path().join(UNWRITTEN).exists());
+}
+
+#[test]
 fn a_keyring_that_did_not_take_an_epoch_is_asked_again_by_the_next_write_alone() {
     if !crate::testrun::has_the_process_to_itself() {
         return;
