@@ -135,7 +135,7 @@ impl From<Finished> for How {
 }
 
 /// The task's name: the one its dispatch gave it, else its chat's.
-fn name_of(record: &Record) -> String {
+pub(crate) fn name_of(record: &Record) -> String {
     record
         .task
         .clone()
@@ -386,6 +386,59 @@ fn ended_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
         .then_some(number)
 }
 
+/// **The number chat `asker` still closes the finished task of `record` by** (#10458), where
+/// [`ended_as`] knows none: the one its record was opened under, which [`ended_tasks`] finds it
+/// by. None where that number is one of another task of `asker`'s now, which a close would mean
+/// instead, or the task is the person's.
+fn closes_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
+    let number = record.worker.chat.chat;
+    let its_own = number != purlis_core::dispatched::NO_NUMBER_KNOWN
+        && !record.asker.by_person
+        && held.tasks().ledger().gone(asker, number).is_none()
+        && held
+            .chats()
+            .handed_from(number)
+            .is_none_or(|from| from.chat != asker);
+    its_own.then_some(number)
+}
+
+/// **The finished tasks chat `asker` asked for whose chat was `of`, and is not open** (#10458),
+/// newest first, cleared or not: what a close of a task whose chat has closed clears. By that
+/// chat's id where the app still knows it, since a chat started again in its own place has
+/// another number than its record; else by the number its record was opened under, which is all
+/// there is after a restart. Read through the store's summary, so only these records are read:
+/// a read of the whole store took a close past its asker's wait under a machine's build load.
+pub(crate) fn ended_tasks(held: &Held, asker: u32, of: u32) -> Vec<Record> {
+    if of == purlis_core::dispatched::NO_NUMBER_KNOWN {
+        return Vec::new();
+    }
+    let Some(me) = crate::dispatches::chat_ref(held, asker) else {
+        return Vec::new();
+    };
+    let store = dispatchrecord::ledger(held.root());
+    let worked = |id: Option<String>| {
+        let worker = dispatchrecord::ChatRef {
+            chat: of,
+            id,
+            ..Default::default()
+        };
+        store.ended_for(held.root(), &me, &worker)
+    };
+    let mut found = held
+        .chats()
+        .logged_id_of(of)
+        .map(|id| worked(Some(id)))
+        .unwrap_or_default();
+    if found.is_empty() {
+        found = worked(None);
+    }
+    let open = crate::dispatches::open_chats(held);
+    found.retain(|record| {
+        Finished::of(record).is_some() && !open.iter().any(|one| is_open(&record.worker.chat, one))
+    });
+    found
+}
+
 /// The finished tasks of chat `asker`, as `purlis dispatch list` lists them after its open
 /// ones: by the number each task's chat had, where that chat ended in this launch and a wait
 /// still reads its report by it; with none (0) for one that finished before this app was
@@ -413,9 +466,9 @@ pub(crate) fn listed_for(
         .filter(|record| !held.tasks().reopening(&record.id))
         .filter_map(|record| {
             let how = Finished::of(record)?;
+            let number = ended_as(held, record, asker);
             Some(purlis_core::dispatched::Row {
-                chat: ended_as(held, record, asker)
-                    .unwrap_or(purlis_core::dispatched::NO_NUMBER_KNOWN),
+                chat: number.unwrap_or(purlis_core::dispatched::NO_NUMBER_KNOWN),
                 name: name_of(record),
                 persona: record.persona.clone(),
                 place: record
@@ -463,6 +516,10 @@ pub(crate) fn listed_for(
                 last_note: None,
                 noted_secs: None,
                 waits_to_start: false,
+                was: match number {
+                    Some(_) => None,
+                    None => closes_as(held, record, asker),
+                },
                 waiting: None,
                 finished: true,
                 liveness: None,
@@ -525,6 +582,7 @@ fn orphaned_for(
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         liveness: Some(orphans_liveness(record)),
     })
