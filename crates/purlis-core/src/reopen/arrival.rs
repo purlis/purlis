@@ -168,18 +168,39 @@ fn holds_any_of(root: &Path, record: &Record) -> bool {
 /// `record` with every chat given a new id on `here`'s device. The run is cleared too, as the
 /// original's: the start that puts the chat back begins one of the copy's own. Everything else
 /// a chat is (its number, name, conversation and `resumed_from`) is the copy's as much as the
-/// original's, and is kept.
+/// original's, and is kept. **A lineage's root follows the chat it names** (#10640): left at the
+/// original's id, a task and the chat at the top of its lineage would read as two lineages.
 fn reminted(record: Record, here: &CloneSeat) -> Record {
+    let minted: Vec<(Option<String>, String)> = record
+        .chats
+        .iter()
+        .map(|chat| (chat.identity.id.clone(), super::mint()))
+        .collect();
+    let now = |root: String| {
+        minted
+            .iter()
+            .find(|(was, _)| was.as_ref() == Some(&root))
+            .map_or(root, |(_, id)| id.clone())
+    };
     let chats = record
         .chats
         .into_iter()
-        .map(|chat| super::Chat {
+        .zip(&minted)
+        .map(|(chat, (_, id))| super::Chat {
             identity: super::Identity {
-                id: Some(super::mint()),
+                id: Some(id.clone()),
                 device: here.device.clone(),
                 run: None,
+                root: chat.identity.root.map(|root| match root {
+                    super::CarriedRoot::Of(root) => super::CarriedRoot::Of(now(root)),
+                    super::CarriedRoot::Unknown => super::CarriedRoot::Unknown,
+                }),
                 ..chat.identity
             },
+            from: chat.from.map(|from| super::HandedFrom {
+                root: from.root.map(&now),
+                ..from
+            }),
             ..chat
         })
         .collect();
@@ -260,6 +281,7 @@ mod tests {
                     device: device.map(str::to_owned),
                     run: Some(RUN.to_owned()),
                     resumed_from: None,
+                    root: None,
                 },
                 ..Default::default()
             }],
@@ -640,6 +662,61 @@ mod tests {
         }
     }
 
+    /// #10640: the ids are minted again, and the lineages are the ones they were.
+    #[test]
+    fn a_copy_s_chats_are_in_the_lineages_they_were_in() {
+        let dir = tempfile::tempdir().unwrap();
+        let (original, copy) = (dir.path().join("a"), dir.path().join("b"));
+        std::fs::create_dir_all(&original).unwrap();
+        let chat = |number: u32, id: &str| Chat {
+            program: "claude".to_owned(),
+            number: Some(number),
+            name: "ide".to_owned(),
+            identity: Identity {
+                id: Some(id.to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let resumed_id = super::super::mint();
+        let mut resumed = chat(2, &resumed_id);
+        resumed.identity.root = Some(CarriedRoot::Of(CHAT.to_owned()));
+        let task = Chat {
+            from: Some(HandedFrom {
+                id: Some(CHAT.to_owned()),
+                chat: 1,
+                name: "ide".to_owned(),
+                workspace: crate::active::Place::PlaneRoot,
+                report: Owed::Due,
+                mode: Mode::Task,
+                depth: 1,
+                root: Some(CHAT.to_owned()),
+                above: None,
+                by_person: false,
+                long: false,
+                policy: None,
+            }),
+            ..chat(3, &super::super::mint())
+        };
+        let record = Record {
+            chats: vec![chat(1, CHAT), resumed, task],
+            dealt: 3,
+            clone_seat: Some(CloneSeat::of(&original, Some(DEVICE.into()))),
+            ..Default::default()
+        };
+        write(&original, &record).unwrap();
+        copied(&original, &copy);
+
+        let (arrival, back) = launched(&copy, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        let top = back.chats[0].identity.id.as_deref();
+        assert_ne!(top, Some(CHAT));
+        for chat in &back.chats {
+            assert_eq!(chat.lineage_root(), top, "{:?}", chat.number);
+        }
+    }
+
     #[test]
     fn a_copy_s_chats_keep_everything_but_the_ids_they_shared() {
         let dir = tempfile::tempdir().unwrap();
@@ -656,6 +733,7 @@ mod tests {
                 device: Some(DEVICE.to_owned()),
                 run: Some(RUN.to_owned()),
                 resumed_from: Some(super::super::tests::RESUMED.to_owned()),
+                root: Some(CarriedRoot::Unknown),
             },
             ..Default::default()
         };

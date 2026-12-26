@@ -5730,6 +5730,7 @@ impl Chats {
                 device: self.device.clone(),
                 run: None,
                 resumed_from: None,
+                root: None,
             },
             ..chat.clone()
         };
@@ -6204,7 +6205,7 @@ impl Chats {
                 id: Some(minted()),
                 device: self.device.clone(),
                 run: Some(minted()),
-                resumed_from: chat.identity.resumed_from.clone(),
+                ..chat.identity.clone()
             },
         };
         // The run's forge route (ADR 0128 J), held by a guard: stopped by any return below until
@@ -8749,11 +8750,7 @@ impl Chats {
                 own_work: false,
                 started: purlis_core::awareness::run_started(&one.chat.identity),
                 // The lineage it is in, as a dispatch counts it (#1455).
-                lineage: one
-                    .chat
-                    .from
-                    .as_ref()
-                    .map_or_else(|| one.chat.identity.id.clone(), |from| from.root.clone()),
+                lineage: one.chat.lineage_root().map(str::to_owned),
                 from: one.chat.from.as_ref().map(|from| Asker {
                     chat: from.chat,
                     name: from.name.clone(),
@@ -9127,7 +9124,8 @@ impl Chats {
         // was let go of), every chat that names its old id as the lineage's root names the new
         // one, so a chat in the middle that has closed never splits it. A chat in the middle of
         // a lineage is not its root, and its restart changes no root. Read from what it was,
-        // open or just let go of, and from the chat now in its place.
+        // open or just let go of, and from the chat now in its place, whose own root it is: one
+        // that carries another chat's gives that, and one that has none gives none (#10640).
         let (was_first, was_id) = {
             let open = lock(&self.open);
             match open.get(&session) {
@@ -9142,11 +9140,11 @@ impl Chats {
                 }
             }
         };
-        let now_id = lock(&self.open)
+        let now_root = lock(&self.open)
             .get(&started)
             .filter(|one| one.chat.from.is_none())
-            .and_then(|one| one.chat.identity.id.clone());
-        if was_first && now_id.is_some() && now_id != was_id {
+            .and_then(|one| one.chat.lineage_root().map(str::to_owned));
+        if was_first && now_root.is_some() && now_root != was_id {
             let mut open = lock(&self.open);
             let mut reserved = lock(&self.reserved);
             // Where it had no id, its lineage's records name no root: the chats below it are
@@ -9190,7 +9188,7 @@ impl Chats {
                     None => from.root.is_none() && below.contains(&number),
                 };
                 if of_it {
-                    from.root.clone_from(&now_id);
+                    from.root.clone_from(&now_root);
                     moved = true;
                 }
             }
