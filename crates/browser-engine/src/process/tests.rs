@@ -5,7 +5,7 @@ use nix::sys::signal::Signal;
 use nix::sys::wait::WaitStatus;
 use nix::unistd::Pid;
 
-use super::{Engine, Keeper, engine_log, exit_of, spawn_engine};
+use super::{Engine, Keeper, engine_log, exit_of, spawn_engine, spawn_keeper};
 use crate::ending::EngineExit;
 use crate::launch::{Launch, ReachProxy};
 
@@ -88,8 +88,9 @@ fn a_stop_of_an_engine_that_never_reads_returns_within_its_grace() {
     assert!(took < std::time::Duration::from_millis(900), "{took:?}");
 }
 
-/// How long a start that must wait is watched for, and how long one that may go on is given.
+/// How long a start that must wait is watched for.
 const A_WHILE: std::time::Duration = std::time::Duration::from_millis(300);
+/// How long one that may go on is given.
 const PATIENCE: std::time::Duration = std::time::Duration::from_secs(30);
 
 /// Runs `start` on a thread of its own while `held` is held, and asserts that it waits for that
@@ -126,9 +127,15 @@ fn a_stand_in_keeper(dir: &std::path::Path) -> Keeper {
 fn a_keeper_waits_while_a_descriptor_that_programs_would_inherit_is_open() {
     let dir = tempfile::tempdir().unwrap();
     let keeper = a_stand_in_keeper(dir.path());
+    // Made here: making it waits for the same lock, which would hide a start that does not.
+    let (lifeline_read, lifeline) = std::io::pipe().unwrap();
     waits_for(
         purlis_terminal::forklock::held_as_descriptors_are_made(),
-        move || super::EngineGroup::start(&keeper).unwrap().end(),
+        move || {
+            let mut keeper = spawn_keeper(&keeper, lifeline_read).unwrap();
+            drop(lifeline);
+            keeper.wait().unwrap();
+        },
     );
 }
 
@@ -158,7 +165,7 @@ fn an_engine_waits_while_a_descriptor_that_programs_would_inherit_is_open() {
     );
 }
 
-/// **An engine's pipes are made while nothing is being started** (#10497): macOS makes a pipe and
+/// **A lifeline is made while nothing is being started** (#10497): macOS makes a pipe and
 /// then marks it close-on-exec, and a program started in between would hold the lifeline, so the
 /// engine would outlive its host.
 #[test]

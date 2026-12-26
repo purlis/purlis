@@ -86,17 +86,8 @@ impl EngineGroup {
     /// Starts `keeper` as the leader of a new process group.
     pub fn start(keeper: &Keeper) -> io::Result<Self> {
         let (lifeline_read, lifeline) = a_pipe()?;
-        let keeper = forklock::spawn(
-            Command::new(&keeper.program)
-                .args(&keeper.args)
-                .env_clear()
-                .stdin(Stdio::from(lifeline_read))
-                .stdout(Stdio::piped())
-                .stderr(Stdio::null())
-                .process_group(0),
-        )?;
         let mut group = Self {
-            keeper,
+            keeper: spawn_keeper(keeper, lifeline_read)?,
             lifeline: Some(lifeline),
             ended: false,
         };
@@ -367,6 +358,19 @@ pub(crate) fn engine_log(path: &std::path::Path) -> io::Result<File> {
         .open(path)?;
     log.set_permissions(std::fs::Permissions::from_mode(0o600))?;
     Ok(log)
+}
+
+/// Starts `keeper` as the leader of a new process group, its stdin the `lifeline`'s read end.
+fn spawn_keeper(keeper: &Keeper, lifeline: PipeReader) -> io::Result<Child> {
+    forklock::spawn(
+        Command::new(&keeper.program)
+            .args(&keeper.args)
+            .env_clear()
+            .stdin(Stdio::from(lifeline))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0),
+    )
 }
 
 /// A pipe that no program this process starts inherits: macOS makes one and then marks it
