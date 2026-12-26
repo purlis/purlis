@@ -666,6 +666,155 @@ mod tests {
         assert_eq!(state_of(plane("").path()).merge_lineage_refused, None);
     }
 
+    const ANY_STEP: &str = "[merge_lineage]\nreach = \"any\"\n";
+
+    /// This thread's administrator's policy until it is dropped, a panic included.
+    struct Under;
+
+    impl Under {
+        fn policy(json: &str) -> Self {
+            purlis_core::sandbox::policy::set_for_this_test(locks(json));
+            Self
+        }
+    }
+
+    impl Drop for Under {
+        fn drop(&mut self) {
+            use purlis_core::sandbox::policy::{Locks, set_for_this_test};
+            set_for_this_test(Locks::none());
+        }
+    }
+
+    fn locks(json: &str) -> purlis_core::sandbox::policy::Locks {
+        purlis_core::sandbox::policy::Locks::parse(
+            json,
+            std::path::Path::new("/etc/purlis/policy.json"),
+        )
+    }
+
+    /// What the window is told of a project whose committed file says `text`, once the person
+    /// accepted it as it stands, under the administrator's policy `json`. A test is not the app,
+    /// which alone seals an acceptance, so what the accepted policy runs as is put in its place.
+    fn told_once_accepted(text: &str, json: &str) -> serde_json::Value {
+        let _under = Under::policy(json);
+        let dir = plane(text);
+        let mut standing = enforcement::standing(dir.path());
+        standing.runs = enforcement::Resolved::of(&standing.said, &locks(json));
+        standing.merge_lineage_waiting = false;
+        serde_json::to_value(state_of_standing(standing)).expect("as the window is told it")
+    }
+
+    #[test]
+    fn the_window_is_told_merge_lineage_is_off_waiting_or_on() {
+        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
+        let told = |text: &str| {
+            let state = state_of(plane(text).path());
+            serde_json::to_value(state).expect("as the window is told it")["merge_lineage"].clone()
+        };
+        assert_eq!(told(""), "off");
+        assert_eq!(told("[merge_lineage]\nreach = 7\n"), "off");
+        assert_eq!(told(ANY_STEP), "waiting");
+        assert_eq!(told_once_accepted(ANY_STEP, "{}")["merge_lineage"], "on");
+    }
+
+    #[test]
+    fn a_build_that_does_not_act_on_merge_lineage_tells_the_window_it_is_off() {
+        let told = serde_json::to_value(state_of(plane(ANY_STEP).path())).expect("told");
+        assert_eq!(told["merge_lineage"], "off");
+        assert_eq!(told_once_accepted(ANY_STEP, "{}")["merge_lineage"], "off");
+    }
+
+    /// The facts each sentence of the Settings row rests on while the key is on: whether merges
+    /// are held here, by what, and whether lineage is denied, by what.
+    #[test]
+    fn the_window_is_told_what_holds_merges_while_merge_lineage_is_on() {
+        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
+        let log = format!("[policy]\nguards.merge = \"log\"\n{ANY_STEP}");
+        let enforced = format!("[policy]\nguards.merge = \"enforce\"\n{ANY_STEP}");
+        let denied = format!("[policy]\nguards.merge = \"log\"\nlineage = \"deny\"\n{ANY_STEP}");
+        let merge_lock = r#"{"enforcement": ["guards.merge"]}"#;
+        let lineage_lock = r#"{"sandbox": {"lineage": false}}"#;
+        // What the file and the administrator say, then: merges accepted, `guards.merge` locked,
+        // lineage allowed, lineage locked.
+        for (says, text, json, facts) in [
+            ("on", &log, "{}", (true, false, true, false)),
+            // `watch` names no `guards.merge`, so the route holds merges.
+            (
+                "no opt-in",
+                &ANY_STEP.to_owned(),
+                "{}",
+                (false, false, true, false),
+            ),
+            ("enforced", &enforced, "{}", (false, false, true, false)),
+            ("locked", &log, merge_lock, (false, true, true, false)),
+            ("lineage denied", &denied, "{}", (true, false, false, false)),
+            (
+                "lineage locked",
+                &log,
+                lineage_lock,
+                (true, false, false, true),
+            ),
+        ] {
+            let told = told_once_accepted(text, json);
+            assert_eq!(told["merge_lineage"], "on", "{says}");
+            let (accepted, locked, lineage, lineage_locked) = facts;
+            assert_eq!(told["merges_accepted"], accepted, "{says}");
+            let locks = told["locked"].as_array().expect("the locked families");
+            assert_eq!(
+                locks.iter().any(|one| one == "guards.merge"),
+                locked,
+                "{says}"
+            );
+            assert_eq!(told["lineage_allowed"], lineage, "{says}");
+            assert_eq!(told["lineage_locked"], lineage_locked, "{says}");
+        }
+    }
+
+    /// Request `number` of `o/r`, in a merge queue.
+    fn queued(number: u64) -> purlis_core::mergequeued::Queued {
+        use purlis_core::forge::{Forge, Kind};
+        purlis_core::mergequeued::Queued {
+            key: purlis_core::mergehold::MergeKey {
+                repo: "o/r".try_into().expect("a repo"),
+                number,
+                head: "0123456789abcdef0123456789abcdef01234567"
+                    .try_into()
+                    .expect("a head"),
+                base: "main".try_into().expect("a base"),
+            },
+            on: purlis_core::forge::pr::Repo {
+                forge: Forge {
+                    kind: Kind::GitHub,
+                    host: "github.com".to_owned(),
+                },
+                path: "o/r".to_owned(),
+            },
+        }
+    }
+
+    #[test]
+    fn the_window_is_told_how_many_of_the_projects_own_requests_wait_in_a_merge_queue() {
+        let (one, other, kept) = (plane(""), plane(""), tempfile::tempdir().expect("a folder"));
+        let store = purlis_core::mergequeued::Store::at(kept.path());
+        let planes = Planes::telling(std::sync::Arc::new(|_| {}), crate::Shipped::default(), None)
+            .keeping_queued_merges(Some(store.clone()));
+        let (one, other) = (planes.open(one.path()), planes.open(other.path()));
+        let root = planes.held(&one).expect("held").root().to_path_buf();
+        store.write(&root, &[queued(12), queued(13)]).expect("kept");
+        let app = tauri::test::mock_app();
+        app.manage(planes);
+        let told = |plane: &PlaneId| {
+            let state = tauri::async_runtime::block_on(project_policy_state(
+                app.state::<Planes>(),
+                plane.clone(),
+            ))
+            .expect("the policy's state");
+            serde_json::to_value(state).expect("as the window is told it")["merges_queued"].clone()
+        };
+        assert_eq!(told(&one), 2);
+        assert_eq!(told(&other), 0);
+    }
+
     #[test]
     fn the_new_key_press_is_the_windows_alone_as_accept_is() {
         // #7714: making a new seal key replaces what every plane's seal rests on, so no chat
