@@ -45,7 +45,7 @@ memchr = "2"
 # A profile's own SVG icon (#2922) is parsed, never handed on as text: the XML reader plist
 # already brings into this workspace's lockfile (MIT, its one dependency memchr), with no
 # features, so it adds no crate to the tree. It expands no entity but XML's five.
-quick-xml = "0.42"
+quick-xml = "0.43"
 # An extension's declared plane-write paths (charter-app#341): one segment matched as a shell
 # matches it, `*` and `?`, never a leading dot. The rust-lang crate, already in this workspace's
 # lockfile, so it adds no crate to the tree.
@@ -101,7 +101,7 @@ grep-searcher = "0.1"
 # Its event reader counts a preset's nesting before a value is built (`theme::import`), and is
 # public only behind the feature below, which allows a breaking change in a minor version: so
 # `~1.10`, and a minor bump is a reviewed change.
-plist = { version = "~1.10", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
+plist = { version = "~1.11", default-features = false, features = ["enable_unstable_features_that_may_break_with_minor_version_bumps"] }
 zip = { version = "9.0", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 # The secret-shape rules are `charter/hooks.py`'s regexes, ported character for character.
 regex = "1"
@@ -132,7 +132,7 @@ minidump-unwind = "0.26"
 # default features: their `cache` is a statement cache the index does not need, and the
 # `sqlite-wasm-rs` backend is for a target purlis never builds. rusqlite and libsqlite3-sys are
 # MIT; SQLite itself is in the public domain.
-rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
+rusqlite = { version = "0.44", default-features = false, features = ["bundled"] }
 # A branch's changes, read in-process (FM-4, D-88f): the explorer reads them by itself after
 # every write an agent makes, so no git process may start in a repository whose config the agent
 # can write. gitoxide reads the index, the working tree and the trees with no program run:
@@ -325,7 +325,7 @@ window-press = []
 dhat = "0.3"
 # Signs a runner image's line as the release does, for the check of it (#2749): the version
 # release-manifest's tests already use.
-minisign = "0.10"
+minisign = "0.11"
 # This crate, fenced, so purlis-core's OWN tests run under the guard as well. A
 # dev-dependency on itself is how a crate turns a feature on for its tests and only its
 # tests; without it the fence would be a rule every crate but this one had to keep.
