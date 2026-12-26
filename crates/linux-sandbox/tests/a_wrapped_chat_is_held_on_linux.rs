@@ -1882,13 +1882,10 @@ fn a_low_descriptor_limit_is_the_chats_own_and_leaves_it_served() {
             format!("ulimit -Sn; {PROBE} openat2 . read:beneath:{deep}f"),
         ],
     );
-    let words: Vec<String> = words
-        .iter()
-        .map(|word| word.replace('\'', "'\\''"))
-        .collect();
-    let started = format!("ulimit -Sn 256; exec '{PROBE}' '{}'", words.join("' '"));
-    let out = Command::new("/bin/sh")
-        .args(["-c", &started])
+    // The soft limit alone, and nothing added to the environment, as a shell would.
+    let out = Command::new("prlimit")
+        .args(["--nofile=256:", PROBE])
+        .args(words)
         .env_clear()
         .envs(purlis_linux_sandbox::carried::carried(std::env::vars_os()))
         .current_dir(&p.cwd)
