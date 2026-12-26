@@ -71,7 +71,7 @@ const aBlock = (session: number): ChatBlocked => ({
   ruled: null,
 });
 
-/** The window with {@link PANELESS} in no pane, and how to have `session`'s sandbox say its block. */
+/** The window with {@link PANELESS} in no pane, and what has a session's sandbox say its block. */
 async function aWindowOfBlocks() {
   renderedIn.clear();
   const { asked, say } = await aWindow({
