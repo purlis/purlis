@@ -61,12 +61,14 @@ fn resumed(id: &str, source: &str) -> Chat {
     chat
 }
 
+/// `chat` has closed, under a number of its own: the store keeps one chat of each number.
 fn closes(root: &std::path::Path, chat: &Chat) {
+    let id = chat.identity.id.clone().unwrap();
     crate::chatrecords::keep(
         root,
         &ChatRecord {
-            number: 7,
-            id: chat.identity.id.clone().unwrap(),
+            number: id.bytes().last().map(u32::from).unwrap(),
+            id,
             title: "a chat".to_owned(),
             started: "2026-12-26T09:00:00Z".to_owned(),
             ended: "2026-12-26T10:00:00Z".to_owned(),
@@ -179,6 +181,16 @@ fn a_hop_that_does_not_read_gives_no_root() {
     let path = dispatchrecord::dir(&root).join(format!("{cut}.json"));
     let text = std::fs::read_to_string(&path).unwrap();
     let end = text.rfind(MIDDLE).unwrap() + MIDDLE.len();
+    std::fs::write(&path, &text[..end]).unwrap();
+    assert_eq!(read(&root, &open, LAST), None);
+
+    // One dispatch of it reads and another does not, so who asked is in doubt.
+    let (_dir, root) = project();
+    asked(&root, TOP, LAST, "steward", Mode::Task);
+    let cut = asked(&root, OTHER, LAST, "steward", Mode::Task);
+    let path = dispatchrecord::dir(&root).join(format!("{cut}.json"));
+    let text = std::fs::read_to_string(&path).unwrap();
+    let end = text.rfind(LAST).unwrap() + LAST.len();
     std::fs::write(&path, &text[..end]).unwrap();
     assert_eq!(read(&root, &open, LAST), None);
 

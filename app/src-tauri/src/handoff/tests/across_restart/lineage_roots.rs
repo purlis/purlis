@@ -152,7 +152,9 @@ fn a_chat_resumed_before_roots_were_carried_has_none_and_neither_has_one_resumed
     if super::super::ran_on_a_sandbox_only_stand_in() {
         return;
     }
-    let (plane, host, planes, _id, held, steward, _task) = a_steward_and_a_working_task();
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_working_task();
+    // Its task is over, so the same brief after the relaunch is a new task.
+    closes(&held, task).expect("closed");
     // As a build from before this left it: it says which chat it resumed, and no root.
     let mut at_quit = quits(&held);
     let was = at_quit
