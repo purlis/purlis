@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798274112756,
+  "lastUpdate": 1798275932807,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87528,6 +87528,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59891999999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.925, 101.379, 101.599, 102.072, 102.329 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db765240d8732a97bb2ec94520235308569b653a",
+          "message": "A sandboxed Linux chat installs npm packages that ship .vscode (#10344) (#10481)\n\n* A sandboxed Linux chat installs npm packages that ship .vscode (#10344)\n\nCarries #10422 whole, onto current main. New here: the names a package ships\nare one pattern for each folder, with the places they are free said once.\nSaid again in each name's rule, a real chat's profile grew past the 768 KiB a\nstart may hand over, so the chat was refused, and each rename read the\nnode_modules pattern once a name.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sandboxed tool run trusts no hooks a package ships, and no rename makes a node_modules\n\nFrom the review of #10481:\n- A declared tool's run that holds a secret no longer trusts a git hooks folder or an included\n  config inside a node_modules, where a chat may now write on Linux.\n- Renaming a workspace asks the same question as making one, and the refusal of node_modules is in\n  any letter case, with words that say why.\n- The projects purlis knows keep their own names held below a node_modules at the full level too,\n  not only at the floor.\n- The size test no longer uses folders of a real home, and the Linux wrap test makes the npm cache\n  folder a real launch makes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A run with a secret judges git's links by where they lead, and the first node_modules decides\n\nFrom the second review of #10481:\n- A held name that is a link (.husky, .githooks, .git/hooks, an included .gitconfig, or a hook in a\n  hooks folder) is trusted only where each link on the way and its end are out of a chat's reach.\n- A held folder below a node_modules is no longer trusted for a node_modules in it: a chat may fill\n  it under another name, then rename it.\n- Tests: a rename to node_modules that already moved is finished, a remembered project among\n  packages in all three harnesses, and the rule comparison tries names in packages.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The refusal of a linked git hook names the hook, what it links to and what to do\n\nFrom the third review of #10481 and its ruling:\n- A run stopped by a link names both ends of it and says to put a copy in place of the link.\n- A link's place and end are read as the disk spells them, so another letter case on macOS is not\n  taken for a path outside the project.\n- With husky's hooks folder (.husky/_), links in the folder above are judged too.\n- A hooks folder purlis cannot read is refused. One that is not there, or is no folder, has no hooks.\n- The changelog and the decision record say that a hook linked to a script a chat may write stops a\n  run with a secret.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T06:10:47Z",
+          "tree_id": "a3592191232439cfa34b7842accaf1a39184eba7",
+          "url": "https://github.com/purlis/purlis/commit/db765240d8732a97bb2ec94520235308569b653a"
+        },
+        "date": 1798275913122,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3472425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.315, 0.347, 0.347, 0.351, 0.363 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.511291,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.263, 16.367, 16.511, 16.712, 16.852 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.55729199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.447, 101.482, 101.557, 101.802, 102.057 ms"
           }
         ]
       }
