@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798251869694,
+  "lastUpdate": 1798254548742,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87192,6 +87192,48 @@ window.BENCHMARK_DATA = {
             "value": 101.4964855,
             "unit": "ms",
             "extra": "median of 5 runs: 100.747, 101.109, 101.496, 101.893, 102.140 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "c1e666a31e0da2580cddedfa0308c414ca9d8f83",
+          "message": "A slow fetch is stopped by its silence, not by a 2-minute limit (#10397) (#10521)\n\n* A fetch is stopped by its silence, not a 2-minute limit (#10397), with two seams off so the new tests show red\n\nThe half-written pack is found but not removed, and the asks that fetch\ndo not wait on liveness yet: the next commit turns both on.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPB0EYY17CVZ4V8QCEKDFGT\nPurlis-Persona: steward\n\n* Remove a stopped fetch's own half-written pack, and wait on every fetching ask by its liveness (#10397)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPB0EYY17CVZ4V8QCEKDFGT\nPurlis-Persona: steward\n\n* An app that does not say which chat this is is waited on for 2 minutes, not for the work's silence limit (#10397)\n\nA cut now waits up to 11 minutes on a silent fetch, and the same limit\nheld the first answer, so a silent app held worktree add past the test's\n5 minutes (brokered_git::an_emptied_environment_under_an_app_that_does_not_answer...).\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPB0EYY17CVZ4V8QCEKDFGT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T02:21:50Z",
+          "tree_id": "d69cabeb40c29aa065a4696211bcd33a250fead2",
+          "url": "https://github.com/purlis/purlis/commit/c1e666a31e0da2580cddedfa0308c414ca9d8f83"
+        },
+        "date": 1798254528122,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.71153,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.698, 0.710, 0.712, 0.729, 0.731 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.575556499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.506, 16.569, 16.576, 16.624, 16.850 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8328575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.416, 101.642, 101.833, 101.945, 103.112 ms"
           }
         ]
       }
