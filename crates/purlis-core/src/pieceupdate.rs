@@ -62,6 +62,8 @@ use crate::repocmd::Say;
 use crate::worktree::{self, git, name};
 
 mod merge;
+#[cfg(all(test, unix))]
+mod waiting_tests;
 
 /// The branch folder a verb acts on.
 pub struct Piece<'a> {
