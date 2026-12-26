@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798313542828,
+  "lastUpdate": 1798317448714,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88326,6 +88326,48 @@ window.BENCHMARK_DATA = {
             "value": 101.744922,
             "unit": "ms",
             "extra": "median of 5 runs: 100.752, 100.977, 101.745, 102.025, 102.187 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "56a96dea9ea47d7fca97fcf5544abe55652412a3",
+          "message": "A build's log says how long it really waited for a slot (#10684) (#10689)\n\n* Red: a build's wait is said as long as it was, and whether it hit the limit (#10684)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASP01AQB75XZCC12872M37J\nPurlis-Persona: steward\n\n* A build's log says how long it really waited for a slot, and whether it hit the limit (#10684)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASP01AQB75XZCC12872M37J\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T19:32:15Z",
+          "tree_id": "a9fd628451b3106b44fdfdc4d69c037750e75633",
+          "url": "https://github.com/purlis/purlis/commit/56a96dea9ea47d7fca97fcf5544abe55652412a3"
+        },
+        "date": 1798317424433,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4336365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.407, 0.413, 0.434, 0.434, 0.452 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.639785000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.497, 16.592, 16.640, 16.731, 16.938 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.160278,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.585, 102.042, 102.160, 102.407, 102.717 ms"
           }
         ]
       }
