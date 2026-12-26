@@ -91,7 +91,7 @@ test("a folder outside the crate that its build script names is built into it", 
   const script = [
     '    compile("docs", "docs_pages.rs");',
     "    compile_tree(",
-    '        "../../app/src-tauri/plugin",',
+    '        "../../app/src-tauri/plugin/",',
     '        "plugin_files.rs",',
     "    );",
     '    compile_tree("../purlis-core/templates", "template_files.rs");',

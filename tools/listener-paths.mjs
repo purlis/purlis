@@ -88,7 +88,7 @@ export function modulesIn(path, text) {
 /** The files and folders outside `crate` that its build script, `text`, names from its folder. */
 export function generatedFrom(crate, text) {
   return [...text.matchAll(/"(\.\.\/[^"]+)"/g)]
-    .map(([, named]) => posix.join(crate, named))
+    .map(([, named]) => posix.join(crate, named).replace(/\/$/, ""))
     .filter((path) => !path.startsWith(`${crate}/`));
 }
 
