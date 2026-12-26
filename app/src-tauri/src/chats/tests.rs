@@ -7476,6 +7476,91 @@ fn put_back_with_a_route(
     (chats, routes)
 }
 
+/// Chat 3 of the project at `plane`, as the forge routes name it.
+#[cfg(all(unix, feature = "forge-wiring"))]
+fn chat_3_of(plane: &std::path::Path) -> crate::forgeroute::ChatSession {
+    crate::forgeroute::ChatSession::new(plane, 3)
+}
+
+/// #10400: two open projects each with a chat 3 keep a forge route each, and the end of one
+/// chat's program, or its close, stops its own route alone.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_ending_in_one_project_leaves_the_other_projects_chat_of_that_number_its_route() {
+    let (plane, other, routes) = (
+        a_sandboxed_plane(),
+        a_sandboxed_plane(),
+        tempfile::tempdir().expect("a folder"),
+    );
+    let (host, others_host) = (Pretend::default(), Pretend::default());
+    let (chats, routes) = put_back_with_a_route(plane.path(), routes.path(), &host);
+    others_host.leaves_running(3, None);
+    let others = Arc::new(restartable_chats_of(other.path(), others_host.clone()));
+    chats.put_back(
+        &left_running_in(plane.path(), a_resumable_chat_in(plane.path())),
+        SIZE,
+    );
+    let mut the_others = left_running_in(other.path(), a_resumable_chat_in(other.path()));
+    the_others.chats[0].identity.run = Some("01OTHERPROJECTSRUN".to_owned());
+    others.put_back(&the_others, SIZE);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_some());
+    assert!(routes.git_route(&chat_3_of(other.path())).is_some());
+
+    others.its_program_ended(3);
+
+    assert!(routes.git_route(&chat_3_of(other.path())).is_none());
+    assert!(
+        routes.git_route(&chat_3_of(plane.path())).is_some(),
+        "the other project's chat 3 runs on"
+    );
+    chats.its_program_ended(3);
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
+}
+
+/// #10400: a chat whose route an exit of its number stopped as it started, while its host says its
+/// program runs, is owed the restart that hands it a route, and is told why. One whose program is
+/// not running is owed none.
+#[cfg(all(unix, feature = "forge-wiring"))]
+#[test]
+fn a_chat_whose_route_another_programs_exit_stopped_is_owed_a_restart_while_its_program_runs() {
+    let (plane, routes) = (a_sandboxed_plane(), tempfile::tempdir().expect("a folder"));
+    let routes = crate::forgeroute::install_for_a_test(
+        routes.path().to_path_buf(),
+        std::path::PathBuf::from("purlis"),
+        crate::forgeroute::stand_in::seams_nothing_is_sent_through(plane.path()),
+    );
+    for runs in [true, false] {
+        let host = Pretend::default();
+        host.says_whether_it_runs(move |_| Some(runs));
+        host.while_opening({
+            let root = plane.path().to_path_buf();
+            move || {
+                for number in 1..=9 {
+                    routes.stop_session(&crate::forgeroute::ChatSession::new(&root, number));
+                }
+            }
+        });
+        let chats = restartable_chats_of(plane.path(), host.clone());
+
+        let session = chats
+            .start(&a_resumable_chat_in(plane.path()), SIZE)
+            .expect("started");
+
+        assert!((1..=9).contains(&session), "one of the numbers ended");
+        assert!(
+            routes
+                .git_route(&crate::forgeroute::ChatSession::new(plane.path(), session))
+                .is_none()
+        );
+        let told = lock(&chats.owed).get(&session).cloned();
+        assert_eq!(
+            told,
+            runs.then(|| vec![ITS_FORGE_ROUTE_AGAIN.to_owned()]),
+            "its program runs: {runs}"
+        );
+    }
+}
+
 /// #10230: a chat put back whose host says its program runs keeps the route made for it, and is
 /// owed the restart that hands its program one (#7962).
 #[cfg(all(unix, feature = "forge-wiring"))]
@@ -7491,7 +7576,7 @@ fn a_chat_reattached_whose_program_runs_keeps_a_route_and_is_owed_a_restart() {
     );
 
     assert_eq!(host.reattached(), [3]);
-    assert!(routes.git_route(3).is_some());
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_some());
     assert_eq!(chats.owed_restarts(), [3]);
 }
 
@@ -7519,7 +7604,7 @@ fn a_chat_reattached_whose_program_is_not_running_keeps_no_route_and_is_owed_no_
 
     assert_eq!(host.reattached(), [3]);
     assert_eq!(*lock(&asked), [(3, true)], "asked once, of a route it had");
-    assert!(routes.git_route(3).is_none());
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
     assert!(!routes.is_live(OLD_RUN));
     assert!(chats.owed_restarts().is_empty());
 }
@@ -7540,7 +7625,7 @@ fn a_chat_reattached_whose_host_does_not_say_keeps_no_route_and_is_owed_a_restar
     );
 
     assert_eq!(host.reattached(), [3]);
-    assert!(routes.git_route(3).is_none());
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
     assert_eq!(chats.owed_restarts(), [3]);
 }
 
@@ -7564,7 +7649,7 @@ fn a_chat_reattached_told_ended_as_its_host_does_not_say_is_owed_no_restart() {
         SIZE,
     );
 
-    assert!(routes.git_route(3).is_none());
+    assert!(routes.git_route(&chat_3_of(plane.path())).is_none());
     assert!(chats.owed_restarts().is_empty());
 }
 

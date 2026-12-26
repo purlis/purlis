@@ -1281,12 +1281,14 @@ fn shown(root: &Path, path: &Path) -> String {
 /// The tables of a manifest a chat runs under, which no brokered write may change, besides
 /// `[sandbox]`, which the sandbox's own rule judges ([`crate::sandbox::changes_a_sandbox_key`]):
 /// its environment, `[dispatch]`: the limits on what it may dispatch (#1439) and who may
-/// dispatch to whom (#1437), and `[policy]`: which of purlis's refusals run (Q308a: a chat can
-/// never change the policy that governs it). One table, named once.
-const RUNS_UNDER_BESIDES_SANDBOX: [&str; 3] = [
+/// dispatch to whom (#1437), `[policy]`: which of purlis's refusals run (Q308a: a chat can
+/// never change the policy that governs it), and `[merge_lineage]`: how far below a chat a
+/// request it merges may come from (#10506). One table, named once.
+const RUNS_UNDER_BESIDES_SANDBOX: [&str; 4] = [
     "chat_env",
     crate::dispatchlimits::TABLE,
     crate::enforcement::TABLE,
+    crate::enforcement::MERGE_LINEAGE_TABLE,
 ];
 
 /// Whether a brokered write may write `target` in the project at `root`, with `after` the whole
@@ -1299,8 +1301,8 @@ const RUNS_UNDER_BESIDES_SANDBOX: [&str; 3] = [
 ///   ([`crate::sandbox::PLANTED`]: git's folder, hook managers', every harness's and editor's
 ///   project config, shell startup files), at any depth;
 /// - any `.gitignore`;
-/// - a manifest or local settings file whose `[sandbox]`, `[chat_env]` or `[dispatch]` would
-///   change, or whose new text is not known.
+/// - a manifest or local settings file whose `[sandbox]` or a table of
+///   `RUNS_UNDER_BESIDES_SANDBOX` would change, or whose new text is not known.
 ///
 /// What decides whether the local settings file is this machine's own (the index and the
 /// ignore files) is what decides which sandbox a chat runs under, so it is refused with the
@@ -1336,8 +1338,9 @@ pub fn guard(root: &Path, target: &Path, after: Option<&str>) -> Result<(), Stri
             if changes {
                 return Err(format!(
                     "{} is not purlis's to change for a chat this way: a chat never changes its \
-                     sandbox settings ([sandbox]), its environment ([chat_env]) or its dispatch \
-                     limits and grants ([dispatch])",
+                     sandbox settings ([sandbox]), its environment ([chat_env]), its dispatch \
+                     limits and grants ([dispatch]), which refusals run ([policy]) or how far \
+                     below it a request it merges may come from ([merge_lineage])",
                     said()
                 ));
             }
@@ -1366,20 +1369,21 @@ fn planted_name(name: &str) -> bool {
     })
 }
 
-/// Whether `after` holds different `[sandbox]`, `[chat_env]` or `[dispatch]` tables from
-/// `before` (none: no file). A text that is not TOML changes them: it cannot be read to say it does not.
+/// Whether `after` holds a different `[sandbox]`, or table of [`RUNS_UNDER_BESIDES_SANDBOX`],
+/// from `before` (none: no file). A text that is not TOML changes them: it
+/// cannot be read to say it does not.
 fn changes_what_a_chat_runs_under(before: Option<&str>, after: &str) -> bool {
     runs_under_differs(before, Some(after))
 }
 
-/// **Whether two texts of a project file hold different `[sandbox]`, `[chat_env]` or
-/// `[dispatch]` tables** (none: no file): what a chat's commit is held to (#1464,
+/// **Whether two texts of a project file hold a different `[sandbox]`, or table of
+/// `RUNS_UNDER_BESIDES_SANDBOX`** (none: no file): what a chat's commit is held to (#1464,
 /// [`crate::diffscan::Scan::stages_what_a_chat_runs_under`]) as a brokered write is. The same
 /// text never differs; a text that is not TOML differs from any other, since it cannot be read
 /// to say it does not.
 ///
 /// `[sandbox]` is judged by the sandbox's own rule ([`crate::sandbox::changes_a_sandbox_key`],
-/// #1408), so the two can never disagree about it; the other two tables are compared here.
+/// #1408), so the two can never disagree about it; the other tables are compared here.
 pub fn runs_under_differs(one: Option<&str>, other: Option<&str>) -> bool {
     if one == other {
         return false;

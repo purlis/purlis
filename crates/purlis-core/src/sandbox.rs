@@ -2781,7 +2781,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     }
     // Under EVERY spelling of the config home, there or not (RN-5): which one is the home
     // is decided by which is there, so a chat that could make `purlis/` beside `charter/`
-    // would be writing the approvals charter reads next.
+    // would be writing the approvals charter reads next. The whole folder, so the records in it
+    // that say what a chat may do are denied with it, and none needs a line of its own:
+    // `forge-created-branches.jsonl` and `vouches.jsonl`, each held by a test in
+    // `a_chat_owns_only_a_branch_it_cut.rs`.
     if let Some(config_root) = config_root {
         let a_runner = machine.is_a_runner();
         for home in crate::machine::dirs_spelled(&config_root) {

@@ -91,6 +91,13 @@ fn every_kind() -> Vec<(About, &'static str)> {
             },
             "your permission request `Run a command: npm test`",
         ),
+        (
+            About::BranchPush {
+                repo: "acme/app".to_owned(),
+                branch: "ci-speed".to_owned(),
+            },
+            "pushing to branch `ci-speed` in `acme/app`",
+        ),
     ]
 }
 

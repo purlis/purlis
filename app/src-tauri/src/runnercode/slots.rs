@@ -11,10 +11,11 @@
 //!   windows or links sends.
 //! - **The wait is no part of a send's time.** A send's budget starts once it has the slot, so
 //!   Longest code send bounds the send that goes, never the queue behind it.
-//! - **A whole send that ran out of that time ends the starts that waited on it, where nothing of
-//!   it is kept**, in its words and with its limit: each would send the same code whole and run
-//!   out the same way. A send whose bundle is kept to be resumed, that ended any other way, or
-//!   that carried a difference alone, hands the slot on.
+//! - **A whole send that ran out of that time ends the starts that waited on it**, in its words and
+//!   with its limit: each would send the same code whole and run out the same way. Where its bundle
+//!   is kept to be resumed, those that send the same work go on from it, and the others end
+//!   (#10463). A send that ended any other way, or that carried a difference alone, hands the slot
+//!   on.
 //! - **A wait ends** at its own person's Cancel, or where its own link is over, looked at every
 //!   [`LOOKS_EVERY`].
 
@@ -55,7 +56,8 @@ struct SlotState {
     last: u64,
     /// The number of the send that holds it, and the try it is on.
     held: Option<(u64, Option<Going>)>,
-    /// The last send that ran out of its time and ends those that waited on it.
+    /// The last send that ran out of its time and ends those that waited on it, as
+    /// [`OutOfTime::ends`] says.
     out_of_time: Option<(u64, OutOfTime)>,
 }
 
@@ -75,6 +77,25 @@ pub(super) struct OutOfTime {
     pub(super) why: String,
     /// The limit it hit, which each of them offers to raise too.
     pub(super) hit: Option<Refused>,
+    /// Its bundle is kept, so a start of the same work goes on from it ([`Sends::WithCheckout`]).
+    pub(super) kept: bool,
+}
+
+/// **What a start that asks for a slot sends**, which says whether a kept bundle is of use to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Sends {
+    /// The repository with its checkout, whose bundle is kept to be resumed.
+    WithCheckout,
+    /// A branch, a send ahead of a move or a move: none of them is kept, or takes what is.
+    WithoutKeeping,
+}
+
+impl OutOfTime {
+    /// Whether a start that waited on this send and `sends` ends with it: each but one that goes
+    /// on from its kept bundle would send the same code from the beginning.
+    fn ends(&self, sends: Sends) -> bool {
+        !(self.kept && sends == Sends::WithCheckout)
+    }
 }
 
 /// How a wait for a slot ended.
@@ -100,14 +121,20 @@ pub(super) fn slot_of(of: RepoThere) -> Arc<Slot> {
 }
 
 impl Slot {
-    /// **The slot, for this send**, waited for where another holds it, until `stops` says why not.
-    pub(super) fn take(self: &Arc<Self>, stops: impl Fn() -> Option<NotSent>) -> Waited {
+    /// **The slot, for this send** of `sends`, waited for where another holds it, until `stops` says
+    /// why not.
+    pub(super) fn take(
+        self: &Arc<Self>,
+        sends: Sends,
+        stops: impl Fn() -> Option<NotSent>,
+    ) -> Waited {
         let mut now = self.now();
         let mut waiting: Option<Waiting> = None;
         let mut since = None;
         loop {
             if let (Some(since), Some((number, out))) = (since, &now.out_of_time)
                 && *number >= since
+                && out.ends(sends)
             {
                 if let Some(waiting) = &mut waiting {
                     waiting.step.found(Cause::TimedOut);
@@ -194,7 +221,7 @@ impl HeldSlot {
     }
 
     /// **This slot's send carried the repository whole and ran out of its time**: said to each
-    /// start that waited on it, which then sends nothing.
+    /// start that waited on it, which then sends nothing, unless it can go on from what is kept.
     pub(super) fn ran_out(&self, out: OutOfTime) {
         self.0.slot.now().out_of_time = Some((self.0.number, out));
     }

@@ -1801,6 +1801,13 @@ pub const A_NEW_FORGE_ROUTE: &str = "⬢ purlis: started again on this conversat
     because purlis restarted, and the forge route this chat's git and gh used went with it. It \
     has a new route now, so git push and gh reach the forge again.";
 
+/// What a chat is told when it is started again because its forge route was stopped as it started,
+/// by the end of another program dealt its number (#10400).
+#[cfg(feature = "forge-wiring")]
+pub const ITS_FORGE_ROUTE_AGAIN: &str = "⬢ purlis: started again on this conversation because \
+    the forge route this chat's git and gh used was stopped when another chat's program ended. \
+    It has a new route now, so git push and gh reach the forge again.";
+
 /// Whether a restart owed `told` is owed solely to hand a chat put back a forge route (#7962,
 /// [`A_NEW_FORGE_ROUTE`]): the one restart held to the route its earlier run still has (#8673).
 /// One the person asked for, with nothing to tell, or one owed anything besides, is not.
@@ -5655,7 +5662,7 @@ impl Chats {
         self.project_settings.forget(session);
         // Its forge route goes with its program, whether or not it was a restart's.
         #[cfg(feature = "forge-wiring")]
-        crate::forgeroute::stop_session(session);
+        crate::forgeroute::stop_session(&self.forge_session(session));
         // The GitHub App tokens minted for it go with its program (#3808).
         purlis_core::forge::apptoken::chat_ended(&self.project, session);
     }
@@ -7271,7 +7278,7 @@ impl Chats {
             // of the number from then on is its program's, and one from before is not.
             #[cfg(feature = "forge-wiring")]
             if let Some(dealing) = &dealing {
-                dealing.dealt(session);
+                dealing.dealt(self.forge_session(session));
             }
             // Whose read-here folder that number's spool key is for (#10395). Where it can't be
             // kept, the folder waits, as it goes, until no key is kept for a chat off the record.
@@ -7785,19 +7792,26 @@ impl Chats {
             // **One put back is kept only while its program runs** (#10201): a program that
             // ended before this start began left no exit for its route to be stopped by, so its
             // host is asked now, and an answer it cannot give keeps no route.
-            let kept =
-                route.commit_while_it_runs(session, |session| self.sessions.still_runs(session));
+            let kept = route.commit_while_it_runs(self.forge_session(session), |session| {
+                self.sessions.still_runs(session)
+            });
             // **Where its host could not say, its program may run on with no route** (#10230), so
             // it is owed the restart that hands it one, whether the route stopped was made anew
-            // or was the one it held. One known to have ended is owed nothing: a restart would
-            // start it again unasked.
-            let owes_a_route = match kept {
-                Ok(()) => unhanded,
-                Err(crate::forgeroute::NotKept::ItsHostDidNotSay) => had_a_route,
-                Err(crate::forgeroute::NotKept::ItsProgramEnded) => false,
+            // or was the one it held. So it is where another program's exit stopped its route as
+            // it started (#10400), which it is told. One known to have ended is owed nothing: a
+            // restart would start it again unasked.
+            use crate::forgeroute::NotKept;
+            let owed = match kept {
+                Ok(()) | Err(NotKept::AnotherProgramEnded) if unhanded => Some(A_NEW_FORGE_ROUTE),
+                Err(NotKept::ItsHostDidNotSay) if had_a_route => Some(A_NEW_FORGE_ROUTE),
+                Err(NotKept::AnotherProgramEnded) if had_a_route => Some(ITS_FORGE_ROUTE_AGAIN),
+                Ok(()) | Err(_) => None,
             };
-            if owes_a_route && harness.is_some() && chat.resume.is_some() {
-                self.owe_restart(session, A_NEW_FORGE_ROUTE.to_owned());
+            // A chat started just now names its conversation by the pause its restart waits for;
+            // one put back with none has none to come, and its restart would be refused each time.
+            let resumes = chat.resume.is_some() || !reattaching;
+            if let Some(told) = owed.filter(|_| harness.is_some() && resumes) {
+                self.owe_restart(session, told.to_owned());
                 // Read once it is owed, on its own: an end told before is found here, and one
                 // told after drops what is owed itself ([`Self::its_program_ended`]).
                 let ended = lock(&self.ended).contains(&session);
@@ -7807,6 +7821,13 @@ impl Chats {
             }
         }
         Ok((session, failed))
+    }
+
+    /// Chat `session` of this project, as the app's forge routes name it (#10400): never by its
+    /// number alone, which a chat of another open project may have too.
+    #[cfg(feature = "forge-wiring")]
+    fn forge_session(&self, session: u32) -> crate::forgeroute::ChatSession {
+        crate::forgeroute::ChatSession::new(&self.project, session)
     }
 
     /// **Whether chat `session` is a grade's** (SK-16), which the window draws nowhere: its
@@ -7853,7 +7874,7 @@ impl Chats {
         // Whichever run this session was takes its forge route with it, restart or not: a
         // restart's replacement is another run, with a route of its own.
         #[cfg(feature = "forge-wiring")]
-        crate::forgeroute::stop_session(session);
+        crate::forgeroute::stop_session(&self.forge_session(session));
         // **A chat closed for good takes the folder kept for its wake line with it** (#5827),
         // where no other open chat carries it: a restart starts before the chat it replaces
         // ends, and carries it on.

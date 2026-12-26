@@ -472,6 +472,13 @@ pub fn remember(value: &str) {
     }
 }
 
+/// [`remember`] in a process that could make no key: it is blind from then on, so only a test that
+/// has the process to itself calls this.
+#[cfg(test)]
+pub(crate) fn remember_with_no_key(value: &str) {
+    Arc::make_mut(&mut held()).remember(None, value);
+}
+
 /// **Whether `value` itself is one [`remember`] was given**: the whole of it, byte for byte. True of
 /// any value once one could not be remembered.
 pub fn knows(value: &str) -> bool {
@@ -901,6 +908,88 @@ mod tests {
         alone.remember(keyed(), &value);
         alone.remember(keyed(), &value);
         assert_eq!(alone.generation, 1);
+    }
+
+    #[test]
+    fn a_value_a_chat_tells_moves_the_generation_once() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let value = "told-and-counted-Vd3 and its words";
+        let before = generation();
+        let teller = Teller::default();
+        assert_eq!(teller.tell(value), Ok(()));
+        assert!(!found_for_a_phone(value).is_empty());
+        assert_eq!(generation(), before + 1);
+        // Told again it changes nothing.
+        assert_eq!(teller.tell(value), Ok(()));
+        assert_eq!(generation(), before + 1);
+    }
+
+    #[test]
+    fn a_chat_that_closes_moves_the_generation_also_as_an_earlier_ones_values_are_let_go_of() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let first = "told-by-the-first-closed-Hn8";
+        for at in 0..=CLOSED_KEPT {
+            let teller = Teller::default();
+            let value = if at == 0 {
+                first.to_owned()
+            } else {
+                format!("told-by-closed-chat-{at}")
+            };
+            assert_eq!(teller.tell(&value), Ok(()));
+            assert!(
+                !found_for_a_phone(first).is_empty(),
+                "let go of before {at}"
+            );
+            let before = generation();
+            drop(teller);
+            assert_eq!(generation(), before + 1, "as chat {at} closed");
+        }
+        assert!(found_for_a_phone(first).is_empty(), "it is kept still");
+    }
+
+    #[test]
+    fn a_closed_chats_values_let_go_of_for_an_open_ones_move_the_generation() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let closed = "told-by-a-closed-chat-Jc5";
+        let teller = Teller::default();
+        assert_eq!(teller.tell(closed), Ok(()));
+        drop(teller);
+        let open: Vec<Teller> = (0..TOLD_AT_MOST / A_CHAT_TELLS_AT_MOST)
+            .map(|_| Teller::default())
+            .collect();
+        let (last, others) = open.split_last().unwrap();
+        // One byte over and over, so there is no part of it to look for.
+        let long = "z".repeat(A_CHAT_TELLS_AT_MOST);
+        for teller in others {
+            assert_eq!(teller.tell(&long), Ok(()));
+        }
+        assert!(!found_for_a_phone(closed).is_empty());
+        let before = generation();
+        assert_eq!(last.tell(&long), Ok(()));
+        assert!(found_for_a_phone(closed).is_empty(), "it is kept still");
+        assert_eq!(generation(), before + 1);
+    }
+
+    #[test]
+    fn a_value_that_could_not_be_remembered_moves_the_generation_once() {
+        if !crate::testrun::has_the_process_to_itself() {
+            return;
+        }
+        let text = "any words at all";
+        assert!(found_for_a_phone(text).is_empty());
+        let before = generation();
+        remember_with_no_key("a value no key could digest");
+        assert!(!found_for_a_phone(text).is_empty(), "it is not blind");
+        assert_eq!(generation(), before + 1);
+        // Blind already, it changes nothing more.
+        remember_with_no_key("another value no key could digest");
+        assert_eq!(generation(), before + 1);
     }
 
     #[test]
