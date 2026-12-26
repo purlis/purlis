@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { builtWith, embedsIn, missing, modulesIn } from "./listener-paths.mjs";
+import { builtWith, embedsIn, generatedFrom, missing, modulesIn } from "./listener-paths.mjs";
 
 // In the shape `cargo metadata --no-deps` prints: a dependency on a crate of the workspace has a
 // `path`, one from the registry has none, and a normal dependency's `kind` is null.
@@ -82,6 +82,23 @@ test("a module taken from outside the crate by its path is built with it, a test
   ]);
 });
 
+test("a module taken from another crate by its path is built with it", () => {
+  const text = '#[path = "../../purlis-cli/src/shared.rs"]\nmod shared;';
+  assert.deepEqual(modulesIn("crates/purlis-core/src/a.rs", text), ["crates/purlis-cli/src/shared.rs"]);
+});
+
+test("a folder outside the crate that its build script names is built into it", () => {
+  const script = [
+    '    compile("docs", "docs_pages.rs");',
+    "    compile_tree(",
+    '        "../../app/src-tauri/plugin",',
+    '        "plugin_files.rs",',
+    "    );",
+    '    compile_tree("../purlis-core/templates", "template_files.rs");',
+  ].join("\n");
+  assert.deepEqual(generatedFrom("crates/purlis-core", script), ["app/src-tauri/plugin"]);
+});
+
 test("what only a test compiles in is no embed", () => {
   const inline = [
     "#[cfg(test)]",
@@ -152,6 +169,15 @@ test("a file outside crates/ that the filter leaves out is missing by its name",
     missing({ filter: FILTER, crates: [], files: [], others: ["Cargo.lock", "Cargo.toml"] }),
     ["Cargo.toml"],
   );
+});
+
+test("a folder outside crates/ that the filter leaves out in part is missing once, whole", () => {
+  const files = ["app/plugin/a.json", "app/plugin/skills/b.md", "app/plugin/tests/c.md"];
+  const asked = (filter) =>
+    missing({ filter, crates: [], folders: ["app/plugin"], files, others: [] });
+  assert.deepEqual(asked(FILTER), ["app/plugin/**"]);
+  assert.deepEqual(asked(["app/plugin/**", "!app/plugin/tests/**"]), ["app/plugin/**"]);
+  assert.deepEqual(asked(["app/plugin/**"]), []);
 });
 
 test("a workflow with no filter that can be read is an error, not a pass", () => {
