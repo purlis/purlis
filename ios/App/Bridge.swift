@@ -97,7 +97,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             guard let follow = (said["follow"] as? NSNumber)?.intValue else {
                 return (nil, "which follow?")
             }
-            Linker.shared.unfollow(follow)
+            await Linker.shared.unfollow(follow)
             return ([String: Any](), nil)
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }

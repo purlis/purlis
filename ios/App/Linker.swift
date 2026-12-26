@@ -154,6 +154,8 @@ final class Linker {
 
         func handBack(_ behind: Behind) {
             closes?.cancel()
+            // It holds this in turn.
+            closes = nil
             guard time != .invalid else { return }
             behind.ends(time)
             time = .invalid
@@ -426,17 +428,22 @@ final class Linker {
     /// what is before it. A follow replaced or over says it ended.
     func nextOf(follow: Int, after: Int) async -> Conversation {
         await untilNotHeld()
-        if follow == conversation.follow, let client, conversation.isToStartAfresh() {
-            took(client.follow(chat: conversation.chat, since: nil))
-        }
+        if follow == conversation.follow { startAfresh() }
         if let now = batches(past: after, of: follow) { return now }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated { readers.append((follow, after, continuation)) }
         }
     }
 
+    /// Follows the conversation afresh where batches of it were let go of.
+    private func startAfresh() {
+        guard let client, conversation.isToStartAfresh() else { return }
+        took(client.follow(chat: conversation.chat, since: nil))
+    }
+
     /// The page follows `follow` no more. Nothing where another took its place.
-    func unfollow(_ follow: Int) {
+    func unfollow(_ follow: Int) async {
+        await untilNotHeld()
         guard follow == conversation.follow else { return }
         conversation = Conversation()
         if let client { took(client.unfollow()) }
@@ -474,6 +481,9 @@ final class Linker {
                 readers.append(one)
             }
         }
+        // One that waited while the app was behind asks no more, so what was let go of is made good
+        // here.
+        if readers.contains(where: { $0.follow == conversation.follow }) { startAfresh() }
     }
 
     /// Answers every read still waiting with none.
