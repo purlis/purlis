@@ -2660,15 +2660,25 @@ export const PlaneView = memo(function PlaneView({
     },
     [sidebar],
   );
+  /** Every chat the plane's chats list, by its session: looked up once per row of the Chats list
+   *  and per tab, so made once per list and never scanned for (#5615). */
+  const listedBySession = useMemo(
+    () =>
+      new Map(
+        sidebar === undefined
+          ? []
+          : [...sidebar.unfiled, ...sidebar.workspaces.flatMap((ws) => ws.chats)].map((chat) => [
+              chat.session,
+              chat,
+            ]),
+      ),
+    [sidebar],
+  );
   /** Chat `session` as the plane's chats list it, in a workspace or outside them all. */
   const listedChatOf = useCallback(
-    (session: number | undefined) => {
-      if (session === undefined || sidebar === undefined) return undefined;
-      return [...sidebar.workspaces.flatMap((ws) => ws.chats), ...sidebar.unfiled].find(
-        (chat) => chat.session === session,
-      );
-    },
-    [sidebar],
+    (session: number | undefined) =>
+      session === undefined ? undefined : listedBySession.get(session),
+    [listedBySession],
   );
   /** How much chat `session`'s sandbox holds (#2071), as the plane's chats say it, or `null`. */
   const levelWhys = useLevelWhys(plane);
@@ -10801,6 +10811,30 @@ export const PlaneView = memo(function PlaneView({
     [],
   );
   /**
+   * **What a row of the Chats list opens**, held the same way (#5615): these are made anew with
+   * the tabs too, and handed as they are they drew every row for a chat that opened.
+   */
+  const openChatBrowserNow = useRef(openChatBrowser);
+  const reopenFinishedNow = useRef(reopenFinished);
+  const lookedAtFinishedNow = useRef(lookedAtFinished);
+  useEffect(() => {
+    openChatBrowserNow.current = openChatBrowser;
+    reopenFinishedNow.current = reopenFinished;
+    lookedAtFinishedNow.current = lookedAtFinished;
+  }, [openChatBrowser, reopenFinished, lookedAtFinished]);
+  const openChatOfRow = useCallback((session: number) => showChatNow.current(session), []);
+  const openBrowserOfRow = useCallback(
+    (shown: BrowserShown) => openChatBrowserNow.current(shown),
+    [],
+  );
+  const reopenOfRow = useCallback((task: FinishedTask) => reopenFinishedNow.current(task), []);
+  const lookedAtOfRow = useCallback((task: FinishedTask) => lookedAtFinishedNow.current(task), []);
+  const openChangesOfRow = useCallback(
+    (task: FinishedTask) =>
+      showViewNow.current(taskChangesView(task.id), taskChangesTitle(task.name)),
+    [],
+  );
+  /**
    * **Chat `session`'s Chat log, opened showing `filter`** (R-226): the press of its own row in
    * the chat's list (`chat.log:<session>`), so every entry point opens it as that row does. One
    * function for the life of the view, so a list that offers it is not drawn again with the
@@ -12654,32 +12688,30 @@ export const PlaneView = memo(function PlaneView({
                           front={focusedChat(tabs)}
                           besides={besides}
                           noted={noted}
-                          onOpen={showChat}
+                          onOpen={openChatOfRow}
                           offers={found}
-                          onPress={press}
+                          onPress={pressHeld}
                           stopping={stopping}
                           wrapping={wrapping}
                           sandboxOf={sandboxOf}
                           finished={finishedTasks}
                           onClearFinished={clearFinished}
-                          onReopen={reopenFinished}
+                          onReopen={reopenOfRow}
                           clock={chatClock}
                           onDrawn={rowsDrawn}
                           reveal={revealed}
                           onRevealed={revealedSettled}
-                          onLookFinished={lookedAtFinished}
+                          onLookFinished={lookedAtOfRow}
                           restarts={restartsOnRows}
                           ending={taskEndInline}
                           onEndTask={endTaskOnRow}
                           onEndConfirm={answerTaskEndOnRow}
-                          onChanges={(task) =>
-                            showView(taskChangesView(task.id), taskChangesTitle(task.name))
-                          }
+                          onChanges={openChangesOfRow}
                           browsers={chatBrowsersShown}
                           kept={keptShown}
                           // The Browsers grid's button, while the grid has a tile (#2027).
                           anyBrowser={gridTiles.length > 0}
-                          onBrowser={openChatBrowser}
+                          onBrowser={openBrowserOfRow}
                           // The side panel's header (R123): the workspace, then the project, quiet.
                           heading={
                             <>
