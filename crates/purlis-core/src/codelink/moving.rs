@@ -733,16 +733,17 @@ fn move_tree(
 /// settings (`.vscode/`, `.idea/`, `.zed/`, `.nvim.lua`), git hook managers (`.husky/`,
 /// `lefthook.yml`, `.pre-commit-config.yaml`), what git itself reads from the tree
 /// (`.gitattributes`, `.gitmodules`, `.lfsconfig`), dev containers and environments (`mise.toml`
-/// and mise's other names, `flake.nix`), CI workflows, and the files a build or a toolchain runs:
-/// `package.json` (its scripts), `.yarnrc.yml`, `Makefile`, `justfile`, `Taskfile.yml`, `Cargo.toml`, `build.rs`,
+/// and mise's other names, [`crate::sandbox::MISE_CONFIGS`], `flake.nix`), CI workflows, and the files
+/// a build or a toolchain runs:
+/// `package.json` (its scripts), `.yarnrc.yml`, `Makefile`, `justfile`, `Taskfile.yml`,
+/// `Cargo.toml`, `build.rs`,
 /// `.cargo/`, `rust-toolchain.toml`, `pyproject.toml`, `setup.py`, Gradle's and Maven's. And
 /// the harnesses' instruction files, which a harness here reads as instructions, in any folder
 /// of a clone (#3990): `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Copilot's
 /// `.github/copilot-instructions.md`, `.github/instructions/` and its prompts and agents,
 /// opencode's `.opencode/` (whose plugins it runs), and the other agents' folders.
 pub fn runs_here(path: &str) -> bool {
-    const FOLDERS: [&str; 28] = [
-        ".config/mise/",
+    const FOLDERS: [&str; 27] = [
         ".claude/",
         ".codex/",
         ".cursor/",
@@ -771,7 +772,7 @@ pub fn runs_here(path: &str) -> bool {
         ".junie/",
         ".qwen/",
     ];
-    const NAMES: [&str; 51] = [
+    const NAMES: [&str; 47] = [
         ".envrc",
         ".mcp.json",
         "opencode.json",
@@ -786,15 +787,11 @@ pub fn runs_here(path: &str) -> bool {
         ".pre-commit-config.yaml",
         "build.rs",
         ".npmrc",
-        ".tool-versions",
         "cargo.toml",
         "rust-toolchain",
         "rust-toolchain.toml",
         ".yarnrc.yml",
         ".pnpmfile.cjs",
-        "mise.toml",
-        ".mise.toml",
-        "mise.local.toml",
         "flake.nix",
         "shell.nix",
         "pyproject.toml",
@@ -834,9 +831,16 @@ pub fn runs_here(path: &str) -> bool {
         .flat_map(char::to_lowercase)
         .collect();
     let name = lower.rsplit('/').next().unwrap_or(&lower);
-    FOLDERS
-        .iter()
-        .any(|folder| lower.starts_with(folder) || lower.contains(&format!("/{folder}")))
+    let parts: Vec<&str> = lower.split('/').collect();
+    let is_mises = crate::sandbox::MISE_CONFIGS.iter().any(|config| {
+        parts
+            .windows(config.split('/').count())
+            .any(|here| crate::sandbox::are_parts(config, here))
+    });
+    is_mises
+        || FOLDERS
+            .iter()
+            .any(|folder| lower.starts_with(folder) || lower.contains(&format!("/{folder}")))
         || (NAMES.contains(&name)
             // Copilot reads its instructions only from the clone's `.github/`.
             && (name != "copilot-instructions.md" || lower == ".github/copilot-instructions.md"))

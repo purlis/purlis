@@ -15,10 +15,11 @@
 
 ### Security
 
-- **A sandboxed chat can no longer write the usual files that declare a project's tools**:
-  `mise.toml`, `.mise.toml`, `mise.local.toml`, `.config/mise/` and `.tool-versions`, in any folder, on any
-  machine. mise runs what they say, so a chat could have changed what another chat, or you, runs
-  next. They are held as `.envrc` is (#10270).
+- **A sandboxed chat can no longer write the files that declare a project's tools**: `mise.toml` and
+  mise's other config names, such as `.mise.local.toml`, `mise.production.toml`, `.mise/` and
+  `.config/mise/`, and `.tool-versions`, in any folder, on any machine. mise runs what they say, so a
+  chat could have changed what another chat, or you, runs next. They are held as `.envrc` is, and in a
+  `node_modules` too, so a chat can't install an npm package that ships one (#10270, #10543).
 - **On a Mac, a chat in the basic sandbox can no longer write the folder of any project's package
   caches.** It is given none, as on Linux, and purlis now keeps programs there that chats run
   (#10270).

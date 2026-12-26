@@ -111,13 +111,14 @@ pub const TOOLS: [Tool; 10] = [
 /// git checkouts.
 pub const CARGO_TREES: [&str; 2] = ["registry", "git/checkouts"];
 
-/// Where in cargo's home cargo unpacks what others publish: a crate's sources, and a git
-/// dependency's checkout with its `.git`. Either may ship any name a program run later loads
-/// (`.vscode`, `.idea`, `.envrc`), so purlis's wrap on Linux holds none of [`super::PLANTED`]
-/// there (#10320). What a chat writes there is already code its project's later sandboxed builds
+/// Where in a cache home tools unpack what others publish: a crate's sources, a git dependency's
+/// checkout with its `.git`, and all of npm's cache, whose temp folder npm unpacks a package in and
+/// clones a git dependency into. Each may ship any name a program run later loads (`.vscode`,
+/// `.idea`, `.envrc`), so purlis's wrap on Linux holds none of [`super::PLANTED`] there (#10320,
+/// #10344). What a chat writes there is already code its project's later sandboxed builds
 /// run. On Linux alone: only there does the wrap keep a folder from being moved out whole, with
 /// the names it holds, into the chat's project.
-pub const CARGO_UNPACKED: [&str; 2] = ["registry/src", "git/checkouts"];
+pub const UNPACKED: [&str; 3] = ["cargo/registry/src", "cargo/git/checkouts", "npm"];
 
 /// cargo's git database: one bare repository per git dependency. A chat writes inside each one
 /// cargo made, never an entry itself, so none is made, moved in or linked in.
@@ -153,7 +154,7 @@ pub struct CacheHome {
     /// never an entry, and never an entry's [`BARE_RUN`].
     pub bare: Vec<PathBuf>,
     /// Folders in [`Self::trees`], or below one, where a wrap lets the later-code names be
-    /// written ([`CARGO_UNPACKED`]). None but on Linux.
+    /// written ([`UNPACKED`]). None but on Linux.
     pub unpacked: Vec<PathBuf>,
     /// Single files a chat writes.
     pub files: Vec<PathBuf>,
@@ -416,7 +417,7 @@ pub fn home_of(machine: &Machine, root: &Path, denied: &Denied) -> Option<CacheH
         above: Vec::new(),
         bare: vec![cargo.join(CARGO_GIT_DB)],
         unpacked: if machine.os == super::Os::Linux {
-            CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()
+            UNPACKED.iter().map(|dir| base.join(dir)).collect()
         } else {
             Vec::new()
         },

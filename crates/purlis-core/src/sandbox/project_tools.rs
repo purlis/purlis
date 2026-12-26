@@ -234,6 +234,13 @@ pub fn declared(root: &Path, cwd: &Path) -> Option<Declared> {
                 .map(|entry| entry.path()),
         );
     }
+    // Nor in a `node_modules`, where a package's own file, or a chat's, declares nothing.
+    folders.retain(|folder| {
+        let within = folder.strip_prefix(&root).unwrap_or(folder);
+        !within
+            .components()
+            .any(|part| part.as_os_str() == "node_modules")
+    });
     let mut commands: BTreeMap<String, Tools> = BTreeMap::new();
     for folder in &folders {
         for tool in tools_of(folder) {
@@ -402,12 +409,30 @@ impl Mise<'_> {
         self.env.iter().map(|(name, _)| name.as_str()).collect()
     }
 
-    /// The lines that find a declaring file that is a link, in the folder `$at` or one above it in
+    /// The lines that set `$top`, the folder mise is asked in: `$at`, or, in a `node_modules` of the
+    /// project's, the folder that one is in. A package a person unpacked may have brought a `mise.toml`,
+    /// and mise reads each it finds going up.
+    fn above_packages(&self) -> String {
+        format!(
+            "top=${{at%/}}\n\
+             root={}\n\
+             case $at in \"$root\"/*)\n\
+             top=/${{at#\"$root\"/}}\n\
+             case $top in\n\
+             */node_modules/*) top=$root${{top%%/node_modules/*}} ;;\n\
+             *) top=${{at%/}} ;;\n\
+             esac ;;\n\
+             esac\n",
+            super::tunnel::sh_quoted(&self.root.display().to_string())
+        )
+    }
+
+    /// The lines that find a declaring file that is a link, in the folder `$top` or one above it in
     /// the project, and then run `then`. mise follows one, and the file it leads to has a name no
     /// rule holds, so a chat may write what another persona's tools are.
     fn unlinked(&self, then: &str) -> String {
         format!(
-            "up=${{at%/}}\n\
+            "up=$top\n\
              while [ -n \"$up\" ]; do\n\
              for file in {}; do\n\
              if [ -L \"$up/$file\" ]; then\n\
@@ -416,18 +441,18 @@ impl Mise<'_> {
              {then}\n\
              fi\n\
              done\n\
-             [ \"$up\" != {} ] || break\n\
+             [ \"$up\" != \"$root\" ] || break\n\
              up=${{up%/*}}\n\
              done\n",
             DECLARING.join(" "),
-            super::tunnel::sh_quoted(&self.root.display().to_string())
         )
     }
 
     /// The command that installs `tool`, with package caches of its own persona's: what a cache
     /// holds is built without being checked again, and every persona's chats write the project's
     /// shared ones ([`super::caches::TOOLS`]). Where crates come from is copied from the file
-    /// purlis wrote in the shared cargo home, which no chat writes.
+    /// purlis wrote in the shared cargo home, which no chat writes. mise's questions are answered
+    /// here alone, where no one could: elsewhere a yes would trust a file outside the project.
     fn install(&self, tool: &str) -> String {
         let quoted = super::tunnel::sh_quoted;
         let at = |dir: &str| quoted(&self.caches.join(dir).display().to_string());
@@ -443,8 +468,9 @@ impl Mise<'_> {
              {INSTALLING}=${{{INSTALLING}-|}}{}\n\
              mkdir -p {cargo}\n\
              cp \"${{CARGO_HOME-}}/config.toml\" {cargo}/config.toml 2>/dev/null\n\
-             {set}export {INSTALLING} {}\n\
-             exec {} install {}\n\
+             MISE_YES=1\n\
+             {set}export MISE_YES {INSTALLING} {}\n\
+             cd \"$top\" && exec {} install {}\n\
              ) </dev/null >&2\n",
             quoted(&format!("{tool}|")),
             names.join(" "),
@@ -480,7 +506,9 @@ impl Mise<'_> {
 /// **mise is asked only in a folder that declares the tool, or below one** (`tools`, as purlis read
 /// the files at the chat's start), by the folder's real path: a chat may write a `mise.toml` where
 /// cargo and mise unpack, and put a link to it in place of a folder of the project's. Nor is it
-/// asked where a declaring file is a link ([`Mise::unlinked`]).
+/// asked where a declaring file is a link ([`Mise::unlinked`]), nor inside a `node_modules`: there it
+/// is asked in the folder above, and the program starts where the command was run
+/// ([`Mise::above_packages`]).
 ///
 /// **Only the tool that has `command` is installed**: a bare `mise install` stops at the first
 /// declared tool that cannot be had, and `mise exec` would try that one again before every command,
@@ -533,8 +561,26 @@ fn stand_in(
             // Gone while the chat runs, as a package manager's upgrade takes a version's folder.
             let gone = format!("if [ ! -x {program} ]; then\n{}fi\n", once(&WhyNot::NoMise));
             if command == MISE {
-                let unlinked = mise.unlinked("exit 1");
-                format!("at=$(pwd -P)/\n{gone}{unlinked}{told}exec {program} \"$@\"\n")
+                format!(
+                    "at=$(pwd -P)/\n\
+                     {gone}\
+                     {above}\
+                     case $at in \"$root\"/*) ;; *)\n\
+                     echo 'purlis: mise is run only in the project, where no chat writes what it \
+                     reads.' >&2\n\
+                     exit 1 ;;\n\
+                     esac\n\
+                     if [ \"$top\" != \"${{at%/}}\" ]; then\n\
+                     echo 'purlis: a package may bring a mise.toml of its own, so mise is not run \
+                     in a node_modules. Run it in the folder above.' >&2\n\
+                     exit 1\n\
+                     fi\n\
+                     {unlinked}\
+                     {told}\
+                     exec {program} \"$@\"\n",
+                    above = mise.above_packages(),
+                    unlinked = mise.unlinked("exit 1"),
+                )
             } else {
                 // As a `case` matches `$at`, which ends in a slash: a folder and all below it.
                 let below = |folders: &BTreeSet<PathBuf>| {
@@ -560,9 +606,11 @@ fn stand_in(
                     .map(|tool| format!("*{}*", super::tunnel::sh_quoted(&format!("|{tool}|"))))
                     .collect();
                 let installing = installing.join("|");
-                // Run by a shell of its own, after mise set the `PATH` and before the program.
+                // Run by a shell of its own, after mise set the `PATH` and before the program, which
+                // starts in the folder the command was run in.
                 let last = super::tunnel::sh_quoted(&format!(
-                    "PATH=$0:$PATH; export PATH; unset {} {}; exec \"$@\"",
+                    "PATH=$0:$PATH; export PATH; unset {} {}; cd \"$1\" || exit; shift; \
+                     exec \"$@\"",
                     mise.names().join(" "),
                     NO_INSTALLS.join(" ")
                 ));
@@ -571,14 +619,15 @@ fn stand_in(
                      case $at in {anywhere}) ;; *) machines \"$@\" ;; esac\n\
                      case ${{{INSTALLING}-}} in {installing}) machines \"$@\" ;; esac\n\
                      {gone}\
+                     {above}\
                      {unlinked}\
                      {told}\
                      {}=0\n\
                      export {}\n\
-                     found=$({program} which {command} 2>/dev/null) || found=\n\
+                     found=$(cd \"$top\" && {program} which {command} 2>/dev/null) || found=\n\
                      if [ -z \"$found\" ]; then\n\
                      {installs}\
-                     found=$({program} which {command} 2>/dev/null) || found=\n\
+                     found=$(cd \"$top\" && {program} which {command} 2>/dev/null) || found=\n\
                      fi\n\
                      if [ -z \"$found\" ]; then\n\
                      echo {} >&2\n\
@@ -586,13 +635,17 @@ fn stand_in(
                      fi\n\
                      first=$here\n\
                      case :$PATH: in *\":$here:\"*) first=${{PATH%%\"$here\"*}}$here ;; esac\n\
-                     exec {program} exec -- /bin/sh -c {last} \"$first\" \"$found\" \"$@\"\n",
+                     was=$PWD\n\
+                     cd \"$top\" || exit\n\
+                     exec {program} exec -- /bin/sh -c {last} \"$first\" \"$was\" \"$found\" \
+                     \"$@\"\n",
                     NO_INSTALLS.join("=0 "),
                     NO_INSTALLS.join(" "),
                     super::tunnel::sh_quoted(&format!(
                         "purlis: mise could not install the {command} this project declares, so \
                          this is the machine's own, which may be another version."
                     )),
+                    above = mise.above_packages(),
                     unlinked = mise.unlinked("machines \"$@\""),
                 )
             }
@@ -664,7 +717,14 @@ fn told(ours: &Path, root: &Path, dir: &Path) -> Vec<(String, String)> {
     env.into_iter()
         .map(|(name, value)| (name.to_owned(), value.display().to_string()))
         .chain([
-            ("MISE_YES".to_owned(), "1".to_owned()),
+            // Nor a version file of another tool's (`.nvmrc`, `package.json`), which a chat may write:
+            // by the setting that names the tools whose files are read, and the older ones for all.
+            (
+                "MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS".to_owned(),
+                String::new(),
+            ),
+            ("MISE_IDIOMATIC_VERSION_FILE".to_owned(), "0".to_owned()),
+            ("MISE_LEGACY_VERSION_FILE".to_owned(), "0".to_owned()),
             // Versions are looked up where the tool itself is had, never at mise's own host, which
             // nobody was told of.
             ("MISE_USE_VERSIONS_HOST".to_owned(), "0".to_owned()),
@@ -915,7 +975,7 @@ impl super::Applied {
         match &mise {
             Ok((_, (dir, above))) => self.each_cache_home(|caches| {
                 // A tool's archive may ship any name a program run later loads, as a crate's may
-                // ([`super::caches::CARGO_UNPACKED`]); and mise clones the builders of some tools
+                // ([`super::caches::UNPACKED`]); and mise clones the builders of some tools
                 // into its cache.
                 caches.unpacked.push(dir.join("data"));
                 caches.unpacked.push(dir.join("cache"));

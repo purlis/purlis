@@ -46,6 +46,10 @@ fn every_refusal() -> Vec<Refusal> {
             piece: s("alpha."),
             why: Elsewhere::Stripped,
         },
+        Refusal::PieceGoesElsewhere {
+            piece: s("node_modules"),
+            why: Elsewhere::Packages,
+        },
         Refusal::BadBranch(BadBranch::Empty),
         Refusal::BadBranchName(s("a..b")),
         Refusal::Outside(Outside::WalksUp { path: s("x/../y") }),

@@ -1222,7 +1222,8 @@ pub enum Reach {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Planted {
     /// The name, as `/`-separated parts, relative to the directory it is found in. A `**` part
-    /// stands for any number of directories, as in a submodule's git directory.
+    /// stands for any number of directories, as in a submodule's git directory, and a `*` in a part
+    /// for any part of one name (`mise.*.toml`).
     pub path: &'static str,
     pub reach: Reach,
 }
@@ -1241,6 +1242,20 @@ impl Planted {
             reach: Reach::AndBelow,
         }
     }
+
+    /// Whether the name is a pattern, and no one path below a folder.
+    pub(crate) fn is_pattern(&self) -> bool {
+        self.path.contains('*')
+    }
+
+    /// Whether an npm package may ship this name, so that it is written in a `node_modules` on
+    /// Linux (#10344): any but a repository's own and mise's. No package brings a `.git`, and purlis
+    /// runs git itself, outside any sandbox. mise reads each of its files going up from where a
+    /// command is run, so one a chat wrote there would say what a wider persona's `node` is (the
+    /// steward's ruling of 2026-12-26): a package that ships one is not unpacked by a chat.
+    pub(crate) fn is_shipped(&self) -> bool {
+        self.path != ".git" && !self.path.starts_with(".git/") && !MISE_CONFIGS.contains(&self.path)
+    }
 }
 
 /// What a program run later, outside any sandbox, loads code or settings from (ADR 0067 §5,
@@ -1249,7 +1264,69 @@ impl Planted {
 /// have code run outside its sandbox the next time a person, an editor or another chat opens
 /// the directory. The project's manifests are held only where they could change a chat's
 /// sandbox ([`MANIFESTS`]).
-pub const PLANTED: [Planted; 98] = [
+pub const PLANTED: [Planted; BESIDES_MISE.len() + MISE_CONFIGS.len()] = {
+    let mut out = [BESIDES_MISE[0]; BESIDES_MISE.len() + MISE_CONFIGS.len()];
+    let mut at = 1;
+    while at < out.len() {
+        out[at] = if at < BESIDES_MISE.len() {
+            BESIDES_MISE[at]
+        } else {
+            Planted::and_below(MISE_CONFIGS[at - BESIDES_MISE.len()])
+        };
+        at += 1;
+    }
+    out
+};
+
+/// **Every name mise reads its config under in a folder** (#10270, #10543; the steward's rulings of
+/// 2026-12-26): what says which tools a project's are, and runs code. The one list of them, held in
+/// [`PLANTED`] and told of where a chat's work moves ([`crate::codelink::moving::runs_here`]). A name
+/// left out is a way round the split of a project's tools by persona ([`project_tools`]), so one
+/// that is only believed to be read is here too. `.rtx.toml` is mise's from before it was renamed.
+pub const MISE_CONFIGS: [&str; 18] = [
+    ".tool-versions",
+    "mise.toml",
+    "mise.*.toml",
+    ".mise.toml",
+    ".mise.*.toml",
+    ".mise",
+    "mise/config.toml",
+    "mise/config.*.toml",
+    "mise/conf.d",
+    "mise/miserc.toml",
+    ".config/mise",
+    ".config/mise.toml",
+    ".config/mise.*.toml",
+    ".config/miserc.toml",
+    ".miserc.toml",
+    ".miserc.*.toml",
+    ".rtx.toml",
+    ".rtx.*.toml",
+];
+
+/// Whether `on_disk`, one name, is `part`, a part of a [`Planted`] name: a `*` in it is any text.
+pub(crate) fn is_part(part: &str, on_disk: &str) -> bool {
+    match part.split_once('*') {
+        Some((start, end)) => {
+            on_disk.len() >= start.len() + end.len()
+                && on_disk.starts_with(start)
+                && on_disk.ends_with(end)
+        }
+        None => part == on_disk,
+    }
+}
+
+/// Whether `parts`, the names of a path, are those of `name`, a [`Planted`] one.
+pub(crate) fn are_parts(name: &str, parts: &[&str]) -> bool {
+    name.split('/').count() == parts.len()
+        && name
+            .split('/')
+            .zip(parts)
+            .all(|(part, on_disk)| is_part(part, on_disk))
+}
+
+/// The names of [`PLANTED`] but mise's.
+const BESIDES_MISE: [Planted; 93] = [
     // A `.git` moved into place brings its own config and hooks.
     Planted::itself(".git"),
     Planted::and_below(".git/config"),
@@ -1303,13 +1380,6 @@ pub const PLANTED: [Planted; 98] = [
     Planted::and_below(".vscode"),
     Planted::and_below(".idea"),
     Planted::and_below(".envrc"),
-    // What mise reads a project's tools from, and runs code of (the steward's ruling of
-    // 2026-12-26, #10270): a wider persona's plain `node` reads it.
-    Planted::and_below("mise.toml"),
-    Planted::and_below(".mise.toml"),
-    Planted::and_below("mise.local.toml"),
-    Planted::and_below(".config/mise"),
-    Planted::and_below(".tool-versions"),
     Planted::and_below(".profile"),
     Planted::and_below(".bashrc"),
     Planted::and_below(".bash_profile"),
@@ -1413,7 +1483,7 @@ pub fn names_what_may_be_lifted(path: &Path) -> bool {
 pub const PIN: &str = ".purlis-pinned";
 
 /// **Each later-code name of more than one part in `home`**, as the home spells it: every
-/// [`PLANTED`] name held with what is below it, but one that holds `**`. A pattern held at any
+/// [`PLANTED`] name held with what is below it, but one that is a pattern. A pattern held at any
 /// depth names no folder above it, so a folder holding the name could be moved into place under
 /// the home; a path held pins each folder above it. A name lifted for the chat (`lifted`) is held
 /// by [`PIN`] beside it instead, so its folder above stays pinned while the chat writes the name.
@@ -1421,9 +1491,7 @@ pub fn planted_home_pins(home: &Path, lifted: &[PathBuf]) -> Vec<PathBuf> {
     PLANTED
         .iter()
         .filter(|planted| {
-            planted.reach == Reach::AndBelow
-                && !planted.path.contains("**")
-                && planted.path.contains('/')
+            planted.reach == Reach::AndBelow && !planted.is_pattern() && planted.path.contains('/')
         })
         .filter_map(|planted| {
             let at = home.join(planted.path);
@@ -3254,10 +3322,7 @@ fn xdg_later_code_moved(root: &Path, machine: &Machine) -> Vec<PathBuf> {
         let Some(moved) = moved.filter(|moved| *moved != usual_folder) else {
             continue;
         };
-        for planted in PLANTED
-            .iter()
-            .filter(|planted| !planted.path.contains("**"))
-        {
+        for planted in PLANTED.iter().filter(|planted| !planted.is_pattern()) {
             let Some(rest) = planted.path.strip_prefix(usual) else {
                 continue;
             };
@@ -4800,10 +4865,10 @@ impl Compiled {
         Self {
             level: Level::Floor,
             // And every project's cache home, which a chat at the floor is given none of. On Linux a
-            // chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320). And
-            // the stand-ins for a project's tools are there, on the `PATH` of a harness that a Mac
-            // runs outside its sandbox ([`project_tools`], #10270).
+            // chat at the full sandbox may write a later-code name where cargo and npm unpack
+            // ([`caches::UNPACKED`]), and one at the floor would move it out (#10320). And the
+            // stand-ins for a project's tools are there, on the `PATH` of a harness that a Mac runs
+            // outside its sandbox ([`project_tools`], #10270).
             held: floor_held(root, machine, &writable)
                 .into_iter()
                 .chain(caches::homes(machine).map(|homes| real(&homes)))
@@ -5668,14 +5733,15 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            packages: seatbelt::packages_on(machine.os),
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
                 .map(|home| {
-                    caches::CARGO_UNPACKED
-                        .map(|dir| home.join("cargo").join(dir))
-                        .into_iter()
+                    caches::UNPACKED
+                        .iter()
                         // Every persona's tools (#10270): a link may lead to another's.
-                        .chain([home.join(project_tools::DIR)])
+                        .chain([&project_tools::DIR])
+                        .map(|dir| home.join(dir))
                         .collect()
                 })
                 .unwrap_or_default(),
@@ -7282,6 +7348,18 @@ impl Form {
             Self::ClaudeCode(_) => {}
         }
     }
+
+    /// **Each of `projects` keeps its own later-code names held where it lies below a
+    /// `node_modules`** the chat writes (#10344, [`seatbelt::Own::projects`]). Claude Code's own
+    /// sandbox frees no name in one.
+    pub fn hold_projects(&mut self, projects: Vec<PathBuf>) {
+        match self {
+            Self::Codex(wrap) => wrap.projects = projects,
+            Self::Opencode(wrap) => wrap.projects = projects,
+            Self::ClaudeWrapped(wrap) => wrap.projects = projects,
+            Self::ClaudeCode(_) => {}
+        }
+    }
 }
 
 /// `compiled`, by `compile`, for a chat in the plane at `root` on `machine`, with every path
@@ -7306,7 +7384,9 @@ fn compile_checked(
         return Err(refused.placed_in(root));
     }
     let mut form = compile(compiled).map_err(NotStarted::Uncompilable)?;
-    form.hold_workspace_folders(workspace_folder_planes(root, compiled.level));
+    let known = known_projects(root);
+    form.hold_workspace_folders(workspace_folder_planes(&known, compiled.level));
+    form.hold_projects(known);
     // Held again only where the compiler added denials of its own (#2570): a harness whose own
     // sandbox holds the policy (Claude Code) denies exactly the neutral list, which the check
     // above has just held to this ground.
@@ -7323,16 +7403,33 @@ fn compile_checked(
 /// **The plane roots whose workspace folders a chat of the plane at `root` never makes, moves or
 /// removes** (#2046): its own, and at the floor, where it writes every folder, every plane this
 /// machine remembers (`machine.json`). A project this machine does not know keeps its
-/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]).
-fn workspace_folder_planes(root: &Path, level: Level) -> Vec<PathBuf> {
+/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]). `known` as
+/// [`known_projects`] gives them.
+fn workspace_folder_planes(known: &[PathBuf], level: Level) -> Vec<PathBuf> {
+    match level {
+        Level::Floor => known.to_vec(),
+        _ => known[..1].to_vec(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Projects this machine remembers beside those of its store, for this thread's test.
+    pub(crate) static KNOWN_HERE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The project at `root`, first, and every one this machine has open or remembers
+/// (`machine.json`).
+fn known_projects(root: &Path) -> Vec<PathBuf> {
     let mut planes = vec![root.to_path_buf()];
+    #[cfg(test)]
+    planes.extend(KNOWN_HERE.with(|known| known.borrow().clone()));
     // A store outside a fenced build's fence is no store of its own: nothing more is known.
     let store = crate::machine::config_root_unheld().filter(|config_root| {
         !cfg!(feature = "fenced") || crate::fence::inside(config_root, &crate::fence::fence())
     });
-    if level == Level::Floor
-        && let Some(config_root) = store
-    {
+    if let Some(config_root) = store {
         let store = crate::machine::read(&config_root).store;
         let known = store
             .recents

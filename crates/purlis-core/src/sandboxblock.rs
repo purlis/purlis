@@ -2419,6 +2419,32 @@ fn per_user_folder(path: &Path) -> Option<Vec<&std::ffi::OsStr>> {
 /// A lock file git writes beside one (`.git/config.lock`) is that file: git is refused there
 /// first.
 pub(crate) fn is_planted(path: &Path) -> bool {
+    under_a_planted_name(&named_parts(path), |_| true)
+}
+
+/// Whether `path` is held by its name from every chat of the project at `project`. As
+/// [`is_planted`], but where `packages` says a chat writes, in a `node_modules`, the names a
+/// package ships ([`crate::sandbox::seatbelt::packages_on`]), such a name there is held only by a
+/// held folder above the first `node_modules` (#10344): in that one a chat may fill a folder under
+/// another name, then give it a held one. The project's own place is not looked at: one that lies
+/// below a `node_modules` keeps its names held.
+pub(crate) fn is_held_by_name(project: &Path, path: &Path, packages: bool) -> bool {
+    let parts = named_parts(path.strip_prefix(project).unwrap_or(path));
+    let is_packages = |part: &&str| *part == crate::sandbox::seatbelt::NODE_MODULES;
+    let inside = parts.iter().position(is_packages);
+    match inside {
+        Some(at) if packages => {
+            under_a_planted_name(&parts, |planted| !planted.is_shipped())
+                || under_a_planted_name(&parts[..at], |planted| {
+                    planted.reach == crate::sandbox::Reach::AndBelow
+                })
+        }
+        _ => is_planted(path),
+    }
+}
+
+/// The names `path` is made of, a git lock file by the file it locks.
+fn named_parts(path: &Path) -> Vec<&str> {
     let mut parts: Vec<&str> = path
         .components()
         .filter_map(|part| match part {
@@ -2429,15 +2455,19 @@ pub(crate) fn is_planted(path: &Path) -> bool {
     if let Some(last) = parts.last_mut() {
         *last = last.strip_suffix(".lock").unwrap_or(last);
     }
+    parts
+}
+
+/// Whether `parts` is, or is under, one of the protected names `which` picks.
+fn under_a_planted_name(parts: &[&str], which: impl Fn(&crate::sandbox::Planted) -> bool) -> bool {
     crate::sandbox::PLANTED.iter().any(|planted| {
-        if planted.path.contains("**") {
+        if planted.path.contains("**") || !which(planted) {
             return false;
         }
-        let wanted: Vec<&str> = planted.path.split('/').collect();
-        parts.windows(wanted.len()).enumerate().any(|(at, here)| {
-            here == wanted.as_slice()
-                && (planted.reach == crate::sandbox::Reach::AndBelow
-                    || at + wanted.len() == parts.len())
+        let wanted = planted.path.split('/').count();
+        parts.windows(wanted).enumerate().any(|(at, here)| {
+            crate::sandbox::are_parts(planted.path, here)
+                && (planted.reach == crate::sandbox::Reach::AndBelow || at + wanted == parts.len())
         })
     })
 }

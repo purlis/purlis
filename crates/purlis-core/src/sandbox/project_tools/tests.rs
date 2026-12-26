@@ -330,7 +330,7 @@ fn a_tool_installed_with_another_declared_one_has_that_one_installed_first() {
          case $1 in\nwhich) [ -e \"$TMPDIR/has-$2\" ] && echo \"/m/$2\" ;;\n\
          install) case $2 in\nnpm:*) npm install && : >\"$TMPDIR/has-prettier\" ;;\n\
          node) node --test; : >\"$TMPDIR/has-node\"; : >\"$TMPDIR/has-npm\" ;;\nesac ;;\n\
-         exec) shift 6; echo \"mise:$*\" ;;\nesac\n",
+         exec) shift 7; echo \"mise:$*\" ;;\nesac\n",
     )
     .unwrap();
     host.installs("node", "host-node");
@@ -502,7 +502,7 @@ fn a_declared_name_never_stands_in_for_a_shell_git_or_purlis() {
 
 /// A mise that says its words, and of a program it runs only that one's: the shell purlis runs it
 /// with is before those.
-const SAYS: &str = "#!/bin/sh\n[ \"$1\" != exec ] || shift 6\necho \"mise:$*\"\n";
+const SAYS: &str = "#!/bin/sh\n[ \"$1\" != exec ] || shift 7\necho \"mise:$*\"\n";
 
 /// A chat whose clone declares Node, on a machine whose own `node` says `host-node` and whose mise
 /// is `script`.
@@ -525,7 +525,7 @@ fn with_a_mise(script: &str) -> (Host, PathBuf, ProjectTools) {
 fn a_missing_tool_is_installed_once_and_then_run() {
     let (host, _, tools) = with_a_mise(
         "#!/bin/sh\ncase $1 in\nwhich) [ -e \"$TMPDIR/installed\" ] && echo \"/m/$2\" ;;\n\
-         install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) shift 6; echo \"mise:$*\" ;;\nesac\n",
+         install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) shift 7; echo \"mise:$*\" ;;\nesac\n",
     );
     let (out, err) = said(&host.runs(&tools, "node a; node b"));
     assert_eq!(out, "mise:/m/node a\nmise:/m/node b\n", "{err}");
@@ -700,7 +700,7 @@ const ONE_TOOL_FAILS: &str = "#!/bin/sh\necho \"$*\" >>\"$TMPDIR/calls\"\n\
     for tool; do [ \"$tool\" != broken ] || { echo 'no broken' >&2; exit 1; }\n\
     : >\"$TMPDIR/has-$tool\"; done ;;\n\
     exec) [ \"$MISE_EXEC_AUTO_INSTALL\" = 0 ] || { echo 'exec installs' >&2; exit 1; }\n\
-    shift 6; echo \"mise:$*\" ;;\nesac\n";
+    shift 7; echo \"mise:$*\" ;;\nesac\n";
 
 /// One declared tool that cannot be had takes none of the others with it.
 #[test]
@@ -993,4 +993,77 @@ fn a_declaring_file_that_is_a_link_is_said_and_mise_is_not_asked() {
         2,
         "{err}"
     );
+}
+
+/// A chat may write a `mise.toml` in a `node_modules`, as a package may ship one (#10344), and mise
+/// reads each it finds going up: it is asked in the folder above, and the program still starts where
+/// the command was run.
+#[test]
+fn mise_reads_nothing_a_package_brings() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\npwd -P >>\"$TMPDIR/asked\"\n\
+         case $1 in\nwhich) [ -e \"$TMPDIR/has\" ] && echo /bin/sh ;;\n\
+         install) : >\"$TMPDIR/has\" ;;\nexec) shift 2; exec \"$@\" ;;\nesac\n",
+    );
+    let package = host.clone_folder().join("node_modules/p/node_modules/q");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("mise.toml"), "[tools]\ndeno = \"1\"\n").unwrap();
+    std::os::unix::fs::symlink("x", package.join(".mise.toml")).unwrap();
+
+    let line = "cd node_modules/p/node_modules/q && node -c 'pwd -P'";
+    let (out, err) = said(&host.runs(&tools, line));
+    assert_eq!(out, format!("{}\n", package.display()), "{err}");
+    let asked = std::fs::read_to_string(host.base.join("asked")).unwrap();
+    let above = host.clone_folder().display().to_string();
+    assert_eq!(asked.lines().collect::<Vec<_>>(), [above.as_str(); 4]);
+
+    let ran = host.runs(&tools, "cd node_modules/p && mise ls");
+    assert!(!ran.status.success());
+    assert!(said(&ran).1.contains("node_modules"));
+    let asked = std::fs::read_to_string(host.base.join("asked")).unwrap();
+    assert_eq!(asked.lines().count(), 4, "mise is not run");
+
+    let found = declared(&host.root(), &package).map(names).unwrap();
+    assert!(!found.contains(&"deno".to_owned()), "{found:?}");
+}
+
+/// A chat may write a `mise.toml` where its own tools are unpacked, and put a link to that folder in
+/// place of one of the project's: `mise` run there by another persona's chat reads none of it. And
+/// mise's own question, whether a file is trusted, is answered for an install alone.
+#[test]
+fn mise_itself_is_run_only_in_the_projects_real_folder() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\n[ $1 != which ] || exit 1\necho \"$1:${MISE_YES-unset}\" >>\"$TMPDIR/ran\"\n",
+    );
+    let planted = host.cache_home().join(DIR).join("full/narrow/data/web");
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::write(planted.join("mise.toml"), "[tools]\nnode = \"1\"\n").unwrap();
+    std::os::unix::fs::symlink(&planted, host.clone_folder().join("web")).unwrap();
+
+    let ran = host.runs(&tools, "cd web && mise exec -- tsc");
+    assert!(!ran.status.success());
+    let (_, err) = said(&ran);
+    assert!(err.contains("only in the project"), "{err}");
+    assert!(!host.base.join("ran").exists(), "mise is not run");
+
+    host.runs(&tools, "mise exec -- tsc; node a");
+    let ran = std::fs::read_to_string(host.base.join("ran")).unwrap();
+    assert_eq!(ran, "exec:unset\ninstall:1\n");
+}
+
+/// Other tools' version files are a chat's to write, so mise reads none.
+#[test]
+fn mise_reads_no_other_tools_version_file() {
+    let host = Host::with(FULL);
+    host.installs("mise", "mise");
+    host.declares("[tools]\nnode = \"24\"\n");
+    let applied = host.chat_in(&host.clone_folder());
+    let read = |name: &str| var(&applied, name);
+    assert_eq!(
+        read("MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS").as_deref(),
+        Some("")
+    );
+    for older in ["MISE_IDIOMATIC_VERSION_FILE", "MISE_LEGACY_VERSION_FILE"] {
+        assert_eq!(read(older).as_deref(), Some("0"), "{older}");
+    }
 }

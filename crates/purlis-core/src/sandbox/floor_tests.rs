@@ -248,6 +248,41 @@ fn the_floor_holds_every_projects_cache_home_on_every_system() {
     }
 }
 
+/// #10344: on Linux a chat at the full sandbox may write a later-code name in a `node_modules`, so
+/// one at the floor moves nothing out of any, and writes the names there itself.
+#[test]
+fn the_floor_on_linux_moves_nothing_out_of_a_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    let machine = Machine {
+        os: Os::Linux,
+        ..machine_with(Path::new("/opt/none"))
+    };
+    for harness in [Harness::Codex, Harness::Opencode] {
+        let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &Path| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind: Kind::Regular,
+            })
+        };
+        let package = root.join("app/node_modules/p");
+        assert!(makes(&package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(!makes(&package.join("mise.toml")), "{harness:?}");
+        assert!(!makes(&package.join(".git/config")), "{harness:?}");
+        assert!(!makes(&root.join("app/.vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !makes(&root.join(".claude/plugins/x/node_modules/p/index.js")),
+            "{harness:?}: a held folder is held whatever is made in it"
+        );
+        assert!(!profile.may_move(&package, &root.join("app/p")));
+        assert!(!profile.may_move(&root.join("app/node_modules"), &root.join("app/nm")));
+        assert!(profile.may_move(&package, &root.join("app/node_modules/.p-a1B2c3")));
+    }
+}
+
 #[test]
 fn the_floor_never_holds_the_project_or_a_folder_above_the_home() {
     let (_dir, root) = project();

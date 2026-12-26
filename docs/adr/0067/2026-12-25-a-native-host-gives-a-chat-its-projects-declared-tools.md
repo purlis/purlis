@@ -24,7 +24,8 @@ its owner installed, so a chat there ran the machine's Node, whatever the projec
    and one started in another clone is that clone's.
    The variables that point mise at purlis's folders are set in the stand-in alone. A program the
    project does not declare may be a stand-in of the machine's own mise, which would find none of
-   the person's tools in purlis's folders. One run through `mise exec` in the chat does see them.
+   the person's tools in purlis's folders. One run through `mise exec` in the chat does see them, and
+   `mise exec` is refused outside the project (item 9).
 2. **mise runs only inside the chat's sandbox.** A `mise.toml` is the repository's code. purlis reads
    its tool names and runs nothing of it. The first use installs the tool, so the chat's own proxy
    judges each download, and a host the policy does not allow is refused or asked about as any other.
@@ -83,32 +84,52 @@ its owner installed, so a chat there ran the machine's Node, whatever the projec
    installed through npm is a Node script, and the project's Node is not chosen for it. And a run
    that is handed a vault's value (D-PE-ruling-2) takes no program from the stand-ins, because they
    run what the project's files say.
-9. **What declares the tools is not a chat's to write.** `mise.toml`, `.mise.toml`,
-   `mise.local.toml`, `.config/mise/` and `.tool-versions` join the later-code names (`PLANTED`),
-   held as `.envrc` is: at any depth in every folder a chat writes, in every sandboxed chat on every
-   machine. The split of item 3 does not keep personas apart by itself: a chat of a narrow persona
-   could write a `mise.toml` that a wider persona's plain `node` then reads, and that file can name
-   a program to download and code to run.
-   mise knows its config by more names, so a native host's chats tell it to read only the four of
-   item 1 (`MISE_OVERRIDE_CONFIG_FILENAMES`, `MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES`), no
-   environment's own (`MISE_ENV` empty), and no lock file (`MISE_LOCKFILE=0`), which says where a
-   tool is downloaded from and which a chat may write. So a version a project pins only in
-   `mise.lock` is not kept to: pin it in `mise.toml`. `.config/mise/` is held but not read there: a
-   chat cannot write in it, but it can move a folder that holds a `mise` to `.config`.
+9. **What declares the tools is not a chat's to write.** Every name mise reads its config under joins
+   the later-code names (`PLANTED`), from one list, `MISE_CONFIGS`: `mise.toml` and `.mise.toml` with
+   their `.local` and environment's forms (`mise.*.toml`), `.mise/`, `mise/config.toml` and its forms,
+   `mise/conf.d/`, `.config/mise/`, `.config/mise.toml` and its forms, `.miserc.toml`, `.rtx.toml` and
+   `.tool-versions` (the steward's rulings of 2026-12-26, #10270 and #10543). They are held at any
+   depth in every folder a chat writes, in every sandboxed chat on every machine. A name left out is
+   a way round the split of item 3: a chat of a narrow persona could write a file that a wider
+   persona's plain `node` then reads, and that file can name a program to download and code to run.
+   **The list is from memory, not from mise's documentation**, which the chats that wrote and
+   reviewed this could not read. It holds names that are only believed to be read, and is to be
+   checked against the documentation.
+   They are held in a `node_modules` too, unlike the other names a package may ship (amended
+   2026-12-25, npm): mise reads each file it finds going up from where a command is run.
+   A native host's chats tell mise to read only the four of item 1
+   (`MISE_OVERRIDE_CONFIG_FILENAMES`, `MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES`), no environment's own
+   (`MISE_ENV` empty), no other tool's version file such as `.nvmrc`
+   (`MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS` empty, and the older switches off), and no lock file
+   (`MISE_LOCKFILE=0`), which says where a tool is downloaded from and which a chat may write. So a
+   version a project pins only in `mise.lock` is not kept to: pin it in `mise.toml`. `.config/mise/`
+   is held but not read there: a chat cannot write in it, but it can move a folder that holds a
+   `mise` to `.config`.
+   **mise 2025.10.0 is the oldest these are meant for**, believed to be the first that reads no other
+   tool's version file unless told to. That is not checked against its documentation either, and
+   purlis does not check the version there.
    mise follows a declaring file that is a link, to a file of a name no rule holds. So where one is,
    in the folder a command is run in or above it in the project, the stand-in says so and does not
    ask mise.
+   In a `node_modules`, where a package a person unpacked may have brought a `mise.toml`, mise is
+   asked in the folder above, and the program starts where the command was run. purlis reads no tool
+   from there.
+   `mise` itself is run only in the project, by the folder's real path, and in no `node_modules`: a
+   chat may write a `mise.toml` where its own tools are unpacked, and put a link to that folder in
+   place of one of the project's. mise's questions, such as whether to trust a file, are answered yes
+   (`MISE_YES`) for an install alone.
 
    **What this leaves.**
-   - mise's other names (`.mise.local.toml`, `mise/config.toml` and more, #10543), and a `.config` moved into
-     place, are not refused. The person's own mise, outside any sandbox, may read what a chat wrote
-     there.
+   - A chat may move a folder it filled under another name to `mise` or `.config`, past the names of
+     more than one part. The person's own mise, outside any sandbox, may read what is there; the
+     stand-ins tell mise not to.
    - An install reads the project's own files, such as an `.npmrc` that names a registry. A chat may
      write those, as it may a `package.json`.
    - What a declaring file names is not held. One that sources a script of the project's runs what a
      chat may have written there, as a `package.json` script does.
-   - A package that ships one of these names is not unpacked in a chat's folder, nor, on Linux, in a
-     cache other than cargo's and mise's own. On macOS a Codex or opencode chat cannot unpack a crate
+   - A package that ships one of these names is not unpacked in a chat's folder, a `node_modules`
+     included, so an npm install that brings one fails there; nor, on Linux, in a
+     cache other than cargo's, npm's and mise's own. On macOS a Codex or opencode chat cannot unpack a crate
      that ships one, as with `.vscode` (amended 2026-12-23): the `snow` crate ships a `mise.toml`.
 
 Items 1 to 8 are for a native host alone: one whose chats run in systemd units of their own, or a Mac

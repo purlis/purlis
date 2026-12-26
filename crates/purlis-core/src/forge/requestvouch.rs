@@ -141,14 +141,8 @@ pub fn vouched(
     branch: &str,
     sha: &str,
 ) -> Result<Vec<Vouch>, Unread> {
-    let path = file_in(config_root);
-    let bytes = match std::fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(_) => return Err(Unread { path, line: None }),
-    };
     let mut latest: Vec<Vouch> = Vec::new();
-    for vouch in parsed(&path, &bytes)?.0 {
+    for vouch in every(config_root)? {
         if vouch.project_id.is_empty()
             || vouch.repo_id == 0
             || vouch.base_ref.is_empty()
@@ -166,6 +160,71 @@ pub fn vouched(
         }
     }
     Ok(latest)
+}
+
+/// Every vouch the record holds, read from the file now. Empty where there is no record yet.
+fn every(config_root: &Path) -> Result<Vec<Vouch>, Unread> {
+    let path = file_in(config_root);
+    match std::fs::read(&path) {
+        Ok(bytes) => Ok(parsed(&path, &bytes)?.0),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(_) => Err(Unread { path, line: None }),
+    }
+}
+
+/// Why the record can't be read, read from the file now; `None` where it reads or is not there.
+pub fn unread(config_root: &Path) -> Option<Unread> {
+    every(config_root).err()
+}
+
+/// **Moves a record that can't be read aside**, to `vouches.jsonl.aside` beside it, or
+/// `.aside-2` and so on where an earlier one is there, and answers where it is now. The record
+/// then starts again, empty, so every vouch in it is dropped, a *not ready* included: the
+/// person's to ask for (`purlis doctor --fix set-vouches-aside`), and never a chat's. `None`,
+/// with nothing moved, where the record reads or is not there.
+///
+/// Under the lock writers take where the file opens, so none is part way through a write.
+pub fn set_aside(config_root: &Path) -> io::Result<Option<PathBuf>> {
+    let path = file_in(config_root);
+    let mut held = match std::fs::File::open(&path) {
+        Ok(file) => Some(crate::filelock::lock_within(
+            file,
+            WAIT,
+            "the record of vouches",
+        )?),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        // One that does not open can still be moved, and no writer can hold it.
+        Err(_) => None,
+    };
+    // Judged through the locked file, since Windows refuses another handle's read of one.
+    if let Some(file) = &mut held {
+        let mut bytes = Vec::new();
+        if file.read_to_end(&mut bytes).is_ok() && parsed(&path, &bytes).is_ok() {
+            return Ok(None);
+        }
+    }
+    // And by its path: another run may have set the locked file aside while this one waited, and
+    // a new record that reads may stand there now.
+    if unread(config_root).is_none() {
+        return Ok(None);
+    }
+    let mut aside = path.with_file_name("vouches.jsonl.aside");
+    let mut next = 2;
+    while there(&aside)? {
+        aside.set_file_name(format!("vouches.jsonl.aside-{next}"));
+        next += 1;
+    }
+    std::fs::rename(&path, &aside)?;
+    Ok(Some(aside))
+}
+
+/// Whether anything is at `path`, a link that leads nowhere included.
+fn there(path: &Path) -> io::Result<bool> {
+    match std::fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(why) => Err(why),
+    }
 }
 
 /// Every finished line of the record `bytes` holds, and the length they take. A last line with

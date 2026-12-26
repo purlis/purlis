@@ -419,7 +419,8 @@ fn a_move_carries_one_branch_and_its_work_and_nothing_else() {
 /// Every file mise reads a project's tools from is one to look at (#10270).
 #[test]
 fn a_file_that_declares_a_projects_tools_is_one_a_local_tool_runs() {
-    for path in crate::sandbox::project_tools::DECLARING {
+    let configs = crate::sandbox::MISE_CONFIGS.map(|config| config.replace('*', "Production"));
+    for path in configs {
         assert!(runs_here(&format!("web/{path}")), "{path}");
     }
 }
