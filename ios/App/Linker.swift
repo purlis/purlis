@@ -13,6 +13,10 @@ import UIKit
 ///
 /// - **While the app is in front it stays linked**, connecting again after a lost link, waiting
 ///   longer each time up to half a minute, and the page is told whether the computer is reached.
+/// - **A short switch to another app keeps the link** (#10363), for 25 seconds at most and only while
+///   the phone is unlocked. The computer is still heard and its pings answered, but nothing is sent
+///   by itself: the page is told what came, and asks for more, once the app is in front again. A
+///   screen watched ends as the app leaves the front.
 /// - **A Deny or a reply is kept for a day, through a close of the app** (#9765): Rust says what
 ///   it keeps, and it is written in the Keychain item of the pairing's key set, so it goes with
 ///   the pairing, and handed back to Rust when the app opens again. It goes on the next link the
@@ -140,6 +144,22 @@ final class Linker {
         var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
     }
 
+    /// The time iOS gave to keep a link while the app is behind others. It is handed back once: iOS
+    /// ends an app that keeps it.
+    @MainActor
+    private final class Grace {
+        let from = Date()
+        var time = UIBackgroundTaskIdentifier.invalid
+        var closes: DispatchWorkItem?
+
+        func handBack(_ behind: Behind) {
+            closes?.cancel()
+            guard time != .invalid else { return }
+            behind.ends(time)
+            time = .invalid
+        }
+    }
+
     private let keys: Keys
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
@@ -165,6 +185,14 @@ final class Linker {
     private var retry: DispatchWorkItem?
     private(set) var ticking: Timer?
     private var inFront = true
+    private var grace: Grace?
+    /// Whether the app is behind others with its link kept: the page is told nothing, and what it
+    /// asks waits.
+    private var isHeld: Bool { !inFront && said.reached }
+    /// Whether the page was to be told of the link meanwhile.
+    private var isUntold = false
+    /// What the page asked meanwhile, until the app is in front or the link is closed.
+    private var held: [CheckedContinuation<Void, Never>] = []
     private(set) var said = Said() {
         // A screen is watched on one link alone, and never by itself on the next.
         didSet { if !said.reached { screenEnded() } }
@@ -217,12 +245,23 @@ final class Linker {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameToFront() }
         }
+        // iOS says nothing of the lock itself: this is as near to it as it tells an app.
+        center.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isHeld else { return }
+                self.stop()
+            }
+        }
     }
 
     // MARK: What the page asks
 
     /// What the link says once its version passes `after`, or at once where it has.
     func follow(after: Int) async -> Said {
+        await untilNotHeld()
         if said.version > after { return said }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated { followers.append((after, continuation)) }
@@ -299,6 +338,7 @@ final class Linker {
     /// answer, which the page offers to try again. Rust answers every read, on the link or once
     /// it goes; one asked with no client is answered here.
     func read(chat: String, what: String, page: String?) async -> [String: Any]? {
+        await untilNotHeld()
         guard let client else { return nil }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated {
@@ -312,6 +352,7 @@ final class Linker {
     /// **Watches the terminal screen of the chat `chat`**, in place of any before it, and answers
     /// the watch's number: what it shows is heard by `followScreen`.
     func watch(chat: String) async -> Int {
+        await untilNotHeld()
         watches += 1
         screen = Screen(watch: watches)
         if let client, said.reached { took(client.watch(chat: chat)) } else { screenEnded() }
@@ -369,6 +410,7 @@ final class Linker {
     /// protocol's `ChatCursor` in JSON, where the page holds some of it. Answers the follow's
     /// number: what it says is heard by `nextOf`.
     func converse(chat: String, since: String?) async -> Int {
+        await untilNotHeld()
         conversations += 1
         conversation = Conversation(follow: conversations, chat: chat)
         if let client {
@@ -383,6 +425,7 @@ final class Linker {
     /// What the follow `follow` said past `after`, once it has said something. The page has taken
     /// what is before it. A follow replaced or over says it ended.
     func nextOf(follow: Int, after: Int) async -> Conversation {
+        await untilNotHeld()
         if follow == conversation.follow, let client, conversation.isToStartAfresh() {
             took(client.follow(chat: conversation.chat, since: nil))
         }
@@ -421,6 +464,7 @@ final class Linker {
 
     /// Tells each reader that has something to hear.
     private func tellReaders() {
+        guard !isHeld else { return }
         let waiting = readers
         readers = []
         for one in waiting {
@@ -606,13 +650,82 @@ final class Linker {
 
     private func wentBehind() {
         inFront = false
-        stop()
+        guard said.reached, keepsTheLink() else { return stop() }
+        // What waits is sent again only in front.
+        ticking?.invalidate()
+        ticking = nil
+        if screen.watch != 0, let client { took(client.unwatch()) }
+        screenEnded()
+    }
+
+    /// Asks iOS for the time to keep the link while the app is behind others. The link is closed as
+    /// that is over, by the app's own time or by iOS's word. Answers whether it is kept.
+    private func keepsTheLink() -> Bool {
+        guard behind.isUnlocked() else { return false }
+        let mine = Grace()
+        mine.time = behind.begins { [weak self] in
+            guard let self else { return }
+            if self.grace === mine { self.stop() }
+            // iOS waits for this to return, and no longer.
+            mine.handBack(self.behind)
+        }
+        guard mine.time != .invalid else { return false }
+        let closes = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.grace === mine else { return }
+                self.stop()
+            }
+        }
+        mine.closes = closes
+        grace = mine
+        DispatchQueue.main.asyncAfter(deadline: .now() + behind.keepsFor, execute: closes)
+        return true
     }
 
     private func cameToFront() {
+        // The app may have been suspended before the link's time was over: the clock says so then.
+        let isOver = grace.map {
+            !(0..<behind.keepsFor).contains(Date().timeIntervalSince($0.from))
+        }
         inFront = true
         attempts = 0
+        if isOver == true { stop() }
+        if connection != nil { tickWhileInFront() }
+        letGo()
         start()
+    }
+
+    /// Waits while the link is kept behind others: what the page asks by itself goes only in front,
+    /// or finds the link closed.
+    private func untilNotHeld() async {
+        while isHeld {
+            await withCheckedContinuation { continuation in
+                MainActor.assumeIsolated { held.append(continuation) }
+            }
+        }
+    }
+
+    /// The link is held no more: the time iOS gave is handed back, and the page is told what came
+    /// meanwhile and asks again.
+    private func letGo() {
+        if let grace {
+            self.grace = nil
+            grace.closes?.cancel()
+            if inFront {
+                grace.handBack(behind)
+            } else {
+                // A moment more, so the connection's close goes out and the page hears of it.
+                let behind = behind
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    MainActor.assumeIsolated { grace.handBack(behind) }
+                }
+            }
+        }
+        if isUntold { tellFollowers() }
+        let asking = held
+        held = []
+        for one in asking { one.resume() }
+        tellReaders()
     }
 
     private func connect() {
@@ -867,6 +980,14 @@ final class Linker {
     /// Tells the page's waiting follows what the link says now.
     private func tell() {
         said.version += 1
+        isUntold = true
+        guard !isHeld else { return }
+        tellFollowers()
+        letGo()
+    }
+
+    private func tellFollowers() {
+        isUntold = false
         let waiting = followers
         followers = []
         for one in waiting { one.continuation.resume(returning: said) }
