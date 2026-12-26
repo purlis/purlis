@@ -60,7 +60,7 @@ impl HostPart {
         for (name, value) in env {
             command.env(name, value);
         }
-        let mut child = command.spawn().unwrap();
+        let mut child = purlis_terminal::forklock::spawn(&mut command).unwrap();
         // What the host's part says on stderr, kept to say why it ended if it does.
         let said = std::sync::Arc::new(std::sync::Mutex::new(String::new()));
         let mut stderr = child.stderr.take().unwrap();
@@ -254,10 +254,13 @@ fn state_of(pid: u32) -> Option<String> {
     if kill(Pid::from_raw(pid as i32), None) == Err(Errno::ESRCH) {
         return None;
     }
-    let out = Command::new("ps")
-        .args(["-o", "stat=", "-p", &pid.to_string()])
-        .output()
-        .ok()?;
+    let out = purlis_terminal::forklock::output(Command::new("ps").args([
+        "-o",
+        "stat=",
+        "-p",
+        &pid.to_string(),
+    ]))
+    .ok()?;
     let state = String::from_utf8_lossy(&out.stdout).trim().to_owned();
     // Listed by `kill` a moment ago and not by `ps` now: gone in between.
     (!state.is_empty()).then_some(state)

@@ -1,0 +1,15 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# Every process that links this crate opens pseudo-terminals too, so every program is started
+# through `purlis_terminal::forklock` (charter-app#53, #10497): one started outside it can inherit
+# a terminal's slave and hold it until it ends. The same rule as `crates/terminal/clippy.toml`,
+# repeated because clippy reads one configuration file and never merges two. The engine itself is
+# started by `nix`'s `posix_spawn`, so that is in too. Tests are in, for the reason given there.
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "use purlis_terminal::forklock::spawn — #10497" },
+  { path = "std::process::Command::output", reason = "use purlis_terminal::forklock::output — #10497" },
+  { path = "std::process::Command::status", reason = "use purlis_terminal::forklock::status — #10497" },
+  { path = "nix::spawn::posix_spawn", reason = "use purlis_terminal::forklock::while_a_program_is_started — #10497" },
+  { path = "nix::spawn::posix_spawnp", reason = "use purlis_terminal::forklock::while_a_program_is_started — #10497" },
+]

@@ -32,7 +32,7 @@ fn system_clipboard() -> Option<String> {
     if !cfg!(target_os = "macos") {
         return None;
     }
-    let out = Command::new("pbpaste").output().ok()?;
+    let out = purlis_terminal::forklock::output(&mut Command::new("pbpaste")).ok()?;
     out.status
         .success()
         .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -42,7 +42,9 @@ fn set_system_clipboard(text: &str) -> bool {
     if !cfg!(target_os = "macos") {
         return false;
     }
-    let Ok(mut child) = Command::new("pbcopy").stdin(Stdio::piped()).spawn() else {
+    let Ok(mut child) =
+        purlis_terminal::forklock::spawn(Command::new("pbcopy").stdin(Stdio::piped()))
+    else {
         return false;
     };
     if let Some(stdin) = child.stdin.as_mut() {
