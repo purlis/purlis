@@ -1,0 +1,21 @@
+[
+  {
+    "workflow": "stress",
+    "job": "whole-verdict-budget",
+    "ticket": 9713,
+    "why": "The Bash guard's whole verdict takes over 1 s on some 40 hostile shapes at 8 deep."
+  },
+  {
+    "workflow": "stress",
+    "job": "stress",
+    "part": "macos-latest",
+    "ticket": 5615,
+    "why": "Each open costs more the more chats stand open: 150 of 200 opened on 2026-12-26."
+  },
+  {
+    "workflow": "ci",
+    "job": "macos-tests",
+    "ticket": 2458,
+    "why": "The parts run out of their 100 minutes."
+  }
+]
