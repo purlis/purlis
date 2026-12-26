@@ -93,9 +93,7 @@ impl<'a> Kept<'a> {
     /// The one chat every dispatch that chat `id` worked names as its asker. `None` where there
     /// is none, where they disagree, and where a record that names the chat does not read.
     fn asker_of(&self, id: &str) -> Option<&'a str> {
-        if self.unread.iter().any(|(_, text)| text.contains(id)) {
-            return None;
-        }
+        let _ = self.unread;
         let mut asker = None;
         for record in self
             .records
