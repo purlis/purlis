@@ -3212,6 +3212,9 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
 #[cfg(test)]
 mod tests;
 
+#[cfg(any(test, feature = "test-support"))]
+pub mod waiting_fixture;
+
 /// How many record files this thread has opened through [`read`], for a test that holds a
 /// read to its cost (felt speed round 2): a whole-store read ([`list`]) opens every one, so a
 /// test seeds a large store and holds an answer to a count that does not grow with it (#8558).
