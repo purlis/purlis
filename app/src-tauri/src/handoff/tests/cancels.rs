@@ -254,6 +254,57 @@ fn a_task_the_person_has_typed_in_is_not_cancelled_by_its_asking_chat() {
 }
 
 #[test]
+fn a_phone_s_message_leaves_a_task_the_person_typed_in_theirs_to_cancel() {
+    let (_plane, host, _planes, id, held, steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    held.operator_input(task, b"x").expect("typed");
+    held.operator_input(task, b"\x7f").expect("typed");
+
+    let (said, limits_leave_it) = std::thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, task, "go on".to_owned(), None));
+        // Its line is typed, and the turn it starts is not heard of yet.
+        let started = std::time::Instant::now();
+        while host.typed(task).len() < 3 && started.elapsed() < std::time::Duration::from_secs(10) {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(host.typed(task).len(), 3, "the phone's line is typed");
+        let limits_leave_it = held.tasks().ledger().keyed(task);
+        let said = asks(&held, &id, steward, What::Cancel { of: task });
+        crate::turnfeed::read_from_person(&held, task);
+        sending.join().expect("answered");
+        (said, limits_leave_it)
+    });
+
+    assert!(
+        matches!(&said, Answer::No { why } if why.contains("the person has typed in")),
+        "{said:?}"
+    );
+    assert!(limits_leave_it, "what the limits' clock asks before a stop");
+}
+
+#[test]
+fn a_message_from_a_phone_to_a_chat_being_stopped_is_refused_with_that() {
+    use purlis_session_protocol::asks::AskOutcome;
+    let (_plane, _host, _planes, _id, held, _steward, task) = a_steward_and_its_task();
+    rests(&held, task);
+    crate::stopping::press_in_a_test(&held, task, false).expect("stopping");
+    assert!(
+        held.stopping().in_its_last_turn(task),
+        "it has its last turn"
+    );
+
+    let came_to = crate::dispatched::from_a_phone(&held, task, "go on".to_owned(), None);
+
+    assert_eq!(
+        came_to,
+        AskOutcome::Refused {
+            why: "this chat is being stopped, so nothing was sent".to_owned()
+        }
+    );
+}
+
+#[test]
 fn a_cancel_is_bounded_by_a_line_nobody_hears_and_by_a_turn_that_does_not_end() {
     // D-1459-1: the bounds the person's stop has.
     let (_plane, _host, _planes, id, held, steward, task) = a_steward_and_its_task();
