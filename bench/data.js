@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798290380899,
+  "lastUpdate": 1798291331723,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87822,6 +87822,48 @@ window.BENCHMARK_DATA = {
             "value": 102.085731,
             "unit": "ms",
             "extra": "median of 5 runs: 101.232, 101.977, 102.086, 102.554, 102.570 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "bbca98364a8e78aa1c6b575a7b6a788293b8ee66",
+          "message": "hook spool: take the app's lock on a private file (#10531)\n\n* Read-here spool: the floor's mode and flags, a key per chat, and a full folder, as failing tests (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* At the floor a chat changes neither the read-here spool nor its project's folder in it (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The app unlocks the read-here folders a floor chat locked, whatever the list denies (#10395)\n\nThe floor's allowWrite stays as it was: the app, outside the sandbox, undoes the lock instead.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* read-here: take the app's lock on a private file\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* hook spool: take the app's lock on a private file\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR6P7BEJWVM0XYAKHKC76QB\nPurlis-Persona: steward\n\n* hook spool: say which lock a drain holds, in the docs and comments\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR6P7BEJWVM0XYAKHKC76QB\nPurlis-Persona: steward\n\n* plane-format: the older spool file's lock is waited for at most 1 s\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR6P7BEJWVM0XYAKHKC76QB\nPurlis-Persona: steward\n\n* hook spool: a host with no event log reads no line, tested and said in the ADR\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAR6P7BEJWVM0XYAKHKC76QB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T12:01:20Z",
+          "tree_id": "72ae7bf8c652a2b5755d1641b8687faeb39c018b",
+          "url": "https://github.com/purlis/purlis/commit/bbca98364a8e78aa1c6b575a7b6a788293b8ee66"
+        },
+        "date": 1798291311600,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7006485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.692, 0.697, 0.701, 0.709, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4902005,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.169, 16.433, 16.490, 16.612, 16.674 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.942418,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.163, 101.339, 101.942, 102.333, 103.748 ms"
           }
         ]
       }
