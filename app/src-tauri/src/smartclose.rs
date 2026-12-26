@@ -1297,7 +1297,7 @@ mod tests {
     fn a_line_handed_to_a_woken_chat_leaves_its_prompt_not_known() {
         let closing = Closing::default();
         closing.starts_empty(7);
-        closing.handed_what_was_typed(7, b"/status\r");
+        closing.handed_what_was_typed(7, b"/a-command\r");
         assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
         // The turn that begins may be the one its wake line began.
         closing.own_turn_began(7);

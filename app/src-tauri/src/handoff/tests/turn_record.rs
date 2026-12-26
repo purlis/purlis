@@ -343,6 +343,9 @@ const NOT_KNOWN_TO_BE_EMPTY: &str = "purlis can't tell whether this chat's promp
                                      your computer, so nothing was sent. Open the chat there, \
                                      close any menu and send it a message, then send yours again";
 
+/// A line the person sends that may be a command of the harness's own, and begin no turn.
+const COMMAND_LINE: &[u8] = b"/a-command\r";
+
 /// What a phone is told of a chat a relaunched window reattached to.
 const NOT_KNOWN_SINCE_A_RESTART: &str = "after a restart purlis does not know what is typed in \
                                          this chat on your computer, so nothing was sent. Open \
@@ -550,10 +553,10 @@ fn a_line_sent_during_a_turn_holds_a_phone_s_message_back_until_one_sent_at_rest
     let (planes, id, chat) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     reports_event(&held, chat, Event::UserPromptSubmit);
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
     reports_event(&held, chat, Event::Stop);
     assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
-    assert_eq!(host.typed(chat), [b"/status\r".to_vec()]);
+    assert_eq!(host.typed(chat), [COMMAND_LINE.to_vec()]);
 
     a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
 }
@@ -566,7 +569,7 @@ fn two_lines_sent_in_one_turn_are_not_both_taken_by_the_next_turn() {
     let held = planes.held(&id).expect("held");
     reports_event(&held, chat, Event::UserPromptSubmit);
     held.operator_input(chat, b"go on\r").expect("typed");
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
     reports_event(&held, chat, Event::Stop);
 
     a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
@@ -580,9 +583,50 @@ fn a_second_line_sent_before_the_first_one_s_turn_is_heard_is_not_taken_by_it() 
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
     held.operator_input(chat, b"go on\r").expect("typed");
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
 
     a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+/// A turn of chat `chat`'s ends, the person sends a line, and the turn of one sent before it begins
+/// and ends: what the prompt is known to hold is not that line's to say.
+#[track_caller]
+fn a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(held: &Held, chat: u32) {
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
+}
+
+#[test]
+fn a_line_sent_between_the_turns_of_two_others_is_not_taken_by_the_second_one_s() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, b"one\r").expect("typed");
+    held.operator_input(chat, b"two\r").expect("typed");
+
+    a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(&held, chat);
+}
+
+#[test]
+fn a_line_sent_between_the_turns_of_purlis_s_line_and_another_is_not_taken_by_the_second_one_s() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.type_in_turn(chat, b"\x1b[200~A task reported.\x1b[201~\r")
+        .expect("typed");
+    held.operator_input(chat, b"one\r").expect("typed");
+
+    a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(&held, chat);
 }
 
 #[test]
@@ -616,7 +660,7 @@ fn a_turn_the_chat_s_own_work_may_have_begun_takes_no_line_the_person_sent() {
         held.board().glance(chat).wakes_on_its_own_work,
         "precondition: its own work may wake it"
     );
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
 
     a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
 }
@@ -636,7 +680,7 @@ fn a_turn_purlis_s_line_may_have_begun_takes_no_line_the_person_sent() {
         if purlis_first {
             purlis_types();
         }
-        held.operator_input(chat, b"/status\r").expect("typed");
+        held.operator_input(chat, COMMAND_LINE).expect("typed");
         if !purlis_first {
             purlis_types();
         }
@@ -652,7 +696,7 @@ fn a_helper_s_turn_leaves_a_line_sent_waiting_for_the_chat_s_own() {
     let (planes, id, chat) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
 
     a_helper_reports(&held, chat, Event::UserPromptSubmit);
     a_helper_reports(&held, chat, Event::Stop);
@@ -700,7 +744,7 @@ fn an_option_picked_in_a_prompt_its_harness_shows_sends_nothing_typed_before() {
         (&[b"half a thought", b"\x1b[B", b"\r"], InPrompt::NotKnown),
         (&[b"\r", b"\x1b[B", b"\r"], InPrompt::Nothing),
         // A line of words is no option: it may have been sent.
-        (&[b"\r", b"/status\r"], InPrompt::NotKnown),
+        (&[b"\r", COMMAND_LINE], InPrompt::NotKnown),
     ];
     for (keys, left) in cases {
         assert_eq!(left_by_a_turn_with(keys, true), left, "{keys:?}");
@@ -783,7 +827,7 @@ fn a_message_from_a_phone_is_refused_at_once_after_a_line_the_app_did_not_follow
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
     // Its Enter empties the prompt, and a command may change what the prompt shows.
-    held.operator_input(chat, b"/status\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
     // A key after it says no more: what the phone is told to do has to be more than that.
     held.operator_input(chat, b"\x1b").expect("typed");
 
