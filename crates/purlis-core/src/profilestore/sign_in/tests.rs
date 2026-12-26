@@ -56,8 +56,7 @@ fn a_flow_is_asked_for_in_the_harnesss_own_words() {
 }
 
 /// What a [`Look`] was asked, in order: each program run with its words and folder variables,
-/// and each path whose name was looked for. A `Look` has no way to read a file, so this is
-/// every file purlis touches to tell whether a profile is signed in.
+/// and each path whose name was looked for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Asked {
     Ran {
@@ -201,6 +200,119 @@ fn a_status_answering_one_beside_a_sign_in_file_cannot_tell() {
             "{kind}"
         );
     }
+}
+
+/// This machine's own disk, beside a harness that answers its status with one.
+struct AnsweringOne;
+
+impl Look for AnsweringOne {
+    fn status(&self, _: &str, _: &[&str], _: &[(String, String)]) -> Option<i32> {
+        Some(1)
+    }
+    fn is_there(&self, path: &Path) -> bool {
+        ThisMachine.is_there(path)
+    }
+    fn holds_no_sign_in(&self, path: &Path, tokens: &[&[&str]]) -> bool {
+        ThisMachine.holds_no_sign_in(path, tokens)
+    }
+}
+
+/// What a profile of `kind` whose sign-in file holds `words` stands at, its harness answering one.
+fn standing_beside(kind: &str, words: &[u8]) -> Standing {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = made(kind);
+    record.folders.config = dir.path().to_path_buf();
+    let file = if kind == "claude" {
+        ".credentials.json"
+    } else {
+        "auth.json"
+    };
+    std::fs::write(dir.path().join(file), words).unwrap();
+    standing(&crate::profiles::of_record(&record).unwrap(), &AnsweringOne)
+}
+
+/// **A sign-in file with no usable sign-in in it is signed out** (#10472): Claude Code empties its
+/// own and leaves it in place once a renewal is refused, so a chat on it would only stop at once.
+#[test]
+fn a_status_answering_one_beside_a_file_with_no_usable_sign_in_is_signed_out() {
+    for (kind, words) in [
+        ("claude", ""),
+        ("claude", "{}"),
+        ("claude", r#"{"claudeAiOauth":{"accessToken":"made-up"#),
+        ("claude", "not json"),
+        (
+            "claude",
+            r#"{"claudeAiOauth":{"expiresAt":0,"scopes":["a"]}}"#,
+        ),
+        (
+            "claude",
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":" "}}"#,
+        ),
+        (
+            "claude",
+            r#"{"claudeAiOauth":{"accessToken":null,"refreshToken":null}}"#,
+        ),
+        // Another sign-in's tokens in the same file are not the harness's own.
+        (
+            "claude",
+            r#"{"mcpOAuth":{"one":{"accessToken":"made-up"}}}"#,
+        ),
+        ("codex", ""),
+        ("codex", "{}"),
+        ("codex", "{"),
+        ("codex", r#"{"OPENAI_API_KEY":null,"tokens":null}"#),
+        (
+            "codex",
+            r#"{"OPENAI_API_KEY":"","tokens":{"access_token":"","refresh_token":""}}"#,
+        ),
+    ] {
+        assert_eq!(
+            standing_beside(kind, words.as_bytes()),
+            Standing::SignedOut,
+            "{kind}: {words}"
+        );
+    }
+}
+
+/// **A usable sign-in beside a status that failed is no confirmed sign-out**: one token is enough,
+/// since a harness renews with the other.
+#[test]
+fn a_status_answering_one_beside_a_usable_sign_in_cannot_tell() {
+    for (kind, words) in [
+        (
+            "claude",
+            r#"{"claudeAiOauth":{"accessToken":"","refreshToken":"made-up"}}"#,
+        ),
+        ("claude", r#"{"claudeAiOauth":{"accessToken":"made-up"}}"#),
+        (
+            "codex",
+            r#"{"OPENAI_API_KEY":null,"tokens":{"refresh_token":"made-up"}}"#,
+        ),
+        ("codex", r#"{"OPENAI_API_KEY":"made-up"}"#),
+    ] {
+        assert_eq!(
+            standing_beside(kind, words.as_bytes()),
+            Standing::CannotTell,
+            "{kind}: {words}"
+        );
+    }
+}
+
+/// **What could not be read is not known to be empty**: a folder in the file's place, or a file
+/// past any sign-in's length.
+#[test]
+fn a_sign_in_file_that_could_not_be_read_cannot_tell() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = made("claude");
+    record.folders.config = dir.path().to_path_buf();
+    std::fs::create_dir(dir.path().join(".credentials.json")).unwrap();
+    let profile = crate::profiles::of_record(&record).unwrap();
+
+    assert_eq!(standing(&profile, &AnsweringOne), Standing::CannotTell);
+    assert_eq!(
+        standing_beside("claude", &vec![b' '; 2 << 20]),
+        Standing::CannotTell
+    );
 }
 
 /// A built-in profile names no folder: its harness's default folder is looked in.

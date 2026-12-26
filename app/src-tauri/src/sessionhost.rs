@@ -39,6 +39,12 @@
 //! and nothing the window draws waits for it. Once it says it is ready, the window connects as `local-ui` with the
 //! credential the host minted, and holds the link.
 //!
+//! **It may be of another build** (#10478): an update can leave a window beside a host that an
+//! earlier one started. Each says its build as they link. The window asks a host of another build
+//! that it did not start, once, to make way for one of its own, which the host does only where
+//! nothing is in it; otherwise the window goes on with it, by the protocol version they agreed on,
+//! and says so in a Notice ([`crate::hostfailing::AnotherBuild`]). It never ends a chat for it.
+//!
 //! **Every chat runs in it** (#1998, #2005, `crate::hostedsessions`): each project root's chats
 //! run over a link of its own, opened as the window's is (#2178), and with no host of the
 //! window's own, those chats are refused with the reason ([`Connection`]). The host takes every process below the window as inside a chat and refuses it a
@@ -58,6 +64,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_session_protocol::auth::{Credential, Scope};
+use purlis_session_protocol::version::{Build, Speaks};
 use purlis_session_protocol::{link, session};
 
 use crate::hostedsessions::{Connection, HostLink};
@@ -72,6 +79,14 @@ const ENDS_WITHIN: Duration = Duration::from_secs(2);
 /// How long a quit waits for the host to say every chat has ended: the host gives its programs
 /// five seconds together (`purlis_host::ENDS_WITHIN`).
 const QUITS_WITHIN: Duration = Duration::from_secs(7);
+
+/// How long the window waits for a host of another build to say whether it makes way (#10478):
+/// one that says nothing in time is gone on with.
+const MAKES_WAY_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long the window waits for a host that makes way to be gone, its process ended (#10478):
+/// it has nothing left to end, so this is only ever a host that is stuck.
+const GONE_WITHIN: Duration = Duration::from_secs(10);
 
 /// The exit code a host gives when another host of this user already serves on this device
 /// (`purlis_host::HostError::AlreadyServing`).
@@ -254,6 +269,16 @@ struct Held {
 /// window's other threads.
 #[derive(Default)]
 struct Supervision {
+    /// This window's build, which it says to the host (#10478).
+    own: Own,
+    /// The window asked a host of another build to make way: once a launch, so a host that comes
+    /// back of another build again is gone on with, never asked in a loop.
+    asked_to_make_way: std::sync::atomic::AtomicBool,
+    /// A host is making way, or has: its link's end is no unexpected one.
+    making_way: std::sync::atomic::AtomicBool,
+    /// The process of the host asked to make way, where the system says one: the next host is
+    /// started once it has ended.
+    process_making_way: Mutex<Option<u32>>,
     /// The window is ending its host: nothing starts it again.
     ending: std::sync::atomic::AtomicBool,
     /// What wakes the supervisor.
@@ -264,6 +289,24 @@ struct Supervision {
     said: Mutex<std::collections::VecDeque<String>>,
     /// What the window says while the breaker holds the host stopped.
     failing: Arc<crate::hostfailing::HostFailing>,
+}
+
+/// This window's build: the one this binary is, or a test's.
+struct Own(Build);
+
+impl Default for Own {
+    fn default() -> Own {
+        Own(crate::ownbuild::here())
+    }
+}
+
+/// Who started the host the window links to.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum StartedBy {
+    /// This window, from the binary on disk now: another start would give the same build.
+    ThisWindow,
+    /// A window before this one, or the service manager.
+    Another,
 }
 
 #[derive(Default)]
@@ -296,6 +339,17 @@ impl Supervision {
         self.changed.notify_all();
     }
 
+    /// Every version the window speaks, said by its build.
+    fn speaks(&self) -> Speaks {
+        session::speaks().of_build(self.own.0.clone())
+    }
+
+    /// Whether the host whose link just ended made way for one of this window's build: read once.
+    fn take_made_way(&self) -> bool {
+        self.making_way
+            .swap(false, std::sync::atomic::Ordering::SeqCst)
+    }
+
     /// The link ended: a host the window cannot speak to is ended, and started again.
     fn link_lost(&self) {
         self.wake(|woken| woken.link_lost = true);
@@ -323,6 +377,18 @@ impl Supervision {
 }
 
 impl SessionHost {
+    /// A window of `build`, as a test has two builds meet without building two (#10478).
+    #[cfg(test)]
+    fn of_build(build: Build) -> SessionHost {
+        SessionHost {
+            supervision: Arc::new(Supervision {
+                own: Own(build),
+                ..Supervision::default()
+            }),
+            ..SessionHost::default()
+        }
+    }
+
     /// Makes the host's socket folder this user's alone now, on the calling thread, so that
     /// every chat's sandbox, compiled from here on, denies a folder that is there; then starts
     /// the host on a thread of its own and connects to it once it is ready, and supervises it
@@ -634,6 +700,10 @@ fn supervise(
         }
         // Every start from here waits for the next host, as the first waited for the first.
         connection.restarting();
+        if supervision.take_made_way() {
+            wait_for_it_to_go(place, supervision);
+            continue;
+        }
         let after = supervision
             .breaker
             .lock()
@@ -736,6 +806,31 @@ fn wait_for_its_link_to_end(supervision: &Supervision) -> bool {
     }
 }
 
+/// Waits for a host that made way to be gone, at most [`GONE_WITHIN`] (#10478): it stops answering
+/// at `place`, and its process ends. Its service manager starts none while the last one's still
+/// runs, and a host started here would find its lock held.
+fn wait_for_it_to_go(place: &purlis_host::Place, supervision: &Supervision) {
+    let process = supervision
+        .process_making_way
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let here =
+        || purlis_host::answers(&place.socket) || process.is_some_and(purlis_core::process::alive);
+    let deadline = Instant::now() + GONE_WITHIN;
+    while here() && !supervision.ending() && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+/// The process serving at `socket`, as the system says: none where it does not, or where it is
+/// this one, as a test's host is.
+async fn process_at(socket: &Path) -> Option<u32> {
+    let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
+    let process = u32::try_from(stream.peer_cred().ok()?.pid()?).ok()?;
+    (process != std::process::id()).then_some(process)
+}
+
 /// Returns once the host has ended without the window ending it, or the window is ending it.
 /// A host whose link to the window ended is ended here first: the window cannot speak to it.
 fn wait_for_an_unexpected_end(held: &Mutex<Option<Held>>, supervision: &Supervision) {
@@ -832,6 +927,7 @@ fn start_here(
                     place.credentials.clone(),
                     Arc::clone(connection),
                     Arc::clone(supervision),
+                    StartedBy::Another,
                 );
                 return Started::AnotherServes;
             }
@@ -856,6 +952,7 @@ fn start_here(
         place.credentials.clone(),
         Arc::clone(connection),
         Arc::clone(supervision),
+        StartedBy::ThisWindow,
     );
     Started::Serving
 }
@@ -904,12 +1001,14 @@ fn log_what_it_says(said: std::process::ChildStderr, supervision: Arc<Supervisio
 /// Connect to the host as `local-ui`, the window's scope, and hold the link for as long as the
 /// window runs: the chats that run in the host go over it, and over one more link for each
 /// project root the window holds there, opened the same way ([`HostLink`], #2178). A link that
-/// cannot be made, or a window's link that ends, wakes the supervisor (#2007).
+/// cannot be made, or a window's link that ends, wakes the supervisor (#2007). A host of another
+/// build is asked to make way first ([`makes_way`]).
 fn connect(
     socket: PathBuf,
     credentials: PathBuf,
     connection: Arc<Connection>,
     supervision: Arc<Supervision>,
+    started_by: StartedBy,
 ) {
     tauri::async_runtime::spawn(async move {
         let lost = |why: String| {
@@ -921,25 +1020,48 @@ fn connect(
             Ok(credential) => credential,
             Err(why) => return lost(format!("its credential could not be read: {why}")),
         };
+        let (it_ended, has_ended) = tokio::sync::oneshot::channel();
         let ended = {
             let connection = Arc::clone(&connection);
             let supervision = Arc::clone(&supervision);
             move || {
+                let _ = it_ended.send(());
                 if supervision.ending() {
                     tracing::info!("purlis: the link to the session host ended");
                     connection.gone("the link to it ended");
                     return;
                 }
-                tracing::warn!("purlis: the link to the session host ended unexpectedly");
+                if supervision
+                    .making_way
+                    .load(std::sync::atomic::Ordering::SeqCst)
+                {
+                    tracing::info!("purlis: the session host of another build made way");
+                } else {
+                    tracing::warn!("purlis: the link to the session host ended unexpectedly");
+                }
                 connection.restarting();
                 supervision.link_lost();
             }
         };
         let runtime = tokio::runtime::Handle::current();
-        match open_link(&socket, &credential, ended, None).await {
+        let speaks = supervision.speaks();
+        match open_link(&socket, &credential, speaks.clone(), ended, None).await {
             Ok(link) => {
-                let dial = dialing(socket.clone(), credential.clone(), runtime.clone());
-                let relayed = relaying(socket, credential, runtime);
+                if makes_way(&link, &socket, &supervision, started_by).await {
+                    // The link's end is what wakes the supervisor, once: the host's own as it
+                    // stops, or, where it is slow to, this window's.
+                    if tokio::time::timeout(GONE_WITHIN, has_ended).await.is_err() {
+                        link.end();
+                    }
+                    return;
+                }
+                let dial = dialing(
+                    socket.clone(),
+                    credential.clone(),
+                    speaks.clone(),
+                    runtime.clone(),
+                );
+                let relayed = relaying(socket, credential, speaks, runtime);
                 connection.ready_relaying(Arc::new(link), dial, relayed);
             }
             Err(why) => lost(why),
@@ -947,14 +1069,67 @@ fn connect(
     });
 }
 
-/// A `local-ui` link to the host at `socket`; `ended` is called once it ends.
+/// **What the window does on meeting the host at the other end of `link`** (#10478, ADR 0068 §2):
+/// whether that host makes way for one of this window's build. A host of the same build is gone on
+/// with. One of another build, which another window or the service manager started, is asked once
+/// to make way; it does only where nothing is in it. One that refuses, or is too old to be asked,
+/// is gone on with by the version agreed on, and the window says so.
+async fn makes_way(
+    link: &HostLink,
+    socket: &Path,
+    supervision: &Supervision,
+    started_by: StartedBy,
+) -> bool {
+    use std::sync::atomic::Ordering::SeqCst;
+    let (ours, theirs) = (&supervision.own.0, link.build());
+    if theirs == Some(ours) {
+        supervision.failing.goes_on_with(None);
+        return false;
+    }
+    let said = theirs.map(ToString::to_string);
+    let named = said.as_deref().unwrap_or("too old to say its build");
+    tracing::info!("purlis: the session host is of another build: {named}; this window is {ours}");
+    if started_by == StartedBy::Another
+        && link.version() >= session::KNOWS_STAND_DOWN
+        && !supervision.asked_to_make_way.swap(true, SeqCst)
+    {
+        let process = process_at(socket).await;
+        *supervision
+            .process_making_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = process;
+        // Said before it is asked: its link may end before its answer is read.
+        supervision.making_way.store(true, SeqCst);
+        let answered = tokio::time::timeout(MAKES_WAY_WITHIN, link.stand_down())
+            .await
+            .unwrap_or_else(|_| Err("it did not answer in time".to_owned()));
+        match answered {
+            Ok(()) => return true,
+            Err(why) => {
+                supervision.making_way.store(false, SeqCst);
+                tracing::info!("purlis: this window goes on with that session host: {why}");
+            }
+        }
+    }
+    supervision
+        .failing
+        .goes_on_with(Some(crate::hostfailing::AnotherBuild {
+            window: ours.to_string(),
+            host: said,
+        }));
+    false
+}
+
+/// A `local-ui` link to the host at `socket`, the window saying `speaks`; `ended` is called once
+/// it ends.
 async fn open_link(
     socket: &Path,
     credential: &Credential,
+    speaks: Speaks,
     ended: impl FnOnce() + Send + 'static,
     naming: Option<purlis_session_protocol::browsing::Secret>,
 ) -> Result<HostLink, String> {
-    open_link_relayed(socket, credential, ended, naming, None).await
+    open_link_relayed(socket, credential, speaks, ended, naming, None).await
 }
 
 /// [`open_link`], the host relaying it to the runner of `pool` where one is named (`relay_to`,
@@ -962,6 +1137,7 @@ async fn open_link(
 async fn open_link_relayed(
     socket: &Path,
     credential: &Credential,
+    speaks: Speaks,
     ended: impl FnOnce() + Send + 'static,
     naming: Option<purlis_session_protocol::browsing::Secret>,
     pool: Option<&str>,
@@ -969,7 +1145,7 @@ async fn open_link_relayed(
     let stream = tokio::net::UnixStream::connect(socket)
         .await
         .map_err(|why| format!("its socket did not answer: {why}"))?;
-    let link = link::connect(stream, session::speaks(), Scope::LocalUi, credential)
+    let link = link::connect(stream, speaks, Scope::LocalUi, credential)
         .await
         .map_err(|why| format!("it refused the window: {why}"))?;
     // How far each project logged its runner's skill runs, kept in this machine's config home, so
@@ -992,14 +1168,17 @@ async fn open_link_relayed(
 fn relaying(
     socket: PathBuf,
     credential: Credential,
+    speaks: Speaks,
     runtime: tokio::runtime::Handle,
 ) -> crate::hostedsessions::RelayedDial {
     Arc::new(move |within, naming, pool: &str| {
         let (socket, credential, pool) = (socket.clone(), credential.clone(), pool.to_owned());
+        let speaks = speaks.clone();
         crate::hostedsessions::open_within(&runtime, within, async move {
             open_link_relayed(
                 &socket,
                 &credential,
+                speaks,
                 || tracing::info!("purlis: a project's link to a pool's runner ended"),
                 naming,
                 Some(&pool),
@@ -1015,14 +1194,16 @@ fn relaying(
 fn dialing(
     socket: PathBuf,
     credential: Credential,
+    speaks: Speaks,
     runtime: tokio::runtime::Handle,
 ) -> crate::hostedsessions::Dial {
     Arc::new(move |within, naming| {
-        let (socket, credential) = (socket.clone(), credential.clone());
+        let (socket, credential, speaks) = (socket.clone(), credential.clone(), speaks.clone());
         crate::hostedsessions::open_within(&runtime, within, async move {
             open_link(
                 &socket,
                 &credential,
+                speaks,
                 || {
                     tracing::info!("purlis: a project's link to the session host ended");
                 },

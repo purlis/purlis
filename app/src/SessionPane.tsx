@@ -706,6 +706,7 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
     echo.typed(text);
     // The person typing in a chat is Quiet for a while (#6017): no notification breaks in.
     typedInPane(text);
+    writes.typed();
     sayIfRefused(commands.sendInput(plane, session, text));
   });
   // **And what is not text, as the bytes it is** (charter#493): xterm hands a mouse report in

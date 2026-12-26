@@ -1365,7 +1365,7 @@ fn planted_name(name: &str) -> bool {
             .path
             .split('/')
             .next()
-            .is_some_and(|first| first.to_lowercase() == name)
+            .is_some_and(|first| crate::sandbox::is_part(&first.to_lowercase(), name))
     })
 }
 

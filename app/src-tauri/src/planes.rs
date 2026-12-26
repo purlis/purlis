@@ -5729,7 +5729,9 @@ impl Planes {
                     // What its own harness said it left running as its turn ended, kept in the
                     // record each time it changes (#5747): a restart that ends the chat tells
                     // it, brought back, what ended. Judged against the same conversation.
-                    held.chats().heard_own_work(report, now.as_deref());
+                    if held.chats().heard_own_work(report, now.as_deref()) {
+                        crate::poolprofiles::carry_on_where_signed_in(&held, report.chat);
+                    }
                     // And whether its sign-in on its pool still works (#10438), said once a pool.
                     crate::signinsended::heard(
                         held.chats(),

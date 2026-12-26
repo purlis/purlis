@@ -14,8 +14,9 @@
 //!   asker's wait ends after it. At most one line every [`EVERY`].
 //! - **Held per thread**, as git's isolation is ([`crate::worktree::git::within`]): a command
 //!   that runs the work on threads of its own carries the pulse to them ([`held`], [`within`]).
-//! - **It may carry words** ([`tell`], #10527): why the ask waits, which the asker prints as they
-//!   come. An older command reads past them.
+//! - **It may carry words**, which the asker prints as they come: why the ask waits ([`tell`],
+//!   #10527), or how far a fetch has got ([`Pulse::beat_saying`], #10494). An older command reads
+//!   past them.
 //! - **Ended before the answer** ([`Pulse::end`]), so no line follows it on the connection.
 //! - **Carried over the relay** (#4161): where the session host hears the line and the window
 //!   runs the clone, the window holds a pulse that replies [`super::relay::Replied::Alive`]
@@ -99,11 +100,16 @@ impl Pulse {
 
     /// Says the ask is alive, unless it was said less than [`EVERY`] ago.
     pub fn beat(&self) {
+        self.beat_saying(None);
+    }
+
+    /// [`Self::beat`], with `said` telling how far the work has got, in the person's words.
+    pub fn beat_saying(&self, said: Option<&str>) {
         let mut beating = self.to.lock().unwrap_or_else(PoisonError::into_inner);
         if beating.last.is_some_and(|last| last.elapsed() < EVERY) {
             return;
         }
-        beating.send(None);
+        beating.send(said);
     }
 
     /// Says the ask is alive and `words` with it, however lately it was said before: the caller

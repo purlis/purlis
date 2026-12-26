@@ -7,12 +7,14 @@ import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { emit } from "@tauri-apps/api/event";
 import {
+  ANOTHER_BUILD,
+  AnotherBuildNotice,
   FAILING,
   HostFailingNotice,
   NOT_IN_THE_BACKGROUND,
   NotInTheBackgroundNotice,
 } from "./HostFailingNotice";
-import type { Failing, NotInTheBackground } from "./bindings";
+import type { AnotherBuild, Failing, NotInTheBackground } from "./bindings";
 
 /**
  * The window says its session host is failing once the supervisor's breaker trips (#2007): the
@@ -34,6 +36,7 @@ const THREE: Failing = {
 function core(
   failing: Failing | null,
   notInTheBackground: NotInTheBackground | null = null,
+  anotherBuild: AnotherBuild | null = null,
 ): { asked: string[] } {
   const asked: string[] = [];
   mockIPC(
@@ -41,6 +44,7 @@ function core(
       asked.push(cmd);
       if (cmd === "session_host_failing") return failing;
       if (cmd === "session_host_not_in_the_background") return notInTheBackground;
+      if (cmd === "session_host_another_build") return anotherBuild;
       return null;
     },
     { shouldMockEvents: true },
@@ -139,5 +143,59 @@ describe("the not running in the background Notice", () => {
         screen.queryByRole("status", { name: "Not running in the background" }),
       ).not.toBeInTheDocument(),
     );
+  });
+});
+
+const TWO_BUILDS: AnotherBuild = { window: "0.5.3 (2fd6bb4253)", host: "0.5.2 (1f9fb0daac)" };
+
+const buildNotice = () => screen.findByRole("status", { name: "Two versions of purlis" });
+
+const noBuildNotice = () =>
+  waitFor(() =>
+    expect(
+      screen.queryByRole("status", { name: "Two versions of purlis" }),
+    ).not.toBeInTheDocument(),
+  );
+
+describe("the session host of another build Notice", () => {
+  it("names both versions, says the chats go on, and what makes them match", async () => {
+    core(null, null, TWO_BUILDS);
+    render(<AnotherBuildNotice />);
+    expect(await buildNotice()).toHaveTextContent(
+      "This window is purlis 0.5.3 (2fd6bb4253), and its session host is purlis 0.5.2 (1f9fb0daac). Your chats keep running, but something new in one version may not work until both match. To match them, quit purlis when your chats are done, then open it again. If purlis runs in the background, choose Stop purlis from its icon's menu instead.",
+    );
+  });
+
+  it("says an older version where the host is too old to say which it is", async () => {
+    core(null, null, { ...TWO_BUILDS, host: null });
+    render(<AnotherBuildNotice />);
+    expect(await buildNotice()).toHaveTextContent("its session host is an older version.");
+  });
+
+  it("comes and goes as the core says", async () => {
+    core(null);
+    render(<AnotherBuildNotice />);
+    await act(async () => {});
+    await noBuildNotice();
+
+    await act(async () => {
+      await emit(ANOTHER_BUILD, TWO_BUILDS);
+    });
+    await buildNotice();
+    await act(async () => {
+      await emit(ANOTHER_BUILD, null);
+    });
+
+    await noBuildNotice();
+  });
+
+  it("goes on Dismiss", async () => {
+    core(null, null, TWO_BUILDS);
+    render(<AnotherBuildNotice />);
+    await buildNotice();
+
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+
+    await noBuildNotice();
   });
 });

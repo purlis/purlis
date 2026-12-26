@@ -73,8 +73,13 @@ fn settles(held: &Held, task: u32) {
 
 /// The task reports mid-turn, its turn ends, and it has had its moment: purlis ends it.
 pub(super) fn reports_and_ends(held: &Held, id: &PlaneId, task: u32) {
+    reports_as_and_ends(held, id, task, Outcome::Done);
+}
+
+/// [`reports_and_ends`], its report saying `outcome`.
+pub(super) fn reports_as_and_ends(held: &Held, id: &PlaneId, task: u32, outcome: Outcome) {
     works(held, task);
-    let said = reports(held, id, task);
+    let said = tasks_report(held, id, &Tickets::default(), task, outcome, None);
     assert!(
         matches!(said, Answer::Reported { .. } | Answer::Finished { .. }),
         "{said:?}"

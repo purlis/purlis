@@ -52,8 +52,8 @@ pub fn forwarded(workspace: &str, work: GitWork, within: Duration) -> Forwarded 
     forwarded_hearing(workspace, work, within, &mut |_| {})
 }
 
-/// [`forwarded`], with why the app has the work wait said by `say` as the app tells it (#10527):
-/// for work that waits its turn behind another command's.
+/// [`forwarded`], with why the app has the work wait (#10527), or how far its fetch has got
+/// (#10494), said by `say` as the app tells it.
 pub fn forwarded_hearing(
     workspace: &str,
     work: GitWork,
