@@ -548,6 +548,31 @@ fn signing_out_and_a_held_sign_in_are_only_for_a_profile_kept_for_a_desktop() {
     assert_eq!(machine.ran(), None);
 }
 
+/// **A sign-out leaves no renewed sign-in that an ended chat left** (#10438): one that never took
+/// the old one's place is a sign-in too. A sign-out that failed takes nothing away.
+#[test]
+fn signing_out_leaves_no_renewed_sign_in_beside_the_one_signed_out() {
+    let machine = Machine::new(0);
+    machine.keeps_for_a_desktop("work", "claude");
+    machine.said(&["profile", "sign-out", "work"]);
+    let ran = machine.ran().expect("the harness's own sign-out ran");
+    let (words, config) = ran.trim_end().split_once('\n').expect("its folder too");
+    assert_eq!(words, "auth logout");
+    let left = PathBuf::from(config).join(".credentials.json.tmp.c52d4150");
+    fs::create_dir_all(config).unwrap();
+    fs::write(&left, "{}").unwrap();
+
+    let working = fs::read_to_string(machine.path("bin/claude")).unwrap();
+    stand_in::program(&machine.path("bin"), "claude", "#!/bin/sh\nexit 1\n");
+    let failed = machine.purlis(&["profile", "sign-out", "work"]);
+    assert!(!failed.status.success(), "{failed:?}");
+    assert!(left.exists(), "nothing was signed out");
+
+    stand_in::program(&machine.path("bin"), "claude", &working);
+    machine.said(&["profile", "sign-out", "work"]);
+    assert!(!left.exists());
+}
+
 /// **A sign-in cancelled before its login starts starts none**: while a runner fetches its
 /// harness, what drives it may go away. One still driven starts.
 #[test]

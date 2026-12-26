@@ -159,7 +159,7 @@ fn a_watched_profile_is_there_until_it_is_taken_away() {
 }
 
 /// One of this machine's made profiles, `name`, of `harness`.
-fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
+pub(super) fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
     profilestore::MachineProfile {
         name: name.to_owned(),
         harness: harness.to_owned(),
@@ -176,6 +176,25 @@ fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
         kept_for: None,
         rest: serde_json::Map::default(),
     }
+}
+
+/// **A sign-out in the window ends the Notice that asks to sign in again** (#10438), and only of
+/// that profile, whatever its runner then answers: here its pool went since it was judged.
+#[test]
+fn a_sign_out_in_the_window_ends_the_notice_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let pool = "sign-out-in-the-window";
+    let judged = Yours::Native(Box::new(crate::nativehosts::kept_for_a_test(config.path())));
+    a_profile_kept_in(config.path(), "work");
+    for name in ["spare", "work"] {
+        crate::signinsended::refused_on(pool, name);
+    }
+
+    let why = signed_out_on(config.path(), &judged, pool, "work").unwrap_err();
+
+    assert!(why.contains("no longer on this machine"), "{why}");
+    let named = crate::signinsended::on([(pool, None)]).remove(pool);
+    assert_eq!(named.unwrap(), ["spare"]);
 }
 
 /// **A pool offers only the profiles chosen for it** (#4047), in their order, and Add a

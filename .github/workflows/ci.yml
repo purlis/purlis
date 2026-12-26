@@ -1126,6 +1126,9 @@ jobs:
       # that turned one on; a build line it cannot read whole, a feature flag on one, or a
       # `test-support` feature the list leaves out is an error too.
       - run: node tools/release-features.mjs
+      # The listener workflow's path filter lists every crate and file purlis-core is built from,
+      # as `cargo metadata` and the sources say (#10537).
+      - run: node tools/listener-paths.mjs
       # `purlis-session-protocol/bench` so the latency bench, which only that feature builds, is
       # linted too (SC-16).
       - run: cargo clippy --workspace --all-targets --locked --features purlis-session-protocol/bench -- -D warnings

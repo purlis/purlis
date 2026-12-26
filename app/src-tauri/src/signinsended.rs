@@ -129,7 +129,7 @@ fn is_ended(pool: &str, profile: &str) -> bool {
 
 /// `profile`'s sign-in on pool `pool` was refused: the window is told where that is new, and not
 /// where the person signed it out.
-fn refused_on(pool: &str, profile: &str) {
+pub(crate) fn refused_on(pool: &str, profile: &str) {
     if is_signed_out(pool, profile) {
         return;
     }
