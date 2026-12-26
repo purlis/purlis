@@ -113,13 +113,22 @@ pub fn unsure_prune(dry_run: bool, cause: &str, removed: &[String]) -> String {
     )
 }
 
+/// **How long the app may take to say which chat this is**, before any work is asked of it: a
+/// cut's whole wait before #10397. However long the work may then stay silent, an app that does
+/// not answer this is not waited on for that long.
+pub const AN_APP_SAYS_WHO_IT_IS_WITHIN: Duration = A_WORKTREE_TAKES_AT_MOST;
+
 /// Hands the app that started this chat the ask `of` makes for the chat's number, as the app
 /// names it ([`hookwire::reach`]); answers [`Forwarded::NotTaken`] where this is no chat's, and
 /// refuses where it is one's and no app, or something that is not the app, answers.
 fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     use hookwire::reach::{self, Unreached};
     let cwd = std::env::current_dir().unwrap_or_default();
-    match reach::reach(&cwd, &purlis_core::envvar::var, within) {
+    match reach::reach(
+        &cwd,
+        &purlis_core::envvar::var,
+        within.min(AN_APP_SAYS_WHO_IT_IS_WITHIN),
+    ) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
             answered(asking.ask(&of(reached.chat), within))
