@@ -687,8 +687,12 @@ fn merge_lineage_in(top: &toml::Table) -> Result<bool, String> {
     if any {
         return Ok(true);
     }
-    // On one line, and short enough that the sentence's end is always read.
-    let spelled = value.to_string().replace(char::is_control, " ");
+    // On one line, short enough that the sentence's end is always read, and with no backtick,
+    // which would end the quote and let the value write the rest of the sentence.
+    let spelled = value
+        .to_string()
+        .replace(char::is_control, " ")
+        .replace('`', "'");
     let mut quoted: String = spelled.chars().take(MERGE_LINEAGE_QUOTED).collect();
     if quoted.len() < spelled.len() {
         quoted.push('…');
@@ -2192,6 +2196,9 @@ pub struct Standing {
     pub runs: Resolved,
     /// Each family an administrator's lock holds enforced on this machine.
     pub locked: Vec<Family>,
+    /// Whether an administrator's lock holds lineage off on this machine, whatever the file says:
+    /// what tells a denial the project can lift from one it cannot.
+    pub lineage_locked: bool,
 }
 
 impl Standing {
@@ -2261,6 +2268,7 @@ pub fn standing(root: &Path) -> Standing {
             .into_iter()
             .filter(|family| locks.enforcement_floor(*family).is_some())
             .collect(),
+        lineage_locked: locks.forbids_lineage(),
         said: settings,
     }
 }
