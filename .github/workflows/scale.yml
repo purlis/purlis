@@ -34,6 +34,11 @@ on:
         description: "Open, update or close the scale-regression issue with this run's numbers (main only)"
         type: boolean
         default: false
+      # TEMPORARY-10593, with the `probe` job: removed before review.
+      probe:
+        description: "TEMPORARY: `build`, or the run id whose built programs to use, for Linux chat-events alone"
+        type: string
+        default: ""
 
 concurrency:
   group: scale-${{ github.ref }}
@@ -46,7 +51,78 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  # TEMPORARY-10593: Linux chat-events alone, on programs built once and used again.
+  probe:
+    if: ${{ inputs.probe }}
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+    runs-on: ubuntu-24.04
+    env:
+      CHARTER_TARGET_DIR: ${{ github.workspace }}/target/release
+    steps:
+      - run: |
+          mkdir -p "$RUNNER_TEMP/scale-run"
+          echo "CHARTER_SCENARIO_RUN=$RUNNER_TEMP/scale-run" >> "$GITHUB_ENV"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/linux-packages
+        with:
+          tauri: true
+          packages: xvfb dbus-x11
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .nvmrc
+          package-manager-cache: false
+      - uses: ./.github/actions/npm-ci
+        with:
+          directory: app
+      - if: ${{ inputs.probe == 'build' }}
+        uses: ./.github/actions/rust-toolchain
+      - if: ${{ inputs.probe == 'build' }}
+        run: |
+          cargo build --release --locked -p scale-project -p purlis-cli -p fake-harness
+          (cd app && npx tauri build --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json)
+          cd target/release
+          find . -maxdepth 1 -type f -perm -u+x > "$RUNNER_TEMP/programs"
+          cat "$RUNNER_TEMP/programs"
+          tar czf "$RUNNER_TEMP/programs.tgz" -T "$RUNNER_TEMP/programs"
+      - if: ${{ inputs.probe == 'build' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs.tgz
+          retention-days: 3
+      - if: ${{ inputs.probe != 'build' }}
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: programs
+          path: ${{ runner.temp }}/programs
+          run-id: ${{ inputs.probe }}
+          github-token: ${{ github.token }}
+      - if: ${{ inputs.probe != 'build' }}
+        run: |
+          mkdir -p target/release
+          tar xzf "$RUNNER_TEMP/programs/programs.tgz" -C target/release
+      - name: Chat events reaching the window, batched
+        timeout-minutes: 10
+        working-directory: app
+        env:
+          PURLIS_SCALE_OUT: ${{ github.workspace }}/scale-rows.jsonl
+          PURLIS_SCALE_RUN: chat-events
+        run: xvfb-run -a npm run e2e:scale
+      - if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: probe-logs
+          path: |
+            scale-rows.jsonl
+            app/logs
+
   measure:
+    if: ${{ !inputs.probe }}
     name: scale (${{ matrix.os }}, evidence only)
     # About twenty minutes of build, twenty-five of generation, and three app launches.
     timeout-minutes: 180
