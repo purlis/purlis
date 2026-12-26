@@ -1,12 +1,11 @@
 # How a phone follows a conversation
 
-The design of the frames that replace reading a chat's conversation again and again (#10351). The
-rules are in
-[ADR 0135's amendment of 2026-12-24](adr/0135/2026-12-24-a-conversation-is-followed.md). Nothing here
-is built: the home's half is #10358, the phone's is #10359, and the counter they need is #10357.
-
-**Client protocol 1.9 and session protocol 1.128 are placeholders.** Neither number is claimed until
-this line is gone.
+The frames that replace reading a chat's conversation again and again (#10351), built in client
+protocol 1.8 and session protocol 1.127. The rules are in
+[ADR 0135's amendment of 2026-12-24](adr/0135/2026-12-24-a-conversation-is-followed.md). The code is
+in `purlis-core`'s `dispatched/turns.rs` (the record), the app's `phonefollows.rs` (take, mask, send),
+`purlis-host`'s `hosting/of_phone_follows.rs` and `phones/serving.rs` (the relay), `ios/bridge` and
+`app/src/phone/talk.ts` (the phone).
 
 ## In short
 
@@ -71,6 +70,10 @@ is none is left out. An entry of a kind the phone does not know is left out as i
 | `open_on_your_computer` | Drops all of them, and says where to read | goes on: a `start` may come |
 | `refused` | Keeps them, marked as not live, and [reads by page](#7-older-phones-homes-and-windows) | over |
 | `gone` | Keeps them, and says the chat has ended | over |
+
+After `forget_conversations`, `refused`, `gone` and a lost link drop them where no `start` made since
+came
+([section 3](#3-when-the-home-learns-a-value)).
 
 - **A follow is always answered**, if only by a `moved` with no entries. That first answer is when the
   phone stops saying that what it shows is not live.
@@ -137,11 +140,27 @@ does not wait for the batch before to be taken.
 | A batch the link has not begun to write | Replaced by the `start` as that reaches the host |
 | A batch the link has begun to write | Goes out whole, with the `start` behind it |
 | A page read under the old epoch, still on its way | Dropped by the phone, by its `cursor`, and asked for again |
+| A page the phone asked for before `forget_conversations`, whichever way it reads | Dropped by the phone, and asked for again |
 | A conversation the phone keeps in memory and does not follow | Dropped at `forget_conversations` |
 
 **`forget_conversations`** is an ordinary change of the snapshot's stream, with a revision, so a phone
-that comes back from its cursor is sent it. It drops every conversation held but the one followed. A
-new snapshot does the same. The phone keeps conversations in the page's memory only (#10350): none is
+that comes back from its cursor is sent it. It drops every conversation held but the one followed, whose
+words stand until the `start` that takes their place. A new snapshot does the same.
+
+**The `start` that takes their place is one made after the value was learned.** Neither the order the
+frames come in nor a frame's time says that, so:
+
+- the phone follows the chat again, with no cursor, as it hears `forget_conversations`: what the new
+  follow sends was asked for since. It does so at most once in 2 seconds, however many values are
+  learned. A `start` of a follow from before is drawn, and the words still count as those to drop;
+- the host lets go of every batch a link has not taken, before the phones are told. Until the phone
+  follows again, it sends the old follow no `moved`, as what that goes on from may be missing.
+
+Where the follow is over (`gone`, `refused`), or the link is lost, before that `start` or
+`open_on_your_computer` came, the words are dropped then. They do not stand for the ten minutes.
+
+**After ten minutes without a link the phone lets go of what it holds of
+conversations**, as ruled that day. The phone keeps conversations in the page's memory only (#10350): none is
 written on the phone, as ruled on 2026-12-24, and #10366 waits.
 
 **The place on the screen is kept.** Where the person has scrolled back, the page notes the `id` at the
@@ -161,7 +180,9 @@ One link carries everything in the order it was written. Beyond that:
   epoch, the phone keeps for each entry the copy with the higher count, taking the frame's count as
   the count of all in it. It keeps a changed entry older than any it draws until that page comes.
 - **A chat's last words come before `gone`.** The host puts `gone` behind a batch not yet taken, not in
-  its place.
+  its place. Once the run ends, the window has one second to send what the chat said last.
+- **An older entry may come in a `moved` after a `start`**, where one changes that the newest page did
+  not reach. The phone keeps it aside until that page is read.
 
 ## 5. Flow and limits
 
@@ -183,6 +204,7 @@ takes its place. The host refuses a second `moved`, as it would lose the first.
 | Follows a phone may begin | 60 in a minute over all its links, then `refused` |
 | One batch | 50 entries and 64 KiB of text, as a page |
 | Batches held by the host for a link | 1, and the one being written |
+| Batches the app holds for a page that takes none | 32, then it follows afresh once the page asks |
 | Read slots taken | 0. The two stay for earlier pages, reports, changes and history |
 | Actions at work taken | 0 of 8 |
 
@@ -191,7 +213,7 @@ the snapshot, then the conversation, then the screen. The link looks again after
 waits behind one batch at most.
 
 **A quiet window is still there.** With nothing sent for 5 seconds the window says so to the host,
-which sends the phone nothing. A window silent for 15 seconds is taken as gone, and the phone is told
+which sends the phone nothing. It says so too each time it makes a batch again. A window silent for 15 seconds is taken as gone, and the phone is told
 `refused`. That clock stands still while the host holds a batch, as then the window waits on the host.
 These are the screen's numbers (ADR 0139).
 
@@ -215,9 +237,9 @@ front. It may follow a chat it had left from the cursor it kept.
 
 | Phone | Home | What happens |
 |---|---|---|
-| before 1.9 | any | Reads by page as now. The home sends it none of the new frames or fields |
-| 1.9 | before 1.9 | The phone never sends `follow_chat`, which would end the link. It reads by page, on today's timers |
-| 1.9 | 1.9, its window before 1.128 | `refused`, and the phone reads by page |
+| before 1.8 | any | Reads by page as now. The home sends it none of the new frames or fields |
+| 1.8 | before 1.8 | The phone never sends `follow_chat`, which would end the link. It reads by page, on today's timers |
+| 1.8 | 1.8, its window before 1.127 | `refused`, and the phone reads by page |
 
 The timers in `app/src/phone/talk.ts` stay for those cases alone. After `refused`, the phone tries to
 follow again on the next link, when the chat is opened again, or when the person asks.
@@ -246,7 +268,7 @@ so does the window's loop that waits, masks and sends. A phone may have one of e
 
 ## 9. Frames between host and window
 
-Session protocol 1.128, sent only to a window that has it:
+Session protocol 1.127, sent only to a window that has it:
 
 ```rust
 Pushed::FollowForAPhone   { follow: u64, project, chat: u32, program, run, by, since }
@@ -367,6 +389,7 @@ seen to fail first. Counts are limits in CI. Times are evidence until they are s
 - `a_link_that_comes_back_is_sent_what_moved_and_nothing_else`
 - `a_phone_that_reads_nothing_holds_one_batch`: 10,000 entries, and the batches held stay at one
 - `a_start_takes_the_place_of_a_batch_not_yet_taken`, `a_second_moved_is_refused`
+- `a_start_not_taken_yet_is_never_sent_after_word_to_let_go_of_conversations`
 - `the_last_reply_comes_before_gone`
 - `an_ask_goes_before_a_waiting_batch`
 - `two_reads_are_answered_while_a_chat_is_followed`
@@ -379,15 +402,17 @@ seen to fail first. Counts are limits in CI. Times are evidence until they are s
 
 - Every frame above is added to `crates/client-protocol/tests/fixtures/client-protocol.jsonl` and
   replayed.
-- `a_client_before_1_9_is_sent_nothing_of_a_follow`, and the same for a window before 1.128
+- `a_client_before_1_8_is_sent_nothing_of_a_follow`, and the same for a window before 1.127
 - `no_frame_and_no_action_a_client_can_send_types_into_a_terminal` names the two new frames.
 
 **The phone** (bridge and page, over a stand-in home)
 
 - A page and a batch that cross, in both orders, give the same conversation.
-- A page of another epoch is dropped and asked for again.
+- A page of another epoch is dropped and asked for again, and so is one asked for before
+  `forget_conversations`.
+- A `start` made before `forget_conversations` never passes for the one that takes the words' place.
 - A `start` while scrolled back keeps the entry at the top of the view.
-- With a home of 1.9, an open chat makes **no read** but for earlier pages. With an older one, today's
+- With a home of 1.8, an open chat makes **no read** but for earlier pages. With an older one, today's
   conversation tests pass unchanged.
 
 **Counted in CI**, at 5 ms and 80 ms of delay:

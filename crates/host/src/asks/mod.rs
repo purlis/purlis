@@ -82,6 +82,12 @@ impl Clock {
         self.reads(wall(), Instant::now())
     }
 
+    /// The time in milliseconds since 1970.
+    pub(crate) fn now_ms(&mut self) -> u64 {
+        self.now();
+        u64::try_from(self.given.as_millis()).unwrap_or(u64::MAX)
+    }
+
     /// Moves it on by `secs`, as though that long had gone by: for a test of what lapses.
     #[cfg(test)]
     pub(crate) fn moves_on(&mut self, secs: u64) {
@@ -279,6 +285,11 @@ impl Book {
     /// What is told of each change to what is held.
     pub(crate) fn woken(&self) -> watch::Receiver<()> {
         self.woken.subscribe()
+    }
+
+    /// Has each phone's link that follows look at once at what moved, where it was no ask.
+    pub(crate) fn wakes(&self) {
+        self.woken.send_replace(());
     }
 
     /// Every ask held, as a client of `scope` is shown it, and whether some answer to it is the

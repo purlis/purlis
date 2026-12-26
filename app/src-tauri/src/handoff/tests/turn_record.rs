@@ -70,7 +70,7 @@ fn from_the_phone(text: &str, state: Delivery) -> Kind {
     Kind::Sent {
         text: text.to_owned(),
         by: SentBy::Phone,
-        act: None,
+        action: None,
         state,
     }
 }
@@ -174,7 +174,7 @@ fn a_message_from_a_phone_waits_and_is_delivered_once_the_chat_s_hook_reads_it()
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until(&held, chat, |kept| {
             kept == [from_the_phone("go on", Delivery::Waiting)]
         });
@@ -211,11 +211,11 @@ fn a_message_taken_back_never_reads_as_delivered_though_a_later_one_is_read() {
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
 
-    let (first, sent) = crate::turnfeed::from_a_phone(&held, chat, "first".to_owned());
+    let (first, sent) = crate::turnfeed::from_a_phone(&held, chat, "first".to_owned(), None);
     // Taken back from the hook, with the record still to let go of it.
     let came_to = held.tasks().ledger().phone_message_taken_back(chat, first);
     assert_eq!(came_to, PhoneMessage::TakenBack);
-    crate::turnfeed::from_a_phone(&held, chat, "second".to_owned());
+    crate::turnfeed::from_a_phone(&held, chat, "second".to_owned(), None);
     let read = crate::turnfeed::read_from_person(&held, chat);
     assert_eq!(read.len(), 1, "the hook is handed the second alone");
     assert_eq!(
@@ -242,7 +242,7 @@ fn a_message_from_a_phone_the_chat_never_took_is_not_kept_as_sent() {
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until(&held, chat, |kept| !kept.is_empty());
         until_typed(&held, chat);
         crate::dispatched::line_not_taken(&held, chat);
@@ -275,7 +275,7 @@ fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until_typed(&held, chat);
         // A turn that never hands the message over.
         let run = held.chats().run_of(chat).expect("a run");
@@ -409,7 +409,7 @@ fn a_message_refused_during_a_background_turn_says_the_chat_still_waits_for_the_
 
     let (state, _) = told_state(&held, chat);
     assert_eq!(state.as_deref(), Some("needs"), "its wait on them stands");
-    let came_to = crate::dispatched::from_a_phone(&held, chat, "go on".to_owned());
+    let came_to = crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None);
     let AskOutcome::Refused { why } = came_to else {
         panic!("a chat in a turn is sent nothing: {came_to:?}");
     };
