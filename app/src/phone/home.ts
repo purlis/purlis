@@ -458,9 +458,16 @@ export interface Snoozed {
   until?: number;
 }
 
+/** The asks of a snapshot, told apart by their marks ({@link byMark}). */
+export interface ByMark {
+  waiting: Ask[];
+  snoozed: Snoozed[];
+}
+
 /** **The asks that wait, and those snoozed on any client**, each in the order they are read. A
- *  snooze whose time has come is over, whatever the snapshot still holds. */
-export function byMark({ asks, marks, now }: Snapshot): { waiting: Ask[]; snoozed: Snoozed[] } {
+ *  snooze whose time has come by `now`, the home's clock, is over, whatever the snapshot still
+ *  holds. */
+export function byMark({ asks, marks }: Snapshot, now: number): ByMark {
   const waiting: Ask[] = [];
   const snoozed: Snoozed[] = [];
   for (const ask of inOrder(asks)) {

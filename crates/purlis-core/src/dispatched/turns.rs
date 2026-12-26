@@ -1220,9 +1220,7 @@ impl TakenEntry {
             return None;
         }
         // Withheld by `until`, it may be for want of time alone, which says nothing to the next read.
-        if until.is_none() || masked != Kind::Withheld {
-            self.as_read.keep(now, kind, &masked, &ROOM);
-        }
+        self.as_read.keep(now, kind, &masked, &ROOM);
         Some(masked)
     }
 }
