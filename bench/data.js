@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798259549916,
+  "lastUpdate": 1798261615183,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87276,6 +87276,48 @@ window.BENCHMARK_DATA = {
             "value": 100.4027425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.045, 100.188, 100.403, 101.261, 102.088 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "746cfe3ec8b6f7a3ebc743480c4277bfee340faa",
+          "message": "The Settings row for [merge_lineage], hidden until its gate opens (#10505) (#10525)\n\n* Tests for the Settings row of [merge_lineage] (#10505)\n\nRed: the row, what the window is told of the key and the quote that a\nbacktick cannot end do not exist yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQXENG3VM10DNQNKFMYM00R\nPurlis-Persona: steward\n\n* The Settings row for [merge_lineage], hidden until its gate opens (#10505)\n\nThe window is told where the key stands at HEAD, what else holds merges\nor lineage here, and how many requests a merge queue already has. The\nrow writes or removes the key through the existing settings writer.\n\nA backtick in a [merge_lineage] value purlis cannot read no longer ends\nthe quote in its sentence.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQXENG3VM10DNQNKFMYM00R\nPurlis-Persona: steward\n\n* Pictures for the [merge_lineage] row, and the bindings as specta writes them (#10505)\n\nThe 96 pictures are the ones this pull request's stories run drew, in\nChromium and WebKit. The generated types keep specta's trailing spaces.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQXENG3VM10DNQNKFMYM00R\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T04:18:52Z",
+          "tree_id": "aaf3043bfc93567277da91d10bfe53af2442908d",
+          "url": "https://github.com/purlis/purlis/commit/746cfe3ec8b6f7a3ebc743480c4277bfee340faa"
+        },
+        "date": 1798261592392,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4614795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.454, 0.454, 0.461, 0.470, 0.475 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3626485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.113, 16.281, 16.363, 16.428, 16.490 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9447705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.344, 101.692, 101.945, 102.070, 102.624 ms"
           }
         ]
       }
