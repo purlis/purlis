@@ -8304,6 +8304,28 @@ fn keys_the_host_refused_leave_what_the_prompt_holds_not_known() {
 }
 
 #[test]
+fn a_line_typed_in_its_turn_that_the_host_refused_leaves_the_prompt_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    held.operator_input(session, b"x").expect("typed");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.refuses_input(Some("the link broke"));
+    held.operator_input(session, b"\x7f")
+        .expect_err("the host refuses it");
+    host.refuses_input(None);
+
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        InPrompt::NotKnown,
+        "the Backspace never reached it"
+    );
+}
+
+#[test]
 fn a_line_no_turn_began_on_holds_its_chat_back_for_its_bound_on_the_gate_s_clock() {
     // #8235, 3: the 60 s lapse, as the facts a hibernation reads see it, on the clock the gate
     // tells the time by, so a paused clock pauses it too.

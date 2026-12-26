@@ -482,50 +482,148 @@ fn a_chat_reattached_with_its_prompt_not_seen_takes_a_phone_s_message_once_a_lin
     assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
 }
 
-/// The person presses `key` in a chat at rest, then Ctrl+C once: a phone's message is refused.
-fn refused_after_ctrl_c(key: &[u8]) {
+#[test]
+fn one_ctrl_c_after_a_key_that_was_not_followed_leaves_a_phone_s_message_refused() {
+    for key in [
+        &b"\x1b\x1b"[..],
+        b"\x1bp",
+        b"\x12",
+        b"\x0f",
+        b"\x07",
+        b"\x1a",
+    ] {
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let (planes, id, chat) = a_steward_chat(&host, &plane);
+        let held = planes.held(&id).expect("held");
+        rests(&held, chat);
+        held.operator_input(chat, key).expect("typed");
+        held.operator_input(chat, b"\x03").expect("typed");
+
+        let why = refused_at_once(&held, chat);
+
+        assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY, "{key:?}");
+        assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
+    }
+}
+
+/// A helper of chat `chat` reported `event`: nothing the chat's own turn did.
+fn a_helper_reports(held: &Held, chat: u32, event: Event) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let report = Report {
+        chat,
+        event,
+        conversation: Conversation::Unknown,
+        pid: Some(4000 + chat),
+        agent: Some("sub-1".to_owned()),
+        detail: purlis_core::state::Detail::default(),
+    };
+    crate::dispatched::heard(held, &report);
+}
+
+#[test]
+fn a_line_sent_during_a_turn_holds_a_phone_s_message_back_until_the_chat_s_next_turn() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    // Its harness runs it once the turn is over, and no hook reports what it opens.
+    held.operator_input(chat, b"/model\r").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    assert_eq!(host.typed(chat), [b"/model\r".to_vec()]);
+
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_helper_s_turn_leaves_a_line_sent_waiting_for_the_chat_s_own() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
     let (planes, id, chat) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
-    held.operator_input(chat, key).expect("typed");
+    held.operator_input(chat, b"/model\r").expect("typed");
+
+    a_helper_reports(&held, chat, Event::UserPromptSubmit);
+    a_helper_reports(&held, chat, Event::Stop);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+}
+
+/// What a chat's prompt is known to hold after `keys`, each one write, typed during a turn of its
+/// that has since ended. `asks` is whether its harness showed a prompt of its own once the first
+/// of them was typed.
+fn left_by_a_turn_with(keys: &[&[u8]], asks: bool) -> InPrompt {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    for (at, key) in keys.iter().enumerate() {
+        held.operator_input(chat, key).expect("typed");
+        if at == 0 && asks {
+            reports_event(&held, chat, Event::Notification);
+            assert!(held.hooks().board().waits_on_its_prompt(chat));
+        }
+    }
+    reports_event(&held, chat, Event::Stop);
+    held.closing().left_in_prompt(chat)
+}
+
+#[test]
+fn a_ctrl_c_during_a_turn_leaves_the_prompt_known_only_where_it_was_known_to_be_empty() {
+    let cases: [(&[&[u8]], InPrompt); 3] = [
+        (&[b"half a thought", b"\x03"], InPrompt::NotKnown),
+        (&[b"x", b"\x7f", b"\x03"], InPrompt::Nothing),
+        (&[b"\x03"], InPrompt::Nothing),
+    ];
+    for (keys, left) in cases {
+        assert_eq!(left_by_a_turn_with(keys, false), left, "{keys:?}");
+    }
+}
+
+#[test]
+fn an_option_picked_with_an_arrow_and_enter_sends_nothing_that_was_typed_before() {
+    let cases: [(&[&[u8]], InPrompt); 3] = [
+        // Words typed before its harness asked are still in its prompt.
+        (&[b"half a thought", b"\x1b[B", b"\r"], InPrompt::NotKnown),
+        (&[b"\r", b"\x1b[B", b"\r"], InPrompt::Nothing),
+        // A line of words is no option: it may have been sent.
+        (&[b"\r", b"/model\r"], InPrompt::NotKnown),
+    ];
+    for (keys, left) in cases {
+        assert_eq!(left_by_a_turn_with(keys, true), left, "{keys:?}");
+    }
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_where_a_prompt_purlis_typed_waits_to_be_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.closing().put_in_prompt(chat);
+
+    // Backspace takes back what the person typed, and never says that this went.
+    held.operator_input(chat, b"\x7f").expect("typed");
+    assert_eq!(
+        refused_at_once(&held, chat),
+        "this chat has a prompt waiting to be sent on your computer, so nothing was sent. Open \
+         the chat there and press Enter to send it or Ctrl+C to clear it, then send yours again"
+    );
+
     held.operator_input(chat, b"\x03").expect("typed");
-
-    let why = refused_at_once(&held, chat);
-
-    assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY, "{key:?}");
-    assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_escape_twice_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x1b\x1b");
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_alt_p_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x1bp");
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_ctrl_r_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x12");
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_ctrl_o_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x0f");
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_ctrl_g_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x07");
-}
-
-#[test]
-fn a_message_from_a_phone_is_refused_after_ctrl_z_and_one_ctrl_c() {
-    refused_after_ctrl_c(b"\x1a");
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
 }
 
 #[test]

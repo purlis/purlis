@@ -1223,11 +1223,12 @@ mod tests {
 
     #[test]
     fn a_prompt_holds_what_the_keys_left_there() {
-        let cases: [(&[&[u8]], InPrompt); 6] = [
+        let cases: [(&[&[u8]], InPrompt); 7] = [
             (&[], InPrompt::Nothing),
             (&[b"hi", b"\x7f", b"\x7f"], InPrompt::Nothing),
             (&[b"hi", b"\x03"], InPrompt::Nothing),
-            (&[b"go on\r"], InPrompt::Nothing),
+            (&[b"\r"], InPrompt::Nothing),
+            (&[b"go on\r"], InPrompt::NotKnown),
             (&[b"hi"], InPrompt::Words),
             (&[b"\x1b[A"], InPrompt::NotKnown),
         ];
@@ -1257,10 +1258,18 @@ mod tests {
             assert_eq!(left_after(&[key, b"\x03", b"hi"]), InPrompt::Words);
             assert_eq!(
                 left_after(&[key, b"\x03", b"go on\r"]),
-                InPrompt::Nothing,
-                "a line sent since"
+                InPrompt::NotKnown,
+                "a line sent, no turn yet"
             );
         }
+    }
+
+    #[test]
+    fn a_line_handed_to_a_woken_chat_leaves_its_prompt_not_known() {
+        let closing = Closing::default();
+        closing.starts_empty(7);
+        closing.handed_what_was_typed(7, b"/model\r");
+        assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
     }
 
     #[test]

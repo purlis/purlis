@@ -359,7 +359,7 @@ mod tests {
         line.follow(b"go on");
         assert_eq!(line.left(), InPrompt::Words);
         line.follow(b"\r");
-        assert_eq!(line.left(), InPrompt::Nothing);
+        assert_eq!(line.left(), InPrompt::NotKnown, "a line sent, no turn yet");
     }
 
     #[test]
@@ -377,7 +377,7 @@ mod tests {
             (&b""[..], InPrompt::Words),
             (b"x\x7f", InPrompt::Words),
             (b"\x1b[D", InPrompt::NotKnown),
-            (b"\r", InPrompt::Nothing),
+            (b"\r", InPrompt::NotKnown),
             (b"\x03", InPrompt::Nothing),
         ] {
             let mut line = Followed::default();
