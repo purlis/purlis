@@ -289,22 +289,22 @@ describe("what a phone forgets of its conversations", () => {
     expect(screen.getByText("Not shown on a phone")).toBeInTheDocument();
   });
 
-  it("keeps the chats not on screen for ten minutes out of reach, and no longer", async () => {
+  it("keeps every chat for ten minutes out of reach, and no longer", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { on } = await openedAfter(async (on) => {
       on.show({ ...RUNNING, reached: false });
       await act(() => vi.advanceTimersByTimeAsync(9 * MINUTE));
     });
     expect(screen.getByText("Read before.")).toBeInTheDocument();
-    // The one on screen stays as it is, and goes once it is left.
+    // The one on screen goes too.
     await act(() => vi.advanceTimersByTimeAsync(2 * MINUTE));
-    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    expect(screen.queryByText("Read before.")).not.toBeInTheDocument();
     await on.leave();
     await on.open(/^Order page/);
     isForgotten();
   });
 
-  it("keeps no more of a chat that stayed on screen meanwhile, until its newest page is read whole", async () => {
+  it("reads the newest page whole of a chat that stayed open meanwhile, and keeps it again", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { now, read } = homeOf([answered(1, "Read before.")]);
     const on = phone(RUNNING, read, "chats");
@@ -315,33 +315,29 @@ describe("what a phone forgets of its conversations", () => {
     now.talk = [answered(1, "Read before."), answered(2, "Said since.")];
     on.show(RUNNING);
     await untilDrawn("Said since.");
-    // Only what is new was read, and it is drawn under what was there.
-    expect(read).toHaveBeenCalledWith(ORDER_PAGE, { after: 1 });
-    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    expect(read).toHaveBeenLastCalledWith(ORDER_PAGE);
     await on.leave();
     now.answer = never;
     await on.open(/^Order page/);
-    isForgotten();
-    await on.leave();
-    now.answer = undefined;
-    await readOnce(on, "Said since.");
-    now.answer = never;
-    await on.open(/^Order page/);
-    expect(screen.getByText("Read before.")).toBeInTheDocument();
+    expect(screen.getByText("Said since.")).toBeInTheDocument();
   });
 
-  it("keeps no more of a chat drawn from memory, where the first read once back fails", async () => {
+  it("forgets a chat that was open past ten minutes, though the first read once back fails", async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const { now, read } = homeOf([answered(1, "Read before.")]);
     const on = phone(RUNNING, read, "chats");
     await readOnce(on, "Read before.");
     on.show({ ...RUNNING, reached: false });
     await on.open(/^Order page/);
-    await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
+    // It was kept until then, and is what is drawn.
     expect(screen.getByText("Read before.")).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(11 * MINUTE));
+    expect(screen.queryByText("Read before.")).not.toBeInTheDocument();
     now.answer = () => Promise.reject(new Error("lost"));
+    const reads = read.mock.calls.length;
     on.show(RUNNING);
-    await screen.findByText(/^Newer messages couldn't be read/);
+    await waitFor(() => expect(read.mock.calls.length).toBeGreaterThan(reads));
+    await screen.findByText("The conversation couldn't be read");
     await on.leave();
     now.answer = never;
     await on.open(/^Order page/);

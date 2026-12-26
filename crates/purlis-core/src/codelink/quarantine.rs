@@ -48,7 +48,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use purlis_host::protocol::session::{FetchPhase, ForgeRole, ForgeWant};
 
-use super::{FETCHES_WITH, Ref, Refused, an_oid, git_failed, git_missing, holds_commit};
+use super::{FETCHES_WITH, Ref, Refused, an_oid, git_failed, git_missing, holds_with_history};
 use crate::forge::fetchaddress::FetchAddress;
 use crate::worktree::git;
 
@@ -534,7 +534,7 @@ impl<'a> Quarantine<'a> {
             .fetch
             .bases
             .iter()
-            .filter(|base| !holds_commit_in(self, base) && holds_commit(clone, base))
+            .filter(|base| !holds_commit_in(self, base) && stands_in(clone, base))
             .collect();
         if lacking.is_empty() {
             return Ok(());
@@ -713,6 +713,11 @@ impl<'a> Quarantine<'a> {
     }
 }
 
+/// Whether `clone` holds commit `oid` with its history, not as a refused bundle left it (#10463).
+fn stands_in(clone: &Path, oid: &str) -> bool {
+    holds_with_history(clone, &[oid]).unwrap_or(false)
+}
+
 /// Whether the quarantine of `at` holds commit `oid`.
 fn holds_commit_in(at: &Quarantine<'_>, oid: &str) -> bool {
     at.run(&["cat-file", "-e", &format!("{oid}^{{commit}}")])
@@ -735,7 +740,7 @@ fn entered(
     (fetch.told)(0, FetchPhase::Entering);
     let lacking: Vec<&ForgeWant> = held
         .iter()
-        .filter(|want| !holds_commit(clone, &want.oid))
+        .filter(|want| !stands_in(clone, &want.oid))
         .collect();
     let bundle = at.scratch.join("forge.bundle");
     let bundled = if lacking.is_empty() {
@@ -747,7 +752,7 @@ fn entered(
         let bases: Vec<&String> = fetch
             .bases
             .iter()
-            .filter(|base| holds_commit_in(at, base) && holds_commit(clone, base))
+            .filter(|base| holds_commit_in(at, base) && stands_in(clone, base))
             .collect();
         if !bases.is_empty() {
             args.push("--not".into());

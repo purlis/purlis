@@ -12,6 +12,7 @@ use crate::support::forge_listener::{ACME_APP_ID, Answer, PROJECT_ID, World, bas
 use std::path::Path;
 
 use purlis_core::forge::createdbranches::{self, CreatedBranch};
+use purlis_core::forge::requestvouch;
 use purlis_core::piececlaim::{self, Act, Live, Writer};
 use purlis_core::pieces::Who;
 use purlis_core::sandbox::{self, Compiled, Level, Machine, Os, grant};
@@ -266,23 +267,40 @@ fn a_line_forged_for_another_chats_id_is_not_own_for_this_chat() {
     assert_eq!(own(config.path(), OTHER), ["task/theirs", "task/forged"]);
 }
 
-#[test]
-fn the_record_file_is_in_a_folder_the_floor_denies_a_chat_to_write() {
-    purlis_core::unsteered!();
-    let config = tempfile::tempdir().unwrap();
+/// Whether the floor denies a sandboxed chat to write `path`, with `config` the config root.
+fn floor_denies_writing(config: &Path, path: std::path::PathBuf) -> bool {
     let project = tempfile::tempdir().unwrap();
     let machine = Machine {
-        env: purlis_core::secrets::Env::of(&[(
-            "XDG_CONFIG_HOME",
-            &config.path().display().to_string(),
-        )]),
+        env: purlis_core::secrets::Env::of(&[("XDG_CONFIG_HOME", &config.display().to_string())]),
         home: Some(std::path::PathBuf::from("/nonexistent-home/op")),
         os: Os::MacOs,
     };
     let compiled = Compiled::floor(project.path(), &machine, &grant::Grants::default());
     assert_eq!(compiled.level, Level::Floor);
-    let denied =
-        |path: std::path::PathBuf| sandbox::covering(&compiled.denied.paths, &[path]).is_some();
+    sandbox::covering(&compiled.denied.paths, &[path]).is_some()
+}
+
+#[test]
+fn the_record_of_vouches_is_in_a_folder_the_floor_denies_a_chat_to_write() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    assert!(floor_denies_writing(
+        config.path(),
+        requestvouch::file_in(config.path())
+    ));
+    // The floor is purlis's folder and not the whole config root, so the line above is about
+    // where the record is kept.
+    assert!(!floor_denies_writing(
+        config.path(),
+        config.path().join("vouches.jsonl")
+    ));
+}
+
+#[test]
+fn the_record_file_is_in_a_folder_the_floor_denies_a_chat_to_write() {
+    purlis_core::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let denied = |path| floor_denies_writing(config.path(), path);
 
     // Where the record is kept, and where it was kept in the first version of this change
     // (`<config>/forge-created-branches.jsonl`, beside purlis's folder and not in it).

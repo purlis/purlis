@@ -12,7 +12,8 @@
  * - **It is dropped** when the home is another one, for a chat or a run no longer in the snapshot,
  *   where the home will not have the chat read, and once the home was out of reach for
  *   {@link AWAY_AT_MOST}: what it learned to mask meanwhile, it could not say. The chat on screen
- *   stays drawn then, and is gone once it is left.
+ *   goes then too (`talk.ts`). It is all dropped as well where the home says it learned a value to
+ *   mask (#10351).
  * - **What was dropped is not kept again** from a page asked for before, nor from what a screen
  *   still draws of one: only from a newest page asked for since ({@link TalkMemory.begins}).
  * - **It is bounded**: the newest entries of a chat, a page of them at most, and
@@ -28,7 +29,7 @@ const ENTRIES_AT_MOST = 50;
 /** The most characters kept of one chat, as its entries are written: about a page of them. */
 const CHARACTERS_AT_MOST = 65_536;
 /** How long the home may be out of reach before what is kept goes, in ms. */
-const AWAY_AT_MOST = 10 * 60_000;
+export const AWAY_AT_MOST = 10 * 60_000;
 
 /** What is kept of one run's conversation: its newest entries, oldest first. */
 export interface Kept {
@@ -68,6 +69,7 @@ export class TalkMemory {
   private home = "";
   private opens = 0;
   private awaySince?: number;
+  private forgotten?: number;
   /** How many times something was dropped, and at which of them each chat, and all of them, last
    *  were. */
   private drops = 0;
@@ -84,12 +86,21 @@ export class TalkMemory {
     for (const [chat, run] of were) if (!this.isIn(chat, run)) this.drop(chat);
   }
 
+  /** Hears `forgotten`, which goes up each time the home says to let go of what is kept. */
+  forgets(forgotten?: number) {
+    if (forgotten !== this.forgotten) this.dropAll();
+    this.forgotten = forgotten;
+  }
+
   /** Hears whether the home is in reach. */
   reaches(isReached: boolean) {
     if (this.isStale()) this.dropAll();
     if (isReached) this.awaySince = undefined;
     else this.awaySince ??= Date.now();
   }
+
+  /** Since when the home is out of reach. */
+  readonly away = () => this.awaySince;
 
   /** What is kept of `chat` in its run `run`. */
   of(chat: string, run?: string): Kept | undefined {
@@ -171,10 +182,11 @@ export class TalkMemory {
 
 /** **The memory of a phone that shows `shown`**, told what the home says and whether it is in
  *  reach. An app put away has no link, so it counts as out of reach. */
-export function useTalkMemory({ snapshot, reached }: Shown): TalkMemory {
+export function useTalkMemory({ snapshot, reached, forgotten }: Shown): TalkMemory {
   const [memory] = useState(() => new TalkMemory());
   // Before any read of this snapshot's chats is made, which effects do.
   useLayoutEffect(() => memory.hears(snapshot), [memory, snapshot]);
+  useLayoutEffect(() => memory.forgets(forgotten), [memory, forgotten]);
   useLayoutEffect(() => {
     let timer: ReturnType<typeof setTimeout> | undefined;
     const hear = () => {

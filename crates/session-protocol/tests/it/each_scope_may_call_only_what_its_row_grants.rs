@@ -565,6 +565,12 @@ fn every_command() -> Vec<Command> {
             watch: 1,
             screen: purlis_session_protocol::phones::PhoneScreen::Gone {},
         },
+        // The conversation a phone follows, and the word to forget those it keeps (1.127, #10351).
+        Command::PhoneConversation {
+            follow: 1,
+            shown: purlis_session_protocol::phones::PhoneConversation::Gone {},
+        },
+        Command::ForgetPhoneConversations {},
         // A phone's mark the window keeps (1.120, #9757).
         Command::PhoneMarked {
             question: 1,
@@ -732,6 +738,8 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "phone_summary",
             "phone_read",
             "phone_screen",
+            "phone_conversation",
+            "forget_phone_conversations",
             "phone_marked",
             "phone_started",
             "follow_asks",

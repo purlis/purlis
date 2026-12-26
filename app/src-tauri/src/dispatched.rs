@@ -3740,10 +3740,13 @@ pub fn ask_answered(held: &Held, chat: u32, outcome: purlis_core::askoutcome::Ou
 /// since the turn the phone saw is not the one it would reach. A message the chat has not taken
 /// within [`HANDED_WITHIN`] is taken back, so nothing kept only in this window's memory is ever
 /// said to be sent, and a later try is a message of its own.
+///
+/// `action` is the phone's own id of what it asked for, where its host named one (#10351).
 pub fn from_a_phone(
     held: &Held,
     chat: u32,
     text: String,
+    action: Option<String>,
 ) -> purlis_session_protocol::asks::AskOutcome {
     use purlis_session_protocol::asks::AskOutcome;
     let glance = held.board().glance(chat);
@@ -3762,7 +3765,7 @@ pub fn from_a_phone(
         };
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
-    let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text);
+    let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
     tell_the_chat(held, chat);
     let until = std::time::Instant::now() + HANDED_WITHIN;
     // Done only where the chat's hook read it: one no longer kept for another reason (its line

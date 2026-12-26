@@ -237,6 +237,15 @@ impl Hosting {
         self.asks_now()
     }
 
+    /// That time in milliseconds, for a frame that says how old what is in it is.
+    pub(crate) fn phones_clock_ms(&self) -> u64 {
+        self.inner
+            .asks_clock
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .now_ms()
+    }
+
     /// Moves the phones' clock on by `secs`: for a test of what lapses.
     #[cfg(test)]
     pub(crate) fn phones_clock_moves_on(&self, secs: u64) {
@@ -375,12 +384,14 @@ impl Hosting {
 
     /// **What the action `said` by the phone `device` comes to**, done at most once. `too_soon`
     /// says whether an ask of a digest was sent to that phone only just now. One refused before it
-    /// is worked on is recorded as that, with none of what it said.
+    /// is worked on is recorded as that, with none of what it said. `kept` is told as the action is on
+    /// disk, before it is done, and never of one refused before that.
     pub(crate) async fn act_of_a_phone(
         &self,
         device: &str,
         said: serde_json::Value,
         too_soon: impl Fn(&str) -> bool,
+        kept: tokio::sync::oneshot::Sender<()>,
     ) -> Outcome {
         let (act, bytes, unlocked) = match self.may_be_worked_on(device, said) {
             Ok(read) => read,
@@ -414,10 +425,15 @@ impl Hosting {
             .words(&[&by.word(), &crate::asks::answers::hex(&bytes)]);
         let action = act.action.clone();
         let outcome = self
-            .worked_once(action, words, move |mut working, words| async move {
-                let outcome = working.carry_an_act_through(&by, &act, &words).await;
-                (working, outcome)
-            })
+            .worked_once(
+                action,
+                words,
+                Some(kept),
+                move |mut working, words| async move {
+                    let outcome = working.carry_an_act_through(&by, &act, &words).await;
+                    (working, outcome)
+                },
+            )
             .await;
         self.for_a_phone(outcome)
     }
@@ -533,6 +549,7 @@ impl Hosting {
         run: &str,
         last_turn: &str,
         words: &str,
+        action: &str,
     ) -> AskOutcome {
         let refused = |why: &str| AskOutcome::Refused {
             why: why.to_owned(),
@@ -607,6 +624,7 @@ impl Hosting {
                     run: run.to_owned(),
                     by: format!("{}:{device}", Scope::Phone.word()),
                     words: words.to_owned(),
+                    action: Some(action.to_owned()),
                 });
                 if told.try_send(pushed).is_ok() {
                     return Ok((question, ended));
@@ -721,7 +739,7 @@ impl AtWork {
                         words,
                     } => {
                         hosting
-                            .sent_by_a_phone(device, chat, run, last_turn, words)
+                            .sent_by_a_phone(device, chat, run, last_turn, words, &act.action)
                             .await
                     }
                     Doing::StartChat { project, words } => {

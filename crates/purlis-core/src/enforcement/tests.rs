@@ -2183,6 +2183,369 @@ fn a_named_storage_host_changes_the_digest_and_naming_none_keeps_it() {
     assert!(!digest_text_for_test(&plain).contains("ci_storage"));
 }
 
+// ---- a chat merging from any step below: `[merge_lineage]` (#10502) -------------------------------
+
+/// The text the window's press writes for the key.
+const ANY_STEP: &str = "[merge_lineage]\nreach = \"any\"\n";
+
+/// What the shipped `watch` digests, as it did before the key existed.
+const WATCH_DIGESTED: &str = "sandbox=floor,network=log,ports=enforce,processes=enforce,\
+    guards.git=log,guards.merge=log,guards.release=log,guards.save=log,guards.credential=enforce,\
+    asks=log,dispatch=log,vaults=enforce,browser=enforce,skills=enforce,secrets=enforce,\
+    secrets.credential_files=off,guards.forge=log,guards.shape=log,guards.plane=log,mode=log,\
+    tools=log,trust=enforce,runners=log,consents=log,limits=log\n\
+    \n\
+    merges=false\nlineage=true\nprotected=\ndispatchable=";
+
+/// `text` resolved with no lock of this machine's.
+fn resolved(text: &str) -> Resolved {
+    Resolved::of(&said(text), &Locks::none())
+}
+
+#[test]
+fn the_text_the_press_writes_reads_as_any_step_with_nothing_refused() {
+    for text in [ANY_STEP, "merge_lineage = { reach = \"any\" }\n"] {
+        let settings = said(text);
+        assert!(settings.merge_lineage, "{text}");
+        assert_eq!(settings.merge_lineage_refused, None, "{text}");
+        assert!(
+            settings.refused.is_empty(),
+            "{text}: {:?}",
+            settings.refused
+        );
+    }
+    for settings in [Settings::from_text(None), said(""), said("[policy]\n")] {
+        assert!(!settings.merge_lineage);
+        assert_eq!(settings.merge_lineage_refused, None);
+    }
+}
+
+#[test]
+fn a_merge_lineage_value_purlis_cannot_read_is_off_and_said() {
+    for (text, value) in [
+        ("[merge_lineage]\nreach = 7\n", "{ reach = 7 }"),
+        (
+            "[merge_lineage]\nreach = \"some\"\n",
+            "{ reach = \"some\" }",
+        ),
+        ("[merge_lineage]\nreach = \"Any\"\n", "{ reach = \"Any\" }"),
+        (
+            "[merge_lineage]\nreach = [\"any\"]\n",
+            "{ reach = [\"any\"] }",
+        ),
+        // A key this build does not know may narrow the reach, so it is never read as all of it.
+        (
+            "[merge_lineage]\nreach = \"any\"\nonly = 1\n",
+            "{ reach = \"any\", only = 1 }",
+        ),
+        ("[merge_lineage]\n", "{}"),
+        ("merge_lineage = \"any\"\n", "\"any\""),
+        ("merge_lineage = true\n", "true"),
+    ] {
+        let settings = said(text);
+        assert!(!settings.merge_lineage, "{text}");
+        let why = settings.merge_lineage_refused.expect("said");
+        // The order of a table's keys is the parser's, so the long one is checked by its ends.
+        if text.contains("only") {
+            assert!(
+                why.contains("reach = \"any\"") && why.contains("only = 1"),
+                "{why}"
+            );
+        } else {
+            assert_eq!(
+                why,
+                format!("purlis can't read `[merge_lineage]` (`{value}`), so it is off.")
+            );
+        }
+        assert!(
+            settings.refused.is_empty(),
+            "{text}: {:?}",
+            settings.refused
+        );
+    }
+}
+
+#[test]
+fn a_long_merge_lineage_value_is_cut_and_said_on_one_line() {
+    let why = said(&format!(
+        "[merge_lineage]\nreach = \"\"\"a\nb{}\"\"\"\n",
+        "x".repeat(5000)
+    ))
+    .merge_lineage_refused
+    .expect("said");
+    assert!(why.chars().count() < 200, "{why}");
+    assert!(!why.contains('\n'), "{why}");
+    assert!(why.ends_with("so it is off."), "{why}");
+}
+
+/// The sentence is drawn with its backticks as code spans, so a backtick in the value would end
+/// the span and let the value write the rest of the sentence.
+#[test]
+fn a_backtick_in_a_merge_lineage_value_cannot_end_the_quote() {
+    let why = said("[merge_lineage]\nreach = \"x`), so it is on. `y\"\n")
+        .merge_lineage_refused
+        .expect("said");
+    assert_eq!(
+        why,
+        "purlis can't read `[merge_lineage]` (`{ reach = \"x'), so it is on. 'y\" }`), so it is off."
+    );
+}
+
+#[test]
+fn a_merge_lineage_value_purlis_cannot_read_never_turns_the_project_strict() {
+    let _lifted = lift_merge_lineage_gate();
+    let _home = OwnConfigHome::new();
+    let policy = "[policy]\nguards.merge = \"log\"\n";
+    let root = a_committed_plane(policy);
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    let before = in_force(root.path());
+    assert!(before.merges_opted_in());
+    commit_file(
+        root.path(),
+        &format!("{policy}[merge_lineage]\nreach = 7\n"),
+    );
+    let after = in_force(root.path());
+    assert!(after.merges_opted_in());
+    assert_eq!(after, before);
+    let standing = standing(root.path());
+    assert!(!standing.waits());
+    assert!(standing.refused.is_empty(), "{:?}", standing.refused);
+    assert!(standing.said.merge_lineage_refused.is_some());
+}
+
+#[test]
+fn a_policy_that_does_not_read_turns_merge_lineage_off() {
+    for text in [
+        format!("{ANY_STEP}[policy]\nnot_a_family = \"off\"\n"),
+        format!("policy = 3\n{ANY_STEP}"),
+        format!("{ANY_STEP}not toml"),
+    ] {
+        assert!(!said(&text).merge_lineage, "{text}");
+    }
+}
+
+#[test]
+fn merge_lineage_in_the_local_file_or_the_working_tree_alone_is_off() {
+    let _lifted = lift_merge_lineage_gate();
+    let _home = OwnConfigHome::new();
+    let local = plane("", Some(ANY_STEP));
+    assert!(!Settings::read(local.path()).merge_lineage);
+    assert!(!standing(local.path()).merge_lineage_waiting);
+    let edited = a_committed_plane("");
+    std::fs::write(edited.path().join("charter.toml"), ANY_STEP).expect("edited, not committed");
+    assert!(!committed(edited.path()).merge_lineage());
+    assert!(!standing(edited.path()).waits());
+}
+
+#[test]
+fn a_commit_that_adds_merge_lineage_waits_for_the_press_and_one_that_removes_it_holds_at_once() {
+    let _lifted = lift_merge_lineage_gate();
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    let before = digest_of(root.path());
+    commit_file(root.path(), ANY_STEP);
+    assert!(!in_force(root.path()).merge_lineage());
+    let waiting = standing(root.path());
+    assert!(waiting.merge_lineage_waiting);
+    assert!(waiting.waits());
+    assert!(waiting.loosens_the_shipped);
+    // A press on what was shown before the commit accepts nothing.
+    assert!(press(root.path(), &before).is_err());
+    assert!(!in_force(root.path()).merge_lineage());
+    press(root.path(), &waiting.digest).expect("pressed");
+    assert!(in_force(root.path()).merge_lineage());
+    assert!(!standing(root.path()).waits());
+    // Removed: at once, with no press, and kept, so adding it again waits again.
+    commit_file(root.path(), "");
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(!standing(root.path()).waits());
+    assert!(!accepted(root.path()).merge_lineage());
+    commit_file(root.path(), ANY_STEP);
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(standing(root.path()).merge_lineage_waiting);
+}
+
+#[test]
+fn removing_merge_lineage_is_a_tightening_the_acceptance_keeps() {
+    let _lifted = lift_merge_lineage_gate();
+    let on = resolved(ANY_STEP);
+    let off = resolved("");
+    assert!(on.loosens(&off));
+    assert!(!off.loosens(&on));
+    // What is in force differs from what was accepted, so the app keeps it, without the pair.
+    let now = in_force_for_test(&off, &on);
+    assert!(!now.merge_lineage());
+    assert_ne!(now, on);
+    assert!(!now.as_kept_for_test().contains_key("merge_lineage"));
+    assert!(!in_force_for_test(&on, &off).merge_lineage());
+    assert!(in_force_for_test(&on, &on).merge_lineage());
+}
+
+#[test]
+fn merge_lineage_changes_the_digest_only_when_it_is_on() {
+    let _lifted = lift_merge_lineage_gate();
+    for text in ["", "[merge_lineage]\nreach = \"some\"\n"] {
+        assert_eq!(
+            digest_text_for_test(&resolved(text)),
+            WATCH_DIGESTED,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        digest_text_for_test(&resolved(ANY_STEP)),
+        format!("{WATCH_DIGESTED}\nmerge_lineage=any")
+    );
+}
+
+#[test]
+fn an_older_builds_acceptance_drops_merge_lineage_and_the_press_asks_again() {
+    let _lifted = lift_merge_lineage_gate();
+    let on = resolved(ANY_STEP);
+    let kept = on.as_kept_for_test();
+    assert_eq!(kept.get("merge_lineage").map(String::as_str), Some("any"));
+    assert!(Resolved::of_kept_for_test(&kept).merge_lineage());
+    let mut older = kept.clone();
+    older.remove("merge_lineage");
+    let older = Resolved::of_kept_for_test(&older);
+    assert!(!older.merge_lineage());
+    assert!(on.loosens(&older));
+    // Only the word the press keeps is an acceptance.
+    for word in ["", "true", "Any", "any,network=off"] {
+        let mut other = kept.clone();
+        other.insert("merge_lineage".to_owned(), word.to_owned());
+        assert_eq!(Resolved::of_kept_for_test(&other), older, "{word}");
+    }
+}
+
+#[test]
+fn an_older_build_reads_a_kept_map_with_the_pair_as_the_same_map_without_it() {
+    let _lifted = lift_merge_lineage_gate();
+    let spelled = |kept: &BTreeMap<String, String>| {
+        kept.iter()
+            .map(|(key, word)| format!("{key}={word}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut kept = resolved(ANY_STEP).as_kept_for_test();
+    let with = Resolved::parse(&spelled(&kept));
+    assert!(kept.remove("merge_lineage").is_some());
+    assert_eq!(with, Resolved::parse(&spelled(&kept)));
+    assert!(!with.merge_lineage());
+}
+
+#[test]
+fn merge_lineage_is_off_under_strict_a_broken_acceptance_and_outside_the_app() {
+    let _lifted = lift_merge_lineage_gate();
+    let _home = OwnConfigHome::new();
+    for off in [
+        Resolved::strict(),
+        broken_accepted(),
+        shipped(),
+        Resolved::all(Mode::Off),
+        Resolved::parse(&resolved(ANY_STEP).spelled()),
+    ] {
+        assert!(!off.merge_lineage());
+    }
+    let root = a_committed_plane(ANY_STEP);
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    assert!(in_force(root.path()).merge_lineage());
+    // Outside the app nothing answers for it, committed and accepted or not.
+    set_in_the_app_for_this_test(false);
+    let outside = in_force(root.path());
+    set_in_the_app_for_this_test(true);
+    assert!(!outside.merge_lineage());
+    // The record gone: strict, and the press is offered again.
+    std::fs::remove_file(machine_file(root.path())).expect("the record gone");
+    assert!(!in_force(root.path()).merge_lineage());
+    let standing = standing(root.path());
+    assert!(standing.broken);
+    assert!(standing.merge_lineage_waiting);
+}
+
+// The gate as it ships, closed: none of these lifts it.
+
+#[test]
+fn as_shipped_a_committed_merge_lineage_changes_nothing_and_asks_nothing() {
+    let _home = OwnConfigHome::new();
+    assert!(!merge_lineage_gate_open());
+    assert!(said(ANY_STEP).merge_lineage);
+    let now = resolved(ANY_STEP);
+    assert_eq!(now, resolved(""));
+    assert!(!now.merge_lineage());
+    assert!(!now.loosens(&resolved("")));
+    assert_eq!(digest_text_for_test(&now), WATCH_DIGESTED);
+    assert!(!now.as_kept_for_test().contains_key("merge_lineage"));
+    let root = a_committed_plane(ANY_STEP);
+    let standing = standing(root.path());
+    assert!(!standing.merge_lineage_waiting);
+    assert!(!standing.waits());
+    assert!(!in_force(root.path()).merge_lineage());
+}
+
+#[test]
+fn as_shipped_a_press_for_another_row_keeps_no_pair_for_merge_lineage() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    commit_file(root.path(), &format!("{DISPATCH}{ANY_STEP}"));
+    let shown = standing(root.path());
+    assert!(!shown.dispatch_added.is_empty());
+    assert!(!shown.merge_lineage_waiting);
+    press(root.path(), &shown.digest).expect("pressed");
+    let crate::sandbox::local::PolicyAccepted::Held(kept) =
+        crate::sandbox::local::policy_accepted_record(root.path())
+    else {
+        panic!("an acceptance is held");
+    };
+    assert!(kept.contains_key("workflow_dispatch"));
+    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
+    // Once the gate opens, the key still waits for a press of its own.
+    let _lifted = lift_merge_lineage_gate();
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(standing(root.path()).merge_lineage_waiting);
+}
+
+#[test]
+fn as_shipped_accepting_a_proposal_that_holds_merge_lineage_keeps_no_pair() {
+    use crate::proposed::{Change, prepare, proposable, write_pinned};
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    // A chat's proposal, applied as the window applies one, committed, and Accept pressed.
+    let rel = proposable(root.path(), &root.path().join("charter.toml")).expect("proposable");
+    let whole = Change::Whole {
+        content: ANY_STEP.to_owned(),
+    };
+    let made = prepare(root.path(), &rel, None, &whole).expect("made");
+    write_pinned(root.path(), &rel, made.base.as_deref(), &made.after).expect("applied");
+    commit_file(root.path(), &made.after);
+    assert!(!standing(root.path()).waits());
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    let crate::sandbox::local::PolicyAccepted::Held(kept) =
+        crate::sandbox::local::policy_accepted_record(root.path())
+    else {
+        panic!("an acceptance is held");
+    };
+    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
+    let _lifted = lift_merge_lineage_gate();
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(standing(root.path()).merge_lineage_waiting);
+}
+
+#[test]
+fn as_shipped_a_kept_pair_reads_as_off() {
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane(ANY_STEP);
+    let kept = {
+        let _lifted = lift_merge_lineage_gate();
+        press(root.path(), &digest_of(root.path())).expect("pressed");
+        assert!(in_force(root.path()).merge_lineage());
+        resolved(ANY_STEP).as_kept_for_test()
+    };
+    assert!(kept.contains_key("merge_lineage"));
+    assert!(!Resolved::of_kept_for_test(&kept).merge_lineage());
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(!standing(root.path()).waits());
+}
+
 // ---- an update's foreign seal key: one press makes a new key and accepts (#7714) ----------------
 
 /// A plane whose acceptance of `committed` was pressed and sealed with the key of now.

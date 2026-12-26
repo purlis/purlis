@@ -5456,6 +5456,33 @@ fn a_chats_armed_key_is_on_disk_for_its_hook_while_the_chat_runs() {
     assert_eq!(armed::ArmedKey::read(&socket, 3), None);
 }
 
+/// #10269: the next host holds a chat that runs on by the token the last one gave it, with the
+/// key its hook was armed with and the key its spooled lines check under, and issues it nothing.
+#[test]
+fn a_chat_that_runs_on_is_held_by_the_next_host_with_the_keys_it_has() {
+    let root = tempfile::tempdir().expect("a directory");
+    let app = root.path().join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let spool = spool::dir_for(&app.join("hooks.sock"));
+    private_directory(&spool).unwrap();
+    let last = ChatTokens::spooling_into(spool.clone());
+    let token = last.issue_to_this_process(3).expect("a token");
+    let armed = last.armed_key(3).expect("armed");
+    let recorded = spool::chats_with_keys(&spool).unwrap();
+    drop(last);
+
+    let next = ChatTokens::spooling_into(spool.clone());
+    next.issued_before(3, token.clone());
+    next.bind(3, Program::of(std::process::id()).unwrap());
+
+    assert_eq!(
+        next.admission(3, Some(token.expose()), Some(std::process::id())),
+        Admission::Admitted
+    );
+    assert!(next.proves(3, Some(armed.expose())));
+    assert_eq!(spool::chats_with_keys(&spool).unwrap(), recorded);
+}
+
 /// #3822: only a report carries an armed key, as a string; any other kind that carries the
 /// field is not read.
 #[test]

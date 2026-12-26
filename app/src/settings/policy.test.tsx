@@ -6,11 +6,13 @@ import { act, cleanup, render, renderHook, screen, waitFor } from "@testing-libr
 import { userEvent } from "@testing-library/user-event";
 import { emit } from "@tauri-apps/api/event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { PolicyLog, PolicyState } from "../bindings";
+import type { PolicyLog, PolicyState, SettingsChange, SettingsFile } from "../bindings";
 import { SETTLE_MS } from "../noticeSettle";
+import { ReadOnlySaid } from "../ReadOnlyLine";
 import { KEYCHAIN_REFUSED } from "../PrerequisiteDialog";
-import { forgetPolicies } from "../projectPolicy";
+import { forgetPolicies, holdPolicy } from "../projectPolicy";
 import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
+import type { LiveSetting } from "./groups";
 import { forgetGroups, settingsPlace, useShownGroup } from "./links";
 import {
   NEW_KEY_TOO_SOON,
@@ -20,6 +22,8 @@ import {
   WouldHaveBlocked,
   policyGroup,
 } from "./policy";
+import { everySetting, narrowed } from "./search";
+import { LiveRow, ShownWhile } from "./SettingsTab";
 
 /** Settings › Project › Policy (Q308a, instruction 45): it says the policy, and never resolves it. */
 
@@ -87,6 +91,20 @@ describe("the project's policy in Settings", () => {
     expect(
       screen.getByText(/This machine's administrator keeps these enforced: dispatch/),
     ).toBeTruthy();
+  });
+
+  it("says a merge_lineage value purlis cannot read, and never that every family is enforced", async () => {
+    core({
+      ...WATCH,
+      merge_lineage_refused: "purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.",
+    });
+    render(<PolicyStanding plane={PLANE} ids={IDS} canAccept />);
+    const said = await screen.findByText(/purlis can't read/);
+    expect(said.textContent).toBe(
+      "purlis can't read [merge_lineage] ({ reach = 7 }), so it is off.",
+    );
+    expect(screen.queryByText(/every family is enforced/)).toBeNull();
+    expect(screen.queryByRole("button", { name: "Accept" })).toBeNull();
   });
 
   it("offers the sealed press for a loosening, and sends the digest it showed", async () => {
@@ -440,8 +458,261 @@ describe("the project's policy in Settings", () => {
     const group = policyGroup(PLANE);
     expect(group.id).toBe("project.policy");
     expect(group.settings.map((one) => one.label)).toEqual([
+      // Above the Accept, which its "Accept it below" points at. Drawn once C2-03 unhides it.
+      "Merges from further down",
       "Template and families",
       "Would have blocked",
     ]);
+  });
+});
+
+/** The row that lets a chat merge from any step below it (`[merge_lineage]`, #10505). */
+describe("Merges from further down", () => {
+  const ROW = "project.policy.merge_lineage";
+  const row = () =>
+    policyGroup(PLANE).settings.find((one) => one.id === ROW) as LiveSetting | undefined;
+
+  /** What a project accepted as it stands is told while the key is on and merges run. */
+  const ON = {
+    ...WATCH,
+    merge_lineage: "on",
+    merges_accepted: true,
+    lineage_allowed: true,
+    lineage_locked: false,
+    merges_queued: 0,
+  } as PolicyState;
+  const OFF = { ...ON, merge_lineage: "off" } as PolicyState;
+  const WAITING = { ...ON, merge_lineage: "waiting" } as PolicyState;
+
+  /** The committed file as it is on disk, its key as `reach` says; absent without one. */
+  const file = (reach?: string, over: Partial<SettingsFile> = {}): SettingsFile => ({
+    which: "shared",
+    file: "purlis.toml",
+    exists: true,
+    text: reach === undefined ? "" : `[merge_lineage]\nreach = "${reach}"\n`,
+    refusals: [],
+    parsed: true,
+    fields:
+      reach === undefined
+        ? []
+        : [
+            {
+              path: [{ key: "merge_lineage" }, { key: "reach" }],
+              value: { kind: "text", value: reach },
+            },
+          ],
+    ...over,
+  });
+
+  /** A core that holds `state` and `shared`, and writes the key as the settings writer does. */
+  function settings(state: PolicyState, shared: SettingsFile, refuses?: string) {
+    let now = shared;
+    const saves: { base: string | null; which: string; change: SettingsChange }[] = [];
+    mockIPC(
+      (cmd, args) => {
+        if (cmd === "project_policy_state") return state;
+        if (cmd === "project_settings") return { shared: now, local: { ...now, which: "local" } };
+        if (cmd === "save_project_settings") {
+          const save = args as (typeof saves)[number];
+          saves.push(save);
+          if (refuses !== undefined) return { kind: "refused", reasons: [refuses] };
+          const wrote =
+            save.change.kind === "edits" && save.change.edits.some((edit) => edit.value !== null);
+          now = file(wrote ? "any" : undefined);
+          return { kind: "saved", file: now };
+        }
+        return null;
+      },
+      { shouldMockEvents: true },
+    );
+    return saves;
+  }
+
+  /** Draws the row with its hiding lifted, and answers its switch once it can be pressed. */
+  async function lifted() {
+    const setting = row();
+    expect(setting).toBeDefined();
+    render(<LiveRow setting={setting as LiveSetting} />);
+    const toggle = await screen.findByRole("switch", { name: "Merges from further down" });
+    await waitFor(() => expect(toggle).toBeEnabled());
+    return toggle;
+  }
+  const drawn = () => document.querySelector(`[data-setting="${ROW}"]`)?.textContent ?? "";
+
+  it("is not drawn, listed in the palette or found by the search while it is hidden", async () => {
+    settings(ON, file("any"));
+    const setting = row();
+    expect(setting).toBeDefined();
+    render(
+      <ShownWhile useShown={setting?.useShown}>
+        <p>drawn</p>
+      </ShownWhile>,
+    );
+    expect(screen.queryByText("drawn")).toBeNull();
+    const listed = everySetting({ plane: PLANE }).flatMap((level) =>
+      level.groups.flatMap((group) => group.settings.map((one) => one.id)),
+    );
+    expect(listed).toContain("project.policy.standing");
+    expect(listed).not.toContain(ROW);
+    expect(narrowed([policyGroup(PLANE)], "vouch")).toEqual([]);
+  });
+
+  it("says what the key lets a chat do, and what purlis does not check, before it is pressed", async () => {
+    settings(OFF, file());
+    expect(await lifted()).not.toBeChecked();
+    expect(drawn()).toContain(
+      "Let a chat merge requests from further down: the tasks its tasks started. It may also give a task's branch to another task, which may then push to it.",
+    );
+    expect(drawn()).toContain(
+      "Another chat must check each request first. You are not asked; each merge shows in Updates. purlis checks the vouch, not CI.",
+    );
+    expect(drawn()).toContain("Giving a branch arrives in a later build.");
+    expect(drawn()).toContain("Chats already running follow from their next call.");
+  });
+
+  const says: [string, PolicyState, SettingsFile, string][] = [
+    [
+      "off",
+      OFF,
+      file(),
+      "A chat merges only its own requests and those of tasks it started itself. To be asked before every merge, set guards.merge to enforce.",
+    ],
+    ["written, not saved", OFF, file("any"), "Written. It applies once the project is saved."],
+    ["saved, not accepted", WAITING, file("any"), "Saved. Accept it below."],
+    ["on", ON, file("any"), "On."],
+    [
+      "on, with lineage denied",
+      { ...ON, lineage_allowed: false } as PolicyState,
+      file("any"),
+      "On, but only a chat's own requests merge here: [policy] lineage is denied.",
+    ],
+    [
+      "on, with lineage locked by an administrator",
+      { ...ON, lineage_allowed: false, lineage_locked: true } as PolicyState,
+      file("any"),
+      "On, but only a chat's own requests merge here: an administrator's lock denies [policy] lineage.",
+    ],
+    [
+      "on, with guards.merge locked by an administrator",
+      { ...ON, merges_accepted: false, locked: ["guards.merge"] } as PolicyState,
+      file("any"),
+      "On, but merges are held here: an administrator's lock enforces guards.merge.",
+    ],
+    [
+      "on, with merges not opted in to or enforced",
+      { ...ON, merges_accepted: false } as PolicyState,
+      file("any"),
+      "On, but merges are held here: guards.merge is enforce in this project.",
+    ],
+    [
+      // Nothing merges at all, so what holds every merge is said before what narrows them.
+      "on, with merges held and lineage denied",
+      { ...ON, merges_accepted: false, lineage_allowed: false } as PolicyState,
+      file("any"),
+      "On, but merges are held here: guards.merge is enforce in this project.",
+    ],
+  ];
+  for (const [when, state, shared, sentence] of says)
+    it(`says where it stands, ${when}, and nothing else`, async () => {
+      settings(state, shared);
+      const toggle = await lifted();
+      if (shared.fields.length > 0) expect(toggle).toBeChecked();
+      else expect(toggle).not.toBeChecked();
+      const said = screen.getByTestId("merge-lineage-standing");
+      expect(said.textContent).toBe(sentence);
+      expect(toggle).toHaveAccessibleDescription(expect.stringContaining(sentence));
+    });
+
+  it("reads a value other than any as off, and turning it on writes the key anew", async () => {
+    const shared = file("some");
+    const saves = settings(OFF, shared);
+    const toggle = await lifted();
+    expect(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).toBeChecked());
+    // The whole table goes first, so nothing it held beside the key is left to be refused.
+    expect(saves).toEqual([
+      expect.objectContaining({
+        which: "shared",
+        base: shared.text,
+        change: {
+          kind: "edits",
+          edits: [
+            { path: [{ key: "merge_lineage" }], value: null },
+            {
+              path: [{ key: "merge_lineage" }, { key: "reach" }],
+              value: { kind: "text", value: "any" },
+            },
+          ],
+        },
+      }),
+    ]);
+    expect(screen.getByText("Written. It applies once the project is saved.")).toBeTruthy();
+  });
+
+  it("turning it off removes the key at once, with no confirm", async () => {
+    const shared = file("any");
+    const saves = settings(ON, shared);
+    const toggle = await lifted();
+    await userEvent.click(toggle);
+    await waitFor(() => expect(toggle).not.toBeChecked());
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(screen.queryByRole("alertdialog")).toBeNull();
+    expect(saves).toEqual([
+      expect.objectContaining({
+        which: "shared",
+        base: shared.text,
+        change: { kind: "edits", edits: [{ path: [{ key: "merge_lineage" }], value: null }] },
+      }),
+    ]);
+    // Not in force until the project is saved, either way.
+    expect(screen.getByText("Written. It applies once the project is saved.")).toBeTruthy();
+    expect(screen.queryByText(/already in a merge queue/)).toBeNull();
+  });
+
+  for (const [queued, sentence] of [
+    [3, "3 requests are already in a merge queue and will still merge."],
+    [1, "1 request is already in a merge queue and will still merge."],
+  ] as const)
+    it(`notes ${queued} already queued once it is turned off, and never while it is on`, async () => {
+      settings({ ...ON, merges_queued: queued } as PolicyState, file("any"));
+      const toggle = await lifted();
+      expect(screen.queryByText(/already in a merge queue/)).toBeNull();
+      await userEvent.click(toggle);
+      expect(await screen.findByText(sentence)).toBeTruthy();
+    });
+
+  it("says why the core wrote nothing, and stays as the file is", async () => {
+    settings(OFF, file(), "the file changed on disk since it was read");
+    const toggle = await lifted();
+    await userEvent.click(toggle);
+    expect(await screen.findByText("the file changed on disk since it was read")).toBeTruthy();
+    expect(toggle).not.toBeChecked();
+  });
+
+  it("follows an Accept made on the same page", async () => {
+    settings(WAITING, file("any"));
+    await lifted();
+    expect(await screen.findByText("Saved. Accept it below.")).toBeTruthy();
+    act(() => holdPolicy(PLANE, ON));
+    expect(await screen.findByText("On.")).toBeTruthy();
+  });
+
+  it("is off, with the reason, in a project purlis opens read-only", async () => {
+    settings(OFF, file());
+    render(
+      <ReadOnlySaid.Provider value="This project needs a newer purlis.">
+        <LiveRow setting={row() as LiveSetting} />
+      </ReadOnlySaid.Provider>,
+    );
+    await screen.findByTestId("merge-lineage-standing");
+    expect(screen.getByRole("switch")).toBeDisabled();
+  });
+
+  it("is off where the settings file is not TOML, which only Edit as TOML mends", async () => {
+    settings(OFF, file(undefined, { parsed: false, text: "not toml" }));
+    render(<LiveRow setting={row() as LiveSetting} />);
+    await screen.findByTestId("merge-lineage-standing");
+    expect(screen.getByRole("switch")).toBeDisabled();
   });
 });

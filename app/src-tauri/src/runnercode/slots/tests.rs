@@ -10,13 +10,13 @@ use std::time::{Duration, Instant};
 use purlis_core::poollimits::{LimitId, Refused};
 use purlis_session_protocol::steps::{self, Cause, Moved, Now, StartId};
 
-use super::{HeldSlot, OutOfTime, Slot, Waited};
+use super::{HeldSlot, OutOfTime, Sends, Slot, Waited};
 use crate::hostedsessions::NotSent;
 
 const MIB: u64 = 1 << 20;
 
 fn held(slot: &Arc<Slot>) -> HeldSlot {
-    match slot.take(|| None) {
+    match slot.take(Sends::WithoutKeeping, || None) {
         Waited::Held(ours) => ours,
         _ => panic!("the slot was free"),
     }
@@ -30,8 +30,17 @@ enum Ended {
     Stopped(NotSent),
 }
 
-/// A start that waits for `slot` on a thread of its own, once it waits.
+/// A start that sends a branch and waits for `slot` on a thread of its own, once it waits.
 fn waits(
+    slot: &Arc<Slot>,
+    stops: impl Fn() -> Option<NotSent> + Send + 'static,
+) -> (StartId, mpsc::Receiver<Ended>) {
+    waits_to_send(Sends::WithoutKeeping, slot, stops)
+}
+
+/// [`waits`], of a start that `sends`.
+fn waits_to_send(
+    sends: Sends,
     slot: &Arc<Slot>,
     stops: impl Fn() -> Option<NotSent> + Send + 'static,
 ) -> (StartId, mpsc::Receiver<Ended>) {
@@ -40,7 +49,7 @@ fn waits(
     let of = start.clone();
     std::thread::spawn(move || {
         let _start = steps::starting(of);
-        let how = match slot.take(stops) {
+        let how = match slot.take(sends, stops) {
             Waited::Held(_) => Ended::Held,
             Waited::OutOfTime(out) => Ended::OutOfTime(out),
             Waited::Stopped(why) => Ended::Stopped(why),
@@ -76,7 +85,28 @@ fn out_of_time() -> OutOfTime {
             pool: "lab".to_owned(),
             hits: vec![LimitId::CodeSendTime.limit().waited(20, None)],
         }),
+        kept: false,
     }
+}
+
+/// #10463: where the send that ran out left its bundle kept, a start of the same work has the slot
+/// to go on from it, and one that sends another ends, whichever of them looks first.
+#[test]
+fn a_kept_bundles_slot_goes_to_a_start_of_the_same_work_and_ends_the_others() {
+    let slot = Arc::default();
+    let ours = held(&slot);
+    let (_, branch) = waits_to_send(Sends::WithoutKeeping, &slot, || None);
+    let (_, same) = waits_to_send(Sends::WithCheckout, &slot, || None);
+    let kept = OutOfTime {
+        kept: true,
+        ..out_of_time()
+    };
+
+    ours.ran_out(kept.clone());
+    drop(ours);
+
+    assert_eq!(ended(&branch), Ended::OutOfTime(kept));
+    assert_eq!(ended(&same), Ended::Held);
 }
 
 #[test]

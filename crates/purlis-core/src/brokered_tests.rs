@@ -1158,9 +1158,19 @@ fn each_table_a_chat_runs_under_is_refused_on_its_own_and_sandbox_by_the_sandbox
     let looser = format!("{base}[policy]\ntemplate = \"open\"\n");
     assert!(runs_under_differs(Some(base), Some(&looser)));
     assert!(changes_what_a_chat_runs_under(Some(base), &looser));
-    // A file made where none was differs only when it holds one of the four.
+    // `[merge_lineage]` (#10506): how far below a chat a request it merges may come from.
+    let wider = format!("{base}[merge_lineage]\nreach = \"any\"\n");
+    assert!(runs_under_differs(Some(base), Some(&wider)));
+    assert!(changes_what_a_chat_runs_under(Some(base), &wider));
+    // A file made where none was differs only when it holds one of the five.
     assert!(!changes_what_a_chat_runs_under(None, "schema = 1\n"));
-    for table in ["[sandbox]\n", "[chat_env]\n", "[dispatch]\n", "[policy]\n"] {
+    for table in [
+        "[sandbox]\n",
+        "[chat_env]\n",
+        "[dispatch]\n",
+        "[policy]\n",
+        "[merge_lineage]\n",
+    ] {
         assert!(changes_what_a_chat_runs_under(None, table), "{table}");
         assert!(runs_under_differs(Some(table), None), "{table}");
     }

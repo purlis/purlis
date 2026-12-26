@@ -231,7 +231,7 @@ unslotted, a chat's build never runs at the core count.
 | an older host does not know the line                         | runs at once, K wide                                                             |
 | the host refuses the request (too many waiting)              | runs at once, 2 wide                                                             |
 | waited 20 minutes                                            | runs at once, 2 wide                                                             |
-| the host goes away while the shim waits                      | reconnects with jittered backoff for up to 60 s, then runs at once, K wide. The new pool's age for it starts at the reconnection: a claimed age would let a chat jump the queue. The shim still counts its own 20 minutes |
+| the host goes away while the shim waits                      | reconnects with jittered backoff for up to 60 s, then runs at once, K wide. The new pool's age for it starts at the reconnection: a claimed age would let a chat jump the queue |
 | the host goes away while the build runs                      | the build goes on, uncounted by the new pool until it ends                       |
 | the fifo cannot be made                                      | runs with `CARGO_BUILD_JOBS` at its width, which a `-j` on the line overrides    |
 | only the shim is SIGKILLed                                   | cargo is orphaned and builds on, its slot freed: a declared gap                  |
@@ -423,7 +423,23 @@ is not in it: measured below, sccache 0.19 takes none. As built, against the des
 - **The host gone while it waits:** it tries again with a jittered backoff (200 ms doubling to
   3.2 s) for up to 60 s, then builds at once a slot wide.
 - **Told once:** a chat building unslotted is told so once, marked in its temp folder
-  (`purlis-build-slot.unslotted`).
+  (`purlis-build-slot.unslotted`). A build that had waited in line says it every time (#10468).
+- **A build's log always says how it stands** (#10468). After a restart, a waiting build that had
+  been ended left "1st in line, 3 of 3 slots held" as its log's last line, which reads as a place
+  stuck for ever, and a running one just stopped.
+  - A build a signal ends, waiting or running, names the signal and how long it had been going,
+    then ends by that signal. The shim catches TERM, INT and HUP from before it asks.
+  - A build whose place does not change says every 10 minutes (`STILL_WAITS_EVERY`) that it still
+    waits, and for how long.
+  - A running build says every 30 minutes (`STILL_RUNS_EVERY`) that it still runs. **Silence never
+    frees a slot:** on 2026-12-25, with the machine short of memory, purlis-core's compile printed
+    nothing and took 78 and 100 minutes to write its metadata, then went on, so a limit on silence
+    would end working builds. On macOS, slots bound cores and not memory.
+  - The gap: a SIGKILL of the shim itself, or of its whole group, leaves no line, since no process
+    can catch it. The slot is freed all the same.
+- **Past 20 minutes is not a promise to start.** A build goes narrow only while a narrow seat is
+  free, so with every slot and every narrow seat taken (6 builds on 12 cores) the 7th chat waits
+  for one to end. After the host goes, the new pool counts the wait from the build's new ask.
 
 **Part 3 is built** (`app/src/BuildSlots.tsx`, `app/src-tauri/src/buildslots.rs`): the
 window's Builds item and the quiet-task notice. As built, against the design above:

@@ -72,12 +72,37 @@ fn held() -> MutexGuard<'static, Held> {
 
 /// Chat `number` of the project at `root` was composed here as `composed`.
 pub fn record(root: &Path, number: u32, composed: Composed) {
+    running_on().remove(&(root.to_path_buf(), number));
     held().insert((root.to_path_buf(), number), composed);
 }
 
 /// Chat `number` of the project at `root` is gone: nothing of it is kept.
 pub fn forget(root: &Path, number: u32) {
+    running_on().remove(&(root.to_path_buf(), number));
     held().remove(&(root.to_path_buf(), number));
+}
+
+/// Each sandboxed chat the last host composed and this one took back, by its project's path and
+/// its number there.
+type RunningOn = std::collections::HashSet<(PathBuf, u32)>;
+
+fn running_on() -> MutexGuard<'static, RunningOn> {
+    static RUNNING_ON: OnceLock<Mutex<RunningOn>> = OnceLock::new();
+    RUNNING_ON
+        .get_or_init(Mutex::default)
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+}
+
+/// **Chat `number` of the project at `root` ran on in its sandbox from the last host**
+/// (#10269). What that sandbox armed was the last host's to know, so no run is made here for it.
+pub fn ran_on(root: &Path, number: u32) {
+    running_on().insert((root.to_path_buf(), number));
+}
+
+/// Whether chat `number` of the project at `root` is one [`ran_on`] said.
+pub fn is_running_on(root: &Path, number: u32) -> bool {
+    running_on().contains(&(root.to_path_buf(), number))
 }
 
 /// Each chat composed here, sandboxed or not, by its project's path and its number there: its
