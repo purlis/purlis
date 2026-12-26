@@ -124,14 +124,23 @@ fn a_resume_of_a_record_no_chat_is_known_to_have_written_gives_no_root() {
     assert_eq!(root_in(&held, below), None, "and its task copies that");
 }
 
+/// Nothing kept the task's root, and another dispatch's record names the task and does not read:
+/// who asked for it is in doubt.
 #[test]
-fn a_reopened_task_whose_asking_chat_can_no_longer_be_read_has_no_root() {
+fn a_reopened_task_whose_asking_chat_is_in_doubt_has_no_root() {
     if super::super::ran_on_a_sandbox_only_stand_in() {
         return;
     }
-    let (_plane, _host, _planes, _id, held, steward, row) = a_finished_task();
-    closes(&held, steward).expect("closed");
+    let (_plane, _host, _planes, _id, held, _steward, row) = a_finished_task();
     forgets_the_closed_chats(&held);
+    let task = purlis_core::dispatchrecord::read(held.root(), &row)
+        .and_then(|record| record.worker.chat.id)
+        .expect("the task's chat has an id");
+    std::fs::write(
+        purlis_core::dispatchrecord::dir(held.root()).join("01K6E8ZK6V4Q9T0N3M2B1C5D7F.json"),
+        format!("{{\"worker\": {{\"chat\": {{\"id\": \"{task}\""),
+    )
+    .expect("written");
 
     let reopened = crate::finished::reopen(&held, &row, A_SIZE).expect("reopened");
 
