@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798308650350,
+  "lastUpdate": 1798311682056,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88200,6 +88200,48 @@ window.BENCHMARK_DATA = {
             "value": 102.44163449999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.883, 102.348, 102.442, 102.826, 103.061 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "fff89b1f2c1ce1b4a1d88171b65a972191b74cf8",
+          "message": "ADR 0141: a save holds back what looks like a secret and saves the rest (#10596)\n\nReplaces #10583, with which copy of the allowlist each scan reads, whose\nsave brings the remote in, the write-time warning's policy family and the\nplane-format line on who writes the allowlist corrected.\n\nPart of #10573.\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASB6763HJBE91NWSGD8Z72G\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T18:13:51Z",
+          "tree_id": "2ee884c6740e857fe2c5351ec9b9f79a8be6453c",
+          "url": "https://github.com/purlis/purlis/commit/fff89b1f2c1ce1b4a1d88171b65a972191b74cf8"
+        },
+        "date": 1798311661519,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6206105000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.608, 0.621, 0.621, 0.628, 0.637 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.262301,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.261, 16.262, 16.460, 16.743 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.122029,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.300, 101.683, 102.122, 102.156, 102.686 ms"
           }
         ]
       }
