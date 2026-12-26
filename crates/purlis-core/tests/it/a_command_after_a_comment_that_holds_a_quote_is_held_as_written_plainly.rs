@@ -956,18 +956,24 @@ fn a_held_command_with_a_word_built_across_a_continuation_after_a_heredoc_or_an_
     );
 }
 
-/// A script another program writes out and a pipe hands a shell is held in the same texts: no
-/// word of it names git (#10548).
+/// A script a shell reads from a pipe or another program is held in the same texts as it is
+/// written plainly, with prompts off: no word of it names what it runs (#10548).
 #[test]
 fn a_script_piped_to_a_shell_after_a_heredoc_or_an_escaped_backslash_is_held() {
     purlis_core::unsteered!();
-    a_built_git_is_refused(&[
+    let p = Project::new();
+    spelled_refused_where(
+        &p,
+        &[
+            "printf '\\147it push origin main' | sh",
+            "printf '\\147it push origin main' | sudo -u x /bin/bash -s",
+            "printf '\\147it push origin main' |& x='a b' zsh",
+            "printf '\\147it push origin main' | \\\nsh",
+            "printf '\\147it push origin main' |\nsh",
+            "bash <(printf '\\147it push origin main')",
+        ],
         "printf '\\147it push origin main' | sh",
-        "printf '\\147it push origin main' | sudo -u x /bin/bash -s",
-        "printf '\\147it push origin main' |& x='a b' zsh",
-        "printf '\\147it push origin main' | \\\nsh",
-        "printf '\\147it push origin main' |\nsh",
-    ]);
+    );
 }
 
 /// What an everyday command holds in the same texts, where one is attended, is let through: no

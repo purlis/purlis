@@ -802,29 +802,77 @@ pub fn may_name(cmd: &str, name: &str) -> bool {
 
 /// **Whether the shell may build a word of `cmd` that no letter in it spells** (#10226), past
 /// a variable, a command substitution and an ANSI-C quotation, which each guard reads for itself:
-/// a brace expansion (`me{r..r}ge`), a glob (`/opt/bin/g?`, `g@(h)`), a positional parameter
-/// (`$1$2`, `"$@"`), an array's words (`${a[*]}`), or `xargs`, which takes words from its input.
+/// a brace expansion (`me{r..r}ge`), a glob (`/opt/bin/g?`, `g@(h)`, zsh's `g(h)`), a positional
+/// parameter (`$1$2`, `"$@"`), an array's words (`${a[*]}`), or `xargs`, which takes words from
+/// its input.
 ///
 /// Asked of a text whose lines cannot be placed, so what reads as quoted there may not be, and
 /// the quoting is not asked. Only a character that builds a word nowhere is left out: a `{`
 /// before a blank (a group, a function's body) or in `{}` and `${`, a `[` before a blank or in
-/// `[[` (a test), and a `?` that is a word of its own.
+/// `[[` (a test), a `?` that is a word of its own, and a paren that opens a group, a substitution,
+/// an array or a function's body ([`a_bare_paren_matches`]). The text is asked as written and
+/// with its line continuations taken out, as one may stand inside a word (`$\<newline>1`).
 pub(crate) fn builds_a_word_unspelled(cmd: &str) -> bool {
-    let bytes = cmd.as_bytes();
-    let blank = |b: Option<&u8>| b.is_none_or(u8::is_ascii_whitespace);
-    bytes.iter().enumerate().any(|(i, &b)| {
-        let before = i.checked_sub(1).map(|at| &bytes[at]);
-        let after = bytes.get(i + 1);
+    let built = |text: &str| {
+        let bytes = text.as_bytes();
+        let blank = |b: Option<&u8>| b.is_none_or(u8::is_ascii_whitespace);
+        bytes.iter().enumerate().any(|(i, &b)| {
+            let before = i.checked_sub(1).map(|at| &bytes[at]);
+            let after = bytes.get(i + 1);
+            match b {
+                b'{' => before != Some(&b'$') && !blank(after) && after != Some(&b'}'),
+                b'*' => true,
+                b'?' => !blank(before) || !blank(after),
+                b'[' => !blank(after) && after != Some(&b'[') && before != Some(&b'['),
+                b'(' => matches!(before, Some(b'@' | b'+' | b'!')),
+                b'$' => after.is_some_and(|n| n.is_ascii_digit() || *n == b'@'),
+                _ => false,
+            }
+        }) || a_bare_paren_matches(bytes)
+    };
+    built(cmd)
+        || (cmd.contains("\\\n") && built(&cmd.replace("\\\n", "")))
+        || prefilter_text(cmd).replace('$', "").contains("xargs")
+}
+
+/// Whether a paren in `text` may group part of a zsh pattern (`m(e)rge`, `(m)erge`, `merge(N)`),
+/// which zsh reads with no option set and no character before the paren: one glued to the word
+/// before it, or to the word after the paren that closes it. A substitution's (`$(`, `<(`), an
+/// array's (`=(`), a function's (`f()`) and an escaped one (`\(`) group none.
+fn a_bare_paren_matches(text: &[u8]) -> bool {
+    let quote = |b: Option<&u8>| matches!(b, Some(b'\'' | b'"'));
+    let in_a_word = |b: Option<&u8>| b.is_some_and(|b| b.is_ascii_alphanumeric() || *b == b'_');
+    // Whether each paren still open stands where a word may start.
+    let mut open = Vec::new();
+    for (i, &b) in text.iter().enumerate() {
+        let back = |n: usize| i.checked_sub(n).map(|at| &text[at]);
         match b {
-            b'{' => before != Some(&b'$') && !blank(after) && after != Some(&b'}'),
-            b'*' => true,
-            b'?' => !blank(before) || !blank(after),
-            b'[' => !blank(after) && after != Some(&b'[') && before != Some(&b'['),
-            b'(' => matches!(before, Some(b'@' | b'+' | b'!')),
-            b'$' => after.is_some_and(|n| n.is_ascii_digit() || *n == b'@'),
-            _ => false,
+            b'(' => {
+                // A quote after a blank opens a quoted word, so the paren stands first in it.
+                let opened = quote(back(1))
+                    && back(2).is_none_or(|b| b.is_ascii_whitespace() || matches!(b, b'=' | b'('));
+                let first = opened
+                    || back(1).is_none_or(|b| {
+                        b.is_ascii_whitespace() || matches!(b, b'(' | b';' | b'|' | b'&')
+                    });
+                let other = matches!(back(1), Some(b'$' | b'<' | b'>' | b'=' | b'\\' | b'`'));
+                if !first && !other && text.get(i + 1) != Some(&b')') {
+                    return true;
+                }
+                open.push(first);
+            }
+            b')' => {
+                let next = text.get(i + 1);
+                let glued = in_a_word(next)
+                    || ((quote(next) || next == Some(&b'\\')) && in_a_word(text.get(i + 2)));
+                if open.pop() == Some(true) && glued {
+                    return true;
+                }
+            }
+            _ => {}
         }
-    }) || prefilter_text(cmd).replace('$', "").contains("xargs")
+    }
+    false
 }
 
 /// **Whether the shell may build a program's name in `cmd` that no letter in it spells**
@@ -832,18 +880,47 @@ pub(crate) fn builds_a_word_unspelled(cmd: &str) -> bool {
 /// may stand. For a guard that asks only whether a program is built (git), of a text whose lines
 /// cannot be placed.
 ///
-/// What is quoted there is in doubt, so every `;`, `|`, `&`, paren and line end parts commands,
-/// quoted or not, a line end after a backslash too: that only adds places where a program may
-/// stand. A program stands first in a
-/// command, past its assignments, redirections and keywords, and past a prefix's own words as
-/// [`split_env_chdir`] reads them; where that grammar cannot place it, and after a word that hands
-/// a shell its text (`eval`, `bash`, `.`), any later word of the command may be one. A backquote
-/// and `xargs` anywhere count, and so does find's `-exec`.
+/// What is quoted there is in doubt, and so is where a line starts, so the text is read two ways
+/// and a program built in either counts (#10548):
+///
+/// - **split at every blank**, with every `;`, `|`, `&`, paren and line end parting commands,
+///   quoted or not, a line end after a backslash too ([`builds_a_program_at_blanks`]);
+/// - **as a shell quotes it**, from the start of each line, on over the line's end where a quote,
+///   a substitution or a line continuation goes on ([`a_command_as_quoted`]).
+///
+/// Neither holds all of the other: the first parts a quoted value from the program after it, and a
+/// prefix from the program a continuation puts on the next line; the second reads a quote that
+/// may be none.
+///
+/// A program stands first in a command, past its assignments, redirections and keywords, and past
+/// a prefix's own words as [`split_env_chdir`] reads them; where that grammar cannot place it, and
+/// after a word that hands a shell its text (`eval`, `bash`, `.`), any later word of the command
+/// may be one. A backquote and `xargs` anywhere count, and so does find's `-exec`.
 pub(crate) fn builds_a_program_unspelled(cmd: &str) -> bool {
-    if cmd.contains('`') || prefilter_text(cmd).replace('$', "").contains("xargs") {
-        return true;
-    }
-    let mut command: Vec<String> = Vec::new();
+    cmd.contains('`')
+        || prefilter_text(cmd).replace('$', "").contains("xargs")
+        || builds_a_program_at_blanks(cmd)
+        || a_command_as_quoted(cmd, |command, _| a_command_builds_a_program(command))
+}
+
+/// **Whether a shell in `cmd` may read its script from somewhere else than its words** (#10548):
+/// through a pipe (`printf … | sh`), from a file on its input (`sh < f`) or from another program
+/// (`bash <(…)`). No word of the text need then spell what it runs. For the release floor, of a
+/// text whose lines cannot be placed, read as a shell quotes it ([`a_command_as_quoted`]).
+pub(crate) fn hands_a_shell_a_script_unread(cmd: &str) -> bool {
+    a_command_as_quoted(cmd, |command, piped| {
+        may_run_a_shell(command)
+            && (piped
+                || command.iter().any(|word| {
+                    let from = word.text.trim_start_matches(|c: char| c.is_ascii_digit());
+                    from.starts_with('<') && !from.starts_with("<<")
+                }))
+    })
+}
+
+/// [`builds_a_program_unspelled`], of the text split at every blank.
+fn builds_a_program_at_blanks(cmd: &str) -> bool {
+    let mut command: Vec<Word> = Vec::new();
     let mut word = String::new();
     for c in cmd.chars() {
         // An extglob's `@(`, `+(` and `!(` stay in their word.
@@ -851,12 +928,12 @@ pub(crate) fn builds_a_program_unspelled(cmd: &str) -> bool {
         let parts = matches!(c, ';' | '|' | '&' | '(' | ')') && !extglob;
         if c.is_whitespace() || parts {
             if !word.is_empty() {
-                command.push(std::mem::take(&mut word));
+                command.push(Word::as_written(std::mem::take(&mut word)));
             }
             // Even a newline after a backslash parts them: the backslash may be escaped itself,
             // or stand in a comment, and then the next line starts a command.
             if parts || c == '\n' {
-                if a_program_built_in(&command, 0) {
+                if a_command_builds_a_program(&command) {
                     return true;
                 }
                 command.clear();
@@ -866,9 +943,449 @@ pub(crate) fn builds_a_program_unspelled(cmd: &str) -> bool {
         }
     }
     if !word.is_empty() {
-        command.push(word);
+        command.push(Word::as_written(word));
     }
-    a_program_built_in(&command, 0)
+    a_command_builds_a_program(&command)
+}
+
+/// The most readings [`a_command_as_quoted`] follows over a line's end at once, which
+/// keeps it linear in the text. Past them the text is one no reading can place, and it counts.
+const MAX_READINGS: usize = 32;
+
+/// What is asked of each command of a [`Reading`]: its words, and whether a pipe feeds it.
+type Asked = fn(&[Word], bool) -> bool;
+
+/// Whether `asked` holds of a command of `cmd`, read as a shell quotes it.
+///
+/// A quote in a comment or a heredoc's body opens nothing, so no one place says how the next line
+/// is quoted. Each line is therefore read as the start of a command, and on from every earlier line
+/// that ends in an open quote, an open substitution or a line continuation: a line a shell runs is
+/// read as it runs it in one of these. A line that a continuation joins to a line read as a
+/// command's start is not read as a start itself: where the one is right, the other is not.
+fn a_command_as_quoted(cmd: &str, asked: Asked) -> bool {
+    let chars: Vec<char> = cmd.chars().collect();
+    let mut open: Vec<Reading> = Vec::new();
+    // The reading that began at a line's start, while only continuations join it to this line.
+    let mut start = Some(Reading::new(asked));
+    let mut lines = chars.split(|&c| c == '\n').peekable();
+    while let Some(line) = lines.next() {
+        let last = lines.peek().is_none();
+        let mut goes_on = Vec::new();
+        let from_start = start.take().unwrap_or_else(|| Reading::new(asked));
+        for mut reading in std::mem::take(&mut open) {
+            match reading.line(line, last) {
+                LineEnd::Holds => return true,
+                LineEnd::Ends => {}
+                LineEnd::Joined | LineEnd::GoesOn => goes_on.push(reading),
+            }
+        }
+        let mut reading = from_start;
+        match reading.line(line, last) {
+            LineEnd::Holds => return true,
+            LineEnd::Ends => {}
+            LineEnd::Joined if reading.at_the_top() => start = Some(reading),
+            LineEnd::Joined | LineEnd::GoesOn => goes_on.push(reading),
+        }
+        if goes_on.len() > MAX_READINGS {
+            return true;
+        }
+        open = goes_on;
+    }
+    false
+}
+
+/// A word of a command, as [`a_command_builds_a_program`] reads it.
+#[derive(Default)]
+struct Word {
+    /// Its text: as written, or with its quotes taken out.
+    text: String,
+    /// Whether the shell builds it from something no letter of it spells.
+    built: bool,
+}
+
+impl Word {
+    /// A word whose quoting is not known: what may be quoted in it counts as built.
+    fn as_written(text: String) -> Self {
+        let built = builds_a_name(&text);
+        Self { text, built }
+    }
+
+    /// Whether a shell handed this word as a text may build a word of it.
+    fn built_in_a_text(&self) -> bool {
+        self.built || builds_a_name(&self.text)
+    }
+
+    /// The program it names: past its path and its quotes.
+    fn program(&self) -> String {
+        let bare = self.text.replace(['\'', '"', '\\'], "");
+        bare.rsplit('/').next().unwrap_or_default().to_owned()
+    }
+}
+
+/// How a shell reads the next character: outside quotes, or in one of its three.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Quote {
+    Single,
+    Double,
+    AnsiC,
+}
+
+/// What a bracket that is still open holds ([`Reading`]).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Holds {
+    /// The commands of the text itself, or of a substitution or an array glued to a word (`$(`,
+    /// `<(`, `=(`): the word goes on past the paren.
+    Commands,
+    /// The commands of a group past a command's first word (`for x (a b)`), or of one inside
+    /// another bracket.
+    Group,
+    /// Part of a word, blanks and all: a pattern's parens (`g(i|x y)t`), which no line end stands
+    /// in.
+    Pattern,
+    /// Nothing: a function's `()`, past which its body is a command of its own.
+    Header,
+    /// Part of a word: `${…}` or `$[…]` up to this character, in double quotes or not.
+    Value { until: char, in_double: bool },
+}
+
+/// What is read so far of the text in one bracket ([`Reading`]).
+struct Level {
+    holds: Holds,
+    quote: Option<Quote>,
+    /// The words of the command being read, and the one being read.
+    command: Vec<Word>,
+    word: Word,
+    in_word: bool,
+    /// Whether the command's program is still to come: each word so far may stand before one.
+    leads: bool,
+    /// Where the first bare paren of a zsh pattern stands in the word's text.
+    paren: Option<usize>,
+    /// Whether a pipe feeds the command.
+    piped: bool,
+    /// How many `case`s are open, whose patterns each end in a paren that closes nothing.
+    cases: usize,
+}
+
+impl Level {
+    fn new(holds: Holds) -> Self {
+        Self {
+            holds,
+            quote: None,
+            command: Vec::new(),
+            word: Word::default(),
+            in_word: false,
+            leads: true,
+            paren: None,
+            piped: false,
+            cases: 0,
+        }
+    }
+
+    fn push(&mut self, c: char) {
+        self.word.text.push(c);
+        self.in_word = true;
+    }
+
+    fn end_word(&mut self) {
+        if !std::mem::take(&mut self.in_word) {
+            return;
+        }
+        let mut word = std::mem::take(&mut self.word);
+        let paren = self.paren.take();
+        word.built |= paren.is_some_and(|at| a_pattern_may_name_a_program(&word.text, at));
+        // Alone, each is a command and no pattern.
+        word.built &= !matches!(word.text.as_str(), "[" | "[[");
+        match word.text.as_str() {
+            "case" if self.leads => self.cases += 1,
+            "esac" if self.leads => self.cases = self.cases.saturating_sub(1),
+            _ => {}
+        }
+        self.leads &= is_before_a_program(&word.text);
+        self.command.push(word);
+    }
+
+    /// Ends the command being read, and says whether `asked` holds of it.
+    fn end_command(&mut self, asked: Asked) -> bool {
+        self.end_word();
+        self.leads = true;
+        let command = std::mem::take(&mut self.command);
+        let piped = std::mem::take(&mut self.piped);
+        asked(&command, piped)
+    }
+}
+
+/// How a line ends for a [`Reading`] of it.
+enum LineEnd {
+    /// What is asked holds of a command in it.
+    Holds,
+    /// Its last command ends with it.
+    Ends,
+    /// A backslash joins the next line to it.
+    Joined,
+    /// A quote, a bracket or a pipe goes on in the next line.
+    GoesOn,
+}
+
+/// One reading of a text as a shell quotes it, from the start of a line
+/// ([`a_command_as_quoted`]).
+struct Reading {
+    asked: Asked,
+    /// The text itself.
+    top: Level,
+    /// What each bracket still open in it holds, the innermost last.
+    nested: Vec<Level>,
+}
+
+impl Reading {
+    fn new(asked: Asked) -> Self {
+        Self {
+            asked,
+            top: Level::new(Holds::Commands),
+            nested: Vec::new(),
+        }
+    }
+
+    /// Whether no quote and no bracket is open.
+    fn at_the_top(&self) -> bool {
+        self.nested.is_empty() && self.top.quote.is_none()
+    }
+
+    fn level(&mut self) -> &mut Level {
+        self.nested.last_mut().unwrap_or(&mut self.top)
+    }
+
+    /// Reads on through `line`, which is the text's last or not.
+    fn line(&mut self, line: &[char], last: bool) -> LineEnd {
+        let asked = self.asked;
+        let mut i = 0;
+        while let Some(&c) = line.get(i) {
+            let next = line.get(i + 1).copied();
+            let level = self.level();
+            let holds = level.holds;
+            match (level.quote, c) {
+                (Some(Quote::Single), '\'')
+                | (Some(Quote::AnsiC), '\'')
+                | (Some(Quote::Double), '"') => level.quote = None,
+                (Some(Quote::Single), _) => level.push(c),
+                (_, '\\') => {
+                    let Some(next) = next else {
+                        // At the text's end it joins nothing.
+                        if !last && level.quote != Some(Quote::AnsiC) {
+                            return LineEnd::Joined;
+                        }
+                        break;
+                    };
+                    let kept = level.quote == Some(Quote::Double)
+                        && !matches!(next, '$' | '`' | '"' | '\\');
+                    if kept {
+                        level.push(c);
+                    }
+                    level.push(next);
+                    i += 1;
+                }
+                (Some(Quote::AnsiC), _) => level.push(c),
+                (_, '$') => {
+                    level.push(c);
+                    level.word.built = true;
+                    let in_double = level.quote.is_some()
+                        || matches!(
+                            holds,
+                            Holds::Value {
+                                in_double: true,
+                                ..
+                            }
+                        );
+                    let opens = match next {
+                        Some('(') => Some(Holds::Commands),
+                        Some('{') => Some(Holds::Value {
+                            until: '}',
+                            in_double,
+                        }),
+                        Some('[') => Some(Holds::Value {
+                            until: ']',
+                            in_double,
+                        }),
+                        _ => None,
+                    };
+                    if let Some(opens) = opens {
+                        self.nested.push(Level::new(opens));
+                        i += 1;
+                    } else if next == Some('\'') && !in_double {
+                        level.quote = Some(Quote::AnsiC);
+                        i += 1;
+                    }
+                }
+                (Some(Quote::Double), _) => level.push(c),
+                (None, '\'')
+                    if !matches!(
+                        holds,
+                        Holds::Value {
+                            in_double: true,
+                            ..
+                        }
+                    ) =>
+                {
+                    level.quote = Some(Quote::Single);
+                    level.in_word = true;
+                }
+                (None, '"') => {
+                    level.quote = Some(Quote::Double);
+                    level.in_word = true;
+                }
+                (None, _) => match holds {
+                    Holds::Pattern if c == ')' => {
+                        self.nested.pop();
+                    }
+                    Holds::Header => {
+                        self.nested.pop();
+                        if self.level().end_command(asked) {
+                            return LineEnd::Holds;
+                        }
+                    }
+                    Holds::Value { until, .. } if c == until => {
+                        self.nested.pop();
+                    }
+                    Holds::Pattern | Holds::Value { .. } => {
+                        if c == '(' {
+                            self.nested.push(Level::new(Holds::Pattern));
+                        }
+                    }
+                    Holds::Commands | Holds::Group => {
+                        if c == '#' && !level.in_word {
+                            break;
+                        }
+                        let before = i.checked_sub(1).map(|at| line[at]);
+                        if self.in_a_command(c, before, next) {
+                            return LineEnd::Holds;
+                        }
+                    }
+                },
+            }
+            i += 1;
+        }
+        self.end_line()
+    }
+
+    /// Reads `c`, which no quote holds, among a command's words, and says whether it ends a
+    /// command of which what is asked holds.
+    fn in_a_command(&mut self, c: char, before: Option<char>, next: Option<char>) -> bool {
+        let asked = self.asked;
+        let nested = !self.nested.is_empty();
+        let level = self.level();
+        // A redirection's own `&` and `|` (`2>&1`, `&>f`, `>|f`) part nothing.
+        let of_a_redirection = match c {
+            '&' => matches!(before, Some('<' | '>')) || next == Some('>'),
+            '|' => before == Some('>'),
+            _ => false,
+        };
+        if c == ')' {
+            level.end_word();
+        }
+        match c {
+            _ if c.is_whitespace() => level.end_word(),
+            ';' | '|' | '&' if !of_a_redirection => {
+                // `|&` is one pipe.
+                let of_a_pipe = c == '&' && before == Some('|') && level.piped;
+                let holds = level.end_command(asked);
+                level.piped = of_a_pipe || (c == '|' && next != Some('|') && before != Some('|'));
+                return holds;
+            }
+            '(' if level.in_word => {
+                let glued = level.word.text.chars().next_back();
+                if matches!(glued, Some('<' | '>' | '=')) {
+                    level.push(c);
+                    self.nested.push(Level::new(Holds::Commands));
+                } else if next == Some(')') {
+                    self.nested.push(Level::new(Holds::Header));
+                } else {
+                    if matches!(glued, Some('@' | '+' | '!' | '?' | '*')) {
+                        level.word.built = true;
+                    } else if level.paren.is_none() {
+                        level.paren = Some(level.word.text.len());
+                    }
+                    self.nested.push(Level::new(Holds::Pattern));
+                }
+            }
+            '(' if nested || !level.command.is_empty() => {
+                let mut group = Level::new(Holds::Group);
+                group.piped = level.piped && level.command.is_empty();
+                self.nested.push(group);
+            }
+            // A group that starts a command: a pipe before it feeds the group's first command.
+            '(' => {}
+            ')' if nested && level.cases == 0 => {
+                let holds = level.end_command(asked);
+                let group = level.holds == Holds::Group;
+                self.nested.pop();
+                let level = self.level();
+                if !group {
+                    return holds;
+                }
+                if !level.leads
+                    && next.is_some_and(|n| !n.is_whitespace() && !";|&()<>".contains(n))
+                {
+                    // zsh's `(g)it`: a pattern that starts with its paren.
+                    level.paren = Some(0);
+                    level.in_word = true;
+                    return holds;
+                }
+                return level.end_command(asked) || holds;
+            }
+            ')' => return level.end_command(asked),
+            _ => {
+                // A redirection glued to a word (`timeout>f`) is a word of its own.
+                let operator = |c: char| c.is_ascii_digit() || "<>&|!".contains(c);
+                if matches!(c, '<' | '>') && !level.word.text.chars().all(operator) {
+                    level.end_word();
+                }
+                level.word.built |= matches!(c, '*' | '?' | '[')
+                    || (c == '{' && next.is_some_and(|n| !n.is_whitespace() && n != '}'));
+                level.push(c);
+            }
+        }
+        false
+    }
+
+    /// Ends the line, which no backslash joins to the next one.
+    fn end_line(&mut self) -> LineEnd {
+        let asked = self.asked;
+        // No line end stands in a pattern's parens, so there is no pattern, nor in a group past a
+        // command's first word.
+        while self.level().quote.is_none() {
+            let holds = self.level().holds;
+            match holds {
+                Holds::Pattern | Holds::Header => {
+                    self.nested.pop();
+                    self.level().paren = None;
+                }
+                Holds::Group if self.nested.len() == 1 => {
+                    if self.level().end_command(asked) {
+                        return LineEnd::Holds;
+                    }
+                    self.nested.pop();
+                }
+                _ => break,
+            }
+        }
+        let nested = !self.nested.is_empty();
+        let level = self.level();
+        if level.quote.is_some() || matches!(level.holds, Holds::Value { .. }) {
+            level.push('\n');
+            return LineEnd::GoesOn;
+        }
+        level.end_word();
+        // The program a pipe feeds may stand on the next line.
+        if level.piped && level.command.is_empty() {
+            return LineEnd::GoesOn;
+        }
+        if level.end_command(asked) {
+            LineEnd::Holds
+        } else if nested {
+            LineEnd::GoesOn
+        } else {
+            LineEnd::Ends
+        }
+    }
 }
 
 /// The words that hand a shell a text, or name a program's text for later
@@ -879,60 +1396,165 @@ const HANDS_A_SHELL: [&str; 16] = [
 ];
 
 /// The words after which a command's program is the next word ([`builds_a_program_unspelled`]).
-const BEFORE_A_PROGRAM: [&str; 11] = [
-    "if", "then", "else", "elif", "do", "while", "until", "time", "!", "{", "coproc",
+/// `time` is none: it takes options of its own, and [`is_wrapper`] reads them.
+const BEFORE_A_PROGRAM: [&str; 10] = [
+    "if", "then", "else", "elif", "do", "while", "until", "!", "{", "coproc",
 ];
 
-/// Whether a word the shell builds may be the program of `command`, the words of one command
-/// ([`builds_a_program_unspelled`]).
-fn a_program_built_in(command: &[String], depth: usize) -> bool {
-    let mut k = 0;
-    while let Some(word) = command.get(k) {
-        if BEFORE_A_PROGRAM.contains(&word.as_str()) || is_a_bare_assignment(word) {
-            k += 1;
-        } else if let Some(target) = redirection_target(word) {
-            k += if target.is_empty() { 2 } else { 1 };
-        } else {
-            break;
-        }
-    }
-    let Some(program) = command.get(k) else {
-        return false;
-    };
-    let rest = &command[k..];
-    let built = |word: &String| builds_a_name(word);
-    if built(program) {
-        return true;
-    }
-    let base = program.replace(['\'', '"', '\\'], "");
-    let base = base.rsplit('/').next().unwrap_or_default();
-    if HANDS_A_SHELL.contains(&base) {
-        return rest[1..].iter().any(built);
-    }
-    if base == "find" {
-        let after_exec = rest
-            .iter()
-            .skip_while(|word| !matches!(word.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
-        return after_exec.skip(1).any(built);
-    }
-    if is_wrapper(base) {
-        let it = split_env_chdir(rest);
-        let walked = !it.unplaced && !it.too_deep && depth < MAX_PROGRAM_DEPTH;
-        return match it.argv.first() {
-            Some(program) if walked && it.argv.len() < rest.len() => {
-                built(program) || a_program_built_in(&it.argv, depth + 1)
-            }
-            _ => rest[1..].iter().any(built),
-        };
-    }
-    false
+/// The words past which a compound command, or the command after a test, starts inside one
+/// command: `coproc X {`, zsh's `} always {` and `if [[ … ]] cmd`.
+const STARTS_A_COMMAND: [&str; 3] = ["{", "}", "]]"];
+
+/// Whether `word` may stand in front of a command's program and take no word of its own.
+fn is_before_a_program(word: &str) -> bool {
+    BEFORE_A_PROGRAM.contains(&word) || is_a_bare_assignment(word)
 }
 
-/// How many prefixes deep [`a_program_built_in`] reads a program; past them, any word may be it.
+/// Whether zsh may match a program that runs git, or runs another program, with `word`, a pattern
+/// whose first bare paren stands at `paren`: it names a path, or what stands before the paren
+/// starts such a program's name. `print(x)`, a call in some other language, does neither: it can
+/// only match a program that is let through where it is named plainly.
+fn a_pattern_may_name_a_program(word: &str, paren: usize) -> bool {
+    let starts = word.get(..paren).unwrap_or_default().to_lowercase();
+    word.contains('/')
+        || ["git", "find", "xargs"]
+            .iter()
+            .chain(&HANDS_A_SHELL)
+            .chain(&WRAPPERS)
+            .any(|program| program.starts_with(&starts))
+}
+
+/// Whether a word the shell builds may be a program of `command`, the words of one command
+/// ([`builds_a_program_unspelled`]): of the command itself, or of one a word of
+/// [`STARTS_A_COMMAND`] starts in it; with its redirections, and without them, as one may stand
+/// between a prefix's own words.
+fn a_command_builds_a_program(command: &[Word]) -> bool {
+    let built = |command: &[&Word]| match program_of(command, 0) {
+        Program::None => false,
+        Program::AnyOf(words) => words.iter().any(|word| word.built_in_a_text()),
+        Program::At(words) => {
+            let base = words[0].program();
+            let mut text = words[1..].iter();
+            let past_exec = base == "find"
+                && text.any(|w| matches!(w.text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
+            words[0].built
+                || ((past_exec || HANDS_A_SHELL.contains(&base.as_str()))
+                    && text.any(|word| word.built_in_a_text()))
+        }
+    };
+    let read = |command: &[&Word]| {
+        let bare = past_redirections(command);
+        // [`split_env_chdir`] reads past `exec` and `function` behind a `time`, which hand a shell
+        // the words after them.
+        let timed = words_before_a_program(command, true);
+        built(command)
+            || (bare.len() < command.len() && built(&bare))
+            || (timed > words_before_a_program(command, false) && built(&command[timed..]))
+    };
+    let command: Vec<&Word> = command.iter().collect();
+    let starts = |word: &&Word| STARTS_A_COMMAND.contains(&word.text.as_str());
+    read(&command) || (command.iter().any(starts) && command.split(starts).any(read))
+}
+
+/// Whether the program of `command` may be a shell, or a word that hands one a text.
+fn may_run_a_shell(command: &[Word]) -> bool {
+    let command: Vec<&Word> = command.iter().collect();
+    let a_shell = |word: &&Word| HANDS_A_SHELL.contains(&word.program().as_str());
+    match program_of(&past_redirections(&command), 0) {
+        Program::None => false,
+        Program::At(words) => a_shell(&words[0]),
+        Program::AnyOf(words) => words.iter().any(a_shell),
+    }
+}
+
+/// `command` without its redirections and their targets.
+fn past_redirections<'a>(command: &[&'a Word]) -> Vec<&'a Word> {
+    let mut target_next = false;
+    command
+        .iter()
+        .copied()
+        .filter(|word| {
+            let target = redirection_target(&word.text);
+            let a_target = std::mem::take(&mut target_next);
+            target_next = target == Some("");
+            !a_target && target.is_none()
+        })
+        .collect()
+}
+
+/// Where the program of a command stands ([`program_of`]).
+enum Program<'c, 'w> {
+    /// It has none.
+    None,
+    /// It is the first of these words, and the others are its own.
+    At(&'c [&'w Word]),
+    /// Any of these may be it.
+    AnyOf(&'c [&'w Word]),
+}
+
+/// Where the program of `command` stands: past its assignments, redirections and keywords, and
+/// past each prefix's own words ([`builds_a_program_unspelled`]).
+fn program_of<'c, 'w>(command: &'c [&'w Word], depth: usize) -> Program<'c, 'w> {
+    let k = words_before_a_program(command, false);
+    let rest = command.get(k..).unwrap_or_default();
+    let Some(program) = rest.first() else {
+        return Program::None;
+    };
+    let base = program.program();
+    if program.built || HANDS_A_SHELL.contains(&base.as_str()) || !is_wrapper(&base) {
+        return Program::At(rest);
+    }
+    let words: Vec<String> = rest.iter().map(|word| word.text.clone()).collect();
+    let it = split_env_chdir(&words);
+    let walked = !it.unplaced && !it.too_deep && depth < MAX_PROGRAM_DEPTH;
+    if walked && !it.argv.is_empty() && it.argv.len() < words.len() && words.ends_with(&it.argv) {
+        let past = &rest[words.len() - it.argv.len()..];
+        if past[0].built {
+            return Program::At(past);
+        }
+        return program_of(past, depth + 1);
+    }
+    Program::AnyOf(&rest[1..])
+}
+
+/// How many words of `command` stand before its program: its assignments, its redirections, each
+/// with its target, and its keywords, `time` among them where `past_time`.
+fn words_before_a_program(command: &[&Word], past_time: bool) -> usize {
+    let mut k = 0;
+    while let Some(word) = command.get(k) {
+        let text = word.text.as_str();
+        k += if is_before_a_program(text) {
+            1 + usize::from(text == "coproc" && names_a_coproc(&command[k..]))
+        } else if let Some(target) = redirection_target(text) {
+            if target.is_empty() { 2 } else { 1 }
+        } else if past_time && text == "time" {
+            1
+        } else {
+            break;
+        };
+    }
+    k.min(command.len())
+}
+
+/// Whether `words`, from a `coproc`, name it before a compound command (`coproc X {`).
+fn names_a_coproc(words: &[&Word]) -> bool {
+    let compound = |k: usize| {
+        words
+            .get(k)
+            .is_some_and(|word| COPROC_COMPOUND.contains(&word.text.as_str()))
+    };
+    let a_name = |name: &&Word| {
+        let base = name.program();
+        !name.built && !HANDS_A_SHELL.contains(&base.as_str()) && !is_wrapper(&base)
+    };
+    words.get(1).is_some_and(a_name) && !compound(1) && compound(2)
+}
+
+/// How many prefixes deep [`program_of`] reads a program; past them, any word may be it.
 const MAX_PROGRAM_DEPTH: usize = 8;
 
 /// Whether the shell builds `word` from something no letter of it spells: a parameter, an ANSI-C
-/// quotation, or what [`builds_a_word_unspelled`] reads ([`a_program_built_in`]). A `[`, `[[` or
+/// quotation, or what [`builds_a_word_unspelled`] reads ([`Word::as_written`]). A `[`, `[[` or
 /// `{` alone is a command, no pattern.
 fn builds_a_name(word: &str) -> bool {
     !matches!(word, "[" | "[[" | "{" | "}")
@@ -3280,6 +3902,151 @@ mod tests {
             "git log --format=%H -- \"$f\"",
         ] {
             assert!(!builds_a_program_unspelled(cmd), "{cmd:?}");
+        }
+    }
+
+    /// #10548: a program built past a quoted value, a continuation, a prefix's option, a later
+    /// compound command or by zsh's bare parens.
+    #[test]
+    fn a_program_the_shell_builds_is_read_as_a_shell_quotes_the_text() {
+        for cmd in [
+            "x='a b' g{i,}t push",
+            "x=a\\ b g{i,}t push",
+            "x='a\nb' g{i,}t push",
+            "it's; x='a b' g{i,}t push\nx='a b' g{i,}t push",
+            "env X=\"a b\" g{i,}t push",
+            "> \"a b\" /opt/bin/gi? push",
+            "timeout \"5\" g{i,}t push",
+            "timeout>f 5 g{i,}t push",
+            "x=1 >&2 y='a b' g{i,}t push",
+            "x=\"$(a \"b c\")\" g{i,}t push",
+            "x=\"$(case y in y) a \"b c\";; esac)\" g{i,}t push",
+            "a \"$(x='b c' g{i,}t push)\"",
+            "x=${y:-a b} g{i,}t push",
+            "x=\"${y:-it's}\" z='a b' g{i,}t push",
+            "x=$[1 + 2] g{i,}t push",
+            "x=$'a\\' b' g{i,}t push",
+            "f() x='a b' g{i,}t push",
+            "timeout \\\n5 g{i,}t push",
+            "# a \\\ntimeout \\\n5 g{i,}t push",
+            "echo y \\\\\ntimeout \\\n5 g{i,}t push",
+            "find . \\\n-exec g{i,}t push \\;",
+            "time -p g{i,}t push",
+            "time exec a g{i,}t",
+            "time function f g{i,}t",
+            "sudo >g{i,}t a",
+            "coproc X { g{i,}t push; }",
+            "coproc X while g{i,}t push; do :; done",
+            "{ :; } always { g{i,}t push; }",
+            "if [[ -n 1 ]] g{i,}t push",
+            "/opt/bin/g(i)t push",
+            "/opt/(b)in/g(i)t push",
+            "g(i|x y)t push",
+            "timeout 5 (g)it push",
+        ] {
+            assert!(builds_a_program_unspelled(cmd), "{cmd:?}");
+        }
+        for cmd in [
+            "x='a b' ls *.rs",
+            "echo 'a {b,c}\nc d*'",
+            "it's a {b,c}",
+            "timeout \\\n5 ls *.rs",
+            "time -p ls *.rs",
+            "print(x)",
+            "a | sh",
+            "for x (a b) ls *.rs",
+            "a=(b c) ls *.rs",
+        ] {
+            assert!(!builds_a_program_unspelled(cmd), "{cmd:?}");
+        }
+    }
+
+    /// #10548: a shell that reads its script from a pipe, a file or another program.
+    #[test]
+    fn a_shell_that_reads_its_script_from_elsewhere_is_read() {
+        for cmd in [
+            "a | sh",
+            "a | (sh)",
+            "a |& x='b c' sudo -u y /bin/bash -s",
+            "a |\nsh",
+            "a | \\\nsh",
+            "x=\"$(a 'b c' | sh)\"",
+            "sh < f",
+            "bash 0<f",
+            "bash <(a)",
+            ". <(a)",
+        ] {
+            assert!(hands_a_shell_a_script_unread(cmd), "{cmd:?}");
+        }
+        for cmd in [
+            "a || sh x",
+            "a | sort",
+            "bash x.sh",
+            "echo 'a | sh'",
+            "a < f; sh x",
+        ] {
+            assert!(!hands_a_shell_a_script_unread(cmd), "{cmd:?}");
+        }
+    }
+
+    /// #10548: zsh's bare parens and a word split by a continuation build a word; a paren that
+    /// opens a group, a substitution, an array or a function's body builds none.
+    #[test]
+    fn a_word_is_built_by_bare_parens_and_across_a_continuation() {
+        for cmd in [
+            "gh pr m(e)rge",
+            "gh pr (m)erge",
+            "gh pr (m)'erge'",
+            "gh release create(N)",
+            "gh pr $\\\n1",
+            "gh pr m@\\\n(e)rge",
+            "gh pr m\\\n(e)rge",
+        ] {
+            assert!(builds_a_word_unspelled(cmd), "{cmd:?}");
+        }
+        for cmd in [
+            "f() { a; }",
+            "(a; b) && c",
+            "x=$(a) y=(b c)",
+            "a <(b) >(c)",
+            "find . \\( -name a \\) -print",
+            "echo '(a)' \"(b)\"",
+        ] {
+            assert!(!builds_a_word_unspelled(cmd), "{cmd:?}");
+        }
+    }
+
+    /// #10548: the reading of quotes stays linear in the text, however many readings it opens.
+    #[test]
+    fn a_program_the_shell_builds_is_read_in_time_linear_in_the_text() {
+        use std::time::{Duration, Instant};
+        for line in [
+            "2> f timeout -k 1 5 x -b \"a b c\" y z;nice -n 5 q r 'o p' \\\\ u\n",
+            "timeout 5 nice -n 5 env a=b \"c d\" ",
+            "a \\\n",
+            "a' \\\n",
+            "'\"'\n",
+            "foo(bar) (a b) ",
+            "x=1 { ",
+            "a( ",
+        ] {
+            let least = |times: usize| {
+                (0..3)
+                    .map(|_| {
+                        let cmd = line.repeat(times * 16_384 / line.len());
+                        let began = Instant::now();
+                        std::hint::black_box(builds_a_program_unspelled(&cmd));
+                        std::hint::black_box(builds_a_word_unspelled(&cmd));
+                        began.elapsed()
+                    })
+                    .min()
+                    .expect("three runs")
+            };
+            let (one, four) = (least(1), least(4));
+            assert!(
+                four < one * 10 + Duration::from_millis(50),
+                "4x of {line:?} took {four:?}, 1x took {one:?}: more than linear"
+            );
         }
     }
 }

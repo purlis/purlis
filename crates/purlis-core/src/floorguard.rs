@@ -1360,7 +1360,8 @@ const LINES_UNPLACED: &str = "A quote in it is never closed, or it ends in a bac
 /// places every line, the floor reads the text so placed ([`Unplaced::ReadAs`]). Where it can't,
 /// a text of which the shell may build a word that no letter in it spells
 /// ([`shellwrap::builds_a_word_unspelled`]) is refused whatever it names: such spellings can't be
-/// listed, so none is looked for.
+/// listed, so none is looked for. So is one that hands a shell a script none of its words spell
+/// ([`shellwrap::hands_a_shell_a_script_unread`], #10548), as in a text that lexes.
 ///
 /// **An accepted limit** (#10036): a command whose every word is a variable (`$cmd $args`) is
 /// let through where nothing else in the text names a held command. Refusing it would refuse
@@ -1371,7 +1372,10 @@ fn lines_unplaced(cmd: &str, runs: &str, as_written: bool) -> Unplaced {
         return Unplaced::No;
     }
     let named = may_name_a_held_verb(cmd, as_written);
-    if !named && !shellwrap::builds_a_word_unspelled(cmd) {
+    if !named
+        && !shellwrap::builds_a_word_unspelled(cmd)
+        && !shellwrap::hands_a_shell_a_script_unread(cmd)
+    {
         return Unplaced::No;
     }
     let unlexed = |runs: &str| shellseg::lex(&shellseg::unbacktick(runs)).is_err();
