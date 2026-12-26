@@ -2224,9 +2224,16 @@ fn a_chat_on_a_native_host_finds_its_projects_declared_tools_before_the_machines
     let homes = homes.canonicalize().expect("made before the chat starts");
     let node = on_its_path(&launch, "node");
     assert!(node.starts_with(&homes), "{}", node.display());
-    let data = set(&launch, "MISE_DATA_DIR").expect("mise's folder");
-    assert!(Path::new(&data).starts_with(&homes), "{data}");
-    let mise = Path::new(&data).parent().unwrap().display().to_string();
+    // mise's variables are the stand-in's own, never the whole chat's.
+    assert_eq!(set(&launch, "MISE_DATA_DIR"), None);
+    let node = fs::read_to_string(node.join("node")).unwrap();
+    let data = node
+        .lines()
+        .find_map(|line| line.strip_prefix("MISE_DATA_DIR='"))
+        .and_then(|line| line.strip_suffix('\''))
+        .expect("mise's folder");
+    assert!(Path::new(data).starts_with(&homes), "{data}");
+    let mise = Path::new(data).parent().unwrap().display().to_string();
     assert!(
         words(&launch)
             .join(" ")

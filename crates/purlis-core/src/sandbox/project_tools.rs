@@ -81,11 +81,11 @@ pub enum WhyNot {
     WrittenByOthers(PathBuf),
     /// The mise there, or its folder, is another account's, and not root's.
     AnothersAccount(PathBuf),
-    /// The machine is a Mac, where purlis runs no mise yet.
+    /// The machine is a Mac, where purlis runs no mise (#10544).
     Mac,
     /// The chat's persona has a name no folder may have.
     NoFolder,
-    /// A chat in the basic sandbox has no cache home on Linux (#10320).
+    /// A chat in the basic sandbox has no cache home (#10320).
     Floor,
     /// The project's sandbox does not have the package registries preset on.
     NoRegistries,
@@ -98,7 +98,7 @@ pub struct ProjectTools {
     pub bin: PathBuf,
     /// Each stand-in's name and text.
     pub stand_ins: Vec<(String, String)>,
-    /// The variables that point mise at the project's folders. Empty where mise is not used.
+    /// What each stand-in tells mise, to point it at the project's folders. Empty without mise.
     pub env: Vec<(String, String)>,
 }
 
@@ -309,7 +309,7 @@ impl WhyNot {
                 );
             }
             Self::Mac => {
-                "purlis does not install a project's tools on a Mac yet. Install them on this one \
+                "purlis installs no project's tools on a Mac. Install them on this one \
                  yourself"
             }
             Self::NoFolder => {
@@ -361,13 +361,113 @@ const TOLD: &str = "purlis-project-tools.told";
 /// install runs a command of its own must not wait on itself.
 const INSTALLING: &str = "PURLIS_MISE_INSTALLING";
 
+/// The variables that turn mise's own installing off, for what a stand-in asks of it.
+const NO_INSTALLS: [&str; 3] = [
+    "MISE_AUTO_INSTALL",
+    "MISE_EXEC_AUTO_INSTALL",
+    "MISE_NOT_FOUND_AUTO_INSTALL",
+];
+
+/// The folder, in a persona's mise cache, of the package caches its installs use.
+const INSTALL_CACHES: &str = "installs";
+
+/// The mise a chat's stand-ins run, and what they tell it.
+struct Mise<'a> {
+    /// Its program.
+    program: &'a Path,
+    /// The project's folder, as the kernel names it.
+    root: PathBuf,
+    /// The variables that point it at purlis's folders.
+    env: &'a [(String, String)],
+    /// The folder its installs keep their package caches in.
+    caches: PathBuf,
+}
+
+impl Mise<'_> {
+    /// The lines that tell mise where its folders are. In the stand-in alone, never on the chat's
+    /// own line: a program the project does not declare may be a stand-in of the machine's own
+    /// mise, which would find none of the person's tools in purlis's folders.
+    fn told(&self) -> String {
+        let quoted = super::tunnel::sh_quoted;
+        let set: String = self
+            .env
+            .iter()
+            .map(|(name, value)| format!("{name}={}\n", quoted(value)))
+            .collect();
+        format!("{set}export {}\n", self.names().join(" "))
+    }
+
+    /// The names of those variables.
+    fn names(&self) -> Vec<&str> {
+        self.env.iter().map(|(name, _)| name.as_str()).collect()
+    }
+
+    /// The lines that find a declaring file that is a link, in the folder `$at` or one above it in
+    /// the project, and then run `then`. mise follows one, and the file it leads to has a name no
+    /// rule holds, so a chat may write what another persona's tools are.
+    fn unlinked(&self, then: &str) -> String {
+        format!(
+            "up=${{at%/}}\n\
+             while [ -n \"$up\" ]; do\n\
+             for file in {}; do\n\
+             if [ -L \"$up/$file\" ]; then\n\
+             echo \"purlis: $up/$file is a link, so purlis does not let mise read it. Put the \
+             file itself there.\" >&2\n\
+             {then}\n\
+             fi\n\
+             done\n\
+             [ \"$up\" != {} ] || break\n\
+             up=${{up%/*}}\n\
+             done\n",
+            DECLARING.join(" "),
+            super::tunnel::sh_quoted(&self.root.display().to_string())
+        )
+    }
+
+    /// The command that installs `tool`, with package caches of its own persona's: what a cache
+    /// holds is built without being checked again, and every persona's chats write the project's
+    /// shared ones ([`super::caches::TOOLS`]). Where crates come from is copied from the file
+    /// purlis wrote in the shared cargo home, which no chat writes.
+    fn install(&self, tool: &str) -> String {
+        let quoted = super::tunnel::sh_quoted;
+        let at = |dir: &str| quoted(&self.caches.join(dir).display().to_string());
+        let (mut set, mut names) = (String::new(), Vec::new());
+        for cache in super::caches::TOOLS {
+            for var in cache.vars {
+                set += &format!("{var}={}\n", at(cache.dir));
+                names.push(*var);
+            }
+        }
+        format!(
+            "(\n\
+             {INSTALLING}=${{{INSTALLING}-|}}{}\n\
+             mkdir -p {cargo}\n\
+             cp \"${{CARGO_HOME-}}/config.toml\" {cargo}/config.toml 2>/dev/null\n\
+             {set}export {INSTALLING} {}\n\
+             exec {} install {}\n\
+             ) </dev/null >&2\n",
+            quoted(&format!("{tool}|")),
+            names.join(" "),
+            quoted(&self.program.display().to_string()),
+            quoted(tool),
+            cargo = at("cargo"),
+        )
+    }
+}
+
 /// **The stand-in for `command`, in the folder `bin`**: with mise, the program mise names for
 /// `command`, through `mise exec`, installed first where it is missing; without, a word of why the
 /// first time, and the machine's own.
 ///
 /// **The machine's own is the first on the `PATH` outside `bin`**, run by its path, so the stand-in
 /// is never found again. The `PATH` is left as it is: what a command starts by name finds the
-/// project's tools too.
+/// project's tools too. But one that is a version manager's stand-in itself (in a folder `shims`)
+/// looks on the `PATH` where it has no version, so it is given one without `bin`.
+///
+/// **What mise is told is told to mise alone** ([`Mise::told`]): neither the program that is run nor
+/// the machine's own sees it. `mise exec` puts the tools of this folder first on the `PATH`, and
+/// what was first to the end of `bin` is put before them again, so a command started in another
+/// folder is that folder's.
 ///
 /// **It asks whether it could write itself**: no chat can, so one that can is outside the sandbox,
 /// where nothing of the repository's may run, and it runs the machine's own. The file is opened to
@@ -379,7 +479,8 @@ const INSTALLING: &str = "PURLIS_MISE_INSTALLING";
 ///
 /// **mise is asked only in a folder that declares the tool, or below one** (`tools`, as purlis read
 /// the files at the chat's start), by the folder's real path: a chat may write a `mise.toml` where
-/// cargo and mise unpack, and put a link to it in place of a folder of the project's.
+/// cargo and mise unpack, and put a link to it in place of a folder of the project's. Nor is it
+/// asked where a declaring file is a link ([`Mise::unlinked`]).
 ///
 /// **Only the tool that has `command` is installed**: a bare `mise install` stops at the first
 /// declared tool that cannot be had, and `mise exec` would try that one again before every command,
@@ -392,7 +493,7 @@ fn stand_in(
     tools: &Tools,
     bin: &Path,
     harness: &str,
-    mise: Result<&Path, &WhyNot>,
+    mise: Result<&Mise<'_>, &WhyNot>,
 ) -> String {
     let quoted = |path: &Path| super::tunnel::sh_quoted(&path.display().to_string());
     let once = |why: &WhyNot| {
@@ -410,13 +511,30 @@ fn stand_in(
             ))
         )
     };
+    // Unset where a stand-in that ran this one set them.
+    let untold = mise.map_or_else(
+        |_| String::new(),
+        |mise| {
+            let data = mise.env.iter().find(|(name, _)| name == "MISE_DATA_DIR");
+            data.map_or_else(String::new, |(name, value)| {
+                format!(
+                    "[ \"${{{name}-}}\" != {} ] || unset {} {}\n",
+                    super::tunnel::sh_quoted(value),
+                    mise.names().join(" "),
+                    NO_INSTALLS.join(" ")
+                )
+            })
+        },
+    );
     let runs = match mise {
         Ok(mise) => {
-            let program = quoted(mise);
+            let program = quoted(mise.program);
+            let told = mise.told();
             // Gone while the chat runs, as a package manager's upgrade takes a version's folder.
             let gone = format!("if [ ! -x {program} ]; then\n{}fi\n", once(&WhyNot::NoMise));
             if command == MISE {
-                format!("{gone}exec {program} \"$@\"\n")
+                let unlinked = mise.unlinked("exit 1");
+                format!("at=$(pwd -P)/\n{gone}{unlinked}{told}exec {program} \"$@\"\n")
             } else {
                 // As a `case` matches `$at`, which ends in a slash: a folder and all below it.
                 let below = |folders: &BTreeSet<PathBuf>| {
@@ -431,11 +549,9 @@ fn stand_in(
                     .iter()
                     .map(|(tool, folders)| {
                         format!(
-                            "case $at in {}) {INSTALLING}=${{{INSTALLING}-|}}{} \
-                             {program} install {} </dev/null >&2 ;; esac\n",
+                            "case $at in {})\n{};;\nesac\n",
                             below(folders),
-                            super::tunnel::sh_quoted(&format!("{tool}|")),
-                            super::tunnel::sh_quoted(tool)
+                            mise.install(tool)
                         )
                     })
                     .collect();
@@ -444,13 +560,21 @@ fn stand_in(
                     .map(|tool| format!("*{}*", super::tunnel::sh_quoted(&format!("|{tool}|"))))
                     .collect();
                 let installing = installing.join("|");
+                // Run by a shell of its own, after mise set the `PATH` and before the program.
+                let last = super::tunnel::sh_quoted(&format!(
+                    "PATH=$0:$PATH; export PATH; unset {} {}; exec \"$@\"",
+                    mise.names().join(" "),
+                    NO_INSTALLS.join(" ")
+                ));
                 format!(
                     "at=$(pwd -P)/\n\
                      case $at in {anywhere}) ;; *) machines \"$@\" ;; esac\n\
                      case ${{{INSTALLING}-}} in {installing}) machines \"$@\" ;; esac\n\
                      {gone}\
-                     MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 MISE_NOT_FOUND_AUTO_INSTALL=0\n\
-                     export MISE_AUTO_INSTALL MISE_EXEC_AUTO_INSTALL MISE_NOT_FOUND_AUTO_INSTALL\n\
+                     {unlinked}\
+                     {told}\
+                     {}=0\n\
+                     export {}\n\
                      found=$({program} which {command} 2>/dev/null) || found=\n\
                      if [ -z \"$found\" ]; then\n\
                      {installs}\
@@ -460,11 +584,16 @@ fn stand_in(
                      echo {} >&2\n\
                      machines \"$@\"\n\
                      fi\n\
-                     exec {program} exec -- \"$found\" \"$@\"\n",
+                     first=$here\n\
+                     case :$PATH: in *\":$here:\"*) first=${{PATH%%\"$here\"*}}$here ;; esac\n\
+                     exec {program} exec -- /bin/sh -c {last} \"$first\" \"$found\" \"$@\"\n",
+                    NO_INSTALLS.join("=0 "),
+                    NO_INSTALLS.join(" "),
                     super::tunnel::sh_quoted(&format!(
                         "purlis: mise could not install the {command} this project declares, so \
                          this is the machine's own, which may be another version."
                     )),
+                    unlinked = mise.unlinked("machines \"$@\""),
                 )
             }
         }
@@ -480,10 +609,21 @@ fn stand_in(
          while [ -z \"$own\" ] && [ -n \"$rest\" ]; do\n\
          dir=${{rest%%:*}}\n\
          rest=${{rest#*:}}\n\
-         [ -z \"$dir\" ] || [ \"$dir\" = \"$here\" ] || [ ! -f \"$dir/{command}\" ] ||\n\
+         [ -z \"$dir\" ] || [ \"$dir\" -ef \"$here\" ] || [ ! -f \"$dir/{command}\" ] ||\n\
          [ ! -x \"$dir/{command}\" ] || own=$dir/{command}\n\
          done\n\
          machines() {{\n\
+         {untold}\
+         case $own in */shims/*)\n\
+         rest=$PATH:\n\
+         PATH=\n\
+         while [ -n \"$rest\" ]; do\n\
+         dir=${{rest%%:*}}\n\
+         rest=${{rest#*:}}\n\
+         [ -z \"$dir\" ] || [ \"$dir\" -ef \"$here\" ] || PATH=${{PATH:+$PATH:}}$dir\n\
+         done\n\
+         export PATH ;;\n\
+         esac\n\
          [ -z \"$own\" ] || exec \"$own\" \"$@\"\n\
          echo '{command}: not found' >&2\n\
          exit 127\n\
@@ -502,6 +642,49 @@ fn stand_in(
     )
 }
 
+/// The variables that point mise at `dir`, the folder of a chat's persona, and at purlis's empty
+/// config in `ours`, for the project at `root`.
+fn told(ours: &Path, root: &Path, dir: &Path) -> Vec<(String, String)> {
+    let root = super::real(root);
+    let mut env: Vec<(&str, PathBuf)> = vec![
+        ("MISE_DATA_DIR", dir.join("data")),
+        ("MISE_CACHE_DIR", dir.join("cache")),
+        ("MISE_STATE_DIR", dir.join("state")),
+        ("MISE_CONFIG_DIR", ours.join(CONFIG)),
+        // The project's own files are read without a question, which no chat could answer: they run
+        // only inside its sandbox, as its other code does.
+        ("MISE_TRUSTED_CONFIG_PATHS", root.clone()),
+    ];
+    // And none above the project is looked for.
+    env.extend(
+        root.parent()
+            .map(|above| ("MISE_CEILING_PATHS", above.to_path_buf())),
+    );
+    let configs = DECLARING.iter().filter(|name| **name != TOOL_VERSIONS);
+    env.into_iter()
+        .map(|(name, value)| (name.to_owned(), value.display().to_string()))
+        .chain([
+            ("MISE_YES".to_owned(), "1".to_owned()),
+            // Versions are looked up where the tool itself is had, never at mise's own host, which
+            // nobody was told of.
+            ("MISE_USE_VERSIONS_HOST".to_owned(), "0".to_owned()),
+            // No config but what a chat cannot write, under whatever other name mise knows one; nor
+            // a lock file, which says where a tool is downloaded from.
+            (
+                "MISE_OVERRIDE_CONFIG_FILENAMES".to_owned(),
+                configs.copied().collect::<Vec<_>>().join(":"),
+            ),
+            (
+                "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES".to_owned(),
+                TOOL_VERSIONS.to_owned(),
+            ),
+            ("MISE_LOCKFILE".to_owned(), "0".to_owned()),
+            // Nor an environment's own config, `mise.<env>.toml`.
+            ("MISE_ENV".to_owned(), String::new()),
+        ])
+        .collect()
+}
+
 impl ProjectTools {
     /// The stand-ins for `declared` in the cache home `home` of the project at `root`, run through
     /// `mise`, a program and the folder it installs in for the chat, or, where there is none to run,
@@ -515,6 +698,13 @@ impl ProjectTools {
     ) -> Self {
         let harness = harness_pattern(program);
         let ours = home.join(OURS);
+        let env = mise.map_or_else(|_| Vec::new(), |(_, dir)| told(&ours, root, dir));
+        let mise = mise.map(|(program, dir)| Mise {
+            program,
+            root: super::real(root),
+            env: &env,
+            caches: dir.join("cache").join(INSTALL_CACHES),
+        });
         let texts = |bin: &Path| -> Vec<(String, String)> {
             declared
                 .commands
@@ -522,7 +712,13 @@ impl ProjectTools {
                 .map(|(name, tools)| {
                     (
                         name.clone(),
-                        stand_in(name, tools, bin, &harness, mise.map(|(mise, _)| mise)),
+                        stand_in(
+                            name,
+                            tools,
+                            bin,
+                            &harness,
+                            mise.as_ref().map_err(|why| *why),
+                        ),
                     )
                 })
                 .collect()
@@ -535,52 +731,6 @@ impl ProjectTools {
                 all + &name + "\n" + &text
             });
         let bin = ours.join(digest_of(&said));
-        let env = if let Ok((_, dir)) = mise {
-            let root = super::real(root);
-            let mut env: Vec<(&str, PathBuf)> = vec![
-                ("MISE_DATA_DIR", dir.join("data")),
-                ("MISE_CACHE_DIR", dir.join("cache")),
-                ("MISE_STATE_DIR", dir.join("state")),
-                ("MISE_CONFIG_DIR", ours.join(CONFIG)),
-                // The project's own files are read without a question, which no chat could answer:
-                // they run only inside its sandbox, as its other code does.
-                ("MISE_TRUSTED_CONFIG_PATHS", root.clone()),
-            ];
-            // And none above the project is looked for.
-            env.extend(
-                root.parent()
-                    .map(|above| ("MISE_CEILING_PATHS", above.to_path_buf())),
-            );
-            env.into_iter()
-                .map(|(name, value)| (name.to_owned(), value.display().to_string()))
-                .chain([
-                    ("MISE_YES".to_owned(), "1".to_owned()),
-                    // Versions are looked up where the tool itself is had, never at mise's own
-                    // host, which nobody was told of.
-                    ("MISE_USE_VERSIONS_HOST".to_owned(), "0".to_owned()),
-                    // No config but what a chat cannot write, under whatever other name mise knows
-                    // one; nor a lock file, which says where a tool is downloaded from.
-                    (
-                        "MISE_OVERRIDE_CONFIG_FILENAMES".to_owned(),
-                        DECLARING
-                            .iter()
-                            .filter(|name| **name != TOOL_VERSIONS)
-                            .copied()
-                            .collect::<Vec<_>>()
-                            .join(":"),
-                    ),
-                    (
-                        "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES".to_owned(),
-                        TOOL_VERSIONS.to_owned(),
-                    ),
-                    ("MISE_LOCKFILE".to_owned(), "0".to_owned()),
-                    // Nor an environment's own config, `mise.<env>.toml`.
-                    ("MISE_ENV".to_owned(), String::new()),
-                ])
-                .collect()
-        } else {
-            Vec::new()
-        };
         Self {
             stand_ins: texts(&bin),
             bin,
@@ -621,11 +771,9 @@ impl ProjectTools {
         Ok(())
     }
 
-    /// Adds the stand-ins to a chat's line: mise's variables, and their folder on the `PATH` after
+    /// Adds the stand-ins to a chat's line: their folder, on the `PATH` after
     /// what purlis already puts first there (the persona's tools and the forge route's).
     pub(super) fn arm(&self, env: &mut Vec<(String, String)>) {
-        env.retain(|(key, _)| !self.env.iter().any(|(set, _)| set == key));
-        env.extend(self.env.iter().cloned());
         let first = super::tools::FIRST_ON_PATH;
         let bin = self.bin.display().to_string();
         match env.iter_mut().find(|(key, _)| key == first) {

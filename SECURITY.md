@@ -261,12 +261,14 @@ means.
   project declares, and moves nothing between there and your project; opening an unpacked crate
   there in an editor, or a link to one, trusts what a chat could have written. For a chat your
   desktop runs itself, the Inbox names such a link when the chat's turn ends; for one on a runner or
-  a machine you reach over SSH, nothing names it yet. The project's cargo home is seeded with where
+  a machine you reach over SSH, nothing names it (#10542). The project's cargo home is seeded with where
   your crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
   and a first download in each project. The tools mise installs are kept apart by persona too, so a
-  chat runs none that a chat of another persona could have changed.
+  chat runs none that a chat of another persona could have changed, and each install uses package
+  caches of its persona's own. What an install reads in the project itself, such as an `.npmrc`, is
+  not kept apart.
 - **The certificate check is on unless a project turns it off.** Go programs such as `gh` verify
   a certificate on macOS by asking the system's certificate service (`trustd`), so every
   sandboxed chat may ask it, on every harness, with nothing for anyone to allow (the operator's

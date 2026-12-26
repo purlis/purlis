@@ -4796,16 +4796,14 @@ impl Compiled {
         }
         Self {
             level: Level::Floor,
-            // And on Linux every project's cache home, which a chat at the floor is given none of:
-            // a chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            // And every project's cache home, which a chat at the floor is given none of. On Linux a
+            // chat at the full sandbox may write a later-code name where cargo unpacks
+            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320). And
+            // the stand-ins for a project's tools are there, on the `PATH` of a harness that a Mac
+            // runs outside its sandbox ([`project_tools`], #10270).
             held: floor_held(root, machine, &writable)
                 .into_iter()
-                .chain(
-                    caches::homes(machine)
-                        .filter(|_| machine.os == Os::Linux)
-                        .map(|homes| real(&homes)),
-                )
+                .chain(caches::homes(machine).map(|homes| real(&homes)))
                 .collect(),
             widened,
             denied,

@@ -48,6 +48,16 @@ impl Host {
             std::fs::create_dir_all(folder).expect("a folder");
         }
         mode(&host.installed.join("bin"), 0o755);
+        // What a stand-in itself runs, and a fake mise: every machine has them.
+        for name in ["mkdir", "cp", "cat", "env"] {
+            let program = [Path::new("/usr/bin"), Path::new("/bin")]
+                .map(|dir| dir.join(name))
+                .into_iter()
+                .find(|program| program.is_file())
+                .expect("a program every machine has");
+            std::os::unix::fs::symlink(program, host.installed.join("bin").join(name))
+                .expect("a link to it");
+        }
         std::fs::write(host.root().join("charter.toml"), manifest).expect("the project's file");
         host
     }
@@ -260,7 +270,8 @@ fn two_versions_of_purlis_give_a_project_the_same_folder() {
 #[test]
 fn a_declared_tools_commands_run_through_mise_and_an_undeclared_one_is_the_machines() {
     let host = Host::with(FULL);
-    host.installs("mise", "mise");
+    let mise = host.installs("mise", "mise");
+    std::fs::write(&mise, SAYS).unwrap();
     host.installs("node", "host-node");
     host.installs("make", "host-make");
     std::fs::write(
@@ -273,7 +284,7 @@ fn a_declared_tools_commands_run_through_mise_and_an_undeclared_one_is_the_machi
     assert_eq!(commands(&tools), ["corepack", "mise", "node", "npm", "npx"]);
     let (out, err) = said(&host.runs(&tools, "node -e 'a b'; mise ls; make all"));
     assert_eq!(
-        out, "mise:exec -- mise:which node -e a b\nmise:ls\nhost-make:all\n",
+        out, "mise:mise:which node -e a b\nmise:ls\nhost-make:all\n",
         "{err}"
     );
 }
@@ -319,14 +330,14 @@ fn a_tool_installed_with_another_declared_one_has_that_one_installed_first() {
          case $1 in\nwhich) [ -e \"$TMPDIR/has-$2\" ] && echo \"/m/$2\" ;;\n\
          install) case $2 in\nnpm:*) npm install && : >\"$TMPDIR/has-prettier\" ;;\n\
          node) node --test; : >\"$TMPDIR/has-node\"; : >\"$TMPDIR/has-npm\" ;;\nesac ;;\n\
-         exec) echo \"mise:$*\" ;;\nesac\n",
+         exec) shift 6; echo \"mise:$*\" ;;\nesac\n",
     )
     .unwrap();
     host.installs("node", "host-node");
     host.declares("[tools]\nnode = \"24\"\n\"npm:prettier\" = \"3\"\n");
     let tools = held(&host.chat_in(&host.clone_folder()));
     let (out, err) = said(&host.runs(&tools, "prettier ."));
-    assert_eq!(out, "mise:exec -- /m/prettier .\n", "{err}");
+    assert_eq!(out, "mise:/m/prettier .\n", "{err}");
     assert!(err.contains("host-node:--test"), "{err}");
     assert_eq!(
         host.installs_asked(),
@@ -489,6 +500,10 @@ fn a_declared_name_never_stands_in_for_a_shell_git_or_purlis() {
     );
 }
 
+/// A mise that says its words, and of a program it runs only that one's: the shell purlis runs it
+/// with is before those.
+const SAYS: &str = "#!/bin/sh\n[ \"$1\" != exec ] || shift 6\necho \"mise:$*\"\n";
+
 /// A chat whose clone declares Node, on a machine whose own `node` says `host-node` and whose mise
 /// is `script`.
 fn with_a_mise(script: &str) -> (Host, PathBuf, ProjectTools) {
@@ -510,13 +525,10 @@ fn with_a_mise(script: &str) -> (Host, PathBuf, ProjectTools) {
 fn a_missing_tool_is_installed_once_and_then_run() {
     let (host, _, tools) = with_a_mise(
         "#!/bin/sh\ncase $1 in\nwhich) [ -e \"$TMPDIR/installed\" ] && echo \"/m/$2\" ;;\n\
-         install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) echo \"mise:$*\" ;;\nesac\n",
+         install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) shift 6; echo \"mise:$*\" ;;\nesac\n",
     );
     let (out, err) = said(&host.runs(&tools, "node a; node b"));
-    assert_eq!(
-        out, "mise:exec -- /m/node a\nmise:exec -- /m/node b\n",
-        "{err}"
-    );
+    assert_eq!(out, "mise:/m/node a\nmise:/m/node b\n", "{err}");
     assert_eq!(err.matches("installing").count(), 1, "{err}");
 }
 
@@ -545,11 +557,11 @@ fn a_mise_that_goes_while_the_chat_runs_leaves_it_the_machines_own() {
 /// A harness that is a script of Node's is not run on the Node its project declares.
 #[test]
 fn the_harness_itself_runs_on_the_machines_own() {
-    let (host, _, tools) = with_a_mise("#!/bin/sh\necho \"mise:$*\"\n");
+    let (host, _, tools) = with_a_mise(SAYS);
     let line = "node /opt/harness/bin/codex a; node ./codex";
     let (out, err) = said(&host.runs(&tools, line));
     assert_eq!(
-        out, "host-node:/opt/harness/bin/codex a\nmise:exec -- mise:which node ./codex\n",
+        out, "host-node:/opt/harness/bin/codex a\nmise:mise:which node ./codex\n",
         "{err}"
     );
     assert_eq!(harness_pattern("codex"), "*/'codex'");
@@ -688,7 +700,7 @@ const ONE_TOOL_FAILS: &str = "#!/bin/sh\necho \"$*\" >>\"$TMPDIR/calls\"\n\
     for tool; do [ \"$tool\" != broken ] || { echo 'no broken' >&2; exit 1; }\n\
     : >\"$TMPDIR/has-$tool\"; done ;;\n\
     exec) [ \"$MISE_EXEC_AUTO_INSTALL\" = 0 ] || { echo 'exec installs' >&2; exit 1; }\n\
-    echo \"mise:$*\" ;;\nesac\n";
+    shift 6; echo \"mise:$*\" ;;\nesac\n";
 
 /// One declared tool that cannot be had takes none of the others with it.
 #[test]
@@ -702,11 +714,11 @@ fn a_tool_that_cannot_be_installed_leaves_the_others_theirs() {
     let tools = held(&host.chat_in(&host.clone_folder()));
 
     let (out, err) = said(&host.runs(&tools, "node a"));
-    assert_eq!(out, "mise:exec -- /m/node a\n", "{err}");
+    assert_eq!(out, "mise:/m/node a\n", "{err}");
     assert_eq!(err, "", "nothing of the other tool");
 
     let (out, err) = said(&host.runs(&tools, "broken b; node c"));
-    assert_eq!(out, "host-broken:b\nmise:exec -- /m/node c\n", "{err}");
+    assert_eq!(out, "host-broken:b\nmise:/m/node c\n", "{err}");
     assert!(err.contains("no broken") && err.contains("could not install"));
 }
 
@@ -871,4 +883,114 @@ fn stand_ins_no_chat_has_used_for_a_month_are_removed() {
     assert!(tools.bin.join("node").is_file(), "its own, used now");
     let used = std::fs::metadata(&tools.bin).unwrap().modified().unwrap();
     assert!(used.elapsed().unwrap() < std::time::Duration::from_secs(3600));
+}
+
+/// The variables that point mise at purlis's folders are a stand-in's own: a program the project
+/// does not declare may be a stand-in of the machine's own mise, and finds the person's there.
+#[test]
+fn a_program_the_project_does_not_declare_sees_none_of_mises_variables() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\nif [ $1 = which ]; then echo \"${0%/bin/mise}/there\"; exit; fi\n\
+         echo \"data:$MISE_DATA_DIR\"; shift 2; exec \"$@\"\n",
+    );
+    let there = host.installed.join("there");
+    std::fs::write(&there, "#!/bin/sh\necho \"in:$MISE_DATA_DIR\"\n").unwrap();
+    mode(&there, 0o755);
+    let mut env = Vec::new();
+    tools.arm(&mut env);
+    assert!(
+        !env.iter().any(|(name, _)| name.starts_with("MISE_")),
+        "{env:?}"
+    );
+    let (out, err) = said(&host.runs(&tools, "node a"));
+    let ours = host.cache_home().join(DIR).join("full/_none/data");
+    assert_eq!(out, format!("data:{}\nin:\n", ours.display()), "{err}");
+}
+
+/// The machine's own may be a stand-in of a version manager's, which looks on the `PATH` for
+/// another where it has none: it finds no stand-in of purlis's there, and nothing goes round.
+#[test]
+fn a_version_managers_stand_in_never_finds_purlis_s_again() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\nexit 1\n");
+    let shims = host.installed.join("theirs/shims");
+    std::fs::create_dir_all(&shims).unwrap();
+    let shim = shims.join("node");
+    std::fs::write(
+        &shim,
+        "#!/bin/sh\necho \"shim:${MISE_DATA_DIR-none}\"\nPATH=${PATH#*/shims:}\ncommand -v node\n",
+    )
+    .unwrap();
+    mode(&shim, 0o755);
+    // purlis's own folder, spelled another way, is still its own.
+    let line = format!(
+        "PATH='{}/:{}':$PATH; node a",
+        tools.bin.display(),
+        shims.display()
+    );
+    let (out, err) = said(&host.runs(&tools, &line));
+    let machines = host.installed.join("bin/node");
+    assert_eq!(out, format!("shim:none\n{}\n", machines.display()), "{err}");
+}
+
+/// What a declared program starts by name in another folder is that folder's: the stand-ins stay
+/// before what mise puts on the `PATH`, and what purlis puts before them stays first.
+#[test]
+fn the_stand_ins_stay_before_the_folders_mise_adds() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\nif [ $1 = which ]; then echo /bin/sh; exit; fi\n\
+         shift 2; PATH=/mise/node-24/bin:$PATH exec \"$@\"\n",
+    );
+    let (out, err) = said(&host.runs(&tools, "PATH=/persona/bin:$PATH; node -c 'echo \"$PATH\"'"));
+    let first = format!("/persona/bin:{}:/mise/node-24/bin:", tools.bin.display());
+    assert!(out.starts_with(&first), "{out}{err}");
+}
+
+/// An install builds what a package cache holds without checking it, and every persona of the
+/// project writes those: an install has caches of its own persona's.
+#[test]
+fn an_install_uses_no_cache_another_persona_writes() {
+    let (host, _, _) = with_a_mise("#!/bin/sh\n");
+    std::fs::write(
+        host.installed.join("bin/mise"),
+        "#!/bin/sh\nif [ $1 = install ]; then env >\"$TMPDIR/env\"; cat \"$CARGO_HOME/config.toml\" \
+         >\"$TMPDIR/config\"; fi\nexit 1\n",
+    )
+    .unwrap();
+    let tools = held(&host.chat_as(Some("wide")));
+    let shared = host.cache_home().join("cargo");
+    std::fs::create_dir_all(&shared).unwrap();
+    std::fs::write(shared.join("config.toml"), "# the registries\n").unwrap();
+    let line = format!(
+        "CARGO_HOME='{}'; export CARGO_HOME; node a",
+        shared.display()
+    );
+    let (out, err) = said(&host.runs(&tools, &line));
+    assert_eq!(out, "host-node:a\n", "{err}");
+    let env = std::fs::read_to_string(host.base.join("env")).expect("an install");
+    let own = host.cache_home().join(DIR).join("full/wide/cache");
+    for name in caches::TOOLS.iter().flat_map(|tool| tool.vars) {
+        let set = env
+            .lines()
+            .find_map(|line| line.strip_prefix(&format!("{name}=")))
+            .unwrap_or_else(|| panic!("no {name}"));
+        assert!(Path::new(set).starts_with(&own), "{name}: {set}");
+    }
+    let config = std::fs::read_to_string(host.base.join("config")).unwrap();
+    assert_eq!(config, "# the registries\n", "where crates come from");
+}
+
+/// mise follows a declaring file that is a link, to a file no rule keeps a chat from writing.
+#[test]
+fn a_declaring_file_that_is_a_link_is_said_and_mise_is_not_asked() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\necho \"mise:$*\"\n");
+    std::fs::write(host.root().join("chosen.toml"), "[tools]\nnode = \"1\"\n").unwrap();
+    std::os::unix::fs::symlink("chosen.toml", host.root().join(".mise.toml")).unwrap();
+    let (out, err) = said(&host.runs(&tools, "node a; mise exec -- node b"));
+    assert_eq!(out, "host-node:a\n", "{err}");
+    let link = host.root().join(".mise.toml").display().to_string();
+    assert_eq!(
+        err.matches(&format!("{link} is a link")).count(),
+        2,
+        "{err}"
+    );
 }
