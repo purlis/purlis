@@ -256,14 +256,17 @@ pub trait Recorded: Send + Sync {
     /// How `chat` stands to the head of one merge (#10639): the tip [`Self::own_tip`] would answer,
     /// or that of a task `chat` dispatched, running now, on the branch purlis cut for it (#9745;
     /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
-    /// alone**: no push and no other write is let through by it. Any doubt is no standing.
+    /// alone**: no push and no other write is let through by it. Any doubt is no standing. By
+    /// default only what [`Self::own_tip`] answers, and no word of why not.
     fn standing(
         &self,
-        _project: &Path,
-        _chat: &str,
-        _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
     ) -> purlis_core::forge::createdbranches::Standing {
-        purlis_core::forge::createdbranches::Standing::Not(None)
+        use purlis_core::forge::createdbranches::Standing;
+        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+            .map_or(Standing::Not(None), Standing::Own)
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
