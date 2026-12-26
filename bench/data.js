@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798261615183,
+  "lastUpdate": 1798265398417,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87318,6 +87318,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9447705,
             "unit": "ms",
             "extra": "median of 5 runs: 101.344, 101.692, 101.945, 102.070, 102.624 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f4391e39420b08df2912c557d837f632854ba3bb",
+          "message": "A phone follows a conversation as it happens (#10351) (#10511)\n\n* Tests first: a phone follows a conversation, its behaviour stubbed (#10351)\n\nThe frames, the record's cursors, the relay and the phone's half are here with\nthe behaviour each test asks for left out, so the tests compile and fail for\ntheir own reasons.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* Tests first: the Rust tests compile, their behaviour still stubbed (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* A phone follows a conversation as it happens (#10351)\n\nThe record answers a cursor with what moved after it, the host hands a phone's\nfollow to the window, the window sends each batch masked as a read is, and the\npage is drawn from the batches without reading on a timer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* A window may send the conversation a phone follows; the refused follow's test says why (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* Tests: a followed conversation holds no words the home said to let go of, and a slow page or a long batch goes on (#10351)\n\nThe behaviour is not here yet: these are to be seen failing first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQ3WQ5N060MX7WCGJGN6YXH\nPurlis-Persona: steward\n\n* A followed conversation lets go of the words the home said to, and a slow page or a long batch goes on (#10351)\n\n- The page remembers that the home said to let go of a chat's words while it was\n  followed, and drops them where the follow is over before a new start came. A\n  page read later that the home keeps to itself drops them too.\n- The app holds at most 32 batches for a page that takes none, then follows the\n  chat afresh once the page asks.\n- The window says that it is at work each time a batch is made again, so the host\n  does not take a long run for a window that went.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQ3WQ5N060MX7WCGJGN6YXH\nPurlis-Persona: steward\n\n* Tests: a followed conversation keeps nothing made before the home said to let go of it (#10351)\n\nFailing at this commit, but for the ones that hold what is there already. The iPhone app's rule for\nbatches the page did not take moves into its conversation as it is, where a test can reach it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* A followed conversation keeps nothing made before the home said to let go of it (#10351)\n\n- The host lets go of each batch a link has not taken before it tells the phones, and sends no\n  changes that go on from what may be missing.\n- The page follows afresh as it hears so, at most once in two seconds, and only a start of that\n  follow takes the place of the words. A page asked for before is not drawn. The words go as the link\n  is lost before that start.\n- A chat whose older page the home will not have read is drawn no more.\n- The iPhone app holds a conversation as lacking some until its new start comes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* The iPhone app's conversation can be made from outside it again (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one (#10351)\n\nWhat the masks withheld by a deadline is not kept for the next read of the entry, as #10476 keeps\nthe rest.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* Fit the merged tests, and ask for no new start of a follow that is over (#10351)\n\nWhat a deadline withheld is kept at this commit, to see its test fail. The next one puts that right.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one, put back (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one (#10351)\n\nThe commit before keeps what a deadline withheld, to see its test fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* Name a test's helper as clippy asks (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:08:54Z",
+          "tree_id": "6034cdb2d76d36a48ae7e62b660c64ab10f68068",
+          "url": "https://github.com/purlis/purlis/commit/f4391e39420b08df2912c557d837f632854ba3bb"
+        },
+        "date": 1798265375264,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.52906,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.513, 0.528, 0.529, 0.534, 0.546 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3888145,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.335, 16.337, 16.389, 16.399, 16.463 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59978749999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.240, 101.514, 101.600, 102.317, 102.950 ms"
           }
         ]
       }
