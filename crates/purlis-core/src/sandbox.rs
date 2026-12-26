@@ -2959,6 +2959,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             data.join(crate::browserlogins::DIR),
             Access::ReadWrite,
         );
+        // The host's event log (FD-9), with its lock and the key of its args digests: the app and
+        // its session host alone open them, so a chat neither reads nor writes them, and takes
+        // no lock there.
+        deny(
+            Class::HumanPowers,
+            data.join(crate::eventlog::EVENTS),
+            Access::ReadWrite,
+        );
         // The browser engines purlis downloads (#2835): the AppArmor profile the `.deb`
         // installs lets a program at the pinned engine's path make user namespaces, so a chat
         // writes nothing there, in the data home in use or under the default data folder's
@@ -3104,6 +3112,9 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // person left open.
     // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
     // by, so no chat writes it and takes its own request off it.
+    // ...and the asks to let a chat push a branch, and the pushes the person kept blocked
+    // (#10507): the person's Allow is honoured for an ask this list says waits, so no chat writes
+    // it and makes up an ask, or takes a Keep blocked off it.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
@@ -3119,6 +3130,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
             crate::mergequeued::DIR,
+            crate::pushasks::DIR,
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
             crate::codelink::store::DIR,
@@ -5614,7 +5626,15 @@ impl Applied {
             .collect();
         match &mut *self.form {
             Form::ClaudeCode(settings) => *settings = settings.denying(&more),
-            Form::ClaudeWrapped(wrap) => wrap.rules = wrap.rules.denying(&more),
+            Form::ClaudeWrapped(wrap) => {
+                wrap.rules = wrap.rules.denying(&more);
+                // And a renewed sign-in not yet in its place, or left behind there (#10438).
+                if let Some(config) = &folders.config {
+                    wrap.rules = wrap
+                        .rules
+                        .denying_the_tools(config, claude_wrap::RENEWED_SIGN_INS);
+                }
+            }
             Form::Codex(_) | Form::Opencode(_) => {}
         }
         self.confines.denied.extend(more.iter().cloned());
@@ -9762,6 +9782,8 @@ mod codex_tests;
 mod credentials_tests;
 #[cfg(test)]
 mod enforced_tests;
+#[cfg(test)]
+mod event_log_tests;
 #[cfg(test)]
 mod floor_tests;
 #[cfg(test)]

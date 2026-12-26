@@ -290,6 +290,10 @@ Everything below holds only from two computers up.
   | secondary | 12 | 16 | Subheadline |
   | meta, label | 11 | 14 | Footnote |
 
+  **As built (2026-12-26)**, it stops at body 28 points, the first accessibility size and the
+  largest the stories hold the screens to; the larger ones are #9919's. The page itself never
+  zooms, so this is how a person reads larger words.
+
 - **One new role, the large title** (34 points at the default size, strong): the title of a
   tab's first screen. It is `font-size.xl` × 1.3, so it scales with the rest.
 - **At larger text sizes a row has two layouts, chosen, never wrapped into:**

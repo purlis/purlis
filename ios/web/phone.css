@@ -3,11 +3,38 @@
 
 /* The phone's layout (#9910): places and sizes only, on the window's own tokens. The root's
    font size is what every size in the window's stylesheet scales by: 14px there, and here the
-   size that draws the body role (13 at the window's 14) in 17px, iOS's body text
-   (`docs/phone-app-design.md`, "Type sizes, and larger text"). */
+   size that draws the body role (13 at the window's 14) as large as iOS's body text: 17px, until
+   the iPhone's text size says otherwise (`textSize.ts`; `docs/phone-app-design.md`, "Type sizes,
+   and larger text"). It stops at 28px, the largest the phone's stories hold every screen to: past
+   it words break apart (#9919). */
 :root {
-  font-size: calc(17px * 14 / 13);
+  font-size: calc(min(var(--phone-text, 17px), 28px) * 14 / 13);
   -webkit-text-size-adjust: 100%;
+}
+
+/* **The page is held still, as an app's screen is**: no gesture zooms it, and it never scrolls or
+   bounces as a whole. The lists in it scroll. */
+html,
+body {
+  overflow: hidden;
+  overscroll-behavior: none;
+  touch-action: pan-x pan-y;
+}
+
+/* As large as the words around it, and never so small that iOS zooms in on it as it is typed in. */
+input,
+textarea,
+select {
+  font-size: max(16px, 1em);
+}
+
+/* What `textSize.ts` measures: as wide as iOS's body text is large. */
+.phone-text-size {
+  position: absolute;
+  visibility: hidden;
+  font: -apple-system-body;
+  inline-size: 1em;
+  block-size: 0;
 }
 
 body {
@@ -21,15 +48,20 @@ body {
 .phone-shell {
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
   block-size: 100dvh;
+  /* Below the status bar, whether or not the screen has a head. */
+  padding-block-start: env(safe-area-inset-top, 0px);
   overflow: hidden;
+  /* A long word breaks: nothing is wider than the screen, whatever the text size. */
+  overflow-wrap: anywhere;
 }
 
 .phone-shell-head {
   display: flex;
   align-items: center;
   gap: var(--space-3);
-  padding: calc(env(safe-area-inset-top) + var(--space-3)) var(--space-5) var(--space-3);
+  padding: var(--space-3) var(--space-5);
 }
 
 .phone-shell h1 {
@@ -82,7 +114,8 @@ body {
 .phone-number {
   margin: 0;
   font-family: var(--font-mono, ui-monospace);
-  font-size: calc(var(--font-size-xl) * 2);
+  /* Its six digits stay on the screen at the largest text sizes. */
+  font-size: min(calc(var(--font-size-xl) * 2), 17vw);
   font-variant-numeric: tabular-nums;
   letter-spacing: 0.15em;
 }
@@ -93,6 +126,12 @@ body {
   flex-direction: column;
   block-size: 100dvh;
   overflow: hidden;
+}
+
+/* A chat's screen is as wide as the computer's terminal, and is not wrapped to the phone: a finger
+   slides it sideways to the ends of its lines. */
+.phone-live .read-only-terminal-screen {
+  touch-action: pan-x pan-y;
 }
 
 .phone-live > .phone {

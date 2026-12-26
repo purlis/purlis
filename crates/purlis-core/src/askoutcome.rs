@@ -91,6 +91,16 @@ pub enum About {
     /// amended 2026-11-23, #10516): the ask Let this chat push it. An Allow records the chat as
     /// the branch's owner, so it may push it from then on.
     BranchPush { repo: String, branch: String },
+    /// **The push of branch `branch` of `repo` that task `task` asked for** (#10507), as its asking
+    /// chat is told of it: the ask was lost with the chat that raised it.
+    TaskBranchPush {
+        task: String,
+        repo: String,
+        branch: String,
+    },
+    /// **The project's kept push asks, in the file at `path`** (#10507): told to every open chat
+    /// where a launch could not read it.
+    PushAsks { path: String },
     /// **The chat's merge the merge hold held** (#9463, #9920): request `number` of `repo`. Its
     /// chat is told what became of it: the person's press merged it, queued it, or merged it
     /// other than as asked; the forge refused it; it was asked again or put away, a conflict
@@ -194,6 +204,15 @@ impl About {
             Self::BranchPush { repo, branch } => {
                 format!("pushing to branch {} in {}", code(branch), code(repo))
             }
+            Self::TaskBranchPush { task, repo, branch } => format!(
+                "task {} pushing to branch {} in {}",
+                code(task),
+                code(branch),
+                code(repo)
+            ),
+            Self::PushAsks { path } => {
+                format!("the asks to let chats push, kept in {}", code(path))
+            }
             Self::Merge { repo, number } => {
                 format!("your held merge of request {number} of {}", code(repo))
             }
@@ -268,6 +287,12 @@ pub enum Answer {
     /// **The ask was lost when purlis restarted** (#8265): it waited in the app's memory, nobody
     /// answered it, and nothing was done. Asking again raises it again.
     LostInRestart,
+    /// **The ask was lost with the chat that raised it** (#10507), which ended, or did not come
+    /// back when purlis restarted, before anyone answered it: told to its asking chat.
+    LostWithItsChat,
+    /// **What was kept could not be read when purlis started** (#10507), so the asks in it are
+    /// lost, and what the person kept blocked is forgotten.
+    NotRead,
     /// Kept blocked, with the reason they gave, if any ([`reason`]): the chat may not retry.
     KeptBlocked { reason: Option<String> },
     /// The person finished in the browser they were asked to take over, and handed it back
@@ -397,6 +422,17 @@ pub struct Outcome {
     pub answer: Answer,
 }
 
+impl Answer {
+    /// **Whether it says an ask was lost, which nobody answered** (#8265, #10507): kept for the
+    /// chat's next turn, and no turn is started for it.
+    pub fn is_a_loss(&self) -> bool {
+        matches!(
+            self,
+            Self::LostInRestart | Self::LostWithItsChat | Self::NotRead
+        )
+    }
+}
+
 impl Outcome {
     /// An Allow of a sandbox grant of `what` at `level`.
     pub fn allowed(
@@ -420,6 +456,15 @@ impl Outcome {
                                       nothing was done and nobody is asked now — make the same \
                                       request again (for a push, push the branch again) and the \
                                       person is asked again."
+                .to_owned(),
+            Answer::LostWithItsChat => "Lost: the chat that raised the ask ended, or did not come \
+                                        back when purlis restarted, before anyone answered it. \
+                                        Nothing was allowed and nobody is asked now — a chat that \
+                                        pushes the branch again asks the person again."
+                .to_owned(),
+            Answer::NotRead => "Not read when purlis started, so every ask that waited there is \
+                                lost and nobody is asked now — if a push of yours waited on the \
+                                person, push the branch again and they are asked again."
                 .to_owned(),
             Answer::KeptBlocked { reason: Some(why) } => format!(
                 "Kept blocked by the person — don't retry or work around it; their reason, quoted as data: {}",

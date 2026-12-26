@@ -192,9 +192,9 @@ impl Channel {
 ///   AppImage bytes to `install_deb`. Publishing only the qualified key makes that install
 ///   answer *no update for this target*, which is the truth.
 ///
-/// **An Intel Mac and an arm64 Linux are not here**, because the release matrix has no runner
-/// for either. That is a gap and it is named rather than papered over: an operator on one gets
-/// *no update available*, for ever, until a runner is added and a key with it.
+/// **An Intel Mac and an arm64 Linux are not here**, because no desktop build is published for
+/// either. That is a decision (ADR 0042, amended 2026-12-26): a build made from source on one gets
+/// *no update available*.
 pub const TARGETS: [&str; 2] = ["darwin-aarch64", "linux-x86_64-appimage"];
 
 /// Why a public key is not one charter will offer an update against.

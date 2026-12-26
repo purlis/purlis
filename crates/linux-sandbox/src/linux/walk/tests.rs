@@ -45,7 +45,9 @@ fn laid_out() -> (tempfile::TempDir, PathBuf) {
 /// Where a walk of `path` from the folder `from` ends, as its path below `from`'s parent, or why
 /// it did not get there.
 fn walked(from: &Path, path: &str, resolve: Resolve) -> Result<PathBuf, Errno> {
-    let world = World::new().expect("the world");
+    let mut world = World::new().expect("the world");
+    // Whatever limit this test was started with.
+    world.deepest = MOST_ABOVE;
     let me = nix::unistd::getpid().as_raw();
     let chat = Chat {
         tid: me,
@@ -159,6 +161,7 @@ fn a_link_the_kernel_makes_is_not_followed_where_the_walk_forbids_it() {
             world: &World {
                 root: nix::unistd::dup(&world.root).expect("the root"),
                 supervisor: nix::unistd::getppid().as_raw(),
+                deepest: world.deepest,
             },
             resolve,
         };
@@ -182,4 +185,90 @@ fn a_walk_that_crosses_no_mount_stops_at_one() {
         Err(Errno::EXDEV)
     );
     assert!(walked(Path::new("/"), "proc/version", FREE).is_ok());
+}
+
+/// This test's own process, as a chat's: its parent stands for the supervisor.
+fn from_proc(path: &str, resolve: Resolve) -> Result<PathBuf, Errno> {
+    let mut world = World::new().expect("the world");
+    world.supervisor = nix::unistd::getppid().as_raw();
+    let me = nix::unistd::getpid().as_raw();
+    let chat = Chat {
+        tid: me,
+        tgid: me,
+        world: &world,
+        resolve,
+    };
+    let proc = std::fs::File::open("/proc").expect("the folder");
+    match chat.walk(proc.as_raw_fd(), path.as_bytes(), true)? {
+        Found::There { fd, .. } => named(fd),
+        Found::Missing { folder, name } => named_in(folder, &name),
+    }
+}
+
+/// `/proc/net` and `/proc/mounts` are links like any other, to the chat's own (`self/…`), which
+/// the kernel follows whatever a walk is held to but no links at all.
+#[test]
+fn an_ordinary_link_in_proc_is_followed_to_the_chats_own() {
+    let me = PathBuf::from(format!("/proc/{}", std::process::id()));
+    let no_magic = Resolve {
+        no_magic_links: true,
+        ..FREE
+    };
+    let no_xdev = Resolve {
+        no_xdev: true,
+        ..FREE
+    };
+    for resolve in [FREE, no_magic, no_xdev, BENEATH, IN_ROOT] {
+        for (path, at) in [("mounts", "mounts"), ("net/tcp", "net/tcp"), ("net", "net")] {
+            assert_eq!(
+                from_proc(path, resolve),
+                Ok(me.join(at)),
+                "{path} {resolve:?}"
+            );
+        }
+    }
+    let no_links = Resolve {
+        no_symlinks: true,
+        ..FREE
+    };
+    for path in ["mounts", "net/tcp"] {
+        assert_eq!(from_proc(path, no_links), Err(Errno::ELOOP), "{path}");
+    }
+}
+
+/// A process's own links are the kernel's to follow, at whatever depth of its folder.
+#[test]
+fn a_link_in_a_process_folder_is_never_followed_by_its_text() {
+    let me = std::process::id();
+    let no_magic = Resolve {
+        no_magic_links: true,
+        ..FREE
+    };
+    for path in [
+        "self/cwd".to_owned(),
+        "self/exe".to_owned(),
+        "self/root".to_owned(),
+        "self/fd/0".to_owned(),
+        "self/ns/mnt".to_owned(),
+        "thread-self/cwd".to_owned(),
+        format!("{me}/task/{me}/cwd"),
+    ] {
+        assert_eq!(from_proc(&path, no_magic), Err(Errno::ELOOP), "{path}");
+        assert_eq!(from_proc(&path, BENEATH), Err(Errno::EXDEV), "{path}");
+        assert_eq!(from_proc(&path, IN_ROOT), Err(Errno::EXDEV), "{path}");
+    }
+    let here = std::env::current_dir().expect("a folder");
+    assert_eq!(from_proc("self/cwd", FREE), Ok(here));
+}
+
+/// However few descriptors the supervisor has, every server's walk at once leaves it half of them.
+#[test]
+fn the_folders_walks_hold_at_once_leave_the_supervisor_descriptors() {
+    let servers = 16;
+    for (limit, each) in [(1 << 20, 128), (4096, 128), (1024, 32), (256, 8), (16, 0)] {
+        assert_eq!(most_above(limit, servers), each, "of {limit}");
+        let held = u64::try_from(each * servers).expect("a number");
+        assert!(held <= limit / 2, "of {limit}");
+    }
+    assert_eq!(descriptors_for(servers), 4096);
 }

@@ -235,6 +235,10 @@ describe("a pool's limits page", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(dialog.textContent).toContain("carry on on the old runner until they end");
     expect(dialog.textContent).toContain("interrupts none of them");
+    // And when the sign-ins move, as before a change of image (#10425).
+    expect(dialog.textContent).toContain(
+      "move once nothing on the old runner is left to finish or bring back",
+    );
     expect(replaced).toEqual([]);
     await user.click(within(dialog).getByRole("button", { name: "Replace the runner" }));
     await waitFor(() => expect(replaced).toEqual([POOL]));
