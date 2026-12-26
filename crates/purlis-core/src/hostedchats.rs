@@ -95,7 +95,8 @@ fn running_on() -> MutexGuard<'static, RunningOn> {
 }
 
 /// **Chat `number` of the project at `root` ran on in its sandbox from the last host**
-/// (#10269). What that sandbox armed was the last host's to know, so no run is made here for it.
+/// (#10269). What that sandbox armed was the last host's to know, so no run is made here for it
+/// until [`took_back`] reads what that host recorded of it.
 pub fn ran_on(root: &Path, number: u32) {
     running_on().insert((root.to_path_buf(), number));
 }
@@ -103,6 +104,61 @@ pub fn ran_on(root: &Path, number: u32) {
 /// Whether chat `number` of the project at `root` is one [`ran_on`] said.
 pub fn is_running_on(root: &Path, number: u32) -> bool {
     running_on().contains(&(root.to_path_buf(), number))
+}
+
+/// What the next host needs to hold a chat's runs to its sandbox as this one does (#10464). It
+/// names tools, vaults and keys, and holds no value of any.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct Kept {
+    /// The purlis that wrote it. A restart is of one version (ADR 0068, as amended for #10269), so
+    /// another's is not read: what it left out would be missed by nobody.
+    by: String,
+    persona: Option<String>,
+    folder: PathBuf,
+    harness: Option<Harness>,
+    confines: Confines,
+}
+
+/// **Chat `number` of the project at `root` as this host composed it**, for the next host
+/// ([`took_back`]): none where it was composed in no sandbox here, or cannot be said whole.
+pub fn to_keep(root: &Path, number: u32) -> Option<serde_json::Value> {
+    let composed = held().get(&(root.to_path_buf(), number)).cloned()?;
+    serde_json::to_value(Kept {
+        by: env!("CARGO_PKG_VERSION").to_owned(),
+        persona: composed.persona,
+        folder: composed.folder,
+        harness: composed.harness,
+        confines: composed.confines,
+    })
+    .ok()
+}
+
+/// **Chat `number` of the project at `root`, which [ran on](ran_on), is held here to what the last
+/// host recorded of it** (#10464, [`to_keep`]), with what its confinement here allows `live`. One
+/// not read back whole is left as it was: no run is made for it.
+pub fn took_back(
+    root: &Path,
+    number: u32,
+    kept: &serde_json::Value,
+    live: Option<Live>,
+) -> Result<(), String> {
+    use serde::Deserialize as _;
+    if kept.get("by").and_then(|by| by.as_str()) != Some(env!("CARGO_PKG_VERSION")) {
+        return Err("another version of purlis wrote it".into());
+    }
+    let kept = Kept::deserialize(kept).map_err(|why| why.to_string())?;
+    record(
+        root,
+        number,
+        Composed {
+            persona: kept.persona,
+            folder: kept.folder,
+            harness: kept.harness,
+            confines: kept.confines,
+            live: live.map(Reached),
+        },
+    );
+    Ok(())
 }
 
 /// Each chat composed here, sandboxed or not, by its project's path and its number there: its

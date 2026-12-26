@@ -19,7 +19,7 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, forgetPools, stopAddingAPool } from "../pools";
+import { doneWithTheAddedPool, forgetPools, rereadPools, stopAddingAPool } from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { endedUnseen, memorySaid, olderRunners, owedSaid, stateOf } from "./pools";
 import { GLOBAL } from "../windowprefs";
@@ -1706,6 +1706,34 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     const detail = await within(group).findByRole("region", { name: "box" });
     expect(within(detail).getByText("Sandbox")).toBeInTheDocument();
     expect(within(detail).getByText("Network rules are off: an older kernel.")).toBeInTheDocument();
+  });
+
+  it("says an older version still runs and what it waits for, until it has gone (#10451)", async () => {
+    natives = [
+      {
+        ...BOX,
+        older: [
+          { version: "0.5.0", chats: 1 },
+          { version: "0.5.1", chats: 2 },
+          { version: "0.5.2", chats: null },
+        ],
+      },
+    ];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.0 still runs until its 1 chat ends\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.1 still runs until its 2 chats end\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.2 still runs until its chats end\./),
+    ).toBeInTheDocument();
+
+    natives = [BOX];
+    await rereadPools();
+    await waitFor(() => expect(within(detail).queryByText("Older version")).toBeNull());
   });
 
   it("offers how it is reached in its Settings, to change in place (#10265)", async () => {

@@ -1021,7 +1021,7 @@ const LINK_HANDOVER: &str = "/run/purlis-link";
 
 /// What a chat's sandbox always denies (ADR 0067 §5). Classes, not a list of paths: each is
 /// turned into rules by [`Denied::of`], and no plane, persona or preset can remove one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Class {
     /// Chats never read a vault directly: every provider's storage and local session.
     Vaults,
@@ -1208,7 +1208,7 @@ pub fn is_credential(path: &Path, machine: &Machine) -> bool {
 }
 
 /// How much of a [`Planted`] name a chat is denied writing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reach {
     /// The name itself: it is never created, renamed, moved or removed. What is below it is
     /// written as usual. A directory moved into its place would bring its contents with it.
@@ -1714,7 +1714,7 @@ pub fn wrapped_whole_in(env: &dyn Fn(&str) -> Option<String>) -> bool {
 }
 
 /// What a denied path is denied for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Access {
     /// Neither read nor written.
     ReadWrite,
@@ -1723,7 +1723,7 @@ pub enum Access {
 }
 
 /// One path a chat is denied, and the class it is denied for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Denial {
     pub class: Class,
     pub path: PathBuf,
@@ -1741,7 +1741,7 @@ pub struct Denial {
 }
 
 /// Where a config named a denied path: the file, and the word in it as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Named {
     pub file: PathBuf,
     pub word: String,
@@ -4383,7 +4383,7 @@ pub struct Compiled {
 
 /// What a project's sandbox widens past the hosts it lets a chat reach (spec #1330's coupled
 /// widenings, #1337).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Widened {
     /// The project's own package caches, with [`Preset::Toolchains`] only (D-1337-6): a cache
     /// home of its sandboxed chats', never the person's caches ([`caches`]).
@@ -8831,7 +8831,7 @@ fn make_folders(folders: &[PathBuf]) {
 /// reach. Recorded when the chat starts, so a change to the project's policy afterwards does
 /// not change what a run for that chat may do. What the chat's sandbox widens (#1337) is
 /// recorded too, so the run gets the chat's certificate check and cache grants.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Confines {
     /// How much the chat's own sandbox holds ([`Level`]): at the floor a run for it reaches the
     /// network as the chat does, with no proxy and no host list.

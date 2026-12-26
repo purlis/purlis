@@ -623,6 +623,20 @@ export const AMachineOnAnOlderKernel: Story = {
   },
 };
 
+/** **The same after an update** (#10451): the older version still runs, for the chats it has. */
+export const AMachineWithAnOlderVersion: Story = {
+  parameters: {
+    kept: { native: [{ ...BOX, older: [{ version: "0.5.1", chats: 2 }] }] } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText(/still runs until its 2 chats end/)).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
 /** **A cluster pool's Settings**: whether it is the person's own, and Remove, which releases its
  *  claim. */
 export const AClusterPoolsSettings: Story = {

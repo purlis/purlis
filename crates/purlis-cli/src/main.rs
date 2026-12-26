@@ -161,8 +161,9 @@ enum Command {
         suspends_unlinked: Option<Option<std::time::Duration>>,
         /// Hand this host to this machine's service manager and start it there, so it keeps
         /// running after you sign out or the SSH connection drops, and starts again after a
-        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. In a
-        /// container, run `purlis serve --foreground` instead.
+        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. On Linux,
+        /// its chats keep running while the host restarts. In a container, run `purlis serve
+        /// --foreground` instead.
         #[arg(long, conflicts_with_all = ["remove", "foreground", "suspends_unlinked"])]
         install: bool,
         /// Take this host back from the service manager: it stops, with every chat in it, and
@@ -170,7 +171,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["install", "foreground", "suspends_unlinked"])]
         remove: bool,
         /// Run the host here, in the foreground, until it is ended: what a container's command
-        /// is. The same as `purlis serve` alone.
+        /// is. The same as `purlis serve` alone. Its chats end when it stops or restarts; on
+        /// Linux, `--install` keeps them running through a restart.
         #[arg(long)]
         foreground: bool,
         /// Started by the service manager (`--install`): another host of this version already
@@ -1362,6 +1364,17 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
         u8::try_from(purlis_host::serve_alone_answering(
             &place,
             |place| {
+                // Said once this host has the place, never by one that finds another serving.
+                if !as_a_service
+                    && suspends_after.is_none()
+                    && let Some(said) =
+                        purlis_core::runnerhost::Here::this(std::path::PathBuf::new(), &config)
+                            .and_then(|here| {
+                                purlis_core::runnerhost::chats_end_with_it(here.keeper)
+                            })
+                {
+                    voice::warn(said);
+                }
                 // The event log of this machine, opened as the host first holds a project.
                 let log = purlis_core::hookchannel::EventLog::on_this_machine();
                 let hosting = kept_in_the_data_home(purlis_core::browsers::given_to(
@@ -1639,6 +1652,33 @@ impl purlis_host::Compose for Composes {
             purlis_core::sandbox::Os::this(),
         )
     }
+
+    /// The forge route of a chat the host before this one left, opened by the core (#10465).
+    fn opens_its_route_again(
+        &self,
+        again: purlis_host::RouteAgain<'_>,
+    ) -> (
+        Option<purlis_host::HeldForIt>,
+        Result<purlis_host::RouteDoor, String>,
+    ) {
+        let (held, opened) = purlis_core::forge::reopened::open_here(
+            (again.project, again.project_path),
+            (again.chat, again.run),
+            again.opens,
+            again.kept,
+        );
+        (
+            held.map(|held| Box::new(held) as purlis_host::HeldForIt),
+            opened.map(|opened| purlis_host::RouteDoor {
+                door: opened.door,
+                handoff: opened.handoff.expose().to_owned(),
+            }),
+        )
+    }
+
+    fn sweeps_routes(&self, projects: &[&std::path::Path]) {
+        purlis_core::forge::reopened::sweep_here(projects);
+    }
 }
 
 /// **What the core's composition asks of `purlis serve`'s host**: each of its calls is the
@@ -1691,6 +1731,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// Its doors, held with its confinement (#8734).
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
         self.host.hold(held);
+    }
+
+    /// What opens its forge route again, kept with it for the next host (#10465).
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        self.host.keeps_its_route(kept);
     }
 }
 

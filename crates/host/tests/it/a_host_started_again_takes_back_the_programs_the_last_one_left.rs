@@ -11,7 +11,7 @@
 #![cfg(target_os = "linux")]
 
 use std::collections::HashMap;
-use std::io::{Seek, Write};
+use std::io::{Read, Seek, Write};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::PermissionsExt;
 use std::path::Path;
@@ -22,13 +22,14 @@ use std::time::{Duration, Instant};
 use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
-    Channel, Compose, Ended, HandOn, Hear, Hosting, Record, RunsOn, Started, ToCompose,
+    Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
+    RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Beside, Client, Command, Confine, ConfinePlan, Exit, HeldProgram, Launch, ProgramKind,
-    ProgramNote, ReachChange, Reporting, StartProgram,
+    self, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram, Launch,
+    ProgramKind, ProgramNote, ReachChange, Reporting, StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::json;
@@ -47,6 +48,8 @@ struct Store(
     Arc<Mutex<HashMap<String, OwnedFd>>>,
     Option<usize>,
     /// Whether it takes its time over what is written down.
+    Arc<AtomicBool>,
+    /// Whether what it kept is read as a service's host reads it, seals and all (#10495).
     Arc<AtomicBool>,
 );
 
@@ -101,9 +104,30 @@ impl Keep for Store {
         file.rewind()?;
         Ok(file.into())
     }
+
+    /// A file here has no seals to look for, unless the test is of one that has none.
+    fn read_back(&self, kept: OwnedFd) -> std::io::Result<Vec<u8>> {
+        if self.3.load(Ordering::SeqCst) {
+            return purlis_host::keeping::read(kept);
+        }
+        let mut whole = Vec::new();
+        let mut file = std::fs::File::from(kept);
+        file.rewind()?;
+        file.read_to_end(&mut whole)?;
+        Ok(whole)
+    }
 }
 
-struct Echo;
+/// Composes each start, and opens the routes of the chats a host takes back as a test says.
+#[derive(Clone, Default)]
+struct Echo {
+    /// Where a route opened again is, or why none opens.
+    opens: Arc<Mutex<Option<Result<std::net::SocketAddr, String>>>>,
+    /// What it was asked, in order.
+    asked: Arc<Mutex<Vec<String>>>,
+    /// Whether what it had held for a route opened again is held still.
+    held: Arc<AtomicBool>,
+}
 
 /// The run of a chat this host composes with a confinement, and with something held beside it, as
 /// a chat's forge route is.
@@ -113,15 +137,75 @@ impl Compose for Echo {
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
         if starting.start.run.as_deref() == Some(HOLDING) {
             starting.beside.hold(Box::new("its forge route"));
-            starting.beside.confine(&a_plan())?;
+            let route = serde_json::json!({"sentinel": "its own"});
+            starting.beside.keeps_its_route(route);
+            starting.beside.confine(&ConfinePlan {
+                forge: Some(a_forge()),
+                ..a_plan()
+            })?;
         }
         Ok(Spec::new("/bin/echo", starting.size))
     }
+
+    fn opens_its_route_again(
+        &self,
+        again: RouteAgain<'_>,
+    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+        self.asked.lock().unwrap().push(format!(
+            "{} in {} by {}",
+            again.run, again.project, again.kept
+        ));
+        self.held.store(true, Ordering::SeqCst);
+        let held = LetsGo(Arc::clone(&self.held));
+        let opened = self.opens.lock().unwrap().clone();
+        let opened = opened.unwrap_or_else(|| Err("none opens".into()));
+        (
+            Some(Box::new(held)),
+            opened.map(|door| RouteDoor {
+                door,
+                handoff: "its new secret".into(),
+            }),
+        )
+    }
+
+    fn sweeps_routes(&self, projects: &[&Path]) {
+        let held = self.held.load(Ordering::SeqCst);
+        self.asked
+            .lock()
+            .unwrap()
+            .push(format!("sweeps {}, held {held}", projects.len()));
+    }
 }
 
-/// What the hook channel was asked, in order, and the run it says its chats are in now.
+/// Says it is held no more as it is dropped.
+struct LetsGo(Arc<AtomicBool>);
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Where the proxy of a chat with a route hands its forge connections, as its first host opened it.
+fn a_forge() -> ForgeEgress {
+    ForgeEgress {
+        denied: vec!["github.com".into(), "uploads.github.com".into()],
+        door: [127, 0, 0, 1].into(),
+        port: 4001,
+        hosts: vec!["github.com".into()],
+        handoff: "its first secret".into(),
+    }
+}
+
+/// What the hook channel was asked, in order, the run it says its chats are in now, whether
+/// it says their sessions are over, and what it holds of them for the next host.
 #[derive(Clone, Default)]
-struct Hooks(Arc<Mutex<Vec<String>>>, Arc<Mutex<Option<String>>>);
+struct Hooks(
+    Arc<Mutex<Vec<String>>>,
+    Arc<Mutex<Option<String>>>,
+    Arc<AtomicBool>,
+    Arc<Mutex<Option<serde_json::Value>>>,
+);
 
 impl Hooks {
     fn say(&self, what: String) {
@@ -180,6 +264,31 @@ impl Channel for Hooks {
         self.say(format!("{number} did not run on"));
     }
 
+    fn closed_after_its_host(&self, number: u32, chat: &str, folder: &Path) {
+        self.say(format!(
+            "{number}, {chat} in {}, is closed",
+            folder.display()
+        ));
+    }
+
+    fn session_is_over(&self, _number: u32) -> bool {
+        self.2.load(Ordering::SeqCst)
+    }
+
+    fn to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        self.3.lock().unwrap().clone()
+    }
+
+    fn takes_back(
+        &self,
+        number: u32,
+        kept: &serde_json::Value,
+        live: Option<purlis_host::ReachOf>,
+    ) {
+        let reaches = live.map(|live| live().allowed_live.len());
+        self.say(format!("{number} is held to {kept}, live {reaches:?}"));
+    }
+
     fn replied(&self, _id: u64, _reply: serde_json::Value) {}
 }
 
@@ -212,6 +321,7 @@ struct Host {
     hosting: Hosting,
     runs: StandIns,
     confines: StandInConfines,
+    routes: Echo,
     hooks: Hooks,
     told: Told,
     restarting: Arc<AtomicBool>,
@@ -237,11 +347,12 @@ impl Service {
     fn host(&self) -> Host {
         let (runs, confines) = (StandIns::with_processes(), StandInConfines::default());
         let (hooks, told) = (Hooks::default(), Told::default());
+        let routes = Echo::default();
         let restarting = Arc::new(AtomicBool::new(false));
         let says = Arc::clone(&restarting);
         let hosting = Hosting::kept(
             self.folder.path(),
-            Echo,
+            routes.clone(),
             runs.clone(),
             hooks.clone(),
             confines.clone(),
@@ -256,6 +367,7 @@ impl Service {
             hosting,
             runs,
             confines,
+            routes,
             hooks,
             told,
             restarting,
@@ -451,6 +563,77 @@ async fn a_chat_that_cannot_run_on_is_told_to_its_projects_hooks_as_ended_and_no
     let next = service.host();
     assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
     assert_eq!(next.hooks.said(), [""; 0], "nothing is said to run on");
+}
+
+/// Its window closes it as any chat, once it is linked again (#10514): its turns go then, found by
+/// where the last host wrote down that it worked.
+#[tokio::test]
+async fn closing_a_chat_that_could_not_run_on_is_told_to_its_projects_hooks_once() {
+    for ended_first in [false, true] {
+        let service = Service::new();
+        let last = service.host();
+        let window = service.window(&last).await;
+        let folder = service.project.path().display().to_string();
+        let mut start = a_confined_chat("run-1");
+        if let Some(launch) = &mut start.launch {
+            launch.confinement = None;
+            launch.cwd = Some(folder.clone());
+        }
+        let program = window.start_program(start).await.unwrap();
+        if ended_first {
+            let process = the_only_program(&window).await.process.unwrap();
+            let pid = nix::unistd::Pid::from_raw(i32::try_from(process).unwrap());
+            nix::sys::signal::kill(pid, nix::sys::signal::Signal::SIGKILL).unwrap();
+            until("its end", || {
+                purlis_terminal::session::StillRunning::of(process).is_err()
+            })
+            .await;
+        } else {
+            service.store.loses(".terminal");
+        }
+
+        let next = service.host();
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+        let window = service.window(&next).await;
+        window.close(&program).await.expect("closed");
+
+        let closed = format!("1, {program} in {folder}, is closed");
+        assert_eq!(next.hooks.said().last(), Some(&closed));
+        assert!(
+            window.close(&program).await.is_err(),
+            "nothing is left of it to close"
+        );
+    }
+}
+
+/// #10514: only its hooks say how it ended, and a window that links later heard none of them.
+#[tokio::test]
+async fn one_taken_back_that_ended_after_its_session_says_so_to_a_window_that_links_later() {
+    use purlis_terminal::session::{NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION};
+    let named = |signal: &str| Exit::Signal(signal.to_owned());
+    for (over, exit, told) in [
+        (true, NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION),
+        (false, NOT_KNOWN, NOT_KNOWN),
+        (true, "Killed", "Killed"),
+    ] {
+        let service = Service::new();
+        let last = service.host();
+        let window = service.window(&last).await;
+        window.start_program(a_chat("run-1")).await.unwrap();
+        let next = service.host();
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+        next.hooks.2.store(over, Ordering::SeqCst);
+
+        next.runs.taken_over()[0].ends(named(exit));
+        until("its end is kept", || {
+            !next.told.ended.lock().unwrap().is_empty()
+        })
+        .await;
+
+        assert_eq!(next.told.ended.lock().unwrap()[0], (1, named(told)));
+        let held = the_only_program(&service.window(&next).await).await;
+        assert_eq!(held.exit, Some(named(told)));
+    }
 }
 
 /// A stop the last host did not live to finish.
@@ -753,6 +936,132 @@ async fn a_chat_with_a_forge_route_runs_on() {
 
     let now = the_only_program(&service.window(&next).await).await;
     assert_eq!((now.process, now.confined), (was.process, was.confined));
+}
+
+/// #10465: its route is opened before its confinement stands again, so not one connection of its
+/// proxy's goes to where the last host's door was. Only the door and its secret are new: what is
+/// never tunneled to, and what is handed over, are as they were, whether it opens or not.
+#[tokio::test]
+async fn a_forge_route_is_opened_again_or_stays_closed_and_goes_with_its_chat() {
+    let again = ForgeEgress {
+        port: 4002,
+        handoff: "its new secret".into(),
+        ..a_forge()
+    };
+    let door = std::net::SocketAddr::from(([127, 0, 0, 1], 4002));
+    let refused = "this machine holds no credential for its repositories now";
+    for (opens, stands) in [(Ok(door), again), (Err(refused.to_owned()), a_forge())] {
+        let service = Service::new();
+        let last = service.host();
+        let window = service.window(&last).await;
+        let program = window.start_program(a_chat(HOLDING)).await.unwrap();
+
+        let next = service.host();
+        *next.routes.opens.lock().unwrap() = Some(opens);
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+        assert_eq!(next.confines.seen()[0].confine.plan.forge, Some(stands));
+        let asked = format!("{HOLDING} in {PROJECT} by {{\"sentinel\":\"its own\"}}");
+        assert_eq!(
+            *next.routes.asked.lock().unwrap(),
+            [asked, "sweeps 1, held true".to_owned()],
+            "what is left is removed once it holds what is its own"
+        );
+
+        service.window(&next).await.close(&program).await.unwrap();
+        until("its folders are let go of", || {
+            !next.routes.held.load(Ordering::SeqCst)
+        })
+        .await;
+    }
+}
+
+/// The other way round: a chat whose confinement will not stand again keeps no route either.
+#[tokio::test]
+async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+
+    let next = service.host();
+    next.confines.refuse("its folder is a link now");
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    // Opened first, and gone again by the time what ended chats left is swept.
+    let asked = next.routes.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].contains("its own"), "{asked:?}");
+    assert_eq!(asked[1], "sweeps 1, held false");
+}
+
+/// Its last host may have been killed with an ended chat's route held still, and names none of it.
+#[tokio::test]
+async fn what_routes_left_is_swept_where_no_program_was_left() {
+    let service = Service::new();
+    drop(service.host());
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+    assert_eq!(*next.routes.asked.lock().unwrap(), ["sweeps 0, held false"]);
+}
+
+/// #10464: what its project's channel holds of a chat is the next host's channel's too, but only of
+/// one whose confinement stands again, which is what its asks are held to.
+#[tokio::test]
+async fn what_the_channel_holds_of_a_confined_chat_is_handed_to_the_next_ones() {
+    for (confined, stands, handed) in [(true, true, 1), (true, false, 0), (false, true, 0)] {
+        let service = Service::new();
+        let last = service.host();
+        *last.hooks.3.lock().unwrap() = Some(serde_json::json!({"arms": "gh"}));
+        let window = service.window(&last).await;
+        if confined {
+            confine(&window).await;
+            let start = a_confined_chat("run-1");
+            window.start_program(start).await.unwrap();
+        } else {
+            window.start_program(a_chat("run-1")).await.unwrap();
+        }
+
+        let next = service.host();
+        if !stands {
+            next.confines.refuse("its folder is a link now");
+        }
+        next.hosting.take_over_from_the_last_host();
+
+        let said = next.hooks.said();
+        let held = "1 is held to {\"arms\":\"gh\"}, live Some(0)";
+        assert_eq!(
+            said.iter().filter(|one| *one == held).count(),
+            handed,
+            "confined {confined}, stands {stands}: {said:?}"
+        );
+        assert_eq!(
+            said.iter().filter(|one| one.contains("held to")).count(),
+            handed
+        );
+    }
+}
+
+/// #10495: a host from before the seals kept its chats so, and anything may have changed what it
+/// wrote since: its chat is ended, as one whose state was lost is.
+#[tokio::test]
+async fn a_chat_whose_kept_state_is_not_sealed_is_ended_and_settled() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+    service.store.3.store(true, Ordering::SeqCst);
+
+    let next = service.host();
+    let settled = next.hosting.take_over_from_the_last_host();
+
+    assert_eq!(settled, 1);
+    assert_eq!(next.runs.ended_left().len(), 1);
+    assert_eq!(*next.told.left.lock().unwrap(), [1]);
+    assert!(next.runs.taken_over().is_empty());
+    assert_eq!(service.store.names(), [""; 0], "nothing of it is kept");
 }
 
 #[tokio::test]

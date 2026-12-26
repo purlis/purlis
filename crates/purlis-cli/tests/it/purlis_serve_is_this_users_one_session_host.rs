@@ -56,10 +56,13 @@ fn purlis_serve_listens_under_the_runtime_directory_and_a_second_one_leaves_it_s
     .unwrap();
     std::fs::create_dir_all(dir.path().join("config")).unwrap();
 
+    // Beside the homes, not among them: what is there is counted below.
+    let said = tempfile::tempdir().unwrap();
+    let said_in = said.path().join("said");
     let mut first = Ends(
         serve(dir.path())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
+            .stderr(std::fs::File::create(&said_in).unwrap())
             .spawn()
             .expect("purlis serve starts"),
     );
@@ -69,9 +72,24 @@ fn purlis_serve_listens_under_the_runtime_directory_and_a_second_one_leaves_it_s
         .unwrap();
     if line.trim_end() != "ready" {
         let _ = first.0.kill();
-        let mut said = String::new();
-        let _ = std::io::Read::read_to_string(&mut first.0.stderr.take().unwrap(), &mut said);
+        let said = std::fs::read_to_string(&said_in).unwrap_or_default();
         panic!("the host did not say it was ready: {line:?}\n{said}");
+    }
+
+    // Started by hand, it says that its chats end with it before any runs (#10452): not as a
+    // container's command, which the machine this test runs on may be.
+    if cfg!(target_os = "linux")
+        && !purlis_core::runnerhost::in_a_container(
+            Path::new("/"),
+            std::env::var_os("container").as_deref(),
+        )
+    {
+        let said = std::fs::read_to_string(&said_in).unwrap();
+        assert!(
+            said.contains("Chats on this host end when it stops"),
+            "{said}"
+        );
+        assert!(said.contains("`purlis serve --install`"), "{said}");
     }
 
     let mode = |path: &Path| std::fs::metadata(path).unwrap().permissions().mode() & 0o777;

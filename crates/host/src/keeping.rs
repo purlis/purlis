@@ -12,7 +12,8 @@
 //! ends each program: its terminal hangs up.
 //!
 //! What is written down for the next host is kept in memory alone ([`written`]): it holds
-//! secrets (a chat's hook token, its prompt key), and no file ever has them.
+//! secrets (a chat's hook token, its prompt key), and no file ever has them. It is sealed as it is
+//! written, and read back only so (#10495).
 
 use std::collections::HashMap;
 use std::io::{IoSlice, Read, Write};
@@ -21,6 +22,7 @@ use std::os::unix::fs::FileExt;
 use std::os::unix::net::{UnixDatagram, UnixStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use nix::fcntl::{FcntlArg, SealFlag, fcntl};
 use nix::sys::socket::{ControlMessage, MsgFlags, UnixAddr, sendmsg};
 
 /// The first descriptor a service manager hands a service (`SD_LISTEN_FDS_START`).
@@ -56,9 +58,13 @@ pub trait Keep: Send + Sync + 'static {
     fn has_taken_it(&self) -> std::io::Result<()> {
         Ok(())
     }
-    /// `whole`, for [`Self::keep`]: what [`read`] reads back.
+    /// `whole`, for [`Self::keep`]: what [`Self::read_back`] reads.
     fn written(&self, whole: &[u8]) -> std::io::Result<OwnedFd> {
         written(whole)
+    }
+    /// What [`Self::written`] wrote, whole, as the last host had it kept.
+    fn read_back(&self, kept: OwnedFd) -> std::io::Result<Vec<u8>> {
+        read(kept)
     }
 }
 
@@ -216,18 +222,41 @@ fn handed(this: u32, var: &dyn Fn(&str) -> Option<String>) -> Vec<(RawFd, String
         .collect()
 }
 
-/// `whole` in a file of memory alone, for the service manager to keep: it reaches no disk.
+/// What [`written`] seals its file with: nobody who holds it writes to it again, makes it longer or
+/// shorter, or adds another seal.
+const SEALS: SealFlag = SealFlag::F_SEAL_WRITE
+    .union(SealFlag::F_SEAL_GROW)
+    .union(SealFlag::F_SEAL_SHRINK)
+    .union(SealFlag::F_SEAL_SEAL);
+
+/// `whole` in a file of memory alone, for the service manager to keep: it reaches no disk, and is
+/// **sealed as it was written** (#10495), so the next host reads what this one wrote.
 pub fn written(whole: &[u8]) -> std::io::Result<OwnedFd> {
     use nix::sys::memfd::{MFdFlags, memfd_create};
-    let memory = memfd_create(c"purlis-kept", MFdFlags::MFD_CLOEXEC)?;
+    let memory = memfd_create(
+        c"purlis-kept",
+        MFdFlags::MFD_CLOEXEC | MFdFlags::MFD_ALLOW_SEALING,
+    )?;
     let mut file = std::fs::File::from(memory);
     file.write_all(whole)?;
+    fcntl(&file, FcntlArg::F_ADD_SEALS(SEALS))?;
     Ok(file.into())
 }
 
-/// What [`written`] wrote, whole.
+/// What [`written`] wrote, whole. **One without every seal is not read** (#10495): it says what a
+/// chat may reach, and may have been changed since. A host from before the seals kept its own so,
+/// and its chats are ended rather than taken back on such a word: only a restart of one version
+/// hands chats over, so an update costs none.
 pub fn read(kept: OwnedFd) -> std::io::Result<Vec<u8>> {
     let file = std::fs::File::from(kept);
+    // A file that takes no seals, such as one on a disk, answers with none.
+    let sealed = fcntl(&file, FcntlArg::F_GET_SEALS)
+        .is_ok_and(|seals| SealFlag::from_bits_retain(seals).contains(SEALS));
+    if !sealed {
+        return Err(std::io::Error::other(
+            "it is not sealed, so it may have been changed since it was kept",
+        ));
+    }
     let long = file.metadata()?.len();
     if long > READ_AT_MOST {
         return Err(std::io::Error::other("it is longer than a host writes"));
@@ -264,6 +293,46 @@ mod tests {
         );
         assert!(handed(42, &words).is_empty(), "another process's");
         assert!(handed(41, &said(&[])).is_empty(), "none were");
+    }
+
+    /// #10495: what a next host holds a chat by is what the last one wrote, and nothing since.
+    #[test]
+    fn what_is_written_down_cannot_be_changed_once_it_is_kept() {
+        let kept = written(b"its hook token").unwrap();
+        let file = std::fs::File::from(kept.try_clone().unwrap());
+
+        assert!(file.write_all_at(b"another", 0).is_err(), "written over");
+        assert!(file.set_len(1024).is_err(), "grown");
+        assert!(file.set_len(1).is_err(), "cut short");
+        assert!(fcntl(&file, FcntlArg::F_ADD_SEALS(SealFlag::F_SEAL_WRITE)).is_err());
+
+        assert_eq!(read(kept).unwrap(), b"its hook token");
+    }
+
+    /// #10495: one a host from before the seals wrote is among them, and is refused as any other.
+    #[test]
+    fn what_is_not_sealed_whole_is_not_read() {
+        use nix::sys::memfd::{MFdFlags, memfd_create};
+        let every = [
+            SealFlag::F_SEAL_WRITE,
+            SealFlag::F_SEAL_GROW,
+            SealFlag::F_SEAL_SHRINK,
+            SealFlag::F_SEAL_SEAL,
+        ];
+        for left_out in every {
+            let file = std::fs::File::from(
+                memfd_create(c"purlis-kept", MFdFlags::MFD_ALLOW_SEALING).unwrap(),
+            );
+            file.write_all_at(b"kept", 0).unwrap();
+            for seal in every.into_iter().filter(|seal| *seal != left_out) {
+                fcntl(&file, FcntlArg::F_ADD_SEALS(seal)).unwrap();
+            }
+            assert!(read(file.into()).is_err(), "without {left_out:?}");
+        }
+        // As a host from before the seals wrote it, and a file that is not memory.
+        let before = memfd_create(c"purlis-kept", MFdFlags::MFD_CLOEXEC).unwrap();
+        assert!(read(before).is_err());
+        assert!(read(tempfile::tempfile().unwrap().into()).is_err());
     }
 
     #[test]
@@ -316,9 +385,8 @@ mod tests {
             to: at.display().to_string(),
             most: 2,
         };
-        let file = tempfile::tempfile().unwrap();
-        file.write_all_at(b"kept", 0).unwrap();
-        host.keep("one.state-1", file.into()).unwrap();
+        let kept = written(b"kept").unwrap();
+        host.keep("one.state-1", kept).unwrap();
         host.let_go("one.state-1");
 
         let mut heard = Vec::new();

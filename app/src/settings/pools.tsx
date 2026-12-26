@@ -7,6 +7,7 @@ import { useNow } from "../stateClock";
 import type {
   ClusterPoolRow,
   NativeHostRow,
+  NativeOlder,
   PoolChange,
   PoolImageKind,
   PoolLink,
@@ -1660,6 +1661,16 @@ function ClusterPoolEntry({
   );
 }
 
+/** What is said of an older version of purlis that still runs on a machine without Docker
+ *  (#10451): what it waits for, as purlis last found it. */
+export function olderVersionSaid({ version, chats }: NativeOlder): string {
+  // Its chats have ended, and its service there is yet to be taken back.
+  if (chats === 0) return `purlis ${version} has no chats left, so it stops soon.`;
+  const until =
+    chats === null ? "its chats end" : chats === 1 ? "its 1 chat ends" : `its ${chats} chats end`;
+  return `purlis ${version} still runs until ${until}. New chats start on the newer version.`;
+}
+
 /** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, how it
  *  is reached, changed in place (#10265), the forge tokens it holds (#10267), its profiles, signed
  *  in there as a Docker pool's are, and Remove. */
@@ -1738,6 +1749,11 @@ function NativeHostEntry({
               </Fact>
               {/* An older kernel's (#10268): said by the core, as the command line says it. */}
               {pool.rules_off != null && <Fact label="Sandbox">{pool.rules_off}</Fact>}
+              {pool.older?.map((one) => (
+                <Fact key={one.version} label="Older version">
+                  {olderVersionSaid(one)}
+                </Fact>
+              ))}
             </Facts>
           </>
         )

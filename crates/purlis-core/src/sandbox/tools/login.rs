@@ -48,7 +48,7 @@ pub const USER_VAR: &str = "BROWSER_LOGIN_USER";
 /// **A browser login**: the page it opens and the origin it fills only on. Its keys are the
 /// tool's values ([`super::Tool::values`]): the password's file in [`PASS_VAR`], and the user
 /// name's in [`USER_VAR`] where the page asks for one.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Login {
     pub url: String,
     pub origin: String,
