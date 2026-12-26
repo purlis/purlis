@@ -1525,9 +1525,9 @@ export const commands = {
 } | null>("session_host_not_in_the_background"),
 	/**  The other build of the session host this window goes on with, while it is one (#10478). */
 	sessionHostAnotherBuild: () => __TAURI_INVOKE<{
-	/**  The window's own version. */
+	/**  The window's own version and commit. */
 	window: string,
-	/**  The host's, where it says one: none from a host older than saying it. */
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
 	host: string | null,
 } | null>("session_host_another_build"),
 	/**
@@ -7315,9 +7315,9 @@ export type AlwaysShown = {
  *  §2): the window goes on with it, as the host is still needed or cannot make way.
  */
 export type AnotherBuild = {
-	/**  The window's own version. */
+	/**  The window's own version and commit. */
 	window: string,
-	/**  The host's, where it says one: none from a host older than saying it. */
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
 	host: string | null,
 };
 

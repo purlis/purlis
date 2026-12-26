@@ -20,12 +20,14 @@ grace period. Both are normal, so what holds then is decided here.
 3. **A window asks an idle host of another build to make way** (`stand_down`, session protocol
    1.128, the window's alone as `quit` is). The host decides and stops in one step, under the lock
    every start is listed by. It refuses `in_use` while it has a program (running, starting, or
-   ended and not yet read by a window) or a project held on any link. So no chat is ever ended by
-   a mismatch. The window then starts a host of its own build, or its service manager does, and
-   that end does not count toward the breaker.
+   ended and not yet read by a window), a project held on any link, or a project still being saved,
+   as a save cut short would be lost work. So no chat is ever ended by a mismatch. The window waits
+   for that host's process to end, and then it, or its service manager, starts a host of its own
+   build. That end does not count toward the breaker. A phone linked to that host links again.
 4. **It asks at most once a launch, and never a host it started itself.** An older window beside a
    newer binary on disk would otherwise replace its host for ever. A host before 1.128 is never
-   asked: it knows no way to refuse, and a `quit` would end its chats.
+   asked: it knows no way to refuse, and a `quit` would end its chats. A host that a person runs
+   (`purlis serve`) refuses, as nothing would start it again.
 5. **Otherwise the window goes on and says so**, in one Notice that can be dismissed, naming both
    versions, or "an older version" for a host that says none. No modal: nothing is lost, and
    nothing has to be done now.

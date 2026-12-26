@@ -57,9 +57,9 @@ pub struct NotInTheBackground {
 /// §2): the window goes on with it, as the host is still needed or cannot make way.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct AnotherBuild {
-    /// The window's own version.
+    /// The window's own version and commit.
     pub window: String,
-    /// The host's, where it says one: none from a host older than saying it.
+    /// The host's version and commit, where it says one: none from a host older than saying it.
     pub host: Option<String>,
 }
 

@@ -196,10 +196,11 @@ export function AnotherBuildNotice() {
       label="Two versions of purlis"
       onDismiss={() => setDismissed(true)}
     >
-      This window is purlis {said.window}, and the session host your chats run in is{" "}
+      This window is purlis {said.window}, and its session host is{" "}
       {said.host === null ? "an older version" : `purlis ${said.host}`}. Your chats keep running,
       but something new in one version may not work until both match. To match them, quit purlis
-      when your chats are done, then open it again.
+      when your chats are done, then open it again. If purlis runs in the background, choose Stop
+      purlis from its icon's menu instead.
     </Notice>
   );
 }

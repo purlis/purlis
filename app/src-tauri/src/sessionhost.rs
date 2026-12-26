@@ -82,7 +82,11 @@ const QUITS_WITHIN: Duration = Duration::from_secs(7);
 
 /// How long the window waits for a host of another build to say whether it makes way (#10478):
 /// one that says nothing in time is gone on with.
-const MAKES_WAY_WITHIN: Duration = Duration::from_secs(5);
+const MAKES_WAY_WITHIN: Duration = Duration::from_secs(2);
+
+/// How long the window waits for a host that makes way to be gone, its process ended (#10478):
+/// it has nothing left to end, so this is only ever a host that is stuck.
+const GONE_WITHIN: Duration = Duration::from_secs(10);
 
 /// The exit code a host gives when another host of this user already serves on this device
 /// (`purlis_host::HostError::AlreadyServing`).
@@ -271,7 +275,10 @@ struct Supervision {
     /// back of another build again is gone on with, never asked in a loop.
     asked_to_make_way: std::sync::atomic::AtomicBool,
     /// A host is making way, or has: its link's end is no unexpected one.
-    makes_way: std::sync::atomic::AtomicBool,
+    making_way: std::sync::atomic::AtomicBool,
+    /// The process of the host asked to make way, where the system says one: the next host is
+    /// started once it has ended.
+    process_making_way: Mutex<Option<u32>>,
     /// The window is ending its host: nothing starts it again.
     ending: std::sync::atomic::AtomicBool,
     /// What wakes the supervisor.
@@ -338,8 +345,8 @@ impl Supervision {
     }
 
     /// Whether the host whose link just ended made way for one of this window's build: read once.
-    fn made_way(&self) -> bool {
-        self.makes_way
+    fn take_made_way(&self) -> bool {
+        self.making_way
             .swap(false, std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -693,7 +700,7 @@ fn supervise(
         }
         // Every start from here waits for the next host, as the first waited for the first.
         connection.restarting();
-        if supervision.made_way() {
+        if supervision.take_made_way() {
             wait_for_it_to_go(place, supervision);
             continue;
         }
@@ -799,14 +806,29 @@ fn wait_for_its_link_to_end(supervision: &Supervision) -> bool {
     }
 }
 
-/// Waits for a host that made way to stop answering at `place`, at most [`ENDS_WITHIN`], so the
-/// next one finds its lock free (#10478).
+/// Waits for a host that made way to be gone, at most [`GONE_WITHIN`] (#10478): it stops answering
+/// at `place`, and its process ends. Its service manager starts none while the last one's still
+/// runs, and a host started here would find its lock held.
 fn wait_for_it_to_go(place: &purlis_host::Place, supervision: &Supervision) {
-    let deadline = Instant::now() + ENDS_WITHIN;
-    while purlis_host::answers(&place.socket) && !supervision.ending() && Instant::now() < deadline
-    {
+    let process = supervision
+        .process_making_way
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .take();
+    let here =
+        || purlis_host::answers(&place.socket) || process.is_some_and(purlis_core::process::alive);
+    let deadline = Instant::now() + GONE_WITHIN;
+    while here() && !supervision.ending() && Instant::now() < deadline {
         std::thread::sleep(Duration::from_millis(20));
     }
+}
+
+/// The process serving at `socket`, as the system says: none where it does not, or where it is
+/// this one, as a test's host is.
+async fn process_at(socket: &Path) -> Option<u32> {
+    let stream = tokio::net::UnixStream::connect(socket).await.ok()?;
+    let process = u32::try_from(stream.peer_cred().ok()?.pid()?).ok()?;
+    (process != std::process::id()).then_some(process)
 }
 
 /// Returns once the host has ended without the window ending it, or the window is ending it.
@@ -1010,7 +1032,7 @@ fn connect(
                     return;
                 }
                 if supervision
-                    .makes_way
+                    .making_way
                     .load(std::sync::atomic::Ordering::SeqCst)
                 {
                     tracing::info!("purlis: the session host of another build made way");
@@ -1025,10 +1047,10 @@ fn connect(
         let speaks = supervision.speaks();
         match open_link(&socket, &credential, speaks.clone(), ended, None).await {
             Ok(link) => {
-                if makes_way(&link, &supervision, started_by).await {
+                if makes_way(&link, &socket, &supervision, started_by).await {
                     // The link's end is what wakes the supervisor, once: the host's own as it
                     // stops, or, where it is slow to, this window's.
-                    if tokio::time::timeout(ENDS_WITHIN, has_ended).await.is_err() {
+                    if tokio::time::timeout(GONE_WITHIN, has_ended).await.is_err() {
                         link.end();
                     }
                     return;
@@ -1052,7 +1074,12 @@ fn connect(
 /// with. One of another build, which another window or the service manager started, is asked once
 /// to make way; it does only where nothing is in it. One that refuses, or is too old to be asked,
 /// is gone on with by the version agreed on, and the window says so.
-async fn makes_way(link: &HostLink, supervision: &Supervision, started_by: StartedBy) -> bool {
+async fn makes_way(
+    link: &HostLink,
+    socket: &Path,
+    supervision: &Supervision,
+    started_by: StartedBy,
+) -> bool {
     use std::sync::atomic::Ordering::SeqCst;
     let (ours, theirs) = (&supervision.own.0, link.build());
     if theirs == Some(ours) {
@@ -1066,15 +1093,20 @@ async fn makes_way(link: &HostLink, supervision: &Supervision, started_by: Start
         && link.version() >= session::KNOWS_STAND_DOWN
         && !supervision.asked_to_make_way.swap(true, SeqCst)
     {
+        let process = process_at(socket).await;
+        *supervision
+            .process_making_way
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = process;
         // Said before it is asked: its link may end before its answer is read.
-        supervision.makes_way.store(true, SeqCst);
+        supervision.making_way.store(true, SeqCst);
         let answered = tokio::time::timeout(MAKES_WAY_WITHIN, link.stand_down())
             .await
             .unwrap_or_else(|_| Err("it did not answer in time".to_owned()));
         match answered {
             Ok(()) => return true,
             Err(why) => {
-                supervision.makes_way.store(false, SeqCst);
+                supervision.making_way.store(false, SeqCst);
                 tracing::info!("purlis: this window goes on with that session host: {why}");
             }
         }

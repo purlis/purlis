@@ -10,7 +10,7 @@
 
 use std::time::Duration;
 
-use purlis_host::standin::StandIns;
+use purlis_host::standin::{Savers, StandIns};
 use purlis_host::{Compose, Hosting, ToCompose};
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
@@ -77,7 +77,7 @@ async fn makes_way_in_time(window: &Client) {
 
 #[tokio::test]
 async fn a_host_with_nothing_in_it_stops_for_a_window_that_asks() {
-    let hosting = Hosting::new(Echo);
+    let hosting = Hosting::new(Echo).making_way();
     let window = a_window_of(&hosting).await;
     assert!(!stops(&hosting).await, "nobody asked it yet");
 
@@ -90,7 +90,7 @@ async fn a_host_with_nothing_in_it_stops_for_a_window_that_asks() {
 async fn a_host_with_a_chat_running_and_no_window_holding_its_project_goes_on_with_it() {
     let project = tempfile::tempdir().unwrap();
     let runs = StandIns::default();
-    let hosting = Hosting::running_with(Echo, runs.clone());
+    let hosting = Hosting::running_with(Echo, runs.clone()).making_way();
     let window = a_window_of(&hosting).await;
     window
         .hold_project(PROJECT, project.path().to_str().unwrap())
@@ -112,7 +112,7 @@ async fn a_host_with_a_chat_running_and_no_window_holding_its_project_goes_on_wi
 async fn a_host_keeping_how_a_chat_ended_for_a_window_to_read_goes_on() {
     let project = tempfile::tempdir().unwrap();
     let runs = StandIns::default();
-    let hosting = Hosting::running_with(Echo, runs.clone());
+    let hosting = Hosting::running_with(Echo, runs.clone()).making_way();
     let window = a_window_of(&hosting).await;
     window
         .hold_project(PROJECT, project.path().to_str().unwrap())
@@ -133,7 +133,7 @@ async fn a_host_keeping_how_a_chat_ended_for_a_window_to_read_goes_on() {
 #[tokio::test]
 async fn a_host_whose_project_another_window_holds_goes_on_until_that_one_lets_go() {
     let project = tempfile::tempdir().unwrap();
-    let hosting = Hosting::new(Echo);
+    let hosting = Hosting::new(Echo).making_way();
     let other = a_window_of(&hosting).await;
     other
         .hold_project(PROJECT, project.path().to_str().unwrap())
@@ -148,24 +148,56 @@ async fn a_host_whose_project_another_window_holds_goes_on_until_that_one_lets_g
     makes_way_in_time(&window).await;
 }
 
-/// A start that arrives as the host makes way is refused, never run and then ended by it.
+/// A save may be under way for a project whose window went, and stopping would cut it.
 #[tokio::test]
-async fn no_chat_starts_in_a_host_that_makes_way() {
+async fn a_host_still_saving_a_project_whose_window_went_goes_on() {
     let project = tempfile::tempdir().unwrap();
-    let hosting = Hosting::running_with(Echo, StandIns::default());
+    let hosting = Hosting::new(Echo)
+        .saving_with(Savers::default())
+        .making_way();
+    let crashed = a_window_of(&hosting).await;
+    crashed
+        .hold_project(PROJECT, project.path().to_str().unwrap())
+        .await
+        .unwrap();
+    crashed.start_saving(PROJECT).await.unwrap();
+    crashed.end_link();
+    let window = a_window_of(&hosting).await;
+    // Its link is let go of a moment later, and its saver is not.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+
+    refused_in_use(window.stand_down().await);
+
+    assert!(!stops(&hosting).await);
+}
+
+/// `purlis serve` in a terminal: nothing starts it again, so no window stops it.
+#[tokio::test]
+async fn a_host_a_person_runs_never_makes_way() {
+    let hosting = Hosting::new(Echo);
+    let window = a_window_of(&hosting).await;
+
+    refused_in_use(window.stand_down().await);
+
+    assert!(!stops(&hosting).await);
+}
+
+#[tokio::test]
+async fn a_host_that_makes_way_runs_no_chat_asked_for_after() {
+    let project = tempfile::tempdir().unwrap();
+    let runs = StandIns::default();
+    let hosting = Hosting::running_with(Echo, runs.clone()).making_way();
     let other = a_window_of(&hosting).await;
     let window = a_window_of(&hosting).await;
     window.stand_down().await.expect("it makes way");
 
-    let held = other
+    let _ = other
         .hold_project(PROJECT, project.path().to_str().unwrap())
         .await;
-    if held.is_ok() {
-        assert!(
-            other
-                .start_program(StartProgram::of(PROJECT, ProgramKind::Harness))
-                .await
-                .is_err()
-        );
-    }
+    let started = other
+        .start_program(StartProgram::of(PROJECT, ProgramKind::Harness))
+        .await;
+
+    assert!(started.is_err());
+    assert!(runs.ran().is_empty(), "nothing was run and then ended");
 }

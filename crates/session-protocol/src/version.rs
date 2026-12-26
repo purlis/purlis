@@ -76,6 +76,16 @@ impl Build {
     /// The longest version or commit read from the other end.
     pub const MOST_BYTES: usize = 64;
 
+    /// The build of `version`, from `commit` where one was named: a blank one is none.
+    pub fn of(version: &str, commit: Option<&str>) -> Build {
+        Build {
+            version: version.to_owned(),
+            commit: commit
+                .filter(|commit| !commit.is_empty())
+                .map(str::to_owned),
+        }
+    }
+
     /// Whether each part is a word a build says: short, and only what a version or a commit is
     /// made of, so it can be logged and shown as it came.
     fn reads(&self) -> bool {

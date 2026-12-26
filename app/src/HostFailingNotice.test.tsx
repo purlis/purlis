@@ -162,16 +162,14 @@ describe("the session host of another build Notice", () => {
     core(null, null, TWO_BUILDS);
     render(<AnotherBuildNotice />);
     expect(await buildNotice()).toHaveTextContent(
-      "This window is purlis 0.5.3 (2fd6bb4253), and the session host your chats run in is purlis 0.5.2 (1f9fb0daac). Your chats keep running, but something new in one version may not work until both match. To match them, quit purlis when your chats are done, then open it again.",
+      "This window is purlis 0.5.3 (2fd6bb4253), and its session host is purlis 0.5.2 (1f9fb0daac). Your chats keep running, but something new in one version may not work until both match. To match them, quit purlis when your chats are done, then open it again. If purlis runs in the background, choose Stop purlis from its icon's menu instead.",
     );
   });
 
   it("says an older version where the host is too old to say which it is", async () => {
     core(null, null, { ...TWO_BUILDS, host: null });
     render(<AnotherBuildNotice />);
-    expect(await buildNotice()).toHaveTextContent(
-      "the session host your chats run in is an older version.",
-    );
+    expect(await buildNotice()).toHaveTextContent("its session host is an older version.");
   });
 
   it("comes and goes as the core says", async () => {

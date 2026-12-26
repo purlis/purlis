@@ -520,10 +520,7 @@ use purlis_session_protocol::session::{Client, ProgramKind, StartProgram};
 const PROJECT: &str = "01J9PRJCT00000000000000000";
 
 fn a_build(version: &str) -> Build {
-    Build {
-        version: version.into(),
-        commit: Some("2fd6bb42533c1ad9c36aa90ab29b34dabb0ed9b5".into()),
-    }
+    Build::of(version, Some("2fd6bb42533c1ad9c36aa90ab29b34dabb0ed9b5"))
 }
 
 /// Runs each chat as a stand-in, whatever it is given.
@@ -552,7 +549,7 @@ impl AnEarlierHost {
         let runs = StandIns::default();
         let hosting = purlis_host::Hosting::running_with(Echo, runs.clone());
         let hosting = match build {
-            Some(build) => hosting.built_as(build),
+            Some(build) => hosting.built_as(build).making_way(),
             None => hosting,
         };
         let (stop, stopped) = tokio::sync::oneshot::channel::<()>();
@@ -739,5 +736,35 @@ fn a_host_of_the_windows_own_build_is_gone_on_with_and_nothing_is_said() {
     assert_eq!(linked_to(&host).build(), Some(&a_build("0.5.3")));
     assert_eq!(host.failing().another_build(), None);
     assert!(!earlier.serving.is_finished(), "never asked to make way");
+    host.end();
+}
+
+#[test]
+fn an_idle_host_the_service_manager_runs_makes_way_and_its_manager_starts_the_next() {
+    let home = tempfile::tempdir().unwrap();
+    let place = a_place(home.path());
+    let earlier = AnEarlierHost::serving(&place, Some(a_build("0.5.2")));
+    let manager = Arc::new(AManager::default());
+    let host = SessionHost::of_build(a_build("0.5.3"));
+    let failing = host.failing();
+
+    host.start_managed_at(
+        place,
+        Arc::clone(&manager) as Arc<dyn purlis_core::loginitem::Manager>,
+        None,
+        NEVER_ANSWERS_WITHIN,
+        a_host_the_window_must_not_start(),
+    );
+
+    until("the earlier host stops", || earlier.serving.is_finished());
+    until("the window's breaker trips", || failing.now().is_some());
+    assert_eq!(
+        manager.asked(),
+        [
+            "install", "start", "install", "start", "install", "start", "install", "start", "hold"
+        ],
+        "started once for the host that made way, and then until three that never answer trip \
+         the breaker"
+    );
     host.end();
 }

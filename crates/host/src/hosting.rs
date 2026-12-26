@@ -817,6 +817,8 @@ struct Inner {
     quit: tokio::sync::watch::Sender<bool>,
     /// The build this host is, as its binary says (#10478, [`Hosting::built_as`]).
     build: OnceLock<Build>,
+    /// Whether it makes way for a window of another build ([`Hosting::making_way`]).
+    makes_way: OnceLock<()>,
     /// The build the last window to link said, where it said one: none before the first.
     met: Mutex<Option<Option<Build>>>,
     /// Told whenever a window links or goes, or a project is held or let go of: what the host's
@@ -1549,6 +1551,7 @@ impl Hosting {
                 seen_elsewhere: Mutex::new(None),
                 quit: tokio::sync::watch::Sender::new(false),
                 build: OnceLock::new(),
+                makes_way: OnceLock::new(),
                 met: Mutex::new(None),
                 changed: tokio::sync::Notify::new(),
             }),
@@ -2992,6 +2995,11 @@ impl Hosting {
         self.heed_a_stop_written_elsewhere().await;
         self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
+        // A host that is stopping starts nothing (#10478): said here, so none is run and then
+        // ended. One already past this is caught as it is listed.
+        if self.state().ending_all {
+            return Err(not_started(STOPPING.into()));
+        }
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
         // so this line in the runner's log joins the window's.
@@ -4194,29 +4202,45 @@ impl Hosting {
 
     /// **A window of another build asks this host to make way for one of its own** (`stand_down`,
     /// 1.128, #10478). Decided under the one hold every start is listed by, and from then on none
-    /// is ([`State::ending_all`]), so no chat is ended by it: with any program here, or any link
-    /// holding a project, it refuses and nothing changes. A program that ended is still here until
-    /// a window has read how, so it keeps the host too.
+    /// is ([`State::ending_all`]), so no chat is ended by it: with any program here, any link
+    /// holding a project or any project being saved, it refuses and nothing changes. A program
+    /// that ended is still here until a window has read how, so it keeps the host too. A project
+    /// whose window went is saved here until its grace period passes, and a save may be under way.
     fn stand_down(&self) -> Result<Answer, Refusal> {
+        let goes_on = |why: &str| {
+            Err(Refusal {
+                code: session::IN_USE.into(),
+                why: why.into(),
+                data: None,
+            })
+        };
+        if self.inner.makes_way.get().is_none() {
+            return goes_on("this session host is one a person runs, so only they stop it");
+        }
         {
             let mut state = self.state();
             let needed = !state.programs.is_empty()
                 || !state.starting.is_empty()
                 || state.browsers_starting > 0
+                || !state.saving.is_empty()
                 || state.projects.values().any(|held| !held.links.is_empty());
             if needed {
-                return Err(Refusal {
-                    code: session::IN_USE.into(),
-                    why: "chats or a project are still open in this session host, so it goes on"
-                        .into(),
-                    data: None,
-                });
+                return goes_on(
+                    "chats or a project are still open in this session host, so it goes on",
+                );
             }
             state.ending_all = true;
         }
         crate::say("a window of another build of purlis takes this host's place, so it stops");
         self.inner.quit.send_replace(true);
         Ok(Answer::Done)
+    }
+
+    /// This host makes way for a window of another build that asks ([`Self::stand_down`]): one a
+    /// window or its service manager starts, and so starts again. One a person runs never does.
+    pub fn making_way(self) -> Hosting {
+        let _ = self.inner.makes_way.set(());
+        self
     }
 
     /// **This host is `build`** (#10478): what it says to each client as they agree on a version,

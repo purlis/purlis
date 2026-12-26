@@ -4506,7 +4506,8 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         .recording_with(kept)
         .saving_with(hostsaving::InTheHost)
         // Said to each window that links, which may be of another build (#10478).
-        .built_as(ownbuild::here());
+        .built_as(ownbuild::here())
+        .making_way();
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).

@@ -877,8 +877,8 @@ use crate::view::{Limits, Views};
 /// before 1.127 is pushed no follow, and its phone reads by page.
 ///
 /// 1.128 has a window that meets a host of another build ask it to stand down (#10478, ADR 0068
-/// §2): the host stops where it has no program and no project is held in it, and refuses with
-/// [`IN_USE`] otherwise, ending nothing ([`Command::StandDown`]). Each end says its
+/// §2): the host stops where it has no program and no project is held or saved in it, and refuses
+/// with [`IN_USE`] otherwise, ending nothing ([`Command::StandDown`]). Each end says its
 /// build as the version is agreed ([`crate::version::Build`]), beside this protocol's version and
 /// not by it: an end of any version may say one, and one that says none is older than the field.
 /// A host before 1.128 is never asked, and goes on until a quit.
@@ -1884,9 +1884,10 @@ pub enum Command {
     /// **Stop, where nobody needs this host** (1.128, #10478): a window of another build asks, to
     /// have a host of its own build in its place. The host decides and stops in one step, so no
     /// program is ever ended by it: with any program in it (running, starting, or ended and still
-    /// kept for a window to read), or a project held on any link, it refuses [`IN_USE`] and goes
-    /// on. Answered [`Answer::Done`] as it stops, its savers finished as at a quit. The window's
-    /// alone, as a quit is ([`crate::grants::Power::Quit`]).
+    /// kept for a window to read), a project held on any link or one being saved, it refuses
+    /// [`IN_USE`] and goes on. So does a host that a person runs (`purlis serve`), which no window
+    /// would start again. Answered [`Answer::Done`] as it stops. The window's alone, as a quit is
+    /// ([`crate::grants::Power::Quit`]).
     StandDown,
     /// The desktop on this link is removing the runner (1.25, #2525, ADR 0078 §3): the runner's
     /// host takes it out of its peers, so no later link from it is admitted, and answers
@@ -5010,7 +5011,6 @@ impl Frame {
 pub struct Peer {
     scope: Scope,
     version: Version,
-    build: Option<Build>,
     opener: Opener,
     views: Views,
     /// This link's number in this process: never another link's, live or ended.
@@ -5031,11 +5031,6 @@ impl Peer {
     /// The version the link agreed on.
     pub fn version(&self) -> Version {
         self.version
-    }
-
-    /// The build the client says it is ([`Link::build`]).
-    pub fn build(&self) -> Option<&Build> {
-        self.build.as_ref()
     }
 
     /// **Which link this is**: a number no other link served in this process has, live or
@@ -5159,7 +5154,6 @@ pub async fn serve<H: Host>(
     let peer = Arc::new(Peer {
         scope: link.scope(),
         version: link.version(),
-        build: link.build().cloned(),
         opener: link.opener(),
         views: Views::new(link.opener(), Limits::default()),
         link: NEXT_LINK.fetch_add(1, std::sync::atomic::Ordering::Relaxed),

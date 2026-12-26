@@ -92,7 +92,7 @@ pub(super) fn supervise(
         connection.restarting();
         // One of another build made way for one of this window's, which the manager starts from
         // the binary installed now (#10478).
-        if supervision.made_way() {
+        if supervision.take_made_way() {
             super::wait_for_it_to_go(place, supervision);
             continue;
         }

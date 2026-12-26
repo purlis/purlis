@@ -18,15 +18,12 @@ static COMMIT: OnceLock<&'static str> = OnceLock::new();
 /// The commit this binary was built from, where its build knew one. Said once, first thing in
 /// `main`: a second is let go of.
 pub fn built_from(commit: Option<&'static str>) {
-    if let Some(commit) = commit.filter(|commit| !commit.is_empty()) {
+    if let Some(commit) = commit {
         let _ = COMMIT.set(commit);
     }
 }
 
 /// This build, as its window and its session host say it.
 pub fn here() -> Build {
-    Build {
-        version: purlis_core::adopt::release_version().to_owned(),
-        commit: COMMIT.get().map(|&commit| commit.to_owned()),
-    }
+    Build::of(purlis_core::adopt::release_version(), COMMIT.get().copied())
 }
