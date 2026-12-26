@@ -263,8 +263,7 @@ impl Ledger {
     /// newest first: only those are read. `worker` is matched by its id where it has one, and
     /// else **by the number each record was opened under, whether or not the record names an
     /// id**: the caller has only the number. `asker` is matched by its id alone
-    /// ([`super::asked_by`]), so a number names no other chat's task, and is checked again on
-    /// each record read, as [`Self::finished_for`] checks it.
+    /// ([`super::asked_by`]), so a number names no other chat's task.
     pub fn ended_for(&self, root: &Path, asker: &ChatRef, worker: &ChatRef) -> Vec<Record> {
         if asker.id.is_none() {
             return Vec::new();
@@ -277,7 +276,6 @@ impl Ledger {
                 None => entry.chat == worker.chat,
             })
             .filter_map(|entry| super::read(root, &entry.id))
-            .filter(|record| super::asked_by(record, asker))
             .collect()
     }
 }

@@ -170,6 +170,8 @@ fn a_task_the_person_started_is_not_closed_by_the_chat_in_the_same_launch_10560(
         .expect("the person's ask starts")
         .session;
     reports_as_and_ends(&held, &id, theirs, Outcome::Failed);
+    // Its report does not end it: it is their conversation, and a row once they close it.
+    closes(&held, theirs).expect("the person closes it");
     assert!(!open_chats(&held).contains(&theirs), "its chat has closed");
     let rows = finished_under(&held, steward);
     assert_eq!(rows.len(), 1, "it is a row");
