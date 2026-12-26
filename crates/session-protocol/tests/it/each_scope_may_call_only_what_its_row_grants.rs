@@ -309,6 +309,8 @@ fn every_command() -> Vec<Command> {
             project: "01J9PRJCT00000000000000000".into(),
         },
         Command::Quit,
+        // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
+        Command::StandDown,
         // The window's note of a program, kept in the host for it (1.39, #2025).
         Command::NoteProgram {
             program: CHAT.into(),
@@ -709,6 +711,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "browse",
             "programs_of",
             "quit",
+            "stand_down",
             "note_program",
             "note_strays",
             "hold",

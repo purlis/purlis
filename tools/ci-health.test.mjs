@@ -9,7 +9,7 @@ import { test } from "node:test";
 import { relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { BUDGETS_FILE, CI_FILE, JOB_WORKFLOWS } from "./job-budgets.mjs";
+import { BUDGETS_FILE, JOB_WORKFLOWS } from "./job-budgets.mjs";
 
 import { parseQuarantine, problemsWith, QUARANTINE_FILE } from "./quarantine.mjs";
 
@@ -45,6 +45,15 @@ import {
   sample,
   sideWeek,
   slowestTests,
+  nightlyJobs,
+  nightVerdict,
+  planNightlyTickets,
+  KNOWN_REDS_FILE,
+  NIGHTLY_WORKFLOWS,
+  watchedJobs,
+  ANNOTATION_READS,
+  readNightlies,
+  keepNightlies,
 } from "./ci-health.mjs";
 
 const fixture = (name) =>
@@ -271,8 +280,10 @@ test("no issue is found once the pages run out", async () => {
 });
 
 test("the sample and the days are positive whole numbers, and a flag is never taken for one", () => {
-  assert.deepEqual(parseArgs([]), { days: 7, sample: 600, issue: false });
-  assert.deepEqual(parseArgs(["--sample", "50", "--issue"]), { days: 7, sample: 50, issue: true });
+  assert.deepEqual(parseArgs([]), { days: 7, sample: 600, issue: false, nightliesDryRun: false });
+  assert.deepEqual(parseArgs(["--sample", "50", "--issue"]), { days: 7, sample: 50, issue: true, nightliesDryRun: false });
+  assert.equal(parseArgs(["--nightlies-dry-run"]).nightliesDryRun, true);
+  assert.throws(() => parseArgs(["--nightlies-dry-run", "--issue"]), /writes nothing/);
   assert.throws(() => parseArgs(["--sample", "--issue"]), /--sample/);
   assert.throws(() => parseArgs(["--sample", "abc"]), /--sample/);
   assert.throws(() => parseArgs(["--sample", "0"]), /--sample/);
@@ -831,12 +842,281 @@ test("red on a green run and the flaky tests count another workflow's runs apart
   assert.match(read, /warning in those 2 runs, and every run of `outcome-bars\.yml` \(9\), by test:/);
 });
 
+// The nightlies (#10588): scheduled runs as `readNightlies` answers them, each job with the two
+// things its conclusion does not say: whether its own time limit ended it, and whether its runner
+// went away under it.
+const NIGHT_JOBS = {
+  ci: [
+    { id: "fedora", name: "fedora (evidence only)" },
+    { id: "macos-tests", name: "macos (evidence only, part ${{ matrix.part }} of 3)" },
+    { id: "remote-parity", name: "remote parity" },
+  ],
+  stress: [
+    { id: "stress", name: "fifty tabs (${{ matrix.os }})" },
+    { id: "whole-verdict-budget", name: "whole verdict" },
+  ],
+};
+const FEDORA = "fedora (evidence only)";
+const night = (day, jobs, { workflow = "ci" } = {}) => ({
+  workflow,
+  createdAt: `${day}T09:00:00Z`,
+  url: `https://example.test/runs/${day}`,
+  jobs: jobs.map(([name, ended, why]) => ({
+    name,
+    conclusion: ended,
+    overLimit: why === "over its limit",
+    lostRunner: why === "runner lost",
+    url: `https://example.test/jobs/${day}`,
+  })),
+});
+const verdicts = (runs, job) =>
+  nightlyJobs(runs, NIGHT_JOBS)
+    .find((one) => one.job === job)
+    .nights.map((one) => nightVerdict(one.parts));
+
+test("a job its time limit ended is red; one cancelled otherwise, skipped, or whose runner went away says nothing", () => {
+  const runs = [
+    night("2026-12-21", [[FEDORA, "success"]]),
+    night("2026-12-22", [[FEDORA, "skipped"]]),
+    night("2026-12-23", [[FEDORA, "cancelled"]]),
+    night("2026-12-24", [[FEDORA, "failure", "runner lost"]]),
+    night("2026-12-25", [[FEDORA, "cancelled", "over its limit"]]),
+  ];
+  assert.deepEqual(verdicts(runs, "fedora"), ["red", "none", "none", "none", "clean"]);
+});
+
+test("a matrix job's parts are one job: red when any part is, clean only when every part that ran passed", () => {
+  const parts = (...ended) => ended.map((conclusion, i) => [`macos (evidence only, part ${i + 1} of 3)`, conclusion]);
+  const runs = [
+    night("2026-12-23", parts("success", "success", "success")),
+    night("2026-12-24", parts("success", "cancelled", "success")),
+    night("2026-12-25", parts("success", "failure", "cancelled")),
+  ];
+  assert.deepEqual(nightlyJobs(runs, NIGHT_JOBS).map((one) => one.job), ["macos-tests"]);
+  assert.deepEqual(verdicts(runs, "macos-tests"), ["red", "none", "clean"]);
+});
+
+test("a job that files its own issue is left to it", () => {
+  assert.deepEqual(nightlyJobs([night("2026-12-25", [["remote parity", "failure"]])], NIGHT_JOBS), []);
+});
+
+/** Nights of one job from 2026-12-01 on, oldest first: `r` red, `c` clean, `-` cancelled by something else. */
+const nightsOf = (name, letters, workflow = "ci") =>
+  [...letters].map((letter, i) =>
+    night(`2026-12-${String(i + 1).padStart(2, "0")}`, [[name, { r: "failure", c: "success", "-": "cancelled" }[letter]]], { workflow }),
+  );
+const planned = (runs, { issues = [], known = [], tickets = {} } = {}) =>
+  planNightlyTickets({ jobs: nightlyJobs(runs, NIGHT_JOBS), issues, known, tickets, today: "2026-12-26" });
+/** The ticket `plan` files, as GitHub answers it the next day. */
+const filed = (plan, over = {}) => ({ number: 900, state: "open", closed_at: null, created_at: "2026-12-04T05:00:00Z", ...plan.create[0], ...over });
+
+test("two red nights file no ticket, and three in a row file one, naming the job and its red nights", () => {
+  assert.deepEqual(planned(nightsOf(FEDORA, "crr")).create, []);
+  const { create } = planned(nightsOf(FEDORA, "crrr"));
+  assert.equal(create.length, 1);
+  assert.equal(create[0].title, "Nightly red: fedora (ci.yml)");
+  assert.deepEqual(create[0].labels, ["area:ci"]);
+  assert.match(create[0].body, /red 3 nights in a row/);
+  assert.match(create[0].body, /2026-12-04 .*https:\/\/example\.test\/jobs\/2026-12-04/);
+});
+
+test("a clean night between reds starts the count again, and a night that says nothing does not", () => {
+  assert.deepEqual(planned(nightsOf(FEDORA, "rrcr")).create, []);
+  assert.equal(planned(nightsOf(FEDORA, "crr-r")).create.length, 1);
+});
+
+test("a red job's ticket is rewritten, never filed twice or commented on, and left alone when nothing is new", () => {
+  const ticket = filed(planned(nightsOf(FEDORA, "crrr")), { title: "a title a person edited" });
+  const again = planned(nightsOf(FEDORA, "crrrr"), { issues: [ticket] });
+  assert.deepEqual(again.create, []);
+  assert.equal(again.update.length, 1);
+  assert.equal(again.update[0].number, 900);
+  assert.equal(again.update[0].state, undefined);
+  assert.match(again.update[0].body, /red 4 nights in a row/);
+  assert.deepEqual(planned(nightsOf(FEDORA, "crrr"), { issues: [ticket] }).update, []);
+});
+
+test("a ticket is closed after three clean nights in a row, and not after two", () => {
+  const ticket = filed(planned(nightsOf(FEDORA, "rrr")));
+  assert.equal(planned(nightsOf(FEDORA, "rrrcc"), { issues: [ticket] }).update[0].state, undefined);
+  assert.deepEqual(planned(nightsOf(FEDORA, "rrrccc"), { issues: [ticket] }).update.map((one) => [one.number, one.state]), [[900, "closed"]]);
+});
+
+test("a closed ticket is opened again by three red nights after its close, not by the nights the fix answered", () => {
+  const ticket = filed(planned(nightsOf(FEDORA, "rrr")), { state: "closed", closed_at: "2026-12-04T12:00:00Z" });
+  assert.deepEqual(planned(nightsOf(FEDORA, "rrrrrr"), { issues: [ticket] }), { create: [], update: [], deferred: [] });
+  const { create, update } = planned(nightsOf(FEDORA, "rrrrrrr"), { issues: [ticket] });
+  assert.deepEqual(create, []);
+  assert.deepEqual(update.map((one) => [one.number, one.state]), [[900, "open"]]);
+});
+
+const KNOWN = [{ workflow: "ci", job: "fedora", ticket: 50 }];
+
+test("a job on the list of known reds is not reported while its ticket is open", () => {
+  assert.deepEqual(planned(nightsOf(FEDORA, "rrrrrr"), { known: KNOWN, tickets: { 50: { number: 50, state: "open" } } }).create, []);
+});
+
+test("a ticket whose job is put on the list says no nightly counts against it, and stays open", () => {
+  const ticket = filed(planned(nightsOf(FEDORA, "rrr")));
+  const { update } = planned(nightsOf(FEDORA, "rrr"), { issues: [ticket], known: KNOWN, tickets: { 50: { number: 50, state: "open" } } });
+  assert.equal(update[0].state, undefined);
+  assert.match(update[0].body, /None of the nightlies below says anything of the `fedora` job of `ci\.yml` that counts here/);
+  assert.doesNotMatch(update[0].body, /none 0/);
+});
+
+test("a listed job still red three nights after its ticket closed is reported again, naming that ticket", () => {
+  const tickets = { 50: { number: 50, state: "closed", closed_at: "2026-12-03T12:00:00Z" } };
+  assert.deepEqual(planned(nightsOf(FEDORA, "rrrrr"), { known: KNOWN, tickets }).create, []);
+  const { create } = planned(nightsOf(FEDORA, "rrrrrr"), { known: KNOWN, tickets });
+  assert.equal(create.length, 1);
+  assert.match(create[0].body, /#50/);
+});
+
+test("a listed part holds back only its own red: the same job red elsewhere is still reported", () => {
+  const known = [{ workflow: "stress", job: "stress", part: "macos-latest", ticket: 60 }];
+  const tickets = { 60: { number: 60, state: "open" } };
+  const both = (ubuntu) =>
+    [1, 2, 3].map((day) =>
+      night(`2026-12-0${day}`, [["fifty tabs (macos-latest)", "failure"], ["fifty tabs (ubuntu-24.04)", ubuntu]], { workflow: "stress" }),
+    );
+  assert.deepEqual(planned(both("success"), { known, tickets }).create, []);
+  assert.equal(planned(both("failure"), { known, tickets }).create.length, 1);
+});
+
+test("at most three tickets are filed a day, counting those an earlier run filed today, longest red first", () => {
+  const runs = ["a", "b", "c", "d"].flatMap((name, i) => nightsOf(name, `${"c".repeat(3 - i)}rrr${"r".repeat(i)}`));
+  const plan = planned(runs);
+  assert.deepEqual(plan.create.map((one) => one.title), ["d", "c", "b"].map((name) => `Nightly red: ${name} (ci.yml)`));
+  assert.deepEqual(plan.deferred, ["ci/a"]);
+  const today = { number: 901, state: "open", created_at: "2026-12-26T05:20:00Z", title: "x", body: "<!-- nightly-job: stress/other -->" };
+  assert.equal(planned(runs, { issues: [today] }).create.length, 2);
+});
+
+test("the list of known reds names jobs that exist, each with its ticket and its reason", () => {
+  const jobsOf = watchedJobs();
+  for (const entry of JSON.parse(readFileSync(KNOWN_REDS_FILE, "utf8"))) {
+    assert.ok(jobsOf[entry.workflow]?.some((job) => job.id === entry.job), `${entry.workflow}/${entry.job}`);
+    assert.ok(Number.isInteger(entry.ticket) && entry.ticket > 0 && entry.why, `${entry.job} needs a ticket and a why`);
+    // A misspelt part would match nothing, and the red it lists would get a second ticket.
+    const workflow = readFileSync(NIGHTLY_WORKFLOWS[entry.workflow], "utf8");
+    assert.ok(!("part" in entry) || (entry.part && workflow.includes(entry.part)), `${entry.job}: no part "${entry.part}"`);
+  }
+});
+
+/**
+ * GitHub answering the nightlies' reads: `runs`, `{ [workflow]: [{ day, jobs }] }`, a job in the
+ * shape `GET /actions/runs/{id}/jobs` gives it, and `annotations` by job id. Every call is kept.
+ */
+function fakeNightlies({ runs, annotations = {}, broken }) {
+  const calls = [];
+  const all = Object.values(runs).flat();
+  const call = async (path, { method = "GET", body } = {}) => {
+    calls.push({ method, path, body });
+    const at = new URL(path, "https://api.test");
+    if (method !== "GET") return { number: 901 };
+    const [, workflow] = /\/actions\/workflows\/(\w+)\.yml\/runs$/.exec(at.pathname) ?? [];
+    if (workflow && workflow === broken) throw new CallError("GET", path, 500, "no");
+    if (workflow) return { workflow_runs: (runs[workflow] ?? []).map(({ day, conclusion }) => ({ id: day, conclusion, created_at: `2026-12-${day}T09:00:00Z`, html_url: `https://example.test/runs/${day}` })) };
+    const [, run] = /\/actions\/runs\/(\d+)\/jobs$/.exec(at.pathname) ?? [];
+    if (run) {
+      const jobs = all.find((one) => String(one.day) === run).jobs;
+      const page = Number(at.searchParams.get("page"));
+      return { total_count: jobs.length, jobs: jobs.slice((page - 1) * 100, page * 100) };
+    }
+    const [, job] = /\/check-runs\/(\d+)\/annotations$/.exec(at.pathname) ?? [];
+    if (job) return annotations[job] ?? [{ message: "The operation was canceled." }];
+    if (/\/issues\/\d+$/.test(at.pathname)) return { state: "open" };
+    throw new Error(`nothing answers ${path}`);
+  };
+  return { call, calls };
+}
+const EVIDENCE = "fedora (build, core and cli tests, start, evidence only)";
+// Their own list, so that a change to the checked-in one breaks none of them.
+const VERDICT_LISTED = [{ workflow: "stress", job: "whole-verdict-budget", ticket: 9713, why: "over its budget" }];
+const redRuns = [23, 24, 25].map((day) => ({ day, jobs: [{ id: day, name: EVIDENCE, conclusion: "failure", html_url: "u", steps: [{ conclusion: "failure" }] }] }));
+
+test("a nightly's cancelled job is over its limit when GitHub's annotation says so, and a failed one with only a cancelled step lost its runner", async () => {
+  const jobs = [
+    { id: 1, name: "late", conclusion: "cancelled", html_url: "u", steps: [] },
+    { id: 2, name: "stopped", conclusion: "cancelled", html_url: "u", steps: [] },
+    { id: 3, name: "lost", conclusion: "failure", html_url: "u", steps: [{ conclusion: "success" }, { conclusion: "cancelled" }] },
+    { id: 4, name: "failed", conclusion: "failure", html_url: "u", steps: [{ conclusion: "failure" }, { conclusion: "cancelled" }] },
+    { id: 5, name: "vanished", conclusion: "failure", html_url: "u", steps: [{ conclusion: "success" }, { conclusion: null }] },
+  ];
+  const { call } = fakeNightlies({
+    runs: { ci: [{ day: 25, jobs }] },
+    annotations: { 1: [{ message: "The job has exceeded the maximum execution time of 1h40m0s" }] },
+  });
+  const { runs } = await readNightlies({ call, repo: "purlis/purlis" });
+  assert.deepEqual(
+    runs[0].jobs.map((job) => [job.name, job.overLimit, job.lostRunner]),
+    [["late", true, false], ["stopped", false, false], ["lost", false, true], ["failed", false, false], ["vanished", false, true]],
+  );
+});
+
+test("the nightlies are asked for whatever they concluded: a cancelled one and a green one are both read", async () => {
+  const { call, calls } = fakeNightlies({ runs: {} });
+  await readNightlies({ call, repo: "purlis/purlis" });
+  assert.deepEqual(
+    calls.map((one) => one.path),
+    ["ci", "stress", "scale"].map((name) => `/repos/purlis/purlis/actions/workflows/${name}.yml/runs?event=schedule&status=completed&per_page=10`),
+  );
+});
+
+test("the reads are bounded: past the most annotations one run asks for, the workflow is named as not read", async () => {
+  const jobs = Array.from({ length: ANNOTATION_READS + 50 }, (_, i) => ({ id: i, name: `job ${i}`, conclusion: "cancelled", html_url: "u", steps: [] }));
+  const { call, calls } = fakeNightlies({ runs: { ci: [{ day: 25, jobs }], stress: [{ day: 24, jobs: [] }] } });
+  const { unread } = await readNightlies({ call, repo: "purlis/purlis" });
+  assert.deepEqual(unread, ["ci.yml"]);
+  assert.equal(calls.filter((one) => one.path.includes("/annotations")).length, ANNOTATION_READS);
+});
+
+test("a listed ticket that cannot be read still holds its job back, is named, and stops no other ticket", async () => {
+  const github = fakeNightlies({
+    runs: { ci: redRuns, stress: redRuns.map((run) => ({ ...run, day: run.day - 10, jobs: run.jobs.map((job) => ({ ...job, name: "whole verdict inside the hook's budget (dev-release, ubuntu-24.04)" })) })) },
+  });
+  const call = (path, options) => (path.endsWith("/issues/9713") ? Promise.reject(new CallError("GET", path, 502, "no")) : github.call(path, options));
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
+  assert.deepEqual(kept.unread, ["#9713"]);
+  assert.deepEqual(github.calls.filter((one) => one.method === "POST").map((one) => one.body.title), ["Nightly red: fedora (ci.yml)"]);
+});
+
+test("a nightly of more than a hundred jobs is read to its last one", async () => {
+  const jobs = Array.from({ length: 130 }, (_, i) => ({ id: i, name: `job ${i}`, conclusion: "success", html_url: "u", steps: [] }));
+  const { call } = fakeNightlies({ runs: { ci: [{ day: 25, jobs }] } });
+  assert.equal((await readNightlies({ call, repo: "purlis/purlis" })).runs[0].jobs.length, 130);
+});
+
+test("a workflow whose nightlies cannot be read is named, and the others are still kept", async () => {
+  const { call, calls } = fakeNightlies({ runs: { ci: redRuns }, broken: "stress" });
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
+  assert.deepEqual(kept.unread, ["stress.yml"]);
+  assert.equal(calls.filter((one) => one.method === "POST").length, 1);
+});
+
+for (const [conclusion, what] of [["cancelled", "nightlies that ended cancelled"], ["success", "green nightlies that hid it"]]) {
+  test(`a job red in three ${what} files its ticket, and writes no comment`, async () => {
+    const { call, calls } = fakeNightlies({ runs: { ci: redRuns.map((run) => ({ ...run, conclusion })) } });
+    await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
+    const writes = calls.filter((one) => one.method !== "GET");
+    assert.deepEqual(writes.map((one) => [one.method, one.path]), [["POST", "/repos/purlis/purlis/issues"]]);
+    assert.equal(writes[0].body.title, "Nightly red: fedora (ci.yml)");
+  });
+}
+
+test("a dry run says which tickets it would file and write, and only reads", async () => {
+  const { call, calls } = fakeNightlies({ runs: { ci: redRuns } });
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26", dryRun: true });
+  assert.match(kept.summary, /would file.*Nightly red: fedora \(ci\.yml\)/i);
+  assert.deepEqual(calls.filter((one) => one.method !== "GET"), []);
+});
+
 test("the workflow checks out every file the report reads from the checkout", () => {
   const workflow = readFileSync(new URL("../.github/workflows/ci-health.yml", import.meta.url), "utf8");
   const block = /^ +sparse-checkout: \|\n((?: {12}.*\n)+)/m.exec(workflow)[1];
   const checkedOut = block.trim().split("\n").map((line) => line.trim());
   const root = fileURLToPath(new URL("..", import.meta.url));
-  const read = [CI_FILE, BUDGETS_FILE, QUARANTINE_FILE, ...Object.values(JOB_WORKFLOWS)].map(
+  const read = [BUDGETS_FILE, QUARANTINE_FILE, KNOWN_REDS_FILE, ...Object.values({ ...JOB_WORKFLOWS, ...NIGHTLY_WORKFLOWS })].map(
     (path) => `/${relative(root, path).split(sep).join("/")}`,
   );
   const missing = read.filter((path) => !checkedOut.some((entry) => (entry.endsWith("/") ? path.startsWith(entry) : path === entry)));
