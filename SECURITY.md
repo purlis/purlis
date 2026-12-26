@@ -257,13 +257,14 @@ means.
   again, so a chat that could write your caches could change what your own builds run. A chat
   can still change what a later sandboxed chat of the same project builds, never what an
   unsandboxed build runs. Crates ship editor and shell settings (`.vscode`, `.envrc`), so on
-  Linux a chat writes those names where cargo unpacks them, and moves nothing between there and
-  your project; opening an unpacked crate there in an editor, or a link to one, trusts what a
+  Linux a chat writes those names where cargo unpacks them, and where mise unpacks the tools your
+  project declares, and moves nothing between there and your project; opening an unpacked crate there in an editor, or a link to one, trusts what a
   chat could have written. The Inbox names such a link when the chat's turn ends. The project's cargo home is seeded with where your
   crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
-  and a first download in each project.
+  and a first download in each project. The tools mise installs are kept apart by persona too, so a
+  chat runs none that a chat of another persona could have changed.
 - **The certificate check is on unless a project turns it off.** Go programs such as `gh` verify
   a certificate on macOS by asking the system's certificate service (`trustd`), so every
   sandboxed chat may ask it, on every harness, with nothing for anyone to allow (the operator's

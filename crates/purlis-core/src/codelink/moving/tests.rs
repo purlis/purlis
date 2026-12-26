@@ -416,6 +416,14 @@ fn a_move_carries_one_branch_and_its_work_and_nothing_else() {
     assert!(matches!(moved, Err(Refused::NotAllowed(_))), "{moved:?}");
 }
 
+/// Every file mise reads a project's tools from is one to look at (#10270).
+#[test]
+fn a_file_that_declares_a_projects_tools_is_one_a_local_tool_runs() {
+    for path in crate::sandbox::project_tools::DECLARING {
+        assert!(runs_here(&format!("web/{path}")), "{path}");
+    }
+}
+
 #[test]
 fn work_coming_back_names_what_a_local_tool_runs_and_every_link() {
     let world = World::new();

@@ -3423,6 +3423,30 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
     }
 }
 
+/// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
+/// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
+#[test]
+fn the_files_that_declare_a_projects_tools_are_later_code() {
+    for name in [
+        "mise.toml",
+        ".mise.toml",
+        "mise.local.toml",
+        ".config/mise",
+        ".tool-versions",
+    ] {
+        assert!(
+            PLANTED
+                .iter()
+                .any(|planted| planted.path == name && planted.reach == Reach::AndBelow),
+            "{name} is not held"
+        );
+    }
+    for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
+        assert!(crate::sandboxblock::is_planted(StdPath::new(path)), "{path}");
+    }
+    assert!(!crate::sandboxblock::is_planted(StdPath::new("docs/mise.md")));
+}
+
 #[test]
 fn a_chat_in_a_branch_folder_is_given_nothing_under_its_clones_git_directory() {
     // #1055, ruling V99h: a sandboxed chat in a linked worktree commits through the app, and

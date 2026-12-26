@@ -127,8 +127,8 @@ curl's own `--variable %TOKEN` and an `--expand-` option (`--expand-header`, `--
   ruling of 2026-10-12). The command must be one of the chat's persona's tools (below), armed
   as the chat started (allowed on this machine, its program found where no chat writes), asked
   for with that tool's vault and its declared keys and hand-overs, all of them or some. It runs as the tool's own program, by
-  its absolute path, from a `PATH` without the project, the chat's folders and the temporary
-  folders, and without the chat's variables that make a program load code (the dynamic
+  its absolute path, from a `PATH` without the project, the chat's folders, the temporary
+  folders and purlis's stand-ins for the tools the project declares (#10270), and without the chat's variables that make a program load code (the dynamic
   loader's, and `NODE_OPTIONS`, `PYTHONPATH` and their kind). Anything else, a shell or an interpreter among them, is refused with a sentence that
   names the tool to declare, and nothing runs. A credentialed MCP server of the persona that you
   approved on this machine (`purlis persona approve-mcp`) runs as approved: only the exact line

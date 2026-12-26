@@ -26,6 +26,7 @@
 //!
 //! A tool whose commands purlis does not know ([`commands_of`]) is reached as `mise exec -- <name>`.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::Machine;
@@ -47,8 +48,9 @@ pub const DECLARING: [&str; 3] = ["mise.toml", ".mise.toml", ".tool-versions"];
 /// What a repository's folders declare.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declared {
-    /// The commands of the declared tools, sorted.
-    pub commands: Vec<String>,
+    /// The commands of the declared tools, each with the names of the tools that have it, as mise
+    /// is asked for them. mise's own has none.
+    pub commands: BTreeMap<String, BTreeSet<String>>,
 }
 
 /// Why a chat uses the machine's own tools though its project declares some.
@@ -60,6 +62,8 @@ pub enum WhyNot {
     InAChatsReach(PathBuf),
     /// The mise there, or its folder, may be written by another account than its owner.
     WrittenByOthers(PathBuf),
+    /// The mise there, or its folder, is another account's, and not root's.
+    AnothersAccount(PathBuf),
     /// A chat in the basic sandbox has no cache home on Linux (#10320).
     Floor,
     /// The project's sandbox does not have the package registries preset on.
@@ -199,20 +203,18 @@ pub fn declared(root: &Path, cwd: &Path) -> Option<Declared> {
                 .map(|entry| entry.path()),
         );
     }
-    let mut commands: Vec<String> = folders
-        .iter()
-        .flat_map(|folder| tools_of(folder))
-        .flat_map(|tool| commands_of(&tool))
-        .collect();
+    let mut commands: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
+    for tool in folders.iter().flat_map(|folder| tools_of(folder)) {
+        for command in commands_of(&tool) {
+            if commands.len() < MOST_COMMANDS || commands.contains_key(&command) {
+                commands.entry(command).or_default().insert(tool.clone());
+            }
+        }
+    }
     if commands.is_empty() {
         return None;
     }
-    commands.sort();
-    commands.dedup();
-    commands.truncate(MOST_COMMANDS);
-    commands.push(MISE.to_owned());
-    commands.sort();
-    commands.dedup();
+    commands.insert(MISE.to_owned(), BTreeSet::new());
     Some(Declared { commands })
 }
 
@@ -270,7 +272,7 @@ impl WhyNot {
                     mise.display()
                 );
             }
-            Self::WrittenByOthers(mise) => {
+            Self::WrittenByOthers(mise) | Self::AnothersAccount(mise) => {
                 let folder = mise.parent().unwrap_or(mise);
                 return format!(
                     "another account can write this machine's mise, {mise}, or its folder. Make \
@@ -414,7 +416,7 @@ impl ProjectTools {
             declared
                 .commands
                 .iter()
-                .map(|name| (name.clone(), stand_in(name, bin, &harness, mise)))
+                .map(|(name, _)| (name.clone(), stand_in(name, bin, &harness, mise)))
                 .collect()
         };
         // A folder for each set of stand-ins, named for what they say, so chats whose repositories
