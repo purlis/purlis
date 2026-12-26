@@ -712,6 +712,11 @@ pub enum Owed {
     /// the asking chat so in its place (#1443): `failed: ended without a report`. That is the
     /// task's one report, as [`Self::Sent`] is.
     Failed,
+    /// **It reported `done` while its request was open, and waits on it**: request `request` of
+    /// the branch its dispatch record names. It has reported, as [`Self::Sent`] has, but its
+    /// dispatch has not ended: its asking chat may still send it a fix, and it ends when the
+    /// request merges or closes, or a cancel ends it.
+    Waiting { request: u64 },
 }
 
 impl Owed {
@@ -728,6 +733,7 @@ impl Owed {
             Self::Sent => "sent",
             Self::Again => "again",
             Self::Failed => "failed",
+            Self::Waiting { .. } => "sent",
         }
     }
 

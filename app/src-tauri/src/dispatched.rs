@@ -2006,7 +2006,7 @@ fn talks(held: &Held, task: u32, from: &HandedFrom) -> bool {
     match from.report {
         Owed::Due => true,
         Owed::Again => !held.stopping().is_stopping(task),
-        Owed::Nothing | Owed::Sent | Owed::Failed => false,
+        Owed::Nothing | Owed::Sent | Owed::Waiting { .. } | Owed::Failed => false,
     }
 }
 

@@ -106,6 +106,9 @@ pub struct AsATask {
     /// Its report is owed (`HandedFrom.report == Owed::Due`): its parent waits on it, or will.
     /// The one condition both a report owed and a parent waiting are.
     pub owes_its_report: bool,
+    /// It has reported, and waits on its request ([`crate::reopen::Owed::Waiting`]): nobody
+    /// reads its pane for it to go on, so the looked-at clock does not hold it.
+    pub waits_on_its_request: bool,
 }
 
 impl AsATask {
@@ -113,6 +116,7 @@ impl AsATask {
     pub fn of(from: &crate::reopen::HandedFrom) -> Self {
         Self {
             owes_its_report: from.report == crate::reopen::Owed::Due,
+            waits_on_its_request: false,
         }
     }
 }

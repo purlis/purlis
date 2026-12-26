@@ -884,7 +884,7 @@ fn report_under(
                 from.name
             ));
         }
-        (Owed::Sent | Owed::Again, Mode::Task) => {
+        (Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
             return Err(format!(
                 "this chat has already reported to '{}', and a dispatched task gets one \
                  report — already reported",

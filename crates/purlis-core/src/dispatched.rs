@@ -718,6 +718,15 @@ pub fn owes_at_turn_end(from: &HandedFrom) -> bool {
     from.report == Owed::Due && !from.long
 }
 
+/// **Whether a task's report starts it waiting on its request**, and on which.
+pub fn starts_waiting<E>(
+    outcome: Outcome,
+    by_head: impl FnOnce() -> Result<Option<crate::forge::pr::Request>, E>,
+) -> Option<Owed> {
+    let _ = (outcome, by_head);
+    None
+}
+
 /// What a long-running task is said to be (#3905): its list row, and the roster of its asking
 /// chat ([`crate::awareness`]).
 pub const LONG_RUNNING: &str = "long-running";
@@ -2638,6 +2647,18 @@ impl Ledger {
         entry.later_turn = false;
         entry.bound_owed = false;
         true
+    }
+
+    /// **Cancelled task `task` was waiting on its request**: its program is to be ended.
+    pub fn cancelled_while_waiting(&mut self, task: u32) -> bool {
+        let _ = task;
+        false
+    }
+
+    /// **Whether waiting task `task` owes a report of a fix it was told.**
+    pub fn owes_for_a_fix(&self, task: u32, from: &HandedFrom, awake: bool) -> bool {
+        let _ = (task, from, awake);
+        false
     }
 
     /// **The person is stopping `task`** (D-T59-j3): a cancel of it stands down, for good. The
