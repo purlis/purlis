@@ -297,12 +297,17 @@ fn a_project_with_no_ask_and_none_given_before_asks_nothing_of_the_host() {
 }
 
 fn raised(payload: serde_json::Value) -> Vec<AskShown> {
-    shown(&holding(&payload), Instant::now(), &nobody)
+    shown(&holding(&payload), Instant::now(), &nobody, &known)
 }
 
 /// Who asks, where a test asks nothing of it.
 fn nobody(_: u32) -> Vec<String> {
     Vec::new()
+}
+
+/// No chat may repeat what the masks do not know.
+fn known(_: u32) -> bool {
+    false
 }
 
 /// Chat 3's hooks, holding the one ask `payload` is.
@@ -373,14 +378,14 @@ fn an_ask_that_holds_a_value_a_chat_told_is_masked_for_a_client_and_allowed_in_t
     // Built from parts so no line of this file holds the value whole.
     let value = format!("{}-{}", "Vb6ask", "told-by-its-chat");
     let (hooks, now) = (holding(&bash(&format!("echo {value}"))), Instant::now());
-    let before = shown(&hooks, now, &nobody).remove(0);
+    let before = shown(&hooks, now, &nobody, &known).remove(0);
     assert_eq!(before.says, format!("Run a command: echo {value}"));
     assert!(allows_outside_the_window(&before));
 
     let teller = seen::Teller::default();
     assert_eq!(teller.tell(&value), Ok(()));
 
-    let ask = shown(&hooks, now, &nobody).remove(0);
+    let ask = shown(&hooks, now, &nobody, &known).remove(0);
     assert_eq!(ask.says, "Run a command: echo ***");
     assert!(!allows_outside_the_window(&ask), "{ask:?}");
     for choice in &ask.choices {
@@ -389,7 +394,7 @@ fn an_ask_that_holds_a_value_a_chat_told_is_masked_for_a_client_and_allowed_in_t
             ..to_carry(&choice.id, "phone:01M82PHONE", "D")
         };
         assert_eq!(
-            may_carry(&hooks, now, &answer).is_ok(),
+            may_carry(&hooks, now, &answer, &known).is_ok(),
             !choice.in_the_window,
             "{choice:?}"
         );
@@ -398,6 +403,52 @@ fn an_ask_that_holds_a_value_a_chat_told_is_masked_for_a_client_and_allowed_in_t
     // The window draws the ask as it did.
     let drawn = crate::asking::permission(hooks.pending(now).remove(0)).expect("a chat's");
     assert_eq!(drawn.says, before.says);
+}
+
+#[test]
+fn an_ask_of_a_chat_from_before_what_is_known_is_a_mask_and_allowed_in_the_window_alone() {
+    use purlis_core::harness::{asked, asks::Asks};
+    let command = "echo Jw4-a-value-no-mask-knows";
+    let labelled = asked::opencode_permission(&serde_json::json!({
+        "permission": "bash", "patterns": [command], "always": [command],
+    }));
+    let (asks, now) = (Arc::new(Asks::new()), Instant::now());
+    asks.raise("3", labelled, now);
+    let hooks = HookAsks::new(asks);
+    let from_before = |chat: u32| chat == 3;
+    let before = shown(&hooks, now, &nobody, &known).remove(0);
+    let said = |ask: &AskShown| {
+        let labels = ask.choices.iter().map(|choice| choice.label.clone());
+        std::iter::once(ask.says.clone())
+            .chain(labels)
+            .collect::<Vec<_>>()
+    };
+    let holding_it = |ask: &AskShown| said(ask).iter().filter(|one| one.contains("Jw4")).count();
+    assert_eq!(holding_it(&before), 2, "its line and a label: {before:?}");
+    assert!(allows_outside_the_window(&before));
+
+    let ask = shown(&hooks, now, &nobody, &from_before).remove(0);
+
+    assert_eq!(ask.says, "***");
+    assert_eq!(holding_it(&ask), 0, "{ask:?}");
+    assert!(!allows_outside_the_window(&ask), "{ask:?}");
+    let drawn = |ask: &AskShown| {
+        let ids = ask.choices.iter().map(|choice| choice.id.clone());
+        ids.collect::<Vec<_>>()
+    };
+    assert_eq!(drawn(&ask), drawn(&before));
+    for choice in &ask.choices {
+        let answer = AnswerToCarry {
+            ask: ask.ask.clone(),
+            ..to_carry(&choice.id, "phone:01M82PHONE", "D")
+        };
+        assert_eq!(
+            may_carry(&hooks, now, &answer, &from_before).is_ok(),
+            !choice.allows,
+            "{choice:?}"
+        );
+    }
+    assert!(ask.choices.iter().any(|choice| !choice.allows));
 }
 
 #[test]
@@ -436,7 +487,7 @@ fn a_told_value_of_long_and_short_lines_is_a_mask_alone_for_a_client_however_it_
         ),
     ] {
         let hooks = holding(&bash(&command));
-        let ask = shown(&hooks, Instant::now(), &nobody).remove(0);
+        let ask = shown(&hooks, Instant::now(), &nobody, &known).remove(0);
         assert_eq!(ask.says, "***", "{command:?}");
         assert!(!allows_outside_the_window(&ask), "{ask:?}");
     }
@@ -458,7 +509,7 @@ fn a_title_or_a_label_cut_in_a_told_value_is_a_mask_alone_for_a_client() {
     let held = |ask: Ask| {
         let (asks, now) = (Arc::new(Asks::new()), Instant::now());
         asks.raise("3", ask, now);
-        shown(&HookAsks::new(asks), now, &nobody).remove(0)
+        shown(&HookAsks::new(asks), now, &nobody, &known).remove(0)
     };
     let value = format!("{}-{}", "Zt5title", "told-by-its-chat");
     let long = format!("{} {value}", "a".repeat(180));
@@ -514,8 +565,8 @@ fn an_ask_given_again_later_is_the_same_ask() {
     let (hooks, now) = (holding(&bash("ls")), Instant::now());
 
     assert_eq!(
-        shown(&hooks, now, &nobody),
-        shown(&hooks, now + Duration::from_secs(2), &nobody)
+        shown(&hooks, now, &nobody, &known),
+        shown(&hooks, now + Duration::from_secs(2), &nobody, &known)
     );
 }
 
@@ -560,10 +611,8 @@ fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
     let mut raised = hooks.pending(Instant::now()).remove(0);
     raised.ask.options[0].label = "Allow\u{202E} once\nmore".into();
 
-    let shown = one(raised, false, &|chat| {
-        vec!["plan".into(), format!("fix\u{202E} login {chat}")]
-    })
-    .expect("a chat of the project");
+    let chain = |chat: u32| vec!["plan".into(), format!("fix\u{202E} login {chat}")];
+    let shown = one(raised, false, &chain, &known).expect("a chat of the project");
 
     assert_eq!(shown.chain[0], "plan");
     assert!(shown.chain[1].ends_with("login 3"), "{:?}", shown.chain);
@@ -576,14 +625,14 @@ fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
 fn an_answer_from_another_client_is_carried_out_only_where_that_client_is_offered_it() {
     for payload in [bash("ls -la"), bash("ls\nrm -rf x")] {
         let (hooks, now) = (holding(&payload), Instant::now());
-        let ask = shown(&hooks, now, &nobody).remove(0);
+        let ask = shown(&hooks, now, &nobody, &known).remove(0);
         for choice in &ask.choices {
             let from = |by: &str| {
                 let answer = AnswerToCarry {
                     ask: ask.ask.clone(),
                     ..to_carry(&choice.id, by, "D")
                 };
-                may_carry(&hooks, now, &answer)
+                may_carry(&hooks, now, &answer, &known)
             };
 
             assert_eq!(from("local-ui"), Ok(()), "{choice:?}");
@@ -602,7 +651,7 @@ fn an_answer_from_another_client_is_carried_out_only_where_that_client_is_offere
             ask: ask.ask.clone(),
             ..to_carry("another", "approval", "D")
         };
-        assert!(may_carry(&hooks, now, &unoffered).is_err());
+        assert!(may_carry(&hooks, now, &unoffered, &known).is_err());
     }
 }
 
