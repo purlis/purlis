@@ -53,10 +53,16 @@ const BLOCK: readonly How[] = [
 const STARTS = [0, 88, 136];
 /** The memory rounds, mirrored too, and how many chats each opens and closes. */
 const ROUNDS: readonly How[] = ["all", "nolist", "nolist", "all"];
-const ROUND_CHATS = 30;
+const ROUND_CHATS = 25;
+/** No more opens are begun past this many minutes, so what follows still has its time: the job
+ *  gives the whole spec 85. Every row is written as it is made, so a cut run keeps its data. */
+const BLOCKS_BY = 38;
+const ROUNDS_BY = 68;
+const BEGAN = Date.now();
+const past = (minutes: number) => Date.now() - BEGAN > minutes * 60_000;
 
 const log = (record: object) => {
-  logLine("open-probe.jsonl", record);
+  logLine("open-probe.jsonl", { atMs: Date.now() - BEGAN, ...record });
   console.log(`probe-5615 ${JSON.stringify(record)}`);
 };
 const read = () => browser.execute(() => (window as unknown as Probed).__probe5615.read());
@@ -67,9 +73,9 @@ const setArm = (how: How) =>
     how === "inpage" ? "all" : how,
   );
 
-/** Waits until the window's thread has not been held for half a second, 15 s at most. */
+/** Waits until the window's thread has not been held for half a second, 4 s at most. */
 async function quiet(): Promise<void> {
-  const giveUp = Date.now() + 15_000;
+  const giveUp = Date.now() + 4_000;
   while (Date.now() < giveUp) {
     if ((await read()).quietMs >= 500) return;
     await browser.pause(250);
@@ -99,11 +105,12 @@ async function open(how: How): Promise<Record<string, number>> {
 }
 
 async function measuredOpen(how: How, chats: number, phase: string): Promise<void> {
-  await quiet();
+  const filling = phase === "fill";
+  if (!filling) await quiet();
   await reset();
   const steps = await open(how);
   const atGone = await read();
-  await quiet();
+  if (!filling) await quiet();
   log({ phase, how, chats, steps, atGone, settled: await read(), runner: runnerNow() });
 }
 
@@ -186,7 +193,7 @@ async function underPressure(pid: number): Promise<void> {
 }
 
 describe("[PROBE-5615] what an open costs, and what a close leaves", function () {
-  this.timeout(100 * 60_000);
+  this.timeout(80 * 60_000);
 
   after(async () => {
     await setArm("all");
@@ -202,9 +209,13 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
     await memory("fresh, nothing open", pid);
     let chats = 0;
     for (const start of STARTS) {
-      while (chats < start) {
+      while (chats < start && !past(BLOCKS_BY)) {
         await measuredOpen("all", chats, "fill");
         chats += 1;
+      }
+      if (past(BLOCKS_BY)) {
+        log({ step: `out of time before the block at ${start}`, chats });
+        break;
       }
       for (const how of BLOCK) {
         await setArm(how);
@@ -229,6 +240,10 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
     const { windows } = appProcesses(app);
     const pid = windows[0];
     for (const [at, how] of ROUNDS.entries()) {
+      if (past(ROUNDS_BY)) {
+        log({ step: `out of time before round ${at + 1}` });
+        break;
+      }
       await setArm(how);
       const from = Date.now();
       for (let n = 0; n < ROUND_CHATS; n += 1) await open(how);

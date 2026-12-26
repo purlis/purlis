@@ -38,6 +38,8 @@ export function useProbedOffers(live: Catalogued): Catalogued {
 const fresh = () => ({
   /** React's render time by region: its own ms and its commits. */
   react: {} as Record<string, { ms: number; commits: number }>,
+  /** The core's answers by command: how many, their ms together, and the longest. */
+  answers: {} as Record<string, { n: number; ms: number; longest: number }>,
   /** Style, layout and paint: from the end of a frame's callbacks to the next task. */
   frameMs: 0,
   frames: 0,
@@ -54,6 +56,14 @@ export function probeRendered(name: string, ms: number): void {
   const one = (counts.react[name] ??= { ms: 0, commits: 0 });
   one.ms += ms;
   one.commits += 1;
+}
+
+export function probeAnswered(command: string, ms: number): void {
+  if (!ON) return;
+  const one = (counts.answers[command] ??= { n: 0, ms: 0, longest: 0 });
+  one.n += 1;
+  one.ms += Math.round(ms);
+  one.longest = Math.max(one.longest, Math.round(ms));
 }
 
 export function probeRow(brokenBy: string | undefined): void {

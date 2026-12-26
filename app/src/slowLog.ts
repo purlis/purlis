@@ -14,7 +14,7 @@ import {
 } from "react";
 import { commands, type SlowMoment } from "./bindings";
 import { thisWindow } from "./here";
-import { probeRendered } from "./openProbe"; // [PROBE-5615]
+import { probeAnswered, probeRendered } from "./openProbe"; // [PROBE-5615]
 import type { Write } from "./paneWrites";
 
 /**
@@ -368,6 +368,7 @@ function write(moment: SlowMoment): void {
 export function answered(command: string, ms: number, askedAt: number): void {
   namedWork();
   add(sinceLastFrame.answers, command, 1);
+  probeAnswered(command, ms); // [PROBE-5615]
   if (ms < SLOW_MS) return;
   write({ kind: "answer", command, ms: Math.round(ms), at: askedAt, hot: hotChats() });
 }
