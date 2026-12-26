@@ -1699,6 +1699,32 @@ fn walk_line(
     left
 }
 
+/// Whether the shell may build a `git` in `cmd` that no letter in it names (#10226): a program
+/// built from a parameter, a substitution, a pattern or a brace expansion, or one `xargs` takes
+/// from its input ([`shellwrap::builds_a_program_unspelled`]). Git is a program, so a word built
+/// where no program stands builds none.
+fn may_build_git(cmd: &str) -> bool {
+    shellwrap::builds_a_program_unspelled(cmd)
+}
+
+/// Walks `cmd` as a shell reads it, its comments and heredoc bodies where they stand
+/// ([`crate::floorguard::placed`]), and says whether it could be read so. For a text whose lines
+/// the lexer cannot place.
+fn walk_as_placed(
+    cmd: &str,
+    start: &Whereabouts,
+    outer: &Outer<'_>,
+    depth: usize,
+    shared: &Shared<'_>,
+    walk: &mut Walk,
+) -> bool {
+    let Some(placed) = crate::floorguard::placed(cmd) else {
+        return false;
+    };
+    walk_line(&placed, start.clone(), outer, depth + 1, shared, walk);
+    true
+}
+
 /// [`walk_line`], the line as it is written.
 fn walk_line_as_written(
     cmd: &str,
@@ -1735,6 +1761,10 @@ fn walk_line_as_written(
             let unhedged = crate::heredoc::commands_a_shell_runs_without_lines_in_place(cmd);
             let Some(segments) = shellseg::joined_argv(&unhedged) else {
                 walk.unlexed |= shellwrap::may_name(&runs, "git") || unhedged.contains('$');
+                // A git the shell builds is one no letter names (#10226), a backquote's too.
+                if !walk.unlexed && may_build_git(&unhedged) {
+                    walk.unlexed |= !walk_as_placed(cmd, &start, outer, depth, shared, walk);
+                }
                 // Each script a heredoc hands a shell is still read as the lines that shell
                 // runs, from where the line starts.
                 let scripts = crate::heredoc::scripts_a_shell_reads(cmd);
@@ -1786,6 +1816,16 @@ fn walk_line_as_written(
         } else {
             walk.too_deep = true;
         }
+    } else if depth == 0
+        && quoted.left_open
+        && fed_heredocs
+        && cmd.contains('#')
+        && may_build_git(cmd)
+    {
+        // So is a git the shell builds, which no letter names (#10226), beside a comment and a
+        // heredoc: a quote in the comment may hide the heredoc from the layout, and one in its
+        // body then takes in the lines after it.
+        walk.left_open |= !walk_as_placed(cmd, &here, outer, depth, shared, walk);
     }
     let mut in_quotes = quoted.bodies;
     let mut ever = here.clone();

@@ -973,6 +973,19 @@ impl Settings {
         }
         out
     }
+
+    /// These settings with the files of `folder` that `names` matches, a pattern of one name,
+    /// denied to the Read and Edit tools: `folder` as written, and as the kernel names it.
+    pub(super) fn denying_the_tools(&self, folder: &Path, names: &str) -> Settings {
+        let mut out = self.clone();
+        for folder in names_for(folder) {
+            for tool in ["Read", "Edit"] {
+                out.deny
+                    .push(format!("{tool}(/{}/{names})", folder.display()));
+            }
+        }
+        out
+    }
 }
 
 /// Each of `denied` under every name a rule on it is written by: as written, and as the kernel
