@@ -165,13 +165,14 @@ impl CommandConnector {
             }
             prepared.held
         });
-        let mut child = command
+        command
             .args(&self.args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::inherit())
-            .kill_on_drop(true)
-            .spawn()?;
+            .kill_on_drop(true);
+        #[allow(clippy::disallowed_methods, reason = "started under the fork lock")]
+        let mut child = purlis_terminal::forklock::while_a_program_is_started(|| command.spawn())?;
         let (Some(stdin), Some(stdout)) = (child.stdin.take(), child.stdout.take()) else {
             return Err(std::io::Error::other("the connector's stdio was not piped"));
         };

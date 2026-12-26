@@ -17,7 +17,9 @@ sandboxed chat on the runner image.
   `RESOLVE_NO_SYMLINKS`, `RESOLVE_NO_MAGICLINKS`, `RESOLVE_NO_XDEV`), so a program that unpacks what it
   does not trust is as safe as outside. A walk held below its start goes back up only through the folders
   it came down, 128 at most, so a chat's deep tree never uses up the supervisor's descriptors; past
-  that it is answered `ENAMETOOLONG`. `RESOLVE_CACHED` is answered `EAGAIN`, which programs take by asking again without it.
+  that it is answered `ENAMETOOLONG`. *(Fewer where the supervisor has few descriptors, and `/proc` and
+  path-only opens answer closer to the kernel: amended 2026-12-25, a Linux chat schedules only what is
+  inside its sandbox.)* `RESOLVE_CACHED` is answered `EAGAIN`, which programs take by asking again without it.
 - **A path-only open (`O_PATH`) made this way gives a descriptor open for reading**, and is judged as a
   read. The kernel hands no path-only descriptor from one process to another. So one of a folder the
   chat may not read is refused, where a path-only `openat` of it, which the kernel makes, is not.

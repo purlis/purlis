@@ -803,5 +803,8 @@ or `codex` you run in a terminal is untouched, and an update to the app updates 
 ## What an operator on Linux gets
 
 The **AppImage** updates itself. A **`.deb`** does not: `dpkg` owns it, and the manifest
-deliberately has no entry a `.deb` install would match. An Intel Mac and arm64 Linux get no
-updates at all, because the release has no runner for them.
+deliberately has no entry a `.deb` install would match.
+
+There is no desktop build for an Intel Mac or for arm64 Linux, so neither gets updates: purlis
+supports Apple silicon and x86_64 Linux ([the platforms](platforms.md)). That is a decision, not a
+gap ([ADR 0042, amended 2026-12-26](adr/0042/2026-12-26-no-desktop-build-for-intel-macs-or-arm64-linux.md)).

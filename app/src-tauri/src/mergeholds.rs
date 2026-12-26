@@ -580,6 +580,12 @@ impl MergeHolds {
             .map(|(_, _, on)| on.clone())
     }
 
+    /// Whether the watch runs: for a test that raises what it runs for.
+    #[cfg(test)]
+    pub(crate) fn watched_in_a_test(&self) -> bool {
+        self.watching.load(Ordering::SeqCst)
+    }
+
     /// Chat `session`'s ask for `key` was raised on `on`: its viewed head and pushes are kept
     /// by that forge's host (Q277).
     fn on_forge(&self, session: u32, key: &MergeKey, on: OnForge) {
@@ -787,6 +793,10 @@ pub(crate) trait Project {
     fn allow(&self, chat: u32) -> Result<(), String>;
     /// The merge asks the project holds.
     fn holds(&self) -> &MergeHolds;
+    /// The time, in seconds since 1970: what a push ask's wait is counted by (#10508).
+    fn now(&self) -> u64 {
+        crate::sandboxing::now_secs()
+    }
     /// Request `number` of the repo `on` names, as the forge says it stands, read with the
     /// app's own login ([`mergehold::read`]) within `within`: the hook's
     /// [`mergehold::THE_FORGE_IS_READ_WITHIN`] where a hook waits on it, else
@@ -1101,11 +1111,12 @@ fn asked_within(held: &Weak<Held>, ask: &MergeAsk, within: std::time::Duration) 
     answered
 }
 
-/// **The project `held` opened**: a request kept as queued from before is watched on (#9491).
+/// **The project `held` opened, or its push asks moved**: a request kept as queued from before is
+/// watched on (#9491), and so is a push ask that waits (#10508).
 pub fn opened(held: &Weak<Held>) {
     if held
         .upgrade()
-        .is_some_and(|project| project.merge_holds().watched())
+        .is_some_and(|project| to_watch(project.as_ref()))
     {
         watch(held);
     }
@@ -1122,9 +1133,10 @@ const WATCH_EVERY: std::time::Duration = std::time::Duration::from_secs(30);
 /// **The watch of every waiting merge ask's head** (R-125): while one waits, the app reads each
 /// one's request from the forge every [`WATCH_EVERY`], with its own login: a head that moved
 /// retires the ask for one at the new head, facts that changed at the same head redraw its row,
-/// and the window is told (`purlis_core::mergehold::Holds::watch`). One watch per project, which
-/// ends once no ask waits or the project closes, **and never while one waits** (Q277): an ask
-/// raised as it ends finds it running, or it carries on.
+/// and the window is told (`purlis_core::mergehold::Holds::watch`). **It runs while a push ask
+/// waits too** (#10508), and ends one that has waited too long, though its chat is idle. One watch
+/// per project, which ends once no ask waits or the project closes, **and never while one waits**
+/// (Q277): an ask raised as it ends finds it running, or it carries on.
 fn watch(held: &Weak<Held>) {
     let Some(project) = held.upgrade() else {
         return;
@@ -1142,7 +1154,7 @@ fn watch(held: &Weak<Held>) {
                 let Some(project) = watched.upgrade() else {
                     return;
                 };
-                if !watched_once(project.as_ref()) && !carries_on(project.merge_holds()) {
+                if !watched_once(project.as_ref()) && !carries_on(project.as_ref()) {
                     return;
                 }
             }
@@ -1162,13 +1174,21 @@ fn watch(held: &Weak<Held>) {
 /// more, so an ask raised between its look and its stop, whose own [`watch`] found it still
 /// running, is never left unwatched. It carries on only where an ask waits and no other watch
 /// took over meanwhile.
-fn carries_on(holds: &MergeHolds) -> bool {
-    holds.watching.store(false, Ordering::SeqCst);
-    holds.watched() && !holds.watching.swap(true, Ordering::SeqCst)
+fn carries_on(project: &dyn Project) -> bool {
+    let watching = &project.holds().watching;
+    watching.store(false, Ordering::SeqCst);
+    to_watch(project) && !watching.swap(true, Ordering::SeqCst)
+}
+
+/// Whether `project` has anything for the watch: a merge to read of, or a push ask that waits
+/// (#10508).
+fn to_watch(project: &dyn Project) -> bool {
+    project.holds().watched() || purlis_core::windowonly::a_push_ask_waits(project.root())
 }
 
 /// One reading of every waiting merge ask's request in `project`, and of every request found in
-/// a merge queue or train (#9463): whether any still waits or is queued.
+/// a merge queue or train (#9463): whether any still waits or is queued, or a push ask waits. One
+/// that has waited too long goes first, unanswered, and its chat is told (#10508).
 ///
 /// **The repo's lock is not read here** (#9480): it costs the forge 4 or more calls, and the
 /// raise, the ask once more and the press each read it, so a press is still held to a fresh
@@ -1176,6 +1196,7 @@ fn carries_on(holds: &MergeHolds) -> bool {
 /// ([`mergehold::Ruleset::still_to_read`]): a raise on a hook's path, whose short wait the lock
 /// read usually outlasts, shows it unknown until this read.
 fn watched_once(project: &dyn Project) -> bool {
+    purlis_core::windowonly::expire(project.root(), project.now());
     let holds = project.holds();
     for one in holds.queued() {
         match project.landed(&one.at.on, &one.at.key) {
@@ -1229,7 +1250,7 @@ fn watched_once(project: &dyn Project) -> bool {
         project.queue_unread_moved(None);
     }
     if holds.every().is_empty() {
-        return holds.watched();
+        return to_watch(project);
     }
     // Each ask keeps the lock it shows itself: another chat's ask for the same request at the same
     // head may show another read (#9491).

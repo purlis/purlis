@@ -120,7 +120,7 @@ pub mod left;
 pub mod sshhost;
 
 pub use sshhost::{
-    HostKept, HostPool, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
+    HostKept, HostPool, Landlock, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
     host_runner_stands, host_runners,
 };
 
@@ -2230,7 +2230,9 @@ pub fn telling_of_sign_ins(tell: Box<dyn Fn() + Send + Sync>) {
     let _ = TOLD_OF_SIGN_INS.set(tell);
 }
 
-fn tell_of_sign_ins() {
+/// Tells the window that what [`sign_ins_wanted`] answers, or the sign-ins its harnesses were
+/// refused (#10438), may have moved.
+pub fn tell_of_sign_ins() {
     if let Some(tell) = TOLD_OF_SIGN_INS.get() {
         tell();
     }

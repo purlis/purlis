@@ -111,7 +111,7 @@ impl CompileCache {
 
 /// A project's compile cache, as compiled for one chat: its folder, its config, and where its
 /// program is looked for at the chat's start ([`Declared::program`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Declared {
     /// The cache folder of the chat's persona at its level ([`folder`]).
     pub dir: PathBuf,

@@ -98,12 +98,38 @@ fn every_kind() -> Vec<(About, &'static str)> {
             },
             "pushing to branch `ci-speed` in `acme/app`",
         ),
+        (
+            About::TaskBranchPush {
+                task: "check prod".to_owned(),
+                repo: "acme/app".to_owned(),
+                branch: "ci-speed".to_owned(),
+            },
+            "task `check prod` pushing to branch `ci-speed` in `acme/app`",
+        ),
+        (
+            About::PushAsks {
+                path: "/data/push-asks/ab.json".to_owned(),
+            },
+            "the asks to let chats push, kept in `/data/push-asks/ab.json`",
+        ),
     ]
 }
 
 /// Every answer a person gives an Ask, with the words its line ends in.
 fn every_answer() -> Vec<(Answer, &'static str)> {
     vec![
+        (
+            Answer::LostWithItsChat,
+            "Lost: the chat that raised the ask ended, or did not come back when purlis \
+             restarted, before anyone answered it. Nothing was allowed and nobody is asked now — \
+             a chat that pushes the branch again asks the person again.",
+        ),
+        (
+            Answer::NotRead,
+            "Not read when purlis started, so every ask that waited there is lost and nobody is \
+             asked now — if a push of yours waited on the person, push the branch again and they \
+             are asked again.",
+        ),
         (
             Answer::LostInRestart,
             "Lost when purlis restarted before anyone answered it, so nothing was done and nobody \

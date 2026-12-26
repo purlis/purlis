@@ -7,6 +7,7 @@ import { useNow } from "../stateClock";
 import type {
   ClusterPoolRow,
   NativeHostRow,
+  NativeOlder,
   PoolChange,
   PoolImageKind,
   PoolLink,
@@ -27,7 +28,6 @@ import {
   markRemotePoolOwned,
   makeRunnerAgain,
   moveRunnerToThisVersion,
-  namesSaid,
   removedSaid,
   removePool,
   rereadPools,
@@ -39,6 +39,7 @@ import {
   teamImage,
   setPoolWarmsOnOpen,
   signedInThere,
+  signInsMoveSaid,
   forgetPool,
   kindOfPool,
   dismissUnreachable,
@@ -759,11 +760,7 @@ export function PoolImageChoice({
       {other && (
         <>
           <p className="ui-setting-help ui-text-secondary">
-            New chats start on a new runner. Chats running now finish on the old one. Sign-ins
-            {signedIn.length === 0 ? "" : ` (${namesSaid(signedIn)})`} move once nothing on the old
-            runner is left to finish or bring back. Until then, new chats ask you to sign in,
-            because only one runner holds a sign-in at a time. If a chat ran without the sandbox,
-            sign-ins don&apos;t move, and you sign in again.
+            {`New chats start on a new runner. Chats running now finish on the old one. ${signInsMoveSaid(signedIn)}`}
           </p>
           <ButtonRow size="sm">
             <Button variant="primary" aria-disabled={!ready} onPress={go}>
@@ -1394,7 +1391,7 @@ export function NewerRunnerNotice({
         onDismiss={refused === undefined ? undefined : () => setRefused(undefined)}
       >
         {refused === undefined
-          ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until the chats running now end.`
+          ? `A newer runner image, of purlis ${version.desktop}, is available. Pool ${name}'s runner still works with this version, so it keeps its sign-ins. Update runner starts new chats on a runner of ${version.desktop}, where they ask you to sign in until nothing on the old runner is left to finish or bring back.`
           : `purlis couldn't update pool ${name}'s runner: ${refused}`}
       </Notice>
       {asking && (
@@ -1664,6 +1661,16 @@ function ClusterPoolEntry({
   );
 }
 
+/** What is said of an older version of purlis that still runs on a machine without Docker
+ *  (#10451): what it waits for, as purlis last found it. */
+export function olderVersionSaid({ version, chats }: NativeOlder): string {
+  // Its chats have ended, and its service there is yet to be taken back.
+  if (chats === 0) return `purlis ${version} has no chats left, so it stops soon.`;
+  const until =
+    chats === null ? "its chats end" : chats === 1 ? "its 1 chat ends" : `its ${chats} chats end`;
+  return `purlis ${version} still runs until ${until}. New chats start on the newer version.`;
+}
+
 /** **A machine that runs chats without Docker** (#10266): where it is, whether it answers, how it
  *  is reached, changed in place (#10265), the forge tokens it holds (#10267), its profiles, signed
  *  in there as a Docker pool's are, and Remove. */
@@ -1742,6 +1749,11 @@ function NativeHostEntry({
               </Fact>
               {/* An older kernel's (#10268): said by the core, as the command line says it. */}
               {pool.rules_off != null && <Fact label="Sandbox">{pool.rules_off}</Fact>}
+              {pool.older?.map((one) => (
+                <Fact key={one.version} label="Older version">
+                  {olderVersionSaid(one)}
+                </Fact>
+              ))}
             </Facts>
           </>
         )

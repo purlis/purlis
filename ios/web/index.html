@@ -2,7 +2,12 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <!-- One scale, as an app's screen has: larger words come from the iPhone's text size
+         (`textSize.ts`). -->
+    <meta
+      name="viewport"
+      content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover"
+    />
     <!-- Nothing but the bundle: no script, style or request may come from or go to a network. -->
     <meta
       http-equiv="Content-Security-Policy"

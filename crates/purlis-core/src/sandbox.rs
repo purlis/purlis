@@ -1021,7 +1021,7 @@ const LINK_HANDOVER: &str = "/run/purlis-link";
 
 /// What a chat's sandbox always denies (ADR 0067 §5). Classes, not a list of paths: each is
 /// turned into rules by [`Denied::of`], and no plane, persona or preset can remove one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Class {
     /// Chats never read a vault directly: every provider's storage and local session.
     Vaults,
@@ -1208,7 +1208,7 @@ pub fn is_credential(path: &Path, machine: &Machine) -> bool {
 }
 
 /// How much of a [`Planted`] name a chat is denied writing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reach {
     /// The name itself: it is never created, renamed, moved or removed. What is below it is
     /// written as usual. A directory moved into its place would bring its contents with it.
@@ -1782,7 +1782,7 @@ pub fn wrapped_whole_in(env: &dyn Fn(&str) -> Option<String>) -> bool {
 }
 
 /// What a denied path is denied for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Access {
     /// Neither read nor written.
     ReadWrite,
@@ -1791,7 +1791,7 @@ pub enum Access {
 }
 
 /// One path a chat is denied, and the class it is denied for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Denial {
     pub class: Class,
     pub path: PathBuf,
@@ -1809,7 +1809,7 @@ pub struct Denial {
 }
 
 /// Where a config named a denied path: the file, and the word in it as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Named {
     pub file: PathBuf,
     pub word: String,
@@ -3027,6 +3027,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             data.join(crate::browserlogins::DIR),
             Access::ReadWrite,
         );
+        // The host's event log (FD-9), with its lock and the key of its args digests: the app and
+        // its session host alone open them, so a chat neither reads nor writes them, and takes
+        // no lock there.
+        deny(
+            Class::HumanPowers,
+            data.join(crate::eventlog::EVENTS),
+            Access::ReadWrite,
+        );
         // The browser engines purlis downloads (#2835): the AppArmor profile the `.deb`
         // installs lets a program at the pinned engine's path make user namespaces, so a chat
         // writes nothing there, in the data home in use or under the default data folder's
@@ -3172,6 +3180,9 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // person left open.
     // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
     // by, so no chat writes it and takes its own request off it.
+    // ...and the asks to let a chat push a branch, and the pushes the person kept blocked
+    // (#10507): the person's Allow is honoured for an ask this list says waits, so no chat writes
+    // it and makes up an ask, or takes a Keep blocked off it.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
@@ -3187,6 +3198,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
             crate::mergequeued::DIR,
+            crate::pushasks::DIR,
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
             crate::codelink::store::DIR,
@@ -4444,7 +4456,7 @@ pub struct Compiled {
 
 /// What a project's sandbox widens past the hosts it lets a chat reach (spec #1330's coupled
 /// widenings, #1337).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Widened {
     /// The project's own package caches, with [`Preset::Toolchains`] only (D-1337-6): a cache
     /// home of its sandboxed chats', never the person's caches ([`caches`]).
@@ -5682,7 +5694,15 @@ impl Applied {
             .collect();
         match &mut *self.form {
             Form::ClaudeCode(settings) => *settings = settings.denying(&more),
-            Form::ClaudeWrapped(wrap) => wrap.rules = wrap.rules.denying(&more),
+            Form::ClaudeWrapped(wrap) => {
+                wrap.rules = wrap.rules.denying(&more);
+                // And a renewed sign-in not yet in its place, or left behind there (#10438).
+                if let Some(config) = &folders.config {
+                    wrap.rules = wrap
+                        .rules
+                        .denying_the_tools(config, claude_wrap::RENEWED_SIGN_INS);
+                }
+            }
             Form::Codex(_) | Form::Opencode(_) => {}
         }
         self.confines.denied.extend(more.iter().cloned());
@@ -8905,7 +8925,7 @@ fn make_folders(folders: &[PathBuf]) {
 /// reach. Recorded when the chat starts, so a change to the project's policy afterwards does
 /// not change what a run for that chat may do. What the chat's sandbox widens (#1337) is
 /// recorded too, so the run gets the chat's certificate check and cache grants.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Confines {
     /// How much the chat's own sandbox holds ([`Level`]): at the floor a run for it reaches the
     /// network as the chat does, with no proxy and no host list.
@@ -9849,6 +9869,8 @@ mod codex_tests;
 mod credentials_tests;
 #[cfg(test)]
 mod enforced_tests;
+#[cfg(test)]
+mod event_log_tests;
 #[cfg(test)]
 mod floor_tests;
 #[cfg(test)]

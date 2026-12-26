@@ -196,6 +196,12 @@ pub struct Detail {
     /// names it (#5718). Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<Failed>,
+    /// On a `StopFailure`: the harness's own category names its sign-in as what was refused (Claude
+    /// Code's `authentication_failed`, #10438), so every chat on the profile is refused until it is
+    /// signed in again. Beside [`Detail::failed`] and not a kind of it, which an older purlis would
+    /// not read. Absent on every other event, and from an older hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in_refused: bool,
     /// The folder the chat's harness says it works in now, as its adapter reads the payload's
     /// `cwd` ([`crate::harness::HarnessAdapter::reported_folder`], #6367): where a relative path
     /// in its pane starts ([`crate::panelinks::folder`]), and nothing else. Never kept at rest
@@ -2359,11 +2365,13 @@ impl Board {
     /// its run's end in the event log says (V27b).
     pub fn program_ended(&mut self, number: u32, exit: &crate::session::Exit) -> bool {
         let code = match exit {
-            lost if lost.not_known() => self
-                .chats
-                .get(&number)
-                .is_some_and(|tracked| tracked.chat.said_over)
-                .then_some(0),
+            // Its host may have heard its session say so with no window linked (#10514).
+            lost if lost.not_known() => (lost.after_its_session()
+                || self
+                    .chats
+                    .get(&number)
+                    .is_some_and(|tracked| tracked.chat.said_over))
+            .then_some(0),
             crate::session::Exit::Code(code) => i32::try_from(*code).ok(),
             crate::session::Exit::Signal(_) => None,
         };
@@ -3436,7 +3444,7 @@ mod tests {
     /// #10269: a chat that ran on past the host that started it leaves no code to read.
     #[test]
     fn a_program_whose_code_is_lost_is_done_only_after_its_session_said_it_was_over() {
-        use crate::session::{Exit, NOT_KNOWN};
+        use crate::session::{Exit, NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION};
         let lost = Exit::Signal(NOT_KNOWN.to_owned());
         let ended = |heard: &[crate::hookwire::Report], exit: &Exit| {
             let mut board = Board::new();
@@ -3462,6 +3470,9 @@ mod tests {
             State::Failed,
             "a /clear ends no session"
         );
+        // #10514: this board heard none of it, and the host that did says so with the end.
+        let over_by_its_host = Exit::Signal(NOT_KNOWN_AFTER_ITS_SESSION.to_owned());
+        assert_eq!(ended(&[], &over_by_its_host), State::Done);
         // What is known decides alone.
         assert_eq!(ended(&[over()], &Exit::Code(3)), State::Failed);
         assert_eq!(

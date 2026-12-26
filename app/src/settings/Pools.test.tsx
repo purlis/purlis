@@ -19,7 +19,7 @@ import type {
   PoolsShown,
   RunnerImageOffered,
 } from "../bindings";
-import { doneWithTheAddedPool, forgetPools, stopAddingAPool } from "../pools";
+import { doneWithTheAddedPool, forgetPools, rereadPools, stopAddingAPool } from "../pools";
 import { forgetThisLaunch } from "../regions";
 import { endedUnseen, memorySaid, olderRunners, owedSaid, stateOf } from "./pools";
 import { GLOBAL } from "../windowprefs";
@@ -1624,8 +1624,13 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
     const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
     expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
-    // The profiles the new runner asks for are named before the press (#10174).
-    await waitFor(() => expect(asked).toHaveTextContent(/Signed in there now: claude\./));
+    // When the sign-ins move, whose they are, and why not sooner, before the press (#10425).
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        /Sign-ins \(claude\) move once nothing on the old runner is left to finish or bring back\. Until then, new chats ask you to sign in, because only one runner holds a sign-in at a time\./,
+      ),
+    );
+    expect(asked).not.toHaveTextContent(/Signed in there now/);
     expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
 
     await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));
@@ -1701,6 +1706,34 @@ describe("A machine that runs chats without Docker (#10266)", () => {
     const detail = await within(group).findByRole("region", { name: "box" });
     expect(within(detail).getByText("Sandbox")).toBeInTheDocument();
     expect(within(detail).getByText("Network rules are off: an older kernel.")).toBeInTheDocument();
+  });
+
+  it("says an older version still runs and what it waits for, until it has gone (#10451)", async () => {
+    natives = [
+      {
+        ...BOX,
+        older: [
+          { version: "0.5.0", chats: 1 },
+          { version: "0.5.1", chats: 2 },
+          { version: "0.5.2", chats: null },
+        ],
+      },
+    ];
+    const group = await poolsPage();
+    const detail = await within(group).findByRole("region", { name: "box" });
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.0 still runs until its 1 chat ends\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.1 still runs until its 2 chats end\./),
+    ).toBeInTheDocument();
+    expect(
+      within(detail).getByText(/^purlis 0\.5\.2 still runs until its chats end\./),
+    ).toBeInTheDocument();
+
+    natives = [BOX];
+    await rereadPools();
+    await waitFor(() => expect(within(detail).queryByText("Older version")).toBeNull());
   });
 
   it("offers how it is reached in its Settings, to change in place (#10265)", async () => {

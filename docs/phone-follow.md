@@ -230,8 +230,9 @@ cursor, without waiting for an answer in between.
 | the run ended | `gone` |
 | no window holds the project | `refused` |
 
-A phone unfollows when the person leaves the conversation, and its link closes when the app leaves the
-front. It may follow a chat it had left from the cursor it kept.
+A phone unfollows when the person leaves the conversation. Its link closes when the app has been away
+from the front for 25 seconds, or sooner where iOS ends its time or locks the phone (#10363). Until
+then it takes batches as they come and sends nothing of its own. It may follow a chat it had left from the cursor it kept.
 
 ## 7. Older phones, homes and windows
 

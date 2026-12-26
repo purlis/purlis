@@ -49,9 +49,21 @@ pub const A_WORKTREE_TAKES_AT_MOST: Duration = Duration::from_secs(4 * git::READ
 /// Hands `work` in `workspace` to the app that started this chat, or answers
 /// [`Forwarded::NotTaken`] where there is none.
 pub fn forwarded(workspace: &str, work: GitWork, within: Duration) -> Forwarded {
+    forwarded_hearing(workspace, work, within, &mut |_| {})
+}
+
+/// [`forwarded`], with why the app has the work wait said by `say` as the app tells it (#10527):
+/// for work that waits its turn behind another command's.
+pub fn forwarded_hearing(
+    workspace: &str,
+    work: GitWork,
+    within: Duration,
+    say: &mut dyn FnMut(Say),
+) -> Forwarded {
     asked(
         |chat| hookwire::Ask::Git(Box::new(git_ask(chat, workspace, work))),
         within,
+        &mut |why| say(Say::Info(why.into())),
     )
 }
 
@@ -120,8 +132,13 @@ pub const AN_APP_SAYS_WHO_IT_IS_WITHIN: Duration = A_WORKTREE_TAKES_AT_MOST;
 
 /// Hands the app that started this chat the ask `of` makes for the chat's number, as the app
 /// names it ([`hookwire::reach`]); answers [`Forwarded::NotTaken`] where this is no chat's, and
-/// refuses where it is one's and no app, or something that is not the app, answers.
-fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
+/// refuses where it is one's and no app, or something that is not the app, answers. What the app
+/// says while the ask waits is handed to `heard`.
+fn asked(
+    of: impl FnOnce(u32) -> hookwire::Ask,
+    within: Duration,
+    heard: &mut dyn FnMut(String),
+) -> Forwarded {
     use hookwire::reach::{self, Unreached};
     let cwd = std::env::current_dir().unwrap_or_default();
     match reach::reach(
@@ -131,7 +148,7 @@ fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     ) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
-            answered(asking.ask(&of(reached.chat), within))
+            answered(asking.ask_hearing(&of(reached.chat), within, heard))
         }
         Err(Unreached::NotAChat) => Forwarded::NotTaken,
         Err(not) => Forwarded::Refused(not.said().unwrap_or_default()),
@@ -340,6 +357,7 @@ pub fn commit(
             }))
         },
         A_COMMIT_TAKES_AT_MOST,
+        &mut |_| {},
     );
     told(forwarded, say).unwrap_or_else(|| {
         say(Say::Fail(

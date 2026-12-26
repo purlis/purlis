@@ -35,7 +35,7 @@ own, as long as it keeps the contract below.
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
   [Updating](updating.md#the-runner-image-a-release-names)).
 - **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
-  such as `session-1.link-1.runner-2`. It holds the session protocol's major, the host link's
+  such as `session-1.link-1.runner-3`. It holds the session protocol's major, the host link's
   major and the runner contract's own number, which goes up whenever a desktop needs something
   an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
   that runner's image has the same label as the desktop's build, so the runner's home and the
@@ -77,9 +77,9 @@ own, as long as it keeps the contract below.
   runner takes each sign-in in as it keeps the profile. One the new runner was signed in with
   meanwhile is kept over it. One that cannot be carried is signed in again, and the old runner is
   removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30). When the person changes
-  which image a pool runs, the old runner is looked at as the last step of the change, so one with
-  nothing left to finish or bring back has handed on the sign-ins that can be carried before the
-  change is said to be done (#10410).
+  which image a pool runs, or presses Update runner or Replace runner, the old runner is looked at
+  as the last step, so one with nothing left to finish or bring back has handed on the sign-ins that
+  can be carried before the press is said to be done (#10410, #10425).
 - **Tags:** `sha-<commit>` for the commit it was built from, and `main` for the image of
   the latest commit. `main` only moves forward: when an older commit's run finishes after
   a newer one's, its image gets only its `sha-<commit>` tag. Tags can move, so a pool names
@@ -403,6 +403,23 @@ runner was paired with instead of making one. Keep `XDG_CONFIG_HOME` and `PURLIS
 unset in the image, or under `HOME`: purlis keeps the runner's pairing in its config home, and a
 config home off the volume is lost with the pod. The pod's processes are in group 10001, which
 may write the volume.
+
+## On a machine reached over SSH, without a container
+
+A native SSH pool uses no image: purlis runs on the machine itself, as the account it is signed in
+to. Whether its chats keep running while its session host starts again depends on what keeps that
+host:
+
+- **Installed as a service on Linux** (`purlis serve --install`, which is what adding the machine
+  in Settings › Pools runs): the account's systemd keeps the host, and keeps what each chat needs to
+  go on without it. Its chats keep running through a restart and a crash of the host, and the next
+  host takes them back. A stop of the service still ends them.
+- **Started by hand** (`purlis serve` in a terminal, or `purlis serve --foreground`), or kept by
+  something other than systemd: nothing keeps the chats past the host, so they end with it. On
+  Linux a host started by hand says so as it starts, and names `purlis serve --install` as the way
+  to keep them.
+- **On macOS**, launchd starts the service again but keeps nothing of its chats, so they end with
+  the host there too.
 
 ## A team's own image
 

@@ -161,8 +161,9 @@ enum Command {
         suspends_unlinked: Option<Option<std::time::Duration>>,
         /// Hand this host to this machine's service manager and start it there, so it keeps
         /// running after you sign out or the SSH connection drops, and starts again after a
-        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. In a
-        /// container, run `purlis serve --foreground` instead.
+        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. On Linux,
+        /// its chats keep running while the host restarts. In a container, run `purlis serve
+        /// --foreground` instead.
         #[arg(long, conflicts_with_all = ["remove", "foreground", "suspends_unlinked"])]
         install: bool,
         /// Take this host back from the service manager: it stops, with every chat in it, and
@@ -170,7 +171,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["install", "foreground", "suspends_unlinked"])]
         remove: bool,
         /// Run the host here, in the foreground, until it is ended: what a container's command
-        /// is. The same as `purlis serve` alone.
+        /// is. The same as `purlis serve` alone. Its chats end when it stops or restarts; on
+        /// Linux, `--install` keeps them running through a restart.
         #[arg(long)]
         foreground: bool,
         /// Started by the service manager (`--install`): another host of this version already
@@ -244,9 +246,13 @@ enum Command {
         /// as it installs this version on the runner.
         #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check"], hide = true)]
         prune: bool,
+        /// Put the plugin this version was built with beside its binary, where its host looks for
+        /// it (#10416). Run by the desktop as it installs this version on the runner.
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune"], hide = true)]
+        place_plugin: bool,
         /// On a machine reached over SSH that runs chats without Docker: keep, say or forget its
         /// own forge credentials, as its desktop asks on standard input (#10267).
-        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune"], hide = true)]
+        #[arg(long, conflicts_with_all = ["pair", "make_key", "mint_port", "mint_check", "prune", "place_plugin"], hide = true)]
         forge_credential: bool,
     },
     /// Scaffold a fresh control plane here: charter.toml, baseline dirs, .gitignore.
@@ -1362,6 +1368,17 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
         u8::try_from(purlis_host::serve_alone_answering(
             &place,
             |place| {
+                // Said once this host has the place, never by one that finds another serving.
+                if !as_a_service
+                    && suspends_after.is_none()
+                    && let Some(said) =
+                        purlis_core::runnerhost::Here::this(std::path::PathBuf::new(), &config)
+                            .and_then(|here| {
+                                purlis_core::runnerhost::chats_end_with_it(here.keeper)
+                            })
+                {
+                    voice::warn(said);
+                }
                 // The event log of this machine, opened as the host first holds a project.
                 let log = purlis_core::hookchannel::EventLog::on_this_machine();
                 let units = chat_units(&config, as_a_service);
@@ -1651,6 +1668,33 @@ impl purlis_host::Compose for Composes {
             purlis_core::sandbox::Os::this(),
         )
     }
+
+    /// The forge route of a chat the host before this one left, opened by the core (#10465).
+    fn opens_its_route_again(
+        &self,
+        again: purlis_host::RouteAgain<'_>,
+    ) -> (
+        Option<purlis_host::HeldForIt>,
+        Result<purlis_host::RouteDoor, String>,
+    ) {
+        let (held, opened) = purlis_core::forge::reopened::open_here(
+            (again.project, again.project_path),
+            (again.chat, again.run),
+            again.opens,
+            again.kept,
+        );
+        (
+            held.map(|held| Box::new(held) as purlis_host::HeldForIt),
+            opened.map(|opened| purlis_host::RouteDoor {
+                door: opened.door,
+                handoff: opened.handoff.expose().to_owned(),
+            }),
+        )
+    }
+
+    fn sweeps_routes(&self, projects: &[&std::path::Path]) {
+        purlis_core::forge::reopened::sweep_here(projects);
+    }
 }
 
 /// **What the core's composition asks of `purlis serve`'s host**: each of its calls is the
@@ -1709,6 +1753,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// Its doors, held with its confinement (#8734).
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
         self.host.hold(held);
+    }
+
+    /// What opens its forge route again, kept with it for the next host (#10465).
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        self.host.keeps_its_route(kept);
     }
 }
 
@@ -5170,6 +5219,13 @@ fn profile_sign_in(
         record.name,
         record.folders.config.display()
     );
+    // A chat may have left a lock that would keep what this saves from being saved (#10438).
+    if purlis_core::harness::Harness::of_registry_or_kind(&record.harness)
+        == Some(purlis_core::harness::Harness::ClaudeCode)
+    {
+        purlis_core::sandbox::claude_wrap::no_planted_locks(&record.folders.config);
+        purlis_core::sandbox::claude_wrap::no_leftovers(&record.folders.config);
+    }
     if let Some(input) = input {
         return held_login(&login, held, input, &record.harness, provider);
     }
@@ -5241,6 +5297,9 @@ fn pool_sign_in(
         ));
     }
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let running = noted_as_running(config, pool);
     if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5287,6 +5346,9 @@ fn pool_sign_in(
                 .unwrap_or(sign_in::Standing::CannotTell)
         }
     };
+    if let Some(running) = &running {
+        running.login_starts();
+    }
     let driving = sign_in::driven::drive_with(
         &login,
         &record.harness,
@@ -5377,6 +5439,9 @@ fn pool_sign_in_in_terminal(
         Typed::InATerminal
     };
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let running = noted_as_running(config, pool);
     let standing = if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5423,6 +5488,15 @@ fn pool_sign_in_in_terminal(
             return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
+        if let Some(running) = &running {
+            running.login_starts();
+            let longest = runners::longest_login_of(config, pool);
+            eprintln!(
+                "pool {pool}'s runner stays for this sign-in for up to {} min (Longest sign-in). If \
+                 it is replaced after that, sign in again.",
+                longest.as_secs().div_ceil(60)
+            );
+        }
         sign_in::terminal::in_this_terminal(&login)?;
         docker
             .standing_on_runner(&runner.made, &engine, name)
@@ -5437,6 +5511,23 @@ fn pool_sign_in_in_terminal(
         "pool {pool}'s runner does not say '{name}' is signed in there. Run this again to try \
          once more."
     ))
+}
+
+/// Notes that a sign-in runs on pool `pool` from here, for as long as what this answers is held, so
+/// the window removes no runner of the pool under it (#10428). One that cannot be noted is said, and
+/// goes on all the same.
+fn noted_as_running(
+    config: &std::path::Path,
+    pool: &str,
+) -> Option<purlis_core::terminalsignins::Running> {
+    purlis_core::terminalsignins::begin(config, pool)
+        .map_err(|why| {
+            eprintln!(
+                "purlis could not note that this sign-in runs: {why}. If pool {pool}'s runner is \
+                 replaced before it ends, sign in again."
+            );
+        })
+        .ok()
 }
 
 /// The person's yes, in their running window, to signing `name` in on pool `pool` from here.
@@ -5768,7 +5859,15 @@ fn profile_sign_out(store: &purlis_core::profilestore::Homes, name: &str) -> Exi
         })
         .status();
     match ran {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) if status.success() => {
+            // Nor a renewed sign-in that an ended chat left beside it (#10438).
+            if purlis_core::harness::Harness::of_registry_or_kind(&record.harness)
+                == Some(purlis_core::harness::Harness::ClaudeCode)
+            {
+                purlis_core::sandbox::claude_wrap::no_sign_in_left_over(&record.folders.config);
+            }
+            ExitCode::SUCCESS
+        }
         Ok(status) => {
             eprintln!(
                 "purlis: the harness's sign-out of '{}' did not end well ({status})",
@@ -6127,6 +6226,7 @@ fn main() -> ExitCode {
         again,
         mint_check,
         prune,
+        place_plugin,
         forge_credential,
     } = &cli.command
     {
@@ -6143,6 +6243,7 @@ fn main() -> ExitCode {
                 again,
                 mint_check,
                 prune,
+                place_plugin,
                 forge_credential,
             );
             return bridge();
@@ -6163,6 +6264,7 @@ fn main() -> ExitCode {
                 key_made_at_start: key_made_at_start.clone(),
                 or_again: *or_again,
             },
+            _ if *place_plugin => bridge::Asked::PlacePlugin,
             _ if *prune => bridge::Asked::Prune,
             _ if *forge_credential => bridge::Asked::ForgeCredential,
             _ if *mint_port => bridge::Asked::MintPort { again: *again },
