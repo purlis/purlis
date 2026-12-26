@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798254548742,
+  "lastUpdate": 1798259549916,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87234,6 +87234,48 @@ window.BENCHMARK_DATA = {
             "value": 101.8328575,
             "unit": "ms",
             "extra": "median of 5 runs: 101.416, 101.642, 101.833, 101.945, 103.112 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "85f25689a46aa0c896fe34eeeed200ab8b5c7f8d",
+          "message": "The app's git finds a chat's forge certificate after macOS cleared it (#10387) (#10523)\n\n* The app's git finds a chat's forge certificate after macOS cleared it (#10387)\n\nThe route folder is in $TMPDIR on macOS, where the system deletes what nothing touched for three days, while a chat's route lives for as long as the chat. The git the app runs for a chat names the ca.pem there, so worktree update and push failed in a chat open for days. The certificate is kept in memory and the file put back before each use; the doctor's forge route row names a chat whose file could not be.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAMS4CBB3P45H73ED7JY7DAD\nPurlis-Persona: steward\n\n* Red: the app's git is handed a cleared certificate path (#10387)\n\nTakes back only the call that writes the certificate file again before git\nuses it, so the new tests show red in CI. The next commit puts it back.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAY1XMZVE8V8612W0WY3S8\nPurlis-Persona: steward\n\n* The certificate tests name a chat session, as main's routes now ask (#10387)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAY1XMZVE8V8612W0WY3S8\nPurlis-Persona: steward\n\n* The app writes a chat's certificate file again before its git uses it (#10387)\n\nPuts back the call the red commit took out: route_of runs keep_ca first.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAY1XMZVE8V8612W0WY3S8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T03:27:29Z",
+          "tree_id": "bfa50839d387eec0c5d4eb1ca139a75ff8d51895",
+          "url": "https://github.com/purlis/purlis/commit/85f25689a46aa0c896fe34eeeed200ab8b5c7f8d"
+        },
+        "date": 1798259530420,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.506148,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.497, 0.506, 0.506, 0.507, 0.509 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.36096,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.134, 16.233, 16.361, 16.394, 16.461 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.4027425,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.045, 100.188, 100.403, 101.261, 102.088 ms"
           }
         ]
       }
