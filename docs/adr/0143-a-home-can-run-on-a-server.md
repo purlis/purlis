@@ -30,8 +30,9 @@ clients.**
    starts, and it answers only *locked* and an unlock. A full device, a phone whose preset allows
    it, or the printed recovery code unlocks it. The code does nothing else. Unattended restart is
    opt-in and says what it gives up.
-8. **Sign-ins are by device code**, shown on any client. The token is kept in the home. D-10605-13
-   says what happens where a harness has no device code.
+8. **Sign-ins are by device code** where the tool has one. Where it has none, as Claude Code today,
+   its page is opened and the code it gives is pasted, on whichever device is open, a phone included.
+   The token is kept in the home.
 9. **Browsers run headless.** What needs a screen waits for a client that has one.
 
 ## Decided in writing this, to be confirmed
@@ -61,9 +62,9 @@ clients.**
   copy can be tried offline, and with every device lost no client is left to type it in.
 - **D-10605-12. A locked home sends no notice.** Whom to tell is sealed, and with no relay a notice
   reaches only a phone that could already see *locked*. The relay's record can decide it again.
-- **D-10605-13. Where a harness has no device code, the person pastes the code its page gives**, or
-  the window carries the browser's answer. Claude Code has no device code today. **This widens the
-  ruling's words (Q7), so it needs the operator's yes.**
+- **D-10605-13. Where an account has its harness's device code off, the window carries the browser's
+  answer**, as it does to a runner today. The page with a pasted code was ruled by the operator on
+  2026-12-26, after Q7.
 - **D-10605-14. A renewed sign-in must be of the same account.** Else renewing, which Standard may
   do, would bring in a new account, which is a root action.
 - **D-10605-15. A container per chat is a Docker pool the home keeps on its own machine.** The ruling

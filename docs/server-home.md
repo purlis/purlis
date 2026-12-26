@@ -161,7 +161,7 @@ and the home renews it. No client is sent it.
 | Way | For | What the person does |
 |---|---|---|
 | **Device code** | GitHub, and each harness that has one | reads a code on the client and approves it in a browser anywhere |
-| **A page and a pasted code** | a harness with no device code, as Claude Code today | opens the page, and pastes the code it gives into the client. The client passes it to the home once, and neither keeps or logs it |
+| **A page and a pasted code** | a harness with no device code, as Claude Code today | opens the page on whichever device is open, a phone included, and pastes the code it gives into the client. The client passes it to the home once, and neither keeps or logs it |
 | **The browser's answer, carried** | where an account has the device code off, as Codex allows | signs in from the window, which carries the answer to the home as it does to a runner today |
 
 A sign-in that ended raises one ask, and its chats go on once it is renewed.
