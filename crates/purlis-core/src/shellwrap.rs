@@ -4107,24 +4107,38 @@ mod tests {
     #[test]
     fn a_program_the_shell_builds_is_read_in_time_linear_in_the_text() {
         use std::time::{Duration, Instant};
-        for line in [
-            "2> f timeout -k 1 5 x -b \"a b c\" y z;nice -n 5 q r 'o p' \\\\ u\n",
-            "timeout 5 nice -n 5 env a=b \"c d\" ",
-            "a \\\n",
-            "a' \\\n",
-            "'\"'\n",
-            "foo(bar) (a b) ",
-            "x=1 { ",
-            "a( ",
-            ">",
-            "2>&",
-            "it's\n*",
-            "'a\n'***",
+        // What the text starts with, once, and a line of it: each grows with the text.
+        for (first, line) in [
+            ("a", "a \\\n"),
+            ("a", "a' \\\n"),
+            ("x=", "a \\\n"),
+            ("$x", "a \\\n"),
+            ("'a\n'", "a \\\n"),
+            ("/", "$x \\\n"),
+            (
+                "",
+                "2> f timeout -k 1 5 x -b \"a b c\" y z;nice -n 5 q r 'o p' \\\\ u\n",
+            ),
+            ("", "timeout 5 nice -n 5 env a=b \"c d\" "),
+            ("", "a \\\n"),
+            ("", "a' \\\n"),
+            ("", "'\"'\n"),
+            ("", "foo(bar) (a b) "),
+            ("", "x=1 { "),
+            ("", "a( "),
+            ("", ">"),
+            ("", "2>&"),
+            ("", "it's\n*"),
+            ("", "'a\n'***"),
         ] {
             let least = |times: usize| {
                 (0..3)
                     .map(|_| {
-                        let cmd = line.repeat(times * 16_384 / line.len());
+                        let mut cmd = line.repeat(times * 16_384 / line.len());
+                        if !first.is_empty() {
+                            let word = first.repeat(times * 16_384 / first.len());
+                            cmd = format!("{word} \\\n{cmd}");
+                        }
                         let began = Instant::now();
                         std::hint::black_box(builds_a_program_unspelled(&cmd));
                         std::hint::black_box(builds_a_word_unspelled(&cmd));
@@ -4136,7 +4150,7 @@ mod tests {
             let (one, four) = (least(1), least(4));
             assert!(
                 four < one * 10 + Duration::from_millis(50),
-                "4x of {line:?} took {four:?}, 1x took {one:?}: more than linear"
+                "4x of {first:?} and {line:?} took {four:?}, 1x took {one:?}: more than linear"
             );
         }
     }
