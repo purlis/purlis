@@ -133,7 +133,7 @@ impl Speaks {
     /// These versions, said by `build`.
     pub fn of_build(self, build: Build) -> Self {
         Speaks {
-            build: Some(build).filter(|_| false),
+            build: Some(build),
             ..self
         }
     }
