@@ -192,9 +192,19 @@ make -- -j8`. Its label is "a build".
 The shim writes to stderr, once per change of place:
 
 ```
-purlis: waiting for a build slot: 2nd in line, 3 of 3 slots held. Run long builds in the background.
+purlis: waiting for a build slot: 2nd in line, 3 of 3 slots held. Waited 0s (20-minute limit not hit). Run long builds in the background.
 purlis: build slot taken after 1m 40s: 4 cores
 ```
+
+A build sent on narrow says how long it really waited, and whether that hit the limit (#10684):
+
+```
+purlis: waited 47m 0s for a build slot (20-minute limit hit): building now, 2 cores wide
+```
+
+The time is the build's own, from when it asked. The host counts the limit from the chat's first
+unmet request, so a build that asked later can go narrow sooner. Its line then says `its chat hit
+the 20-minute limit`.
 
 **Counts only.** A chat is never told which chats hold slots. Their titles are text other chats
 wrote, and they may come from other planes. A foreground command's stderr appears only when the

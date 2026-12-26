@@ -24,7 +24,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::loginitem::Manager;
 
-use super::{LINES_KEPT, LOOK_EVERY, Supervision, breaker, connect};
+use super::{LINES_KEPT, LOOK_EVERY, StartedBy, Supervision, breaker, connect};
 use crate::hostedsessions::Connection;
 
 /// How the manager's supervision ended.
@@ -72,6 +72,7 @@ pub(super) fn supervise(
                     place.credentials.clone(),
                     Arc::clone(connection),
                     Arc::clone(supervision),
+                    StartedBy::Another,
                 );
                 if !super::wait_for_its_link_to_end(supervision) {
                     return Supervised::Ended;
@@ -89,6 +90,12 @@ pub(super) fn supervise(
             return Supervised::Ended;
         }
         connection.restarting();
+        // One of another build made way for one of this window's, which the manager starts from
+        // the binary installed now (#10478).
+        if supervision.take_made_way() {
+            super::wait_for_it_to_go(place, supervision);
+            continue;
+        }
         let tripped = manager.tripped();
         let after = if tripped {
             breaker::After::Tripped

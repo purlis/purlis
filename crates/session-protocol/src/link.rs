@@ -42,7 +42,7 @@ use tokio_util::compat::{FuturesAsyncReadCompatExt, TokioAsyncReadCompatExt};
 
 use crate::auth::{self, Credential, Credentials, Scope};
 use crate::priority::{CONTROL_LANE_STREAM, Prioritized};
-use crate::version::{self, Refused, Speaks, Version};
+use crate::version::{self, Agreed, Build, Refused, Speaks, Version};
 
 /// The largest frame the control lane carries. A command or an event is small; a frame this
 /// size is a peer that is wrong, and it is refused rather than buffered.
@@ -91,6 +91,8 @@ type Opening = oneshot::Sender<yamux::Result<yamux::Stream>>;
 /// A negotiated, multiplexed link.
 pub struct Link {
     version: Version,
+    /// The build the other end said it is.
+    build: Option<Build>,
     scope: Scope,
     control: Control,
     opener: Opener,
@@ -114,6 +116,12 @@ impl Link {
     /// The version both ends agreed on.
     pub fn version(&self) -> Version {
         self.version
+    }
+
+    /// **The build the other end says it is** (#10478): none from an end of a build before it was
+    /// said, or one that says none. Its own word, which decides nothing it may do.
+    pub fn build(&self) -> Option<&Build> {
+        self.build.as_ref()
     }
 
     /// The client scope this link was admitted as ([`crate::auth`]).
@@ -252,7 +260,7 @@ pub async fn connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     credential: &Credential,
 ) -> Result<Link, LinkError> {
     within_the_handshake(async {
-        let (version, io) = version::offer_unbounded(io, &speaks).await?;
+        let (agreed, io) = version::offer_unbounded(io, &speaks).await?;
         let io = auth::present_unbounded(io, scope, credential).await?;
         let (opener, inbound) = drive(io, yamux::Mode::Client);
         let mut lane = opener.open().await?;
@@ -262,7 +270,8 @@ pub async fn connect<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         lane.write_all(&[CONTROL_LANE]).await?;
         lane.flush().await?;
         Ok(Link {
-            version,
+            version: agreed.version,
+            build: agreed.theirs,
             scope,
             control: lane_framed(lane),
             opener,
@@ -356,8 +365,8 @@ pub async fn serve_as_a_device<S: AsyncRead + AsyncWrite + Unpin + Send + 'stati
 ) -> Result<Link, LinkError> {
     let ProvenDevice(()) = device;
     within_the_handshake(async {
-        let (version, io) = version::answer_unbounded(io, &speaks).await?;
-        take_the_lane(version, Scope::RemoteLink, io).await
+        let (agreed, io) = version::answer_unbounded(io, &speaks).await?;
+        take_the_lane(agreed, Scope::RemoteLink, io).await
     })
     .await
 }
@@ -381,7 +390,7 @@ pub(crate) async fn connect_proven<S: AsyncRead + AsyncWrite + Unpin + Send + 's
     speaks: Speaks,
 ) -> Result<Link, LinkError> {
     within_the_handshake(async {
-        let (version, io) = version::offer_unbounded(io, &speaks).await?;
+        let (agreed, io) = version::offer_unbounded(io, &speaks).await?;
         let (opener, inbound) = drive(io, yamux::Mode::Client);
         let mut lane = opener.open().await?;
         if lane.get_ref().id().val() != CONTROL_LANE_STREAM {
@@ -390,7 +399,8 @@ pub(crate) async fn connect_proven<S: AsyncRead + AsyncWrite + Unpin + Send + 's
         lane.write_all(&[CONTROL_LANE]).await?;
         lane.flush().await?;
         Ok(Link {
-            version,
+            version: agreed.version,
+            build: agreed.theirs,
             scope: Scope::RemoteLink,
             control: lane_framed(lane),
             opener,
@@ -403,7 +413,7 @@ pub(crate) async fn connect_proven<S: AsyncRead + AsyncWrite + Unpin + Send + 's
 /// The host's last step of a handshake: start the multiplexer and take the control lane the
 /// client opens, for a link admitted as `scope`.
 async fn take_the_lane<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
-    version: Version,
+    agreed: Agreed,
     scope: Scope,
     io: S,
 ) -> Result<Link, LinkError> {
@@ -415,7 +425,8 @@ async fn take_the_lane<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         return Err(LinkError::NoControlLane);
     }
     Ok(Link {
-        version,
+        version: agreed.version,
+        build: agreed.theirs,
         scope,
         control: lane_framed(lane),
         opener,
@@ -429,9 +440,9 @@ async fn serve_unbounded<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     held: &Credentials,
     inside_a_chat: Option<String>,
 ) -> Result<Link, LinkError> {
-    let (version, io) = version::answer_unbounded(io, &speaks).await?;
+    let (agreed, io) = version::answer_unbounded(io, &speaks).await?;
     let (scope, io) = auth::admit_unbounded(io, held, inside_a_chat).await?;
-    take_the_lane(version, scope, io).await
+    take_the_lane(agreed, scope, io).await
 }
 
 /// One deadline over the whole handshake, so a peer that takes nearly the whole of it at each
