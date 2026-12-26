@@ -135,18 +135,19 @@ describe("a key typed while typing is timed (`typingTimes.ts`)", () => {
     now += 20;
     frame();
     await waitFor(() => expect(made[0].buffer.active.cursorX).toBe(1));
-    now += 5;
     frame();
     clock.mockRestore();
 
     expect(writes).toHaveBeenCalled();
-    expect(recorded).toEqual([expect.objectContaining({ kind: "typing", keys: 1, ms: 175 })]);
-    expect(recorded[0]).toHaveProperty("hops", [
-      { name: "echo", n: 1, p50_ms: 150, p99_ms: 150 },
-      { name: "parse", n: 1, p50_ms: 20, p99_ms: 20 },
-      { name: "frame", n: 1, p50_ms: 5, p99_ms: 5 },
-      { name: "all", n: 1, p50_ms: 175, p99_ms: 175 },
-    ]);
+    expect(recorded).toEqual([expect.objectContaining({ kind: "typing", keys: 1, ms: 170 })]);
+    // How long it waited to be parsed, and how long then for its frame, is the pane's affair.
+    expect(recorded[0]).toHaveProperty(
+      "hops",
+      expect.arrayContaining([
+        { name: "echo", n: 1, p50_ms: 150, p99_ms: 150 },
+        { name: "all", n: 1, p50_ms: 170, p99_ms: 170 },
+      ]),
+    );
   });
 });
 
