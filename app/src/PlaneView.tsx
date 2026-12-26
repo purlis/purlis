@@ -633,7 +633,7 @@ import { projectThemeChanged, useProjectThemeKept } from "./projectTheme";
 import { inForce, isWorkspaceColour, onDrawn, tabTint } from "./theme/theme";
 import { handedFromNote } from "./handedFrom";
 import { ChatsSection } from "./ChatsSection";
-import { useProbeArm, useProbedOffers } from "./openProbe"; // [PROBE-5615]
+import { useProbeArm } from "./openProbe"; // [PROBE-5615]
 import { chatsListDrawn, type Reveal } from "./revealTask";
 import { owedAfterEnded, restartsDue, withRestartOwed } from "./restartAtPause";
 import { useFailuresSeen } from "./failuresSeen";
@@ -10496,7 +10496,6 @@ export const PlaneView = memo(function PlaneView({
    */
   const found = useMemo(() => catalogued(offers), [offers]);
   const probeArm = useProbeArm(); // [PROBE-5615]
-  const probedOffers = useProbedOffers(found); // [PROBE-5615]
   /**
    * **The rows the views beside the tabs read** (FS-W2, #7910), which the Changes view, the
    * panels and the explorer look up by id (`useBesideRows`). Made here, in the draw, and handed
@@ -12692,7 +12691,7 @@ export const PlaneView = memo(function PlaneView({
                           besides={besides}
                           noted={noted}
                           onOpen={openChatOfRow}
-                          offers={probedOffers} // [PROBE-5615]
+                          offers={found}
                           onPress={pressHeld}
                           stopping={stopping}
                           wrapping={wrapping}

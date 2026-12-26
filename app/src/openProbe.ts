@@ -6,12 +6,11 @@
 
 /// <reference lib="es2021.weakref" />
 
-import { useState, useSyncExternalStore } from "react";
-import type { Catalogued } from "./actions";
+import { useSyncExternalStore } from "react";
 
-/** `all` is the app as it is; `nolist` mounts no Chats list; `held` hands the list the catalogue
- *  as it stood when the arm began, so nothing but what a row itself says can redraw it. */
-export type Arm = "all" | "nolist" | "held";
+/** `all` is the app as it is, with the fix; `broken` hands every row a value made anew with every
+ *  draw of the list, as it was before the fix; `nolist` mounts no Chats list. */
+export type Arm = "all" | "nolist" | "broken";
 
 const ON = Boolean(import.meta.env.VITE_E2E);
 
@@ -24,15 +23,6 @@ const hear = (tell: () => void) => {
 
 export function useProbeArm(): Arm {
   return useSyncExternalStore(hear, () => arm);
-}
-
-/** The catalogue the list's rows are handed: the live one, or under `held` the arm's first. */
-export function useProbedOffers(live: Catalogued): Catalogued {
-  const now = useProbeArm();
-  const [kept, keep] = useState<Catalogued | undefined>(undefined);
-  if (now === "held" && kept === undefined) keep(live);
-  if (now !== "held" && kept !== undefined) keep(undefined);
-  return now === "held" ? (kept ?? live) : live;
 }
 
 const fresh = () => ({
@@ -183,6 +173,74 @@ async function openOne(): Promise<Record<string, number>> {
   return steps;
 }
 
+const key = (on: EventTarget, named: string) =>
+  on.dispatchEvent(
+    new KeyboardEvent("keydown", { key: named, code: named, bubbles: true, cancelable: true }),
+  );
+const palette = () =>
+  document.querySelector<HTMLInputElement>('[role="dialog"] #palette-query') ?? undefined;
+
+/** Every chat ended as `endEveryChat` ends them, from inside the page: no driver holds a node. */
+async function closeAll(): Promise<number> {
+  for (let ended = 0; ; ended += 1) {
+    key(window, "F2");
+    const ask = await until("the palette", palette);
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set?.call(
+      ask,
+      "End chat",
+    );
+    ask.dispatchEvent(new Event("input", { bubbles: true }));
+    let row: HTMLElement | null = null;
+    for (let look = 0; row === null && look < 60; look += 1) {
+      await wait(16);
+      row = document.querySelector<HTMLElement>(
+        '[id^="palette-row-chat.end:"]:not([aria-disabled="true"])',
+      );
+    }
+    if (row === null) {
+      key(ask, "Escape");
+      await until("the palette gone", () => (palette() === undefined ? true : undefined));
+      await clearEnded();
+      return ended;
+    }
+    const title = (row.querySelector(".palette-title")?.textContent ?? "").trim();
+    row.click();
+    const question = () =>
+      [...document.querySelectorAll('[role="alertdialog"]')].find((one) =>
+        (one.textContent ?? "").includes(title),
+      );
+    const answer = await until(`the question about ${title}`, () => {
+      const found = buttonIn(question(), "Close", "End");
+      return found?.hasAttribute("disabled") || found?.getAttribute("aria-disabled") === "true"
+        ? undefined
+        : found;
+    });
+    answer.click();
+    await until("the question gone", () => (question() === undefined ? true : undefined));
+  }
+}
+
+/** Presses Clear pane on every ended band, going through the tabs for those behind. */
+async function clearEnded(): Promise<void> {
+  const tabs = () => [
+    ...document.querySelectorAll<HTMLElement>('[data-strip="Tabs"] [role="tab"]'),
+  ];
+  for (let at = 0; at <= tabs().length;) {
+    const clear = [...document.querySelectorAll('[data-cause^="chat-ended:"]')]
+      .map((band) => buttonIn(band, "Clear pane"))
+      .find((one) => one !== undefined);
+    if (clear !== undefined) {
+      clear.click();
+      at = 0;
+    } else {
+      tabs()[at]?.click();
+      at += 1;
+    }
+    await wait(100);
+  }
+}
+
+let closing: { done: boolean; ended?: number; error?: string } = { done: true };
 let opening: { done: boolean; steps?: Record<string, number>; error?: string } = { done: true };
 let canary: { done: boolean; tookMs?: number } = { done: true };
 
@@ -231,6 +289,14 @@ export function attachProbe(): void {
         );
       },
       opened: () => opening,
+      close() {
+        closing = { done: false };
+        closeAll().then(
+          (ended) => (closing = { done: true, ended }),
+          (error: unknown) => (closing = { done: true, error: String(error) }),
+        );
+      },
+      closed: () => closing,
       collect() {
         canary = { done: false };
         void collect();

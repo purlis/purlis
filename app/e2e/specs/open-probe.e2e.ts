@@ -21,7 +21,7 @@ import {
 import { goToWorkspaceAt, workspacesListed } from "../titleBarWorkspaces.js";
 
 /** How an open is made: by the driver under one of the window's arms, or from inside the page. */
-type How = "all" | "nolist" | "held" | "inpage";
+type How = "all" | "nolist" | "broken" | "inpage";
 
 /** What `openProbe.ts` puts on the window. */
 interface Probe {
@@ -30,6 +30,8 @@ interface Probe {
   read(): { quietMs: number } & Record<string, unknown>;
   open(): void;
   opened(): { done: boolean; steps?: Record<string, number>; error?: string };
+  close(): void;
+  closed(): { done: boolean; ended?: number; error?: string };
   collect(): void;
   collectedAll(): { done: boolean; tookMs?: number };
 }
@@ -41,23 +43,24 @@ const app = built("purlis-app");
 const EACH = 3;
 const BLOCK: readonly How[] = [
   "all",
+  "broken",
   "nolist",
-  "held",
   "inpage",
   "inpage",
-  "held",
   "nolist",
+  "broken",
   "all",
 ];
 /** The chats open as each block starts; it adds `BLOCK.length * EACH`. */
 const STARTS = [0, 88, 136];
-/** The memory rounds, mirrored too, and how many chats each opens and closes. */
-const ROUNDS: readonly How[] = ["all", "nolist", "nolist", "all"];
-const ROUND_CHATS = 25;
+/** The memory rounds, mirrored too: chats opened and closed wholly from inside the page, or by the
+ *  driver, in an app nothing else has used yet. And how many chats each opens and closes. */
+const ROUNDS: readonly How[] = ["inpage", "all", "all", "inpage"];
+const ROUND_CHATS = 50;
 /** No more opens are begun past this many minutes, so what follows still has its time: the job
  *  gives the whole spec 85. Every row is written as it is made, so a cut run keeps its data. */
-const BLOCKS_BY = 38;
-const ROUNDS_BY = 68;
+const ROUNDS_BY = 30;
+const BLOCKS_BY = 62;
 const BEGAN = Date.now();
 const past = (minutes: number) => Date.now() - BEGAN > minutes * 60_000;
 
@@ -102,6 +105,23 @@ async function open(how: How): Promise<Record<string, number>> {
   );
   if (said.error !== undefined) throw new Error(said.error);
   return said.steps ?? {};
+}
+
+/** Ends every chat, by the driver or from inside the page. */
+async function closeEvery(how: How): Promise<void> {
+  if (how !== "inpage") return endEveryChat(400);
+  await browser.execute(() => (window as unknown as Probed).__probe5615.close());
+  let said = { done: false } as ReturnType<Probe["closed"]>;
+  await browser.waitUntil(
+    async () => {
+      said = await browser.execute(() => (window as unknown as Probed).__probe5615.closed());
+      return said.done;
+    },
+    { timeout: 600_000, interval: 1_000, timeoutMsg: "the page's own closes never ended" },
+  );
+  log({ step: "closed from inside the page", ended: said.ended, error: said.error });
+  // What the page could not close is closed, so the next round starts from none.
+  if (said.error !== undefined || harnessesRunning() > 0) await endEveryChat(400);
 }
 
 async function measuredOpen(how: How, chats: number, phase: string): Promise<void> {
@@ -200,13 +220,33 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
     await endEveryChat(400);
   });
 
-  it("measures each arm at three counts of open chats", async () => {
+  it("measures what each round of closed chats leaves, by the driver and from inside the page", async () => {
     const { windows } = appProcesses(app);
     const pid = windows[0];
     // In a workspace and not at the plane's root, as the nightly opens its chats.
-    const at = (await workspacesListed()).findIndex((one) => one.name !== "Plane root");
-    if (at >= 0) await goToWorkspaceAt(at);
+    const first = (await workspacesListed()).findIndex((one) => one.name !== "Plane root");
+    if (first >= 0) await goToWorkspaceAt(first);
     await memory("fresh, nothing open", pid);
+    for (const [at, how] of ROUNDS.entries()) {
+      if (past(ROUNDS_BY)) {
+        log({ step: `out of time before round ${at + 1}` });
+        break;
+      }
+      await setArm(how);
+      const from = Date.now();
+      for (let n = 0; n < ROUND_CHATS; n += 1) await open(how);
+      const openedMs = Date.now() - from;
+      await closeEvery(how);
+      log({ step: `round ${at + 1}`, how, openedMs, tookMs: Date.now() - from });
+      await memory(`round ${at + 1} (${how}) closed`, pid);
+      await collected(`round ${at + 1} (${how}) closed`, pid);
+    }
+    await setArm("all");
+  });
+
+  it("measures each arm at three counts of open chats", async () => {
+    const { windows } = appProcesses(app);
+    const pid = windows[0];
     let chats = 0;
     for (const start of STARTS) {
       while (chats < start && !past(BLOCKS_BY)) {
@@ -234,25 +274,6 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
     log({ step: "all ended", chats, tookMs: Date.now() - from });
     await memory("all closed", pid);
     await collected("all closed", pid);
-  });
-
-  it("measures what each round of closed chats leaves, with and without the list", async () => {
-    const { windows } = appProcesses(app);
-    const pid = windows[0];
-    for (const [at, how] of ROUNDS.entries()) {
-      if (past(ROUNDS_BY)) {
-        log({ step: `out of time before round ${at + 1}` });
-        break;
-      }
-      await setArm(how);
-      const from = Date.now();
-      for (let n = 0; n < ROUND_CHATS; n += 1) await open(how);
-      const openedMs = Date.now() - from;
-      await endEveryChat(400);
-      log({ step: `round ${at + 1}`, how, openedMs, tookMs: Date.now() - from });
-      await memory(`round ${at + 1} (${how}) closed`, pid);
-      await collected(`round ${at + 1} (${how}) closed`, pid);
-    }
     await setArm("all");
     await browser.pause(60_000);
     await memory("a minute idle", pid);

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CHAT_ROW, PickUpHere } from "./paneDrag";
-import { probeRow } from "./openProbe"; // [PROBE-5615]
+import { probeRow, useProbeArm } from "./openProbe"; // [PROBE-5615]
 import {
   isValidElement,
   memo,
@@ -807,6 +807,7 @@ export function ChatsSection({
   const confirm = useCallback((yes: boolean) => onEndConfirm?.(yes), [onEndConfirm]);
   /** The catalogue for the rows' menus, which a row reads its own part of (#5615). */
   const catalogue = useCatalogueStore(offers);
+  const probeBroken = useProbeArm() === "broken"; // [PROBE-5615]
   const act = useCallback(
     (session: number, what: Asked) => {
       // Delete on a task asks to stop it and get its report (#1488, V100-17): the task's own
@@ -987,6 +988,7 @@ export function ChatsSection({
         wrapping={wrapping?.has(row.session) ?? false}
         // Its sandbox as plain values: the object is made anew for each ask, and handed on as it
         // is, it drew every row again with every draw of the list (#5615).
+        probe={probeBroken ? {} : null} // [PROBE-5615] a value made anew, as `sandbox` was
         sandboxLevel={sandbox?.level ?? null}
         sandboxWhy={sandbox?.why ?? null}
         sandboxSites={sandbox?.sites ?? null}
@@ -1597,6 +1599,7 @@ function ChatRowDrawn({
   wrapping: boolean;
   /** Its sandbox, moved from its tab to its row and its pane head (#4760): its level, why it
    *  runs at it, and how many sites its browser alone reaches (`SandboxSaid`). */
+  probe?: object | null; // [PROBE-5615]
   sandboxLevel: string | null;
   sandboxWhy: string | null;
   sandboxSites: number | null;

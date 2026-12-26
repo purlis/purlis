@@ -309,6 +309,8 @@ export function launchedUnderLaunchdsLimit(app: string): string {
       "# Written by the scenario tests: the app, started with the open-file limit launchd gives it.",
       `ulimit -S -n ${LAUNCHDS_LIMIT} || exit 70`,
       `ulimit -S -n > ${singleQuoted(THE_APPS_STARTING_LIMIT)}`,
+      // [PROBE-5615] The collector says each collection and the heap it left, on stderr.
+      "export JSC_logGC=1",
       `exec ${singleQuoted(app)} "$@"`,
       "",
     ].join("\n"),
