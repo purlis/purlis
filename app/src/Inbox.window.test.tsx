@@ -2417,6 +2417,64 @@ describe("what the hand's list named, listed in the Inbox (#1695)", () => {
   });
 });
 
+describe("an ask to let a chat push a branch (#10508)", () => {
+  const push = (session: number, branch: string): Shown => ({
+    session,
+    ask: `let-chat-push:${session}:github.com|41|${branch}`,
+    says: `${branch} in acme/app is not a branch this chat made through purlis.`,
+    options: [
+      { id: "press", label: "Allow", allows: true },
+      { id: "keep-blocked", label: "Keep blocked", allows: false },
+    ],
+    source: "let-chat-push",
+    chain: [`steward ${session}`],
+    answer: {
+      via: "let-chat-push",
+      chat: `chat-${session}`,
+      host: "github.com",
+      repo: "acme/app",
+      repo_id: "41",
+      branch,
+    },
+  });
+
+  it("leaves the list once it went unanswered, and the others stay", () => {
+    core();
+    const { again } = draw([push(4, "theirs"), push(5, "other")]);
+    expect(chats()).toEqual(["steward 4", "steward 5"]);
+
+    again([push(5, "other")]);
+
+    expect(chats()).toEqual(["steward 5"]);
+    expect(screen.queryByText(/^theirs in acme\/app/)).toBeNull();
+  });
+
+  it("raised before a restart, is listed at its own age and answered under the chat's number now", async () => {
+    const calls = core({ allow_chat_push: "4".repeat(40) });
+    const threeHoursAgo = Math.floor(Date.now() / 1000) - 3 * 60 * 60;
+    draw([{ ...push(9, "theirs"), since: threeHoursAgo }]);
+    const group = within(chatGroup("steward 9"));
+    expect(group.getByText(/^Waiting 3 h/)).toBeTruthy();
+
+    await userEvent.click(group.getByRole("button", { name: "Allow" }));
+
+    await waitFor(() =>
+      expect(calls).toContainEqual({
+        cmd: "allow_chat_push",
+        args: {
+          plane: PLANE,
+          session: 9,
+          chat: "chat-9",
+          host: "github.com",
+          repo: "acme/app",
+          repoId: "41",
+          branch: "theirs",
+        },
+      }),
+    );
+  });
+});
+
 describe("a folder's ask in the Inbox (#1986)", () => {
   const FOLDER: Shown = {
     session: 3,

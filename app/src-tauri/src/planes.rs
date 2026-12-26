@@ -2201,7 +2201,18 @@ impl Held {
         self.held_acts.forget(session);
         // And its refusals whose only way out was a press in the window (R-328).
         // A push ask nobody had answered is told to its asking chat, or to the person (#10507).
-        let lost = purlis_core::windowonly::forget(self.root(), session);
+        // One kept among the chats waiting to start keeps its own, for when it does (#10508).
+        let waits_to_start = self.chats.id_of(session).is_some_and(|id| {
+            self.chats
+                .not_back()
+                .iter()
+                .any(|(not_back, _)| *not_back == id)
+        });
+        let lost = if waits_to_start {
+            purlis_core::windowonly::set_aside(self.root(), session)
+        } else {
+            purlis_core::windowonly::forget(self.root(), session)
+        };
         crate::chatpush::lost_with_its_chat(self, session, &lost);
         // What its runner's commands wait on goes with it (#2047).
         self.pool_tools.forget(session);
@@ -6180,6 +6191,19 @@ impl Planes {
             Arc::new(move || {
                 if let Some(strong) = weak.upgrade() {
                     strong.chats().asks_may_have_moved();
+                    // A push ask that waits is watched, so it goes in time though its chat is
+                    // idle and nothing lists it (#10508).
+                    crate::mergeholds::opened(&weak);
+                }
+            })
+        });
+        // A push ask nobody answered in time is told to the chat that raised it (#10508), on the
+        // road a held act's ending takes. Weak for the handoff's reason.
+        purlis_core::windowonly::tell_unanswered_to(held.root(), {
+            let weak = Arc::downgrade(&held);
+            Arc::new(move |session, outcome| {
+                if let Some(strong) = weak.upgrade() {
+                    strong.chats().tell_outcome(session, outcome);
                 }
             })
         });

@@ -16,7 +16,11 @@
 //! **The asks outlive the app** (#10507): [`restore`] lists again, once a project's chats are put
 //! back, those the last run left waiting. One lost with the chat that raised it, which ended
 //! ([`lost_with_its_chat`]) or did not come back, is told once to the chat that asked for that
-//! task; where no open chat did, the person gets an Update.
+//! task; where no open chat did, the person gets an Update. A chat that is only waiting to start
+//! keeps its own until it starts, or is let go of ([`lost_as_let_go`]).
+//!
+//! **None waits past 4 hours** (#10508): it goes unanswered, and the chat that raised the ask is
+//! told (`purlis_core::windowonly::expire`).
 //!
 //! [`PushAsks`]: purlis_core::windowonly::PushAsks
 
@@ -198,10 +202,13 @@ pub(crate) fn restore(held: &Held) {
         return;
     };
     let chats = held.chats();
-    let restored =
-        purlis_core::windowonly::restore_push_asks(held.root(), store, &|| chats.ending(), &|id| {
-            chats.session_of_id(id)
-        });
+    let restored = purlis_core::windowonly::restore_push_asks(
+        held.root(),
+        store,
+        &|| chats.ending(),
+        &|id| chats.session_of_id(id),
+        &|id| chats.not_back().iter().any(|(one, _)| one == id),
+    );
     if let Some(file) = restored.unread {
         for open in chats.open_now() {
             chats.tell_outcome(
@@ -242,17 +249,36 @@ pub(crate) fn lost_with_its_chat(held: &Held, session: u32, lost: &[Control]) {
         return;
     }
     let chats = held.chats();
-    let from = chats
+    let asker = chats
         .recorded_chat(session)
-        .and_then(|chat| chat.from)
-        .filter(|from| from.mode == purlis_core::reopen::Mode::Task);
-    // By its lasting id where it has one: its number may be another chat's by now.
-    let asker = from.and_then(|from| match from.id {
-        Some(id) => chats.session_of_id(&id),
-        None => chats.recorded_chat(from.chat).map(|_| from.chat),
-    });
+        .and_then(|chat| asker_of(held, &chat));
     for control in lost {
         tell_lost(held, control, chats.shown_name(session), asker);
+    }
+}
+
+/// **The chat `chat`, which was waiting to start, is let go of** (#10508): the push asks set aside
+/// for it are told as lost, as they are where a chat ends ([`lost_with_its_chat`]).
+pub(crate) fn lost_as_let_go(held: &Held, chat: &purlis_core::reopen::Chat) {
+    let Some(id) = &chat.identity.id else {
+        return;
+    };
+    let name = purlis_core::reopen::shown_name(chat, None);
+    for control in purlis_core::windowonly::let_go(held.root(), id) {
+        tell_lost(held, &control, Some(name.clone()), asker_of(held, chat));
+    }
+}
+
+/// The open chat that asked for the task `chat` is, where it is one.
+fn asker_of(held: &Held, chat: &purlis_core::reopen::Chat) -> Option<u32> {
+    let from = chat
+        .from
+        .as_ref()
+        .filter(|from| from.mode == purlis_core::reopen::Mode::Task)?;
+    // By its lasting id where it has one: its number may be another chat's by now.
+    match &from.id {
+        Some(id) => held.chats().session_of_id(id),
+        None => held.chats().recorded_chat(from.chat).map(|_| from.chat),
     }
 }
 
@@ -291,9 +317,11 @@ fn tell_lost(held: &Held, control: &Control, name: Option<String>, asker: Option
         session: None,
         chain: name.into_iter().collect(),
         says: format!(
-            "push ask lost: the ask to let {named} push {branch} in {repo} is gone, because the \
-             chat that raised the ask ended or did not come back. Nothing was allowed. If a chat \
-             pushes the branch again, purlis asks you again."
+            "push ask lost: the ask to let {named} push {} in {} is gone, because the chat that \
+             raised the ask ended or did not come back. Nothing was allowed. If a chat pushes the \
+             branch again, purlis asks you again.",
+            purlis_core::askoutcome::code(branch),
+            purlis_core::askoutcome::code(repo)
         ),
         read: false,
         dismissed: false,
@@ -510,5 +538,43 @@ mod tests {
             assert!(told.lines().is_empty(), "the chat is told nothing");
             assert_eq!(windowonly::every(&root).len(), 1, "the ask still waits");
         }
+    }
+
+    /// **A second Allow on an answered ask tells the chat nothing** (the review of #10517), whether
+    /// it comes after the first or while that one is still at the forge.
+    #[test]
+    fn a_second_allow_tells_the_chat_nothing_after_the_first_or_beside_it() {
+        fn press(
+            (config, root): (&Path, &Path),
+            control: &Control,
+            told: &Told,
+            tip: TipAsThePerson<'_>,
+        ) -> Result<String, String> {
+            allowed(
+                Some(HostScope::for_a_test()),
+                Some(config.to_owned()),
+                root,
+                SESSION,
+                control,
+                tip,
+                &|session, outcome| told.tell(session, &outcome),
+            )
+        }
+        let (_dir, root, control) = an_ask_waits();
+        let config = tempfile::tempdir().unwrap();
+        let at = (config.path(), root.as_path());
+        let told = Told::default();
+
+        press(at, &control, &told, &|_, _, _, _, _| {
+            press(at, &control, &told, &|_, _, _, _, _| Ok("5".repeat(40)))
+                .expect_err("the first has the ask");
+            Ok("4".repeat(40))
+        })
+        .expect("the first press");
+        press(at, &control, &told, &|_, _, _, _, _| Ok("6".repeat(40)))
+            .expect_err("the ask is answered");
+
+        assert_eq!(told.lines().len(), 1, "{:?}", told.lines());
+        assert_eq!(recorded(config.path(), &root), Some("4".repeat(40)));
     }
 }

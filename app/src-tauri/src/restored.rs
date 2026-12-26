@@ -495,6 +495,8 @@ pub(crate) fn forgetting(
     let Some(chat) = chat else {
         return Ok(());
     };
+    // And its push asks go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, &chat);
     // It ends for good here, and keeps its card (#6487).
     crate::chatcard::keep_closed_records(
         held.root(),
@@ -698,6 +700,8 @@ pub(crate) fn retrying(
     }
     let started = coming_back_as(held, id, start);
     if let Ok(task) = &started {
+        // Its push asks, set aside while it waited to start, are listed again (#10508).
+        purlis_core::windowonly::came_back(held.root(), id, *task);
         crate::dispatched::question_brought_back(held, *task);
         crate::dispatched::askers_told_again(held);
     }
