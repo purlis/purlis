@@ -4117,6 +4117,8 @@ fn commands() -> Builder<tauri::Wry> {
         // What `project-ready` carries, and the event's name (#5322).
         .typ::<projectready::ProjectReady>()
         .constant("PROJECT_READY", projectready::EVENT)
+        // Sent as purlis owes chats a restart by itself, its payload the project (#10472).
+        .constant("RESTARTS_OWED", poolprofiles::RESTARTS_OWED)
         // What `projects_not_held` answers, read again on `projects-not-held` (#2846).
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).

@@ -69,3 +69,33 @@ fn a_fetch_with_plain_reflogs_moves_the_remote_tracking_branch() {
     );
     assert_eq!(tracking.out.trim(), theirs.out.trim());
 }
+
+/// What a pulse wrote to its asker.
+#[derive(Clone, Default)]
+struct Written(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Written {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// #10494: whoever waits on a long fetch hears that it moves, and how far it has got.
+#[test]
+fn a_fetch_tells_its_asker_how_far_it_has_got() {
+    let (_dir, root, _upstream, clone) = a_clone();
+    let written = Written::default();
+    let pulse = crate::hookwire::alive::Pulse::to(written.clone());
+
+    crate::hookwire::alive::within(Some(&pulse), || fetch_remote(&root, &clone, "origin", None))
+        .expect("fetched");
+
+    let said = String::from_utf8(written.0.lock().unwrap().clone()).unwrap();
+    let first = said.lines().next().expect("it said something");
+    assert!(first.contains("Fetching: "), "{said}");
+}

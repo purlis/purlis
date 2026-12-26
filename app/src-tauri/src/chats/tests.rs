@@ -8692,6 +8692,145 @@ fn a_shell_or_monitor_its_tool_starts_has_its_host_note_the_chat_s_strays_and_no
     chats.close(session).expect("closed");
 }
 
+/// A chat open on the profile `work` on the runner of pool `builds`, and its number.
+fn a_chat_on_the_pool_builds() -> (Chats, u32) {
+    let host = Pretend::default();
+    host.on_pool("builds");
+    host.runs_on_pool(1, "builds");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    (chats, session)
+}
+
+/// Chat `session`'s own harness says `event`, a turn ended on an error for its sign-in where
+/// `sign_in_refused`: whether the chat is owed a restart by it.
+fn its_harness_says(
+    chats: &Chats,
+    session: u32,
+    event: purlis_core::state::Event,
+    sign_in_refused: bool,
+) -> bool {
+    let report = purlis_core::hookwire::Report {
+        chat: session,
+        event,
+        conversation: purlis_core::hookwire::Conversation::Named(ID.to_owned()),
+        pid: None,
+        agent: None,
+        detail: purlis_core::state::Detail {
+            sign_in_refused,
+            ..Default::default()
+        },
+    };
+    chats.heard_own_work(&report, Some(ID))
+}
+
+/// #10472: a chat may hear that its old sign-in is refused only after the new one was made, as
+/// one idle since before it does at its next prompt. It is started again then, once: a chat
+/// refused on the new sign-in too waits for the next.
+#[test]
+fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_then() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    let said = |event, refused| its_harness_says(&chats, session, event, refused);
+
+    assert!(chats.signed_in_again("builds", "work").is_empty());
+    assert!(!said(Event::UserPromptSubmit, false));
+    assert!(said(Event::StopFailure, true), "its pool is to be asked");
+    assert!(
+        chats.owed_restarts().is_empty(),
+        "nothing by its word alone"
+    );
+    let mut asked = Vec::new();
+    assert!(chats.carry_on_where_signed_in(session, |pool, profile| {
+        asked.push((pool.to_owned(), profile.to_owned()));
+        true
+    }));
+    assert_eq!(asked, [("builds".to_owned(), "work".to_owned())]);
+    assert_eq!(chats.owed_restarts(), [session]);
+
+    lock(&chats.owed).clear();
+    assert!(!said(Event::StopFailure, true), "once for that sign-in");
+    assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+}
+
+/// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
+/// later is of that one, and there is no new one to carry on.
+#[test]
+fn a_chat_that_worked_since_a_sign_in_is_owed_nothing_when_that_sign_in_is_refused() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    its_harness_says(&chats, session, Event::Stop, false);
+
+    assert!(!its_harness_says(&chats, session, Event::StopFailure, true));
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(
+        chats.signed_in_again("builds", "work"),
+        [session],
+        "the next sign-in starts it again"
+    );
+}
+
+/// #10472: a chat's own word that it was refused starts nothing where its pool says the profile is
+/// not signed in, nor where the chat moved again while the pool was asked.
+#[test]
+fn a_refused_chat_is_owed_a_restart_only_where_its_pool_says_it_is_signed_in() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+
+    assert!(!chats.carry_on_where_signed_in(session, |_, _| false));
+    assert!(chats.owed_restarts().is_empty(), "signed out there");
+    assert!(!chats.carry_on_where_signed_in(session, |_, _| {
+        its_harness_says(&chats, session, Event::UserPromptSubmit, false);
+        true
+    }));
+    assert!(chats.owed_restarts().is_empty(), "it moved meanwhile");
+}
+
+/// #10472: only the chats that stopped at that very sign-in are started again on the new one,
+/// once, and each is told to carry on.
+#[test]
+fn a_chat_stopped_at_a_refused_sign_in_is_owed_a_restart_once_its_pool_is_signed_in_again() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    let said = |event, refused| its_harness_says(&chats, session, event, refused);
+
+    assert!(!said(Event::StopFailure, true));
+    assert!(chats.signed_in_again("elsewhere", "work").is_empty());
+    assert!(chats.signed_in_again("builds", "spare").is_empty());
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+    assert_eq!(chats.owed_restarts(), [session]);
+    let told = lock(&chats.owed).get(&session).cloned().unwrap_or_default();
+    assert!(told.len() == 1 && told[0].contains("Carry on"), "{told:?}");
+    assert!(
+        chats.signed_in_again("builds", "work").is_empty(),
+        "once for each refusal"
+    );
+}
+
+/// #10472: an error that is no sign-in's, or a turn begun since, leaves nothing to carry on.
+#[test]
+fn a_chat_stopped_by_another_error_or_moving_again_is_owed_no_restart_by_a_sign_in() {
+    use purlis_core::state::Event;
+    for last in [Event::StopFailure, Event::UserPromptSubmit] {
+        let (chats, session) = a_chat_on_the_pool_builds();
+        its_harness_says(&chats, session, Event::StopFailure, true);
+        its_harness_says(&chats, session, last, false);
+
+        assert!(
+            chats.signed_in_again("builds", "work").is_empty(),
+            "{last:?}"
+        );
+        assert!(chats.owed_restarts().is_empty(), "{last:?}");
+    }
+}
+
 #[test]
 fn a_turn_under_way_is_recorded_from_its_prompt_to_its_end_and_clear_forgets_everything_5750() {
     use purlis_core::hookwire::{Conversation, Output, Report};

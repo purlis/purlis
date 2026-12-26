@@ -13,6 +13,7 @@
 //! chat whose app cannot be reached, or whose socket is answered by something that is not the
 //! app, is refused: nothing runs here for it.
 
+use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -131,7 +132,11 @@ fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     ) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
-            answered(asking.ask(&of(reached.chat), within))
+            // How far a long fetch has got, as the app says it (#10494).
+            let mut heard = |said: &str| {
+                let _ = writeln!(std::io::stderr(), "  {said}");
+            };
+            answered(asking.ask_hearing(&of(reached.chat), within, &mut heard))
         }
         Err(Unreached::NotAChat) => Forwarded::NotTaken,
         Err(not) => Forwarded::Refused(not.said().unwrap_or_default()),

@@ -27,6 +27,15 @@ impl Asking {
     pub fn ask(&mut self, _ask: &Ask, _within: std::time::Duration) -> io::Result<Answer> {
         match *self {}
     }
+
+    pub fn ask_hearing(
+        &mut self,
+        _ask: &Ask,
+        _within: std::time::Duration,
+        _heard: &mut dyn FnMut(&str),
+    ) -> io::Result<Answer> {
+        match *self {}
+    }
 }
 
 /// [`Asking`]'s framed counterpart where there is no unix socket: it refuses too.

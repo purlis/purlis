@@ -2486,7 +2486,7 @@ pub async fn pool_sign_in_next(
             let (pool, name) = (over.pool.clone(), over.name.clone());
             // Off this worker: a carry holds the runners' lock for minutes.
             tauri::async_runtime::spawn_blocking(move || {
-                carries_again_after_a_sign_in(&pool, &name);
+                after_a_sign_in(&pool, &name);
             });
         }
         // Signed in, stopped or not (#4367): only a carry is the stop's to hold back, as a
@@ -2546,13 +2546,77 @@ pub async fn pool_sign_in_paste(flow: u32, code: String) -> Result<(), String> {
         .map_err(|why| format!("the code was not passed on: {why}"))?
 }
 
-/// `name` is signed in on pool `pool`'s runner, as its harness says: a drain carries it again.
-fn carries_again_after_a_sign_in(pool: &str, name: &str) {
+/// `name` is signed in on pool `pool`'s runner, as its harness says: a drain carries it again, and
+/// the chats its refused sign-in stopped there carry on ([`chats_carry_on`]).
+fn after_a_sign_in(pool: &str, name: &str) {
     let carries = config_root().and_then(|config| {
         purlis_core::runners::carries_again(&config, pool, name).map_err(|why| why.to_string())
     });
     if let Err(why) = carries {
         tracing::warn!("purlis: a drain of pool {pool} will not carry {name}: {why}");
+    }
+    chats_carry_on(pool, name);
+}
+
+/// The event a project's windows are sent as purlis owes chats of it a restart by itself: each
+/// reads `owed_restarts` again. It carries the project.
+pub const RESTARTS_OWED: &str = "restarts-owed";
+
+/// **The chats stopped at `name`'s refused sign-in on pool `pool` carry on** (#10472), in every
+/// open project: each is owed a restart ([`crate::chats::Chats::signed_in_again`]), and its
+/// windows are told to make it.
+fn chats_carry_on(pool: &str, name: &str) {
+    let Some(planes) = APP
+        .get()
+        .and_then(tauri::Manager::try_state::<crate::planes::Planes>)
+    else {
+        return;
+    };
+    for held in planes.every_held() {
+        if !held.chats().ending() && !held.chats().signed_in_again(pool, name).is_empty() {
+            tell_restarts_owed(&held);
+        }
+    }
+}
+
+/// **Chat `session` of `held`'s project says it was refused for its sign-in, at its first turn
+/// since one was made** (#10472): its pool's runner is asked whether its profile is signed in
+/// there, off this thread, and only then is it owed a restart.
+pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session: u32) {
+    let held = Arc::clone(held);
+    tauri::async_runtime::spawn(async move {
+        let looked = crate::off_the_window_background(
+            "a_refused_sign_in_checked",
+            "asking a pool whether a refused chat's profile is signed in",
+            move || {
+                if held
+                    .chats()
+                    .carry_on_where_signed_in(session, is_signed_in_on)
+                {
+                    tell_restarts_owed(&held);
+                }
+                Ok(())
+            },
+        )
+        .await;
+        if let Err(why) = looked {
+            tracing::warn!("purlis: a chat refused at its sign-in was not looked at: {why}");
+        }
+    });
+}
+
+/// Whether this machine's profile `name` is signed in on pool `pool`'s runner, as its harness
+/// says there now: what a watcher asks after a sign-in. Not so where it could not be asked.
+fn is_signed_in_on(pool: &str, name: &str) -> bool {
+    watched_sign_in(pool.to_owned(), name.to_owned())
+        .is_some_and(|mut watched| (watched.signed_in)())
+}
+
+/// Tells the windows of `held`'s project that chats of it are owed a restart ([`RESTARTS_OWED`]).
+fn tell_restarts_owed(held: &crate::planes::Held) {
+    if let Some(app) = APP.get() {
+        let plane = held.plane_id().clone();
+        crate::windows::emit_for_plane(app, &plane, RESTARTS_OWED, plane.clone());
     }
 }
 
@@ -3068,10 +3132,10 @@ pub fn watched_sign_in(pool: String, name: String) -> Option<crate::signinwatch:
             }
         }),
         // Signed in in a shell, as by the driven sign-in: a drain carries it again (ruled
-        // 2026-11-08), unless a sign-out began since the watch did.
+        // 2026-11-08) and its stopped chats carry on, unless a sign-out began since the watch did.
         carries: Box::new(move |again| {
             if again {
-                carries_again_after_a_sign_in(&pool_again, &name_again);
+                after_a_sign_in(&pool_again, &name_again);
             } else {
                 held_again_after_a_sign_out(&pool_again, &name_again);
             }

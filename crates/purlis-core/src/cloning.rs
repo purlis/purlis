@@ -110,7 +110,8 @@ pub fn read_progress(line: &str) -> Option<Progress> {
     let stage = match what {
         "Enumerating objects" | "Counting objects" | "Compressing objects" => Stage::Connecting,
         "Receiving objects" => Stage::Downloading,
-        "Resolving deltas" => Stage::Unpacking,
+        // git unpacks a small pack object by object, and resolves a large one's deltas.
+        "Resolving deltas" | "Unpacking objects" => Stage::Unpacking,
         "Updating files" | "Checking out files" => Stage::WritingFiles,
         // git-lfs's own line, as `git lfs pull` draws it.
         "Downloading LFS objects" => Stage::LargeFiles,

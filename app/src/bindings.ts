@@ -6948,6 +6948,8 @@ export const REPOS_GLANCE = "repos-glance" as const;
 
 export const REPOS_MODEL_CHANGED = "repos-model-changed" as const;
 
+export const RESTARTS_OWED = "restarts-owed" as const;
+
 export const ROUTER_GRADE = "router-grade" as const;
 
 export const SESSION_BUS_ANSWERS = "session-bus://answers" as const;
