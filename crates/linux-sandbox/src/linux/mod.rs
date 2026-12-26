@@ -355,6 +355,23 @@ fn chat_side(words: &[String], env: Env) -> i32 {
     }
 }
 
+/// Leaves the chat no priority to take over what else runs here, whatever its account is let
+/// (#10423): not a real-time one, whose busy threads leave the supervisor no time, nor a better nice
+/// value than it has. It calls for its own itself, so its limits hold it: the hard ones too, which it
+/// cannot raise again.
+fn no_priority_over_others() -> Result<(), String> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    for limit in [Resource::Rtprio, Resource::Nice] {
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        setrlimit(limit, none)
+            .map_err(|why| format!("the chat's priority could not be limited: {why}"))?;
+    }
+    Ok(())
+}
+
 fn restrict_and_hand_over(
     socket: &str,
     starts: &[std::path::PathBuf],
@@ -365,6 +382,7 @@ fn restrict_and_hand_over(
     // Ended with the supervisor, so the chat never outlives what serves its calls.
     nix::sys::prctl::set_pdeathsig(Signal::SIGKILL)
         .map_err(|why| format!("the chat could not be tied to the wrap: {why}"))?;
+    no_priority_over_others()?;
     layers::chat(starts, version)
         .map_err(|why| format!("Landlock could not be applied to the chat: {why}"))?;
     // The supervised filter first: the refusing ones refuse a listener, the chat's own among

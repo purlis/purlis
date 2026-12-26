@@ -10,4 +10,5 @@
 - **A sandboxed chat on Linux changes how only its own processes are scheduled.** The priority, policy
   and CPUs of a process outside its sandbox, the one that runs the chat among them, are no longer its to
   change. `nice`, `ionice` and `taskset` work in it as before; changing the policy or the disk priority of
-  a program that already runs (`chrt -p`, `ionice -p`) does not (#10423).
+  a program that already runs (`chrt -p`, `ionice -p`) does not. Nor does it take a real-time priority, or
+  a better one than it was given, where your account may (#10423).

@@ -28,6 +28,19 @@ the service that runs it hardly any time. At every Landlock version now:
 - **A session's priority is never written** (`/proc/<pid>/autogroup`, `EACCES`): the supervisor is in
   the chat's session.
 - **What is outside is refused (`EPERM`) and not told**: no person allows it.
+- **A chat takes no priority over others for itself.** It is started with `RLIMIT_RTPRIO` and
+  `RLIMIT_NICE` at 0, hard limits too, so an account that is let have real-time threads gives a chat
+  none to starve the rest with.
+
+**A window is left** where the supervisor sets another's priority or CPUs: the kernel takes a number
+alone, and the supervisor looks at it just before. Numbers are given in order, so a chat can arrange for a
+child of its own to hold one about to be given again, ask for it to be changed, and reap it in the window;
+the next process outside to start may then get the number, and the change. A chat can make the window
+longer by keeping every CPU busy, so that the supervisor is put aside in it. What it could win is a lower
+priority or fewer CPUs for one process that has just started, not one it chooses. It is not undone when
+seen after: what that process had is not known by then, and raising a priority again takes a privilege the
+supervisor has not. Closing it takes the kernel naming the process by a descriptor, which it does for none
+of these calls.
 
 ## A program's mask
 
@@ -47,4 +60,5 @@ program's status. It reads that as bytes, and where there is none to read the ca
   limit to 4,096, where it is let, once the chat has started with the limit it was given. All walks at
   once hold half of what it has at most, so where it stays at 1,024 each goes 32 folders down, not 128. A pool's
   runner gave the wrap 524,288 when read on 2026-12-25, so there it raises nothing. Judging which
-  processes a call names holds a descriptor for each one above it, so one such call is judged at a time.
+  processes a call names holds a descriptor for each one above it, so one such call is judged at a time. Those that
+  wait each keep one of the sixteen servers, so a chat that makes sixteen at once slows its own other calls.

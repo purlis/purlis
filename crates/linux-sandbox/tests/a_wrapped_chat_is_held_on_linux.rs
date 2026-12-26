@@ -1323,6 +1323,57 @@ print("user", raw(SETPRIORITY, 2, 0, 1), raw(IOPRIO, 3, 0, 2 << 13 | 5))
     assert_eq!(scheduled(&before), scheduled(&after));
 }
 
+/// #10423: a chat gives itself no real-time priority and no better nice value, though its account may.
+/// In CI this test's own limits are raised first, so what is read in the chat is the wrap's doing; on
+/// a person's machine nothing is raised, and the limits are most often none already.
+#[test]
+fn a_chat_takes_no_priority_over_others_though_its_account_may() {
+    let script = r#"
+import os, resource
+print(resource.getrlimit(resource.RLIMIT_RTPRIO), resource.getrlimit(resource.RLIMIT_NICE))
+def tried(call):
+    try:
+        call()
+        return "ok"
+    except (PermissionError, ValueError):
+        return "refused"
+print("nice", tried(lambda: os.setpriority(os.PRIO_PROCESS, 0, -5)))
+for policy in (os.SCHED_FIFO, os.SCHED_RR):
+    print("real-time", tried(lambda: os.sched_setscheduler(0, policy, os.sched_param(1))))
+print("raised", tried(lambda: resource.setrlimit(resource.RLIMIT_RTPRIO, (1, 1))))
+"#;
+    if std::env::var_os("CI").is_some() {
+        let raised = Command::new("sudo")
+            .args(["-n", "prlimit", "--rtprio=5:5", "--nice=30:30", "--pid"])
+            .arg(std::process::id().to_string())
+            .status()
+            .expect("sudo ran");
+        assert!(raised.success(), "this test's own limits are raised");
+        let outside = Command::new("python3")
+            .args(["-c", script])
+            .output()
+            .expect("python ran");
+        let outside = String::from_utf8_lossy(&outside.stdout);
+        assert!(
+            outside.starts_with("(5, 5) (30, 30)\nnice ok\n"),
+            "{outside}"
+        );
+    }
+    let mut p = project();
+    let said = python(&mut p, script, &[]);
+    assert_eq!(
+        said.lines().collect::<Vec<_>>(),
+        [
+            "(0, 0) (0, 0)",
+            "nice refused",
+            "real-time refused",
+            "real-time refused",
+            "raised refused",
+        ],
+        "{said}"
+    );
+}
+
 /// #10423: the programs that start another with a priority or on some CPUs work in a chat, and one
 /// that changes what already runs does for what is inside.
 #[test]

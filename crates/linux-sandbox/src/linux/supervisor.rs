@@ -122,7 +122,9 @@ pub(super) struct Supervisor {
     /// (`SIGSTOP`, then `SIGCONT`) arrive in that order whichever thread sends each.
     sending: Mutex<()>,
     /// Held while a call that names a process is judged: each holds a descriptor for every process
-    /// above it, so only one does at a time, and a chat's long line of them leaves the rest served.
+    /// above it, so only one does at a time, and a chat's long line of them never uses up the
+    /// supervisor's. Those waiting their turn each keep a server, so a chat that makes as many at once
+    /// as there are servers has its other calls wait for them, and none fail.
     climbing: Mutex<()>,
 }
 

@@ -14,7 +14,7 @@
 //! - **Any other thread of a process inside the sandbox** is given its priority or its CPUs by the
 //!   supervisor, right after it is judged. The kernel never goes on with such a call: a caller that
 //!   is hardly scheduled itself could leave time for the thread to end and a process outside to get
-//!   its number.
+//!   its number. The supervisor's own call leaves a short one ([`judge`]).
 //! - **Its policy and its disk priority** are refused (`EPERM`), as no safe call sets them for the
 //!   supervisor to make: the same reason [`super::signal`] refuses `tkill`. A thread sets its own.
 //! - **A number from a process namespace of the caller's own**, but for itself, is refused (`EPERM`):
@@ -89,6 +89,11 @@ fn caller_in(status: &[u8]) -> Option<Caller> {
 /// **The call `nr` of the chat's thread `chat`, judged**, and made where it names another inside:
 /// one of [`super::filter::SCHEDULING_CALLS`] that names one process or thread by its number.
 /// `mask` is what a `sched_setaffinity` read ([`mask_len`]), and empty for any other.
+///
+/// **A window is left** between the last look at the number and the call, which takes nothing else to
+/// name a process by. A chat may end and reap the process in it, and the next one outside to start may
+/// get its number, and the change with it. It is not undone after: what that process had is not known
+/// by then, and a priority is raised again only with a privilege the supervisor has not.
 pub(super) fn judge(
     chat: &Chat<'_>,
     nr: i64,
