@@ -141,6 +141,18 @@ describe(`TEMPORARY-10593: why a chat runs no harness, run tree in ${layout}`, (
     });
     const plane = await projectInFront();
     const wrapper = readFileSync(theProfilesWrapper(plane), "utf8");
+    await browser.execute(() => {
+      const counted = { told: 0 };
+      (window as unknown as { probeChatEvents: typeof counted }).probeChatEvents = counted;
+      void window.__TAURI__.event.listen("chat-events", (event) => {
+        counted.told += (event.payload as { events: unknown[] }).events.length;
+      });
+    });
+    const told = () =>
+      browser.execute(
+        () => (window as unknown as { probeChatEvents: { told: number } }).probeChatEvents.told,
+      );
+    const notStarted: string[] = [];
     for (const { name, prepare } of VARIANTS) {
       let found: Record<string, unknown>;
       try {
@@ -149,16 +161,20 @@ describe(`TEMPORARY-10593: why a chat runs no harness, run tree in ${layout}`, (
         const started = await startAChat();
         // A harness that came and went is another answer than one that never came.
         let looksWithAHarness = 0;
+        const toldBefore = await told();
+        const early = startedLately(3);
         for (let look = 0; look < 20; look++) {
           if (harnessesRunningCheaply() > 0) looksWithAHarness += 1;
           await sleep(250);
         }
         const harnesses = harnessesRunningCheaply();
-        const processes = startedLately(12);
-        found = { harnesses, looksWithAHarness, ...(await lookAt(started)), processes };
+        const processes = { early, late: startedLately(12) };
+        const chatEvents = (await told()) - toldBefore;
+        found = { harnesses, looksWithAHarness, chatEvents, ...(await lookAt(started)), processes };
         await endChatById(started.session, plane);
       } catch (trouble) {
         found = { trouble: String(trouble) };
+        notStarted.push(name);
       }
       console.log(`probe-10593 | ${layout} | ${name} | ${JSON.stringify(found)}`);
       logLine("probe-10593.jsonl", { layout, name, ...found });
@@ -176,5 +192,7 @@ describe(`TEMPORARY-10593: why a chat runs no harness, run tree in ${layout}`, (
     ]);
     console.log(`probe-10593 | ${layout} | trace |\n${trace}`);
     logLine("probe-10593.jsonl", { layout, name: "host", kernel, trace });
+    // A probe that tried nothing is red, never a green that says nothing (run 51996556609).
+    if (notStarted.length > 0) throw new Error(`no answer from: ${notStarted.join(", ")}`);
   });
 });

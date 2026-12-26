@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process"; // TEMPORARY-10593
-import { mkdtempSync } from "node:fs"; // TEMPORARY-10593
+import { cpSync, mkdtempSync } from "node:fs"; // TEMPORARY-10593
 import { tmpdir } from "node:os"; // TEMPORARY-10593
 import { join } from "node:path"; // TEMPORARY-10593
 import process from "node:process";
@@ -40,6 +40,11 @@ const chatEvents = process.env.PURLIS_SCALE_RUN === "chat-events";
 // scenario run's is (H3), then here, under `$RUNNER_TEMP`. Before anything of this launch
 // starts, and once: the worker imports this file again and inherits the name set below.
 if (chatEvents && process.env.GITHUB_ACTIONS && process.env.PROBE_10593 === undefined) {
+  // The probe job kept the built programs alone; the app looks for its plugin beside its binary,
+  // where its build copies this folder, and starts no sandboxed chat without it.
+  cpSync(join(import.meta.dirname, "..", "src-tauri", "plugin"), built("plugin"), {
+    recursive: true,
+  });
   spawnSync("npx", ["wdio", "run", "e2e/wdio.scale.conf.ts"], {
     stdio: "inherit",
     timeout: 240_000,
@@ -79,6 +84,7 @@ export const config: WebdriverIO.Config = {
   ...base,
   // TEMPORARY-10593: the probe's spec, in place of `chat-events.scale.e2e.ts`.
   specs: [chatEvents ? "./specs/chat-events-probe.scale.e2e.ts" : "./specs/scale.scale.e2e.ts"],
+  ...(process.env.PROBE_10593 ? { specFileRetries: 0 } : {}), // TEMPORARY-10593
   // The base run EXCLUDES these specs; spreading its `exclude` would exclude them here too.
   exclude: [],
   // A minute of idle CPU, and a sidebar answered across a thousand workspaces.

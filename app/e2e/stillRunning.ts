@@ -3,7 +3,6 @@
 
 import { browser } from "@wdio/globals";
 import { harnessesRunning } from "./processes.js";
-import { runningIn } from "./running.js";
 import { bringChatForward, type Started } from "./started.js";
 import { ask } from "./switching.js";
 
@@ -14,11 +13,10 @@ import { ask } from "./switching.js";
  * wrote nor how it exited was kept anywhere.
  */
 
-/** A look at a chat: whether the app says it runs, how its run ended, and what its pane shows. */
+/** A look at a chat: how its run ended, or nothing while it has not, and what its pane shows. */
 export interface Look {
   session: number;
-  running: boolean;
-  exit: string;
+  exit: string | undefined;
   text: string;
 }
 
@@ -28,26 +26,22 @@ type LogRow = { kind: string; state?: string; cause?: string; code?: number | nu
 /** The most of a pane's text a failure carries: its end, where a program says why. */
 const TEXT_MOST = 2000;
 
-/** How the last run in a chat's log ended, in words, or that the log holds no end. */
-export function exitSaid(rows: readonly LogRow[]): string {
-  const ended = rows.filter((row) => row.kind === "ended").at(-1);
-  if (ended === undefined) return "its log holds no end";
-  const code = typeof ended.code === "number" ? `exit code ${ended.code}` : "no exit code";
-  return `${ended.state ?? "ended"} (${ended.cause ?? "no cause"}), ${code}`;
+/** How the newest run in a chat's log ended, in words; nothing where it has not ended. */
+export function exitSaid(rows: readonly LogRow[]): string | undefined {
+  const newest = rows.filter((row) => row.kind === "started" || row.kind === "ended").at(-1);
+  if (newest?.kind !== "ended") return undefined;
+  const code = typeof newest.code === "number" ? `exit code ${newest.code}` : "no exit code";
+  return `${newest.state ?? "ended"} (${newest.cause ?? "no cause"}), ${code}`;
 }
 
-/**
- * What to fail with when a chat of `looks` is not running, or fewer fake harnesses are than
- * chats. Every chat is in it, the ones the app says run too: on Linux all ten did, with no
- * harness in any of them, and only their panes could say why.
- */
+/** What to fail with when a chat of `looks` ended, or fewer fake harnesses run than chats. */
 export function notRunningSaid(harnesses: number, looks: readonly Look[]): string {
-  const running = looks.filter((look) => look.running).length;
+  const ended = looks.filter((look) => look.exit !== undefined).length;
   return [
-    `${running} of ${looks.length} chats are running, on ${harnesses} fake harnesses`,
-    ...looks.map(({ session, running: runs, exit, text }) => {
+    `${ended} of ${looks.length} chats ended, and ${harnesses} fake harnesses run`,
+    ...looks.map(({ session, exit, text }) => {
       const shown = text.trim();
-      return `chat ${session}: ${runs ? "running" : "not running"}, ${exit}; its pane shows ${
+      return `chat ${session}: ${exit ?? "its log holds no end"}; its pane shows ${
         shown === "" ? "nothing" : `:\n${shown.slice(-TEXT_MOST)}`
       }`;
     }),
@@ -75,23 +69,35 @@ async function paneText(session: number): Promise<string> {
   }
 }
 
-/** Whether the app says a chat runs, how its run ended by its Chat log, and what its pane shows. */
-export async function lookAt({ plane, session }: Started): Promise<Look> {
-  const running = (await runningIn(plane)).includes(session);
-  const exit = await ask<{ rows: LogRow[] }>("chat_log", { plane, session })
-    .then((log) => exitSaid(log.rows))
-    .catch((trouble: unknown) => `its log could not be read: ${String(trouble)}`);
-  return { session, running, exit, text: await paneText(session) };
+/** How a chat's newest run ended, by its Chat log. */
+async function itsEnd({ plane, session }: Started): Promise<string | undefined> {
+  try {
+    return exitSaid((await ask<{ rows: LogRow[] }>("chat_log", { plane, session })).rows);
+  } catch (trouble) {
+    return `its log could not be read: ${String(trouble)}`;
+  }
 }
 
-/** Fails with each chat's exit and pane text unless every one of `started` runs its harness. */
+/** How a chat's newest run ended, if it has, and what its pane shows. */
+export async function lookAt(chat: Started): Promise<Look> {
+  return {
+    session: chat.session,
+    exit: await itsEnd(chat),
+    text: await paneText(chat.session),
+  };
+}
+
+/**
+ * Fails with each chat's exit and pane text unless every one of `started` runs its harness.
+ *
+ * Judged by the chats' logs and the machine's harnesses, never by `running_sessions`: the app
+ * keeps a chat there after its program ends, until the chat is closed.
+ */
 export async function everyChatRuns(started: readonly Started[]): Promise<void> {
   const harnesses = harnessesRunning();
-  let running = 0;
-  for (const { plane, session } of started) {
-    if ((await runningIn(plane)).includes(session)) running += 1;
-  }
-  if (running === started.length && harnesses >= started.length) return;
+  const ends: (string | undefined)[] = [];
+  for (const chat of started) ends.push(await itsEnd(chat));
+  if (harnesses >= started.length && ends.every((end) => end === undefined)) return;
   const looks: Look[] = [];
   for (const chat of started) looks.push(await lookAt(chat));
   throw new Error(notRunningSaid(harnesses, looks));
