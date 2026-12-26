@@ -15,7 +15,8 @@
 //! - **It is checked at every install**, as the binary there is hashed again: a folder that is not
 //!   exactly these files, one more, one less or a link among them, is replaced whole.
 //! - **It is never seen half-written**: it is made under a temporary name in the version's folder,
-//!   read back, then renamed. One that is right already is not touched, since a host's chats read it.
+//!   read back, then renamed. An install whose turn it is does not touch one that is right already,
+//!   since a host's chats read it.
 //! - **It is the one its host uses**: a version is armed from its own folder and no other
 //!   ([`super::is_one_of_several`]).
 //! - **It goes with its version**: [`super::prune`] removes the version's whole folder.
@@ -99,8 +100,8 @@ fn place_with(version_folder: &Path, turn: io::Result<crate::filelock::Held>) ->
     put(&made, &plugin, &making.path().join("before"))
 }
 
-/// `made` put at `plugin`, what is there moved to `before`, and back where that fails. Where
-/// another install put a whole one there first, that one stays.
+/// `made` put at `plugin`, what is there moved to `before`, and back where that fails. It is no
+/// failure where a whole one is there then, as where another install put its own there meanwhile.
 fn put(made: &Path, plugin: &Path, before: &Path) -> io::Result<()> {
     match std::fs::rename(plugin, before) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),

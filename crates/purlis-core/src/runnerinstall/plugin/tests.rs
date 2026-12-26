@@ -143,9 +143,10 @@ fn an_install_that_waited_too_long_for_another_is_refused() {
     assert!(!version.join(FOLDER).exists(), "nothing is put there");
 }
 
-/// Without a lock, two installs can both find no plugin and both put theirs.
+/// Without a lock another install can put its plugin there first, and this one then fails to put
+/// its own: what counts is that a whole one is there.
 #[test]
-fn an_install_beaten_to_it_by_another_finds_the_others_plugin() {
+fn an_install_that_cannot_put_its_own_plugin_is_content_with_a_whole_one() {
     let (server, version) = a_version();
     let plugin = version.join(FOLDER);
     write_into(&plugin).unwrap();
