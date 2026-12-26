@@ -322,6 +322,27 @@ fn a_report_a_wait_read_is_not_handed_to_the_next_turn_too() {
 // ----- being told ----------------------------------------------------------------------
 
 #[test]
+fn keys_hold_a_line_back_until_they_left_the_prompt_empty_with_nothing_sent() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+
+    assert!(!ledger.keys_left_nothing(ASKER, false), "words are there");
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
+
+    // A line they sent may have opened a picker, though it left the prompt empty.
+    ledger.person_sent(ASKER);
+    assert!(!ledger.keys_left_nothing(ASKER, true));
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), Vec::new());
+
+    // The turn it was behind has ended, and what they type since they delete.
+    ledger.turn_ended(ASKER);
+    ledger.person_keyed(ASKER);
+    assert!(ledger.keys_left_nothing(ASKER, true));
+    assert_eq!(ledger.nudge_step(ASKER, WAITING), vec![Landed::FromAPhone]);
+}
+
+#[test]
 fn a_waiting_asking_chat_is_typed_one_line_for_the_reports_that_landed() {
     let mut ledger = Ledger::default();
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));

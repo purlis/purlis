@@ -486,6 +486,14 @@ impl Closing {
         sent
     }
 
+    /// Whether the person's keys left nothing in chat `session`'s prompt, as far as they could be
+    /// followed ([`line::Line`]): one that could not be is not known to be empty.
+    pub fn prompt_is_empty(&self, session: u32) -> bool {
+        self.lines()
+            .get(&session)
+            .is_none_or(|line| line.len() == Some(0))
+    }
+
     /// Takes the person's `/purlis-smart-close` in chat `session`, answering whether they submitted
     /// one within [`A_TYPED_SMART_CLOSE_IS_HEARD_WITHIN`] of `now`. Taken whatever the answer, so
     /// one Enter stands behind one prompt and no more.

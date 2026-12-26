@@ -1743,6 +1743,18 @@ impl Ledger {
         self.keyed.contains(&chat)
     }
 
+    /// **The keys the person sent chat `chat`'s pane left nothing open there**: they emptied the
+    /// prompt again (`prompt_is_empty`, by whoever follows their keys), and sent no line since the
+    /// chat's turn last began or ended. A line they sent may be a command of the harness's own,
+    /// whose picker no hook reports, so with one the keys still hold purlis's line back. Answers
+    /// whether no key of theirs does now.
+    pub fn keys_left_nothing(&mut self, chat: u32, prompt_is_empty: bool) -> bool {
+        if prompt_is_empty && !self.sent.contains(&chat) {
+            self.keyed.remove(&chat);
+        }
+        !self.keyed(chat)
+    }
+
     /// `what` was left for chat `chat`'s next turn.
     pub fn landed(&mut self, chat: u32, what: Landed) {
         let told = self.landed.entry(chat).or_default();

@@ -3764,6 +3764,11 @@ pub fn from_a_phone(
             why: why.to_owned(),
         };
     }
+    if let Some(why) = takes_none_from_a_phone(held, chat) {
+        return AskOutcome::Refused {
+            why: why.to_owned(),
+        };
+    }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
     tell_the_chat(held, chat);
@@ -3792,6 +3797,41 @@ pub fn from_a_phone(
         // Neither sent nor refused: the phone looks at the chat before it sends again.
         purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
     }
+}
+
+/// **Why chat `chat`, at rest, can be handed no message from a phone now, however long it is
+/// waited for**: what the phone is told at once, with what to do about it. None where purlis's
+/// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
+///
+/// **What the person typed on the computer is never sent or cleared for them**, so a prompt that
+/// holds words of theirs, or that may have a menu open, takes no line. Keys that left it empty
+/// again hold nothing back ([`dispatched::Ledger::keys_left_nothing`]).
+fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
+    if hibernated_or_in_flight(held, chat) {
+        return Some(
+            "this chat is hibernated, so nothing was sent. Resume it on your computer, then send \
+             it again",
+        );
+    }
+    if held.stopping().in_its_last_turn(chat) {
+        return Some("this chat is being stopped, so nothing was sent");
+    }
+    if seen(held, chat).ended {
+        return Some(
+            "this chat's program has ended, so nothing was sent. Start it again on your \
+             computer, then send it again",
+        );
+    }
+    // The ledger is held as the prompt is read, so a key sent meanwhile is marked after this.
+    let mut ledger = held.tasks().ledger();
+    let prompt_is_empty = held.closing().prompt_is_empty(chat);
+    if !ledger.keys_left_nothing(chat, prompt_is_empty) {
+        return Some(
+            "this chat has words not sent, or a menu open, on your computer, so nothing was \
+             sent. Send or clear them there, then send it again",
+        );
+    }
+    None
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's
