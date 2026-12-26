@@ -4,8 +4,8 @@
 for #724 gave a runner's host to its machine's service manager, and §7 names systemd's descriptor
 store as a possible later addition. This builds it, for a runner's host that systemd keeps. §3 and
 its amendments stay as accepted everywhere else: the window's own host, launchd's, a container's
-and one started by hand end their chats as they did. Each item is **decided in implementation, to
-be confirmed** (D-10269-7 to D-10269-15).
+and one started by hand end their chats as they did. Each item is **decided in implementation,
+confirmed by the person on 2026-12-27** (D-10269-7 to D-10269-15).
 
 1. **A restart or a crash of the host leaves its chats running, and the next host takes them
    back.** Each keeps its process, its id and number, its run, its note, its hook token and its

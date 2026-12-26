@@ -35,7 +35,9 @@ clients.**
    The token is kept in the home.
 9. **Browsers run headless.** What needs a screen waits for a client that has one.
 
-## Decided in writing this, to be confirmed
+## Decided in writing this
+
+Confirmed by the person on 2026-12-27.
 
 - **D-10605-1. On the server, what a link and an unlock need stays outside the seal**: the home's
   link key, the route's setting, the paired devices' public keys, and the seal's key wrapped to each
