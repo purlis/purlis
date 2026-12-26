@@ -2584,12 +2584,23 @@ fn chats_carry_on(pool: &str, name: &str) {
 /// there, off this thread, and only then is it owed a restart.
 pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session: u32) {
     let held = Arc::clone(held);
-    tauri::async_runtime::spawn_blocking(move || {
-        if held
-            .chats()
-            .carry_on_where_signed_in(session, is_signed_in_on)
-        {
-            tell_restarts_owed(&held);
+    tauri::async_runtime::spawn(async move {
+        let looked = crate::off_the_window_background(
+            "a_refused_sign_in_checked",
+            "asking a pool whether a refused chat's profile is signed in",
+            move || {
+                if held
+                    .chats()
+                    .carry_on_where_signed_in(session, is_signed_in_on)
+                {
+                    tell_restarts_owed(&held);
+                }
+                Ok(())
+            },
+        )
+        .await;
+        if let Err(why) = looked {
+            tracing::warn!("purlis: a chat refused at its sign-in was not looked at: {why}");
         }
     });
 }
