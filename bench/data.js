@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798291331723,
+  "lastUpdate": 1798293178976,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87864,6 +87864,48 @@ window.BENCHMARK_DATA = {
             "value": 101.942418,
             "unit": "ms",
             "extra": "median of 5 runs: 101.163, 101.339, 101.942, 102.333, 103.748 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1220fc4d1da08eeeddbd2bbc4f3a55e4c471d349",
+          "message": "The iPhone keeps its link through a short switch to another app (#10363) (#10554)\n\n* Tests for a phone's link kept through a short switch away, red against today's close (#10363)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQDN8MNENS1Y6V83R0K4NT\nPurlis-Persona: steward\n\n* The iPhone keeps its link through a short switch away (#10363)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQDN8MNENS1Y6V83R0K4NT\nPurlis-Persona: steward\n\n* Tests for a busy chat behind and an unfollow behind, red against the link kept so far (#10363)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQDN8MNENS1Y6V83R0K4NT\nPurlis-Persona: steward\n\n* A busy chat is followed afresh after a switch away, and nothing is unfollowed behind (#10363)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQDN8MNENS1Y6V83R0K4NT\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T12:38:00Z",
+          "tree_id": "50016c7bea4471386ebf8d75a6cca854074ad0d4",
+          "url": "https://github.com/purlis/purlis/commit/1220fc4d1da08eeeddbd2bbc4f3a55e4c471d349"
+        },
+        "date": 1798293163584,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.397679,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.382, 0.393, 0.398, 0.400, 0.416 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.504796499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.419, 16.450, 16.505, 16.551, 16.674 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.047173,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.299, 101.731, 102.047, 102.255, 102.429 ms"
           }
         ]
       }
