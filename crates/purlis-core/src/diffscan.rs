@@ -1438,10 +1438,10 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
             if file.of_a_key.is_empty() {
                 file.first = first;
             }
-            if secretshape::may_be_of_a_key(added) {
+            file.shows(added);
+            if file.may_be_of_a_key(added) {
                 file.of_a_key.push(at);
             }
-            file.hunk.push(added.to_owned());
             file.step(
                 &mut run,
                 &mut read,
@@ -1456,7 +1456,7 @@ fn in_diff(diff: &str, new_text: &mut NewText) -> Result<Read, String> {
             at += 1;
         } else if let Some(unchanged) = unchanged {
             let part = if removed { Part::Seam } else { Part::Unchanged };
-            file.hunk.push(unchanged.to_owned());
+            file.shows(unchanged);
             file.step(
                 &mut run,
                 &mut read,
@@ -1493,6 +1493,8 @@ struct NewFile {
     /// order, and where in the findings the first of them stood.
     of_a_key: Vec<usize>,
     first: usize,
+    /// Whether a new line so far may be a private key's header.
+    header: bool,
 }
 
 impl NewFile {
@@ -1523,6 +1525,19 @@ impl NewFile {
             .as_ref()
             .and_then(|lines| lines.get(n - 1))
             .cloned())
+    }
+
+    /// Whether new line `n`, `text`, which the change adds, may be of a private key. **A key's
+    /// header stands above its material**: where the diff shows the file from its first line and
+    /// no header is among the lines so far, material alone is of no key, and the file is not read.
+    fn may_be_of_a_key(&self, text: &str) -> bool {
+        (self.header || self.hunk_start > 1) && secretshape::may_be_of_a_key(text)
+    }
+
+    /// New line `text` of the hunk, kept.
+    fn shows(&mut self, text: &str) {
+        self.header |= text.contains("PRIVATE KEY");
+        self.hunk.push(text.to_owned());
     }
 
     /// The private keys the change adds a line of, into `read`: read from the file's new text,
@@ -4181,6 +4196,37 @@ mod private_key_tests {
             assert_eq!((found[0].path.as_str(), found[0].line), ("b.pem", 1));
             assert_eq!(found[0].rule, secretshape::PRIVATE_KEY);
             assert_eq!(found[0].fingerprint, print_of(&pem("Zz9EFAASC")));
+        }
+    }
+
+    /// The file's text, for a diff that must not need it.
+    fn unread(_: &str, _: &str) -> Result<String, String> {
+        Err("the file was read".to_owned())
+    }
+
+    #[test]
+    fn material_is_looked_up_in_its_file_only_where_a_header_may_stand_above_it() {
+        let line = "MIIEvQIBADANBgkqhkiG9w0BAQEFAASC".repeat(2);
+        let shown = |start: usize, above: &str| {
+            format!(
+                "diff --git a/k b/k\n--- a/k\n+++ b/k\n@@ -{start} +{start},2 @@\n {above}\n+{line}\n"
+            )
+        };
+        // The diff shows every line above it, and none is a header.
+        let read = in_diff(&shown(1, "notes"), &mut unread).unwrap();
+        assert_eq!(read.found, Vec::new());
+        // A header the diff shows, and one that may stand above what it shows.
+        for (start, above) in [(1, header()), (2, line.clone())] {
+            let whole = format!("{}\n{line}\n{line}\n", header());
+            let mut asked = 0;
+            let read = in_diff(&shown(start, &above), &mut |_, _| {
+                asked += 1;
+                Ok(whole.clone())
+            })
+            .unwrap();
+            assert_eq!(asked, 1, "from line {start}");
+            assert_eq!(read.found.len(), 1, "from line {start}: {:?}", read.found);
+            assert_eq!(read.found[0].fingerprint, print_of(&whole));
         }
     }
 

@@ -875,6 +875,10 @@ const KEY_MATERIAL_WITHIN: usize = 1024;
 /// word in prose that long, in both cases and with a digit, is not one.
 const KEY_MATERIAL_RUN: usize = 20;
 
+/// The length from which a run of capitals and small letters alone is a key's material: longer
+/// than any name in prose, and shorter than a line of a PEM.
+const KEY_MATERIAL_LETTERS: usize = 40;
+
 /// Whether what follows a PEM header is a private key's material (ADR 0141): before its `END`
 /// line, a run of [`KEY_MATERIAL_RUN`] or more base64 characters with a capital, a small letter
 /// and a digit, `+` or `/` among them. However the lines are broken, indented, quoted or
@@ -898,8 +902,9 @@ fn before_the_next_mark(text: &str) -> &str {
 }
 
 /// The runs of base64 in `text` that read as a private key's material: [`KEY_MATERIAL_RUN`]
-/// characters or more, with a capital, a small letter and a digit, `+` or `/` among them. A
-/// `+` in front is left out, so a line a diff adds is the run its file holds.
+/// characters or more, with a capital, a small letter and a digit, `+` or `/` among them, or
+/// [`KEY_MATERIAL_LETTERS`] or more with a capital and a small letter. A `+` in front is left out,
+/// so a line a diff adds is the run its file holds.
 fn key_runs(text: &str) -> impl Iterator<Item = &str> {
     text.split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '+' | '/' | '=')))
         .map(|run| run.trim_start_matches('+'))
@@ -907,9 +912,10 @@ fn key_runs(text: &str) -> impl Iterator<Item = &str> {
             run.len() >= KEY_MATERIAL_RUN
                 && run.bytes().any(|b| b.is_ascii_uppercase())
                 && run.bytes().any(|b| b.is_ascii_lowercase())
-                && run
-                    .bytes()
-                    .any(|b| b.is_ascii_digit() || matches!(b, b'+' | b'/'))
+                && (run.len() >= KEY_MATERIAL_LETTERS
+                    || run
+                        .bytes()
+                        .any(|b| b.is_ascii_digit() || matches!(b, b'+' | b'/')))
         })
 }
 
@@ -4479,6 +4485,14 @@ mod narrowed_tests {
     }
 
     #[test]
+    fn a_line_of_a_key_that_is_letters_alone_is_its_material_and_a_name_in_prose_is_not() {
+        let letters = "MIIEvQIBADANBgkq".repeat(4);
+        assert_eq!(secret_kind(&format!("{}\n{letters}\n", header())), PEM);
+        let name = "thePrivateKeyHeaderIsRefused";
+        clean(&format!("`{}` {name} by every scan.\n", header()));
+    }
+
+    #[test]
     fn a_word_a_colour_or_prose_after_a_token_or_secret_key_is_no_credential() {
         for text in [
             // Design tokens, as a minified bundle writes them.
@@ -4501,7 +4515,7 @@ mod narrowed_tests {
     fn a_value_after_a_token_or_secret_key_is_still_caught() {
         let app_password = ["abcd", "efgi", "ijkl", "mnop"].join("-");
         let letters = "qzxkvjwpqzxkvjwp";
-        let mixed = "xKqLmNpRsTvWyZaB";
+        let mixed = "XkQlMnPrStVwYzAb";
         for value in [
             "\"hunter2is\"".to_owned(),
             "x9f2k1m7".to_owned(),
