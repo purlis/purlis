@@ -1,5 +1,0 @@
-# Copyright 2026 Purlis
-# SPDX-License-Identifier: Apache-2.0
-
-# The marker of a change to a reader path: while this file is here, the guard oracle runs its
-# whole list (tools/guard-oracle/readers.toml). The pull request's next commit removes it.
