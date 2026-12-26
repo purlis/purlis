@@ -141,7 +141,7 @@ pub const BARE_RUN: [&str; 2] = ["config", "hooks"];
 
 /// A project's cache home, resolved for one chat: what it may write there, and what points its
 /// tools at it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct CacheHome {
     /// The project's cache home, which purlis makes and a chat never writes itself.
     pub root: PathBuf,

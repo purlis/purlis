@@ -89,12 +89,15 @@ fn says(whole: &[u8]) -> u64 {
 }
 
 /// What a host holds of a program that only its start knew.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+// No `Debug`: it holds the chat's hook token, and its route's sentinel.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Begun {
     pub(super) started: Started,
     /// Its hook token.
     pub(super) token: Option<String>,
     pub(super) branch_folder: Option<InItsBranchFolder>,
+    /// What opens its forge route again ([`Beside::keeps_its_route`], #10465).
+    pub(super) route: Option<serde_json::Value>,
 }
 
 /// [`crate::InABranchFolder`], as it is written down.
@@ -108,7 +111,7 @@ pub(super) struct InItsBranchFolder {
 }
 
 /// **Everything the next host needs to hold a program as this one does**, but its descriptors.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Left {
     begun: Begun,
     /// The run it is in, where that is no longer the one it began.
@@ -126,6 +129,8 @@ struct Left {
     skills_not_there: Option<session::SkillsNotThere>,
     pools_held: Option<Vec<String>>,
     confinement: Option<LeftConfined>,
+    /// What its project's channel holds of it for the next host's ([`Channel::to_keep`], #10464).
+    composed: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -289,6 +294,10 @@ impl Hosting {
                 keeping.let_go(&name(program, what));
             }
         }
+        left.composed = channel
+            .as_ref()
+            .filter(|_| !is_a_probe(left.kind))
+            .and_then(|channel| channel.to_keep(left.begun.started.number));
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());
@@ -383,6 +392,7 @@ impl Hosting {
             skills_not_there: hosted.skills_not_there.clone(),
             pools_held: hosted.pools_held.clone(),
             confinement,
+            composed: None,
         };
         Some((
             left,
@@ -444,13 +454,57 @@ impl Hosting {
         ready
     }
 
+    /// What was last written down of `started`, which is **noted as not taken back** (#10514) until
+    /// it is: a close of it here has only this to go by.
+    fn what_was_kept_of(
+        &self,
+        keeping: &Keeping,
+        started: &Started,
+    ) -> Result<(Left, Vec<u8>, Written), String> {
+        let program = started.program.as_str();
+        let kept = newest(&*keeping.keep, &mut lock(&keeping.left), program)?;
+        let left = &kept.0;
+        if left.begun.started != *started {
+            return Err("what was kept of it is another program's".into());
+        }
+        if let Some(folder) = left.cwd.clone().filter(|_| !is_a_probe(left.kind)) {
+            let at = HeldAt {
+                project: started.project.clone(),
+                path: started.project_path.clone(),
+            };
+            self.state().not_taken_back.insert(
+                program.to_owned(),
+                NotTakenBack {
+                    at,
+                    number: started.number,
+                    folder,
+                },
+            );
+        }
+        Ok(kept)
+    }
+
+    /// Notes where each of `left` worked, none of which is to be taken back, and lets go of what
+    /// says so.
+    pub(super) fn only_notes_where_they_worked(&self, left: &[Started]) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        for one in left {
+            if let Ok((_, _, written)) = self.what_was_kept_of(keeping, one) {
+                keeping.let_go(&written.name);
+            }
+        }
+    }
+
     fn read_back(&self, started: &Started) -> Result<Ready, String> {
         let keeping = self
             .inner
             .keeping
             .get()
             .ok_or("nothing keeps this host's programs past it")?;
-        let program = started.program.as_str();
+        // First, so where one that has ended worked is noted too.
+        let kept = self.what_was_kept_of(keeping, started);
         // Held by its pidfd first, and only then known for the program that was started: its
         // number cannot pass to another process between the two.
         let gone = || "it has ended".to_owned();
@@ -459,10 +513,7 @@ impl Hosting {
         if started.still_running() != Some(process) {
             return Err(gone());
         }
-        let (left, drawn, written) = newest(&mut lock(&keeping.left), program)?;
-        if left.begun.started != *started {
-            return Err("what was kept of it is another program's".into());
-        }
+        let (left, drawn, written) = kept?;
         Ok(Ready {
             left,
             drawn,
@@ -560,13 +611,28 @@ impl Hosting {
         let terminal = taken(TERMINAL)?;
         let confined = match left.confinement.take() {
             None => None,
-            Some(confined) => Some(self.confined_again(
-                &started.project_path,
-                confined,
-                taken(HTTP)?,
-                taken(SOCKS)?,
-            )?),
+            Some(mut confined) => {
+                // First, so its proxy starts with where its forge connections go now.
+                let route = self.route_again(started, &left, &mut confined.confine.plan);
+                let (left, confining) = self.confined_again(
+                    &started.project_path,
+                    confined,
+                    taken(HTTP)?,
+                    taken(SOCKS)?,
+                )?;
+                let confining: Arc<dyn Confining> = match route {
+                    None => confining,
+                    Some(held) => Arc::new(HoldingToo {
+                        confining,
+                        _held: vec![held],
+                    }),
+                };
+                Some((left, confining))
+            }
         };
+        let stands_as = confined
+            .as_ref()
+            .map(|(left, _)| left.confine.confinement.clone());
         // Everything it needs stands again: from here on it is this host's.
         let running = self.inner.run.take_over(ToTakeOver {
             terminal,
@@ -635,6 +701,7 @@ impl Hosting {
             }
             let dealt = state.dealt.entry(at.clone()).or_default();
             *dealt = (*dealt).max(started.number);
+            state.not_taken_back.remove(program);
             state.programs.insert(
                 program.to_owned(),
                 Hosted {
@@ -669,6 +736,13 @@ impl Hosting {
                 },
             );
         }
+        // Only with its confinement standing again, which is what its asks are held to (#10464).
+        if let (Some(channel), Some(composed), Some(confinement)) =
+            (&channel, &left.composed, &stands_as)
+        {
+            let live = self.reach_of(confinement, program);
+            channel.takes_back(started.number, composed, Some(live));
+        }
         lock(&keeping.written).insert(program.to_owned(), written);
         if let Some(host_record) = &self.inner.host_record {
             host_record.started(started.clone());
@@ -690,6 +764,57 @@ impl Hosting {
         // It drew before this host watched, so it is asked to draw again.
         running.draw_again();
         Ok(())
+    }
+
+    /// **`started`'s forge route, opened again** (#10465): its door goes in `plan`, and what is
+    /// answered is held with its confinement. One that does not open stays closed: `plan` still
+    /// names the door the last host had, which answers nothing its proxy takes, and its forge
+    /// hosts are still never tunneled to.
+    fn route_again(
+        &self,
+        started: &Started,
+        left: &Left,
+        plan: &mut session::ConfinePlan,
+    ) -> Option<HeldForIt> {
+        let forge = plan.forge.as_mut()?;
+        let not_open = |why: &str| {
+            crate::say(&format!(
+                "the forge route of chat {} of {} stays closed until it is started again: {why}",
+                started.number,
+                started.project_path.display()
+            ));
+        };
+        let (Some(kept), Some(run)) = (&left.begun.route, &started.run) else {
+            not_open("the last host kept nothing to open it by");
+            return None;
+        };
+        // Only the window that started it over a link names itself again as it comes back.
+        let opens = match &left.opened_by {
+            OpenedBy::Relayed(Some(window)) => {
+                tokio::runtime::Handle::try_current().ok().map(|runtime| {
+                    let links = self.links_to_window(Some(window.clone()), None);
+                    forge_opens(links, run.clone(), runtime)
+                })
+            }
+            _ => None,
+        };
+        let (held, opened) = self.inner.compose.opens_its_route_again(RouteAgain {
+            project: &started.project,
+            project_path: &started.project_path,
+            chat: &started.program,
+            run,
+            opens,
+            kept,
+        });
+        match opened {
+            Ok(RouteDoor { door, handoff }) => {
+                forge.door = door.ip();
+                forge.port = door.port();
+                forge.handoff = handoff;
+            }
+            Err(why) => not_open(&why),
+        }
+        held
     }
 
     /// `left`'s confinement, standing again on the listeners it had, with every host allowed
@@ -789,7 +914,11 @@ fn read(whole: &[u8]) -> Result<(Left, Vec<u8>), String> {
 }
 
 /// What was last written down of `program`, and what it had drawn.
-fn newest(kept: &mut Kept, program: &str) -> Result<(Left, Vec<u8>, Written), String> {
+fn newest(
+    keep: &dyn Keep,
+    kept: &mut Kept,
+    program: &str,
+) -> Result<(Left, Vec<u8>, Written), String> {
     let mut all: Vec<(u64, String)> = kept
         .names()
         .into_iter()
@@ -806,7 +935,7 @@ fn newest(kept: &mut Kept, program: &str) -> Result<(Left, Vec<u8>, Written), St
     all.sort();
     let (_, name) = all.pop().ok_or("nothing written down of it was kept")?;
     let written = kept.take(&name).ok_or("it was not kept")?;
-    let whole = crate::keeping::read(written).map_err(|why| why.to_string())?;
+    let whole = keep.read_back(written).map_err(|why| why.to_string())?;
     let (left, drawn) = read(&whole)?;
     let says = says(&whole);
     Ok((left, drawn, Written { name, says }))

@@ -1089,7 +1089,22 @@ fn a_runner_chat_whose_host_opens_forge_streams_is_wired_to_doors_held_with_its_
     assert_eq!(forge.hosts, ["github.com"]);
     assert!(forge.door.is_loopback());
     assert!(!forge.handoff.is_empty());
-    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    its_doors_and_its_wiring_are_held_with_it(&project, &host);
+}
+
+/// Its wiring too since #10465: it is in the project for as long as the host holds it.
+#[cfg(unix)]
+fn its_doors_and_its_wiring_are_held_with_it(project: &Project, host: &Host) {
+    let wired = || {
+        std::fs::read_dir(purlis_core::forgewire::wire_folder(project.root()))
+            .map_or(0, Iterator::count)
+    };
+    assert_eq!(host.held.borrow().len(), 2, "its doors and its wiring");
+    if cfg!(feature = "forge-wiring") {
+        assert_eq!(wired(), 1);
+    }
+    host.held.borrow_mut().clear();
+    assert_eq!(wired(), 0);
 }
 
 /// **#10019: a runner chat wired to its doors starts with the route its host's git reads**: the
@@ -1549,7 +1564,7 @@ fn a_probe_runs_its_script_in_its_profiles_sandbox_wired_to_doors_held_with_its_
         .clone()
         .expect("its proxy hands its forge hosts to its doors");
     assert_eq!(forge.hosts, ["github.com"]);
-    assert_eq!(host.held.borrow().len(), 1, "its doors, held with it");
+    its_doors_and_its_wiring_are_held_with_it(&project, &host);
     assert!(
         host.armed.borrow().is_none() && host.not_there.borrow().is_none(),
         "no skills are armed or missed"

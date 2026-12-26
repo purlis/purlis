@@ -83,7 +83,7 @@ use purlis_session_protocol::session::{
 use purlis_session_protocol::version::Version;
 use purlis_session_protocol::view::{Attachment, Source, ViewId};
 use purlis_terminal::engine::{AlacrittyEngine, SCROLLBACK, Size};
-use purlis_terminal::session::{Session, Spec};
+use purlis_terminal::session::{NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION, Session, Spec};
 use tokio::sync::mpsc;
 
 use crate::asks::answers::{Known, Named};
@@ -146,6 +146,48 @@ pub trait Compose: Send + Sync + 'static {
             session::RunSandbox::Off
         }
     }
+
+    /// **Opens again the forge route of a chat this host takes back** (#10465), from what the last
+    /// host's composition had it keep ([`Beside::keeps_its_route`]), before its confinement stands
+    /// again. What it answers to hold goes with that confinement, whether the route opened or not:
+    /// one that did not stays closed, and why is said. Blocking.
+    #[cfg(unix)]
+    fn opens_its_route_again(
+        &self,
+        again: RouteAgain<'_>,
+    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+        let _ = again;
+        (None, Err("this host opens no forge route".into()))
+    }
+
+    /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back
+    /// the chats it could of the last one's: `projects` are where those were. What a chat taken
+    /// back holds, or any process that runs, is left.
+    fn sweeps_routes(&self, projects: &[&Path]) {
+        let _ = projects;
+    }
+}
+
+/// A chat whose forge route is to be opened again ([`Compose::opens_its_route_again`]).
+#[cfg(unix)]
+pub struct RouteAgain<'a> {
+    pub project: &'a str,
+    pub project_path: &'a Path,
+    /// Its program's id, and the run its start began, which its route is known by.
+    pub chat: &'a str,
+    pub run: &'a str,
+    /// What opens streams to the window that started it: `None` where none could come back.
+    pub opens: Option<purlis_session_protocol::forge::Opens>,
+    /// What [`Beside::keeps_its_route`] was told.
+    pub kept: &'a serde_json::Value,
+}
+
+/// Where a confinement's proxy hands its forge connections, and the secret it proves itself with,
+/// in hex: what [`session::ForgeEgress`] says of a route's door.
+#[cfg(unix)]
+pub struct RouteDoor {
+    pub door: std::net::SocketAddr,
+    pub handoff: String,
 }
 
 /// **What the host does beside a start its binary composes itself** (#2171): a start with no
@@ -192,6 +234,12 @@ pub trait Beside {
     /// start.
     fn hold(&self, held: HeldForIt) {
         drop(held);
+    }
+    /// **Told what opens the program's forge route again** (#10465): kept with what the next host
+    /// needs of it, in memory alone, and handed to [`Compose::opens_its_route_again`]. The host
+    /// reads nothing in it.
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        let _ = kept;
     }
 }
 
@@ -826,6 +874,10 @@ struct State {
     /// clone, and a window may hold two clones of it at once, each on a link of its own (#2178).
     projects: HashMap<HeldAt, Held>,
     programs: HashMap<String, Hosted>,
+    /// Each chat the last host left that was not taken back (#10514), by its id, until its window
+    /// closes it: what a close here has to go by, since no program of this host is it. In memory
+    /// alone, so a host started again after this one knows of none.
+    not_taken_back: HashMap<String, NotTakenBack>,
     /// Set as [`Hosting::end_all`] takes every program (#6700): from then on no program
     /// starts, so none is listed after the host has ended them all, nor written to its record
     /// after it is emptied.
@@ -1089,6 +1141,15 @@ fn hand_on(state: &mut State, link: u64) {
             held.named_to.insert(other);
         }
     }
+}
+
+/// A chat the last host left that this one did not take back ([`State::not_taken_back`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct NotTakenBack {
+    at: HeldAt,
+    number: u32,
+    /// Where it worked.
+    folder: PathBuf,
 }
 
 /// A place: a project, by its stable id, at the folder it is held at on this machine, by the
@@ -3188,6 +3249,7 @@ impl Hosting {
                     })),
                     armed: Mutex::default(),
                     not_there: Mutex::default(),
+                    route: Mutex::default(),
                     #[cfg(unix)]
                     forge,
                     held: Mutex::default(),
@@ -3211,18 +3273,23 @@ impl Hosting {
                     .not_there
                     .into_inner()
                     .unwrap_or_else(std::sync::PoisonError::into_inner);
-                composed.map(|spec| (spec, armed, not_there))
+                let route = beside
+                    .route
+                    .into_inner()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                composed.map(|spec| (spec, armed, not_there, route))
             })
             .await
             .map_err(|why| why.to_string())
             .and_then(|composed| composed)
         };
-        let (spec, armed, not_there) = match composed {
+        let (spec, armed, not_there, route) = match composed {
             // A launch the window composed says its own skills: only a start composed here.
-            Ok((spec, armed, not_there)) => (
+            Ok((spec, armed, not_there, route)) => (
                 spec,
                 armed.filter(|_| start.launch.is_none()),
                 not_there.filter(|_| start.launch.is_none()),
+                route,
             ),
             Err(why) => {
                 forget(&channel);
@@ -3244,6 +3311,9 @@ impl Hosting {
         let cwd = spec.cwd.clone();
         // Whether what it starts outside its group ends with it, kept for a crash's settling.
         let ends_strays = spec.ends_what_left_its_group;
+        // Only a host on Linux is started again with its chats running on.
+        #[cfg(not(target_os = "linux"))]
+        let _ = route;
         // How it runs sandboxed, read from what is started and the confinement that holds it
         // now, never from the start (#2636).
         let sandbox = {
@@ -3335,6 +3405,7 @@ impl Hosting {
             // Its window went while it was being started: ended once it is listed, below.
             let windowless = ends_with_its_window && state.windows.is_empty();
             state.phone_starts.began(&at.project, number, &program);
+            state.not_taken_back.remove(&program);
             state.programs.insert(
                 program.clone(),
                 Hosted {
@@ -3376,6 +3447,7 @@ impl Hosting {
                         started: noted.clone(),
                         token: token.clone(),
                         branch_folder: in_its_branch_folder,
+                        route,
                     }),
                 },
             );
@@ -3468,6 +3540,17 @@ impl Hosting {
             end_kept,
         } = ending;
         running.when_it_ends(Box::new(move |exit| {
+            // Whether its session was over first is all that says how one ended whose code is lost,
+            // and a window that links later heard none of it (#10514). Asked before its channel
+            // forgets it, and outside the host's hold.
+            let exit = match (exit, &channel) {
+                (Exit::Signal(lost), Some(channel))
+                    if lost == NOT_KNOWN && channel.session_is_over(number) =>
+                {
+                    Exit::Signal(NOT_KNOWN_AFTER_ITS_SESSION.to_owned())
+                }
+                (exit, _) => exit,
+            };
             {
                 let mut state = hosting.state();
                 if let Some(hosted) = state.programs.get_mut(&ended) {
@@ -4087,8 +4170,18 @@ impl Hosting {
     /// both (#9702). Only a link that named the same window (`take_back`) is ever among them.
     #[cfg(unix)]
     fn links_to_the_window_of(&self, peer: &Peer) -> LinksToTheWindow {
-        let started_on = peer.opener().downgrade();
         let window = relayed_for(&self.state(), peer);
+        self.links_to_window(window, Some(peer.opener().downgrade()))
+    }
+
+    /// [`Self::links_to_the_window_of`], by the window's name: the links it has at each stream,
+    /// and then `started_on`, where the start came to this host.
+    #[cfg(unix)]
+    fn links_to_window(
+        &self,
+        window: Option<String>,
+        started_on: Option<purlis_session_protocol::link::WeakOpener>,
+    ) -> LinksToTheWindow {
         // Weak: the chat's doors, which the host holds, keep this.
         let inner = Arc::downgrade(&self.inner);
         Arc::new(move || {
@@ -4104,7 +4197,7 @@ impl Hosting {
                         .filter_map(|link| state.openers.get(link)?.upgrade()),
                 );
             }
-            openers.extend(started_on.upgrade());
+            openers.extend(started_on.as_ref().and_then(|link| link.upgrade()));
             openers
         })
     }
@@ -4396,10 +4489,19 @@ impl Hosting {
     fn close(&self, program: &str) -> Result<Answer, Refusal> {
         let (hosted, confinements) = {
             let mut state = self.state();
-            let hosted = state
-                .programs
-                .remove(program)
-                .ok_or_else(|| no_such_program(program))?;
+            let Some(hosted) = state.programs.remove(program) else {
+                // One the last host left and this one settled is closed too (#10514): what it
+                // recorded of its turns goes with it.
+                let left = state
+                    .not_taken_back
+                    .remove(program)
+                    .ok_or_else(|| no_such_program(program))?;
+                drop(state);
+                if let Some(channel) = self.channel(&left.at) {
+                    channel.closed_after_its_host(left.number, program, &left.folder);
+                }
+                return Ok(Answer::Done);
+            };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
             let confinements = take_confinements(&mut state, |owner| {
@@ -4769,6 +4871,8 @@ struct ForTheProgram {
     armed: Mutex<Option<Vec<session::ArmedSkill>>>,
     /// The skills its composition said it starts without here (#2977), where some are.
     not_there: Mutex<Option<session::SkillsNotThere>>,
+    /// What opens its forge route again, where it has one (#10465).
+    route: Mutex<Option<serde_json::Value>>,
     /// What opens its forge streams, where its start carried a forge route (#8734).
     #[cfg(unix)]
     forge: Option<purlis_session_protocol::forge::Opens>,
@@ -4779,7 +4883,7 @@ struct ForTheProgram {
 /// **A confinement and what its program's composition held for it** (#8734): both end together,
 /// the confinement first, so its proxy hands nothing more to what goes after it.
 struct HoldingToo {
-    confining: Box<dyn Confining>,
+    confining: Arc<dyn Confining>,
     /// Kept to be dropped after it.
     _held: Vec<HeldForIt>,
 }
@@ -4930,6 +5034,13 @@ impl Beside for ForTheProgram {
             Some(session::ArmedSkill::bounded(skills));
     }
 
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        *self
+            .route
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(kept);
+    }
+
     fn not_there(&self, not: session::SkillsNotThere) {
         *self
             .not_there
@@ -4984,8 +5095,9 @@ impl Beside for ForTheProgram {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner),
         );
+        let confining: Arc<dyn Confining> = Arc::from(confining);
         let confining: Arc<dyn Confining> = if held.is_empty() {
-            Arc::from(confining)
+            confining
         } else {
             Arc::new(HoldingToo {
                 confining,
@@ -5029,12 +5141,19 @@ impl Beside for ForTheProgram {
         self.hosting.record().record(entry)
     }
 
-    /// Read from the host's own hold, by the id and this program, each time: a confinement
-    /// that ended, or one held under its id for another program since, holds nothing for it.
     fn reach_of(&self, confinement: &str) -> Option<ReachOf> {
-        let weak = Arc::downgrade(&self.hosting.inner);
-        let (id, program) = (confinement.to_owned(), self.program.clone());
-        Some(Arc::new(move || {
+        Some(self.hosting.reach_of(confinement, &self.program))
+    }
+}
+
+impl Hosting {
+    /// **What `program`'s confinement `id` allows, as it is at each ask.** Read from this host's own
+    /// hold, by the id and the program, each time: a confinement that ended, or one held under its
+    /// id for another program since, holds nothing for it.
+    fn reach_of(&self, id: &str, program: &str) -> ReachOf {
+        let weak = Arc::downgrade(&self.inner);
+        let (id, program) = (id.to_owned(), program.to_owned());
+        Arc::new(move || {
             let Some(inner) = weak.upgrade() else {
                 return session::ReachNow::default();
             };
@@ -5048,7 +5167,7 @@ impl Beside for ForTheProgram {
             confining
                 .map(|confining| confining.now())
                 .unwrap_or_default()
-        }))
+        })
     }
 }
 
@@ -6475,6 +6594,7 @@ impl Hosting {
         let mut ready = if takes_back {
             self.ready_to_take_back(&left)
         } else {
+            self.only_notes_where_they_worked(&left);
             HashMap::new()
         };
         for program in &left {
@@ -6502,6 +6622,11 @@ impl Hosting {
         }
         #[cfg(target_os = "linux")]
         self.let_go_of_what_nobody_took();
+        // Where nothing was left running too: a chat that had ended may have had its route held still.
+        let mut projects: Vec<&Path> = left.iter().map(|one| one.project_path.as_path()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        self.inner.compose.sweeps_routes(&projects);
         if settled > 0 {
             host_record.write_again();
             crate::say(&format!(

@@ -14531,6 +14531,18 @@ export type NativeHostRow = {
 	fingerprint: string,
 	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
 	rules_off?: string | null,
+	/**
+	 *  The older versions of purlis that still run there until their chats end (#10451), in the
+	 *  order they were followed by a newer one; none where there are none.
+	 */
+	older?: NativeOlder[] | null,
+};
+
+/**  An older version of purlis on a native SSH host, kept there until its chats end (#10451). */
+export type NativeOlder = {
+	version: string,
+	/**  How many chats it waits for, as purlis last found them; none where it has not yet. */
+	chats: number | null,
 };
 
 /**

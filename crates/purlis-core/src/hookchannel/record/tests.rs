@@ -328,7 +328,16 @@ fn a_run_s_end_is_the_host_s_own_stop_first_and_then_its_exit_status() {
 #[test]
 fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
     use purlis_host::Record as _;
-    for (says_so, state) in [(true, "completed"), (false, "failed")] {
+    // Said here, or by the exit alone (#10514).
+    for (says_so, exit, state) in [
+        (true, crate::session::NOT_KNOWN, "completed"),
+        (
+            false,
+            crate::session::NOT_KNOWN_AFTER_ITS_SESSION,
+            "completed",
+        ),
+        (false, crate::session::NOT_KNOWN, "failed"),
+    ] {
         let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
         let (log, root) = (a_log_in(logs.path()), project.path());
         let recorder = log.recorder().unwrap();
@@ -361,9 +370,7 @@ fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
         log.ended(&purlis_host::Ended {
             project_path: root,
             number: 4,
-            exit: purlis_session_protocol::session::Exit::Signal(
-                crate::session::NOT_KNOWN.to_owned(),
-            ),
+            exit: purlis_session_protocol::session::Exit::Signal(exit.to_owned()),
             stopped: None,
             watched: true,
         });

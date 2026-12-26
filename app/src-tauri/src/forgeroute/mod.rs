@@ -3104,18 +3104,9 @@ fn folder_name() -> io::Result<String> {
     Ok(format!("{}-{id}", std::process::id()))
 }
 
-/// Whether `name` is a folder this module made: `<digits>-<8 hex>`; its pid.
-fn pid_of_folder(name: &str) -> Option<u32> {
-    let (pid, id) = name.split_once('-')?;
-    let is_id = id.len() == 8
-        && id
-            .bytes()
-            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if !is_id || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
-    }
-    pid.parse().ok()
-}
+/// The pid the name of a folder this module made says (the core reads it to sweep).
+#[cfg(test)]
+use purlis_core::forgewire::pid_of_route_folder as pid_of_folder;
 
 /// A new private folder for a run in `root`, refused, before it is made, when the socket the
 /// listener will bind in it would not fit a unix socket's path.
@@ -3249,35 +3240,9 @@ fn probe_says_running(answer: Result<(), rustix::io::Errno>) -> bool {
 /// [`sweep`] with its liveness probe given, so a test can answer as another namespace would.
 fn sweep_with(root: &Path, may_run: &dyn Fn(u32) -> bool) {
     #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        let mine = purlis_same_user::Uid::effective().as_raw();
-        let Ok(entries) = std::fs::read_dir(root) else {
-            return;
-        };
-        for entry in entries.flatten() {
-            let Ok(name) = entry.file_name().into_string() else {
-                continue;
-            };
-            let Some(pid) = pid_of_folder(&name) else {
-                continue;
-            };
-            if pid == std::process::id() || may_run(pid) {
-                continue;
-            }
-            let path = entry.path();
-            let Ok(found) = std::fs::symlink_metadata(&path) else {
-                continue;
-            };
-            if found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine {
-                let _ = std::fs::remove_dir_all(&path);
-            }
-        }
-    }
+    purlis_core::forgewire::sweep_route_folders(root, may_run);
     #[cfg(not(unix))]
-    {
-        let _ = (root, may_run);
-    }
+    let _ = (root, may_run);
 }
 
 /// Where the routes live: the app's private folder, short because a unix socket's path may not
