@@ -20,6 +20,8 @@ struct Page: UIViewRepresentable {
         view.navigationDelegate = context.coordinator
         // The page scrolls its own list and draws its own insets.
         view.scrollView.isScrollEnabled = false
+        view.scrollView.bounces = false
+        view.scrollView.bouncesZoom = false
         view.scrollView.contentInsetAdjustmentBehavior = .never
         view.isOpaque = false
         view.load(URLRequest(url: URL(string: BundleFiles.home)!))
@@ -34,6 +36,12 @@ struct Page: UIViewRepresentable {
             _ webView: WKWebView, decidePolicyFor action: WKNavigationAction
         ) async -> WKNavigationActionPolicy {
             action.request.url?.scheme == BundleFiles.scheme ? .allow : .cancel
+        }
+
+        /// The page's viewport allows one scale; the pinch, which the view makes as it loads a
+        /// page, is off besides.
+        func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+            webView.scrollView.pinchGestureRecognizer?.isEnabled = false
         }
     }
 }

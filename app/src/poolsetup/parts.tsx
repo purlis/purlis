@@ -36,9 +36,9 @@ export function StepHead({
   return (
     <header className="pool-setup-head">
       <div className="pool-setup-title-row">
-        <h1 ref={ref} tabIndex={-1} className="pool-setup-title ui-text-title">
+        <h4 ref={ref} tabIndex={-1} className="pool-setup-title ui-text-title">
           {title}
-        </h1>
+        </h4>
         {tag}
       </div>
       {lead && <p className="pool-setup-lead">{lead}</p>}
@@ -113,7 +113,7 @@ export const Recommended = () => <Badge variant="accent">Recommended</Badge>;
 /** **Everything that can be set**, each with the recommended value marked (Q30). */
 export function Options({ open, children }: { open?: boolean; children: ReactNode }) {
   return (
-    <Disclosure label="Options" level={2} defaultExpanded={open} className="pool-setup-fold">
+    <Disclosure label="Options" level={5} defaultExpanded={open} className="pool-setup-fold">
       <div className="pool-setup-fold-body">{children}</div>
     </Disclosure>
   );
@@ -145,7 +145,7 @@ export function SeeWhat({
   return (
     <Disclosure
       label="See what this does"
-      level={2}
+      level={5}
       defaultExpanded={open}
       className="pool-setup-fold"
     >

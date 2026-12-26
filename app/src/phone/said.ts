@@ -5,6 +5,7 @@
 import { agoSaid } from "../inboxRules";
 import { marked } from "../invisible";
 import type { Ask, Chat, KeptAnswer, Outcome, Shown } from "./home";
+import type { NotMarked } from "./marks";
 
 /** `text` on one line, each character a reader would not see drawn as its mark. */
 export const oneLine = (text: string): string => marked(text, "marked");
@@ -95,6 +96,13 @@ function bySaid(by: string): string {
   return by.startsWith("phone:") ? "from a phone" : "somewhere else";
 }
 
+/** The computer's reason on one line, as the end of a sentence: with one full stop, whether or
+ *  not it came with its own. */
+const reasonSaid = (why: string): string => {
+  const said = oneLine(why).trimEnd();
+  return /[.!?…]$/.test(said) ? said : `${said}.`;
+};
+
 /** **What became of an answer**, in words. `label` is the answer's own. */
 export function outcomeSaid(outcome: Outcome, label: string): string {
   if ("done" in outcome) return `Answered: ${label}.`;
@@ -108,7 +116,7 @@ export function outcomeSaid(outcome: Outcome, label: string): string {
   if ("too_old" in outcome)
     return "What you read was out of date, so nothing was done. Go back and open it again.";
   if ("refused" in outcome)
-    return `Your computer refused this: ${oneLine(outcome.refused.why)}. Nothing was done.`;
+    return `Your computer refused this: ${reasonSaid(outcome.refused.why)} Nothing was done.`;
   return NOT_KNOWN;
 }
 
@@ -116,16 +124,23 @@ export function outcomeSaid(outcome: Outcome, label: string): string {
 export const MARK_NOT_KNOWN =
   "purlis can't tell whether your computer kept this mark. Check the list, then try again.";
 
-/** **Why a mark was not made**, in words, or nothing where it was. */
-export function markFailed(outcome: Outcome): string | undefined {
-  if ("done" in outcome) return undefined;
+/** **What is said of a mark whose answer has not come when the computer is lost**: the app sends
+ *  it again for five minutes, then lets it go. */
+export const MARK_LATE =
+  "This mark is late, because your computer can't be reached. It's sent if your computer is back within five minutes.";
+
+/** **Why a mark was not made**, in words. A refusal while the computer is not reached is this
+ *  app's own, in words about an answer, so a mark's are said in its place. */
+export function markFailed(outcome: NotMarked, reached: boolean): string {
   if ("changed" in outcome) return "This ask changed before your mark arrived. Read it again.";
   if ("gone" in outcome || "answered_elsewhere" in outcome)
     return "The chat no longer asks this, so there was nothing to mark.";
   if ("too_old" in outcome)
-    return "What you saw was out of date, so nothing was marked. Try again.";
+    return "This mark didn't arrive in time, so your computer may not have kept it. Check the list, then try again.";
   if ("refused" in outcome)
-    return `Your computer didn't keep this mark: ${oneLine(outcome.refused.why)}.`;
+    return reached
+      ? `Your computer didn't keep this mark: ${reasonSaid(outcome.refused.why)}`
+      : "Your computer can't be reached, so this mark wasn't sent. Try again when it's back.";
   return MARK_NOT_KNOWN;
 }
 

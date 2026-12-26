@@ -167,10 +167,12 @@ impl Project {
                 "\\\\.envrc$",
                 "\\\\.vscode(/.*)?$",
             ] {
-                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320).
+                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320), and
+                // in a `node_modules` (#10344).
                 out.push_str(&format!(
                     "(deny file-write* (require-all (regex \"^{root}/(.*/)?{planted}\") \
-                     (require-not (subpath \"{cwd}/unpacked\"))))\n"
+                     (require-not (subpath \"{cwd}/unpacked\")) \
+                     (require-not (regex \"^{root}/(.*/)?node_modules(/.*)?$\"))))\n"
                 ));
             }
             out.push_str(&format!(
@@ -541,6 +543,37 @@ fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
         p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
         to_another_folder
     );
+}
+
+/// #10344: the same edge round a `node_modules` at any depth, by the name the kernel gives a
+/// folder: a link called `node_modules` that leads to the project frees nothing there.
+#[test]
+fn a_held_name_is_written_in_a_node_modules_and_never_leaves_it() {
+    let mut p = project();
+    for folder in ["app", "app/node_modules", "app/node_modules/p", "app/sub"] {
+        assert_eq!(p.run(&["mkdir", folder]), "ok", "{folder}");
+    }
+    assert_eq!(p.run(&["mkdir", "app/node_modules/p/.vscode"]), "ok");
+    assert_eq!(
+        p.run(&["write", "app/node_modules/p/.vscode/tasks.json"]),
+        "ok"
+    );
+    assert_eq!(p.run(&["rename", "app/node_modules/p", "app/p"]), "EXDEV");
+    assert_eq!(p.run(&["rename", "app/node_modules", "app/nm"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "app/sub", "app/node_modules/sub"]),
+        "EXDEV"
+    );
+    assert_eq!(
+        p.run(&["rename", "app/node_modules/p", "app/node_modules/.p-a1B2c3"]),
+        "ok"
+    );
+    // What holds a `node_modules` moves with it, and what is in it stays below that name.
+    assert_eq!(p.run(&["rename", "app", "app-b"]), "ok");
+
+    assert_eq!(p.run(&["mkdir", "lib"]), "ok");
+    assert_eq!(p.run(&["symlink", "../lib", "lib/node_modules"]), "ok");
+    assert_eq!(p.run(&["mkdir", "lib/node_modules/.vscode"]), "EACCES");
 }
 
 #[test]
@@ -1429,12 +1462,10 @@ SECCOMP = 317 if x86 else 277
 KEYCTL = 250 if x86 else 219
 ADD_KEY = 248 if x86 else 217
 IO_URING_SETUP = 425
-OPENAT2 = 437
 print("listener", call(SECCOMP, 1, 8, 0))
 print("keyctl", call(KEYCTL, 0, -3, 0))
 print("add_key", call(ADD_KEY, 0, 0, 0, 0, 0))
 print("io_uring", call(IO_URING_SETUP, 1, 0))
-print("openat2", call(OPENAT2, -100, 0, 0, 0))
 "#;
     let out = wrap(line(
         &{
@@ -1452,7 +1483,172 @@ print("openat2", call(OPENAT2, -100, 0, 0, 0))
     assert!(said.contains("keyctl Operation not permitted"), "{said}");
     assert!(said.contains("add_key Operation not permitted"), "{said}");
     assert!(said.contains("io_uring Function not implemented"), "{said}");
-    assert!(said.contains("openat2 Function not implemented"), "{said}");
+}
+
+/// #10408: the image's own GNU tar unpacks an ordinary archive, folders, a link and all. On
+/// Ubuntu 26.04 it opens each folder it unpacks into with `openat2`.
+#[test]
+fn tar_unpacks_an_archive() {
+    let mut p = project();
+    let from = p.outside.join("packed");
+    std::fs::create_dir_all(from.join("in/deeper")).expect("folders");
+    std::fs::write(from.join("in/a"), "a").expect("a file");
+    std::fs::write(from.join("in/deeper/b"), "b").expect("a file");
+    std::os::unix::fs::symlink("deeper/b", from.join("in/link")).expect("a link");
+    let archive = p.cwd.join("a.tgz");
+    let packed = Command::new("tar")
+        .arg("-C")
+        .arg(&from)
+        .arg("-czf")
+        .arg(&archive)
+        .arg("in")
+        .status()
+        .expect("tar ran");
+    assert!(packed.success());
+    let profile = {
+        let port = p.proxy_port();
+        p.profile(port)
+    };
+    let (code, said) = sh_under(&profile, &p.cwd, "mkdir out && tar -xzf a.tgz -C out 2>&1");
+    assert_eq!(code, Some(0), "{said}");
+    let out = p.cwd.join("out/in");
+    assert_eq!(
+        std::fs::read_to_string(out.join("link")).expect("read"),
+        "b"
+    );
+    assert_eq!(std::fs::read_to_string(out.join("a")).expect("read"), "a");
+}
+
+/// What `openat2` answers for each of `asked` from the folder `from`, in the chat.
+fn openat2_in_the_chat(p: &mut Project, from: &Path, asked: &[&str]) -> String {
+    let mut words = vec!["openat2", from.to_str().expect("text")];
+    words.extend(asked);
+    p.run(&words)
+}
+
+/// #10408: whatever way `openat2` is asked, what the profile holds stays held.
+#[test]
+fn openat2_opens_nothing_the_profile_holds() {
+    let mut p = project();
+    let (cwd, root) = (p.cwd.clone(), p.root.clone());
+    let vault = p.s(&p.vault);
+    let outside = p.s(&p.outside.join("notes.txt"));
+    std::os::unix::fs::symlink(&p.vault, cwd.join("to-vault")).expect("a link");
+    let absolute = |kind: &str, path: &str| format!("{kind}::{path}");
+    for asked in [
+        absolute("read", &vault),
+        absolute("path", &vault),
+        absolute("folder", &p.s(&p.root.join(".purlis/vaults"))),
+        absolute("write", &vault),
+        absolute("write", &outside),
+        absolute("make", &p.s(&p.outside.join("new"))),
+        absolute("make-in", &p.s(&p.outside)),
+        "read::to-vault".to_owned(),
+        "path::to-vault".to_owned(),
+        "make::repo/.git/hooks/pre-commit".to_owned(),
+        "make:beneath:repo/.git/hooks/pre-commit".to_owned(),
+        "make-in:beneath:repo/.git/hooks".to_owned(),
+        "make:in-root:/repo/.git/hooks/pre-commit".to_owned(),
+        "write::repo/.git/config".to_owned(),
+    ] {
+        assert_eq!(
+            openat2_in_the_chat(&mut p, &cwd, &[&asked]),
+            format!("{asked} EACCES")
+        );
+    }
+    for asked in [
+        "read:beneath:.purlis/vaults/ops.json",
+        "read:in-root:/.purlis/vaults/ops.json",
+    ] {
+        assert_eq!(
+            openat2_in_the_chat(&mut p, &root, &[asked]),
+            format!("{asked} EACCES")
+        );
+    }
+    assert!(!cwd.join("repo/.git/hooks/pre-commit").exists());
+    assert!(!cwd.join("repo/.git/hooks/made").exists());
+    assert!(!p.outside.join("made").exists());
+}
+
+/// #10408: where the profile allows it, `openat2` answers in the chat as the kernel answers it
+/// outside: the same program, asking the same, in two folders laid out alike.
+#[test]
+fn openat2_answers_in_the_chat_as_the_kernel_does_outside_it() {
+    let mut p = project();
+    let lay_out = |top: &Path| {
+        std::fs::create_dir_all(top.join("a/b")).expect("folders");
+        std::fs::write(top.join("a/f"), "f").expect("a file");
+        for (to, at) in [
+            ("../a/f", "a/within"),
+            ("../../../..", "a/up"),
+            ("/a/f", "a/from-root"),
+            ("missing", "a/broken"),
+            ("loop", "a/loop"),
+            ("b", "a/to-b"),
+        ] {
+            std::os::unix::fs::symlink(to, top.join(at)).expect("a link");
+        }
+    };
+    let (chat, kernel) = (p.cwd.join("top"), p.outside.join("top"));
+    lay_out(&chat);
+    lay_out(&kernel);
+    let mut asked = Vec::new();
+    for resolve in [
+        "",
+        "beneath",
+        "in-root",
+        "no-links",
+        "no-magic",
+        "no-xdev",
+        "beneath+no-links",
+        "beneath+in-root",
+    ] {
+        for (kind, path) in [
+            ("read", "a/f"),
+            ("read", "a/within"),
+            ("read", "a/up"),
+            ("read", "a/from-root"),
+            ("read", "a/broken"),
+            ("read", "a/loop"),
+            ("read", "a/b/../f"),
+            ("read", "../top/a/f"),
+            ("read", "a/f/"),
+            ("read", "missing/f"),
+            ("read", "."),
+            ("folder", "a/"),
+            ("folder", "a/f"),
+            ("folder", "a/to-b"),
+            ("folder", "a/missing"),
+            ("path", "a/f"),
+            ("path", "a/to-b"),
+            ("make", "a/f"),
+            ("make-in", "a/b"),
+        ] {
+            asked.push(format!("{kind}:{resolve}:{path}"));
+        }
+        // Made once in each: the next is refused as there already, in both alike.
+        asked.push(format!("make:{resolve}:a/new"));
+        asked.push(format!("write:{resolve}:a/new"));
+    }
+    let asked: Vec<&str> = asked.iter().map(String::as_str).collect();
+    let outside = Command::new(PROBE)
+        .arg("openat2")
+        .arg(&kernel)
+        .args(&asked)
+        .output()
+        .expect("the probe ran");
+    let outside = String::from_utf8_lossy(&outside.stdout).trim().to_owned();
+    // The kernel here has the call, so the two are worth comparing.
+    assert!(outside.starts_with("read::a/f ok\n"), "{outside}");
+    let inside = openat2_in_the_chat(&mut p, &chat, &asked);
+    let differ: Vec<String> = inside
+        .lines()
+        .zip(outside.lines())
+        .filter(|(chat, kernel)| chat != kernel)
+        .map(|(chat, kernel)| format!("in the chat: {chat}, the kernel: {kernel}"))
+        .collect();
+    assert_eq!(inside.lines().count(), asked.len(), "{inside}");
+    assert!(differ.is_empty(), "{}", differ.join("\n"));
 }
 
 #[test]

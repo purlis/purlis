@@ -1236,6 +1236,50 @@ pub fn pin_again(config_root: &Path, name: &str, remote: &RemoteEngine) -> Resul
     write(config_root, &held)
 }
 
+/// **Has pool `name`, on another machine, reached at `remote` from now on** (#10265): another
+/// address, another key file or other TLS files, with the pin the person confirmed there. A route
+/// that is still the pool's keeps the Docker context it was read from; another one came from none.
+/// Its owned mark stays only with the pin it was given for ([`Pool::on_engine`]). Refused, with
+/// nothing changed, where no such pool is kept, or where it is on this machine: a pool there has
+/// no connection to change.
+///
+/// Its runner is not moved: where `remote` is another engine, the pool's link says its runner is
+/// not there, and Make the runner again makes one.
+///
+/// `was` is how the pool was reached as the person's change began: refused where it is reached
+/// another way since, such as one removed and added again by its name meanwhile.
+pub fn reach_at(
+    config_root: &Path,
+    name: &str,
+    was: &RemoteEngine,
+    remote: &RemoteEngine,
+) -> Result<(), Refused> {
+    changing_pool(config_root, name, |pool| {
+        let route = |engine: &RemoteEngine| match engine {
+            RemoteEngine::Ssh(remote) => remote.route.spelled(),
+            RemoteEngine::Tls(remote) => remote.route.spelled(),
+        };
+        let Some(now) = pool.remote_engine() else {
+            return Err(Refused::Other(format!(
+                "pool {name} runs on this machine's Docker, so it has no connection to change"
+            )));
+        };
+        if now != was {
+            return Err(Refused::Other(format!(
+                "pool {name}'s connection changed while purlis checked the machine, so this one \
+                 was not kept"
+            )));
+        }
+        let context = (route(was) == route(remote))
+            .then(|| pool.docker_context.clone())
+            .flatten();
+        Ok(pool
+            .clone()
+            .on_engine(Some(remote.clone()))
+            .from_docker_context(context))
+    })
+}
+
 /// **Has the pool `name` keep the profiles `profiles` on its runner** (#4047), a Docker pool or
 /// a cluster pool (#3819), or, `None`, the default: refused where no such pool is kept, and what
 /// is kept stays.
@@ -3590,6 +3634,51 @@ pub fn set_cluster_owned(config_root: &Path, name: &str, owned: bool) -> Result<
     write(config_root, &held)
 }
 
+/// **The cluster pool `name` is reached by `kubeconfig`, a kubeconfig of the one context
+/// `context`, from now on** (#10265), its kubectl running `holds`: its copy and its row are
+/// written under one lock, and where the row can't be, the copy it had is put back. The caller has
+/// shown that it reaches the cluster and the operator key the pool pins
+/// ([`crate::pools::reach_cluster_by`]) of the pool as it `was` then: refused where the pool of its
+/// name is another one now.
+pub fn reach_cluster_at(
+    config_root: &Path,
+    was: &ClusterPool,
+    context: &str,
+    kubeconfig: &str,
+    holds: Vec<std::path::PathBuf>,
+) -> Result<(), Refused> {
+    if !clusterpool::is_context(context) {
+        return Err(Refused::Other(format!(
+            "\"{context}\" is not a kubeconfig context purlis can name"
+        )));
+    }
+    let name = was.name();
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(at) = held.clusters.iter().position(|pool| {
+        pool.name() == name
+            && pool.pool() == was.pool()
+            && pool.namespace() == was.namespace()
+            && pool.cluster == was.cluster
+    }) else {
+        return Err(Refused::Other(format!(
+            "no cluster pool named {name} is on this machine as it was when purlis checked it"
+        )));
+    };
+    let copy = kubeconfig_kept_at(config_root, name);
+    let before = std::fs::read_to_string(&copy).ok();
+    held.clusters[at] = ClusterPool {
+        context: context.to_owned(),
+        ..held.clusters[at].kept_at(&copy).holding(holds)?
+    };
+    keep_kubeconfig(config_root, name, kubeconfig)?;
+    write(config_root, &held).inspect_err(|_| {
+        if let Some(before) = before {
+            let _ = keep_kubeconfig(config_root, name, &before);
+        }
+    })
+}
+
 /// What an answer of who can sign in to a machine is refused with when its pin is no longer the
 /// one the person was shown (#6271).
 pub const PIN_MOVED_SINCE_SHOWN: &str = "the machine was trusted again since you were shown it, \
@@ -3663,6 +3752,53 @@ pub fn set_pool_warms_on_open(config_root: &Path, name: &str, on: bool) -> Resul
         cold.insert(name.to_owned());
     }
     write_not_warmed(config_root, &cold)
+}
+
+/// **Declares pool `name`'s price per hour as `price`, or none** (#10265): the person's, from
+/// its settings. Refused where no Docker pool is kept by that name.
+pub fn set_pool_price(config_root: &Path, name: &str, price: Option<Price>) -> Result<(), Refused> {
+    changing_pool(config_root, name, |pool| Ok(pool.clone().priced(price)))
+}
+
+/// **Has pool `name`'s runner's browsers watched over the link at `frames` a second and `width`
+/// pixels** (#10265, #3297), each back to its default where it is `None`: from the next browser
+/// start there. One out of bounds is refused, and what is kept stays.
+pub fn set_pool_link_frames(
+    config_root: &Path,
+    name: &str,
+    frames: Option<u32>,
+    width: Option<u16>,
+) -> Result<(), Refused> {
+    changing_pool(config_root, name, |pool| {
+        pool.with_set(Set {
+            frames,
+            width,
+            ..pool.set
+        })
+    })
+}
+
+/// **Keeps the Docker pool `name` as `change` makes it**, under the file's lock, written only
+/// where that changes anything.
+fn changing_pool(
+    config_root: &Path,
+    name: &str,
+    change: impl FnOnce(&Pool) -> Result<Pool, Refused>,
+) -> Result<(), Refused> {
+    let _locked = lock(config_root);
+    let mut held = load(config_root)?;
+    let Some(at) = held.pools.iter().position(|pool| pool.name() == name) else {
+        return Err(Refused::Other(format!(
+            "no Docker pool named {} is on this machine",
+            crate::shown::short(name)
+        )));
+    };
+    let changed = change(&held.pools[at])?;
+    if held.pools[at] == changed {
+        return Ok(());
+    }
+    held.pools[at] = changed;
+    write(config_root, &held)
 }
 
 /// **Has pool `name` keep that it uses the image of `kind`** (#9610), and nothing else of it

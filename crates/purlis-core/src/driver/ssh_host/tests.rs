@@ -398,6 +398,33 @@ fn a_chat_is_reached_through_the_bridge_over_ssh_held_to_the_pinned_key() {
     assert_eq!((to.check)(), Ok(()));
 }
 
+/// #10265: another way to the machine is tried before it is kept, to the runner the pool pins.
+#[test]
+fn another_way_to_the_machine_is_linked_through_with_nothing_kept() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let (desktop, runner) = (a_desktop(), a_desktop_named("01JB0RUNNER0000000000000000"));
+    machine.adding(&runner, 0).prepare(&desktop).unwrap();
+    let config = machine.config.path();
+    let was = runners::host_pools(config).unwrap();
+    let route = Route::parse("ssh://ada@10.0.0.7").unwrap();
+    let moved = was[0].reached_by(route, a_host_key()).unwrap();
+    let driver = machine.through(OnSshHost::of(machine.here(), "box").reached_as(moved));
+    let place = driver.start(&a_new_chat(&desktop)).unwrap().place;
+    let to = driver
+        .attach(&place, Asleep::Leave, &desktop.device)
+        .unwrap();
+    assert_eq!(to.pinned, runner);
+    assert!(
+        to.args.iter().any(|arg| arg.contains("10.0.0.7")),
+        "{:?}",
+        to.args
+    );
+    assert!(!to.args.iter().any(|arg| arg.contains("build-box")));
+    assert_eq!((to.check)(), Ok(()));
+    assert_eq!(runners::host_pools(config).unwrap(), was);
+}
+
 #[test]
 fn a_link_to_a_pool_removed_since_is_refused_before_ssh_is_run() {
     crate::unsteered!();

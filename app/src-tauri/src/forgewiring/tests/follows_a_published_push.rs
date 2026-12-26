@@ -335,3 +335,39 @@ fn the_steward_that_dispatched_the_lane_may_update_its_pull_request_after_the_pe
         "a route push, which update-branch may move"
     );
 }
+
+/// #10487: a chat on a pool's runner has its branch there, not in this machine's clone. The
+/// published commit is still recorded as the chat's own tip, so its next push goes from it, and
+/// the chat is told what brings its branch there.
+#[test]
+fn a_runner_chats_published_push_is_recorded_as_its_own_though_its_branch_is_not_here() {
+    let scene = approved();
+    let home = tempfile::tempdir().unwrap();
+    made_by_the_lane(home.path(), &scene.base);
+    let published = scene.published();
+    git_in(
+        &scene.clone,
+        &[
+            "worktree",
+            "remove",
+            "--force",
+            &scene.folder.to_string_lossy(),
+        ],
+    )
+    .unwrap();
+    git_in(&scene.clone, &["branch", "-q", "-D", "task"]).unwrap();
+
+    let said = scene.follow(&scene.pusher(home.path(), "lane"), &published);
+
+    let owned = scene.owned_by(home.path(), "lane").expect("the lane's");
+    assert_eq!(owned.tip, published.as_str());
+    assert!(said.contains("next `purlis worktree push`"), "{said}");
+    assert!(
+        git_in(
+            &scene.clone,
+            &["rev-parse", "--verify", "-q", "refs/heads/task"]
+        )
+        .is_err(),
+        "no branch is made here"
+    );
+}

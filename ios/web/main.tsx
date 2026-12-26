@@ -10,6 +10,7 @@ import { lookOf, type Look } from "../../app/src/phone/look";
 import { hello, keepLook, link, pairing, type Hello } from "./bridge";
 import { Inbox } from "./Inbox";
 import { drawLook } from "./look";
+import { followTextSize } from "./textSize";
 
 function Phone({ said }: { said?: Hello }) {
   const [look, setLook] = useState<Look>(lookOf(said?.look));
@@ -41,5 +42,6 @@ function begin(said?: Hello) {
   );
 }
 
+followTextSize();
 // Outside the app nothing answers, and what it would say is left out.
 hello().then(begin, () => begin());

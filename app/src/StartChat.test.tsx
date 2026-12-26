@@ -2380,7 +2380,7 @@ describe("Runs on: where this chat runs, and why (#4536)", () => {
 
   const kernel =
     "build-box runs Linux 6.8.0-45-generic, and purlis's sandbox needs Linux 6.12 or later, so " +
-    "no chat on this pool will start. Pool setup says how to update it.";
+    "no chat on this pool will start. `purlis pool doctor` says how to update it.";
 
   it("says why the only pool kept can't take a chat, its host's kernel included (#7084)", () => {
     showRunsOn(

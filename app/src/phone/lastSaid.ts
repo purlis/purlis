@@ -11,9 +11,12 @@
  *   one gone from the list is forgotten.
  * - **One not answered is read again later**, less and less often, and at once when the computer is
  *   next reached: the home refuses a read while two of the phone's are at work.
+ * - **All are let go of, and read again,** where the home says so (`forgotten`), and after ten
+ *   minutes without a link.
  */
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { Conversation, Finished, Home, Read } from "./home";
+import { useIsHidden } from "./hidden";
 import { oneLine } from "./said";
 
 /** What the phone has of a finished chat's last words: not yet read is nothing. */
@@ -77,6 +80,7 @@ export function useLastSaid(
   finished: readonly Finished[],
   conversation: Home["conversation"],
   reached: boolean,
+  forgotten?: number,
 ): {
   saidBy: (one: Finished) => LastSaid | undefined;
   /** Says whether a chat's row is in sight. */
@@ -88,6 +92,20 @@ export function useLastSaid(
   const has = useRef(new Map<string, LastSaid>());
   // Each one not answered: how often, and when it is read again.
   const failed = useRef(new Map<string, { times: number; again: number }>());
+
+  const isHidden = useIsHidden(reached);
+  // Which read may still be kept: one begun before all were let go of may not.
+  const life = useRef(0);
+  const forgottenAt = useRef(forgotten);
+  useEffect(() => {
+    if (!isHidden && forgottenAt.current === forgotten) return;
+    forgottenAt.current = forgotten;
+    life.current += 1;
+    has.current = new Map();
+    failed.current = new Map();
+    setAll(new Map());
+    next.current();
+  }, [isHidden, forgotten]);
 
   // The queue outlives a change of the list, so what it reads next is asked of the newest one.
   const now = useRef({ finished, conversation, reached });
@@ -127,11 +145,13 @@ export function useLastSaid(
       const one = nextRow();
       if (one === undefined) return;
       busy = true;
+      const begun = life.current;
       const got = await now.current.conversation(one.chat).then(lastIn, () => {
         return { is: "failed" } as const;
       });
       busy = false;
       if (left) return;
+      if (begun !== life.current) return void read();
       const key = keyOf(one);
       if (got.is === "failed") {
         const times = failed.current.get(key)?.times ?? 0;

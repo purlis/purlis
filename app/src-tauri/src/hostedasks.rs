@@ -21,8 +21,8 @@ use purlis_session_protocol::asks::{
 };
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MarkForAPhone, PhoneRead, PhoneScreen, PhoneSummary, ReadForAPhone, StartForAPhone,
-    WatchForAPhone,
+    FollowForAPhone, MarkForAPhone, PhoneConversation, PhoneRead, PhoneScreen, PhoneSummary,
+    ReadForAPhone, StartForAPhone, WatchForAPhone,
 };
 use purlis_session_protocol::session::{self, Answer, Command};
 
@@ -84,6 +84,18 @@ pub(crate) trait AsksHere: Send + Sync {
         send: &mut dyn FnMut(PhoneScreen) -> bool,
     ) {
         send(PhoneScreen::Gone {});
+    }
+
+    /// **Sends a phone the conversation of a chat it follows** (#10351), each batch masked, until
+    /// `following` is stopped or the host says nobody follows. A side that sends none says the chat
+    /// is gone.
+    fn send_a_phone(
+        &self,
+        _follow: &FollowForAPhone,
+        _following: &Arc<crate::phonefollows::Following>,
+        sends: &crate::phonefollows::Sends<'_>,
+    ) {
+        sends(PhoneConversation::Gone {}, Box::new(|_| {}));
     }
 
     /// **Keeps a phone's mark of an ask** in the project's seen or snooze record (#9757), a snooze
@@ -417,6 +429,20 @@ impl AsksInTheHost {
             None => {
                 send(PhoneScreen::Gone {});
             }
+        }
+    }
+
+    /// **Sends a phone the conversation the host asked this window for** (#10351), on the project's
+    /// own side ([`AsksHere::send_a_phone`]), until it is stopped.
+    pub(crate) fn send_a_phone(
+        &self,
+        follow: &FollowForAPhone,
+        following: &Arc<crate::phonefollows::Following>,
+        sends: &crate::phonefollows::Sends<'_>,
+    ) {
+        match self.here() {
+            Some(here) => here.send_a_phone(follow, following, sends),
+            None => sends(PhoneConversation::Gone {}, Box::new(|_| {})),
         }
     }
 

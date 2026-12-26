@@ -322,6 +322,62 @@ fn a_run_s_end_is_the_host_s_own_stop_first_and_then_its_exit_status() {
     );
 }
 
+/// V27b, #10269: a chat that ran on past the host that started it leaves no code to read. Its run
+/// is completed where its session said first that it was over for good, and failed otherwise, with
+/// the code recorded as lost either way.
+#[test]
+fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
+    use purlis_host::Record as _;
+    for (says_so, state) in [(true, "completed"), (false, "failed")] {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (log, root) = (a_log_in(logs.path()), project.path());
+        let recorder = log.recorder().unwrap();
+        recorder.lock().unwrap().knows(
+            root,
+            4,
+            crate::eventlog::RunOf {
+                chat: CHAT,
+                run: RUN,
+            },
+        );
+        if says_so {
+            let report = crate::hookwire::Report {
+                chat: 4,
+                event: crate::state::Event::SessionEnd,
+                conversation: crate::hookwire::Conversation::Unknown,
+                pid: None,
+                agent: None,
+                detail: crate::state::Detail {
+                    ending: crate::state::Ending::ForGood,
+                    ..Default::default()
+                },
+            };
+            let mut recorder = recorder.lock().unwrap();
+            recorder
+                .report(root, &report, crate::eventlog::Followed::No)
+                .unwrap();
+        }
+
+        log.ended(&purlis_host::Ended {
+            project_path: root,
+            number: 4,
+            exit: purlis_session_protocol::session::Exit::Signal(
+                crate::session::NOT_KNOWN.to_owned(),
+            ),
+            stopped: None,
+            watched: true,
+        });
+
+        let ended = crate::eventlog::read(logs.path())
+            .expect("the log reads")
+            .into_iter()
+            .find(|event| event.kind == "run.ended")
+            .expect("its run ended");
+        assert_eq!(ended.body["state"], state);
+        assert_eq!(ended.body["code"], "lost");
+    }
+}
+
 /// A skill change a terminal asked the host to audit (SK-11a, #6030).
 fn an_install_at_a_terminal() -> purlis_session_protocol::session::SkillChangeAudit {
     purlis_session_protocol::session::SkillChangeAudit {
@@ -499,6 +555,11 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             chat: "01J9CHAT000000000000000000",
             run: "01J9RUNN000000000000000000",
         },
+        PhoneEvent::Followed {
+            device,
+            chat: "01J9CHAT000000000000000000",
+            run: "01J9RUNN000000000000000000",
+        },
         PhoneEvent::NotPaired {
             why: NotPaired::WrongNumber,
             tried: 1,
@@ -526,6 +587,7 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             "phone.refused",
             "phone.removed",
             "phone.watched",
+            "phone.followed",
             "phone.not_paired",
             "phone.acted",
         ]
@@ -548,9 +610,11 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
     assert_eq!(said(6, "removed_by"), "terminal");
     assert_eq!(said(7, "on"), "01J9CHAT000000000000000000");
     assert_eq!(said(7, "run"), "01J9RUNN000000000000000000");
-    assert_eq!(said(8, "why"), "wrong_number");
+    assert_eq!(said(8, "on"), "01J9CHAT000000000000000000");
+    assert_eq!(said(8, "run"), "01J9RUNN000000000000000000");
+    assert_eq!(said(9, "why"), "wrong_number");
     // A chat the host cannot name is said to be one, and no id is made up for it.
-    assert_eq!(read[9].body["unnamed"], true);
-    assert_eq!(read[9].body["on"], serde_json::Value::Null);
+    assert_eq!(read[10].body["unnamed"], true);
+    assert_eq!(read[10].body["on"], serde_json::Value::Null);
     assert_eq!(read[2].body["unnamed"], false);
 }

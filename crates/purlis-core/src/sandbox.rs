@@ -1241,6 +1241,13 @@ impl Planted {
             reach: Reach::AndBelow,
         }
     }
+
+    /// Whether an npm package may ship this name, so that it is written in a `node_modules` on
+    /// Linux (#10344): any but a repository's own. No package brings a `.git`, and purlis runs
+    /// git itself, outside any sandbox.
+    pub(crate) fn is_shipped(&self) -> bool {
+        self.path != ".git" && !self.path.starts_with(".git/")
+    }
 }
 
 /// What a program run later, outside any sandbox, loads code or settings from (ADR 0067 §5,
@@ -2781,7 +2788,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     }
     // Under EVERY spelling of the config home, there or not (RN-5): which one is the home
     // is decided by which is there, so a chat that could make `purlis/` beside `charter/`
-    // would be writing the approvals charter reads next.
+    // would be writing the approvals charter reads next. The whole folder, so the records in it
+    // that say what a chat may do are denied with it, and none needs a line of its own:
+    // `forge-created-branches.jsonl` and `vouches.jsonl`, each held by a test in
+    // `a_chat_owns_only_a_branch_it_cut.rs`.
     if let Some(config_root) = config_root {
         let a_runner = machine.is_a_runner();
         for home in crate::machine::dirs_spelled(&config_root) {
@@ -4790,8 +4800,8 @@ impl Compiled {
         Self {
             level: Level::Floor,
             // And on Linux every project's cache home, which a chat at the floor is given none of:
-            // a chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            // a chat at the full sandbox may write a later-code name where cargo and npm
+            // unpack ([`caches::UNPACKED`]), and one at the floor would move it out (#10320).
             held: floor_held(root, machine, &writable)
                 .into_iter()
                 .chain(
@@ -5655,9 +5665,10 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            packages: seatbelt::packages_on(machine.os),
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
-                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
+                .map(|home| caches::UNPACKED.map(|dir| home.join(dir)))
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -6287,6 +6298,7 @@ impl Applied {
                     reached,
                     asks,
                     network: None,
+                    stands: None,
                 })
             })
             .transpose()
@@ -6342,6 +6354,7 @@ impl Applied {
                     reached,
                     asks: None,
                     network: None,
+                    stands: None,
                 },
             )
         }
@@ -6469,16 +6482,49 @@ impl Drop for Elsewhere {
 #[derive(Debug)]
 enum Folder {
     Own(tempfile::TempDir),
+    /// Made by a session host before this one, whose chat runs on here (#10269): removed as this
+    /// ends, as one made here is.
+    TakenOver(TakenOver),
     Theirs(PathBuf),
+}
+
+/// A folder this process did not make and removes.
+#[derive(Debug)]
+struct TakenOver(PathBuf);
+
+impl TakenOver {
+    /// The folder at `path`, where it is one still: never a link put there since.
+    fn at(path: PathBuf) -> std::io::Result<Self> {
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            Ok(Self(path))
+        } else {
+            Err(std::io::Error::other(format!(
+                "{} is not the folder this chat was given",
+                path.display()
+            )))
+        }
+    }
+}
+
+impl Drop for TakenOver {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Folder {
     fn path(&self) -> &Path {
         match self {
             Self::Own(dir) => dir.path(),
-            Self::Theirs(path) => path,
+            Self::TakenOver(TakenOver(path)) | Self::Theirs(path) => path,
         }
     }
+}
+
+/// The folders the chat `serving` is for has already, where a session host before this one
+/// started it.
+fn folders_it_has(serving: &egress::Serving) -> Option<egress::Folders> {
+    serving.stands.as_ref()?.folders.clone()
 }
 
 /// **A chat's board of live asks, as the window answers it** (#1666): [`asks::Asks`] beside a
@@ -6720,6 +6766,9 @@ impl Confinement {
 
     /// A proxy serving `serving` on a pair of ports of its own (#1664), and a new temp directory.
     pub fn serving(serving: egress::Serving) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let asks = serving.asks.clone();
         let proxy = egress::Proxy::serving(serving)?;
         let tmp = chattmp::Place::this().make()?;
@@ -6738,6 +6787,28 @@ impl Confinement {
             asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
             ssh,
             routed: None,
+            kept: None,
+            serving: None,
+        })
+    }
+
+    /// **A confinement whose chat runs already** (#10269), started by a session host before this
+    /// one: a proxy on the listeners it was given, and the `folders` it has. Nothing is written
+    /// in them: the chat may have put anything there since, and its ssh route names the port its
+    /// proxy still answers on. Refused where one of them is gone.
+    fn standing(serving: egress::Serving, folders: egress::Folders) -> std::io::Result<Self> {
+        let taken = |path: Option<PathBuf>| -> std::io::Result<Option<Folder>> {
+            path.map(|path| TakenOver::at(path).map(Folder::TakenOver))
+                .transpose()
+        };
+        let asks = serving.asks.clone();
+        let proxy = egress::Proxy::serving(serving)?;
+        Ok(Self {
+            proxy: Proxied::Here(Box::new(proxy)),
+            tmp: taken(folders.tmp)?,
+            asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
+            ssh: folders.ssh.map(tunnel::SshRoute::at),
+            routed: taken(folders.routed)?,
             kept: None,
             serving: None,
         })
@@ -6771,6 +6842,9 @@ impl Confinement {
     /// ends (#1667). Where it cannot be written, ssh reaches nothing, as before, and it is
     /// logged.
     pub fn proxy_only_routed(serving: egress::Serving, within: &Path) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let mut confinement = Self::proxy_only(serving)?;
         // The folder is kept where the route in it is not written: the file Claude Code reads
         // before each command goes there all the same ([`Applied::claude_env_folder`], #7935).
@@ -7192,6 +7266,18 @@ impl Form {
             Self::ClaudeCode(_) => {}
         }
     }
+
+    /// **Each of `projects` keeps its own later-code names held where it lies below a
+    /// `node_modules`** the chat writes (#10344, [`seatbelt::Own::projects`]). Claude Code's own
+    /// sandbox frees no name in one.
+    pub fn hold_projects(&mut self, projects: Vec<PathBuf>) {
+        match self {
+            Self::Codex(wrap) => wrap.projects = projects,
+            Self::Opencode(wrap) => wrap.projects = projects,
+            Self::ClaudeWrapped(wrap) => wrap.projects = projects,
+            Self::ClaudeCode(_) => {}
+        }
+    }
 }
 
 /// `compiled`, by `compile`, for a chat in the plane at `root` on `machine`, with every path
@@ -7216,7 +7302,9 @@ fn compile_checked(
         return Err(refused.placed_in(root));
     }
     let mut form = compile(compiled).map_err(NotStarted::Uncompilable)?;
-    form.hold_workspace_folders(workspace_folder_planes(root, compiled.level));
+    let known = known_projects(root);
+    form.hold_workspace_folders(workspace_folder_planes(&known, compiled.level));
+    form.hold_projects(known);
     // Held again only where the compiler added denials of its own (#2570): a harness whose own
     // sandbox holds the policy (Claude Code) denies exactly the neutral list, which the check
     // above has just held to this ground.
@@ -7233,16 +7321,33 @@ fn compile_checked(
 /// **The plane roots whose workspace folders a chat of the plane at `root` never makes, moves or
 /// removes** (#2046): its own, and at the floor, where it writes every folder, every plane this
 /// machine remembers (`machine.json`). A project this machine does not know keeps its
-/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]).
-fn workspace_folder_planes(root: &Path, level: Level) -> Vec<PathBuf> {
+/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]). `known` as
+/// [`known_projects`] gives them.
+fn workspace_folder_planes(known: &[PathBuf], level: Level) -> Vec<PathBuf> {
+    match level {
+        Level::Floor => known.to_vec(),
+        _ => known[..1].to_vec(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Projects this machine remembers beside those of its store, for this thread's test.
+    pub(crate) static KNOWN_HERE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The project at `root`, first, and every one this machine has open or remembers
+/// (`machine.json`).
+fn known_projects(root: &Path) -> Vec<PathBuf> {
     let mut planes = vec![root.to_path_buf()];
+    #[cfg(test)]
+    planes.extend(KNOWN_HERE.with(|known| known.borrow().clone()));
     // A store outside a fenced build's fence is no store of its own: nothing more is known.
     let store = crate::machine::config_root_unheld().filter(|config_root| {
         !cfg!(feature = "fenced") || crate::fence::inside(config_root, &crate::fence::fence())
     });
-    if level == Level::Floor
-        && let Some(config_root) = store
-    {
+    if let Some(config_root) = store {
         let store = crate::machine::read(&config_root).store;
         let known = store
             .recents
@@ -9665,6 +9770,8 @@ mod forge_moved_tests;
 mod forge_route_tests;
 #[cfg(all(test, unix))]
 mod git_held_tests;
+#[cfg(all(test, unix))]
+mod judging_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]

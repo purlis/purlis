@@ -39,8 +39,19 @@ say what it needs that is not built.
 | **An ask** | Inbox, a chat's conversation, a notification | Who asks (the path to the chat, its computer first with two or more), what would happen, the whole command, its risk, how long it lasts. **Deny** and **Allow once** at the bottom, **Reply instead…** under them |
 | **Settings** | the computer button at the top of both tabs | Each paired computer and whether it is reached, with **Remove pairing…** for each, then **Add a computer**; notifications, quiet on this phone, theme, the version |
 | **Add a computer** | Settings | The same three steps as Pairing, pushed over Settings, with Back. The computer it pairs joins the same lists |
-| **New chat** (proposed, not in the prototype, #9914) | the button at the end of the Chats bar, only where the computer says a project takes a start | **Project**, only where two or more take one, a line saying the computer picks the persona and harness, and the composer at the bottom. The chat takes the screen's place once the computer lists it, so Back goes to Chats |
+| **New chat** (not in the prototype; approved, and built in #10436) | the button at the end of the Chats bar, only where the computer says a project takes a start | **Project**, only where two or more take one, a line saying the computer picks the persona and harness, and the composer at the bottom. The chat takes the screen's place once the computer lists it, so Back goes to Chats. See [New chat](#new-chat-what-was-decided) |
 | **Pairing** | first start, or after the last pairing is removed | Three steps, Scan the code, the number to type on the computer, then Paired. **Try it with sample data** shows the app before pairing (#9773) |
+
+### New chat: what was decided
+
+The operator approved the New chat screen (#9914) as pictured in its pull request, and it merged in
+#10436 on 2026-12-25. With it they decided:
+
+- **Each phone may start twenty chats an hour.**
+- **A chat started from a phone always runs in the sandbox**, and so do the tasks it hands out.
+
+[The decision on starting a chat from a phone](adr/0135/2026-12-24-a-phone-starts-a-chat-on-its-first-message.md)
+has the rest of its rules.
 
 Two states hold on every screen:
 
@@ -279,6 +290,10 @@ Everything below holds only from two computers up.
   | secondary | 12 | 16 | Subheadline |
   | meta, label | 11 | 14 | Footnote |
 
+  **As built (2026-12-26)**, it stops at body 28 points, the first accessibility size and the
+  largest the stories hold the screens to; the larger ones are #9919's. The page itself never
+  zooms, so this is how a person reads larger words.
+
 - **One new role, the large title** (34 points at the default size, strong): the title of a
   tab's first screen. It is `font-size.xl` × 1.3, so it scales with the rest.
 - **At larger text sizes a row has two layouts, chosen, never wrapped into:**
@@ -310,7 +325,8 @@ Everything below holds only from two computers up.
   - swipe from the left edge: Back;
   - pull down on a list: read again from the computer;
   - on an Inbox row, swipe left: **Mark seen**; on an ask, swipe right: **Snooze** (#9757). The
-    row's long press opens the same actions as a menu;
+    row's long press opens the same actions as a menu. A snoozed ask can be snoozed for another
+    time. **Until tomorrow** is 09:00 the next day or, chosen before 05:00, 09:00 the same day;
   - long press on a chat row: a menu with Open, Mark seen, and Stop chat….
 - **No gesture answers an ask.** Allow is only ever on the ask's own screen, under its whole
   words, after the phone's unlock.

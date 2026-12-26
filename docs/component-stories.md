@@ -28,7 +28,9 @@ one leaves behind could reach the next: React Aria's input modality, which decid
 focused control draws its ring, is put back before each story (#5040), the engine's pointer goes
 to the window's far corner before each story, so a story hovers only what it points at (#5063), both
 in `app/.storybook/at-rest.setup.ts`, and the window's size is put back after a story that resized
-it (`inAWindow`, `cell.setup.ts`).
+it (`inAWindow`, `cell.setup.ts`). A story taller than the window is pictured whole where its
+component has `afterEach: picturedWhole`; without it, what is past the window comes out blank. It
+also takes away the hover a `userEvent.click` leaves, which WebKit draws on some runs only.
 
 ## The theme matrix
 
@@ -226,12 +228,14 @@ any form, must name that one (`tools/story-image.mjs`).
 
 **The stories run in shards**, as many as main's last good run says they need: a stories step
 past 8 minutes means more parts on the next run (`tools/story-shards.mjs`, #3040), and never
-fewer than three. Each browser's story files are split by Vitest's `--shard`, each
-part a job of its own, `stories (<browser> <part>/<parts>)`, so a part and the pictures it draws
-again stay well inside its time limit. Each shard's check carries the annotations of the stories
+fewer than three. Each browser's story files, in every cell, are split by `--shard` in the order
+of the file's path and then the cell's name (`app/.storybook/shards.ts`, #10491), each part a job
+of its own, `stories (<browser> <part>/<parts>)`, so a part and the pictures it draws again stay
+well inside its time limit. Each shard's check carries the annotations of the stories
 that failed in it. The `stories (Chromium and WebKit, axe, keyboard, screenshots)` check reads
-every shard's report: it fails when any shard failed or never reported, checks the baselines
-below, and keeps the one `story-baselines` artifact a pull request takes.
+every shard's report: it fails when any shard failed or never reported, or when a story file ran
+in a cell more than once or not at all, checks the baselines below, and keeps the one
+`story-baselines` artifact a pull request takes.
 
 **A baseline is drawn only by a pull request's `stories` run, and taken only on request.** To
 add or change one:

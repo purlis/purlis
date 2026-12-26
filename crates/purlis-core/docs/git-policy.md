@@ -238,6 +238,7 @@ call site.
 | `run_untimed` | a call that checks out a tree (`worktree add`, `merge`) |
 | `run_with_input`, `spawn_fed` | a verb fed on standard input (`--stdin`, `cat-file --batch`) |
 | `run_network` | a chat's brokered `clone`, `fetch`, and `publish` when it lands |
+| `fetch` | a `git fetch` of a clone, under `run_network`'s rules: ended after three minutes with nothing written, never for being slow |
 | `spawn_network` | a `clone` that is not a chat's, and the Git LFS upload before a push, under the same rule: its caller reads git as it runs (see below) |
 | `run_as_session` | the project-root guards, which ask what the session's own git would do |
 | `run_in_hook` | a read from inside a git hook, of the index the hook's command is using |

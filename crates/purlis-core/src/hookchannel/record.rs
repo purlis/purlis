@@ -126,6 +126,10 @@ impl purlis_host::Record for EventLog {
                 "phone.watched",
                 serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
             ),
+            PhoneEvent::Followed { device, chat, run } => (
+                "phone.followed",
+                serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
+            ),
             PhoneEvent::Removed { device, by } => (
                 "phone.removed",
                 serde_json::json!({"by": "person", "device": device, "removed_by": by.word()}),
@@ -194,7 +198,12 @@ impl purlis_host::Record for EventLog {
             session::Exit::Code(code) => crate::session::Exit::Code(*code),
             session::Exit::Signal(signal) => crate::session::Exit::Signal(signal.clone()),
         };
-        let (state, cause) = how_its_run_ended(ended.stopped.and_then(stop_by), &exit);
+        let session_ended = log
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_is_over(root, number);
+        let by = ended.stopped.and_then(stop_by);
+        let (state, cause) = how_its_run_ended_after(by, &exit, session_ended);
         its_run_ends(&log, root, number, state, cause);
         if ended.watched || ended.stopped.is_some() {
             return;
@@ -257,18 +266,32 @@ fn stop_by(stopped: purlis_host::Stopped) -> Option<StopBy> {
 /// code says; otherwise code 0 is `completed` and anything else, a signal included, `failed`,
 /// for `exited`.
 pub fn how_its_run_ended(by: Option<StopBy>, exit: &crate::session::Exit) -> (RunState, Cause) {
+    how_its_run_ended_after(by, exit, false)
+}
+
+/// [`how_its_run_ended`], knowing whether its session said first that it was over for good
+/// (`session_ended`). **One whose code is lost**, as a program's is that ran on past the host that
+/// started it (#10269), is `completed` only where it did, and `failed` otherwise (V27b).
+fn how_its_run_ended_after(
+    by: Option<StopBy>,
+    exit: &crate::session::Exit,
+    session_ended: bool,
+) -> (RunState, Cause) {
     if let Some(by) = by {
         return (RunState::Stopped, Cause::Stop(by));
     }
     let exit = match exit {
+        lost if lost.not_known() => Exit::Lost { session_ended },
         crate::session::Exit::Code(code) => i32::try_from(*code).map_or(Exit::Signal, Exit::Code),
         // A signal leaves no code behind, and it is not a clean end.
         crate::session::Exit::Signal(_) => Exit::Signal,
     };
-    let state = if exit == Exit::Code(0) {
-        RunState::Completed
-    } else {
-        RunState::Failed
+    let state = match exit {
+        Exit::Code(0)
+        | Exit::Lost {
+            session_ended: true,
+        } => RunState::Completed,
+        Exit::Code(_) | Exit::Signal | Exit::Lost { .. } => RunState::Failed,
     };
     (state, Cause::Exited(exit))
 }

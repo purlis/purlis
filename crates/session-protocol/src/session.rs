@@ -865,9 +865,25 @@ use crate::view::{Limits, Views};
 /// ([`Pushed::StartForAPhone`], [`STARTS_FOR_PHONES`]). The window picks the persona, the harness
 /// and the folder, starts the chat by the gates its own starts pass, and answers with its number
 /// ([`Command::PhoneStarted`]), on its next link where the first ended. A host with no such window refuses the phone's start.
+///
+/// 1.127 has a chat's conversation followed for a phone (#10351, ADR 0135): the host pushes the
+/// follow, with the cursor the phone goes on from, to a window's link of 1.127 or later that holds
+/// the chat's project ([`Pushed::FollowForAPhone`], [`FOLLOWS_CONVERSATIONS`]), which sends one
+/// batch of masked entries at a time ([`Command::PhoneConversation`]), each answered once the
+/// phone's link took it, and the host says when the phone follows no more
+/// ([`Pushed::UnfollowForAPhone`]). A window that learns a value to mask says so
+/// ([`Command::ForgetPhoneConversations`]), and every phone lets go of the conversations it keeps. A
+/// message from a phone names its action ([`crate::phones::MessageToDeliver::action`]). A window
+/// before 1.127 is pushed no follow, and its phone reads by page.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 126,
+    minor: 127,
+};
+
+/// The version whose window follows a chat's conversation for a phone (#10351).
+pub const FOLLOWS_CONVERSATIONS: Version = Version {
+    major: 1,
+    minor: 127,
 };
 
 /// The version whose window starts a chat a phone asks for (#9914).
@@ -1445,10 +1461,13 @@ pub const OUT_OF_TIME: &str = "out_of_time";
 /// A based send of code names a base the runner does not hold (1.109, #9345): a commit its
 /// bundle needs is not there, or one is and the objects under it are not
 /// ([`RefusalData::reason`], [`RefusalReason::Prerequisite`] or [`RefusalReason::Objects`]), told by
-/// the commits it names ([`RefusalData::oids`]). The one refusal a send made again whole mends.
+/// the commits it names ([`RefusalData::oids`]). So is a commit a ref names that no bundle carried,
+/// where the runner does not hold it with its history (#10463). The one refusal a send made again
+/// whole mends.
 pub const MISSING_BASE: &str = "missing_base";
 
-/// No phone watches the screen a window shows any more ([`Command::PhoneScreen`], 1.124, #9918).
+/// No phone watches the screen a window shows any more ([`Command::PhoneScreen`], 1.124, #9918),
+/// or follows the conversation it sends ([`Command::PhoneConversation`], 1.127, #10351).
 pub const NOT_WATCHED: &str = "not_watched";
 
 /// A relaying host's link to the other host is down, and it is linking again (1.109, #9345):
@@ -1598,6 +1617,18 @@ pub enum Command {
         watch: u64,
         screen: crate::phones::PhoneScreen,
     },
+    /// **What moved in the conversation a phone follows** ([`Pushed::FollowForAPhone`], 1.127,
+    /// #10351), one batch at a time: answered [`Answer::Done`] once the phone's link has taken it or
+    /// another took its place, and at once where it says that nothing moved. Refused with
+    /// [`NOT_WATCHED`] where no phone follows it any more, so the window sends no more.
+    PhoneConversation {
+        follow: u64,
+        shown: crate::phones::PhoneConversation,
+    },
+    /// **This window learned a value to mask** (1.127, #10351): what phones were sent of
+    /// conversations before may show it, so each lets go of those it keeps. Answered
+    /// [`Answer::Done`].
+    ForgetPhoneConversations {},
     /// **The window kept, or could not keep, the phone's mark the host handed it** as `question`
     /// ([`Pushed::MarkForAPhone`], 1.120, #9757): [`AskOutcome::Done`] once it is in the project's
     /// records. Answered [`Answer::Done`], also where nobody waits for it any more.
@@ -4165,7 +4196,7 @@ pub enum RefusalReason {
     HostKeyChanged,
     /// [`LINK_STOPPED`]: the runner's machine answers and refuses.
     Refused,
-    /// [`MISSING_BASE`]: a commit the bundle needs is not held.
+    /// [`MISSING_BASE`]: a commit the send needs is not held, or not with its history.
     Prerequisite,
     /// [`MISSING_BASE`]: the commits the bundle needs are held, the objects under them are not.
     Objects,
@@ -4383,6 +4414,16 @@ pub enum Pushed {
     UnwatchForAPhone {
         watch: u64,
     },
+    /// **Follow this chat's conversation for a phone** (1.127, #10351): pushed to a window's link
+    /// that holds the chat's project, which masks what moves and sends it
+    /// ([`Command::PhoneConversation`]). This machine's own host's word alone, as
+    /// [`Pushed::CarryAnswer`] is.
+    FollowForAPhone(crate::phones::FollowForAPhone),
+    /// **No phone follows `follow` any more** (1.127, #10351): pushed to the link the follow was. As
+    /// [`Pushed::FollowForAPhone`], this machine's own host's word alone.
+    UnfollowForAPhone {
+        follow: u64,
+    },
     /// **Keep this mark a phone made** (1.120, #9757): pushed to a window's link that holds the
     /// ask's project, which notes it in the project's seen or snooze record and says so
     /// ([`Command::PhoneMarked`]). This machine's own host's word alone, as
@@ -4549,6 +4590,8 @@ wire_words!(Command {
     PhoneSummary => "phone_summary",
     PhoneRead => "phone_read",
     PhoneScreen => "phone_screen",
+    PhoneConversation => "phone_conversation",
+    ForgetPhoneConversations => "forget_phone_conversations",
     PhoneMarked => "phone_marked",
     PhoneStarted => "phone_started",
     FollowAsks => "follow_asks",
@@ -4658,6 +4701,8 @@ impl Command {
             | Command::PhoneSummary { .. }
             | Command::PhoneRead { .. }
             | Command::PhoneScreen { .. }
+            | Command::PhoneConversation { .. }
+            | Command::ForgetPhoneConversations {}
             | Command::PhoneMarked { .. }
             | Command::PhoneStarted { .. } => Power::HoldAsks,
             Command::FollowAsks { .. } => Power::FollowAsks,
@@ -4777,6 +4822,8 @@ impl Pushed {
             | Pushed::ReadForAPhone(_)
             | Pushed::WatchForAPhone(_)
             | Pushed::UnwatchForAPhone { .. }
+            | Pushed::FollowForAPhone(_)
+            | Pushed::UnfollowForAPhone { .. }
             | Pushed::MarkForAPhone(_)
             | Pushed::StartForAPhone(_) => Some(Power::HoldAsks),
             Pushed::PhonesChanged {} | Pushed::AtAPhone { .. } => Some(Power::Phones),
@@ -4871,6 +4918,8 @@ wire_words!(Pushed {
     ReadForAPhone => "read_for_a_phone",
     WatchForAPhone => "watch_for_a_phone",
     UnwatchForAPhone => "unwatch_for_a_phone",
+    FollowForAPhone => "follow_for_a_phone",
+    UnfollowForAPhone => "unfollow_for_a_phone",
     MarkForAPhone => "mark_for_a_phone",
     StartForAPhone => "start_for_a_phone",
     PhonesChanged => "phones_changed",
@@ -5314,6 +5363,9 @@ impl Lane {
             | Command::PhoneStarted { .. }
             // Nor the screen a phone watches (1.124).
             | Command::PhoneScreen { .. }
+            // Nor a batch a phone's link has not taken, which holds up nothing else (1.127).
+            | Command::PhoneConversation { .. }
+            | Command::ForgetPhoneConversations {}
             // A read, and what waits for no other command (1.116).
             | Command::Phones
             | Command::RemovePhone { .. }
@@ -5999,6 +6051,23 @@ impl Client {
         screen: crate::phones::PhoneScreen,
     ) -> Result<(), CallError> {
         self.done(Command::PhoneScreen { watch, screen }).await
+    }
+
+    /// **Sends the phone that follows `follow` what moved** (1.127, #10351): answered once its link
+    /// took it, so the next is made then.
+    pub async fn phone_conversation(
+        &self,
+        follow: u64,
+        shown: crate::phones::PhoneConversation,
+    ) -> Result<(), CallError> {
+        self.done(Command::PhoneConversation { follow, shown })
+            .await
+    }
+
+    /// **Has every phone let go of the conversations it keeps** (1.127, #10351): this window learned
+    /// a value to mask.
+    pub async fn forget_phone_conversations(&self) -> Result<(), CallError> {
+        self.done(Command::ForgetPhoneConversations {}).await
     }
 
     /// **Says how the phone's mark the host handed this window ended** as `question` (1.120,
@@ -7216,6 +7285,8 @@ impl Subscribed {
                 | Pushed::ReadForAPhone(_)
                 | Pushed::WatchForAPhone(_)
                 | Pushed::UnwatchForAPhone { .. }
+                | Pushed::FollowForAPhone(_)
+                | Pushed::UnfollowForAPhone { .. }
                 | Pushed::MarkForAPhone(_)
                 | Pushed::StartForAPhone(_)
                 | Pushed::PhonesChanged {}

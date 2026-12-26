@@ -350,3 +350,25 @@ fn a_route_that_names_a_docker_socket_is_no_native_host() {
     let route = Route::parse("ssh://build-box/var/run/docker.sock").unwrap();
     assert!(HostPool::new("box", route, a_host_key()).is_err());
 }
+
+/// #10265: the machine is reached at another address, and only that changes. A runner that is not
+/// the pool's any more changes nothing.
+#[test]
+fn a_native_host_is_reached_another_way_and_keeps_its_runner_and_profiles() {
+    crate::unsteered!();
+    let config = tempfile::tempdir().unwrap();
+    let (mut pool, kept) = (a_pool("box"), a_runner("box"));
+    pool.profiles = Some(vec!["work".into()]);
+    keep(config.path(), &pool, &kept).unwrap();
+    let route = Route::parse("ssh://ada@10.0.0.7").unwrap();
+    let moved = a_pool("box").reached_by(route, a_host_key()).unwrap();
+
+    assert!(reach_at(config.path(), &moved, &a_runner("box")).is_err());
+    assert_eq!(host_pools(config.path()).unwrap(), [pool]);
+
+    reach_at(config.path(), &moved, &kept).unwrap();
+    let read = host_pools(config.path()).unwrap().remove(0);
+    assert_eq!(read.route().spelled(), "ssh://ada@10.0.0.7");
+    assert_eq!(read.profiles(), Some(["work".to_owned()].as_slice()));
+    assert_eq!(host_runners(config.path()).unwrap(), [kept]);
+}

@@ -30,10 +30,14 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+mod index;
+
 /// A profile, read.
 #[derive(Debug, Clone)]
 pub struct Profile {
     rules: Vec<Rule>,
+    /// The same rules, as [`Self::allows`] reads them.
+    index: index::Index,
 }
 
 /// Why a profile could not be read: the construct and where it was.
@@ -295,16 +299,20 @@ impl Profile {
                 filters,
             });
         }
-        Ok(Profile { rules })
+        let index = index::Index::of(&rules);
+        Ok(Profile { rules, index })
     }
 
     /// Whether `op` is allowed: the last rule that matches it decides, and none refuses it.
     pub fn allows(&self, op: &Op<'_>) -> bool {
-        let name = match op {
-            Op::File { what, .. } => what.name(),
-            Op::Connect(_) => "network-outbound",
-            Op::BindUnix(_) => "network-bind",
-        };
+        self.index.allows(operation(op), op)
+    }
+
+    /// [`Self::allows`], each rule read in turn: the plain statement of what a profile means,
+    /// which the tests hold the indexed judging to (#10414). Too slow to judge a chat by.
+    #[doc(hidden)]
+    pub fn allows_in_turn(&self, op: &Op<'_>) -> bool {
+        let name = operation(op);
         let mut allowed = false;
         for rule in &self.rules {
             if !rule.ops.iter().any(|it| names(it, name)) {
@@ -320,10 +328,11 @@ impl Profile {
 
     /// **Whether what is at `from` may be moved whole to `to`**, as far as the names held at any
     /// depth go (#10320). A move is judged by the entry's own two names, and a folder brings what
-    /// it holds with it. So where a rule holds a name everywhere but in one folder (`require-all`
-    /// of a `regex` and a `require-not` of a `subpath`: where cargo unpacks, and a folder a person
-    /// lifted at the floor), nothing is moved across that folder's edge. A file neither, since
-    /// another chat may put a folder at its name between the judging and the move.
+    /// it holds with it. So where a rule holds a name everywhere but in some folders (`require-all`
+    /// of a `regex` and a `require-not` of a `subpath`: where cargo and npm unpack, and a folder a
+    /// person lifted at the floor; or of a `regex`: every `node_modules`, #10344), nothing is moved
+    /// across the edge of one. A file neither, since another chat may put a folder at its name
+    /// between the judging and the move.
     pub fn may_move(&self, from: &Path, to: &Path) -> bool {
         let held = self.rules.iter().filter(|rule| !rule.allow);
         !held.flat_map(|rule| &rule.filters).any(|filter| {
@@ -332,10 +341,14 @@ impl Profile {
             };
             all.iter().any(|it| matches!(it, Filter::Regex(_)))
                 && all.iter().any(|it| match it {
-                    Filter::Not(not) => matches!(
-                        &**not,
-                        Filter::Subpath(free) if from.starts_with(free) != to.starts_with(free)
-                    ),
+                    Filter::Not(free) => match &**free {
+                        Filter::Subpath(free) => from.starts_with(free) != to.starts_with(free),
+                        Filter::Regex(free) => {
+                            free.is_match(&from.to_string_lossy())
+                                != free.is_match(&to.to_string_lossy())
+                        }
+                        _ => false,
+                    },
                     _ => false,
                 })
         })
@@ -448,6 +461,15 @@ impl Profile {
             }
         }
         reach
+    }
+}
+
+/// Seatbelt's word for `op`.
+fn operation(op: &Op<'_>) -> &'static str {
+    match op {
+        Op::File { what, .. } => what.name(),
+        Op::Connect(_) => "network-outbound",
+        Op::BindUnix(_) => "network-bind",
     }
 }
 
@@ -778,3 +800,6 @@ impl<'a> Parser<'a> {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod judging_tests;

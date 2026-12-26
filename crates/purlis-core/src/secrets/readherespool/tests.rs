@@ -656,6 +656,31 @@ fn a_starts_number_is_kept_in_its_record_and_told_as_its_folder_is_looked_at() {
     assert_eq!(started_as(&project.keys, name), StartedAs::Unknown);
 }
 
+/// The app's lock is on a file of its own: a read, a chat's end and the clean-up as a project opens
+/// each go on while another holds the project's folder.
+#[test]
+fn a_lock_on_the_projects_folder_holds_up_no_read_and_no_clean_up() {
+    let project = project();
+    append(&project.sevens, &project.seven, &read(7, &["TOKEN"])).unwrap();
+    let folder = std::fs::File::open(&project.project).unwrap();
+    folder.try_lock().unwrap();
+    assert_eq!(drained(&project).1.claims, 1);
+    ended(&project.project, &project.keys, SEVEN, &mut |_| {}).unwrap();
+    assert!(!project.sevens.exists());
+    left_behind(&project.project, &project.keys, &|_, _| true).unwrap();
+}
+
+/// One read at a time still: a second is refused while the first holds the app's own file.
+#[test]
+fn a_read_waits_for_another_read_and_then_gives_up() {
+    let project = project();
+    let first = held(&project.project, &project.keys).unwrap().unwrap();
+    let second = drain(&project.project, &project.keys, &mut |_| {});
+    assert_eq!(second.unwrap_err().kind(), io::ErrorKind::TimedOut);
+    drop(first);
+    drain(&project.project, &project.keys, &mut |_| {}).unwrap();
+}
+
 /// #10395: names that are no chat's take no chat's place, however many there are and wherever the disk
 /// lists them: a chat's line is read, and its folder found and taken, among more than one read lists.
 #[test]

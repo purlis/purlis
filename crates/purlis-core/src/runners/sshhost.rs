@@ -75,6 +75,14 @@ impl HostPool {
         &self.host_key
     }
 
+    /// The same pool on the machine at `route`, which must show `host_key` (#10265).
+    pub fn reached_by(&self, route: Route, host_key: HostKey) -> Result<HostPool, Refused> {
+        Ok(HostPool {
+            profiles: self.profiles.clone(),
+            ..HostPool::new(&self.name, route, host_key)?
+        })
+    }
+
     /// A digest of what defines it for a standing yes (#10267): its name, the machine and as whom,
     /// and the host key confirmed for it. Its profiles are no part of where a value goes.
     #[must_use]
@@ -316,6 +324,24 @@ pub fn keep_host_locked(
     }
     held.hosts.push(pool.clone());
     held.host_runners.push(kept.clone());
+    write(config_root, &held)
+}
+
+/// **Has the native SSH host `pool` reached as it says from now on** (#10265): its route and host
+/// key alone change. The caller has shown that the machine there answers as `kept`; refused, with
+/// nothing changed, where the pool is gone or its runner is another by now.
+pub fn reach_at(config_root: &Path, pool: &HostPool, kept: &HostKept) -> Result<(), Refused> {
+    let _locked = super::lock(config_root);
+    let mut held = load(config_root)?;
+    let runs = held.host_runners.iter().any(|one| one == kept);
+    let at = held.hosts.iter().position(|one| one.name == pool.name);
+    let Some(at) = at.filter(|_| runs && kept.name == pool.name) else {
+        return Err(Refused::Other(format!(
+            "pool {} was removed or added again meanwhile, so nothing was changed",
+            pool.name
+        )));
+    };
+    held.hosts[at] = held.hosts[at].reached_by(pool.route.clone(), pool.host_key.clone())?;
     write(config_root, &held)
 }
 

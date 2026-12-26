@@ -10,7 +10,7 @@
 //! - **Refused** ([`refused`]), each with the error a program can take in its stride: every
 //!   call of the x32 ABI; a change of a file's owner or extended attributes; datagram, raw and packet sockets, and a stream socket of any family but unix, IPv4, IPv6
 //!   and the kernel's own routing table; TCP Fast Open, which connects without `connect`;
-//!   io_uring and `openat2`, whose arguments a filter cannot read; the kernel's key store;
+//!   io_uring, whose arguments a filter cannot read; the kernel's key store;
 //!   opening a file by handle; and a seccomp listener of the chat's own, which would take the
 //!   supervisor's calls.
 //! - **A chat's signals** ([`signal_calls`], [`owners_refused`]), handed over or refused only where
@@ -44,6 +44,7 @@ const SOCK_PACKET: i32 = 10;
 pub(super) fn supervised_calls() -> Vec<i64> {
     let mut calls = vec![
         libc::SYS_openat,
+        libc::SYS_openat2,
         libc::SYS_mkdirat,
         libc::SYS_mknodat,
         libc::SYS_renameat2,
@@ -118,7 +119,8 @@ fn when(conditions: Vec<(u8, Cmp, u64)>) -> Result<SeccompRule, String> {
 /// The filter that hands each supervised call to the supervisor, as `libc`'s filter type.
 ///
 /// A path-only open (`O_PATH`) is the kernel's, under the chat's own Landlock layer; what is
-/// done through its descriptor later is supervised.
+/// done through its descriptor later is supervised. `openat2` keeps its flags in memory, so each is
+/// handed over, a path-only one too (`supervisor::openat2`).
 ///
 /// `signals` hands over each of [`SIGNAL_CALLS`] too, and naming who a descriptor's signals go
 /// to (`fcntl` with `F_SETOWN`).
@@ -399,7 +401,7 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
         SeccompAction::Errno(u32::try_from(libc::EACCES).unwrap_or(13)),
     )?);
 
-    // Calls whose arguments live in memory a filter cannot read, so none is supervised:
+    // Calls whose arguments live in memory a filter cannot read, and are not supervised:
     // programs fall back to the calls that are.
     let mut nosys = BTreeMap::new();
     #[cfg(target_arch = "x86_64")]
@@ -410,7 +412,6 @@ pub(super) fn refused() -> Result<Vec<BpfProgram>, String> {
     // (#10268); `clone` cannot, and is what libraries go on to.
     for call in [
         libc::SYS_clone3,
-        libc::SYS_openat2,
         libc::SYS_io_uring_setup,
         libc::SYS_io_uring_enter,
         libc::SYS_io_uring_register,
