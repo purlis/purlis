@@ -9380,6 +9380,17 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   neither reads nor writes (V63).
 - **Git:** gitignored, with the rest of the state folder.
 
+### `app/spool/read-here.lock`
+- **Format:** an empty file, mode 0600, opened through no link, used with `flock(LOCK_EX)`, waited on at
+  most 2 s.
+- **Status:** **internal** — held by the app for each read and each clean-up of the project's read-here
+  folders, so a line is handed on once. The folders themselves are never locked. A read that does not get
+  it leaves every line for the next.
+- **Tier:** Clone state, transient — empty; deleting it while the app is closed costs nothing.
+- **Written by:** `secrets::readherespool::drain`, `ended` and `left_behind`, through `filelock::beside_as`.
+  Only in a project's own hook spool, which a sandboxed chat neither reads nor writes (V63).
+- **Git:** gitignored, with the rest of the state folder.
+
 ### Top-level markers, gates and ledgers
 
 ### `chat-turns/<chat>`
