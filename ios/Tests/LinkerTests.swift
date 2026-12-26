@@ -599,6 +599,48 @@ final class LinkerTests: XCTestCase {
         XCTAssertEqual(linker.said.snapshot, "{}")
     }
 
+    /// The page was waiting for more as the app left the front, so it asks for nothing on its return:
+    /// what was let go of is made good all the same.
+    func testAPageThatWaitedThroughTooManyBatchesBehindIsFollowedAfreshInFront() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let follow = await linker.converse(chat: "c1", since: nil)
+        _ = await linker.nextOf(follow: follow, after: 0)
+        var heard: [String?]?
+        let waits = Task { heard = kinds(await linker.nextOf(follow: follow, after: 1)) }
+        for _ in 0..<20 { await Task.yield() }
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        move(linker, times: Linker.Conversation.most + 1)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNil(heard, "the page was told behind")
+
+        phone.comesBack()
+        for _ in 0..<20 { await Task.yield() }
+        // This computer has yet to show the chat, so a follow asked for anew is refused.
+        XCTAssertEqual(heard, ["refused"], "the conversation was not followed afresh")
+        await linker.unfollow(follow)
+        await waits.value
+    }
+
+    func testAConversationLeftBehindIsUnfollowedOnlyInFront() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let follow = await linker.converse(chat: "c1", since: nil)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        var isLeft = false
+        let leaves = Task {
+            await linker.unfollow(follow)
+            isLeft = true
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(isLeft, "the computer was told behind")
+        phone.comesBack()
+        await leaves.value
+        XCTAssertTrue(isLeft)
+    }
+
     func testThePageIsToldAtOnceThatALinkKeptBehindWasLost() async throws {
         let phone = Phone()
         let linker = try linked(on: phone)
