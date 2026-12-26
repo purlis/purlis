@@ -150,6 +150,16 @@ env:
   # try up to 10 s, so 10 tries ride out about a minute of a dead resolver; a run with a network
   # that works never waits on it.
   CARGO_NET_RETRY: "10"
+  # git gives up on a transfer under 100 kB/s for 150 seconds, in every step, so `actions/checkout`
+  # tries again (it tries 3 times) on a new connection. GitHub sometimes stalls partway through a
+  # fetch, and git's own default waits for ever: on 2026-12-26, 16 of 4,550 checkouts took 5 to 64
+  # minutes where the median took 74 s. Three of them held a job of `rust (fmt, clippy, test)` to
+  # its 45-minute limit, and the queue dropped #10481, #10480 and #10545 for it. One that broke off
+  # by itself after 62 minutes was tried again and took 66 s. 99 in 100 checkouts end inside 135 s,
+  # so 150 rarely cuts a healthy one short, and then costs it a retry. `stories.yml` and `docs.yml`
+  # set the same.
+  GIT_HTTP_LOW_SPEED_LIMIT: "100000"
+  GIT_HTTP_LOW_SPEED_TIME: "150"
 
 # **Every job that runs on a push to main has chosen what its red means (#4471).** `ci` ending
 # `failure` on main stops both `release.yml` and `tools/land.mjs`, whichever job did it. So a job
