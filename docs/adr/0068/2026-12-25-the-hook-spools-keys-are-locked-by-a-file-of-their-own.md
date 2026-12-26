@@ -8,8 +8,8 @@
 - **A build before this one locks the directory, and may run beside this one for a while**: a session
   host outlives its window, and an update can leave an older window with a newer host. So the
   directory's lock is tried too, for at most 250 ms, and held where it is free.
-  Where an older build's drain still holds the directory's lock after the 250 ms, both drains run at
-  once, and a line both read can be handed on twice.
+  A drain writes into the machine's event log, which one process at a time can open, so two builds do
+  not drain at once.
 - **Each write is a merge with what the file holds then.** A key another build added is kept, the
   higher message number stands, and a number either build handed on is handed on. A key this write
   drops stays dropped. What is left is the short time between the read and the replace, which an

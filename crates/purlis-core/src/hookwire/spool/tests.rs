@@ -1931,6 +1931,43 @@ fn a_lock_on_a_folder_of_the_spool_holds_up_no_key_no_drain_and_no_chats_end() {
     drain_at_open(&spool, &[5], &mut |_| Ok(())).expect("the drain at an open");
 }
 
+/// A drain writes into the machine's event log, which one process at a time can open. A host with
+/// none, at a project's open and at a chat's end, hands no line on and leaves each line's file as
+/// it is.
+#[test]
+fn a_host_with_no_event_log_reads_no_line_and_leaves_the_files() {
+    use crate::hookchannel::{drain_at_open, spool_ended};
+    let dir = tempfile::tempdir().expect("a directory");
+    let socket = dir.path().join(".charter/app/hooks.sock");
+    let spool = dir_for(&socket);
+    let token = issued(&spool, 4);
+    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
+    append(&spool, 4, &token, &call(4, "b")).expect("spooled");
+    let files = || {
+        names(&spool, 4)
+            .into_iter()
+            .map(|name| {
+                let bytes = std::fs::read(folder_for(&spool, 4).join(&name)).expect("a file");
+                (name, bytes)
+            })
+            .collect::<Vec<_>>()
+    };
+    let before = files();
+    assert_eq!(before.len(), 2);
+
+    drain_at_open(&socket, dir.path(), None);
+
+    assert_eq!(files(), before, "at the open");
+    let held = read_keys(&spool).expect("the keys");
+    assert_eq!(held.keys.len(), 1, "its key is kept while its lines wait");
+    assert_eq!(held.keys[0].drained, 0, "nothing was handed on");
+
+    spool_ended(&socket, dir.path(), None, 4);
+
+    assert_eq!(files(), before, "at the chat's end");
+    assert!(kept(&spool).is_empty(), "the chat ended, so its key went");
+}
+
 /// An older build is still kept out where the folder's lock is free: it is held while the keys are.
 #[test]
 fn the_folders_lock_is_held_with_the_keys_where_it_is_free() {
