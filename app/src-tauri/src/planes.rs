@@ -2200,7 +2200,9 @@ impl Held {
         self.merge_holds.forget(session);
         self.held_acts.forget(session);
         // And its refusals whose only way out was a press in the window (R-328).
-        purlis_core::windowonly::forget(self.root(), session);
+        // A push ask nobody had answered is told to its asking chat, or to the person (#10507).
+        let lost = purlis_core::windowonly::forget(self.root(), session);
+        crate::chatpush::lost_with_its_chat(self, session, &lost);
         // What its runner's commands wait on goes with it (#2047).
         self.pool_tools.forget(session);
         // And what it waits on or declined of a vault (#5068).
@@ -3031,6 +3033,8 @@ impl Held {
         self.runner_dispatches.followed(session, started);
         // And the vault values its commands told this window of (#9917).
         self.values_told.followed(session, started);
+        // And its push asks still wait, with what the person kept blocked for it (#10507).
+        purlis_core::windowonly::followed(&self.root, session, started);
     }
 
     /// A chat `session` handed work to, shown as `from`, has reported back to it, and the

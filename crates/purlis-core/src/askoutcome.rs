@@ -422,6 +422,17 @@ pub struct Outcome {
     pub answer: Answer,
 }
 
+impl Answer {
+    /// **Whether it says an ask was lost, which nobody answered** (#8265, #10507): kept for the
+    /// chat's next turn, and no turn is started for it.
+    pub fn is_a_loss(&self) -> bool {
+        matches!(
+            self,
+            Self::LostInRestart | Self::LostWithItsChat | Self::NotRead
+        )
+    }
+}
+
 impl Outcome {
     /// An Allow of a sandbox grant of `what` at `level`.
     pub fn allowed(

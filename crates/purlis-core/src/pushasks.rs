@@ -14,13 +14,19 @@
 //! **A file that can't be read is an error here, never an empty one**: the asks it held are lost,
 //! and the chats are told so.
 
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
 
 use crate::windowonly::Control;
 
 /// The folder under purlis's data home.
 pub const DIR: &str = "push-asks";
+
+/// The version of the file.
+const V: u32 = 1;
+
+/// The most bytes a project's file is read to: thousands of asks.
+const MOST_BYTES: u64 = 4 * 1024 * 1024;
 
 /// **Where the push asks are kept on `machine`**: [`DIR`] in purlis's data home.
 pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
@@ -92,6 +98,16 @@ pub struct Kept {
     pub kept_blocked: Vec<Push>,
 }
 
+/// The file, as written.
+#[derive(serde::Serialize, serde::Deserialize)]
+struct File {
+    v: u32,
+    #[serde(default)]
+    waiting: Vec<Waiting>,
+    #[serde(default)]
+    kept_blocked: Vec<Push>,
+}
+
 /// **The push asks in a folder**, a file per project: nothing is made on disk until one is
 /// raised.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,13 +138,50 @@ impl Store {
 
     /// **What the project at `root` keeps**: nothing where there is no file, and why where there
     /// is one this build can't read.
-    pub fn read(&self, _root: &Path) -> io::Result<Kept> {
-        Ok(Kept::default())
+    pub fn read(&self, root: &Path) -> io::Result<Kept> {
+        let file = match std::fs::File::open(self.file(root)) {
+            Ok(file) => file,
+            Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Kept::default()),
+            Err(why) => return Err(why),
+        };
+        let mut text = Vec::new();
+        file.take(MOST_BYTES + 1).read_to_end(&mut text)?;
+        if text.len() as u64 > MOST_BYTES {
+            return Err(io::Error::other("the file is too large"));
+        }
+        let file: File = serde_json::from_slice(&text)?;
+        if file.v != V {
+            return Err(io::Error::other(format!("it is of version {}", file.v)));
+        }
+        Ok(Kept {
+            waiting: file.waiting,
+            kept_blocked: file.kept_blocked,
+        })
     }
 
     /// Keeps `kept` as all the project at `root` keeps; the file goes where that is nothing.
-    pub fn write(&self, _root: &Path, _kept: &Kept) -> io::Result<()> {
-        Ok(())
+    pub fn write(&self, root: &Path, kept: &Kept) -> io::Result<()> {
+        let file = self.file(root);
+        if *kept == Kept::default() {
+            return match std::fs::remove_file(&file) {
+                Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+                _ => Ok(()),
+            };
+        }
+        crate::rewrite::create_dir_all(&self.dir)?;
+        let _held = crate::rewrite::Lock::bounded(&self.dir)?;
+        let text = serde_json::to_string(&File {
+            v: V,
+            waiting: kept.waiting.clone(),
+            kept_blocked: kept.kept_blocked.clone(),
+        })
+        .map_err(io::Error::other)?;
+        crate::rewrite::replace(
+            &self.dir,
+            &file,
+            text.as_bytes(),
+            crate::rewrite::Mode::Private,
+        )
     }
 }
 
