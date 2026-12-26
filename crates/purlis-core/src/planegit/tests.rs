@@ -678,7 +678,11 @@ impl Fixture {
 fn a_secret_in_any_staged_file_stops_the_save_and_names_its_path_and_line() {
     // A save commits and pushes every file it stages, so every one of them is asked: a todo,
     // a persona definition, a session record, the plane's own settings.
-    let pem = ["-----BEGIN OPENSSH ", "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\n"].concat();
+    let pem = [
+        "-----BEGIN OPENSSH ",
+        "PRIVATE KEY-----\nb3BlbnNzaC1rZXktdjEAAAAABG5vbmU\n",
+    ]
+    .concat();
     let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
     for (path, text, line, kind) in [
         (
