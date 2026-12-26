@@ -2192,6 +2192,38 @@ and its tab says so (#3787).
 - **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
   route while it is not open.
 
+### `push-asks/<project>.json` — a project's asks to let a chat push a branch
+
+- **Format:** `push-asks/<project>.json` in purlis's data home on the machine (#10507), one file
+  per project, named by the digest the Inbox's updates (`inbox/<project>.json`) are named by. One
+  JSON object: `v` (1), `waiting` (the *Let this chat push it* asks nobody has answered, oldest
+  first) and `kept_blocked` (the pushes the person answered with Keep blocked). Each entry has
+  `chat` (the chat's lasting id, ADR 0066, never its number, which a restart gives to another
+  chat), `host`, `repo`, `repo_id` (the forge's number for the repo) and `branch`; one that waits
+  has `since` too (when it was raised, in seconds since 1970) and, where purlis's record named
+  another chat as the branch's owner then, `owner` (that chat's name).
+- **Access:** no chat reads or writes it: the sandbox holds `push-asks` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). The person's Allow is honoured only
+  for an ask that waits, so a chat that wrote the file could make one up, or take its own Keep
+  blocked away.
+- **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
+  once nothing is kept: as an ask is raised or answered, as its chat ends, and as a launch drops
+  an ask whose chat did not come back. **Closing the project or quitting writes nothing**, so both
+  lists are there at the next open. A write that fails is said in the log, and the ask is raised
+  all the same.
+- **At a launch**, once the project's chats are put back, each entry is put back under its chat's
+  number now. An ask whose chat is not open again is dropped, and the chat that asked for that
+  task is told once; where no open chat did, the person gets an Update. Nothing is written before
+  the file has been read. Where the record of what was open could not be read, no chat could come
+  back, so the file waits untouched.
+- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is told to each open
+  chat at the launch, by its path, and is replaced by the next write.
+- **Tier:** Machine, device-bound — what waits on the person at this machine's app, and not
+  rebuildable: a lost ask is raised again only by the chat's next push. Never synced and never in
+  a plane.
+- **Written by:** `purlis_core::pushasks::Store::write`, from `purlis_core::windowonly`.
+- **Read by:** `purlis_core::pushasks::Store::read`, at `windowonly::restore_push_asks`.
+
 ### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
 
 - **Format:** `lock-warned/<hash>.json` in purlis's data home on the machine (G12b, #7208), one

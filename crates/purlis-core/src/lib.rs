@@ -258,6 +258,7 @@ pub mod proseguard;
 pub mod provenance;
 pub mod prune;
 pub mod publishproject;
+pub mod pushasks;
 pub mod pyjson;
 pub mod pypath;
 pub mod pyrepr;
