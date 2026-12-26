@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798246308359,
+  "lastUpdate": 1798251869694,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87150,6 +87150,48 @@ window.BENCHMARK_DATA = {
             "value": 101.26744099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.093, 101.120, 101.267, 101.482, 101.601 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "eaf246404cc82953dffc36e4f500e10b6c58a605",
+          "message": "The app keeps a record of the vouches chats give a request's head (#10501) (#10512)\n\n* Tests for the record of vouches, red against a stub (#10501)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQGDMWJ4DVT0N66X26PD69M\nPurlis-Persona: steward\n\n* The app keeps a record of the vouches chats give a request's head (#10501)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQGDMWJ4DVT0N66X26PD69M\nPurlis-Persona: steward\n\n* The disk-full test sheds the shell's steering first (#10501)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQGDMWJ4DVT0N66X26PD69M\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T01:00:29Z",
+          "tree_id": "4740aedf069430d4406c12c89f866ba5b31798aa",
+          "url": "https://github.com/purlis/purlis/commit/eaf246404cc82953dffc36e4f500e10b6c58a605"
+        },
+        "date": 1798251850368,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.361584,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.355, 0.357, 0.362, 0.373, 0.384 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3420355,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.265, 16.282, 16.342, 16.490, 16.696 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.4964855,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.747, 101.109, 101.496, 101.893, 102.140 ms"
           }
         ]
       }
