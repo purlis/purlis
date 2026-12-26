@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798297420992,
+  "lastUpdate": 1798301263291,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87990,6 +87990,48 @@ window.BENCHMARK_DATA = {
             "value": 102.0580025,
             "unit": "ms",
             "extra": "median of 5 runs: 101.824, 101.829, 102.058, 102.077, 102.099 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "66b4bccb6c6e8c0c0e2468ccb5f86a455d34c242",
+          "message": "A push ask waits 4 hours at most, and its chat is told (#10508) (#10561)\n\n* Red: a push ask waits 4 hours at most, one press answers it, and a chat waiting to start keeps its own (#10508)\n\nThe tests, with inert seams so each fails on its own assertion.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS134RBJQFQYSVETMVQ96VB\nPurlis-Persona: steward\n\n* A push ask waits 4 hours at most, one press answers it, and a chat waiting to start keeps its own (#10508)\n\nIt goes unanswered 4 hours of wall clock after it was raised, a relaunch included, and the chat\nthat raised the ask is told once: as the asks are listed, on a press, on the chat's next push, and\non the merge watch, which now runs while a push ask waits too.\n\nA press claims its ask before it reads the forge. A chat waiting to start keeps its ask and its\nKeep blocked. A file that can't be read is told at one launch.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS134RBJQFQYSVETMVQ96VB\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T15:14:21Z",
+          "tree_id": "3b78fe2d29902206c468fd3416bb2fadf5ecb7c4",
+          "url": "https://github.com/purlis/purlis/commit/66b4bccb6c6e8c0c0e2468ccb5f86a455d34c242"
+        },
+        "date": 1798301243479,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5763765000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.566, 0.576, 0.579, 0.587 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.302712,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.287, 16.301, 16.303, 16.323, 16.378 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.68093350000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.810, 101.146, 101.681, 102.261, 102.783 ms"
           }
         ]
       }
