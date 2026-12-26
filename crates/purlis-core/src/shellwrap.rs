@@ -1001,13 +1001,38 @@ struct Word {
     text: String,
     /// Whether the shell builds it from something no letter of it spells.
     built: bool,
+    /// Whether what it spells before it is built holds a line end, so that whatever the shell
+    /// builds starts with a name that holds one, and no program is called that. A line of a
+    /// heredoc's body reads so where its quote pairs with one of a later command.
+    holds_a_line_end: bool,
 }
 
 impl Word {
     /// A word whose quoting is not known: what may be quoted in it counts as built.
     fn as_written(text: String) -> Self {
         let built = builds_a_name(&text);
-        Self { text, built }
+        Self {
+            text,
+            built,
+            holds_a_line_end: false,
+        }
+    }
+
+    /// Marks it as built from here on.
+    fn builds(&mut self) {
+        self.builds_from(self.text.len());
+    }
+
+    /// Marks it as built from `at` in its text, or from before that where it is already.
+    fn builds_from(&mut self, at: usize) {
+        let spelled = self.text.get(..at).unwrap_or_default();
+        self.holds_a_line_end = (self.holds_a_line_end || !self.built) && spelled.contains('\n');
+        self.built = true;
+    }
+
+    /// Whether the shell may build a program's name of it.
+    fn builds_a_program(&self) -> bool {
+        self.built && !self.holds_a_line_end
     }
 
     /// Whether a shell handed this word as a text may build a word of it.
@@ -1092,7 +1117,9 @@ impl Level {
         }
         let mut word = std::mem::take(&mut self.word);
         let paren = self.paren.take();
-        word.built |= paren.is_some_and(|at| a_pattern_may_name_a_program(&word.text, at));
+        if let Some(at) = paren.filter(|&at| a_pattern_may_name_a_program(&word.text, at)) {
+            word.builds_from(at);
+        }
         // Alone, each is a command and no pattern.
         word.built &= !matches!(word.text.as_str(), "[" | "[[");
         match word.text.as_str() {
@@ -1185,8 +1212,8 @@ impl Reading {
                 }
                 (Some(Quote::AnsiC), _) => level.push(c),
                 (_, '$') => {
+                    level.word.builds();
                     level.push(c);
-                    level.word.built = true;
                     let in_double = level.quote.is_some()
                         || matches!(
                             holds,
@@ -1299,7 +1326,7 @@ impl Reading {
                     self.nested.push(Level::new(Holds::Header));
                 } else {
                     if matches!(glued, Some('@' | '+' | '!' | '?' | '*')) {
-                        level.word.built = true;
+                        level.word.builds();
                     } else if level.paren.is_none() {
                         level.paren = Some(level.word.text.len());
                     }
@@ -1338,8 +1365,11 @@ impl Reading {
                 if matches!(c, '<' | '>') && !level.word.text.chars().all(operator) {
                     level.end_word();
                 }
-                level.word.built |= matches!(c, '*' | '?' | '[')
-                    || (c == '{' && next.is_some_and(|n| !n.is_whitespace() && n != '}'));
+                if matches!(c, '*' | '?' | '[')
+                    || (c == '{' && next.is_some_and(|n| !n.is_whitespace() && n != '}'))
+                {
+                    level.word.builds();
+                }
                 level.push(c);
             }
         }
@@ -1437,7 +1467,7 @@ fn a_command_builds_a_program(command: &[Word]) -> bool {
             let mut text = words[1..].iter();
             let past_exec = base == "find"
                 && text.any(|w| matches!(w.text.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
-            words[0].built
+            words[0].builds_a_program()
                 || ((past_exec || HANDS_A_SHELL.contains(&base.as_str()))
                     && text.any(|word| word.built_in_a_text()))
         }
@@ -3943,6 +3973,8 @@ mod tests {
             "/opt/(b)in/g(i)t push",
             "g(i|x y)t push",
             "timeout 5 (g)it push",
+            "bash -c 'a\n'g{i,}t",
+            "{'a\n',git} push",
         ] {
             assert!(builds_a_program_unspelled(cmd), "{cmd:?}");
         }
@@ -3950,6 +3982,8 @@ mod tests {
             "x='a b' ls *.rs",
             "echo 'a {b,c}\nc d*'",
             "it's a {b,c}",
+            "it's\nE\nfind . -name '*.rs' | wc -l\necho '",
+            "it's\nE\nfind . -path './a/{b,c}' | wc -l\necho '",
             "timeout \\\n5 ls *.rs",
             "time -p ls *.rs",
             "print(x)",
