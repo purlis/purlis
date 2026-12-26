@@ -55,9 +55,13 @@ fn epochs(dir: &Path) -> Epochs {
     Epochs::of(Arc::new(InAFile(dir.join("the-test-epoch"))))
 }
 
+/// What a keyring does as it is asked to hold a value: an error is its not taking it.
+type Asked = Arc<dyn Fn() -> io::Result<()> + Send + Sync>;
+
 /// What a keyring's item holds, who made it, and how often it was asked to change.
 #[derive(Default)]
 struct AnItem {
+    as_asked: Option<Asked>,
     holds: Option<String>,
     another_programs: bool,
     made: usize,
@@ -77,6 +81,33 @@ impl AKeyring {
     fn asked(&self) -> (usize, usize) {
         let item = self.item();
         (item.made, item.changed)
+    }
+
+    /// Does `as_asked` each time it is asked to hold a value, from now on.
+    fn does(&self, as_asked: impl Fn() -> io::Result<()> + Send + Sync + 'static) {
+        self.item().as_asked = Some(Arc::new(as_asked));
+    }
+
+    /// It is asked to hold a value. The item is not held as it answers.
+    fn answers(&self) -> io::Result<()> {
+        let as_asked = self.item().as_asked.clone();
+        as_asked.map_or(Ok(()), |as_asked| as_asked())
+    }
+
+    /// As [`starts`], with this keyring.
+    fn starts(&self, dir: &Path) -> u64 {
+        let (dir, started) = begins(true, Some(dir.to_path_buf())).expect("it keeps one");
+        open(keys(), Epochs::of(Arc::new(self.clone())), &dir, started);
+        started
+    }
+
+    /// An app that ran with this keyring, learned `value`, wrote it and quit, and has started again.
+    fn starts_with_a_file_of(&self, dir: &Path, value: &str) {
+        self.starts(dir);
+        seen::remember(value);
+        quits();
+        self.starts(dir);
+        assert!(seen::holds(value), "the file is whole");
     }
 
     /// What an app that starts reads in `dir`.
@@ -105,6 +136,7 @@ impl Item for AKeyring {
     }
 
     fn make(&self, value: &str) -> io::Result<()> {
+        self.answers()?;
         let mut item = self.item();
         if item.another_programs {
             return Err(io::Error::other("another program's item is there"));
@@ -115,6 +147,7 @@ impl Item for AKeyring {
     }
 
     fn change(&self, value: &str) -> io::Result<()> {
+        self.answers()?;
         let mut item = self.item();
         assert!(item.holds.is_some() && !item.another_programs);
         item.changed += 1;
@@ -734,6 +767,142 @@ fn a_write_that_is_not_known_to_have_landed_is_followed_by_one_of_another_epoch(
     let read = keyring.read(dir.path());
     assert!(finds(&read, "a-value-learned-after-it-5b"));
     assert_eq!(read.unknown_before, None);
+}
+
+#[test]
+fn a_file_is_not_taken_once_the_keyring_did_not_take_the_epoch_after_it() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts_with_a_file_of(dir.path(), "a value of the last write 6a");
+    keyring.does(|| Err(io::Error::other("the keyring is locked")));
+    seen::remember("a value learned as the keyring is locked 6b");
+    assert!(seen::holds("a value learned as the keyring is locked 6b"));
+    is_stopped();
+    let _ = std::fs::remove_file(dir.path().join(UNWRITTEN));
+
+    let started = keyring.starts(dir.path());
+
+    assert!(!seen::holds("a value of the last write 6a"));
+    assert_eq!(unknown_before(), Some(started));
+}
+
+#[test]
+fn a_file_that_lands_after_the_keyring_did_not_take_an_epoch_is_not_taken() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts(dir.path());
+    seen::remember("a value of the write under way 6c");
+    let asked = keyring.clone();
+    {
+        let _meanwhile = crate::rewrite::hook::set(move |_, _| {
+            asked.does(|| Err(io::Error::other("the keyring is locked")));
+            seen::remember("a value learned as it is written 6d");
+            Ok(())
+        });
+        write_what_is_owed();
+    }
+    assert!(seen::holds("a value learned as it is written 6d"));
+    is_stopped();
+    let _ = std::fs::remove_file(dir.path().join(UNWRITTEN));
+
+    let started = keyring.starts(dir.path());
+
+    assert!(!seen::holds("a value of the write under way 6c"));
+    assert_eq!(unknown_before(), Some(started));
+}
+
+#[test]
+fn a_keyring_that_did_not_take_an_epoch_is_asked_again_by_the_next_write_alone() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts_with_a_file_of(dir.path(), "a value of the last write 6e");
+    let unknown = unknown_before();
+    let asked = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let count = Arc::clone(&asked);
+    keyring.does(move || {
+        count.fetch_add(1, Ordering::SeqCst);
+        Err(io::Error::other("the keyring is locked"))
+    });
+
+    seen::remember("a value learned as it is locked 6f");
+    seen::remember("another learned as it is locked 6g");
+
+    assert_eq!(asked.load(Ordering::SeqCst), 1);
+    assert!(!write_what_is_owed());
+    assert_eq!(asked.load(Ordering::SeqCst), 2);
+
+    // Once it takes one, all this run knows is written.
+    keyring.does(|| Ok(()));
+    assert!(write_what_is_owed());
+    is_stopped();
+    keyring.starts(dir.path());
+    assert!(seen::holds("a value of the last write 6e"));
+    assert!(seen::holds("a value learned as it is locked 6f"));
+    assert!(seen::holds("another learned as it is locked 6g"));
+    assert_eq!(unknown_before(), unknown);
+}
+
+#[test]
+fn the_keyrings_item_moves_on_before_the_mark_is_made() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts_with_a_file_of(dir.path(), "a value of the last write 6h");
+    let mark = dir.path().join(UNWRITTEN);
+    assert!(!mark.exists(), "nothing is owed");
+    let marked = Arc::new(Mutex::new(Vec::new()));
+    let (seen_there, at) = (Arc::clone(&marked), mark.clone());
+    keyring.does(move || {
+        seen_there.lock().unwrap().push(at.exists());
+        Ok(())
+    });
+
+    seen::remember("a value learned since 6i");
+
+    assert_eq!(*marked.lock().unwrap(), [false]);
+    assert!(mark.exists());
+}
+
+#[test]
+fn a_text_is_masked_while_the_keyring_has_not_answered() {
+    use std::sync::mpsc;
+    const LONG: Duration = Duration::from_secs(10);
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    keyring.starts_with_a_file_of(dir.path(), "a value of the last write 6j");
+    let (asks, is_asked) = mpsc::channel();
+    let (answer, answered) = mpsc::channel::<()>();
+    let answered = Mutex::new(answered);
+    keyring.does(move || {
+        let _ = asks.send(());
+        // Until the test lets go of its end.
+        let _ = answered.lock().unwrap().recv();
+        Ok(())
+    });
+    let learns = std::thread::spawn(|| seen::remember("a value learned since 6k"));
+    is_asked.recv_timeout(LONG).expect("the keyring is asked");
+
+    let (tells, told) = mpsc::channel();
+    let masks = std::thread::spawn(move || {
+        let _ = tells.send(masked_for_a_phone("It has a value learned since 6k."));
+    });
+    let shown = told.recv_timeout(LONG).ok().flatten();
+    let is_learned = learns.is_finished();
+    drop(answer);
+
+    assert_eq!(shown, Some(format!("It has {MASK}.")));
+    assert!(!is_learned, "it waits for the keyring");
+    learns.join().unwrap();
+    masks.join().unwrap();
 }
 
 #[test]
