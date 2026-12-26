@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798324701030,
+  "lastUpdate": 1798326192601,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88494,6 +88494,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5300115,
             "unit": "ms",
             "extra": "median of 5 runs: 101.234, 101.461, 101.530, 102.530, 103.101 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "04b97c79e6f8e4c4318f53bcd04e017d6ff7f047",
+          "message": "A task can wait on its request after it reports: the state and its readers (#10636) (#10681)\n\n* Tests: a task waiting on its request is still running, its asker's to tell and cancel (#10636)\n\nRed: Owed::Waiting, its readers and the start decision do not exist yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n* Declare the waiting state's names, with no behaviour, so each test fails on its own assertion (#10636)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n* A task can wait on its request after it reports: the state and its readers (#10636)\n\nOwed::Waiting { request } is read wherever a task reported and still running is: it can be told\nand cancelled, its dispatch record stays open, it owes no report, the looked-at clock does not\nhold it, and it is asked for a report only for a fix it was told, while awake. A cancel ends the\nwait and its record says cancelled, also with no program running. The start decision is a\nfunction nothing calls yet, so no task waits in production.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n* Tests: the waiting fixture compiles, with the behaviour set aside until CI has shown red (#10636)\n\nThe fixture named the dispatch record's Mode where the chat's own is meant, and a test import\nclashed with a name its file already had, so the first red run was only a compile error. The\nbehaviour of the commit before comes back whole in the next one.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n* A task can wait on its request after it reports: the behaviour, back on after its red run (#10636)\n\nThe same change as 87edee1d21. The fixture's type is renamed, since the repos model already has a\nWaitingTask and one name has one definition.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n* A follow-up marks only a task the ledger already knows (#10636)\n\nIt made an entry for any chat it was left for, so a task the ledger did not know was asked for its\nreport as its turn ended. Every task a dispatch starts or a launch brings back has its entry.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4R7EB114BH26Q947WQRQ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T21:25:03Z",
+          "tree_id": "49a3b45d99c60184cb435e1eb5117725ff3dfbc3",
+          "url": "https://github.com/purlis/purlis/commit/04b97c79e6f8e4c4318f53bcd04e017d6ff7f047"
+        },
+        "date": 1798326171948,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.585458,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.562, 0.585, 0.585, 0.589, 0.593 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.394097000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.231, 16.240, 16.394, 16.414, 16.520 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1191025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.698, 101.985, 102.119, 102.646, 102.886 ms"
           }
         ]
       }
