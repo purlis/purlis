@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use purlis_core::dispatched::InPrompt;
 use purlis_core::dispatched::turns::{Delivery, Kind, Page, SentBy, TaskEnded};
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_session_protocol::asks::AskOutcome;
@@ -334,12 +335,13 @@ fn a_message_from_a_phone_is_refused_at_once_where_the_prompt_holds_words_not_se
 
 /// What a phone is told of a chat whose prompt holds words not sent.
 const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so nothing was sent. \
-                              Send or delete them there, then send it again";
+                              Open the chat there and press Enter to send them or Backspace to \
+                              delete them, then send it again";
 
-/// What a phone is told of a chat the person's keys may have left a menu open in.
-const A_MENU_MAY_BE_OPEN: &str = "this chat may have a menu open on your computer, so nothing was \
-                                  sent. Open the chat there, close the menu and send the chat a \
-                                  message, then send yours again";
+/// What a phone is told of a chat whose prompt is not known to be empty.
+const NOT_KNOWN_TO_BE_EMPTY: &str = "purlis can't tell whether this chat's prompt is empty on \
+                                     your computer, so nothing was sent. Open the chat there, \
+                                     close any menu and send it a message, then send yours again";
 
 #[test]
 fn a_message_from_a_phone_is_refused_where_words_typed_during_the_last_turn_are_not_sent() {
@@ -361,6 +363,125 @@ fn a_message_from_a_phone_is_refused_where_words_typed_during_the_last_turn_are_
     assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
 }
 
+#[test]
+fn words_typed_during_a_turn_that_wrote_a_session_record_still_hold_a_phone_s_message_back() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"half a thought").expect("typed");
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::Words);
+
+    crate::smartclose::saved(
+        &held,
+        &purlis_core::hookwire::SessionSaved {
+            chat,
+            session_saved: plane.root.join("sessions").join("record.md"),
+        },
+    );
+    reports_event(&held, chat, Event::Stop);
+
+    assert_eq!(
+        held.closing().left_in_prompt(chat),
+        InPrompt::Words,
+        "a record saved sends no words"
+    );
+    assert_eq!(refused_at_once(&held, chat), WORDS_NOT_SENT);
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
+}
+
+/// The person types `keys` in a chat at rest and presses Cancel on its smart close: what its
+/// prompt was known to hold before that, and after.
+fn left_around_a_cancel(keys: &[u8]) -> (InPrompt, InPrompt) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, keys).expect("typed");
+    let before = held.closing().left_in_prompt(chat);
+
+    crate::smartclose::cancel(&held, chat);
+
+    (before, held.closing().left_in_prompt(chat))
+}
+
+#[test]
+fn cancelling_a_smart_close_keeps_the_words_known_to_be_in_the_prompt() {
+    assert_eq!(
+        left_around_a_cancel(b"half a thought"),
+        (InPrompt::Words, InPrompt::Words)
+    );
+}
+
+#[test]
+fn cancelling_a_smart_close_leaves_a_prompt_that_was_not_known_not_known() {
+    assert_eq!(
+        left_around_a_cancel(b"\x1b\x1b"),
+        (InPrompt::NotKnown, InPrompt::NotKnown)
+    );
+}
+
+#[test]
+fn a_key_not_followed_during_a_turn_holds_a_phone_s_message_back_until_a_line_is_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    // Two lines, the second begun with Shift+Enter.
+    held.operator_input(chat, b"one\x1b\rtwo").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+
+    // Done as told: the chat takes the person's line there, and the phone's after its turn.
+    held.operator_input(chat, b"\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_chat_reattached_with_its_prompt_not_seen_takes_a_phone_s_message_once_a_line_is_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let at_quit = held.chats().record();
+    bounded("the app that went, closing its project", move || {
+        drop((host, planes, held));
+    });
+
+    let relaunched = Pretend::default();
+    relaunched.leaves_running(chat, None);
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    held.reopen(size, Ok(at_quit), purlis_core::reopen::Choice::ReopenAll);
+    assert_eq!(relaunched.reattached(), [chat], "precondition: reattached");
+    rests(&held, chat);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    // Nor does a letter taken back say what was there before it.
+    held.operator_input(chat, b"x").expect("typed");
+    held.operator_input(chat, b"\x7f").expect("typed");
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+
+    held.operator_input(chat, b"go on\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
 /// The person presses `key` in a chat at rest, then Ctrl+C once: a phone's message is refused.
 fn refused_after_ctrl_c(key: &[u8]) {
     let plane = a_plane_with_personas();
@@ -373,7 +494,7 @@ fn refused_after_ctrl_c(key: &[u8]) {
 
     let why = refused_at_once(&held, chat);
 
-    assert_eq!(why, A_MENU_MAY_BE_OPEN, "{key:?}");
+    assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY, "{key:?}");
     assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
 }
 
@@ -420,7 +541,7 @@ fn a_message_from_a_phone_reaches_a_chat_whose_prompt_was_answered_with_a_digit(
     reports_event(&held, chat, Event::Stop);
     assert_eq!(
         held.closing().left_in_prompt(chat),
-        purlis_core::dispatched::InPrompt::Nothing,
+        InPrompt::Nothing,
         "the digit went to the prompt its harness showed"
     );
 
@@ -466,7 +587,7 @@ fn a_message_from_a_phone_is_refused_at_once_where_a_command_may_have_opened_a_m
     held.operator_input(chat, b"\x1b").expect("typed");
 
     let why = refused_at_once(&held, chat);
-    assert_eq!(why, A_MENU_MAY_BE_OPEN);
+    assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY);
 
     // Done as told: a message sent there, and its turn.
     held.operator_input(chat, b"go on\r").expect("typed");

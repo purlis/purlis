@@ -10093,6 +10093,11 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
     heard_from_the_woken_run(&held, woken);
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
+    assert_eq!(
+        held.closing().left_in_prompt(woken),
+        purlis_core::dispatched::InPrompt::Words,
+        "its prompt holds what it was handed"
+    );
 }
 
 #[test]
