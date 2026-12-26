@@ -289,6 +289,44 @@ fn a_prune_is_asked_to_show_life_as_it_goes_and_a_removal_is_not() {
 }
 
 #[test]
+fn every_ask_that_fetches_is_waited_on_by_its_silence() {
+    // #10397: a fetch has no limit but its silence, so its asker cannot hold one either.
+    let (repo, piece) = ("api".to_owned(), "lane".to_owned());
+    let step = || hookwire::UpdateStep::FetchOnly;
+    for work in [
+        GitWork::WorktreeAdd {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+        },
+        GitWork::WorktreeCut {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+            base: None,
+        },
+        GitWork::WorktreeUpdate {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            step: step(),
+        },
+        GitWork::CloneUpdate {
+            repo: repo.clone(),
+            step: step(),
+        },
+        GitWork::WorktreePush {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            lease: false,
+        },
+    ] {
+        let ask = git_ask(4, "alpha", work);
+        assert!(ask.alive, "{ask:?}");
+    }
+    assert!(A_PIECE_UPDATE_TAKES_AT_MOST > git::FETCH_STALL + git::NETWORK);
+}
+
+#[test]
 fn a_prune_given_up_on_says_plainly_whether_anything_was_removed() {
     // #5439: "it may still be running it" was read as "it may have worked".
     let cause = "Resource temporarily unavailable (os error 35)";

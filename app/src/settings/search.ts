@@ -5,7 +5,14 @@ import type { PlaneId, SettingsFile, SettingsWhich } from "../bindings";
 import { anyPoolKept } from "../pools";
 import { heldIn, type Files } from "./driver";
 import { NO_EXTENSIONS } from "./fileControls";
-import { inAFile, LEVELS, type FileSetting, type Level, type SettingsGroup } from "./groups";
+import {
+  inAFile,
+  LEVELS,
+  notYet,
+  type FileSetting,
+  type Level,
+  type SettingsGroup,
+} from "./groups";
 import { projectGroups } from "./project";
 import { workspaceGroups } from "./workspace";
 import { youGroups } from "./you";
@@ -74,9 +81,11 @@ function built(
   skillStudio: boolean,
   poolsKept: boolean,
 ): LevelGroups[] {
+  const listed = (groups: readonly SettingsGroup[]) =>
+    groups.map((one) => ({ ...one, settings: one.settings.filter((setting) => !notYet(setting)) }));
   return offeredLevels(plane, workspace).map((level) => ({
     level,
-    groups:
+    groups: listed(
       level === "you"
         ? youGroups(plane)
         : level === "project"
@@ -110,6 +119,7 @@ function built(
               () => {},
               skillStudio,
             ),
+    ),
   }));
 }
 
@@ -134,7 +144,7 @@ export function narrowed(
     const settings = one.settings.filter((setting) =>
       inAFile(setting)
         ? holds(setting.label, setting.help, setting.kept ?? "", keyOf(setting))
-        : holds(setting.label, setting.help),
+        : !notYet(setting) && holds(setting.label, setting.help),
     );
     const after = one.after?.filter((setting) => holds(setting.label, setting.help));
     // A group a search finds only by what it explains is found too (#1340).
