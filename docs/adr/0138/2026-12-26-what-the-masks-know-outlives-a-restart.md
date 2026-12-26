@@ -22,7 +22,7 @@ What `secrets::seen` holds in memory. Never a value, or a part of one.
 - **Of each chat that told the app a value:** the digests kept of what it told, how many bytes that
   was, and whether the chat was closed.
 - **The time before which something may be unknown**, where there is one (below), and the ids of the
-  chats from before it whose own time is a later one.
+  chats the app saw begin since.
 
 ## Where, and under which key
 
@@ -41,15 +41,18 @@ What `secrets::seen` holds in memory. Never a value, or a part of one.
   taken as empty. A random number, and not a counter, so one made after the item was lost is never one
   used before.
 - **The epoch is new where more is known or more is unknown** than the file says. A write that only
-  says a chat closed keeps the one there is, and asks the keyring nothing: the file before it says no
-  more than it does.
+  says a chat closed or began keeps the one there is, and asks the keyring nothing: the file before it
+  shows a phone no more than it does.
 - **The item holds a digest of the epoch under the file's key**, which only the app makes. The file
   does not say what the item is to hold.
 - **The item is read only where it is proven the app's**, by the check the seal's key has
   (`keyhold::owned_here`), once at each start. Any other is as none, and the file is taken as empty.
-- **The item is changed first, and in its place**, then the file is written. There is no moment
-  without the item, and an app stopped between the two finds a file of another epoch, which is less and
-  never more. It is made anew only where the start did not prove one its own.
+- **The item moves on as a value is learned**, with the mark (below) and not with the write: it names
+  the epoch the next write will have, and then the one the file has. So from that moment the file is
+  not the last one. With its mark it is read, and what came before is unknown. Without the mark it is
+  taken as empty. The write that follows asks the keyring nothing more.
+- **The item is changed in its place.** There is no moment without it. It is made anew only where the
+  start did not prove one its own.
 
 What this process learned before the file was open stays under the key made for the process, as
 before. Both are searched.
@@ -94,12 +97,12 @@ tasks. The earliest counts. A chat is taken as one from before where that cannot
 id, its own arguments name a session, or one of the chats it goes on from has no record. A Resume from
 a record that names no chat is kept as such (`chats[].resumed_from` is 26 zeros).
 
-**A chat the app takes back is from before that start, whatever the clock says.** An id's time is the
-clock's as it was made, and a clock may have been set back since. So where something became unknown at
-this start, each chat put back from a record counts as one from before by that fact, and so does one
-that a resumed chat goes on from and that is known from its record alone. One whose id has a later time
-than the start is kept in the file by its id, 256 at most, so that it counts so after later restarts
-too. Past that the time moves on over the earliest of them.
+**A chat is from before unless the app saw it begin since, whatever the clock says.** An id's time is
+the clock's as it was made, and a clock may have been set anew since. So while something is unknown the
+file keeps the id of each chat the app starts, the newest 4,096. Every other chat is one from before by
+that fact: one put back at this start or at a later one, and one known from its record alone that a
+resumed chat goes on from. Where something more becomes unknown, those ids are let go of, as those
+chats began before it too.
 
 **Of such a chat a phone is shown its conversation**, which is what purlis heard since it started,
 masked by what the masks know now. Its screen, its history, its report and its changes say to open the
@@ -117,14 +120,15 @@ it, and a mask alone where an earlier one did.
 |---|---|
 | No file, as on the first start with this version | Unknown from this start |
 | Another key, another epoch, a changed or cut file, one too large, or of another version | Unknown from this start, and the file is replaced |
-| The keyring's item is not proven the app's | As a file of another epoch. While another program's item is there, no file is written |
+| The keyring's item is not proven the app's | As a file of another epoch |
 | The seal's key cannot be read: the keyring is locked, say | Unknown from this start until it is read. It is tried again, 5 seconds to 5 minutes apart, and the file is left as it is |
 | Linux, Windows, or no data home | Unknown from each start. Nothing is written |
 | The app learned a value before the file was open | Masked until the app quits. The next start says unknown from then |
 | A value goes past the bounds | Masked until the app quits. The next start says unknown from then |
 | The keyring does not take the epoch, or a write fails | What was learned stays marked. It is tried again after 30 seconds, and as the app quits |
 | The app starts and finds the mark | Unknown from this start |
-| The clock was set back before the start | As with any other clock: a chat taken back is from before |
+| The mark is gone, and the file is behind what was learned | As a file of another epoch |
+| The clock was set anew, before the start or between runs | As with any other clock: a chat the app did not see begin since is from before |
 | The person makes a new seal key | As another key, at the next start |
 
 ## What this costs
@@ -133,10 +137,11 @@ it, and a mask alone where an earlier one did.
   otherwise. No file is read and no keyring is asked as a text is masked.
 - **The first start with this version** has no file, so chats already open then have their screens on
   the computer only, until they are closed. On Linux and Windows this is so of each start.
-- **The keyring's item is changed where the epoch is**, once a second at most, and proven once at each
-  start.
-- **The first value learned after a write waits for the disk**, as the mark is synced. The next ones,
-  until a write lands, do not.
+- **The keyring's item is changed where the epoch is**, once for each write that says more, and proven
+  once at each start.
+- **The first value learned after a write waits for the disk and the keyring**, as the mark is synced
+  and the item moves on. The next ones, until a write begins, do not, unless the keyring did not take
+  the change: then each asks it again.
 - **While values are learned without a pause and the file is large, up to 44 seconds of them are marked
   and not written.** An app stopped then says at its next start that what came before is unknown.
 - The masks know what purlis read, and what has a credential's shape.

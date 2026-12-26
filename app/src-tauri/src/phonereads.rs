@@ -192,16 +192,11 @@ fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
             if glance.in_its_turn() || glance.asking {
                 return None;
             }
-            // The ledger is let go of before it is asked again.
-            let said = held
-                .tasks()
-                .ledger()
-                .last_said(one.session)
-                .map(str::to_owned)?;
+            let (said, unknown) = said_last(held, one.session)?;
             Some(Waiting {
                 chat: one.session,
                 said,
-                unknown: says_what_is_not_known(held, one.session),
+                unknown,
             })
         })
         .collect()
@@ -235,13 +230,7 @@ fn about(
         .then(|| chats.chat_at(one.session))
         .flatten()
         .and_then(|at| at.cwd);
-    // The ledger is let go of before what it held is masked.
-    let said = read
-        .then(|| {
-            let mut ledger = held.tasks().ledger();
-            ledger.last_said(one.session).map(str::to_owned)
-        })
-        .flatten();
+    let said = read.then(|| said_last(held, one.session)).flatten();
     let branch = cwd
         .and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
         .and_then(|place| place.piece)
@@ -264,9 +253,7 @@ fn about(
         // every chat, as its board's state is.
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
-        line: said.as_deref().and_then(|said| {
-            first_line_shown(said, says_what_is_not_known(held, one.session), until)
-        }),
+        line: said.and_then(|(said, unknown)| first_line_shown(&said, unknown, until)),
         persona: one
             .persona
             .as_deref()
@@ -580,12 +567,17 @@ pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat
     unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
 }
 
-/// **Whether what chat `chat` said last may hold a value the masks do not know**, by the rule of its
-/// conversation: what purlis heard since it started is shown, masked by what is known now, so only
-/// words from before are in doubt.
-fn says_what_is_not_known(held: &Held, chat: u32) -> bool {
-    let heard_here = held.tasks().ledger().heard_here(chat);
-    !heard_here && may_have_drawn_what_is_not_known(held.chats(), chat)
+/// **What chat `chat` said last, and whether it may hold a value the masks do not know**, by the rule
+/// of its conversation: what purlis heard since it started is shown, masked by what is known now, so
+/// only words from before are in doubt. The ledger is let go of before anything else is asked.
+fn said_last(held: &Held, chat: u32) -> Option<(String, bool)> {
+    let (said, heard_here) = held
+        .tasks()
+        .ledger()
+        .last_said_and_heard_here(chat)
+        .map(|(said, here)| (said.to_owned(), here))?;
+    let unknown = !heard_here && may_have_drawn_what_is_not_known(held.chats(), chat);
+    Some((said, unknown))
 }
 
 /// [`purlis_core::secrets::seen::unknown_before`], or what a test says it is.
@@ -1379,7 +1371,7 @@ mod tests {
             assert_eq!(reads(&held, lead, what), PhoneRead::OpenOnYourComputer {});
         }
         // An earlier process heard what it said last.
-        assert!(!held.tasks().ledger().heard_here(lead));
+        assert!(said_last(&held, lead).is_some_and(|(_, unknown)| unknown));
         assert_eq!(line().as_deref(), Some("***"));
         assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
     }
@@ -1406,7 +1398,7 @@ mod tests {
         let listed = about.iter().find(|one| one.chat == lead);
         assert_eq!(listed.expect("listed").line.as_deref(), Some(shown));
         // And so is the line of one that finished.
-        assert!(!says_what_is_not_known(&held, lead));
+        assert!(said_last(&held, lead).is_some_and(|(_, unknown)| !unknown));
     }
 
     #[test]
@@ -1485,8 +1477,8 @@ mod tests {
         assert_eq!(report(), shown);
     }
 
-    /// Chat `id` closed in the project, and went on from the chat `from`: one whose id says when it
-    /// began, as every chat's does that is not from before this start.
+    /// Chat `id` closed in the project, and went on from the chat `from`: one the app saw begin, so its
+    /// id says when.
     fn closed_before(held: &Held, id: &str, from: Option<&str>) {
         purlis_core::secrets::seen::began_here(id);
         closed_in_an_earlier_run(held, id, from);

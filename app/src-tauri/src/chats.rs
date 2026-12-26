@@ -4032,13 +4032,8 @@ impl Chats {
         let mut at = from.to_owned();
         let mut began = u64::MAX;
         for _ in 0..MOST_GONE_ON_FROM {
-            let held = self.held_or_let_go(&at);
-            if held.is_none() {
-                // Known from its record alone, so it began before this start as one taken back did.
-                purlis_core::secrets::seen::taken_back(&at);
-            }
             began = began.min(purlis_core::secrets::seen::began(&at)?);
-            let chat = held.or_else(|| {
+            let chat = self.held_or_let_go(&at).or_else(|| {
                 purlis_core::chatrecords::of_id(&closed, &at).and_then(|record| record.chat.clone())
             });
             let Some(chat) = chat else {
@@ -10615,12 +10610,6 @@ impl Chats {
                 ),
             })
             .collect();
-        // Each began before this start, whatever time its id has (#10390).
-        for (chat, _, _) in &chats {
-            if let Some(id) = &chat.identity.id {
-                purlis_core::secrets::seen::taken_back(id);
-            }
-        }
         let most = self.most_at_once;
         let (starting, too_many) = chats.split_at(chats.len().min(most));
         for (chat, _, _) in too_many {

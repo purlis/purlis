@@ -125,9 +125,10 @@ impl Item for AKeyring {
 
 /// Writes what `kept` holds, as the app does.
 fn writes(kept: &mut Kept) {
-    let written = kept.write().unwrap();
+    let begun = kept.begins_a_write().unwrap();
+    let bytes = kept.write(&begun.epoch).unwrap();
     let learned = kept.learned;
-    assert!(kept.landed(written, learned));
+    assert!(kept.landed(begun, bytes, learned));
     let _ = std::fs::remove_file(kept.dir.join(UNWRITTEN));
 }
 
@@ -189,9 +190,7 @@ fn a_file_with(dir: &Path, value: &str) {
         ..read(dir)
     };
     assert!(kept.remember(value));
-    kept.write().unwrap();
-    // As it is once the app wrote it.
-    let _ = std::fs::remove_file(dir.join(UNWRITTEN));
+    writes(&mut kept);
 }
 
 /// Whether `kept` finds `value` in a text.
@@ -290,14 +289,14 @@ fn a_file_that_cannot_be_used_is_taken_as_empty_and_as_unknown_until_this_start(
         assert_ne!(now, was, "{how}");
         std::fs::write(&file, now).unwrap();
 
-        let kept = read(dir.path());
+        let mut kept = read(dir.path());
 
         assert!(!finds(&kept, value), "{how}");
         assert!(kept.values.is_empty(), "{how}");
         assert_eq!(kept.unknown_before, Some(STARTED), "{how}");
         // It is replaced, and says so to the next start too.
         assert!(kept.owed, "{how}");
-        kept.write().unwrap();
+        writes(&mut kept);
         let next = read_at(dir.path(), STARTED + 5);
         assert_eq!(next.unknown_before, Some(STARTED), "{how}");
     }
@@ -327,7 +326,7 @@ fn a_file_too_large_is_not_read() {
         .open(dir.path().join(FILE))
         .unwrap();
     file.set_len(MOST_BYTES + 1).unwrap();
-    let why = read(dir.path()).take_the_file().unwrap_err();
+    let why = read(dir.path()).take_the_file(false).unwrap_err();
     assert_eq!(why.to_string(), "the file is too large");
     assert_eq!(read(dir.path()).unknown_before, Some(STARTED));
 }
@@ -355,7 +354,7 @@ fn no_value_and_no_part_of_one_is_in_the_file() {
     let mut kept = read(dir.path());
     assert!(kept.remember(value));
     tells(&mut kept, 7, told);
-    kept.write().unwrap();
+    writes(&mut kept);
 
     let written = std::fs::read(dir.path().join(FILE)).unwrap();
     // Both are in it, as digests.
@@ -410,7 +409,7 @@ fn a_value_past_the_bounds_is_known_until_the_app_quits_and_the_next_start_is_to
 
     assert!(finds(&kept, "the-first-value-kept-5e"));
     assert_eq!(kept.unknown_before, None, "this process knows it");
-    kept.write().unwrap();
+    writes(&mut kept);
     let next = read_at(dir.path(), STARTED + 9);
     assert!(!finds(&next, "the-first-value-kept-5e"));
     assert!(finds(&next, "v00000") && finds(&next, "v04095"));
@@ -507,7 +506,7 @@ fn what_a_chat_open_at_the_restart_told_stays_however_many_chats_close_after_it(
         );
         closes(&mut kept, 10 + at);
     }
-    kept.write().unwrap();
+    writes(&mut kept);
     let mut next = read(dir.path());
     assert_eq!(next.seen.told.chats.len(), seen::CLOSED_KEPT + 1);
     assert!(finds_told(&next, value), "the restart keeps it");
@@ -533,7 +532,7 @@ fn what_a_chat_open_at_the_restart_told_is_unknown_once_it_makes_room() {
     let seen = Arc::make_mut(&mut kept.seen);
     let told = Arc::make_mut(&mut seen.told);
     Arc::make_mut(told.chats.get_mut(&1).unwrap()).bytes = seen::TOLD_AT_MOST;
-    kept.write().unwrap();
+    writes(&mut kept);
     let mut next = read(dir.path());
     assert!(finds_told(&next, value), "the restart keeps it");
     assert_eq!(next.unknown_before, None);
@@ -551,7 +550,7 @@ fn a_chat_that_told_the_same_after_each_restart_is_kept_once() {
     let mut kept = read(dir.path());
     for at in 0..3 {
         tells(&mut kept, (1 << 32) + at, value);
-        kept.write().unwrap();
+        writes(&mut kept);
         kept = read(dir.path());
         assert!(finds_told(&kept, value));
         assert_eq!(kept.seen.told.chats.len(), 1, "after restart {at}");
@@ -567,7 +566,7 @@ fn a_file_that_is_not_the_last_one_written_is_taken_as_empty() {
     let mut kept = read(dir.path());
     assert!(finds(&kept, "a-value-of-the-first-write-3k"), "it is whole");
     assert!(kept.remember("a-value-of-the-second-write-3l"));
-    kept.write().unwrap();
+    writes(&mut kept);
     let last = read(dir.path());
     assert!(finds(&last, "a-value-of-the-second-write-3l"));
     assert_eq!(last.unknown_before, None);
@@ -590,7 +589,7 @@ fn nothing_is_written_where_the_keyring_does_not_keep_the_epoch() {
         false,
     );
     assert!(kept.remember("a-value-no-epoch-is-kept-for-7n"));
-    let why = kept.write().map(|_| ()).unwrap_err();
+    let why = kept.begins_a_write().map(|_| ()).unwrap_err();
     assert_eq!(why.to_string(), "the keyring is locked");
     assert!(!dir.path().join(FILE).exists());
 }
@@ -677,21 +676,64 @@ fn an_older_file_is_taken_as_empty_where_the_item_holds_the_epoch_it_names() {
 fn a_file_without_its_mark_is_taken_as_empty_once_a_value_was_learned_since() {
     let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
     let mark = dir.path().join(UNWRITTEN);
+    let marked = || {
+        let epochs = Epochs::of(Arc::new(keyring.clone()));
+        Kept::read(keys(), epochs, dir.path(), STARTED, true)
+    };
     let mut kept = keyring.read_with_all_known(dir.path());
     assert!(kept.remember("a-value-of-the-last-write-4x"));
     writes(&mut kept);
-    assert!(finds(
-        &keyring.read(dir.path()),
-        "a-value-of-the-last-write-4x"
-    ));
     assert!(kept.remember("a-value-learned-since-4y"));
     assert!(mark.exists());
+    // With its mark the file is read, and says what came before is unknown.
+    let read = marked();
+    assert!(finds(&read, "a-value-of-the-last-write-4x"));
+    assert_eq!(read.unknown_before, Some(STARTED));
 
     std::fs::remove_file(&mark).unwrap();
 
     let read = keyring.read(dir.path());
     assert!(!finds(&read, "a-value-of-the-last-write-4x"));
     assert_eq!(read.unknown_before, Some(STARTED));
+
+    // So it is where the value is learned as a write is under way.
+    let begun = kept.begins_a_write().unwrap();
+    let under_way = kept.clone();
+    assert!(kept.remember("a-value-learned-as-it-is-written-4z"));
+    let bytes = under_way.write(&begun.epoch).unwrap();
+    assert!(!kept.landed(begun, bytes, under_way.learned));
+    assert!(finds(&marked(), "a-value-learned-since-4y"));
+    let read = keyring.read(dir.path());
+    assert!(!finds(&read, "a-value-learned-since-4y"));
+    writes(&mut kept);
+    let read = keyring.read(dir.path());
+    assert!(finds(&read, "a-value-learned-as-it-is-written-4z"));
+    assert_eq!(read.unknown_before, None);
+}
+
+#[test]
+fn a_write_that_is_not_known_to_have_landed_is_followed_by_one_of_another_epoch() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let mut kept = keyring.read_with_all_known(dir.path());
+    assert!(kept.remember("a-value-of-the-write-5a"));
+    let mut epochs = BTreeSet::new();
+    for _ in 0..5 {
+        // It is on the disk, and said not to be.
+        let begun = kept.begins_a_write().unwrap();
+        kept.write(&begun.epoch).unwrap();
+        kept.did_not_land(&begun);
+        assert!(epochs.insert(begun.epoch), "each has its own");
+        assert!(kept.on_disk.len() <= 2);
+    }
+    assert!(kept.remember("a-value-learned-after-it-5b"));
+    let _ = std::fs::remove_file(dir.path().join(UNWRITTEN));
+    assert!(!finds(&keyring.read(dir.path()), "a-value-of-the-write-5a"));
+
+    writes(&mut kept);
+
+    let read = keyring.read(dir.path());
+    assert!(finds(&read, "a-value-learned-after-it-5b"));
+    assert_eq!(read.unknown_before, None);
 }
 
 #[test]
@@ -780,35 +822,6 @@ fn the_mark_is_on_the_disk_before_a_value_learned_is_known() {
 }
 
 #[test]
-fn a_chat_taken_back_is_from_before_whatever_time_its_id_has() {
-    if !crate::testrun::has_the_process_to_itself() {
-        return;
-    }
-    let id_at = |ms| ulid::Ulid::from_parts(ms, 7).to_string();
-    let dir = tempfile::tempdir().unwrap();
-    // There is no file, so what came before this start is unknown.
-    let started = starts(dir.path());
-    assert_eq!(unknown_before(), Some(started));
-    let (old, new) = (started + 60_000, started + 60_001);
-
-    taken_back(&id_at(old));
-    began_here(&id_at(new));
-    // As where its project is closed and opened again.
-    taken_back(&id_at(new));
-
-    assert_eq!(began(&id_at(old)), Some(0));
-    assert_eq!(began(&id_at(new)), Some(new));
-
-    // It is so after the next restart, where nothing more is unknown, and of that chat alone.
-    quits();
-    starts(dir.path());
-    assert_eq!(unknown_before(), Some(started), "the file is whole");
-    taken_back(&id_at(new));
-    assert_eq!(began(&id_at(old)), Some(0));
-    assert_eq!(began(&id_at(new)), Some(new));
-}
-
-#[test]
 fn a_chat_is_from_before_unless_the_app_saw_it_begin_whatever_time_its_id_has() {
     if !crate::testrun::has_the_process_to_itself() {
         return;
@@ -820,16 +833,19 @@ fn a_chat_is_from_before_unless_the_app_saw_it_begin_whatever_time_its_id_has() 
     assert_eq!(unknown_before(), Some(started));
     // Made as the clock ran ahead, and put back only by a later start.
     let ahead = id_at(started + 60_000);
-    let new = id_at(started + 60_001);
+    // Begun in this run, the second as the clock ran behind.
+    let (new, behind) = (id_at(started + 60_001), id_at(started - 60_000));
     began_here(&new);
+    began_here(&behind);
+    assert_eq!(began(&new), Some(started + 60_001));
+    assert_eq!(began(&behind), Some(started));
 
     quits();
     starts(dir.path());
-    taken_back(&ahead);
-    taken_back(&new);
 
     assert_eq!(unknown_before(), Some(started), "the file is whole");
     assert_eq!(began(&new), Some(started + 60_001));
+    assert_eq!(began(&behind), Some(started));
     assert_eq!(began(&ahead), Some(0));
 }
 
@@ -852,7 +868,7 @@ fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
         assert!(kept.remember(&long(at, 16 * 1024)));
         tells(&mut kept, at as u64, &long(at + 16, 16 * 1024));
     }
-    kept.write().unwrap();
+    writes(&mut kept);
 
     let bytes = std::fs::metadata(dir.path().join(FILE)).unwrap().len();
     assert!((9_000_000..11_500_000).contains(&bytes), "{bytes}");

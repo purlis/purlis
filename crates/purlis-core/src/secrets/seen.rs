@@ -51,8 +51,7 @@ use sha2::Sha256;
 mod kept;
 
 pub use kept::{
-    DIR, began, began_here, keep_across_restarts, root, taken_back, unknown_before,
-    write_what_is_owed,
+    DIR, began, began_here, keep_across_restarts, root, unknown_before, write_what_is_owed,
 };
 
 /// The shortest value remembered, in bytes.
