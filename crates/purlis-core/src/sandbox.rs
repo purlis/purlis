@@ -1241,6 +1241,13 @@ impl Planted {
             reach: Reach::AndBelow,
         }
     }
+
+    /// Whether an npm package may ship this name, so that it is written in a `node_modules` on
+    /// Linux (#10344): any but a repository's own. No package brings a `.git`, and purlis runs
+    /// git itself, outside any sandbox.
+    pub(crate) fn is_shipped(&self) -> bool {
+        self.path != ".git" && !self.path.starts_with(".git/")
+    }
 }
 
 /// What a program run later, outside any sandbox, loads code or settings from (ADR 0067 §5,
@@ -4793,8 +4800,8 @@ impl Compiled {
         Self {
             level: Level::Floor,
             // And on Linux every project's cache home, which a chat at the floor is given none of:
-            // a chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            // a chat at the full sandbox may write a later-code name where cargo and npm
+            // unpack ([`caches::UNPACKED`]), and one at the floor would move it out (#10320).
             held: floor_held(root, machine, &writable)
                 .into_iter()
                 .chain(
@@ -5658,9 +5665,10 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            packages: seatbelt::packages_on(machine.os),
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
-                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
+                .map(|home| caches::UNPACKED.map(|dir| home.join(dir)))
                 .into_iter()
                 .flatten()
                 .collect(),
@@ -7258,6 +7266,18 @@ impl Form {
             Self::ClaudeCode(_) => {}
         }
     }
+
+    /// **Each of `projects` keeps its own later-code names held where it lies below a
+    /// `node_modules`** the chat writes (#10344, [`seatbelt::Own::projects`]). Claude Code's own
+    /// sandbox frees no name in one.
+    pub fn hold_projects(&mut self, projects: Vec<PathBuf>) {
+        match self {
+            Self::Codex(wrap) => wrap.projects = projects,
+            Self::Opencode(wrap) => wrap.projects = projects,
+            Self::ClaudeWrapped(wrap) => wrap.projects = projects,
+            Self::ClaudeCode(_) => {}
+        }
+    }
 }
 
 /// `compiled`, by `compile`, for a chat in the plane at `root` on `machine`, with every path
@@ -7282,7 +7302,9 @@ fn compile_checked(
         return Err(refused.placed_in(root));
     }
     let mut form = compile(compiled).map_err(NotStarted::Uncompilable)?;
-    form.hold_workspace_folders(workspace_folder_planes(root, compiled.level));
+    let known = known_projects(root);
+    form.hold_workspace_folders(workspace_folder_planes(&known, compiled.level));
+    form.hold_projects(known);
     // Held again only where the compiler added denials of its own (#2570): a harness whose own
     // sandbox holds the policy (Claude Code) denies exactly the neutral list, which the check
     // above has just held to this ground.
@@ -7299,16 +7321,33 @@ fn compile_checked(
 /// **The plane roots whose workspace folders a chat of the plane at `root` never makes, moves or
 /// removes** (#2046): its own, and at the floor, where it writes every folder, every plane this
 /// machine remembers (`machine.json`). A project this machine does not know keeps its
-/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]).
-fn workspace_folder_planes(root: &Path, level: Level) -> Vec<PathBuf> {
+/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]). `known` as
+/// [`known_projects`] gives them.
+fn workspace_folder_planes(known: &[PathBuf], level: Level) -> Vec<PathBuf> {
+    match level {
+        Level::Floor => known.to_vec(),
+        _ => known[..1].to_vec(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Projects this machine remembers beside those of its store, for this thread's test.
+    pub(crate) static KNOWN_HERE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The project at `root`, first, and every one this machine has open or remembers
+/// (`machine.json`).
+fn known_projects(root: &Path) -> Vec<PathBuf> {
     let mut planes = vec![root.to_path_buf()];
+    #[cfg(test)]
+    planes.extend(KNOWN_HERE.with(|known| known.borrow().clone()));
     // A store outside a fenced build's fence is no store of its own: nothing more is known.
     let store = crate::machine::config_root_unheld().filter(|config_root| {
         !cfg!(feature = "fenced") || crate::fence::inside(config_root, &crate::fence::fence())
     });
-    if level == Level::Floor
-        && let Some(config_root) = store
-    {
+    if let Some(config_root) = store {
         let store = crate::machine::read(&config_root).store;
         let known = store
             .recents

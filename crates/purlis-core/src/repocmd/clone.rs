@@ -487,6 +487,12 @@ pub fn destination(root: &Path, ws: &str, name: &str) -> Result<PathBuf, String>
     // name travels (charter-app#96). The alphabet above admits `nul` and `alpha.`, and a
     // forge may honestly hold a repo called either.
     if let Err(why) = contain::mintable(name) {
+        if why == contain::Elsewhere::Packages {
+            return Err(format!(
+                "purlis will not clone '{}' under that name: {why}",
+                crate::shown::escaped(name)
+            ));
+        }
         return Err(format!(
             "purlis will not clone '{}' under that name: {why}. Clone it by hand under a \
              name that travels, and purlis will pick the checkout up from there",

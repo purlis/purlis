@@ -81,6 +81,9 @@ pub struct Wrap {
     /// The plane roots whose `workspaces` folder and each workspace's folder in it no chat
     /// makes, moves or removes (#2046).
     pub planes: Vec<PathBuf>,
+    /// The projects whose own later-code names are held where they lie below a `node_modules`
+    /// the chat writes ([`super::Form::hold_projects`], #10344).
+    pub projects: Vec<PathBuf>,
     /// What its own tools are denied, as [`super::claude::settings`] compiles it: its Read and
     /// Edit tools and, at the full sandbox, its web tools still answer to these. Its `sandbox`
     /// object is never handed over ([`Self::settings`]).
@@ -197,6 +200,7 @@ pub fn wrap(compiled: &Compiled) -> Result<Wrap, Uncompilable> {
         state: None,
         profiles: compiled.homes.profiles.clone(),
         planes: Vec::new(),
+        projects: Vec::new(),
         rules: super::claude::rules(compiled),
     })
 }
@@ -334,6 +338,8 @@ pub fn profile(
 fn own(wrap: &Wrap) -> Result<Own, &'static str> {
     let mut own = Own {
         overlap: OVERLAP,
+        packages: seatbelt::packages_on(wrap.os),
+        projects: wrap.projects.clone(),
         ..Own::default()
     };
     seatbelt::widen(&mut own, &wrap.widened)?;
