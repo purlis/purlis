@@ -842,7 +842,7 @@ jobs:
       # install-action's manifest holds for it, in place of compiling it with `cargo install`
       # (which takes no checksum): one exact version, and moving to a new one is a reviewed
       # change to this line.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.6
 
@@ -2309,7 +2309,7 @@ jobs:
       # The release's own pinned binary, checked against the digest install-action's manifest
       # holds for it, in place of compiling it with `cargo install`: one exact version, as
       # `build`'s, and moving to a new one is a reviewed change to this line.
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: taiki-e/install-action@cb21635faa06ceaf680d847699fdb2eecaf38b39 # v2.91.6
         with:
           tool: cargo-auditable@0.7.6
       - name: The purlis binary
