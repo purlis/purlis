@@ -44,6 +44,19 @@ pub struct NeversToKeep {
     pub digest: String,
 }
 
+/// Where the project's `[merge_lineage] reach = "any"` stands (#10505), as `HEAD` has it: an edit
+/// not committed yet is in none of these.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum MergeLineageState {
+    /// The committed file does not say it, or says it in a way purlis cannot read.
+    Off,
+    /// Committed, and waiting for your Accept.
+    Waiting,
+    /// Committed and accepted.
+    On,
+}
+
 /// What the window says about the project's `[policy]` on this machine.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PolicyState {
@@ -54,6 +67,21 @@ pub struct PolicyState {
     /// What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
     /// that key is off, and nothing else is enforced for it (#10502).
     pub merge_lineage_refused: Option<String>,
+    /// Whether a chat may merge a request from any step below it (#10505): off, waiting for your
+    /// press, or on.
+    pub merge_lineage: MergeLineageState,
+    /// Whether merges through the forge route are opted in and accepted here: where they are not,
+    /// every merge is held for you, whatever `merge_lineage` says.
+    pub merges_accepted: bool,
+    /// Whether lineage is allowed here (`[policy] lineage`): where it is not, only a chat's own
+    /// requests merge.
+    pub lineage_allowed: bool,
+    /// Whether an administrator's lock is what denies lineage, whatever the file says.
+    pub lineage_locked: bool,
+    /// How many of the project's requests wait in a merge queue, which turning `merge_lineage`
+    /// off does not take out; `null` where they were not counted: only
+    /// [`project_policy_state`] counts them.
+    pub merges_queued: Option<u32>,
     /// The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
     /// where the project's level is no sandbox: said beside the press that would make it so.
     pub not_in_force: Vec<String>,
@@ -246,6 +274,17 @@ pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState 
             .collect(),
         refused: standing.refused,
         merge_lineage_refused: standing.said.merge_lineage_refused,
+        merge_lineage: if standing.merge_lineage_waiting {
+            MergeLineageState::Waiting
+        } else if standing.runs.merge_lineage() {
+            MergeLineageState::On
+        } else {
+            MergeLineageState::Off
+        },
+        merges_accepted: standing.runs.merges_opted_in(),
+        lineage_allowed: standing.runs.lineage(),
+        lineage_locked: standing.lineage_locked,
+        merges_queued: None,
         not_in_force: standing
             .not_in_force
             .into_iter()
@@ -405,8 +444,13 @@ pub async fn project_policy_state(
     plane: PlaneId,
 ) -> Result<PolicyState, String> {
     let root = planes.held(&plane)?.root().to_path_buf();
+    let queued = planes.queued_merges().cloned();
     crate::answer("project_policy_state", READING_POLICY, move || {
-        Ok(state_of(&root))
+        let waiting = queued.map_or(0, |store| store.read(&root).len());
+        Ok(PolicyState {
+            merges_queued: Some(u32::try_from(waiting).unwrap_or(u32::MAX)),
+            ..state_of(&root)
+        })
     })
     .await
 }

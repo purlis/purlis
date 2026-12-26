@@ -10220,6 +10220,18 @@ export type MergeFocus =
 "hidden";
 
 /**
+ *  Where the project's `[merge_lineage] reach = "any"` stands (#10505), as `HEAD` has it: an edit
+ *  not committed yet is in none of these.
+ */
+export type MergeLineageState =
+/**  The committed file does not say it, or says it in a way purlis cannot read. */
+"off" |
+/**  Committed, and waiting for your Accept. */
+"waiting" |
+/**  Committed and accepted. */
+"on";
+
+/**
  *  **What a re-read of a held merge found** (Q248): the head the request is at now, and what its
  *  row shows of it, with the time the forge was read.
  */
@@ -12588,6 +12600,29 @@ export type PolicyState = {
 	 *  that key is off, and nothing else is enforced for it (#10502).
 	 */
 	merge_lineage_refused: string | null,
+	/**
+	 *  Whether a chat may merge a request from any step below it (#10505): off, waiting for your
+	 *  press, or on.
+	 */
+	merge_lineage: MergeLineageState,
+	/**
+	 *  Whether merges through the forge route are opted in and accepted here: where they are not,
+	 *  every merge is held for you, whatever `merge_lineage` says.
+	 */
+	merges_accepted: boolean,
+	/**
+	 *  Whether lineage is allowed here (`[policy] lineage`): where it is not, only a chat's own
+	 *  requests merge.
+	 */
+	lineage_allowed: boolean,
+	/**  Whether an administrator's lock is what denies lineage, whatever the file says. */
+	lineage_locked: boolean,
+	/**
+	 *  How many of the project's requests wait in a merge queue, which turning `merge_lineage`
+	 *  off does not take out; `null` where they were not counted: only
+	 *  [`project_policy_state`] counts them.
+	 */
+	merges_queued: number | null,
 	/**
 	 *  The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
 	 *  where the project's level is no sandbox: said beside the press that would make it so.
