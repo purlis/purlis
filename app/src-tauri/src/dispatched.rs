@@ -3824,15 +3824,21 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
         );
     }
     // The ledger is held as the prompt is read, so a key sent meanwhile is marked after this.
-    let mut ledger = held.tasks().ledger();
-    let is_empty = held.closing().left_in_prompt(chat) == dispatched::InPrompt::Nothing;
-    if !ledger.keys_left_nothing(chat, is_empty) {
-        return Some(
-            "this chat has words not sent, or a menu open, on your computer, so nothing was \
-             sent. Send or clear them there, then send it again",
-        );
-    }
-    None
+    let ledger = held.tasks().ledger();
+    let prompt = held.closing().left_in_prompt(chat);
+    ledger
+        .holds_a_phone_back(chat, prompt)
+        .map(|held_back| match held_back {
+            dispatched::HeldBack::Words => {
+                "this chat has words not sent on your computer, so nothing was sent. Send or \
+                 delete them there, then send it again"
+            }
+            // Closing the menu says nothing purlis can hear: only a turn does.
+            dispatched::HeldBack::MayBeOpen => {
+                "this chat may have a menu open on your computer, so nothing was sent. Open the \
+                 chat there, close the menu and send the chat a message, then send yours again"
+            }
+        })
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's

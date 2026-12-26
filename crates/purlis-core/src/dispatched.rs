@@ -1774,16 +1774,14 @@ impl Ledger {
     ///
     /// Only read: [`Self::keyed`] stays as it is, for all else that asks whether the person typed
     /// in the chat.
-    pub fn holds_a_phone_back(&self, chat: u32, _prompt: InPrompt) -> Option<HeldBack> {
-        self.keyed(chat).then_some(HeldBack::MayBeOpen)
-    }
-
-    /// Whether no key of the person's holds a line back from chat `chat` now.
-    pub fn keys_left_nothing(&mut self, chat: u32, prompt_is_empty: bool) -> bool {
-        if prompt_is_empty && !self.sent.contains(&chat) {
-            self.keyed.remove(&chat);
+    pub fn holds_a_phone_back(&self, chat: u32, prompt: InPrompt) -> Option<HeldBack> {
+        match prompt {
+            InPrompt::Words => Some(HeldBack::Words),
+            InPrompt::Nothing if !self.sent.contains(&chat) => None,
+            InPrompt::Nothing | InPrompt::NotKnown => {
+                self.keyed(chat).then_some(HeldBack::MayBeOpen)
+            }
         }
-        !self.keyed(chat)
     }
 
     /// `what` was left for chat `chat`'s next turn.
@@ -2783,8 +2781,18 @@ impl Ledger {
     /// [`Self::nudge_step`], where chat `chat`'s prompt holds `prompt`: a message from a phone goes
     /// by what the person's keys left there ([`Self::holds_a_phone_back`]), and anything else by
     /// whether there were any.
-    pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, _prompt: InPrompt) -> Vec<Landed> {
-        self.nudge_step(chat, seen)
+    pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
+        let for_a_phone = self
+            .landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone));
+        if !for_a_phone {
+            return self.nudge_step(chat, seen);
+        }
+        if self.holds_a_phone_back(chat, prompt).is_some() {
+            return Vec::new();
+        }
+        self.nudged(chat, seen)
     }
 
     /// What was left for chat `chat`'s next turn, taken where it takes a line.

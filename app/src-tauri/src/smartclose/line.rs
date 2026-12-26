@@ -94,7 +94,10 @@ impl Followed {
                     }
                 }
                 0x7f | 0x08 => self.line.backspace(),
-                0x03 => self.line = Line::default(),
+                0x03 => {
+                    self.lost |= self.line == Line::Unknown;
+                    self.line = Line::default();
+                }
                 0x1b => {
                     self.line = Line::Unknown;
                     rest = past_escape(rest);
