@@ -22,6 +22,7 @@ import {
   pinnedNow,
   PHONE_BODIES,
   untilFocused,
+  untilSettled,
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
@@ -1038,6 +1039,8 @@ async function openTasks(keys: Keys, line: RegExp, here: RegExp) {
     () => within(sheet).getByRole("row", { name: here }),
     "the sheet opens with the keyboard on the chat you are in",
   );
+  // It rises from under the window's edge, so its rows are out of sight until it has.
+  await untilSettled(sheet.closest('[data-scope="dialog"][data-part="scrim"]') ?? sheet);
   return sheet;
 }
 

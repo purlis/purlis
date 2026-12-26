@@ -77,7 +77,7 @@ async function expectFingersTargets() {
   }
 }
 
-/** Opens Order page from the list of chats, and goes to its tabs. */
+/** Opens Order page from the list of chats, and goes past the line for its tasks to its tabs. */
 async function openOrderPage(keys: Keys) {
   const row = screen.getByRole("row", { name: /^Order page/ });
   row.focus();
@@ -86,6 +86,11 @@ async function openOrderPage(keys: Keys) {
   await untilFocused(
     () => screen.getByRole("heading", { level: 2, name: "Order page" }),
     "the chat opens with the keyboard on its heading",
+  );
+  await keys.tab();
+  await untilFocused(
+    () => screen.getByRole("button", { name: /^1 task\b/ }),
+    "then the line for its tasks",
   );
   await keys.tab();
   await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "then its tabs");
