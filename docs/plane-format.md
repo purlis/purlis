@@ -2194,37 +2194,40 @@ and its tab says so (#3787).
 
 ### `remembered/values` — what the masks know of the values purlis read
 
-- **Format:** `remembered/values` in purlis's data home on the machine (#10390,
-  [ADR 0138 as amended 2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)),
-  one file for the app. Its first line is the seal of the rest: an HMAC-SHA256, in base64. The rest is
-  one JSON object: `v` (1); `epoch`, 32 hex digits made anew for each write; `unknown_before`, where
-  there is one, the time in milliseconds since 1970 before which a chat may have drawn a value that
-  is not here; `more_known`, true where the app knew more than is here as it wrote it; `values`,
-  oldest first, each with `whole` (its length to its digest) and `runs` (the digests of its runs of
-  8 bytes); and `chats`, in the order they began to tell, each with `closed` (true where it was),
-  `bytes`, `whole`, `short` (a length to digests) and `runs` (of 16 bytes). Digests are HMAC-SHA256,
-  32 bytes each, joined and written as base64. **It never holds a value or a part of one.**
+- **Format:** `remembered/values` in purlis's data home on the machine (#10390, [ADR 0138 as amended
+  2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)), one file for the app.
+  Its first line is the seal of the rest: an HMAC-SHA256, in base64. The rest is one JSON object: `v`
+  (1); `epoch`, 32 hex digits made anew where more is known or unknown than the file says;
+  `unknown_before`, where there is one, the time in milliseconds since 1970 before which a chat may
+  have drawn a value that is not here; `from_before`, where there are any, the ids of the chats from
+  before that time whose ids have a later one, 256 at most; `more_known`, true where the app knew
+  more than is here as it wrote it; `values`, oldest first, each with `whole` (its length to its
+  digest) and `runs` (the digests of its runs of 8 bytes); and `chats`, in the order they began to
+  tell, each with `closed` (true where it was), `bytes`, `whole`, `short` (a length to digests) and
+  `runs` (of 16 bytes). Digests are HMAC-SHA256, 32 bytes each, joined and written as base64. **It
+  never holds a value or a part of one.**
 - **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
   for the digests and one for the seal, so it is read on the machine that wrote it. Its `epoch` is
-  kept [in the keyring too](#the-epoch-of-what-the-masks-know--the-keyring-item-purlis-remembered),
-  and the file is read only where the two are the same.
+  named [in the keyring too](#the-epoch-of-what-the-masks-know--the-keyring-item-purlis-remembered),
+  and the file is read only where that item names it and is proven the app's.
 - **Platforms:** macOS alone, where the keyring holds an item to the program that made it
   (`keyhold::OWNERS_MATTER`). On Linux and Windows nothing is written, and each start is as one with
   no file.
 - **Access:** no chat reads or writes the folder: the sandbox holds `remembered` in every spelling of
   the data home, for every harness (`sandbox::kept_by_purlis`).
 - **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone, as what it remembers
-  changes, once a second at most, and as it quits. At most 4,096 values the app read are written, and
-  131,072 digests of them, and as many again of what chats told (each entry counts as four more). A
-  full file has about 11 MiB.
+  changes, once a second at most and 256 KiB a second over time, and as it quits. At most 4,096
+  values the app read are written, and 131,072 digests of them, and as many again of what chats told
+  (each entry counts as four more). A full file has about 11 MiB.
 - **`remembered/unwritten`**, an empty file beside it, is there from when a value is learned until a
-  write that holds it has landed. A start that finds it reads the file, and takes what came before
-  that start as unknown.
+  write that holds it has landed, and is synced to the disk with its folder as it is made. A start that
+  finds it reads the file, and takes what came before that start as unknown.
 - **Status:** **internal**. A file that is missing, past 16 MiB, of another `v` or another epoch, a
   link, or whose seal does not hold reads as empty, and every chat begun before that start as one that
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
-  began, and as one from before where that cannot be told.
+  began, and as one from before where that cannot be told. A chat taken back at that start is from
+  before it whatever time its id has.
 - **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
   sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
   rebuilt whole. A value still in its vault is learned again as it is next read. One changed or
@@ -5380,16 +5383,21 @@ write into this folder cannot make its own text arrive as the person's.
 
 ### The epoch of what the masks know — the keyring item `purlis-remembered`
 
-- **What:** the `epoch` of the last write of
+- **What:** which `epoch` is that of the last write of
   [`remembered/values`](#rememberedvalues--what-the-masks-know-of-the-values-purlis-read), so the app
   reads that one and no other (#10390).
 - **Format:** a generic password under the service `purlis-remembered`, at account
-  `epoch:<SHA-256 of the folder's path, in hex>`, 32 hex digits. macOS alone, as the file is.
+  `epoch:<SHA-256 of the folder's path, in hex>`, 64 hex digits: an HMAC-SHA256 of the epoch under the
+  file's key. macOS alone, as the file is.
 - **Tier:** Keyring — never written to a file by itself, never synced and in no backup.
-- **Writes:** by the app alone (`keyhold::make_own`), before each write of the file. It is made anew each
-  time, and `purlis-remembered/spare` holds it while it is. Where it cannot
+- **Writes:** by the app alone, before each write of the file that has a new epoch. An item the app
+  proved its own, or made, is changed in its place (`keyhold::change_own`). Any other is made anew
+  (`keyhold::make_own`), and `purlis-remembered/spare` holds it while it is. Where it cannot
   be written the file is not either, and both are tried again after 30 seconds.
-- **Status:** **internal**. Without it the file reads as empty, and the next write makes both again.
+- **Read:** once, as the app starts, and proven the app's (`keyhold::owned_here`):
+  `purlis-remembered/spare-proven` holds it while it is.
+- **Status:** **internal**. Without it, or where it is not proven the app's, the file reads as empty,
+  and the next write makes both again.
 
 ### The seal's key — the keyring item `purlis-seal`
 - **What:** the random key purlis's app seals the answers this machine keeps with (rulings Q308b

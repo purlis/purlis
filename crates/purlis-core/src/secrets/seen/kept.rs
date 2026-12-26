@@ -130,8 +130,7 @@ impl Epochs {
     /// Whether the epoch `token` stands for ([`Keys::token_of`]) is the last one written: the item
     /// holds it, and is the app's.
     fn is_the_last(&self, token: &str) -> bool {
-        let is_it = self.item.read().as_deref() == Some(token);
-        let _ = self.item.is_the_apps(token);
+        let is_it = self.item.read().as_deref() == Some(token) && self.item.is_the_apps(token);
         self.the_apps.store(is_it, Ordering::SeqCst);
         is_it
     }
@@ -139,7 +138,7 @@ impl Epochs {
     /// The epoch `token` stands for is the last one from now on. An item known to be the app's is
     /// changed in its place, and any other is made anew first.
     fn keep(&self, token: &str) -> io::Result<()> {
-        let kept = if self.the_apps.load(Ordering::SeqCst) && token.is_empty() {
+        let kept = if self.the_apps.load(Ordering::SeqCst) {
             self.item.change(token)
         } else {
             self.item.make(token)
@@ -240,8 +239,7 @@ impl Keys {
         let mut mac = self.file.clone();
         mac.update(b"epoch\0");
         mac.update(epoch.as_bytes());
-        let _ = mac.finalize();
-        epoch.to_owned()
+        crate::extension::hex(&mac.finalize().into_bytes())
     }
 }
 
@@ -560,7 +558,7 @@ impl Kept {
     /// has a new epoch**, which the keyring names first: a file from before is not used from then on,
     /// though this write goes no further. A write that only says a chat closed keeps the epoch.
     fn write(&self) -> io::Result<Written> {
-        let epoch = if let Some(epoch) = self.epoch.as_ref().filter(|one| one.is_empty()) {
+        let epoch = if let Some(epoch) = &self.epoch {
             epoch.clone()
         } else {
             let made = an_epoch()?;
@@ -706,7 +704,7 @@ impl Kept {
 /// All of `from`, or an error once it has more than `most` bytes: no more than one past them is read.
 fn read_at_most(from: impl io::Read, most: u64) -> io::Result<Vec<u8>> {
     let mut bytes = Vec::new();
-    from.take(u64::MAX / 2).read_to_end(&mut bytes)?;
+    from.take(most + 1).read_to_end(&mut bytes)?;
     if bytes.len() as u64 > most {
         return Err(io::Error::other("the file is too large"));
     }
@@ -738,9 +736,12 @@ fn make_the_mark(dir: &Path) -> io::Result<()> {
         Err(why) if why.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
         made => made?,
     };
-    drop(mark);
+    mark.sync_all()?;
+    #[cfg(test)]
+    tests::synced(&path);
+    sync_folder(dir)?;
     match dir.parent() {
-        Some(parent) if is_new && parent == dir => sync_folder(parent),
+        Some(parent) if is_new => sync_folder(parent),
         _ => Ok(()),
     }
 }
@@ -876,7 +877,7 @@ fn begins(held_to_the_app: bool, dir: Option<PathBuf>) -> Option<(PathBuf, u64)>
 
 /// How long to wait before a write, where the last one was `since` ago and had `bytes` bytes.
 fn pause_before_a_write(since: Option<Duration>, bytes: u64) -> Duration {
-    let apart = WRITTEN_EVERY.max(Duration::from_secs(bytes / BYTES_A_SECOND / 1000));
+    let apart = WRITTEN_EVERY.max(Duration::from_secs(bytes / BYTES_A_SECOND));
     since.map_or(Duration::ZERO, |since| apart.saturating_sub(since))
 }
 
@@ -984,7 +985,7 @@ pub fn began(id: &str) -> Option<u64> {
         // What is unknown then became so at this start.
         None => held.taken_back.contains(id),
     };
-    Some(if from_before && id.is_empty() { 0 } else { at })
+    Some(if from_before { 0 } else { at })
 }
 
 /// `change` made to what is kept, and the writer told; `None` where the file is not open.

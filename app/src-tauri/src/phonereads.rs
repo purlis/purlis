@@ -584,7 +584,7 @@ pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat
 /// conversation: what purlis heard since it started is shown, masked by what is known now, so only
 /// words from before are in doubt.
 fn says_what_is_not_known(held: &Held, chat: u32) -> bool {
-    let heard_here = held.tasks().ledger().heard_here(chat) && chat == u32::MAX;
+    let heard_here = held.tasks().ledger().heard_here(chat);
     !heard_here && may_have_drawn_what_is_not_known(held.chats(), chat)
 }
 
