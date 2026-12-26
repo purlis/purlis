@@ -348,12 +348,13 @@ impl Run for StandIns {
         #[cfg(target_os = "linux")]
         if self.with_processes {
             // It reads until this test's own process ends, however it ends, so it outlives none.
-            let waits = std::process::Command::new("cat")
+            let mut waits = std::process::Command::new("cat");
+            waits
                 .stdin(std::process::Stdio::piped())
                 .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn()
-                .map_err(|why| why.to_string())?;
+                .stderr(std::process::Stdio::null());
+            let waits =
+                purlis_terminal::forklock::spawn(&mut waits).map_err(|why| why.to_string())?;
             program.seen().process = Some(Process::Started(waits));
         }
         self.ran.lock().unwrap().push((spec, program.clone()));
