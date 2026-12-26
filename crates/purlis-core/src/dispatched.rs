@@ -699,14 +699,15 @@ pub const REPORTED_STILL_RUNNING: &str = concat!("reported, ", still_running!())
 /// operator's ruling of 2026-10-29: "reported" does not mean "unreachable" while the task's
 /// program runs). Its record says it reported and may report once more (`report` is
 /// `Owed::Again`: purlis made its report from its last message, it came out blocked, or the
-/// person took it up again after it), and its program has not `ended`. A task whose one report
-/// was sent (`Owed::Sent`) is ending at it (#1485), and is not.
+/// person took it up again after it), or it waits on its request (`Owed::Waiting`, #10636), and
+/// its program has not `ended`. A task whose one report was sent (`Owed::Sent`) is ending at it
+/// (#1485), and is not.
 ///
 /// **The one rule** a follow-up, a cancel and its end, the stop machine's facts, the list and
 /// the roster read, so they cannot disagree. It takes the record's word and whether the
 /// program has ended, which each caller has in its own shape.
 pub fn still_running_after_report(report: Owed, ended: bool) -> bool {
-    report == Owed::Again && !ended
+    matches!(report, Owed::Again | Owed::Waiting { .. }) && !ended
 }
 
 /// **Whether a task is asked for its report as its turn ends, and then has one made from its
@@ -716,6 +717,29 @@ pub fn still_running_after_report(report: Owed, ended: bool) -> bool {
 /// reports `done` or `failed`, or is cancelled.
 pub fn owes_at_turn_end(from: &HandedFrom) -> bool {
     from.report == Owed::Due && !from.long
+}
+
+/// **Whether a task's report starts it waiting on its request** (#10636), and on which: only a
+/// `done` report, and only on the open request `by_head` answers for the branch its dispatch
+/// record names. `by_head` is a fresh read of the forge, asked for no other report. One that
+/// failed, or that answers a merged or closed request or none, starts nothing: the task ends at
+/// its report.
+///
+/// Nothing calls it yet: the report path does once every way a wait ends is built.
+pub fn starts_waiting<E>(
+    outcome: Outcome,
+    by_head: impl FnOnce() -> Result<Option<crate::forge::pr::Request>, E>,
+) -> Option<Owed> {
+    if outcome != Outcome::Done {
+        return None;
+    }
+    by_head()
+        .ok()
+        .flatten()
+        .filter(|request| request.state == crate::forge::pr::State::Open)
+        .map(|request| Owed::Waiting {
+            request: request.number,
+        })
 }
 
 /// What a long-running task is said to be (#3905): its list row, and the roster of its asking
@@ -1015,6 +1039,8 @@ struct Task {
     bound_owed: bool,
     /// It was typed purlis's line asking for its report, and has not reported since (#1981).
     report_asked: bool,
+    /// A follow-up was left for it since its last report ([`Ledger::owes_for_a_fix`]).
+    told_since: bool,
     /// What it said and ran, for `purlis dispatch read` (#1981).
     heard: Heard,
     /// Its last progress note to the chat that asked, and when it sent it (#3905). **In memory
@@ -1327,6 +1353,15 @@ pub const CANCELLED_UNASKED: &str = "The task was cancelled by the chat that ask
 pub const CANCELLED_UNASKED_IN_TIME: &str = "The task was cancelled by the chat that asked for \
     it. purlis could not ask its chat for a report in the time a cancel gives it, so it was \
     ended without one.";
+
+/// The report written for a task cancelled while it waited on request `request` (#10636), where
+/// this app no longer keeps the one it sent before the wait.
+pub fn cancelled_while_waiting_on(request: u64) -> String {
+    format!(
+        "The task was cancelled by the chat that asked for it, while it waited on request \
+         {request}."
+    )
+}
 
 /// How long after a last-turn line (a cancel's, or a stop's) is typed a turn may take to be
 /// heard to begin on it. Past it, the chat is ended with what is known.
@@ -1752,6 +1787,13 @@ impl Ledger {
 
     /// `what` was left for chat `chat`'s next turn.
     pub fn landed(&mut self, chat: u32, what: Landed) {
+        // Only on a task this ledger already knows: one it does not is asked for nothing as its
+        // turn ends ([`Self::turn_ended_owing`]), and a message to it changes nothing of that.
+        if what == Landed::FollowUp
+            && let Some(entry) = self.tasks.get_mut(&chat)
+        {
+            entry.told_since = true;
+        }
         let told = self.landed.entry(chat).or_default();
         if !told.contains(&what) {
             told.push(what);
@@ -2099,6 +2141,7 @@ impl Ledger {
         }
         let entry = self.tasks.entry(task).or_default();
         entry.cancelling = false;
+        entry.told_since = false;
         entry.report = Some(Kept { report, file });
         // And from here its program is to be ended (#1485): the report is delivered.
         if ends && entry.end.is_none() {
@@ -2595,7 +2638,9 @@ impl Ledger {
     /// `seen`. Answers whether a cancel began: `false` for one already under way, which is
     /// left as it is. Refused for a task that has reported, with how it stands, **unless its
     /// program still runs** (#3899, [`still_running_after_report`]): that one is cancelled as
-    /// a working task is, and its report, where it sends one, comes out `cancelled`.
+    /// a working task is, and its report, where it sends one, comes out `cancelled`. **One that
+    /// waits on its request is cancelled whether or not its program runs** (#10636): it is the
+    /// wait that ends.
     pub fn cancel(
         &mut self,
         task: u32,
@@ -2603,7 +2648,10 @@ impl Ledger {
         from: &HandedFrom,
         seen: Seen,
     ) -> Result<bool, String> {
-        if from.report.reported() && !still_running_after_report(from.report, seen.ended) {
+        if from.report.reported()
+            && from.report.request().is_none()
+            && !still_running_after_report(from.report, seen.ended)
+        {
             let state = self.state(task, from, seen);
             return Err(format!(
                 "'{name}' (chat {task}) has already {}, so there is nothing to cancel.",
@@ -2627,10 +2675,20 @@ impl Ledger {
     /// task's is at its report ([`Self::end_step`]). Answers whether that end was set: only for
     /// a task that was cancelled, has a report kept, and is not ending already.
     pub fn cancelled_without_a_report(&mut self, task: u32) -> bool {
+        self.tasks
+            .get(&task)
+            .is_some_and(|entry| entry.report.is_some())
+            && self.cancelled_while_waiting(task)
+    }
+
+    /// **Cancelled task `task` was waiting on its request** (#10636): its program is to be
+    /// ended, as [`Self::cancelled_without_a_report`] has it, whether or not this app still
+    /// keeps the report it sent before the wait. Answers whether that end was set.
+    pub fn cancelled_while_waiting(&mut self, task: u32) -> bool {
         let Some(entry) = self.tasks.get_mut(&task) else {
             return false;
         };
-        if !entry.cancelled || entry.report.is_none() || entry.end.is_some() {
+        if !entry.cancelled || entry.end.is_some() {
             return false;
         }
         entry.cancelling = false;
@@ -2638,6 +2696,22 @@ impl Ledger {
         entry.later_turn = false;
         entry.bound_owed = false;
         true
+    }
+
+    /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**
+    /// (#10636), as its turn ends: it is `awake`, a turn of it was handed a follow-up since it
+    /// last reported, and it is not long-running, which is never asked ([`owes_at_turn_end`]).
+    /// A waiting task has reported, so a turn it was told nothing for owes none.
+    pub fn owes_for_a_fix(&self, task: u32, from: &HandedFrom, awake: bool) -> bool {
+        let not_handed_yet = self
+            .landed
+            .get(&task)
+            .is_some_and(|left| left.contains(&Landed::FollowUp));
+        awake
+            && from.report.request().is_some()
+            && !from.long
+            && !not_handed_yet
+            && self.tasks.get(&task).is_some_and(|entry| entry.told_since)
     }
 
     /// **The person is stopping `task`** (D-T59-j3): a cancel of it stands down, for good. The
