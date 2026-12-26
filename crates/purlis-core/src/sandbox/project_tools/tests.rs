@@ -674,8 +674,10 @@ fn a_link_above_a_personas_tool_folder_is_taken_out_and_not_followed() {
     host.declares("[tools]\nnode = \"24\"\n");
     let elsewhere = host.installed.join("elsewhere");
     std::fs::create_dir_all(&elsewhere).unwrap();
-    for above in ["", "full"] {
-        let above = host.cache_home().join(DIR).join(above);
+    for above in [
+        host.cache_home().join(DIR),
+        host.cache_home().join(DIR).join("full"),
+    ] {
         std::fs::create_dir_all(above.parent().unwrap()).unwrap();
         let _ = std::fs::remove_dir_all(&above);
         std::os::unix::fs::symlink(&elsewhere, &above).unwrap();
