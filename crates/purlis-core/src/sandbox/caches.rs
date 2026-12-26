@@ -146,6 +146,9 @@ pub struct CacheHome {
     pub root: PathBuf,
     /// Folders a chat writes whole. Each is made by purlis and pinned.
     pub trees: Vec<PathBuf>,
+    /// Folders purlis makes above one of [`Self::trees`], which no chat writes: those of the
+    /// tools a project declares ([`super::project_tools`]).
+    pub above: Vec<PathBuf>,
     /// Folders of bare repositories, of which a chat writes only what is inside each entry,
     /// never an entry, and never an entry's [`BARE_RUN`].
     pub bare: Vec<PathBuf>,
@@ -204,6 +207,7 @@ impl CacheHome {
         if let Some(declared) = &self.sccache {
             out.extend(declared.above.iter().cloned());
         }
+        out.extend(self.above.iter().cloned());
         out.extend(self.trees.iter().cloned());
         out.extend(self.bare.iter().cloned());
         out.sort();
@@ -409,6 +413,7 @@ pub fn home_of(machine: &Machine, root: &Path, denied: &Denied) -> Option<CacheH
             .filter(|tool| tool.dir != "cargo")
             .map(|tool| base.join(tool.dir))
             .collect(),
+        above: Vec::new(),
         bare: vec![cargo.join(CARGO_GIT_DB)],
         unpacked: if machine.os == super::Os::Linux {
             CARGO_UNPACKED.iter().map(|dir| cargo.join(dir)).collect()

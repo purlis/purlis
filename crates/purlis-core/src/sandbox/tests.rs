@@ -3442,9 +3442,14 @@ fn the_files_that_declare_a_projects_tools_are_later_code() {
         );
     }
     for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
-        assert!(crate::sandboxblock::is_planted(StdPath::new(path)), "{path}");
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
     }
-    assert!(!crate::sandboxblock::is_planted(StdPath::new("docs/mise.md")));
+    assert!(!crate::sandboxblock::is_planted(StdPath::new(
+        "docs/mise.md"
+    )));
 }
 
 #[test]

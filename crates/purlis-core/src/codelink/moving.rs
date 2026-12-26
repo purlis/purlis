@@ -732,16 +732,17 @@ fn move_tree(
 /// settings (`.claude/`, `.codex/`, `.cursor/`, `.mcp.json`, `opencode.json`), editors' workspace
 /// settings (`.vscode/`, `.idea/`, `.zed/`, `.nvim.lua`), git hook managers (`.husky/`,
 /// `lefthook.yml`, `.pre-commit-config.yaml`), what git itself reads from the tree
-/// (`.gitattributes`, `.gitmodules`, `.lfsconfig`), dev containers and environments (`mise.toml`,
-/// `flake.nix`), CI workflows, and the files a build or a toolchain runs: `package.json` (its
-/// scripts), `.yarnrc.yml`, `Makefile`, `justfile`, `Taskfile.yml`, `Cargo.toml`, `build.rs`,
+/// (`.gitattributes`, `.gitmodules`, `.lfsconfig`), dev containers and environments (`mise.toml`
+/// and mise's other names, `flake.nix`), CI workflows, and the files a build or a toolchain runs:
+/// `package.json` (its scripts), `.yarnrc.yml`, `Makefile`, `justfile`, `Taskfile.yml`, `Cargo.toml`, `build.rs`,
 /// `.cargo/`, `rust-toolchain.toml`, `pyproject.toml`, `setup.py`, Gradle's and Maven's. And
 /// the harnesses' instruction files, which a harness here reads as instructions, in any folder
 /// of a clone (#3990): `CLAUDE.md`, `AGENTS.md`, `GEMINI.md`, Copilot's
 /// `.github/copilot-instructions.md`, `.github/instructions/` and its prompts and agents,
 /// opencode's `.opencode/` (whose plugins it runs), and the other agents' folders.
 pub fn runs_here(path: &str) -> bool {
-    const FOLDERS: [&str; 27] = [
+    const FOLDERS: [&str; 28] = [
+        ".config/mise/",
         ".claude/",
         ".codex/",
         ".cursor/",
@@ -770,7 +771,7 @@ pub fn runs_here(path: &str) -> bool {
         ".junie/",
         ".qwen/",
     ];
-    const NAMES: [&str; 50] = [
+    const NAMES: [&str; 51] = [
         ".envrc",
         ".mcp.json",
         "opencode.json",
@@ -793,6 +794,7 @@ pub fn runs_here(path: &str) -> bool {
         ".pnpmfile.cjs",
         "mise.toml",
         ".mise.toml",
+        "mise.local.toml",
         "flake.nix",
         "shell.nix",
         "pyproject.toml",

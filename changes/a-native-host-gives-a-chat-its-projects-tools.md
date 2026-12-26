@@ -15,7 +15,7 @@
 
 ### Security
 
-- **A sandboxed chat can no longer write the files that declare a project's tools**: `mise.toml`,
-  `.mise.toml`, `mise.local.toml`, `.config/mise/` and `.tool-versions`, in any folder, on any
+- **A sandboxed chat can no longer write the usual files that declare a project's tools**:
+  `mise.toml`, `.mise.toml`, `mise.local.toml`, `.config/mise/` and `.tool-versions`, in any folder, on any
   machine. mise runs what they say, so a chat could have changed what another chat, or you, runs
   next. They are held as `.envrc` is (#10270).

@@ -1361,7 +1361,8 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         &place.credentials,
                         Composes {
                             kit: purlis_core::hoststart::Kit::installed_beside_this_binary(),
-                            native: matches!(units, Ok(Some(_))),
+                            native: matches!(units, Ok(Some(_)))
+                                || (cfg!(target_os = "macos") && as_a_service),
                         },
                         // On a runner only the browser engine may make namespaces (D-2050-25).
                         serve_terminals(units),
@@ -1536,7 +1537,9 @@ fn without_namespaces(
 #[cfg(unix)]
 struct Composes {
     kit: purlis_core::hoststart::Kit,
-    /// Whether this is a native host (#10270): one whose chats run in units of their own.
+    /// Whether this is a native host (#10270): one whose chats run in units of their own, or a
+    /// Mac its service manager started this host on, where a chat is told its project's tools are
+    /// not installed.
     native: bool,
 }
 

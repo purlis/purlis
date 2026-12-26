@@ -258,9 +258,11 @@ means.
   can still change what a later sandboxed chat of the same project builds, never what an
   unsandboxed build runs. Crates ship editor and shell settings (`.vscode`, `.envrc`), so on
   Linux a chat writes those names where cargo unpacks them, and where mise unpacks the tools your
-  project declares, and moves nothing between there and your project; opening an unpacked crate there in an editor, or a link to one, trusts what a
-  chat could have written. The Inbox names such a link when the chat's turn ends. The project's cargo home is seeded with where your
-  crates come from
+  project declares, and moves nothing between there and your project; opening an unpacked crate
+  there in an editor, or a link to one, trusts what a chat could have written. For a chat your
+  desktop runs itself, the Inbox names such a link when the chat's turn ends; for one on a runner or
+  a machine you reach over SSH, nothing names it yet. The project's cargo home is seeded with where
+  your crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
   and a first download in each project. The tools mise installs are kept apart by persona too, so a

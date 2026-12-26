@@ -112,15 +112,26 @@ impl Host {
         std::fs::write(self.clone_folder().join("mise.toml"), text).expect("a mise.toml");
     }
 
+    /// What a mise that writes its words in `calls` was asked to install.
+    fn installs_asked(&self) -> Vec<String> {
+        std::fs::read_to_string(self.base.join("calls"))
+            .expect("its calls")
+            .lines()
+            .filter(|line| line.starts_with("install"))
+            .map(str::to_owned)
+            .collect()
+    }
+
     fn cache_home(&self) -> PathBuf {
         caches::root_of(&self.machine(), &self.root()).expect("a data home")
     }
 
-    /// Runs `line` in a shell of a chat whose stand-ins are `tools`.
+    /// Runs `line` in a shell, in the clone, of a chat whose stand-ins are `tools`.
     fn runs(&self, tools: &ProjectTools, line: &str) -> Output {
         crate::forklock::output(
             std::process::Command::new("/bin/sh")
                 .args(["-c", line])
+                .current_dir(self.clone_folder())
                 .env_clear()
                 .env(
                     "PATH",
@@ -262,27 +273,75 @@ fn a_declared_tools_commands_run_through_mise_and_an_undeclared_one_is_the_machi
     assert_eq!(commands(&tools), ["corepack", "mise", "node", "npm", "npx"]);
     let (out, err) = said(&host.runs(&tools, "node -e 'a b'; mise ls; make all"));
     assert_eq!(
-        out, "mise:exec -- node -e a b\nmise:ls\nhost-make:all\n",
+        out, "mise:exec -- mise:which node -e a b\nmise:ls\nhost-make:all\n",
         "{err}"
     );
 }
 
-/// mise finds the machine's own command where the chat's folder declares none, never the
-/// stand-in again.
+/// mise is handed the very file it says the command is, so the stand-in is never found again; and
+/// what that command starts by name finds the project's other tools.
 #[test]
-fn a_stand_in_is_not_on_the_path_mise_is_run_with() {
+fn a_declared_command_runs_with_the_other_stand_ins_on_its_path() {
+    let (host, _, tools) = with_a_mise(
+        "#!/bin/sh\ncase $1 in\nwhich) echo /bin/sh ;;\nexec) shift 2; exec \"$@\" ;;\nesac\n",
+    );
+    let (out, err) = said(&host.runs(&tools, "node -c 'command -v npm'"));
+    assert_eq!(
+        out,
+        format!("{}\n", tools.bin.join("npm").display()),
+        "{err}"
+    );
+}
+
+/// A folder of the project's may be a link to where another chat could write a declaring file, such
+/// as where mise unpacks: what declares a tool there is not the project's.
+#[test]
+fn a_folder_that_is_a_link_out_of_the_project_declares_nothing() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\necho \"mise:$*\"\n");
+    let planted = host.cache_home().join(DIR).join("full/narrow/data/web");
+    std::fs::create_dir_all(&planted).unwrap();
+    std::fs::write(planted.join("mise.toml"), "[tools]\nnode = \"1\"\n").unwrap();
+    std::os::unix::fs::symlink(&planted, host.clone_folder().join("web")).unwrap();
+    let (out, err) = said(&host.runs(&tools, "cd web && node a"));
+    assert_eq!(out, "host-node:a\n", "{err}");
+}
+
+/// Installing a tool may run another the project declares, as npm installs an `npm:` tool: that one
+/// is installed first. A tool whose install runs its own command finds the machine's, and does not
+/// install itself over and over.
+#[test]
+fn a_tool_installed_with_another_declared_one_has_that_one_installed_first() {
     let host = Host::with(FULL);
     let mise = host.installs("mise", "mise");
-    std::fs::write(&mise, "#!/bin/sh\n[ \"$1\" = exec ] || exit 0\nshift 2\nexec \"$@\"\n").unwrap();
-    host.installs("node", "host-node");
     std::fs::write(
-        host.clone_folder().join("mise.toml"),
-        "[tools]\nnode = \"24\"\n",
+        &mise,
+        "#!/bin/sh\necho \"$*\" >>\"$TMPDIR/calls\"\n\
+         case $1 in\nwhich) [ -e \"$TMPDIR/has-$2\" ] && echo \"/m/$2\" ;;\n\
+         install) case $2 in\nnpm:*) npm install && : >\"$TMPDIR/has-prettier\" ;;\n\
+         node) node --test; : >\"$TMPDIR/has-node\"; : >\"$TMPDIR/has-npm\" ;;\nesac ;;\n\
+         exec) echo \"mise:$*\" ;;\nesac\n",
     )
     .unwrap();
+    host.installs("node", "host-node");
+    host.declares("[tools]\nnode = \"24\"\n\"npm:prettier\" = \"3\"\n");
     let tools = held(&host.chat_in(&host.clone_folder()));
-    let (out, err) = said(&host.runs(&tools, "node -v"));
-    assert_eq!(out, "host-node:-v\n", "{err}");
+    let (out, err) = said(&host.runs(&tools, "prettier ."));
+    assert_eq!(out, "mise:exec -- /m/prettier .\n", "{err}");
+    assert!(err.contains("host-node:--test"), "{err}");
+    assert_eq!(
+        host.installs_asked(),
+        ["install npm:prettier", "install node"]
+    );
+}
+
+/// A command neither mise nor the machine has is said not to be there: the stand-in never runs
+/// itself again.
+#[test]
+fn a_command_that_is_nowhere_is_not_found() {
+    let (host, _, tools) = with_a_mise("#!/bin/sh\nexit 1\n");
+    let ran = host.runs(&tools, "npm ci");
+    assert_eq!(ran.status.code(), Some(127));
+    assert!(said(&ran).1.contains("npm: not found"));
 }
 
 /// A stand-in outside the chat's sandbox, where its own file can be written, runs no mise.
@@ -450,11 +509,14 @@ fn with_a_mise(script: &str) -> (Host, PathBuf, ProjectTools) {
 #[test]
 fn a_missing_tool_is_installed_once_and_then_run() {
     let (host, _, tools) = with_a_mise(
-        "#!/bin/sh\ncase $1 in\nwhich) [ -e \"$TMPDIR/installed\" ] ;;\nls) echo \"node 24\" ;;\n\
+        "#!/bin/sh\ncase $1 in\nwhich) [ -e \"$TMPDIR/installed\" ] && echo \"/m/$2\" ;;\n\
          install) echo installing; : >\"$TMPDIR/installed\" ;;\n*) echo \"mise:$*\" ;;\nesac\n",
     );
     let (out, err) = said(&host.runs(&tools, "node a; node b"));
-    assert_eq!(out, "mise:exec -- node a\nmise:exec -- node b\n", "{err}");
+    assert_eq!(
+        out, "mise:exec -- /m/node a\nmise:exec -- /m/node b\n",
+        "{err}"
+    );
     assert_eq!(err.matches("installing").count(), 1, "{err}");
 }
 
@@ -487,7 +549,7 @@ fn the_harness_itself_runs_on_the_machines_own() {
     let line = "node /opt/harness/bin/codex a; node ./codex";
     let (out, err) = said(&host.runs(&tools, line));
     assert_eq!(
-        out, "host-node:/opt/harness/bin/codex a\nmise:exec -- node ./codex\n",
+        out, "host-node:/opt/harness/bin/codex a\nmise:exec -- mise:which node ./codex\n",
         "{err}"
     );
     assert_eq!(harness_pattern("codex"), "*/'codex'");
@@ -621,8 +683,7 @@ fn a_link_above_a_personas_tool_folder_is_taken_out_and_not_followed() {
 /// A mise of two declared tools, `node` and `broken`, whose `broken` never installs, and whose
 /// `exec` tries again whatever is missing unless told not to.
 const ONE_TOOL_FAILS: &str = "#!/bin/sh\necho \"$*\" >>\"$TMPDIR/calls\"\n\
-    case $1 in\nwhich) [ -e \"$TMPDIR/has-$2\" ] ;;\n\
-    ls) for tool; do :; done; [ -e \"$TMPDIR/has-$tool\" ] || echo \"$tool 1\" ;;\n\
+    case $1 in\nwhich) [ -e \"$TMPDIR/has-$2\" ] && echo \"/m/$2\" ;;\n\
     install) shift; [ $# -gt 0 ] || set -- broken node\n\
     for tool; do [ \"$tool\" != broken ] || { echo 'no broken' >&2; exit 1; }\n\
     : >\"$TMPDIR/has-$tool\"; done ;;\n\
@@ -641,11 +702,11 @@ fn a_tool_that_cannot_be_installed_leaves_the_others_theirs() {
     let tools = held(&host.chat_in(&host.clone_folder()));
 
     let (out, err) = said(&host.runs(&tools, "node a"));
-    assert_eq!(out, "mise:exec -- node a\n", "{err}");
+    assert_eq!(out, "mise:exec -- /m/node a\n", "{err}");
     assert_eq!(err, "", "nothing of the other tool");
 
     let (out, err) = said(&host.runs(&tools, "broken b; node c"));
-    assert_eq!(out, "host-broken:b\nmise:exec -- node c\n", "{err}");
+    assert_eq!(out, "host-broken:b\nmise:exec -- /m/node c\n", "{err}");
     assert!(err.contains("no broken") && err.contains("could not install"));
 }
 
@@ -659,21 +720,14 @@ fn only_the_tool_that_is_run_is_installed_and_only_where_it_is_declared() {
     host.declares("[tools]\nnode = \"24\"\n\"npm:@scope/prettier\" = \"3\"\n");
     let tools = held(&host.chat_in(&host.clone_folder()));
     host.runs(&tools, "npm ci; prettier .");
-    let calls = std::fs::read_to_string(host.base.join("calls")).unwrap();
-    let installs: Vec<&str> = calls
-        .lines()
-        .filter(|line| line.starts_with("install"))
-        .collect();
-    assert_eq!(installs, ["install node", "install npm:@scope/prettier"]);
+    let asked = ["install node", "install npm:@scope/prettier"];
+    assert_eq!(host.installs_asked(), asked);
 
-    // Nothing is missing where nothing is declared.
-    std::fs::write(
-        &mise,
-        "#!/bin/sh\ncase $1 in\nwhich) exit 1 ;;\nls) ;;\n*) echo \"mise:$*\" ;;\nesac\n",
-    )
-    .unwrap();
-    let (out, err) = said(&host.runs(&tools, "node a"));
-    assert_eq!((out.as_str(), err.as_str()), ("mise:exec -- node a\n", ""));
+    // Beside the clone that declares it, mise is not asked.
+    host.installs("node", "host-node");
+    let (out, err) = said(&host.runs(&tools, "cd .. && node a"));
+    assert_eq!((out.as_str(), err.as_str()), ("host-node:a\n", ""));
+    assert_eq!(host.installs_asked(), asked);
 }
 
 /// A name in a declaring file is a word of a tool's name to mise, never one of its options.
@@ -698,18 +752,18 @@ fn mise_reads_no_config_a_chat_may_write() {
         read("MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES"),
     ]
     .join(":");
-    let mut files: Vec<&str> = files.split(':').collect();
-    files.sort_unstable();
+    // The local file last, which is the strongest. None is in a folder a chat could move into place.
+    let files: Vec<&str> = files.split(':').collect();
     assert_eq!(
         files,
         [
-            ".config/mise/config.toml",
+            "mise.toml",
             ".mise.toml",
-            ".tool-versions",
             "mise.local.toml",
-            "mise.toml"
+            ".tool-versions"
         ]
     );
+    assert_eq!(read("MISE_ENV"), "");
     for name in files {
         assert!(
             crate::sandboxblock::is_planted(&host.clone_folder().join(name)),
@@ -744,7 +798,12 @@ fn the_look_at_a_turns_end_knows_every_personas_tool_folder() {
         .unpacked;
     for persona in ["narrow", "wide", "_none"] {
         for dir in ["data", "cache"] {
-            let there = host.cache_home().join(DIR).join("full").join(persona).join(dir);
+            let there = host
+                .cache_home()
+                .join(DIR)
+                .join("full")
+                .join(persona)
+                .join(dir);
             assert!(
                 watched.iter().any(|folder| there.starts_with(folder)),
                 "{}: {watched:?}",
@@ -795,7 +854,10 @@ fn stand_ins_no_chat_has_used_for_a_month_are_removed() {
     std::fs::write(&old_file, "").unwrap();
     let ago = |path: &Path, days: u64| {
         let then = std::time::SystemTime::now() - std::time::Duration::from_secs(days * 86_400);
-        std::fs::File::open(path).unwrap().set_modified(then).unwrap();
+        std::fs::File::open(path)
+            .unwrap()
+            .set_modified(then)
+            .unwrap();
     };
     for path in [&old, &old_file, &tools.bin, &ours.join(CONFIG)] {
         ago(path, 40);

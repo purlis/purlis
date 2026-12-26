@@ -1249,7 +1249,7 @@ impl Planted {
 /// have code run outside its sandbox the next time a person, an editor or another chat opens
 /// the directory. The project's manifests are held only where they could change a chat's
 /// sandbox ([`MANIFESTS`]).
-pub const PLANTED: [Planted; 93] = [
+pub const PLANTED: [Planted; 98] = [
     // A `.git` moved into place brings its own config and hooks.
     Planted::itself(".git"),
     Planted::and_below(".git/config"),
@@ -1303,6 +1303,13 @@ pub const PLANTED: [Planted; 93] = [
     Planted::and_below(".vscode"),
     Planted::and_below(".idea"),
     Planted::and_below(".envrc"),
+    // What mise reads a project's tools from, and runs code of (the steward's ruling of
+    // 2026-12-26, #10270): a wider persona's plain `node` reads it.
+    Planted::and_below("mise.toml"),
+    Planted::and_below(".mise.toml"),
+    Planted::and_below("mise.local.toml"),
+    Planted::and_below(".config/mise"),
+    Planted::and_below(".tool-versions"),
     Planted::and_below(".profile"),
     Planted::and_below(".bashrc"),
     Planted::and_below(".bash_profile"),
@@ -5111,6 +5118,9 @@ pub struct Applied {
     forge: Option<Box<crate::forgewire::Inputs>>,
     /// The persona's tools for this chat (#1407), written as its line is decided.
     tools: Option<Box<tools::Resolved>>,
+    /// The persona whose grants it was compiled with, which a handed-off chat's own may not be
+    /// ([`crate::start::grants_persona`]): whose folder its project's tools are installed in.
+    persona: Option<String>,
     /// The tools its project declares, on a native host (#10270, [`project_tools`]).
     project_tools: Option<Box<project_tools::ProjectTools>>,
     /// purlis's own program the wrap starts the chat under on Linux, as it was checked and held
@@ -5659,10 +5669,15 @@ impl Applied {
             folders: outer,
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
-                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
-                .into_iter()
-                .flatten()
-                .collect(),
+                .map(|home| {
+                    caches::CARGO_UNPACKED
+                        .map(|dir| home.join("cargo").join(dir))
+                        .into_iter()
+                        // Every persona's tools (#10270): a link may lead to another's.
+                        .chain([home.join(project_tools::DIR)])
+                        .collect()
+                })
+                .unwrap_or_default(),
             home: machine.home.clone().filter(|_| floor),
             // Weighed only where a chat's sandbox let it write a name already there: Claude
             // Code's own on Linux, which no chat started now runs in (ADR 0067 as amended
@@ -8388,6 +8403,7 @@ fn for_start_at(
     }
     let compiled = Compiled::granted(&policy, &plane, root, machine, persona, chat);
     let mut applied = applied_of(harness, compile, &compiled, root, machine)?;
+    applied.persona = persona.map(str::to_owned);
     // The persona's tools (#1407), only as the person on this machine allowed them with its
     // hosts (D-PE-ruling-1), each program found where no chat writes. What is armed is also
     // what a brokered `secret exec` for this chat may run (D-PE-ruling-2).
@@ -8464,6 +8480,7 @@ fn floor_for_start(
     }
     let compiled = Compiled::floor(root, machine, chat);
     let mut applied = applied_of(harness, compile, &compiled, root, machine)?;
+    applied.persona = persona.map(str::to_owned);
     if let Some(name) = persona {
         // The personas the project declares, and their tools (#1407): as the file says them with
         // the sandbox turned on, or not, so a chat at the floor in either runs the same tools.
@@ -8644,6 +8661,7 @@ pub(crate) fn applied_of(
         forge_relative: forge_folders_relative(machine),
         forge: None,
         tools: None,
+        persona: None,
         project_tools: None,
         wrap: None,
     })

@@ -7,8 +7,10 @@
 //!
 //! **A stand-in for each declared tool, written by purlis** ([`ProjectTools`]). Each is a few lines
 //! of shell named for the command (`node`, `npm`), in a folder of the project's cache home no chat
-//! writes, on the chat's `PATH` before the machine's own folders. It runs the command through
-//! `mise exec`, which installs what is missing first. So nothing is downloaded at the start, and
+//! writes, on the chat's `PATH` before the machine's own folders. It has mise
+//! install the one tool it stands in for where that is missing, then runs the command through
+//! `mise exec`. So nothing is downloaded at the start, a tool that cannot be had takes no other
+//! with it, and
 //! **the install runs inside the chat's own sandbox**: its proxy judges every host a download
 //! asks for, and one the policy does not allow is refused and told as any other.
 //!
@@ -16,9 +18,14 @@
 //! the names of the tools in it and nothing else, and a stand-in that finds it can write its own
 //! file is outside the sandbox and runs the machine's own command instead ([`stand_in`]).
 //!
-//! **What mise installs is in the project's cache home** ([`DIR`]), as its package caches are: only
-//! that project's sandboxed chats write it, and it is outside purlis's own installed version, so a
-//! second chat and a newer purlis find it there.
+//! **What mise installs is in the project's cache home** ([`DIR`]), in a folder per persona and
+//! level, as its compile cache is ([`super::compile_cache::split_in`]): an installed tool is code
+//! a later chat runs, so a chat of a narrow persona never writes one a chat of a wider persona
+//! runs. It is outside purlis's own installed version, so a persona's next chat and a newer purlis
+//! find it there.
+//!
+//! **What says which tools is no chat's to write either**: the files mise reads are later-code
+//! names ([`super::PLANTED`]), and mise is told to read no others ([`DECLARING`]).
 //!
 //! **Where the declared tools cannot be had, the chat is told and uses the machine's own**
 //! ([`WhyNot`]): the stand-in says so once in a chat, then runs the machine's command. A tool the
@@ -30,8 +37,10 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::Machine;
+use super::compile_cache::{Holder, held_by, split_in};
 
-/// mise's folder in the project's cache home: what it installs, its downloads and its state.
+/// mise's folder in the project's cache home, holding a folder per level, and in each a folder per
+/// persona, with what mise installed for its chats, its downloads and its state.
 pub const DIR: &str = "mise";
 
 /// purlis's own folder in the cache home, which no chat writes: the stand-ins, a folder for each
@@ -42,16 +51,24 @@ pub const OURS: &str = "project-tools";
 /// one a chat wrote.
 pub const CONFIG: &str = "config";
 
-/// The files that declare a project's tools, by the name mise reads each under.
-pub const DECLARING: [&str; 3] = ["mise.toml", ".mise.toml", ".tool-versions"];
+/// The files that declare a project's tools, by the name mise reads each under: these and no other
+/// ([`ProjectTools::of`]), since a chat writes none of them ([`super::PLANTED`]). In the order
+/// mise ranks its own, the last the strongest. Not `.config/mise/config.toml`: a chat may not write
+/// it, but may move a folder that holds a `mise` to `.config`.
+pub const DECLARING: [&str; 4] = ["mise.toml", ".mise.toml", "mise.local.toml", TOOL_VERSIONS];
+
+/// The one of [`DECLARING`] that is no TOML: asdf's, a tool and its version a line.
+const TOOL_VERSIONS: &str = ".tool-versions";
 
 /// What a repository's folders declare.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Declared {
-    /// The commands of the declared tools, each with the names of the tools that have it, as mise
-    /// is asked for them. mise's own has none.
-    pub commands: BTreeMap<String, BTreeSet<String>>,
+    /// The commands of the declared tools, each with the tools that have it. mise's own has none.
+    pub commands: BTreeMap<String, Tools>,
 }
+
+/// Tools, by the name mise is asked for each by, with the folders whose files declare it.
+pub type Tools = BTreeMap<String, BTreeSet<PathBuf>>;
 
 /// Why a chat uses the machine's own tools though its project declares some.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -64,6 +81,10 @@ pub enum WhyNot {
     WrittenByOthers(PathBuf),
     /// The mise there, or its folder, is another account's, and not root's.
     AnothersAccount(PathBuf),
+    /// The machine is a Mac, where purlis runs no mise yet.
+    Mac,
+    /// The chat's persona has a name no folder may have.
+    NoFolder,
     /// A chat in the basic sandbox has no cache home on Linux (#10320).
     Floor,
     /// The project's sandbox does not have the package registries preset on.
@@ -124,9 +145,13 @@ const COMMANDS: [(&[&str], &[&str]); 16] = [
 
 /// The commands of the declared tool `tool`, as a declaring file names it: its own commands where
 /// purlis knows them, else the last word of its name (`npm:@scope/prettier` is `prettier`). None
-/// for a name that is no plain command, or one in [`NEVER`].
+/// for a name that is no plain command, or one in [`NEVER`]; nor for one that mise would read as
+/// an option.
 pub fn commands_of(tool: &str) -> Vec<String> {
-    let plain = tool.split('[').next().unwrap_or_default();
+    let plain = asked_as(tool);
+    if !plain.starts_with(|c: char| c.is_ascii_alphanumeric()) {
+        return Vec::new();
+    }
     let plain = plain.split_once(':').map_or(plain, |(_, name)| name);
     let name = [plain.rsplit('/').next().unwrap_or_default()];
     let known = COMMANDS
@@ -148,10 +173,16 @@ pub fn commands_of(tool: &str) -> Vec<String> {
         .collect()
 }
 
+/// The declared tool `tool` as mise is asked for it: its name without its options
+/// (`github:o/r[bin=x]` is `github:o/r`), which mise reads in the declaring file.
+fn asked_as(tool: &str) -> &str {
+    tool.split('[').next().unwrap_or_default()
+}
+
 /// The names of the tools `text`, the declaring file `name`, declares: the keys of its `tools`
 /// table, or each line's first word. None of one that cannot be read as what it is.
 fn tools_in(name: &str, text: &str) -> Vec<String> {
-    if name == ".tool-versions" {
+    if name == TOOL_VERSIONS {
         return text
             .lines()
             .filter_map(|line| line.split('#').next()?.split_whitespace().next())
@@ -203,18 +234,25 @@ pub fn declared(root: &Path, cwd: &Path) -> Option<Declared> {
                 .map(|entry| entry.path()),
         );
     }
-    let mut commands: BTreeMap<String, BTreeSet<String>> = BTreeMap::new();
-    for tool in folders.iter().flat_map(|folder| tools_of(folder)) {
-        for command in commands_of(&tool) {
-            if commands.len() < MOST_COMMANDS || commands.contains_key(&command) {
-                commands.entry(command).or_default().insert(tool.clone());
+    let mut commands: BTreeMap<String, Tools> = BTreeMap::new();
+    for folder in &folders {
+        for tool in tools_of(folder) {
+            for command in commands_of(&tool) {
+                if commands.len() < MOST_COMMANDS || commands.contains_key(&command) {
+                    commands
+                        .entry(command)
+                        .or_default()
+                        .entry(asked_as(&tool).to_owned())
+                        .or_default()
+                        .insert(folder.clone());
+                }
             }
         }
     }
     if commands.is_empty() {
         return None;
     }
-    commands.insert(MISE.to_owned(), BTreeSet::new());
+    commands.insert(MISE.to_owned(), Tools::new());
     Some(Declared { commands })
 }
 
@@ -237,24 +275,15 @@ pub fn mise_in(search: &[PathBuf], writable: &[PathBuf]) -> Result<PathBuf, WhyN
     if inside(&found) || inside(&real) {
         return Err(WhyNot::InAChatsReach(real));
     }
-    if !owned_here(&real) || !real.parent().is_some_and(owned_here) {
+    let folder = real.parent().unwrap_or(&real);
+    let holders = [&real, folder].map(held_by);
+    if holders.contains(&Holder::AnotherAccount) {
+        return Err(WhyNot::AnothersAccount(real));
+    }
+    if holders.contains(&Holder::Others) {
         return Err(WhyNot::WrittenByOthers(real));
     }
     Ok(real)
-}
-
-/// Whether `path` is root's or this account's, and nobody else may write it.
-#[cfg(unix)]
-fn owned_here(path: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    let me = rustix::process::getuid().as_raw();
-    std::fs::metadata(path)
-        .is_ok_and(|meta| meta.mode() & 0o022 == 0 && (meta.uid() == 0 || meta.uid() == me))
-}
-
-#[cfg(not(unix))]
-fn owned_here(_path: &Path) -> bool {
-    false
 }
 
 impl WhyNot {
@@ -272,7 +301,22 @@ impl WhyNot {
                     mise.display()
                 );
             }
-            Self::WrittenByOthers(mise) | Self::AnothersAccount(mise) => {
+            Self::AnothersAccount(mise) => {
+                return format!(
+                    "this machine's mise, {}, or its folder, belongs to another account. Install \
+                     mise as this account or as root and start the chat again",
+                    mise.display()
+                );
+            }
+            Self::Mac => {
+                "purlis does not install a project's tools on a Mac yet. Install them on this one \
+                 yourself"
+            }
+            Self::NoFolder => {
+                "this chat's persona has a name purlis can make no folder for. Rename it and start \
+                 the chat again"
+            }
+            Self::WrittenByOthers(mise) => {
                 let folder = mise.parent().unwrap_or(mise);
                 return format!(
                     "another account can write this machine's mise, {mise}, or its folder. Make \
@@ -313,23 +357,43 @@ fn harness_pattern(program: &str) -> String {
 /// The file, in the chat's own temporary folder, that says it was told already ([`WhyNot`]).
 const TOLD: &str = "purlis-project-tools.told";
 
-/// **The stand-in for `command`, in the folder `bin`**: with mise, `command` through `mise exec`,
-/// what the folder it is run in declares installed first where it is missing; without, a word of
-/// why the first time, and the machine's own.
+/// The variable that names, each between bars, the tools being installed ([`stand_in`]): one whose
+/// install runs a command of its own must not wait on itself.
+const INSTALLING: &str = "PURLIS_MISE_INSTALLING";
+
+/// **The stand-in for `command`, in the folder `bin`**: with mise, the program mise names for
+/// `command`, through `mise exec`, installed first where it is missing; without, a word of why the
+/// first time, and the machine's own.
 ///
-/// Its own folder comes off the `PATH` first, so neither mise nor the machine's command finds the
-/// stand-in again. **Then it asks whether it could write itself**: no chat can, so one that can is
-/// outside the sandbox, where nothing of the repository's may run, and it runs the machine's own.
-/// The file is opened to add to it and nothing is added.
+/// **The machine's own is the first on the `PATH` outside `bin`**, run by its path, so the stand-in
+/// is never found again. The `PATH` is left as it is: what a command starts by name finds the
+/// project's tools too.
+///
+/// **It asks whether it could write itself**: no chat can, so one that can is outside the sandbox,
+/// where nothing of the repository's may run, and it runs the machine's own. The file is opened to
+/// add to it and nothing is added.
 ///
 /// **It is the machine's own for the harness itself** (`harness`, the program the chat is): one
 /// installed through npm starts with `#!/usr/bin/env node`, and the Node a project declares is for
 /// its code, not for the harness.
 ///
-/// The install is asked for in words, not left to `mise exec`, which passes over a missing tool
-/// where nobody is at a terminal. One that fails is said each time, with the machine's own run: a
-/// chat never gets another version than the declared one unsaid.
-fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNot>) -> String {
+/// **mise is asked only in a folder that declares the tool, or below one** (`tools`, as purlis read
+/// the files at the chat's start), by the folder's real path: a chat may write a `mise.toml` where
+/// cargo and mise unpack, and put a link to it in place of a folder of the project's.
+///
+/// **Only the tool that has `command` is installed**: a bare `mise install` stops at the first
+/// declared tool that cannot be had, and `mise exec` would try that one again before every command,
+/// so its own installing is off. Another declared tool its install runs is had through that one's
+/// stand-in; its own commands, run by its own install ([`INSTALLING`]), are the machine's. Whether it
+/// worked is asked of `mise which`, not of the install. One that did not is said each time, with the
+/// machine's own run.
+fn stand_in(
+    command: &str,
+    tools: &Tools,
+    bin: &Path,
+    harness: &str,
+    mise: Result<&Path, &WhyNot>,
+) -> String {
     let quoted = |path: &Path| super::tunnel::sh_quoted(&path.display().to_string());
     let once = |why: &WhyNot| {
         format!(
@@ -338,7 +402,7 @@ fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNo
              (: >\"$told\") 2>/dev/null\n\
              echo {} >&2\n\
              fi\n\
-             exec {command} \"$@\"\n",
+             machines \"$@\"\n",
             super::tunnel::sh_quoted(&format!(
                 "purlis: this project declares its own tools, and {}. Until then this chat uses \
                  the machine's own {command}.",
@@ -354,19 +418,53 @@ fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNo
             if command == MISE {
                 format!("{gone}exec {program} \"$@\"\n")
             } else {
+                // As a `case` matches `$at`, which ends in a slash: a folder and all below it.
+                let below = |folders: &BTreeSet<PathBuf>| {
+                    let patterns: Vec<String> = folders
+                        .iter()
+                        .map(|folder| format!("{}/*", quoted(folder)))
+                        .collect();
+                    patterns.join("|")
+                };
+                let anywhere = below(&tools.values().flatten().cloned().collect());
+                let installs: String = tools
+                    .iter()
+                    .map(|(tool, folders)| {
+                        format!(
+                            "case $at in {}) {INSTALLING}=${{{INSTALLING}-|}}{} \
+                             {program} install {} </dev/null >&2 ;; esac\n",
+                            below(folders),
+                            super::tunnel::sh_quoted(&format!("{tool}|")),
+                            super::tunnel::sh_quoted(tool)
+                        )
+                    })
+                    .collect();
+                let installing: Vec<String> = tools
+                    .keys()
+                    .map(|tool| format!("*{}*", super::tunnel::sh_quoted(&format!("|{tool}|"))))
+                    .collect();
+                let installing = installing.join("|");
                 format!(
-                    "{gone}\
-                     if ! {program} which {command} >/dev/null 2>&1; then\n\
-                     if ! {program} install </dev/null >&2; then\n\
+                    "at=$(pwd -P)/\n\
+                     case $at in {anywhere}) ;; *) machines \"$@\" ;; esac\n\
+                     case ${{{INSTALLING}-}} in {installing}) machines \"$@\" ;; esac\n\
+                     {gone}\
+                     MISE_AUTO_INSTALL=0 MISE_EXEC_AUTO_INSTALL=0 MISE_NOT_FOUND_AUTO_INSTALL=0\n\
+                     export MISE_AUTO_INSTALL MISE_EXEC_AUTO_INSTALL MISE_NOT_FOUND_AUTO_INSTALL\n\
+                     found=$({program} which {command} 2>/dev/null) || found=\n\
+                     if [ -z \"$found\" ]; then\n\
+                     {installs}\
+                     found=$({program} which {command} 2>/dev/null) || found=\n\
+                     fi\n\
+                     if [ -z \"$found\" ]; then\n\
                      echo {} >&2\n\
-                     exec {command} \"$@\"\n\
+                     machines \"$@\"\n\
                      fi\n\
-                     fi\n\
-                     exec {program} exec -- {command} \"$@\"\n",
+                     exec {program} exec -- \"$found\" \"$@\"\n",
                     super::tunnel::sh_quoted(&format!(
-                        "purlis: mise could not install what this project declares, so this is \
-                         the machine's own {command}, which may be another version."
-                    ))
+                        "purlis: mise could not install the {command} this project declares, so \
+                         this is the machine's own, which may be another version."
+                    )),
                 )
             }
         }
@@ -378,22 +476,26 @@ fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNo
          # Edits here are overwritten.\n\
          here={here}\n\
          rest=$PATH:\n\
-         path=\n\
-         while [ -n \"$rest\" ]; do\n\
+         own=\n\
+         while [ -z \"$own\" ] && [ -n \"$rest\" ]; do\n\
          dir=${{rest%%:*}}\n\
          rest=${{rest#*:}}\n\
-         [ \"$dir\" = \"$here\" ] || [ -z \"$dir\" ] || path=$path${{path:+:}}$dir\n\
+         [ -z \"$dir\" ] || [ \"$dir\" = \"$here\" ] || [ ! -f \"$dir/{command}\" ] ||\n\
+         [ ! -x \"$dir/{command}\" ] || own=$dir/{command}\n\
          done\n\
-         PATH=$path\n\
-         export PATH\n\
+         machines() {{\n\
+         [ -z \"$own\" ] || exec \"$own\" \"$@\"\n\
+         echo '{command}: not found' >&2\n\
+         exit 127\n\
+         }}\n\
          # Only outside the chat's sandbox could this file be written: nothing of the project's\n\
          # runs there.\n\
          if (: >>\"$here/{command}\") 2>/dev/null; then\n\
-         exec {command} \"$@\"\n\
+         machines \"$@\"\n\
          fi\n\
          # The harness's own interpreter is the machine's.\n\
          case ${{1-}} in\n\
-         {harness}) exec {command} \"$@\" ;;\n\
+         {harness}) machines \"$@\" ;;\n\
          esac\n\
          {runs}",
         here = quoted(bin),
@@ -402,13 +504,14 @@ fn stand_in(command: &str, bin: &Path, harness: &str, mise: Result<&Path, &WhyNo
 
 impl ProjectTools {
     /// The stand-ins for `declared` in the cache home `home` of the project at `root`, run through
-    /// `mise` or, where there is none to run, saying why; for a chat of the harness `program`.
+    /// `mise`, a program and the folder it installs in for the chat, or, where there is none to run,
+    /// saying why; for a chat of the harness `program`.
     fn of(
         home: &Path,
         root: &Path,
         declared: &Declared,
         program: &str,
-        mise: Result<&Path, &WhyNot>,
+        mise: Result<(&Path, &Path), &WhyNot>,
     ) -> Self {
         let harness = harness_pattern(program);
         let ours = home.join(OURS);
@@ -416,7 +519,12 @@ impl ProjectTools {
             declared
                 .commands
                 .iter()
-                .map(|(name, _)| (name.clone(), stand_in(name, bin, &harness, mise)))
+                .map(|(name, tools)| {
+                    (
+                        name.clone(),
+                        stand_in(name, tools, bin, &harness, mise.map(|(mise, _)| mise)),
+                    )
+                })
                 .collect()
         };
         // A folder for each set of stand-ins, named for what they say, so chats whose repositories
@@ -427,8 +535,7 @@ impl ProjectTools {
                 all + &name + "\n" + &text
             });
         let bin = ours.join(digest_of(&said));
-        let env = if mise.is_ok() {
-            let dir = home.join(DIR);
+        let env = if let Ok((_, dir)) = mise {
             let root = super::real(root);
             let mut env: Vec<(&str, PathBuf)> = vec![
                 ("MISE_DATA_DIR", dir.join("data")),
@@ -451,6 +558,24 @@ impl ProjectTools {
                     // Versions are looked up where the tool itself is had, never at mise's own
                     // host, which nobody was told of.
                     ("MISE_USE_VERSIONS_HOST".to_owned(), "0".to_owned()),
+                    // No config but what a chat cannot write, under whatever other name mise knows
+                    // one; nor a lock file, which says where a tool is downloaded from.
+                    (
+                        "MISE_OVERRIDE_CONFIG_FILENAMES".to_owned(),
+                        DECLARING
+                            .iter()
+                            .filter(|name| **name != TOOL_VERSIONS)
+                            .copied()
+                            .collect::<Vec<_>>()
+                            .join(":"),
+                    ),
+                    (
+                        "MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES".to_owned(),
+                        TOOL_VERSIONS.to_owned(),
+                    ),
+                    ("MISE_LOCKFILE".to_owned(), "0".to_owned()),
+                    // Nor an environment's own config, `mise.<env>.toml`.
+                    ("MISE_ENV".to_owned(), String::new()),
                 ])
                 .collect()
         } else {
@@ -481,6 +606,8 @@ impl ProjectTools {
                 return Err(failed(folder, &"it is a link"));
             }
         }
+        // In use from now, so no other start takes it away as unused.
+        mark_used(&self.bin);
         for (name, text) in &self.stand_ins {
             let path = self.bin.join(name);
             // Left as it is where it is right: another chat may be running it.
@@ -490,6 +617,7 @@ impl ProjectTools {
             super::caches::write_beside(&path, text.as_bytes(), 0o755)
                 .map_err(|err| failed(&path, &err))?;
         }
+        remove_unused(ours, &self.bin, std::time::SystemTime::now());
         Ok(())
     }
 
@@ -530,7 +658,7 @@ impl ProjectTools {
         );
         let file = self
             .bin
-            .with_file_name(format!("{}.claude-env.sh", digest_of(&text)));
+            .with_file_name(format!("{}{CLAUDE_ENV}", digest_of(&text)));
         super::caches::write_beside(&file, text.as_bytes(), 0o644).map_err(|err| {
             format!(
                 "purlis could not write {} for the tools this project declares ({err}), so \
@@ -547,12 +675,55 @@ impl ProjectTools {
     }
 }
 
+/// The ending of the file a Claude Code chat reads before each command, after its digest.
+const CLAUDE_ENV: &str = ".claude-env.sh";
+
+/// Sets the time of the stand-ins' folder `bin` to now, which says when a chat last started with
+/// them ([`remove_unused`]). Best effort: one that keeps its old time is written again when missed.
+fn mark_used(bin: &Path) {
+    let now = std::time::SystemTime::now();
+    let _ = std::fs::File::open(bin).and_then(|folder| folder.set_modified(now));
+}
+
+/// **Takes away the stand-ins and files in `ours` no chat has started with for as long as a gone
+/// project's homes are kept** ([`crate::leftovers::HOME_IDLE`]): each change of what a project
+/// declares, and each new mise, makes a folder of its own. Never `bin`, nor anything that is not
+/// named for a digest. Best effort: what cannot be removed is tried at the next start.
+fn remove_unused(ours: &Path, bin: &Path, now: std::time::SystemTime) {
+    for entry in std::fs::read_dir(ours).into_iter().flatten().flatten() {
+        let (path, name) = (entry.path(), entry.file_name());
+        let name = name.to_string_lossy();
+        let digest = name.strip_suffix(CLAUDE_ENV).unwrap_or(&name);
+        let Ok(meta) = entry.metadata() else { continue };
+        let idle = meta
+            .modified()
+            .ok()
+            .and_then(|then| now.duration_since(then).ok())
+            .is_some_and(|idle| idle > crate::leftovers::HOME_IDLE);
+        if !idle
+            || path == bin
+            || digest.len() != DIGEST
+            || !digest.bytes().all(|byte| byte.is_ascii_hexdigit())
+        {
+            continue;
+        }
+        let _ = if meta.is_dir() {
+            std::fs::remove_dir_all(&path)
+        } else {
+            std::fs::remove_file(&path)
+        };
+    }
+}
+
+/// How long a name [`digest_of`] gives is.
+const DIGEST: usize = 32;
+
 /// A short name for `text`.
 fn digest_of(text: &str) -> String {
     crate::skills::source::review::sha256(text.as_bytes())
         .trim_start_matches("sha256:")
         .chars()
-        .take(32)
+        .take(DIGEST)
         .collect()
 }
 
@@ -575,7 +746,10 @@ impl super::Applied {
         let Some(home) = super::caches::root_of(machine, &self.root) else {
             return self;
         };
-        let mise = if self.level() == super::Level::Floor {
+        let folder = split_in(&home.join(DIR), self.level(), self.persona.as_deref());
+        let mise = if machine.os == super::Os::MacOs {
+            Err(WhyNot::Mac)
+        } else if self.level() == super::Level::Floor {
             Err(WhyNot::Floor)
         } else if self.caches.is_none() {
             Err(WhyNot::NoRegistries)
@@ -588,17 +762,17 @@ impl super::Applied {
                 cwd: Some(cwd),
                 ..super::At::default()
             });
-            mise_in(&search, &writes)
+            mise_in(&search, &writes).and_then(|mise| Ok((mise, folder.ok_or(WhyNot::NoFolder)?)))
         };
         match &mise {
-            Ok(_) => self.each_cache_home(|caches| {
-                let dir = caches.root.join(DIR);
+            Ok((_, (dir, above))) => self.each_cache_home(|caches| {
                 // A tool's archive may ship any name a program run later loads, as a crate's may
                 // ([`super::caches::CARGO_UNPACKED`]); and mise clones the builders of some tools
                 // into its cache.
                 caches.unpacked.push(dir.join("data"));
                 caches.unpacked.push(dir.join("cache"));
-                caches.trees.push(dir);
+                caches.above.extend(above.iter().cloned());
+                caches.trees.push(dir.clone());
             }),
             Err(why) => tracing::warn!(
                 "purlis: a chat's project declares its own tools, and {}; it uses the machine's own",
@@ -610,7 +784,8 @@ impl super::Applied {
             &self.root,
             &declared,
             program,
-            mise.as_deref(),
+            mise.as_ref()
+                .map(|(mise, (dir, _))| (mise.as_path(), dir.as_path())),
         )));
         self
     }
