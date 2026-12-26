@@ -5719,6 +5719,13 @@ impl Planes {
                     // record each time it changes (#5747): a restart that ends the chat tells
                     // it, brought back, what ended. Judged against the same conversation.
                     held.chats().heard_own_work(report, now.as_deref());
+                    // And whether its sign-in on its pool still works (#10438), said once a pool.
+                    crate::signinsended::heard(
+                        held.chats(),
+                        report,
+                        now.as_deref(),
+                        crate::hooks::reached_over_the_link().as_deref(),
+                    );
                     // A new turn of its own: each ask its hook raised in a turn before is
                     // withdrawn as a block (Q254). A helper's prompt is no turn of it.
                     if report.event == purlis_core::state::Event::UserPromptSubmit

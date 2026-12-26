@@ -174,6 +174,7 @@ mod regenerate;
 mod routergrade;
 mod scriptless;
 mod signingsetup;
+mod signinsended;
 mod signinwatch;
 mod skillchange;
 mod skilldrafts;

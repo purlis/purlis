@@ -387,16 +387,20 @@ pub async fn pools_pin_changed() -> Result<Vec<PoolPinChanged>, String> {
 /// The event [`pools_sign_in_again`] may answer otherwise on (#10174).
 pub const POOL_SIGN_INS_WANTED: &str = "pool-sign-ins-wanted";
 
-/// **The profiles to sign in again on a pool's new runner** (#10174), by name.
+/// **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+/// (#10174), or since their sign-in there ended (#10438).
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 pub struct PoolSignInAgain {
     pub pool: String,
     /// The profiles signed in on the runner it replaced.
     pub profiles: Vec<String>,
+    /// The profiles whose sign-in on it ended, and none of `profiles`.
+    pub ended: Vec<String>,
 }
 
-/// **The pools whose runner took another's place, with the profiles to sign in again there**
-/// (#10174), as this machine keeps them: no runner is asked. The window's alone
+/// **The pools with profiles to sign in again on their runner**: since it took another's place
+/// (#10174), as this machine keeps them, or since a sign-in there ended
+/// ([`crate::signinsended`], #10438). No runner is asked. The window's alone
 /// (`ui::WINDOW_ONLY`).
 #[tauri::command]
 #[specta::specta]
@@ -407,14 +411,55 @@ pub async fn pools_sign_in_again() -> Result<Vec<PoolSignInAgain>, String> {
         move || {
             let config = purlis_core::machine::config_root()
                 .ok_or_else(|| "this machine has no config folder".to_owned())?;
-            Ok(purlis_core::runners::sign_ins_wanted(&config)
-                .map_err(|why| why.to_string())?
-                .into_iter()
-                .map(|(pool, profiles)| PoolSignInAgain { pool, profiles })
-                .collect())
+            let wanted =
+                purlis_core::runners::sign_ins_wanted(&config).map_err(|why| why.to_string())?;
+            let pools = purlis_core::runners::pools(&config).map_err(|why| why.to_string())?;
+            let clusters =
+                purlis_core::runners::cluster_pools(&config).map_err(|why| why.to_string())?;
+            let hosts = purlis_core::runners::host_pools(&config).map_err(|why| why.to_string())?;
+            let ended = crate::signinsended::on(kept_pools(&pools, &clusters, &hosts));
+            Ok(sign_in_again(wanted, ended))
         },
     )
     .await
+}
+
+/// Every pool on this machine, of each kind, with the profiles chosen for it where some were.
+fn kept_pools<'a>(
+    pools: &'a [purlis_core::runners::Pool],
+    clusters: &'a [purlis_core::runners::ClusterPool],
+    hosts: &'a [purlis_core::runners::HostPool],
+) -> impl Iterator<Item = (&'a str, Option<&'a [String]>)> {
+    let docker = pools.iter().map(|pool| (pool.name(), pool.profiles()));
+    let clusters = clusters.iter().map(|pool| (pool.name(), pool.profiles()));
+    let hosts = hosts.iter().map(|pool| (pool.name(), pool.profiles()));
+    docker.chain(clusters).chain(hosts)
+}
+
+/// One answer for each pool of either: a profile the pool's new runner has yet to be signed in with
+/// is named as that alone.
+fn sign_in_again(
+    wanted: Vec<(String, Vec<String>)>,
+    mut ended: std::collections::BTreeMap<String, Vec<String>>,
+) -> Vec<PoolSignInAgain> {
+    let mut again: Vec<PoolSignInAgain> = wanted
+        .into_iter()
+        .map(|(pool, profiles)| {
+            let mut ended = ended.remove(&pool).unwrap_or_default();
+            ended.retain(|name| !profiles.contains(name));
+            PoolSignInAgain {
+                pool,
+                profiles,
+                ended,
+            }
+        })
+        .collect();
+    again.extend(ended.into_iter().map(|(pool, ended)| PoolSignInAgain {
+        pool,
+        profiles: Vec::new(),
+        ended,
+    }));
+    again
 }
 
 /// **Pool `name`'s pin change, where its machine's pin no longer holds** (#6270): reached as a
@@ -1417,7 +1462,7 @@ fn being_remade(
 /// a limit, through the edit ask (Q6), and never replaces a runner.
 #[tauri::command]
 #[specta::specta]
-pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
+pub async fn docker_pool_replace_runner(app: tauri::AppHandle, name: String) -> Result<(), String> {
     #[cfg(unix)]
     {
         crate::answer(
@@ -1427,20 +1472,42 @@ pub async fn docker_pool_replace_runner(name: String) -> Result<(), String> {
                 let config = config_root()?;
                 let _changing = being_remade(&config, &name)?;
                 let machine = Machine::here(&config)?;
-                let desktop = machine.desktop()?.pinned();
-                let docker = machine.for_pool(&name)?.docker;
-                purlis_core::pools::replace(&machine.config, &docker, &name, &desktop)
-                    .map(drop)
-                    .map_err(|why| refused_said(&why.to_string()))
+                let replaced = replace_on(
+                    &machine,
+                    &name,
+                    &|to| crate::runnerlinks::chats_on(to),
+                    &|to| crate::runnerlinks::left_on(to, &machine.config),
+                    &crate::runnerlinks::repos_held_on,
+                );
+                crate::poolfollow::links_to_gone_runners_end(&app, &config);
+                replaced
             },
         )
         .await
     }
     #[cfg(not(unix))]
     {
-        let _ = name;
+        let _ = (app, name);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// [`docker_pool_replace_runner`]'s work on `machine`. The old runner is asked what keeps it
+/// through `chats_on`, `left_on` and `held_on`, as [`crate::poolfollow::drain_pool`] asks it.
+#[cfg(unix)]
+fn replace_on(
+    machine: &Machine,
+    name: &str,
+    chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
+    left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
+    held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
+) -> Result<(), String> {
+    let desktop = machine.desktop()?.pinned();
+    let docker = machine.for_pool(name)?.docker;
+    purlis_core::pools::replace(&machine.config, &docker, name, &desktop)
+        .map_err(|why| refused_said(&why.to_string()))?;
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
+    Ok(())
 }
 
 /// **Removes the held runner `runner`, as the person pressed**: a draining runner that stopped
@@ -1918,11 +1985,7 @@ fn change_kind_on(
         &desktop,
     )
     .map_err(|why| refused_said(&why.to_string()))?;
-    // Before the change is done, so a chat started then finds its sign-in there (#10410). What
-    // keeps the old runner is the next look's to ask again, and fails no change.
-    for line in crate::poolfollow::drain_pool(machine, name, chats_on, left_on, held_on) {
-        tracing::warn!("purlis: {line}");
-    }
+    crate::poolfollow::drain_as_the_change_ends(machine, name, chats_on, left_on, held_on);
     Ok(())
 }
 

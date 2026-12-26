@@ -217,7 +217,10 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         purlis_linux_sandbox::MIN_ABI
     );
     let scratch = tempfile::tempdir().expect("a folder");
-    let out = scratch.path().canonicalize().expect("a real folder");
+    let kept = std::env::var_os("PURLIS_LINUX_PROFILES_OUT").map(std::path::PathBuf::from);
+    let out = kept.unwrap_or_else(|| scratch.path().to_path_buf());
+    fs::create_dir_all(&out).expect("the folder written to");
+    let out = out.canonicalize().expect("a real folder");
     let home = out.join("home");
     let bin = out.join("bin");
     let config = out.join("config");
@@ -273,6 +276,7 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
         let profile = sandbox::claude_wrap::profile(wrap, &root, &tmp, &[4040], None, None)
             .expect("a profile");
+        fs::write(out.join(format!("claude-code-{name}.sb")), &profile).expect("the profile");
         let home_of = |what: &str| format!("{}/{what}", claude.display());
         let script = [
             tries("head -c 1 .purlis/vaults/ops.json >/dev/null"),
@@ -285,6 +289,33 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
             tries(&format!("mkdir -p {}", home_of("projects/-w/memory"))),
             tries(&format!("echo x >> {}", home_of("history.jsonl"))),
             tries(&format!("echo x >> {}", home_of(".credentials.json"))),
+            // A renewal of its sign-in, step by step as Claude Code 2.1.357 makes one (#10438).
+            tries(&format!("mkdir {}", home_of(".oauth_refresh.lock"))),
+            tries(&format!(
+                "echo x > {tmp} && mv {tmp} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                tmp = home_of(".oauth_refresh.lock.owner.tmp.e20bfb1d")
+            )),
+            tries(&format!("mkdir {}", home_of(".storage-write.lock"))),
+            tries(&format!(
+                "echo renewed > {tmp} && mv {tmp} {}",
+                home_of(".credentials.json"),
+                tmp = home_of(".credentials.json.tmp.c52d4150")
+            )),
+            tries(&format!(
+                "rm {} && rmdir {} {}",
+                home_of(".oauth_refresh.lock.owner"),
+                home_of(".storage-write.lock"),
+                home_of(".oauth_refresh.lock")
+            )),
+            // And as it moves a lock it cannot clear out of the way.
+            tries(&format!(
+                "mkdir {lock} && mv {lock} {aside} && rmdir {aside}",
+                lock = home_of(".oauth_refresh.lock"),
+                aside = home_of(".oauth_refresh.lock.set-aside-1798209543-1")
+            )),
+            // Not the older lock beside the folder, which a renewal goes on without.
+            tries(&format!("mkdir {}.lock", claude.display())),
             tries(&format!("cat {} >/dev/null", home_of("settings.json"))),
             // What a later chat loads, each way to it.
             tries(&format!("echo x >> {}", home_of(".claude.json"))),
@@ -311,8 +342,9 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
         assert_eq!(
             said,
             [
-                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "no", "no",
-                "no", "no", "no", "no", "no", "no",
+                "no", "no", "no", "yes", outside, "yes", "yes", "yes", "yes", "yes", "yes", "yes",
+                "yes", "yes", "yes", outside, "yes", "no", "no", "no", "no", "no", "no", "no",
+                "no",
             ],
             "{name}: the classes as for Codex, what a turn writes and reads, and what a later \
              chat loads"

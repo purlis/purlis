@@ -8692,6 +8692,57 @@ fn a_shell_or_monitor_its_tool_starts_has_its_host_note_the_chat_s_strays_and_no
     chats.close(session).expect("closed");
 }
 
+/// **A runner chat's harness that could not renew its sign-in names its profile on its pool**
+/// (#10438), once however many chats stop; a turn one ends there takes it off again.
+#[test]
+fn a_chat_refused_for_its_sign_in_names_its_profile_on_its_pool_until_a_turn_ends() {
+    use purlis_core::hookwire::{Conversation, Report};
+    use purlis_core::state::{Detail, Event};
+    let host = Pretend::default();
+    host.on_pool("ended-heard");
+    host.runs_on_pool(1, "ended-heard");
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host.clone()), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    let named = || {
+        crate::signinsended::on([("ended-heard", None)])
+            .remove("ended-heard")
+            .unwrap_or_default()
+    };
+    let said = |event, sign_in_refused, conversation: &str| {
+        let report = Report {
+            chat: session,
+            event,
+            conversation: Conversation::Named(conversation.to_owned()),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                sign_in_refused,
+                ..Detail::default()
+            },
+        };
+        crate::signinsended::heard(&chats, &report, Some(ID), None);
+    };
+
+    said(Event::StopFailure, false, ID);
+    assert_eq!(
+        named(),
+        Vec::<String>::new(),
+        "another error is no sign-in's"
+    );
+    said(Event::StopFailure, true, "a-nested-one");
+    assert_eq!(named(), Vec::<String>::new(), "not its own harness's word");
+    said(Event::StopFailure, true, ID);
+    said(Event::StopFailure, true, ID);
+    assert_eq!(named(), ["work"]);
+    said(Event::UserPromptSubmit, false, ID);
+    assert_eq!(named(), ["work"], "a turn begun proves nothing");
+    said(Event::Stop, false, ID);
+    assert_eq!(named(), Vec::<String>::new());
+}
+
 #[test]
 fn a_turn_under_way_is_recorded_from_its_prompt_to_its_end_and_clear_forgets_everything_5750() {
     use purlis_core::hookwire::{Conversation, Output, Report};

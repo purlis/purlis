@@ -11756,6 +11756,31 @@ enum Heard {
     Cleared,
 }
 
+/// What a turn's end says of the sign-in it ran on (#10438).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SignInHeard {
+    /// The harness was refused for it.
+    Refused,
+    /// The turn ended as turns do, which it does only signed in.
+    Works,
+}
+
+/// **What `report` says of its chat's sign-in** (#10438), by the chat's own harness's word alone
+/// ([`its_own_word`]): `None` for a report that ends no turn, and for a turn another error ended.
+pub fn sign_in_heard(
+    report: &purlis_core::hookwire::Report,
+    now: Option<&str>,
+) -> Option<SignInHeard> {
+    match its_own_word(report, now)? {
+        Heard::Failed => report
+            .detail
+            .sign_in_refused
+            .then_some(SignInHeard::Refused),
+        Heard::Ended(_) => Some(SignInHeard::Works),
+        Heard::Began | Heard::Idle | Heard::Cleared => None,
+    }
+}
+
 /// **What the chat's own harness said of its own work and its turn** (#5747, #5750), where
 /// `report` is a report of the chat's own harness, not a helper's, under the conversation the
 /// board holds for the chat now (`now`), as [`its_own_model`] judges a model. `/clear` moves the
