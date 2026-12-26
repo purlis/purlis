@@ -6,7 +6,8 @@ what is in it, and how a person is asked. Nothing here changes code.
 
 §9 says product telemetry is a closed registry of its own, off until the person turns it on,
 shown in a local viewer and listed in the network log. All of that stands. **Usage data** is the
-name a person sees for it.
+name a person sees for it. The desktop app and the iPhone app send it. The command line, runners
+and the documentation site do not.
 
 It answers three questions, and an event that serves none of them is not collected:
 
@@ -21,21 +22,28 @@ It answers three questions, and an event that serves none of them is not collect
   name PostHog, so the service can be replaced without touching the code that records them. No
   project, extension or remote setting can add a recipient or change its address.
 - **Changing the company or the recipient means asking again.** A yes records its day, the version
-  of the privacy notice, the company and the recipient. When the notice's company or recipient no
-  longer matches, sending pauses until the person has answered again.
-- **Only a release build can send.** PostHog's project key is built in from a release secret. It
-  can send and cannot read. A build without it does not ask and cannot send.
+  of the privacy notice, the company and the recipient. When the company or the recipient changes,
+  or what the notice says about the data does, sending pauses until the person has answered again.
+- **The privacy notice ships inside both apps**, from one text file in the repository, and is read
+  offline. Each build shows the text it was made for. Moving where the notice is published changes
+  no terms, so it asks nobody again.
+- **Only the release workflow's builds can send**, stable and dev. PostHog's project key is built
+  in from a release secret. It can send and cannot read. A build without it does not ask and cannot
+  send.
 - **Crash reports keep their own path**: Sentry, with a consent of their own (O9, ADR 0118). A yes
   to one is never read as a yes to the other.
 
 ## The answer
 
-- **Nothing is kept or sent before the yes.** A milestone that had already passed by then is noted
-  on the device as passed, and is never sent.
+- **Nothing is kept or sent before the yes.** At the yes, a milestone that has already happened is
+  noted on the device as passed, and is never sent.
+- **It is asked once, as a choice of its own.** Someone new answers it beside the choices about
+  reports. Someone who already answered those gets one Inbox Notice, and their earlier answers are
+  never read as a yes to this.
 - Nothing is preselected. Not now, closing the question, and a missing or unreadable answer are
   all a no.
-- The answer is the machine's, never a project's, and only the window can give or change it. No
-  chat can read it, change it or answer for the person.
+- On a computer the answer is the machine's, never a project's, and only the window can give or
+  change it. No chat can read it, change it or answer for the person.
 - `DO_NOT_TRACK` wins over a yes.
 - **Turning it off** stops sending, and deletes the ID and everything waiting.
 - **The phone answers and sends for itself.** It asks after pairing, keeps its own answer and its
@@ -44,16 +52,17 @@ It answers three questions, and an event that serves none of them is not collect
 
 ## The ID
 
-- **Each device has a random ID, made only after the yes and replaced after 13 months.** It comes
-  from nothing about the machine or an account. It is not ADR 0066's device id, which purlis still
-  sends to no service, and it is not derived from it.
+- **Each device that said yes has a random ID, made only after the yes and replaced after
+  13 months.** It comes from nothing about the machine or an account. It is not ADR 0066's device
+  id and is not derived from it. purlis still never sends that one to a service by itself.
 - A person's devices are never linked to each other.
 - So Usage data is **pseudonymous**, and is never called anonymous: for as long as an ID lasts,
   one device's events can be told to be the same device's.
 
 ## What is sent
 
-**The list is closed.** An event or a field that is not here needs a change to this record.
+**The list is closed.** An event or a field that is not here needs a change to this record. The
+setup steps and their reasons are fixed in the code, in the same one place as the events.
 
 | Event | When | Fields of its own |
 |---|---|---|
@@ -76,13 +85,14 @@ It answers three questions, and an event that serves none of them is not collect
 ## How §9's no-account rule still holds
 
 - **PostHog is a third party, not a purlis server.** *"No network calls to Charter's servers
-  without an account, except the signed updater"* (X50) is unchanged, and Usage data adds no purlis
-  address. It is the same reading ADR 0118 gives the Report intake.
+  without an account, except the signed updater"* (X50) still holds, with the exceptions §9 and its
+  amendments already name, and Usage data adds no purlis address. It is the same reading ADR 0118
+  gives the Report intake.
 - **Each send is in the network log**, as X50 asks of every third-party call a feature makes,
-  under a feature of its own. The sent list beside it shows the exact bytes. The network log built
-  today is the computer's; the phone's sends need their place in one before the phone sends (#10713).
-- **The weekly count is unchanged.** It is the updater's, it carries no identifier, and it is not
-  Usage data.
+  under a feature of its own, as a third party. Settings shows what is waiting and what was sent,
+  each as its exact bytes.
+- **The weekly count stays apart.** It is the updater's, it carries no identifier, and it is not
+  Usage data. The switch D-OB17c left for later is its own: changing one does not change the other.
 - **O4 gives an org's admin the choice of where members' telemetry goes.** That does not reach
   Usage data yet. It waits for organisation accounts, as it does for reports.
 
@@ -91,8 +101,9 @@ It answers three questions, and an event that serves none of them is not collect
 - **The numbers are small and lean one way.** They come only from people who said yes, and the
   first-chat ones only from people who said so before their first chat. They are a hint, not a
   count of users.
-- **PostHog sees the IP address and the moment a send arrives**, as any server does. purlis says so
-  plainly about the address, asks for it not to be stored, and delays each send by a random time.
+- **PostHog sees the IP address and the moment a send arrives**, as any server does. The
+  person is told plainly that it sees the address, which is not stored. The random delay keeps the
+  moment from saying when they worked.
 - **A new question needs a new event**, and so a change to this record and a release. That is the
   price of a list a person can read.
 
