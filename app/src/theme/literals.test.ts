@@ -457,6 +457,9 @@ describe("the stylesheet and the vocabulary agree", () => {
    * - `--list-rows-size`: how tall the whole of a list drawn in part is (`ui/list/virtualRows.tsx`,
    *   #5501), its rows' count times their pitch as the virtualizer sums them. It differs from
    *   list to list and with every row that comes or goes.
+   * - `--list-step`, `--list-line-…` and `--list-leads`: how far in a row of a list drawn as a tree
+   *   stands, and which guides pass it (`ui/list/Row.tsx`, `placed`, #9915), worked out from the levels of
+   *   the rows around it. They differ from row to row.
    *
    * Each is here rather than in `TOKENS` because neither is a colour and a theme has no
    * business with either, and neither is in `App.css` because the Rust that decides the number
@@ -476,6 +479,13 @@ describe("the stylesheet and the vocabulary agree", () => {
     // `listScroller()`): the view's to measure, 0 while it has none.
     "--list-pinned-size",
     "--list-bar-size",
+    // Where a row of a list drawn as a tree stands, and the guides that pass it (#9915).
+    "--list-step",
+    "--list-line-0",
+    "--list-line-1",
+    "--list-line-2",
+    "--list-line-3",
+    "--list-leads",
     // How tall a terminal's line is, as `SessionPane` measures it, for the pane's three-line floor.
     "--terminal-row",
   ];

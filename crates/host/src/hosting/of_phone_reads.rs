@@ -21,11 +21,12 @@ use purlis_client_protocol::{
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind, PhoneMark, PhonePage,
-    PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
+    MOST_ABOUT_NAME_BYTES, MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind,
+    PhoneMark, PhonePage, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
+use super::of_phones::clipped;
 use super::{Hosting, held_by, link_of, no_such_project};
 use crate::phones::clients::{Client, Clients};
 
@@ -220,7 +221,10 @@ impl Reads {
             .iter()
             .map(|(project, (_, summary))| client::ProjectShown {
                 project: project.clone(),
-                name: summary.name.clone(),
+                name: summary
+                    .name
+                    .as_deref()
+                    .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES)),
                 starts: starts(project),
             })
             .collect()
