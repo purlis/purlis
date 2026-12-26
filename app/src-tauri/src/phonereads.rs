@@ -1370,6 +1370,28 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_chat_is_from_when_the_chat_it_resumed_began() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let began = |id: &str| purlis_core::eventlog::written_at_ms(id).expect("a time");
+        let resumed = "01K5XWB3QZ0000000000000000";
+        let own = held.chats().id_of(lead).expect("it has an id");
+        assert!(began(resumed) + 1 < began(&own));
+        let report = || reads(&held, lead, PhoneReads::Report);
+        let shown = PhoneRead::Report {
+            text: Some("The build is fixed.".to_owned()),
+        };
+
+        UNKNOWN_BEFORE.set(Some(began(resumed) + 1));
+        assert_eq!(report(), shown, "it resumed none");
+        held.chats().resumed_from_for_tests(lead, resumed);
+        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+
+        UNKNOWN_BEFORE.set(Some(began(resumed)));
+        assert_eq!(report(), shown);
+    }
+
+    #[test]
     fn a_shell_tab_has_neither_its_branch_nor_a_line_told_nor_is_it_finished() {
         let (_dir, held, _lead, task) = two_chats();
         held.tasks()

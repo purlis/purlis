@@ -8477,6 +8477,15 @@ impl Chats {
         }
     }
 
+    /// Chat `session` as though a **Resume** started it from the chat with id `from`: for a test of
+    /// what a phone reads.
+    #[cfg(test)]
+    pub fn resumed_from_for_tests(&self, session: u32, from: &str) {
+        if let Some(running) = lock(&self.open).get_mut(&session) {
+            running.chat.identity.resumed_from = Some(from.to_owned());
+        }
+    }
+
     /// Chat `session` as though it was resumed, held to `confines` where they are given: for a test
     /// of what a phone reads.
     #[cfg(test)]
