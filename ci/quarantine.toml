@@ -18,3 +18,8 @@
 #   id = "e2e/specs/thing.e2e.ts"               # wdio: the spec file, from app/
 #   ticket = 7001                               # the flake's ticket
 #   added = "2026-11-21"                        # the day it went in
+
+[[test]]
+id = "purlis-app planes::restoring_tests::retrying_a_project_still_putting_its_chats_back_says_how_many_are_back_so_far"
+ticket = 9856
+added = "2026-12-26"
