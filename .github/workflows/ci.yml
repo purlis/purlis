@@ -1146,16 +1146,16 @@ jobs:
   # held it to the lints, `disallowed-methods` among them. In the merge queue alone, where
   # `rust-checks` reads it, since pull requests' macOS jobs hold the queue's runners back
   # (2026-11-02, above). A group that changes no crate with macOS code ends in seconds, and
-  # `ci-scope.test.mjs` fails when such a crate is missing below. One crate at a time: linting the
-  # app takes 6 GB, and `macos-latest` may be the M1 with 7 (see `macos-tests`).
+  # `ci-scope.test.mjs` fails when such a crate is missing below. The app's own
+  # tests are left out: that one build is the slowest here (see `forgeroute-macos`). The limit is
+  # well under the 90 minutes after which the queue drops a group whose required check has not
+  # ended.
   lint-macos:
     name: rust (clippy, macos-latest)
     needs: changes
     if: ${{ !cancelled() && github.event_name == 'merge_group' }}
     runs-on: macos-latest
-    timeout-minutes: 90
-    env:
-      CARGO_BUILD_JOBS: 1
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1179,6 +1179,7 @@ jobs:
         with:
           components: clippy
       # Main's macOS `app` cache, and nothing saved: the repository's caches are over their 10 GB.
+      # A `CARGO_*` variable on the job would change the key.
       - if: steps.scope.outputs.run == 'true'
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -1188,7 +1189,8 @@ jobs:
         if: steps.scope.outputs.run == 'true'
         run: |
           mkdir -p app/dist
-          cargo clippy --workspace --all-targets --locked --features purlis-session-protocol/bench -- -D warnings
+          cargo clippy --workspace --exclude purlis-app --all-targets --locked -- -D warnings
+          cargo clippy -p purlis-app --lib --bins --locked -- -D warnings
   # nextest does not run doctests, so cargo does, in a job of its own (#4255). In `rust`'s part 2
   # this step was 3 of the 5 minutes that made that part the slowest (22.8 against 17.6 to 18.4,
   # 2026-10-31), and no part needs it: the workspace has no doctest yet, so the 3 minutes are

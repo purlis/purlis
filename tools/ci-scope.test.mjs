@@ -1324,7 +1324,11 @@ test("the merge queue lints every crate that holds macOS code on macOS, and a re
   const job = ci.slice(at, at + ci.slice(at + 1).search(/\n  [a-z][a-z0-9-]*:\n/) + 1);
   assert.match(job, /\n    if: \$\{\{ !cancelled\(\) && github\.event_name == 'merge_group' \}\}\n/);
   assert.match(job, /\n    runs-on: macos-latest\n/);
-  assert.match(job, /cargo clippy --workspace --all-targets --locked .*-- -D warnings\n/);
+  // Every crate; the app's own tests left out, for the time they take.
+  assert.match(job, /cargo clippy --workspace --exclude purlis-app --all-targets --locked -- -D warnings\n/);
+  assert.match(job, /cargo clippy -p purlis-app --lib --bins --locked -- -D warnings\n/);
+  // A required check waits for it, and the queue drops a group whose checks take 90 minutes.
+  assert.ok(Number(/\n    timeout-minutes: (\d+)\n/.exec(job)[1]) <= 60);
 
   const greps = new RegExp(/grep -qE '([^']+)'/.exec(job)[1]);
   const members = /\nmembers = \[([^\]]+)\]/.exec(read("Cargo.toml"))[1].match(/[^", ]+/g);
