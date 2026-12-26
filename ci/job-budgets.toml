@@ -206,6 +206,10 @@ p50 = 30  # added on main after seeding, no runs measured: seeded above its Linu
 id = "ios"
 p50 = 20  # added with the iPhone app (#9910), no runs measured: a cold Rust, page and Xcode build and a simulator's tests on macOS; measure after a week
 
+[[job]]
+id = "lint-macos"
+p50 = 35  # #10498, an estimate, not yet measured: `purlis-core` alone took 11.5 minutes on a macOS runner, and this lints every other crate and the app too
+
 # ---- release.yml (#7384) ----
 #
 # Every number below is the job's minutes in one measured run, rounded up (the convention above).

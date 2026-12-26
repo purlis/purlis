@@ -43,6 +43,7 @@ use nix::spawn::{PosixSpawnAttr, PosixSpawnFileActions, PosixSpawnFlags, posix_s
 use nix::sys::signal::{SigSet, Signal, killpg};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
+use purlis_terminal::forklock;
 use serde_json::{Value, json};
 
 use crate::WebAddress;
@@ -84,17 +85,9 @@ pub struct EngineGroup {
 impl EngineGroup {
     /// Starts `keeper` as the leader of a new process group.
     pub fn start(keeper: &Keeper) -> io::Result<Self> {
-        let (lifeline_read, lifeline) = io::pipe()?;
-        let keeper = Command::new(&keeper.program)
-            .args(&keeper.args)
-            .env_clear()
-            .stdin(Stdio::from(lifeline_read))
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .process_group(0)
-            .spawn()?;
+        let (lifeline_read, lifeline) = a_pipe()?;
         let mut group = Self {
-            keeper,
+            keeper: spawn_keeper(keeper, lifeline_read)?,
             lifeline: Some(lifeline),
             ended: false,
         };
@@ -191,8 +184,8 @@ impl Engine {
         );
         launch.prepare_data_dir().map_err(StartError::DataFolder)?;
         let group = EngineGroup::start(keeper).map_err(StartError::Spawn)?;
-        let (engine_reads, host_writes) = io::pipe().map_err(StartError::Spawn)?;
-        let (host_reads, engine_writes) = io::pipe().map_err(StartError::Spawn)?;
+        let (engine_reads, host_writes) = a_pipe().map_err(StartError::Spawn)?;
+        let (host_reads, engine_writes) = a_pipe().map_err(StartError::Spawn)?;
         let log = engine_log(&launch.log()).map_err(StartError::Spawn)?;
         let null = File::open("/dev/null").map_err(StartError::Spawn)?;
         let environment = launch.environment(std::env::vars_os());
@@ -367,6 +360,25 @@ pub(crate) fn engine_log(path: &std::path::Path) -> io::Result<File> {
     Ok(log)
 }
 
+/// Starts `keeper` as the leader of a new process group, its stdin the `lifeline`'s read end.
+fn spawn_keeper(keeper: &Keeper, lifeline: PipeReader) -> io::Result<Child> {
+    forklock::spawn(
+        Command::new(&keeper.program)
+            .args(&keeper.args)
+            .env_clear()
+            .stdin(Stdio::from(lifeline))
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .process_group(0),
+    )
+}
+
+/// A pipe that no program this process starts inherits: macOS makes one and then marks it
+/// close-on-exec, so it is made while nothing is being started (#10497).
+fn a_pipe() -> io::Result<(PipeReader, PipeWriter)> {
+    forklock::while_descriptors_are_made(io::pipe)
+}
+
 /// How a process ended, as `waitpid` said it: `None` for a status that is no end.
 pub(crate) fn exit_of(status: WaitStatus) -> Option<EngineExit> {
     match status {
@@ -452,7 +464,12 @@ fn spawn_engine(
         pair.push(value);
         env.push(c_string(&pair)?);
     }
-    posix_spawn(program.as_c_str(), &actions, &attr, &args, &env).map_err(io::Error::from)
+    // A terminal opened since `open_now` was read is close-on-exec by the time the lock is taken.
+    #[allow(clippy::disallowed_methods, reason = "started under the fork lock")]
+    forklock::while_a_program_is_started(|| {
+        posix_spawn(program.as_c_str(), &actions, &attr, &args, &env)
+    })
+    .map_err(io::Error::from)
 }
 
 /// macOS's own way to start a program with only the descriptors its file actions place.
