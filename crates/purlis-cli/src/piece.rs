@@ -785,7 +785,12 @@ fn update(
     }
     let (ws, work) = updated.work(step);
     let asked = crate::gitask::told(
-        crate::gitask::forwarded(ws, work, crate::gitask::A_PIECE_UPDATE_TAKES_AT_MOST),
+        crate::gitask::forwarded_hearing(
+            ws,
+            work,
+            crate::gitask::A_PIECE_UPDATE_TAKES_AT_MOST,
+            say,
+        ),
         say,
     );
     if let Some(code) = asked {
@@ -980,10 +985,11 @@ fn ran_by_the_app(
     say: &mut dyn FnMut(purlis_core::repocmd::Say),
 ) -> Option<u8> {
     crate::gitask::told(
-        crate::gitask::forwarded(
+        crate::gitask::forwarded_hearing(
             &at.workspace,
             work,
             crate::gitask::A_PIECE_UPDATE_TAKES_AT_MOST,
+            say,
         ),
         say,
     )
