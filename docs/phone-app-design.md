@@ -325,11 +325,13 @@ It is not in the conversation until the chat has it, so the conversation keeps i
   ready for the next message. The status line counts them, as today: "Working · 2 queued".
 - **A message that was not sent** stays in the card with its words, why, and **Use again** and
   **Dismiss**. Where the chat has ended there is no box, so **Copy** stands in place of Use again.
-- **Use again and Cancel put the words in the box.** Words already there are never written over: the
-  others go after them.
+- **Use again and Cancel put the words in the box**, on the phone that wrote them. Words already there
+  are never written over: the others go after them.
+- **Another phone's message** has its masked words, or *A message from another phone*, and Cancel. There
+  Cancel only takes the message away. The phone that wrote it keeps the words, and is notified.
 - **The why is the home's own sentence**, the one a message sent now is refused with.
-- **The phone that sent it gets a notification when a message is not sent**, without its words. A press
-  opens the chat, where the card says why.
+- **The phone that sent it gets a notification when a message is not sent**, or when another device
+  cancelled it, without its words. A press opens the chat, where the card says why.
 - **At the largest text sizes** the card scrolls inside itself, and the box stays in view.
 - **It is drawn with what is there**: Card, Button, and the status line's words. The list of waiting
   messages is the one new part.
@@ -337,22 +339,33 @@ It is not in the conversation until the chat has it, so the conversation keeps i
 | State | In the card | Under the box |
 |---|---|---|
 | **Queued** | Waiting to send · **Cancel** | Goes to the chat when it waits for you, within 4 hours. |
+| Being sent | Sending, with no Cancel | |
 | Several queued | the same, for each | They go together, in this order, when the chat waits for you. |
 | Behind a question | the same | Answer the chat's question first. A message never answers it. |
 | Held at the computer | the same | This chat has words not sent on your computer. Send or delete them there. |
 | Out of reach | Waiting to send, with no Cancel | Your computer sends it when the chat waits for you, also while this phone is away. To cancel it, get back in reach first. |
 | **Sent** | gone: it is in the conversation, "You · just now" | Sent. |
 | **Not sent** | Not sent · the words · why · **Use again** · **Dismiss** | |
-| Not known | Not known if it was sent · Your computer stopped while sending it. Look at the chat before you send it again. | |
+| Not known | Not known if it was sent · Your computer stopped while sending it. Look at the chat before you send it again. · **Copy** · **Dismiss** | |
 | **Cancelled** | gone: the words are in the box | Cancelled. Nothing was sent. |
+| Cancelled on another device | Cancelled on Studio Mac · the words · **Use again** · **Dismiss** | |
+| Cancelled while being sent | Sending | Too late to cancel: it is being sent. |
 | Cancelled too late | gone: it is in the conversation | Too late to cancel: the chat already has it. |
 
 **Why a message was not sent**, where the gate has no sentence for it:
 
 - *This chat ended before it could take the message.*
+- *This chat was hibernated before it could take the message.*
+- *This chat was started again before it could take the message.*
 - *You stopped this chat before it could take the message.*
 - *The chat didn't wait for you within 4 hours.*
+- *The chat didn't take the message after three tries.*
 - *This phone's key changed after you sent it.*
+- *Your computer couldn't read the messages that waited.*
+
+**Why one is refused at once**, with the words left in the box: *5 messages already wait for this chat.
+Cancel one, or send this later.* Or: *50 messages already wait on this computer. Cancel one, or send
+this later.*
 
 **Stop** asks as today. With messages waiting it says: *The chat ends its run now, and your queued
 messages are not sent. You can start it again on your computer.*
