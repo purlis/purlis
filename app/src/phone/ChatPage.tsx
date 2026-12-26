@@ -54,10 +54,12 @@ export function ChatPage({
   const { snapshot, reached } = shown;
   const name = chatSaid(chat);
   const state = stateOf(chat);
-  const { talk, older, again, refresh } = useTalk({
+  const { talk, older, again, refresh, topRef } = useTalk({
     chat: chat.chat,
     run: chat.run,
     conversation: home.conversation,
+    follow: home.follow,
+    forgotten: shown.forgotten,
     memory,
     // All the home says of a chat that moves when it says or does more.
     moved: JSON.stringify([chat.last, chat.line]),
@@ -100,7 +102,7 @@ export function ChatPage({
             reached={reached}
             waiting={waiting}
             act={(...doing) =>
-              // What you sent shows at once, as the home has it.
+              // What you sent is read at once where the home does not send it by itself.
               home.act(...doing).finally(refresh)
             }
             unlock={unlock}
@@ -144,6 +146,7 @@ export function ChatPage({
                 chat={chat}
                 shown={shown}
                 talk={talk}
+                topRef={topRef}
                 onOlder={older}
                 onAgain={again}
                 onChat={onChat}

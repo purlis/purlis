@@ -217,7 +217,7 @@ export function PhoneInbox({
       (snapshot.finished ?? NONE).filter((one) => !trouble.some((chat) => chat.chat === one.chat)),
     [snapshot, trouble],
   );
-  const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached);
+  const { saidBy, sight } = useLastSaid(finished, conversation, shown.reached, shown.forgotten);
   const [snoozing, setSnoozing] = useState<Ask>();
   const marks = useMarks(act, shown);
   /** The marks a row offers: none while one of its ask is on its way, or can't be made. */

@@ -26,6 +26,9 @@ struct FakeListener {
     fail: AtomicBool,
     /// How many binds from now fail before they bind again.
     fail_next: AtomicUsize,
+    /// Puts a plain file where the socket goes, for a test that connects to nothing: it then
+    /// also runs where a socket may not be bound (a chat's sandbox).
+    no_socket: AtomicBool,
     alive: Arc<AtomicUsize>,
     proxies: Mutex<HashMap<String, Arc<ForgeProxy>>>,
 }
@@ -67,10 +70,16 @@ impl Listener for FakeListener {
             "the listener is told the hosts the CA may name"
         );
         // A real socket, as A2's will be: a path too long for one fails here as it would there.
-        #[cfg(unix)]
-        let bound = std::os::unix::net::UnixListener::bind(dir.join(SOCKET_NAME))?;
-        #[cfg(not(unix))]
-        let bound = std::fs::File::create(dir.join(SOCKET_NAME))?;
+        let socket = dir.join(SOCKET_NAME);
+        let bound: Box<dyn Send + Sync> = if self.no_socket.load(Ordering::SeqCst) {
+            Box::new(std::fs::File::create(&socket)?)
+        } else {
+            #[cfg(unix)]
+            let bound = std::os::unix::net::UnixListener::bind(&socket)?;
+            #[cfg(not(unix))]
+            let bound = std::fs::File::create(&socket)?;
+            Box::new(bound)
+        };
         std::fs::write(dir.join("ca.pem"), b"PEM")?;
         lock(&self.proxies).insert(run.to_owned(), proxy);
         self.alive.fetch_add(1, Ordering::SeqCst);
@@ -78,6 +87,7 @@ impl Listener for FakeListener {
             socket: dir.join(SOCKET_NAME),
             egress_url: "http://127.0.0.1:9/".to_owned(),
             ca: dir.join("ca.pem"),
+            ca_pem: "PEM".to_owned(),
             door: std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
             handoff: purlis_core::sandbox::egress::handoff::Secret::random()?,
             hosts,
@@ -3752,6 +3762,90 @@ fn the_apps_git_for_a_chat_takes_the_route_of_the_run_its_session_is_and_no_othe
     assert!(scene.routes.git_route(&at(8)).is_none());
     scene.routes.stop("run-1");
     assert!(scene.routes.git_route(&at(7)).is_none());
+}
+
+/// #10387: macOS deletes what lies untouched for three days in the folder the routes are made in,
+/// while a chat's route may live for weeks.
+#[cfg(unix)]
+#[test]
+fn the_apps_git_for_a_chat_finds_its_ca_file_again_after_the_system_cleared_it() {
+    use std::os::unix::fs::PermissionsExt;
+    let scene = Scene::new();
+    scene.listener.no_socket.store(true, Ordering::SeqCst);
+    let project = Path::new("/p/one");
+    let session = ChatSession::new(project, 7);
+    let guard = scene.routes.guard("chat-1", "run-1", project, None);
+    let params = guard.params().expect("a route");
+    let (ca, socket) = (params.ca.clone(), params.socket.clone());
+    guard.commit(session.clone());
+    // Its answer is not read: where no port may be bound (a chat's sandbox) its relay did not
+    // start, and the file is put back before that is asked.
+    let git_route = || {
+        drop(
+            scene
+                .routes
+                .git_route(&session)
+                .expect("a route for the session"),
+        )
+    };
+
+    // The file alone is cleared: it is back, whole, by the time git is handed its path.
+    std::fs::remove_file(&ca).unwrap();
+    git_route();
+    assert_eq!(std::fs::read_to_string(&ca).unwrap(), "PEM");
+    assert!(socket.exists(), "the run's socket is left alone");
+
+    // Anything else in its place is replaced; a link is never written through.
+    let elsewhere = tempfile::tempdir().unwrap();
+    let target = elsewhere.path().join("target");
+    std::fs::write(&target, "another file").unwrap();
+    std::fs::remove_file(&ca).unwrap();
+    std::os::unix::fs::symlink(&target, &ca).unwrap();
+    git_route();
+    assert!(std::fs::symlink_metadata(&ca).unwrap().is_file());
+    assert_eq!(std::fs::read_to_string(&ca).unwrap(), "PEM");
+    assert_eq!(std::fs::read_to_string(&target).unwrap(), "another file");
+
+    // The whole folder is cleared: it is made again, this user's alone.
+    let dir = ca.parent().unwrap();
+    std::fs::remove_dir_all(dir).unwrap();
+    git_route();
+    assert_eq!(std::fs::read_to_string(&ca).unwrap(), "PEM");
+    let mode = std::fs::metadata(dir).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o700);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_ca_file_that_cannot_be_put_back_gives_git_no_route_and_the_doctor_names_it() {
+    let scene = Scene::new();
+    scene.listener.no_socket.store(true, Ordering::SeqCst);
+    let project = Path::new("/p/one");
+    let guard = scene.routes.guard("chat-1", "run-1", project, None);
+    let ca = guard.params().expect("a route").ca.clone();
+    let session = ChatSession::new(project, 7);
+    guard.commit(session.clone());
+    assert!(!scene.routes.row(project).problem);
+
+    // A folder stands where the file was, which purlis does not remove.
+    std::fs::remove_file(&ca).unwrap();
+    std::fs::create_dir(&ca).unwrap();
+    std::fs::write(ca.join("kept"), "").unwrap();
+    let refused = scene
+        .routes
+        .git_route(&session)
+        .expect("a route for the session")
+        .expect_err("git is handed no path it cannot read");
+    assert!(refused.to_string().contains("certificate"), "{refused}");
+    let row = scene.routes.row(project);
+    assert!(row.problem);
+    assert!(
+        row.detail.contains("chat-1") && row.detail.contains("certificate"),
+        "{}",
+        row.detail
+    );
+    assert!(row.hint.contains("restart the chat"), "{}", row.hint);
+    assert!(ca.join("kept").exists());
 }
 
 #[test]

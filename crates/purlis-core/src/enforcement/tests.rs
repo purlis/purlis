@@ -2278,6 +2278,19 @@ fn a_long_merge_lineage_value_is_cut_and_said_on_one_line() {
     assert!(why.ends_with("so it is off."), "{why}");
 }
 
+/// The sentence is drawn with its backticks as code spans, so a backtick in the value would end
+/// the span and let the value write the rest of the sentence.
+#[test]
+fn a_backtick_in_a_merge_lineage_value_cannot_end_the_quote() {
+    let why = said("[merge_lineage]\nreach = \"x`), so it is on. `y\"\n")
+        .merge_lineage_refused
+        .expect("said");
+    assert_eq!(
+        why,
+        "purlis can't read `[merge_lineage]` (`{ reach = \"x'), so it is on. 'y\" }`), so it is off."
+    );
+}
+
 #[test]
 fn a_merge_lineage_value_purlis_cannot_read_never_turns_the_project_strict() {
     let _lifted = lift_merge_lineage_gate();
@@ -2486,6 +2499,32 @@ fn as_shipped_a_press_for_another_row_keeps_no_pair_for_merge_lineage() {
     assert!(kept.contains_key("workflow_dispatch"));
     assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
     // Once the gate opens, the key still waits for a press of its own.
+    let _lifted = lift_merge_lineage_gate();
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(standing(root.path()).merge_lineage_waiting);
+}
+
+#[test]
+fn as_shipped_accepting_a_proposal_that_holds_merge_lineage_keeps_no_pair() {
+    use crate::proposed::{Change, prepare, proposable, write_pinned};
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    // A chat's proposal, applied as the window applies one, committed, and Accept pressed.
+    let rel = proposable(root.path(), &root.path().join("charter.toml")).expect("proposable");
+    let whole = Change::Whole {
+        content: ANY_STEP.to_owned(),
+    };
+    let made = prepare(root.path(), &rel, None, &whole).expect("made");
+    write_pinned(root.path(), &rel, made.base.as_deref(), &made.after).expect("applied");
+    commit_file(root.path(), &made.after);
+    assert!(!standing(root.path()).waits());
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    let crate::sandbox::local::PolicyAccepted::Held(kept) =
+        crate::sandbox::local::policy_accepted_record(root.path())
+    else {
+        panic!("an acceptance is held");
+    };
+    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
     let _lifted = lift_merge_lineage_gate();
     assert!(!in_force(root.path()).merge_lineage());
     assert!(standing(root.path()).merge_lineage_waiting);

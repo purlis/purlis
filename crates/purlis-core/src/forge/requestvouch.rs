@@ -1,0 +1,255 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The vouches chats gave for a request's head**, the app's own record (#10501).
+//!
+//! A vouch is the app's record that a chat looked at a request's head at one commit and said it
+//! is ready, or not ready. It is kept in the machine config root, which no chat's sandbox can
+//! write, one line of JSON per vouch, appended: `{"project_id","host","repo_id","branch","sha",
+//! "request","base_ref","chat","verdict","at"}` (`docs/plane-format.md`).
+//!
+//! **The key is `(project_id, host, repo_id, branch, sha)`**, the sha compared without case. For
+//! one key each chat's last line is its vouch ([`vouched`]); what several chats' vouches come to
+//! together is the caller's to say.
+//!
+//! **Fail closed.** This record can hold a *not ready*, so a line that can't be read is never
+//! passed over, unlike [`super::createdbranches`]'s: it makes the whole record [`Unread`]. The one
+//! exception is a last line with no newline, which is a write that did not finish: it recorded
+//! nothing, so it is dropped here and removed by the next [`record`]. A line with no project,
+//! repo or base (missing or empty) reads, and vouches for nothing.
+
+use std::fmt;
+use std::fs::OpenOptions;
+use std::io::{self, Read as _, Seek as _, SeekFrom, Write as _};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use serde::{Deserialize, Deserializer, Serialize};
+
+/// How long a [`record`] waits for another to finish.
+const WAIT: Duration = Duration::from_secs(5);
+
+/// The file, in purlis's directory of the machine config root (`config_root` is the parent,
+/// `~/.config`): the folder every sandbox denies a chat to write ([`crate::machine::dirs_spelled`]).
+pub fn file_in(config_root: &Path) -> PathBuf {
+    crate::machine::dir(config_root).join("vouches.jsonl")
+}
+
+/// What a chat said of a request's head.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Verdict {
+    #[serde(rename = "ready")]
+    Ready,
+    #[serde(rename = "not ready")]
+    NotReady,
+}
+
+/// One vouch, as one line of the record.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Vouch {
+    /// The plane's stable project id, never its path. Empty where the line has none.
+    #[serde(default, deserialize_with = "or_none_given")]
+    pub project_id: String,
+    pub host: String,
+    /// The forge's numeric id of the repo, which no forge gives as 0: 0 where the line has none.
+    #[serde(default, deserialize_with = "or_none_given")]
+    pub repo_id: u64,
+    pub branch: String,
+    /// The commit the chat vouched for, a full commit id.
+    pub sha: String,
+    /// The number of the request the chat looked at.
+    pub request: u64,
+    /// The branch the request was to merge into. Empty where the line has none.
+    #[serde(default, deserialize_with = "or_none_given")]
+    pub base_ref: String,
+    /// The vouching chat's lasting id.
+    pub chat: String,
+    pub verdict: Verdict,
+    /// When, for a person reading the file: the order of the lines is what counts.
+    pub at: String,
+}
+
+/// A field given as `null`, read as one not given.
+fn or_none_given<'de, D, T>(field: D) -> Result<T, D::Error>
+where
+    D: Deserializer<'de>,
+    T: Default + Deserialize<'de>,
+{
+    Ok(Option::deserialize(field)?.unwrap_or_default())
+}
+
+/// **The record is there and can't be read**, which is never the same as empty.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Unread {
+    pub path: PathBuf,
+    /// The first line that did not parse, from 1; `None` where the file itself did not read.
+    pub line: Option<usize>,
+}
+
+impl fmt::Display for Unread {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "purlis can't read its record of vouches (`{}`",
+            self.path.display()
+        )?;
+        if let Some(line) = self.line {
+            write!(f, ", line {line}")?;
+        }
+        f.write_str(")")
+    }
+}
+
+impl std::error::Error for Unread {}
+
+/// Why a vouch was not recorded. The record is then as it was.
+#[derive(Debug)]
+pub enum NotRecorded {
+    /// The record doesn't read, and nothing is added to one that doesn't.
+    Unread(Unread),
+    /// The vouch has no such field, or not one that reads, so it could never count.
+    Incomplete(&'static str),
+    /// The record could not be opened, locked or written.
+    Write(io::Error),
+}
+
+impl fmt::Display for NotRecorded {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Nothing was recorded: ")?;
+        match self {
+            Self::Unread(unread) => write!(
+                f,
+                "{unread}. Only the person can repair it; tell them to run `purlis doctor`."
+            ),
+            Self::Incomplete(field) => write!(f, "the vouch has no usable {field}."),
+            Self::Write(why) => write!(f, "{why}."),
+        }
+    }
+}
+
+impl std::error::Error for NotRecorded {}
+
+/// **Each chat's latest vouch** for `sha` on `branch` of the repo `repo_id` on `host`, in the
+/// project `project_id`, read from the file now. Empty where there is none, or no record yet;
+/// [`Unread`] where the record is there and any finished line of it can't be read, whichever key
+/// that line is for.
+pub fn vouched(
+    config_root: &Path,
+    project_id: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    sha: &str,
+) -> Result<Vec<Vouch>, Unread> {
+    let path = file_in(config_root);
+    let bytes = match std::fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(_) => return Err(Unread { path, line: None }),
+    };
+    let mut latest: Vec<Vouch> = Vec::new();
+    for vouch in parsed(&path, &bytes)?.0 {
+        if vouch.project_id.is_empty()
+            || vouch.repo_id == 0
+            || vouch.base_ref.is_empty()
+            || vouch.project_id != project_id
+            || vouch.host != host
+            || vouch.repo_id != repo_id
+            || vouch.branch != branch
+            || !vouch.sha.eq_ignore_ascii_case(sha)
+        {
+            continue;
+        }
+        match latest.iter_mut().find(|v| v.chat == vouch.chat) {
+            Some(earlier) => *earlier = vouch,
+            None => latest.push(vouch),
+        }
+    }
+    Ok(latest)
+}
+
+/// Every finished line of the record `bytes` holds, and the length they take. A last line with
+/// no newline is left out and logged.
+fn parsed(path: &Path, bytes: &[u8]) -> Result<(Vec<Vouch>, usize), Unread> {
+    let finished = bytes
+        .iter()
+        .rposition(|b| *b == b'\n')
+        .map_or(0, |at| at + 1);
+    let mut vouches = Vec::new();
+    for line in bytes[..finished].split_inclusive(|b| *b == b'\n') {
+        vouches.push(serde_json::from_slice(line).map_err(|_| Unread {
+            path: path.to_path_buf(),
+            line: Some(vouches.len() + 1),
+        })?);
+    }
+    if finished < bytes.len() {
+        tracing::warn!(
+            "purlis: the last vouch in {} was not written whole, so it is dropped (line {})",
+            path.display(),
+            vouches.len() + 1
+        );
+    }
+    Ok((vouches, finished))
+}
+
+/// **Records `vouch`**, as the last line of the record. Writers take the file's lock in turn.
+/// A last line an earlier write left unfinished is removed first; it is never ended with a
+/// newline, which would make it a vouch nobody was told of, or a line that can't be read. A write
+/// that fails part way is taken back, so every finished line is as it was.
+pub fn record(config_root: &Path, vouch: &Vouch) -> Result<(), NotRecorded> {
+    for (field, usable) in [
+        ("project", !vouch.project_id.is_empty()),
+        ("repo", vouch.repo_id != 0),
+        ("base", !vouch.base_ref.is_empty()),
+        ("chat", !vouch.chat.is_empty()),
+        ("commit", super::createdbranches::is_commit_id(&vouch.sha)),
+    ] {
+        if !usable {
+            return Err(NotRecorded::Incomplete(field));
+        }
+    }
+    let mut line = serde_json::to_vec(vouch)
+        .map_err(io::Error::other)
+        .map_err(NotRecorded::Write)?;
+    line.push(b'\n');
+    append(&file_in(config_root), &line)
+}
+
+fn append(path: &Path, line: &[u8]) -> Result<(), NotRecorded> {
+    let (mut file, bytes) = opened(path).map_err(NotRecorded::Write)?;
+    let (_, finished) = parsed(path, &bytes).map_err(NotRecorded::Unread)?;
+    let finished = finished as u64;
+    let written = file
+        .set_len(finished)
+        .and_then(|()| file.seek(SeekFrom::Start(finished)))
+        .and_then(|_| file.write_all(line))
+        .and_then(|()| file.sync_data());
+    written.map_err(|why| {
+        NotRecorded::Write(match file.set_len(finished) {
+            Ok(()) => why,
+            Err(also) => io::Error::new(
+                why.kind(),
+                format!("{why}, and the part written could not be taken back: {also}"),
+            ),
+        })
+    })
+}
+
+/// The record, made where it is not there and locked for one write, and what it holds.
+fn opened(path: &Path) -> io::Result<(crate::filelock::Held, Vec<u8>)> {
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    let mut options = OpenOptions::new();
+    options.create(true).truncate(false).read(true).write(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+    let mut file =
+        crate::filelock::lock_within(options.open(path)?, WAIT, "the record of vouches")?;
+    let mut bytes = Vec::new();
+    file.read_to_end(&mut bytes)?;
+    Ok((file, bytes))
+}
+
+#[cfg(test)]
+mod tests;

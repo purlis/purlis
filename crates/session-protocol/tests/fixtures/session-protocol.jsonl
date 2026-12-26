@@ -437,3 +437,24 @@
 {"reply":{"re":287,"ok":"done"}}
 {"call":{"id":288,"command":"phone_started","question":9,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1G","outcome":{"refused":{"why":"this project's profile isn't approved yet"}}}}
 {"reply":{"re":288,"ok":"done"}}
+{"pushed":{"follow_for_a_phone":{"follow":1,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A"}}}
+{"call":{"id":289,"command":"phone_conversation","follow":1,"shown":{"start":{"cursor":{"epoch":"01J9ZQ4B000000000000000001","count":1},"entries":[{"id":1,"at":1797500000,"turn":1,"kind":{"asked":{"text":"Fix the flaky test."}},"at_ms":1797500000250}],"from_start":true}}}}
+{"reply":{"re":289,"ok":"done"}}
+{"pushed":{"deliver_message":{"question":10,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","words":"Carry on.","action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}}}
+{"call":{"id":290,"command":"phone_conversation","follow":1,"shown":{"moved":{"cursor":{"epoch":"01J9ZQ4B000000000000000001","count":2},"entries":[{"id":2,"at":1797500010,"turn":1,"kind":{"sent":{"text":"Carry on.","from_a_phone":true,"delivered":false,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}},"at_ms":1797500010500}]}}}}
+{"reply":{"re":290,"ok":"done"}}
+{"call":{"id":291,"command":"phone_conversation","follow":1,"shown":{"unchanged":{}}}}
+{"reply":{"re":291,"ok":"done"}}
+{"call":{"id":292,"command":"forget_phone_conversations"}}
+{"reply":{"re":292,"ok":"done"}}
+{"call":{"id":293,"command":"phone_conversation","follow":1,"shown":{"open_on_your_computer":{}}}}
+{"reply":{"re":293,"ok":"done"}}
+{"call":{"id":294,"command":"phone_conversation","follow":1,"shown":{"refused":{"why":"This chat cannot be read now."}}}}
+{"reply":{"re":294,"ok":"done"}}
+{"pushed":{"follow_for_a_phone":{"follow":2,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","since":{"epoch":"01J9ZQ4B000000000000000001","count":2}}}}
+{"pushed":{"unfollow_for_a_phone":{"follow":2}}}
+{"call":{"id":295,"command":"phone_conversation","follow":2,"shown":{"gone":{}}}}
+{"reply":{"re":295,"refused":{"code":"not_watched","why":"no phone follows this conversation any more"}}}
+{"pushed":{"read_for_a_phone":{"question":13,"project":"01J9PRJCT00000000000000000","chat":3,"program":"01J9ZQ3V7K8M2N4P6R8T0V2X4Z","run":"01J9ZQ3V7K8M2N4P6R8T0V2X5A","by":"phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A","what":"conversation","page":{"before":4}}}}
+{"call":{"id":296,"command":"phone_read","question":13,"read":{"conversation":{"entries":[{"id":1,"at":1797500000,"turn":1,"kind":{"asked":{"text":"Fix the flaky test."}},"at_ms":1797500000250},{"id":2,"at":1797500010,"turn":1,"kind":{"sent":{"text":"Carry on.","from_a_phone":true,"delivered":true,"action":"01JB2Z3V5K7M9P1R3T5W7Y9A1H"}},"at_ms":1797500010500}],"earlier":1,"from_start":false,"cursor":{"epoch":"01J9ZQ4B000000000000000002","count":6}}}}}
+{"reply":{"re":296,"ok":"done"}}

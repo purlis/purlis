@@ -42,8 +42,8 @@ pub enum Forwarded {
 pub const A_CLONE_IS_SILENT_AT_MOST: Duration =
     Duration::from_secs(purlis_core::cloning::STALL.as_secs() + git::NETWORK.as_secs());
 
-/// How long the app may take to cut a worktree: several local git calls, each held to
-/// [`git::READ`] (D-6).
+/// How long the app may take to remove a worktree, or to log one done: several local git calls,
+/// each held to [`git::READ`] (D-6).
 pub const A_WORKTREE_TAKES_AT_MOST: Duration = Duration::from_secs(4 * git::READ.as_secs());
 
 /// Hands `work` in `workspace` to the app that started this chat, or answers
@@ -57,7 +57,8 @@ pub fn forwarded(workspace: &str, work: GitWork, within: Duration) -> Forwarded 
 
 /// The ask chat `chat` sends for `work` in `workspace`. A clone's wait follows its liveness
 /// (#4080), and so does a push's: it may upload large files first (#4399). So does a prune's,
-/// which reads every branch folder of the workspace, as many as there are (#5439).
+/// which reads every branch folder of the workspace, as many as there are (#5439), and that of
+/// each ask that fetches: a fetch has no limit but its silence (#10397).
 pub(crate) fn git_ask(chat: u32, workspace: &str, work: GitWork) -> GitAsk {
     GitAsk {
         chat,
@@ -66,6 +67,10 @@ pub(crate) fn git_ask(chat: u32, workspace: &str, work: GitWork) -> GitAsk {
             work,
             GitWork::Clone { .. }
                 | GitWork::Create { .. }
+                | GitWork::WorktreeAdd { .. }
+                | GitWork::WorktreeCut { .. }
+                | GitWork::WorktreeUpdate { .. }
+                | GitWork::CloneUpdate { .. }
                 | GitWork::WorktreePush { .. }
                 | GitWork::WorktreePrune { .. }
         ),
@@ -108,13 +113,22 @@ pub fn unsure_prune(dry_run: bool, cause: &str, removed: &[String]) -> String {
     )
 }
 
+/// **How long the app may take to say which chat this is**, before any work is asked of it: a
+/// cut's whole wait before #10397. However long the work may then stay silent, an app that does
+/// not answer this is not waited on for that long.
+pub const AN_APP_SAYS_WHO_IT_IS_WITHIN: Duration = A_WORKTREE_TAKES_AT_MOST;
+
 /// Hands the app that started this chat the ask `of` makes for the chat's number, as the app
 /// names it ([`hookwire::reach`]); answers [`Forwarded::NotTaken`] where this is no chat's, and
 /// refuses where it is one's and no app, or something that is not the app, answers.
 fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     use hookwire::reach::{self, Unreached};
     let cwd = std::env::current_dir().unwrap_or_default();
-    match reach::reach(&cwd, &purlis_core::envvar::var, within) {
+    match reach::reach(
+        &cwd,
+        &purlis_core::envvar::var,
+        within.min(AN_APP_SAYS_WHO_IT_IS_WITHIN),
+    ) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
             answered(asking.ask(&of(reached.chat), within))
@@ -124,12 +138,13 @@ fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     }
 }
 
-/// How long the app may take to update a branch folder, or stay silent pushing one: a fetch and
-/// a push each held to git's network limit, and a rebase and a handful of local calls (qw387). A
-/// push's upload of its large files says it is alive as it goes, so this bounds silence there
-/// (#4399).
-pub const A_PIECE_UPDATE_TAKES_AT_MOST: Duration =
-    Duration::from_secs(3 * git::NETWORK.as_secs() + 8 * git::READ.as_secs());
+/// How long the app may stay silent cutting, updating or pushing a branch folder (qw387): a fetch
+/// that is stuck ([`git::FETCH_STALL`]), a push and an ask of the remote each held to git's
+/// network limit, and a rebase and a handful of local calls. A fetch (#10397) and a push's upload
+/// of its large files (#4399) say they are alive as they go, so neither is bounded by this.
+pub const A_PIECE_UPDATE_TAKES_AT_MOST: Duration = Duration::from_secs(
+    git::FETCH_STALL.as_secs() + 2 * git::NETWORK.as_secs() + 8 * git::READ.as_secs(),
+);
 
 /// How long the app may take to save the project for this chat: a pull's fetch, the push and a
 /// retry's fetch and push, each held to git's network limit, the commit, and a rebase and a

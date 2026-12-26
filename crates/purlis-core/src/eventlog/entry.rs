@@ -330,13 +330,14 @@ impl Recorder {
 }
 
 /// The kinds of event a paired phone has (#9758): it was paired (#9760), linked, was removed,
-/// watched a chat's screen (#9918), did something, or was refused before it did; and that of a
+/// watched a chat's screen (#9918), followed its conversation (#10351), did something, or was refused before it did; and that of a
 /// pairing that paired none.
-pub(super) const PHONE_KINDS: [&str; 7] = [
+pub(super) const PHONE_KINDS: [&str; 8] = [
     "phone.paired",
     "phone.linked",
     "phone.removed",
     "phone.watched",
+    "phone.followed",
     "phone.acted",
     "phone.refused",
     "phone.not_paired",

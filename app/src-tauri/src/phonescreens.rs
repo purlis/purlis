@@ -233,12 +233,6 @@ impl Following {
         self.drawn.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Nobody watches any more.
-    pub(crate) fn stop(&self) {
-        self.drawn().stopped = true;
-        self.woken.notify_all();
-    }
-
     fn learned(&self) {
         {
             let mut drawn = self.drawn();
@@ -566,30 +560,58 @@ fn page_of(mut rows: Vec<String>, newer: usize) -> PhoneRead {
     }
 }
 
-/// **The screens a link's host has phones watch**, each by its number. All end with the link.
-#[derive(Default)]
-pub(crate) struct Screens(HashMap<u64, Arc<Following>>);
+/// What is at work for a phone, and is stopped from any thread.
+pub(crate) trait Stops {
+    fn stop(&self);
+}
 
-impl Screens {
-    /// The watch `watch` begins.
-    pub(crate) fn begins(&mut self, watch: &WatchForAPhone) -> Arc<Following> {
+impl Stops for Following {
+    /// Nobody watches any more.
+    fn stop(&self) {
+        self.drawn().stopped = true;
+        self.woken.notify_all();
+    }
+}
+
+/// **What a link's host has this window show phones**, the screens they watch or the conversations
+/// they follow (`phonefollows`), each by its number. All end with the link.
+pub(crate) struct AtWork<F: Stops>(HashMap<u64, Arc<F>>);
+
+impl<F: Stops> Default for AtWork<F> {
+    fn default() -> Self {
+        Self(HashMap::new())
+    }
+}
+
+impl<F: Stops + Default> AtWork<F> {
+    /// The one numbered `number` begins.
+    pub(crate) fn adds(&mut self, number: u64) -> Arc<F> {
         // One whose work is over is let go of, whether or not its host said so.
         self.0
             .retain(|_, following| Arc::strong_count(following) > 1);
-        let following = Arc::new(Following::default());
-        self.0.insert(watch.watch, Arc::clone(&following));
+        let following = Arc::new(F::default());
+        self.0.insert(number, Arc::clone(&following));
         following
     }
+}
 
-    /// Nobody watches `watch` any more.
-    pub(crate) fn ends(&mut self, watch: u64) {
-        if let Some(following) = self.0.remove(&watch) {
+impl<F: Stops> AtWork<F> {
+    /// Nobody is there for `number` any more.
+    pub(crate) fn ends(&mut self, number: u64) {
+        if let Some(following) = self.0.remove(&number) {
             following.stop();
         }
     }
 }
 
-impl Drop for Screens {
+impl AtWork<Following> {
+    /// The watch `watch` begins.
+    pub(crate) fn begins(&mut self, watch: &WatchForAPhone) -> Arc<Following> {
+        self.adds(watch.watch)
+    }
+}
+
+impl<F: Stops> Drop for AtWork<F> {
     fn drop(&mut self) {
         for following in self.0.values() {
             following.stop();
