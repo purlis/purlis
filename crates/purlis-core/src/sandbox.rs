@@ -2959,6 +2959,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             data.join(crate::browserlogins::DIR),
             Access::ReadWrite,
         );
+        // The host's event log (FD-9), with its lock and the key of its args digests: the app and
+        // its session host alone open them, so a chat neither reads nor writes them, and takes
+        // no lock there.
+        deny(
+            Class::HumanPowers,
+            data.join(crate::eventlog::EVENTS),
+            Access::ReadWrite,
+        );
         // The browser engines purlis downloads (#2835): the AppArmor profile the `.deb`
         // installs lets a program at the pinned engine's path make user namespaces, so a chat
         // writes nothing there, in the data home in use or under the default data folder's
@@ -9774,6 +9782,8 @@ mod codex_tests;
 mod credentials_tests;
 #[cfg(test)]
 mod enforced_tests;
+#[cfg(test)]
+mod event_log_tests;
 #[cfg(test)]
 mod floor_tests;
 #[cfg(test)]
