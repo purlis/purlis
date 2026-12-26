@@ -938,9 +938,16 @@ pub struct Stopping {
     /// By the task: the chat that dispatched it cancelled it (#1459), and whether it has been
     /// typed the cancel's line. Kept until its cancel has ended, or stood down for a stop.
     cancelled: Mutex<HashMap<u32, bool>>,
+    /// The chats the person chose Close now for ([`Way::Now`]): each is closed, a task waiting
+    /// on its request too, which a Stop leaves waiting (#10641). Kept until it has closed.
+    closing: Mutex<HashSet<u32>>,
 }
 
 impl Stopping {
+    fn closing(&self) -> MutexGuard<'_, HashSet<u32>> {
+        self.closing.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn stops(&self) -> MutexGuard<'_, Stops> {
         self.stops.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -1337,6 +1344,9 @@ fn record(
             }
         }
         cancels_give_way(held, &order);
+        if way == Way::Now {
+            held.stopping().closing().extend(&order);
+        }
         let acts = held.stopping().stops().press(
             &order,
             way,
@@ -1516,6 +1526,7 @@ pub fn closed(held: &Held, session: u32) {
     held.stopping().session_gone(session);
     held.at_limits().clear(session);
     held.stopping().limited().remove(&session);
+    held.stopping().closing().remove(&session);
     held.stopping().cancelled().remove(&session);
     let acts = held
         .stopping()
@@ -1631,6 +1642,9 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         cancel_ends(held, session);
         return;
     }
+    if tell && goes_on_waiting(held, session) {
+        return;
+    }
     // The chat that asked for it, where it is a task: read before its record goes.
     let asker = held
         .chats()
@@ -1670,6 +1684,46 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         crate::dispatched::told_or_settled(held, asker);
     }
     held.tell_stop(session, StopPhase::Stopped);
+}
+
+/// **Stops task `session`, which waits on its request, and leaves it waiting** (#10641): its
+/// program is ended and its conversation kept, as a hibernation ends it, the chat that asked is
+/// told that a tell starts it again, and its tab stays. False, with the task to be closed as any
+/// other is, where the person chose Close now, where nothing could resume it, or where its host
+/// did not hibernate it.
+fn goes_on_waiting(held: &Held, session: u32) -> bool {
+    if held.stopping().closing().contains(&session)
+        || !crate::dispatched::may_sleep_on(held, session)
+    {
+        return false;
+    }
+    // Let go of first, so the program's end is read as the hibernation and not as a stop's.
+    {
+        let _deciding = held.chats().deciding();
+        held.stopping().named().remove(&session);
+        held.stopping().left(session);
+        held.at_limits().clear(session);
+        held.stopping().limited().remove(&session);
+        let acts = held
+            .stopping()
+            .stops()
+            .forget(session, |chat| facts_of(held, chat));
+        held.stopping().pend(acts);
+    }
+    // One that slept already had no program to stop: nobody is told a second time.
+    if held.hibernated().of(session).is_none() {
+        match held.hibernate_chat_stopped(session) {
+            Ok(()) => crate::dispatched::program_stopped(held, session),
+            // It came to rest, or its program ended, as this was decided.
+            Err(_) if held.hibernated().of(session).is_some() => {}
+            Err(why) => {
+                tracing::warn!("purlis: waiting task {session} is closed by its stop ({why:?})");
+                return false;
+            }
+        }
+    }
+    held.stops_carry_on();
+    true
 }
 
 /// **A cancel's turn is over** (#1459): the task sent its report, or its turn ended without

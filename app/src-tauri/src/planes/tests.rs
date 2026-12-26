@@ -13290,6 +13290,38 @@ fn the_persons_stop_of_a_waiting_task_ends_its_program_and_keeps_it_waiting() {
 
 #[cfg(unix)]
 #[test]
+fn close_now_closes_a_waiting_task_and_the_chat_that_asked_is_not_told_to_start_it_again() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let (asker, task, _id) = an_asker_and_its_waiting_task(&held, dir.path());
+
+    crate::stopping::end_task_in_a_test(&held, task, crate::stopping::Way::Now, false)
+        .expect("closed");
+    crate::dispatched::woke_later::settled();
+
+    assert!(held.chats().recorded_chat(task).is_none(), "its tab goes");
+    assert!(held.tasks().ledger().talk.from_person(asker).is_empty());
+}
+
+#[cfg(unix)]
+#[test]
+fn a_waiting_task_the_person_resumes_is_not_hibernated_before_its_first_turn() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let (_asker, task, _id) = an_asker_and_its_waiting_task(&held, dir.path());
+    a_turn(&held, task);
+    assert!(sleeps(&host, &held, task));
+
+    let woken = held.wake(task, None).expect("resumed");
+    heard_from_the_woken_run(&held, woken);
+
+    assert!(!sleeps(&host, &held, woken));
+}
+
+#[cfg(unix)]
+#[test]
 fn a_waiting_task_being_cancelled_whose_program_ends_is_cancelled_and_nobody_is_told_it_stopped() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();

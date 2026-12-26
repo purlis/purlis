@@ -1888,6 +1888,8 @@ enum Wake {
     Tell(u32),
     /// What its pane typed while it was hibernated is typed into its woken run (SC-4j, #7639).
     Typed(u32),
+    /// A task waiting on its request may be at rest: it is hibernated (#10641).
+    Rest(u32),
 }
 
 thread_local! {
@@ -1918,6 +1920,7 @@ fn wake_now(held: &Held, wake: Wake) {
         Wake::ToldOrSettled(chat) => told_or_settled(held, chat),
         Wake::Tell(chat) => told_or_woken(held, chat),
         Wake::Typed(chat) => held.deliver_held(chat),
+        Wake::Rest(chat) => rests(held, chat),
     }
 }
 
@@ -1942,6 +1945,142 @@ fn told_or_woken(held: &Held, chat: u32) {
     if held.wake_on_its_own(chat).is_none() && held.hibernated().of(chat).is_none() {
         tell_the_chat(held, chat);
     }
+}
+
+/// Task `task`'s record of who dispatched it and the number of the request it waits on, where it
+/// waits on one (#10636).
+fn waiting_on_its_request(held: &Held, task: u32) -> Option<(HandedFrom, u64)> {
+    let from = held.chats().handed_from(task)?;
+    let request = from.report.request()?;
+    (from.mode == Mode::Task).then_some((from, request))
+}
+
+/// **Task `task` may have come to rest while it waits on its request** (#10641): it is looked at
+/// again on a thread of its own ([`rests`]), after whatever this wakes, since a hibernation waits
+/// for its program to end and this is called as a hook is heard, a program ends and a chat
+/// closes. Nothing for any other chat.
+fn rest_later(held: &Held, task: u32) {
+    if waiting_on_its_request(held, task).is_none()
+        || hibernated_or_in_flight(held, task)
+        || !seen(held, task).waiting
+    {
+        return;
+    }
+    let collected = WAKES.with(|wakes| match wakes.borrow_mut().as_mut() {
+        Some(later) => {
+            later.push(Wake::Rest(task));
+            true
+        }
+        None => false,
+    });
+    if !collected {
+        wake_later(held, vec![Wake::Rest(task)]);
+    }
+}
+
+/// **Hibernates task `task`, waiting on its request, where it is at rest** (#10641), by the act
+/// a person's Hibernate does ([`Held::hibernate_chat`]): its program ends, its conversation is
+/// kept, and a tell wakes it as the same chat. Refused for a passing reason (work of its own out,
+/// a task of its own open, a line about to start a turn of it), it waits awake, and is looked at
+/// again at its next rest. Once it sleeps, the chat that asked, which may be waiting on a request
+/// too with this task open, is looked at in turn.
+fn rests(held: &Held, task: u32) {
+    let mut at = Some(task);
+    while let Some(one) = at.take() {
+        if hibernates_at_rest(held, one) {
+            at = held.chats().handed_from(one).map(|from| from.chat);
+        }
+    }
+}
+
+/// [`rests`], for one task: whether it was hibernated now.
+fn hibernates_at_rest(held: &Held, task: u32) -> bool {
+    let Some((from, _)) = waiting_on_its_request(held, task) else {
+        return false;
+    };
+    // A run that has had no turn yet was woken a moment ago, and its first is about to begin.
+    let had_a_turn = held.board().glance(task).turns > 0;
+    if !had_a_turn
+        || hibernated_or_in_flight(held, task)
+        || held.chats().ending()
+        || held.stopping().is_stopping(task)
+        || held.stopping().is_cancelling(task)
+        || !held.tasks().ledger().may_rest(task, &from)
+    {
+        return false;
+    }
+    match held.hibernate_chat(task) {
+        Ok(()) => {
+            held.tell_hibernated(task);
+            held.tasks().changed();
+            true
+        }
+        // It waits awake.
+        Err(crate::hibernation::Refused::Not(_)) => false,
+        Err(crate::hibernation::Refused::Said(why)) => {
+            tracing::info!("purlis: waiting task {task} was not hibernated ({why})");
+            false
+        }
+    }
+}
+
+/// **Whether a tell can start waiting task `task` again once its program has ended** (#10641): it
+/// waits on its request, runs on this machine, and its harness picks its conversation up by id.
+pub(crate) fn may_sleep_on(held: &Held, task: u32) -> bool {
+    if waiting_on_its_request(held, task).is_none() {
+        return false;
+    }
+    let facts = crate::hibernation::facts_of(held, task, false);
+    facts.resumes_by_id && !facts.on_a_runner
+}
+
+/// **Task `task`'s program ended by itself while it waited on its request** (#10641), or with its
+/// session host, or as every agent was stopped: it goes on waiting, as a hibernated chat whose
+/// conversation is kept, so the next tell wakes it, and the chat that asked is told. Not one
+/// being cancelled, one that closed, one purlis's quit ends, nor one nothing could resume.
+pub(crate) fn ended_while_waiting(held: &Held, task: u32) {
+    if held.hibernated().of(task).is_some()
+        || held.chats().ending()
+        || held.stopping().is_cancelling(task)
+        || !may_sleep_on(held, task)
+    {
+        return;
+    }
+    let by = crate::hibernation::By::HostCrash;
+    held.hibernated()
+        .asleep(task, by, held.chats().own_now(task));
+    held.chats()
+        .mark_hibernated(task, Some(crate::hibernation::mark_of(by)));
+    program_stopped(held, task);
+}
+
+/// **The window and the chat that asked are told that waiting task `task`'s program stopped**
+/// (#10641), and that a tell starts it again: purlis's own note, for that chat's next turn, and
+/// its line where it takes one, typed on a thread of its own.
+pub(crate) fn program_stopped(held: &Held, task: u32) {
+    held.tell_hibernated(task);
+    held.tasks().changed();
+    let Some((from, request)) = waiting_on_its_request(held, task) else {
+        return;
+    };
+    if held.chats().recorded_chat(from.chat).is_none() {
+        return;
+    }
+    let name = held
+        .chats()
+        .shown_name(task)
+        .unwrap_or_else(|| format!("chat {task}"));
+    {
+        let mut ledger = held.tasks().ledger();
+        let word = dispatchtalk::StoppedWord {
+            chat: task,
+            task: name,
+            request,
+        };
+        ledger.talk.stopped_word(from.chat, word);
+        ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));
+    }
+    wake_later(held, vec![Wake::ToldOrSettled(from.chat)]);
 }
 
 /// Whether chat `chat` is hibernated, or its act of hibernation is in flight.
@@ -3655,6 +3794,24 @@ pub fn reported_with_its_asker_gone(
     held.tasks().changed();
 }
 
+/// **Task `task` reported while it waits on its request** (#10641): as [`reported`], with `file`
+/// none where the chat that asked has gone, and it ends nothing.
+pub fn reported_while_waiting(
+    held: &Held,
+    task: u32,
+    asker: u32,
+    report: purlis_core::handback::Handback,
+    file: Option<std::path::PathBuf>,
+) {
+    if file.is_some() {
+        crate::turnfeed::task_reported(held, task, asker, &report);
+    }
+    held.tasks()
+        .ledger()
+        .reported_while_waiting(task, asker, report, file);
+    held.tasks().changed();
+}
+
 /// Whether task `task` has a question open with the chat that dispatched it: asked, and not
 /// answered yet. What its row in the window says it is waiting on (#1484).
 pub fn asks_its_asker(held: &Held, task: u32) -> bool {
@@ -3876,6 +4033,8 @@ pub fn line_not_taken(held: &Held, chat: u32) {
     };
     if waited {
         settle_above(held, chat);
+        // No hook says a line lapsed: a waiting task kept awake for it is at rest now.
+        rest_later(held, chat);
     }
 }
 
@@ -4575,6 +4734,12 @@ pub fn moved(held: &Held, chat: u32) {
     if held.tasks().any_reopening() && seen(held, chat).ended {
         reopen_settled(held, chat, true);
     }
+    // A task waiting on its request sleeps at rest, and so does the one that dispatched this
+    // chat, where this was the task it stayed awake for (#10641).
+    rest_later(held, chat);
+    if let Some(from) = held.chats().handed_from(chat) {
+        rest_later(held, from.chat);
+    }
     held.tasks().changed();
 }
 
@@ -4612,6 +4777,7 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
     // is ended (#1485). A look only: called under a close's lock, it ends nothing here.
     if let Some((asker, _)) = task_of {
         end_look(held, asker, Looked::Moved);
+        rest_later(held, asker);
     }
     held.tasks().changed();
 }

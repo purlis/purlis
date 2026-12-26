@@ -2561,6 +2561,24 @@ impl Held {
         })
     }
 
+    /// **Ends the program of a task waiting on its request, by the person's Stop of it**
+    /// (#10641): [`Self::hibernate_chat`]'s act, whatever its turn was at, so its conversation is
+    /// kept and a tell wakes it. The caller has let go of the stop, and asked whether its
+    /// conversation can be picked up again (`crate::dispatched::may_sleep_on`).
+    pub(crate) fn hibernate_chat_stopped(
+        &self,
+        session: u32,
+    ) -> Result<(), crate::hibernation::Refused> {
+        self.lanes.in_turn(session, || {
+            self.hibernate_in_its_turn(session, Asked::Stopped)
+        })?;
+        // A turn still open ended with its program (#5405).
+        if let Some((id, cwd)) = self.turn_place(session) {
+            self.turns.program_ended(self.root(), &id, &cwd);
+        }
+        Ok(())
+    }
+
     /// [`Self::hibernate_chat`] with no turn in the chat's lane: for a test of what the latch
     /// alone holds, two callers at once.
     #[cfg(test)]
@@ -2632,7 +2650,7 @@ impl Held {
         // 0076 §3's path, not this one.
         let arrived = if self.chats.ending() {
             Some(Refused::Said(QUIT_AS_IT_HIBERNATED.to_owned()))
-        } else if self.lanes.typed_waiting(session) {
+        } else if !matches!(asked, Asked::Stopped) && self.lanes.typed_waiting(session) {
             Some(Refused::Not(purlis_core::rested::NotRested::LookedAt))
         } else {
             self.may_hibernate(session, asked).err()
@@ -2673,6 +2691,7 @@ impl Held {
         let named = match asked {
             Asked::Operator(named) => named,
             Asked::Idle(over) => return self.may_hibernate_idle(session, over),
+            Asked::Stopped => return Ok(()),
         };
         // The looked-at clock holds back only the app's own hibernation.
         let facts = crate::hibernation::facts_of(self, session, false);
@@ -7665,6 +7684,15 @@ impl Planes {
                         let (state, cause) = how_its_run_ended(by, &exit);
                         its_run_ends(log, &events_root, session, state, cause);
                     }
+                    // **A task waiting on its request goes on waiting** (#10641), whatever ended
+                    // its program: before what follows reads it as a chat that ended.
+                    if let Some(held) = me.get().and_then(std::sync::Weak::upgrade)
+                        && !with_the_runner
+                        && !left_behind
+                        && !pool_forgotten
+                    {
+                        crate::dispatched::ended_while_waiting(&held, session);
+                    }
                     // A persona chat that still owed its asking chat a report has ended
                     // without one: that chat is told it failed, now (#1443). Before the
                     // window is told, so what it reads next already says so. **Only for a
@@ -8261,17 +8289,19 @@ impl Planes {
 
 /// **Who asks for a chat's hibernation** (SC-4g, #7636): the person, having been asked about
 /// the pieces of its own work `named` where they were, or the app's gate, while `over` says
-/// the device is over its hot target.
+/// the device is over its hot target; or the person's Stop of a task waiting on its request
+/// (#10641), which no turn or work of its own holds back.
 #[derive(Clone, Copy)]
 enum Asked<'a> {
     Operator(Option<&'a [String]>),
     Idle(&'a dyn Fn() -> bool),
+    Stopped,
 }
 
 impl Asked<'_> {
     fn by(self) -> crate::hibernation::By {
         match self {
-            Self::Operator(_) => crate::hibernation::By::Operator,
+            Self::Operator(_) | Self::Stopped => crate::hibernation::By::Operator,
             Self::Idle(_) => crate::hibernation::By::Idle,
         }
     }
