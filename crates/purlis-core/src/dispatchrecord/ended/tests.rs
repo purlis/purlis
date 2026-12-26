@@ -458,3 +458,18 @@ fn a_chat_s_ended_tasks_are_found_by_their_chat_and_no_other_record_is_read_1045
     assert_eq!(read_for(&steward(), &by_number(1)), (Vec::new(), 0));
     assert_eq!(read_for(&by_number(3), &by_number(11)), (Vec::new(), 0));
 }
+
+#[test]
+fn an_ended_task_is_not_found_for_a_chat_its_own_record_does_not_name_10560() {
+    let (_d, root) = project();
+    let mut record = a_busy_store(&root).remove(0);
+    ledger(&root);
+    // The summary says `steward` asked for it, and the record itself names someone else.
+    record.asker.chat = someone_else();
+    let path = dispatchrecord::dir(&root).join(format!("{}.json", record.id));
+    std::fs::write(path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+
+    let found = ledger(&root).ended_for(&root, &steward(), &worker(11));
+
+    assert_eq!(ids(&found), Vec::<String>::new());
+}
