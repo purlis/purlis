@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798270436352,
+  "lastUpdate": 1798273878045,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87444,6 +87444,48 @@ window.BENCHMARK_DATA = {
             "value": 102.3357325,
             "unit": "ms",
             "extra": "median of 5 runs: 100.758, 101.689, 102.336, 102.503, 104.299 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "efffb9ed815c6639de6c3c76f0459c08839e1be1",
+          "message": "Story shards run each cell once, and a runner chat pushes on after an approved CI push (#10491, #10487) (#10520)\n\n* Story shards run every file and cell exactly once (#10491)\n\nVitest's shard() sorts by a hash of the file's path alone, so a file's 12 cells tie and stay in the order the projects were globbed in, which differs between jobs. The stories are now ordered by path and then project name, and the stories check fails a run in which any pair ran twice or not at all.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQDW3S68E9NV136R8YK42XK\nPurlis-Persona: steward\n\n* Red: a runner chat's next push after an approved held push (#10487)\n\nThe tests, the notes of held pushes and the docs, with the follow itself switched off in heldpush::followed, so CI shows which tests need it. The next commit turns it on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQDW3S68E9NV136R8YK42XK\nPurlis-Persona: steward\n\n* A runner chat's branch follows its own approved push (#10487)\n\nThe app moves only a branch of its own machine's clone to the commit the forge made of an approved CI-file push, and a runner chat's branch is in the runner's clone. The folder's next push or update now puts the branch on that commit itself, only for a push noted as waiting on the person, with later commits on top.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQDW3S68E9NV136R8YK42XK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:12:17Z",
+          "tree_id": "b70329620e53dfc81b9ae4e74a06c2e170d9171d",
+          "url": "https://github.com/purlis/purlis/commit/efffb9ed815c6639de6c3c76f0459c08839e1be1"
+        },
+        "date": 1798273858366,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.351013,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.322, 0.324, 0.351, 0.358, 0.360 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3188915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.244, 16.276, 16.319, 16.408, 16.489 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.043025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.851, 100.920, 101.043, 101.458, 101.634 ms"
           }
         ]
       }
