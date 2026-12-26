@@ -10223,11 +10223,11 @@ export type MergeFocus =
  *  Where the project's `[merge_lineage] reach = "any"` stands (#10505), as `HEAD` has it: an edit
  *  not committed yet is in none of these.
  */
-export type MergeLineageState =
+export type MergeLineageState = 
 /**  The committed file does not say it, or says it in a way purlis cannot read. */
-"off" |
+"off" | 
 /**  Committed, and waiting for your Accept. */
-"waiting" |
+"waiting" | 
 /**  Committed and accepted. */
 "on";
 

@@ -304,7 +304,7 @@ export type Setting = FileSetting | LiveSetting;
  */
 export const useNotYet = (): boolean => false;
 
-/** Whether `setting` is a row for what this build does not do yet: listed and found nowhere. */
+/** Whether `setting` is hidden by {@link useNotYet} (#10505): listed and found nowhere. */
 export const notYet = (setting: Setting): boolean =>
   !inAFile(setting) && setting.useShown === useNotYet;
 
