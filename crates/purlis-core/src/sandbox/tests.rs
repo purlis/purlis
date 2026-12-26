@@ -3423,6 +3423,34 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
     }
 }
 
+/// The names themselves, written out here a second time, so that one taken out of [`MISE_CONFIGS`]
+/// is seen: every other test reads that list.
+#[test]
+fn no_name_mise_reads_its_config_under_is_left_out() {
+    for name in [
+        ".tool-versions",
+        "mise.toml",
+        "mise.*.toml",
+        ".mise.toml",
+        ".mise.*.toml",
+        ".mise",
+        "mise/config.toml",
+        "mise/config.*.toml",
+        "mise/conf.d",
+        "mise/miserc.toml",
+        ".config/mise",
+        ".config/mise.toml",
+        ".config/mise.*.toml",
+        ".config/miserc.toml",
+        ".miserc.toml",
+        ".miserc.*.toml",
+        ".rtx.toml",
+        ".rtx.*.toml",
+    ] {
+        assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
+    }
+}
+
 /// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
 /// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
 #[test]

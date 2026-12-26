@@ -1035,7 +1035,7 @@ fn mise_reads_nothing_a_package_brings() {
 #[test]
 fn mise_itself_is_run_only_in_the_projects_real_folder() {
     let (host, _, tools) = with_a_mise(
-        "#!/bin/sh\n[ $1 != which ] || exit 1\necho \"$1:${MISE_YES-unset}\" >>\"$TMPDIR/ran\"\n",
+        "#!/bin/sh\n[ $1 != which ] || exit 1\necho \"$1:${MISE_YES-unset}:${MISE_CD-unset}\" >>\"$TMPDIR/ran\"\n",
     );
     let planted = host.cache_home().join(DIR).join("full/narrow/data/web");
     std::fs::create_dir_all(&planted).unwrap();
@@ -1048,9 +1048,33 @@ fn mise_itself_is_run_only_in_the_projects_real_folder() {
     assert!(err.contains("only in the project"), "{err}");
     assert!(!host.base.join("ran").exists(), "mise is not run");
 
-    host.runs(&tools, "mise exec -- tsc; node a");
+    // Nor told to go there itself, however that is spelled.
+    for moved in [
+        "-C web exec -- tsc",
+        "-Cweb exec -- tsc",
+        "-C=web exec -- tsc",
+        "-yC web exec -- tsc",
+        "--cd web exec -- tsc",
+        "--cd=web exec -- tsc",
+        "exec -C web -- tsc",
+        "exec -Cweb -- tsc",
+        "exec --cd web -- tsc",
+        "exec --cd=web -- tsc",
+        "run build --cd web",
+    ] {
+        let ran = host.runs(&tools, &format!("mise {moved}"));
+        assert!(!ran.status.success(), "{moved}");
+        let (_, err) = said(&ran);
+        assert!(err.contains("another folder"), "{moved}: {err}");
+        assert!(!host.base.join("ran").exists(), "{moved}: mise is not run");
+    }
+
+    host.runs(
+        &tools,
+        "export MISE_CD=web; mise exec -- tsc; mise exec -- make -C web; node a",
+    );
     let ran = std::fs::read_to_string(host.base.join("ran")).unwrap();
-    assert_eq!(ran, "exec:unset\ninstall:1\n");
+    assert_eq!(ran, "exec:unset:unset\nexec:unset:unset\ninstall:1:unset\n");
 }
 
 /// Other tools' version files are a chat's to write, so mise reads none.
@@ -1065,7 +1089,12 @@ fn mise_reads_no_other_tools_version_file() {
         read("MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS").as_deref(),
         Some("")
     );
-    for older in ["MISE_IDIOMATIC_VERSION_FILE", "MISE_LEGACY_VERSION_FILE"] {
-        assert_eq!(read(older).as_deref(), Some("0"), "{older}");
+    // Nor a config named for the system it runs on, which is another environment's.
+    for off in [
+        "MISE_IDIOMATIC_VERSION_FILE",
+        "MISE_LEGACY_VERSION_FILE",
+        "MISE_AUTO_ENV",
+    ] {
+        assert_eq!(read(off).as_deref(), Some("0"), "{off}");
     }
 }

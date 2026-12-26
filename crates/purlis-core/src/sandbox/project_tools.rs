@@ -508,7 +508,8 @@ impl Mise<'_> {
 /// cargo and mise unpack, and put a link to it in place of a folder of the project's. Nor is it
 /// asked where a declaring file is a link ([`Mise::unlinked`]), nor inside a `node_modules`: there it
 /// is asked in the folder above, and the program starts where the command was run
-/// ([`Mise::above_packages`]).
+/// ([`Mise::above_packages`]). Nor does `mise` itself take a folder to go to (`-C`, `--cd`, up to a
+/// `--`, and `MISE_CD`): the folder looked at is the one it is run in.
 ///
 /// **Only the tool that has `command` is installed**: a bare `mise install` stops at the first
 /// declared tool that cannot be had, and `mise exec` would try that one again before every command,
@@ -575,6 +576,15 @@ fn stand_in(
                      in a node_modules. Run it in the folder above.' >&2\n\
                      exit 1\n\
                      fi\n\
+                     for word; do\n\
+                     case $word in\n\
+                     --) break ;;\n\
+                     --cd*|-[!-]*C*|-C*)\n\
+                     echo 'purlis: mise is not run in another folder than the one you are in: go \
+                     there first. Put what is a program'\\''s own after --.' >&2\n\
+                     exit 1 ;;\n\
+                     esac\n\
+                     done\n\
                      {unlinked}\
                      {told}\
                      exec {program} \"$@\"\n",
@@ -686,6 +696,8 @@ fn stand_in(
          if (: >>\"$here/{command}\") 2>/dev/null; then\n\
          machines \"$@\"\n\
          fi\n\
+         # It names a folder for mise to go to, which nothing here has looked at.\n\
+         unset MISE_CD\n\
          # The harness's own interpreter is the machine's.\n\
          case ${{1-}} in\n\
          {harness}) machines \"$@\" ;;\n\
@@ -739,8 +751,10 @@ fn told(ours: &Path, root: &Path, dir: &Path) -> Vec<(String, String)> {
                 TOOL_VERSIONS.to_owned(),
             ),
             ("MISE_LOCKFILE".to_owned(), "0".to_owned()),
-            // Nor an environment's own config, `mise.<env>.toml`.
+            // Nor an environment's own config, `mise.<env>.toml`, nor the one of the system it runs
+            // on, which mise can be told to take for an environment.
             ("MISE_ENV".to_owned(), String::new()),
+            ("MISE_AUTO_ENV".to_owned(), "0".to_owned()),
         ])
         .collect()
 }

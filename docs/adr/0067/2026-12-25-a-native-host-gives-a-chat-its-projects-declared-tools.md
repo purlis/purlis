@@ -99,7 +99,7 @@ its owner installed, so a chat there ran the machine's Node, whatever the projec
    2026-12-25, npm): mise reads each file it finds going up from where a command is run.
    A native host's chats tell mise to read only the four of item 1
    (`MISE_OVERRIDE_CONFIG_FILENAMES`, `MISE_OVERRIDE_TOOL_VERSIONS_FILENAMES`), no environment's own
-   (`MISE_ENV` empty), no other tool's version file such as `.nvmrc`
+   (`MISE_ENV` empty) nor the system's (`MISE_AUTO_ENV=0`), no other tool's version file such as `.nvmrc`
    (`MISE_IDIOMATIC_VERSION_FILE_ENABLE_TOOLS` empty, and the older switches off), and no lock file
    (`MISE_LOCKFILE=0`), which says where a tool is downloaded from and which a chat may write. So a
    version a project pins only in `mise.lock` is not kept to: pin it in `mise.toml`. `.config/mise/`
@@ -116,7 +116,9 @@ its owner installed, so a chat there ran the machine's Node, whatever the projec
    from there.
    `mise` itself is run only in the project, by the folder's real path, and in no `node_modules`: a
    chat may write a `mise.toml` where its own tools are unpacked, and put a link to that folder in
-   place of one of the project's. mise's questions, such as whether to trust a file, are answered yes
+   place of one of the project's. Nor does it take another folder to go to: `-C` and `--cd` before a `--`
+   are refused in every spelling, and `MISE_CD` is unset in every stand-in. mise's questions, such as
+   whether to trust a file, are answered yes
    (`MISE_YES`) for an install alone.
 
    **What this leaves.**
