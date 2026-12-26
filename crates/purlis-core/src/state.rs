@@ -702,6 +702,11 @@ pub struct Chat {
     /// A turn that is no background turn, a turn's end and a new session forget it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     own_work_out: bool,
+    /// **Its session said it was over for good, and nothing of it began since**: what tells a
+    /// clean end from another where its program's exit code is lost ([`Board::program_ended`],
+    /// #10269). Never an end of its own: only [`Chat::exited`] ends a chat.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    said_over: bool,
     /// The tasks it asked for that came to nothing and the person has not looked at yet
     /// ([`FailedTask`], #1491), oldest first. **Each is a needs-you item of its own kind, and
     /// its next prompt does not clear it**: the chat is typed a line when a report lands, so a
@@ -861,6 +866,7 @@ impl Chat {
             blocked_over: None,
             over_a_wait: false,
             own_work_out: false,
+            said_over: false,
             failed: Vec::new(),
         }
     }
@@ -1245,6 +1251,7 @@ impl Chat {
             // other direction. The payload says which, so nothing has to be guessed.
             Said::Session(Session::Compacted) => {}
             Said::Session(Session::Began(_)) => {
+                self.said_over = false;
                 self.state = State::Waiting;
                 self.asking = false;
                 self.own_work = None;
@@ -1256,6 +1263,7 @@ impl Chat {
             // **A background turn is no reply** (#4562): a line of purlis's own or the chat's own
             // work began it, so what it was handed goes, and what the person owes stays.
             Said::Turn(Turn::Began) => {
+                self.said_over = false;
                 self.over_a_wait = waits.background_turn && self.needs_you;
                 self.state = State::Running;
                 if !self.over_a_wait {
@@ -1365,6 +1373,7 @@ impl Chat {
             // follows says what the chat is now.
             Said::Session(Session::ClearedAway) => {}
             Said::Session(Session::Ended) => {
+                self.said_over = true;
                 self.state = State::Done;
                 self.needs_you = false;
                 self.asking = false;
@@ -2348,6 +2357,23 @@ impl Board {
             .get_mut(&number)
             .is_some_and(|tracked| tracked.chat.exited(code));
         self.stamp(number, changed)
+    }
+
+    /// **The chat's program ended with `exit`** ([`Board::exited`]). A signal leaves no code and is
+    /// no clean end. **One whose code is lost**, as a program's is that ran on past the host that
+    /// started it (#10269), ended cleanly only where its session said first that it was over, as
+    /// its run's end in the event log says (V27b).
+    pub fn program_ended(&mut self, number: u32, exit: &crate::session::Exit) -> bool {
+        let code = match exit {
+            lost if lost.not_known() => self
+                .chats
+                .get(&number)
+                .is_some_and(|tracked| tracked.chat.said_over)
+                .then_some(0),
+            crate::session::Exit::Code(code) => i32::try_from(*code).ok(),
+            crate::session::Exit::Signal(_) => None,
+        };
+        self.exited(number, code)
     }
 
     /// When this chat last moved, as a count of moves on every board in this process — bigger
@@ -3411,6 +3437,44 @@ mod tests {
 
         assert_eq!(board.state(7), State::Done);
         assert!(board.needs_you().is_empty());
+    }
+
+    /// #10269: a chat that ran on past the host that started it leaves no code to read.
+    #[test]
+    fn a_program_whose_code_is_lost_is_done_only_after_its_session_said_it_was_over() {
+        use crate::session::{Exit, NOT_KNOWN};
+        let lost = Exit::Signal(NOT_KNOWN.to_owned());
+        let ended = |heard: &[crate::hookwire::Report], exit: &Exit| {
+            let mut board = Board::new();
+            claude_chat(&mut board, 7, Some(A));
+            for one in heard {
+                board.reported(one);
+            }
+            board.program_ended(7, exit);
+            board.state(7)
+        };
+        let prompt = || report(7, Event::UserPromptSubmit, Some(A));
+        let over = || ending(7, Ending::ForGood);
+
+        assert_eq!(ended(&[prompt(), over()], &lost), State::Done);
+        assert_eq!(ended(&[prompt()], &lost), State::Failed);
+        assert_eq!(
+            ended(&[over(), prompt()], &lost),
+            State::Failed,
+            "it went on"
+        );
+        assert_eq!(
+            ended(&[prompt(), ending(7, Ending::Cleared)], &lost),
+            State::Failed,
+            "a /clear ends no session"
+        );
+        // What is known decides alone.
+        assert_eq!(ended(&[over()], &Exit::Code(3)), State::Failed);
+        assert_eq!(
+            ended(&[over()], &Exit::Signal("Killed".into())),
+            State::Failed
+        );
+        assert_eq!(ended(&[prompt()], &Exit::Code(0)), State::Done);
     }
 
     #[test]

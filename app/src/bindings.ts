@@ -10958,7 +10958,7 @@ export type Dispatches = {
  *  <id>` takes it. Every way the window asks for a fix carries this, so it can only ask for one
  *  the core has, and an id that names none is refused as the command's argument is read.
  */
-export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos";
+export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos" | "set-vouches-aside";
 
 /**  What applying a fix came to, as the Doctor dialog draws it. */
 export type DoctorFixed = {

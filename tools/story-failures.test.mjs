@@ -278,6 +278,8 @@ test("the reporter keeps each failed story's message apart from its stack", () =
     ],
     errors: [{ message: "outside", stack: "s", frames: [] }],
     unpictured: [],
+    given: [],
+    attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1,
   });
   assert.deepEqual(annotations(report, "webkit"), [
     `::error title=Probe Steps in webkit::src/Probe.stories.tsx: keyboard: ${WHY.keyboard}`,
@@ -1015,4 +1017,23 @@ test("10 annotations are all shown, with no count of more", () => {
   const { annotations: lines } = named([{ browser: "chromium", report: pictures(10) }]);
   assert.equal(lines.length, 10);
   assert.match(lines[9], /title=Picture 9 in chromium/);
+});
+
+test("the reporter keeps the story files and cells its shard was given to run (#10491)", () => {
+  const to = join(mkdtempSync(join(tmpdir(), "story-failures-")), "report.json");
+  const spec = (file, cell) => ({
+    moduleId: `/repo/app/${file}`,
+    project: { name: `stories ${cell} (webkit)`, config: { root: "/repo/app" } },
+  });
+  reporting(to, (reporter) => {
+    reporter.onTestRunStart([
+      spec("src/A.stories.tsx", "purlis_dark"),
+      spec("src/A.stories.tsx", "purlis_light_compact"),
+    ]);
+    reporter.onTestRunEnd([], [], "passed");
+  });
+  assert.deepEqual(JSON.parse(readFileSync(to, "utf8")).given, [
+    { file: "src/A.stories.tsx", cell: "purlis_dark" },
+    { file: "src/A.stories.tsx", cell: "purlis_light_compact" },
+  ]);
 });

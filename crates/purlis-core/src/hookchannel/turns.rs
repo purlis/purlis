@@ -69,6 +69,14 @@ impl HostedTurns {
         }
     }
 
+    /// Chat `number`, which was to run on from the last host, ended with it (#10269): a turn still
+    /// open ended too, and every turn's refs stay. Where it worked is forgotten, as this host never
+    /// ran it: an undo in that folder would otherwise wait to hear from it.
+    pub fn did_not_run_on(&self, number: u32) {
+        self.program_ended(number);
+        crate::hostedchats::forget_place(&self.root, number);
+    }
+
     /// Chat `number` is removed: its turns' refs go, and where it worked is forgotten.
     pub fn removed(&self, number: u32) {
         if let Some((id, cwd)) = crate::hostedchats::place(&self.root, number) {
@@ -172,6 +180,63 @@ mod tests {
             waits_on(&board, 7, true).as_deref(),
             Some("is still recording its last turn")
         );
+    }
+
+    /// #10269: a chat that could not run on ended, and was not removed: **Undo a turn** needs the
+    /// refs of its turns.
+    #[test]
+    fn a_chat_that_did_not_run_on_keeps_its_turns_and_holds_no_undo_back() {
+        let project = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(project.path()).unwrap();
+        let folder = root.join("workspaces/ws/app");
+        std::fs::create_dir_all(&folder).unwrap();
+        let git = |args: &[&str]| {
+            let done = crate::forklock::output(
+                std::process::Command::new("git")
+                    .arg("-C")
+                    .arg(&folder)
+                    .args(["-c", "user.name=t", "-c", "user.email=t@t"])
+                    .args(["-c", "commit.gpgSign=false"])
+                    .args(args),
+            )
+            .unwrap();
+            assert!(done.status.success(), "git {args:?}: {done:?}");
+            String::from_utf8(done.stdout).unwrap()
+        };
+        git(&["init", "-q", "-b", "main"]);
+        std::fs::write(folder.join("a.txt"), "one\n").unwrap();
+        git(&["add", "."]);
+        git(&["commit", "-qm", "first"]);
+        let chat = "01K6W0RKER000000000000000B";
+        crate::hostedchats::record_place(&root, 4, chat, &folder);
+        let turns = HostedTurns::new(root.clone(), Reader::new("true".into(), []));
+        let settled = || {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+            while turns.recording(chat) {
+                assert!(std::time::Instant::now() < deadline, "still recording");
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+        };
+        turns.heard(
+            4,
+            &Heard::Report(crate::hookwire::Report {
+                chat: 4,
+                event: crate::state::Event::UserPromptSubmit,
+                conversation: crate::hookwire::Conversation::Unknown,
+                pid: None,
+                agent: None,
+                detail: crate::state::Detail::default(),
+            }),
+        );
+        settled();
+
+        turns.did_not_run_on(4);
+        settled();
+
+        let refs = git(&["for-each-ref", "--format=%(refname)", "refs/purlis/turns/"]);
+        assert!(refs.contains("/1/start"), "{refs:?}");
+        assert!(refs.contains("/1/end"), "its open turn ended: {refs:?}");
+        assert_eq!(crate::hostedchats::placed_in(&root), []);
     }
 
     #[test]

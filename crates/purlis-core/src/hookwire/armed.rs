@@ -63,13 +63,17 @@ impl ArmedKey {
     /// The key chat `chat` was armed with, as its hook reads it beside the hook socket at
     /// `socket`, or `None`: no key there, a spool no denial covers, or a file that is not one.
     pub fn read(socket: &Path, chat: u32) -> Option<Self> {
+        Self::kept(&super::spool::dir_for(socket), chat)
+    }
+
+    /// [`Self::read`], from the spool `spool`.
+    pub(crate) fn kept(spool: &Path, chat: u32) -> Option<Self> {
         use std::io::Read;
-        let spool = super::spool::dir_for(socket);
-        if !super::spool::covered(&spool) {
+        if !super::spool::covered(spool) {
             return None;
         }
         let mut text = String::new();
-        std::fs::File::open(file(&spool, chat))
+        std::fs::File::open(file(spool, chat))
             .ok()?
             .take(A_KEY_IS_WRITTEN_IN as u64 + 1)
             .read_to_string(&mut text)

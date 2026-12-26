@@ -3047,3 +3047,32 @@ fn a_refused_fetch_or_merge_in_a_branch_folder_names_the_app_s_merge() {
         );
     }
 }
+
+/// #10344: where a chat writes the names a package ships, those in a `node_modules` are not held
+/// from it, so nothing may trust them for their name. Git's own, and what lies below a held folder,
+/// stay held, and so does a project's that lies below a `node_modules` itself.
+#[test]
+fn a_name_a_package_ships_is_not_held_where_a_chat_writes_packages() {
+    let held = |project: &str, path: &str, packages| {
+        is_held_by_name(Path::new(project), &Path::new(project).join(path), packages)
+    };
+    for path in [
+        "repo/node_modules/@org/x/.githooks/pre-commit",
+        "repo/node_modules/x/.husky/_",
+        "repo/node_modules/x/node_modules/y/.vscode/settings.json",
+        // Filled in the outer one under another name, then renamed.
+        "repo/node_modules/x/.husky/node_modules/y",
+    ] {
+        assert!(!held(ROOT, path, true), "{path}");
+        assert!(held(ROOT, path, false), "{path}");
+    }
+    for path in [
+        "repo/.husky/_",
+        "repo/.husky/node_modules/x",
+        "repo/node_modules/x/.git/hooks/pre-commit",
+    ] {
+        assert!(held(ROOT, path, true), "{path}");
+        assert!(held(ROOT, path, false), "{path}");
+    }
+    assert!(held("/srv/node_modules/plane", "repo/.husky/_", true));
+}

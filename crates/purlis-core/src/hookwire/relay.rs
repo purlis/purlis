@@ -577,6 +577,12 @@ enum Awaiting {
     Choice(mpsc::Sender<Choice>),
 }
 
+/// What the asker of a `secret exec` is told in a chat that ran on while its session host was
+/// started again.
+const RAN_ON_SAID: &str = "this chat ran on while purlis's session host here was started again, \
+                           and the new host does not know which tools it was given, so this did \
+                           not run and was sent no value: restart the chat, then run it again";
+
 impl Relaying {
     /// Hands each line on through `hand_on`.
     pub fn new(hand_on: HandOn) -> Arc<Relaying> {
@@ -916,7 +922,8 @@ impl Relaying {
     /// it refuses either as one from another folder.
     fn network_git_here(self: &Arc<Self>, ask: &GitAsk) -> Option<Answer> {
         // A step that moved the branch is fetched by the window with the chat still open, as a
-        // commit made here is (#9796). A push moves no branch here.
+        // commit made here is (#9796). A push moves the branch only onto the forge's commit of its
+        // own approved push (#10487), which the chat's next commit brings.
         let moves = match &ask.work {
             GitWork::WorktreeUpdate { step, .. } => {
                 !matches!(step, UpdateStep::FetchOnly | UpdateStep::Abort)
@@ -1030,10 +1037,23 @@ impl Relaying {
         {
             // **A push this host could not make goes on to the window** (#10175), which pushes
             // the branch its machine fetched from here: the chat hears both.
-            if matches!(git.work, GitWork::WorktreePush { .. })
+            if let GitWork::WorktreePush { repo, piece, .. } = &git.work
                 && !matches!(answer, Answer::Said { code: 0, .. })
             {
-                let home = self.by_the_window(tokens, connection, ask);
+                let (ws, repo, piece) = (git.workspace.clone(), repo.clone(), piece.clone());
+                let mut home = self.by_the_window(tokens, connection, ask);
+                // One the window's push had to ask the person for is noted here, where the branch
+                // is, so its next push follows what they approve (#10487).
+                if let (Answer::Said { lines, .. }, Some(root)) = (&mut home, self.at()) {
+                    let piece = crate::pieceupdate::Piece {
+                        root: &root,
+                        ws: &ws,
+                        repo: &repo,
+                        piece: &piece,
+                    };
+                    let noted = crate::pieceupdate::note_held_by_the_window(&piece, lines);
+                    lines.extend(noted);
+                }
                 return handed_home(answer, home);
             }
             return answer;
@@ -1494,6 +1514,14 @@ impl Relaying {
             .and_then(|root| crate::hostedchats::asker(&root, ask.chat));
         if let Some(asker) = composed {
             return self.secret_exec_composed_here(asker, ask, reader, writer);
+        }
+        // One this host took back from the last (#10269): what its sandbox armed went with that
+        // host, so nothing is run for it, here or by the window.
+        if self
+            .at()
+            .is_some_and(|root| crate::hostedchats::is_running_on(&root, ask.chat))
+        {
+            return brokered::refused(writer, RAN_ON_SAID.to_owned());
         }
         let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
             brokered::not_answered(writer);

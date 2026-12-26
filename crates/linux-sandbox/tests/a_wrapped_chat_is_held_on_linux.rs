@@ -167,10 +167,12 @@ impl Project {
                 "\\\\.envrc$",
                 "\\\\.vscode(/.*)?$",
             ] {
-                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320).
+                // Held everywhere but in `unpacked`, as where cargo unpacks crates (#10320), and
+                // in a `node_modules` (#10344).
                 out.push_str(&format!(
                     "(deny file-write* (require-all (regex \"^{root}/(.*/)?{planted}\") \
-                     (require-not (subpath \"{cwd}/unpacked\"))))\n"
+                     (require-not (subpath \"{cwd}/unpacked\")) \
+                     (require-not (regex \"^{root}/(.*/)?node_modules(/.*)?$\"))))\n"
                 ));
             }
             out.push_str(&format!(
@@ -541,6 +543,37 @@ fn nothing_is_moved_out_of_or_into_where_a_held_name_may_be_written() {
         p.run(&["rename", "unpacked/b/notes", "unpacked/notes"]),
         to_another_folder
     );
+}
+
+/// #10344: the same edge round a `node_modules` at any depth, by the name the kernel gives a
+/// folder: a link called `node_modules` that leads to the project frees nothing there.
+#[test]
+fn a_held_name_is_written_in_a_node_modules_and_never_leaves_it() {
+    let mut p = project();
+    for folder in ["app", "app/node_modules", "app/node_modules/p", "app/sub"] {
+        assert_eq!(p.run(&["mkdir", folder]), "ok", "{folder}");
+    }
+    assert_eq!(p.run(&["mkdir", "app/node_modules/p/.vscode"]), "ok");
+    assert_eq!(
+        p.run(&["write", "app/node_modules/p/.vscode/tasks.json"]),
+        "ok"
+    );
+    assert_eq!(p.run(&["rename", "app/node_modules/p", "app/p"]), "EXDEV");
+    assert_eq!(p.run(&["rename", "app/node_modules", "app/nm"]), "EXDEV");
+    assert_eq!(
+        p.run(&["rename", "app/sub", "app/node_modules/sub"]),
+        "EXDEV"
+    );
+    assert_eq!(
+        p.run(&["rename", "app/node_modules/p", "app/node_modules/.p-a1B2c3"]),
+        "ok"
+    );
+    // What holds a `node_modules` moves with it, and what is in it stays below that name.
+    assert_eq!(p.run(&["rename", "app", "app-b"]), "ok");
+
+    assert_eq!(p.run(&["mkdir", "lib"]), "ok");
+    assert_eq!(p.run(&["symlink", "../lib", "lib/node_modules"]), "ok");
+    assert_eq!(p.run(&["mkdir", "lib/node_modules/.vscode"]), "EACCES");
 }
 
 #[test]

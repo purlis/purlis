@@ -836,6 +836,32 @@ impl ChatTokens {
         Ok(token)
     }
 
+    /// **Chat `chat` runs on from the last host with the token that host gave it** (#10269): held
+    /// here as if issued here, with the spool key it signs with and the key its hook was armed
+    /// with, both of which the last host left on disk. One whose armed key is gone proves
+    /// nothing, and every mode it reports reads as asking, as where none was written.
+    #[cfg(unix)]
+    pub fn issued_before(&self, chat: u32, token: ChatToken) {
+        if let Some(dir) = &self.spool {
+            let mut unrecorded = self.waiting();
+            // One the last host recorded is left as it is, with what was drained under it.
+            if let Err(why) = spool::remember(dir, chat, &token) {
+                tracing::warn!(
+                    "purlis: chat {chat}'s spool key was not recorded ({why}); a line it spools \
+                     cannot be checked until it is"
+                );
+                if worth_another_try(&why) {
+                    unrecorded.insert(chat, token.clone());
+                }
+            }
+            drop(unrecorded);
+            if let Some(key) = armed::ArmedKey::kept(dir, chat) {
+                self.keys().insert(chat, key);
+            }
+        }
+        self.held().insert(chat, token);
+    }
+
     /// Mints chat `chat`'s armed key and writes it where its hook reads it (#3822), replacing
     /// any it had. A key that cannot be minted or written is said in the log and none is held:
     /// the chat runs, and every mode it reports reads as asking (fail closed).

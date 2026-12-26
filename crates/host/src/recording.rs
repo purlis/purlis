@@ -132,6 +132,13 @@ pub enum PhoneEvent<'a> {
         chat: &'a str,
         run: &'a str,
     },
+    /// It began to follow the conversation of the chat `chat`, in the run `run` (#10351). What it
+    /// was sent is nowhere.
+    Followed {
+        device: &'a str,
+        chat: &'a str,
+        run: &'a str,
+    },
     /// It asked for the action `action` of the kind `act`, which came to `outcome`: told once for
     /// each action, as it is first decided.
     Did {
