@@ -108,12 +108,35 @@ fn paths_for(profile: &Profile, text: &str, all: bool) -> Vec<PathBuf> {
             }
         }
     }
+    // And each name in a package, where most are free, and a package below each name.
+    let mut nested = BTreeSet::new();
+    for (at, planted) in PLANTED.iter().enumerate() {
+        let name = planted.path.replace("**", "any/depth");
+        for (which, folder) in folders.iter().enumerate() {
+            if all || which == at % folders.len() {
+                let folder = folder.display();
+                nested.extend(near(&format!("{folder}/node_modules/p/{name}")));
+                nested.extend(near(&format!("{folder}/{name}/node_modules/p")));
+            }
+        }
+    }
     // A share of each spread evenly, so a run is seconds: the ignored test tries them all.
     let share = |paths: BTreeSet<String>, most: usize| {
         let step = if all { 1 } else { paths.len().div_ceil(most) };
         paths.into_iter().step_by(step.max(1)).map(PathBuf::from)
     };
-    share(out, 90).chain(share(names, 90)).collect()
+    share(out, 90)
+        .chain(share(names, 90))
+        .chain(share(nested, 90))
+        .collect()
+}
+
+/// Where the chat of each of [`compiled`]'s profiles works, in its project.
+const CWD: &str = "workspaces/w/.worktrees/repo/branch";
+
+/// Another project this machine remembers, among the packages the chat in `cwd` writes.
+fn another_project(cwd: &Path) -> PathBuf {
+    cwd.join("node_modules/other")
 }
 
 /// Every profile compiled on a Linux runner, each harness at each level, by what it is.
@@ -125,7 +148,7 @@ fn compiled() -> Vec<(String, String, tempfile::TempDir)> {
             let base = real(held.path());
             let (home, plane, tmp) = (base.join("home"), base.join("project"), base.join("tmp"));
             let config = home.join(".config");
-            let cwd = plane.join("workspaces/w/.worktrees/repo/branch");
+            let cwd = plane.join(CWD);
             for made in [&config, &cwd, &tmp] {
                 std::fs::create_dir_all(made).expect("a folder");
             }
@@ -143,9 +166,11 @@ fn compiled() -> Vec<(String, String, tempfile::TempDir)> {
                 home: Some(home),
                 os: Os::Linux,
             };
+            super::KNOWN_HERE.with(|known| *known.borrow_mut() = vec![another_project(&cwd)]);
             let applied: Applied = for_start(harness, &plane, &machine, &|_| true)
                 .expect("it starts")
                 .expect("a sandbox in force");
+            super::KNOWN_HERE.with(|known| known.borrow_mut().clear());
             let text = match applied.form() {
                 Form::ClaudeWrapped(wrap) => {
                     claude_wrap::profile(wrap, &cwd, &tmp, &[4040], None, None)
@@ -244,6 +269,30 @@ fn compare_every_profile(all: bool) {
             allowed > 0 && allowed < answers,
             "{what}: {allowed} of {answers} allowed, so the comparison says little"
         );
+    }
+}
+
+/// #10344: each harness's chat, at each level, holds the names of another project this machine
+/// remembers, though it lies among packages, where the names are free.
+#[test]
+fn a_remembered_project_among_packages_keeps_its_names_in_every_harness() {
+    for (what, text, held) in compiled() {
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: PathBuf| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path: &path,
+                kind: Kind::Regular,
+            })
+        };
+        let cwd = real(held.path()).join("project").join(CWD);
+        let other = another_project(&cwd);
+        assert!(makes(other.join("src/main.rs")), "{what}");
+        assert!(
+            makes(cwd.join("node_modules/p/.vscode/tasks.json")),
+            "{what}"
+        );
+        assert!(!makes(other.join(".vscode/tasks.json")), "{what}");
     }
 }
 

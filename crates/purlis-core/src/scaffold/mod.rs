@@ -1650,6 +1650,13 @@ fn front_door(run: &mut Run, root: &Path, name: &str) {
     // committed, so the name travels; the refusal is here and not in
     // `contain::persona_name_ok`, which every reader of an existing plane asks.
     if let Err(why) = crate::contain::mintable(name) {
+        if why == crate::contain::Elsewhere::Packages {
+            run.warn(format!(
+                "--front-door {}: {why} — skipped.",
+                text::py_repr(name)
+            ));
+            return;
+        }
         run.warn(format!(
             "--front-door {} would not name the same directory on every machine this plane \
              reaches — {why} — skipped.",

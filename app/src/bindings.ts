@@ -5153,8 +5153,9 @@ export const commands = {
 	 */
 	poolsPinChanged: () => typedError<PoolPinChanged[], string>(__TAURI_INVOKE("pools_pin_changed")),
 	/**
-	 *  **The pools whose runner took another's place, with the profiles to sign in again there**
-	 *  (#10174), as this machine keeps them: no runner is asked. The window's alone
+	 *  **The pools with profiles to sign in again on their runner**: since it took another's place
+	 *  (#10174), as this machine keeps them, or since a sign-in there ended
+	 *  ([`crate::signinsended`], #10438). No runner is asked. The window's alone
 	 *  (`ui::WINDOW_ONLY`).
 	 */
 	poolsSignInAgain: () => typedError<PoolSignInAgain[], string>(__TAURI_INVOKE("pools_sign_in_again")),
@@ -10956,7 +10957,7 @@ export type Dispatches = {
  *  <id>` takes it. Every way the window asks for a fix carries this, so it can only ask for one
  *  the core has, and an id that names none is refused as the command's argument is read.
  */
-export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos";
+export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos" | "set-vouches-aside";
 
 /**  What applying a fix came to, as the Doctor dialog draws it. */
 export type DoctorFixed = {
@@ -17623,11 +17624,16 @@ export type PoolSetupTrustedAndCreated = {
 	refused: string | null,
 };
 
-/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+/**
+ *  **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+ *  (#10174), or since their sign-in there ended (#10438).
+ */
 export type PoolSignInAgain = {
 	pool: string,
 	/**  The profiles signed in on the runner it replaced. */
 	profiles: string[],
+	/**  The profiles whose sign-in on it ended, and none of `profiles`. */
+	ended: string[],
 };
 
 /**

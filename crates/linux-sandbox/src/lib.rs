@@ -15,11 +15,11 @@
 //! - **A seccomp filter** the chat applies to itself before its program starts. It refuses the
 //!   calls that would go round the rest (datagram and raw sockets, io_uring, the kernel's key
 //!   store, a seccomp listener of its own), and hands every call a path or an address decides
-//!   to the supervisor.
+//!   to the supervisor, and every one that schedules a process it names by its number.
 //! - **The supervisor**, the wrap's own process and the chat's parent. It reads each such call,
 //!   judges it by the chat's [`profile::Profile`], and performs it itself: it opens the file or
 //!   makes the connection and hands the chat the descriptor. It never lets the kernel go on with
-//!   a call it judged, since the chat could change the call's memory in between. It is held by
+//!   a call that opens, makes or connects, since the chat could change its memory in between. It is held by
 //!   Landlock too, to what the profile could ever let a chat write and reach.
 //!   A call it refuses is told ([`refusal`], #2344), so the window raises the same block
 //!   Notice as for a refusal of macOS's Seatbelt; what is told never changes an answer.

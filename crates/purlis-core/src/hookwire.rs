@@ -319,6 +319,9 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // And whether that was its sign-in (#10438).
+                sign_in_refused: event == Event::StopFailure
+                    && field("error").as_deref() == Some("authentication_failed"),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
@@ -831,6 +834,32 @@ impl ChatTokens {
         #[cfg(unix)]
         self.arm(chat);
         Ok(token)
+    }
+
+    /// **Chat `chat` runs on from the last host with the token that host gave it** (#10269): held
+    /// here as if issued here, with the spool key it signs with and the key its hook was armed
+    /// with, both of which the last host left on disk. One whose armed key is gone proves
+    /// nothing, and every mode it reports reads as asking, as where none was written.
+    #[cfg(unix)]
+    pub fn issued_before(&self, chat: u32, token: ChatToken) {
+        if let Some(dir) = &self.spool {
+            let mut unrecorded = self.waiting();
+            // One the last host recorded is left as it is, with what was drained under it.
+            if let Err(why) = spool::remember(dir, chat, &token) {
+                tracing::warn!(
+                    "purlis: chat {chat}'s spool key was not recorded ({why}); a line it spools \
+                     cannot be checked until it is"
+                );
+                if worth_another_try(&why) {
+                    unrecorded.insert(chat, token.clone());
+                }
+            }
+            drop(unrecorded);
+            if let Some(key) = armed::ArmedKey::kept(dir, chat) {
+                self.keys().insert(chat, key);
+            }
+        }
+        self.held().insert(chat, token);
     }
 
     /// Mints chat `chat`'s armed key and writes it where its hook reads it (#3822), replacing

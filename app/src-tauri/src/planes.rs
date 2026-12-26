@@ -507,6 +507,8 @@ pub struct Held {
     removal_asks: crate::removalasks::Asked,
     /// The merges its chats' hooks held, each an ask until the person answers (R-114).
     merge_holds: crate::mergeholds::MergeHolds,
+    /// Where its push asks are kept (#10507): read back once its chats are.
+    push_asks: Option<purlis_core::pushasks::Store>,
     /// Where the rules the person made from their answers are kept, as [`Planes`] was told.
     ask_rules: Option<purlis_core::askrules::Store>,
     /// Told the queued requests the forge does not say of, each time they change (#9491).
@@ -1164,6 +1166,11 @@ impl Held {
     /// The merges its chats' hooks held, for the person's press (R-114, R-115).
     pub fn merge_holds(&self) -> &crate::mergeholds::MergeHolds {
         &self.merge_holds
+    }
+
+    /// Where its push asks are kept (#10507); `None` keeps none.
+    pub fn push_asks(&self) -> Option<&purlis_core::pushasks::Store> {
+        self.push_asks.as_ref()
     }
 
     /// The held forge acts its chats asked for, for the person's press (ADR 0128 D8).
@@ -1930,6 +1937,13 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And the push asks the last run left waiting are listed again, each under its chat put
+        // back here; one whose chat is not is told as lost (#10507). Where the record of what was
+        // open was refused, no chat could come back, so they wait in their file for the reopen
+        // that reads it.
+        if refused.is_none() {
+            crate::chatpush::restore(self);
+        }
         // And each whose dispatch waited on the person, or was starting, is told it was lost,
         // and that dispatching it again asks again (#9928).
         for (session, lost) in self
@@ -2186,7 +2200,9 @@ impl Held {
         self.merge_holds.forget(session);
         self.held_acts.forget(session);
         // And its refusals whose only way out was a press in the window (R-328).
-        purlis_core::windowonly::forget(self.root(), session);
+        // A push ask nobody had answered is told to its asking chat, or to the person (#10507).
+        let lost = purlis_core::windowonly::forget(self.root(), session);
+        crate::chatpush::lost_with_its_chat(self, session, &lost);
         // What its runner's commands wait on goes with it (#2047).
         self.pool_tools.forget(session);
         // And what it waits on or declined of a vault (#5068).
@@ -3017,6 +3033,8 @@ impl Held {
         self.runner_dispatches.followed(session, started);
         // And the vault values its commands told this window of (#9917).
         self.values_told.followed(session, started);
+        // And its push asks still wait, with what the person kept blocked for it (#10507).
+        purlis_core::windowonly::followed(&self.root, session, started);
     }
 
     /// A chat `session` handed work to, shown as `from`, has reported back to it, and the
@@ -4274,6 +4292,8 @@ pub struct Planes {
     queue_unread: crate::mergeholds::UnreadTeller,
     /// Where each project's requests in a merge queue are kept (#9491); `None` keeps none.
     queued_merges: Option<purlis_core::mergequeued::Store>,
+    /// Where each project's push asks are kept (#10507); `None` keeps none.
+    push_asks: Option<purlis_core::pushasks::Store>,
     /// Where the rules the person made from their answers are kept (#9922 review): none in a
     /// test that keeps none, so no test touches this machine's own.
     ask_rules: Option<purlis_core::askrules::Store>,
@@ -4764,6 +4784,7 @@ impl Planes {
             fresh_kept: Arc::new(|_| {}),
             queue_unread: Arc::new(|_| {}),
             queued_merges: None,
+            push_asks: None,
             ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
             ready: Arc::new(|_| {}),
@@ -5181,6 +5202,12 @@ impl Planes {
     /// Keeps each project's requests in a merge queue in `store` (#9491), read back as it opens.
     pub fn keeping_queued_merges(mut self, store: Option<purlis_core::mergequeued::Store>) -> Self {
         self.queued_merges = store;
+        self
+    }
+
+    /// Keeps each project's push asks in `store` (#10507), read back once its chats are.
+    pub fn keeping_push_asks(mut self, store: Option<purlis_core::pushasks::Store>) -> Self {
+        self.push_asks = store;
         self
     }
 
@@ -5695,6 +5722,13 @@ impl Planes {
                     // record each time it changes (#5747): a restart that ends the chat tells
                     // it, brought back, what ended. Judged against the same conversation.
                     held.chats().heard_own_work(report, now.as_deref());
+                    // And whether its sign-in on its pool still works (#10438), said once a pool.
+                    crate::signinsended::heard(
+                        held.chats(),
+                        report,
+                        now.as_deref(),
+                        crate::hooks::reached_over_the_link().as_deref(),
+                    );
                     // A new turn of its own: each ask its hook raised in a turn before is
                     // withdrawn as a block (Q254). A helper's prompt is no turn of it.
                     if report.event == purlis_core::state::Event::UserPromptSubmit
@@ -7586,7 +7620,7 @@ impl Planes {
                     {
                         held.turns.program_ended(held.root(), &id, &cwd);
                     }
-                    let changed = hooks::held_board(&board).exited(session, hooks::code_of(&exit));
+                    let changed = hooks::held_board(&board).program_ended(session, &exit);
                     // **Its sub-agents' runs end with its own** (ADR 0076 §6, #1084), in the
                     // end state and for the cause the host knows its run ended by: its own stop,
                     // or the exit status. Never a hook line, which the chat writes. Where the
@@ -7861,6 +7895,7 @@ impl Planes {
             secret_fills: crate::secretfills::Fills::default(),
             removal_asks: crate::removalasks::Asked::default(),
             merge_holds,
+            push_asks: self.push_asks.clone(),
             ask_rules: self.ask_rules.clone(),
             queue_unread: Arc::clone(&self.queue_unread),
             held_acts: crate::heldacts::HeldActState::default(),

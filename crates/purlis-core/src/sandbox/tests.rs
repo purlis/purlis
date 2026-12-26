@@ -757,6 +757,15 @@ fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
     every_harness_denies_reading_and_writing(crate::secrets::seen::root);
 }
 
+/// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
+/// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
+/// would learn what other chats asked for. Held from every chat, reading and writing, in every
+/// harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_push_asks() {
+    every_harness_denies_reading_and_writing(crate::pushasks::root);
+}
+
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
 /// branch. A chat that wrote one could have a person's change deleted; one that read them would
 /// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
@@ -5955,6 +5964,8 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
         (".envrc", Kind::Regular),
         (".git", Kind::Directory),
         (".git/config", Kind::Regular),
+        // #10344: held by the folder it is in, but not where nothing is held.
+        (".claude/skills/s/node_modules/p/a.js", Kind::Regular),
     ];
     for harness in [Harness::Opencode, Harness::Codex] {
         let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
@@ -5985,7 +5996,7 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             home.join("cargo/registry"),
             home.join("cargo/registry/cache"),
             home.join("cargo/registry/src-beside"),
-            home.join("npm"),
+            home.join("pip"),
             home.join("pnpm-store"),
         ] {
             assert!(
@@ -6008,6 +6019,204 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             }
         }
     }
+}
+
+/// #10344: an npm package may ship a `.vscode` as a crate may, and npm writes it twice: in its
+/// cache's temp folder and in `node_modules`. So a chat purlis wraps on Linux writes the names
+/// there, and nowhere else in its project. What git runs from stays held in `node_modules`, and a
+/// `node_modules` made inside a held folder frees nothing in that folder.
+#[test]
+fn npm_unpacks_what_a_package_ships_and_the_project_s_own_names_stay_held() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let project = StdPath::new(PROJECT);
+    let branch = project.join("workspaces/w/.worktrees/repo/branch");
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".husky/pre-commit", Kind::Regular),
+        (".claude/settings.local.json", Kind::Regular),
+    ];
+    let of_git = [
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+        (".git/hooks/pre-commit", Kind::Regular),
+        (".git/modules/m/config", Kind::Regular),
+    ];
+    let packages = [
+        project.join("node_modules/p"),
+        branch.join("app/node_modules/@scope/p"),
+        branch.join("app/node_modules/p/node_modules/q"),
+        branch.join("node_modules/.pnpm/p@1.0.0/node_modules/p"),
+        StdPathBuf::from("/Users/op/project-tmp/a/node_modules/p"),
+        home.join("yarn/v6/npm-p-1.0.0/node_modules/p"),
+    ];
+    let cached = [
+        home.join("npm/_cacache/tmp/sFCooM"),
+        home.join("npm/_npx/0123456789abcdef/node_modules/p"),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        for folder in packages.iter().chain(&cached) {
+            for (name, kind) in shipped {
+                let path = folder.join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for (name, kind) in of_git {
+            for folder in &packages {
+                let path = folder.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            project.to_path_buf(),
+            branch.clone(),
+            branch.join("app"),
+            branch.join("node_modules_old/p"),
+            branch.join("my-node_modules/p"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("yarn"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped.into_iter().chain(of_git) {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for package in packages.iter().chain(&cached) {
+                let to = held.join("a-folder");
+                assert!(
+                    !profile.may_move(package, &to) && !profile.may_move(&to, package),
+                    "{harness:?}: a folder moves between {} and {}",
+                    package.display(),
+                    to.display()
+                );
+            }
+        }
+        // Held by the folder it is in, whatever is made below that one.
+        for held in [
+            ".vscode/node_modules/p/tasks.json",
+            ".vscode/node_modules",
+            ".claude/skills/node_modules/p/SKILL.md",
+            ".husky/node_modules/p/pre-commit",
+            ".git/hooks/node_modules/p/pre-commit",
+        ] {
+            let path = branch.join(held);
+            assert!(!makes(&path, Kind::Regular), "{harness:?}: {held}");
+        }
+        // npm puts an old package aside beside the new one, and moves a cached one into place.
+        for (from, to) in [
+            (
+                branch.join("app/node_modules/p"),
+                branch.join("app/node_modules/.p-a1B2c3"),
+            ),
+            (
+                home.join("npm/_cacache/tmp/0a1b2c"),
+                home.join("npm/_cacache/content-v2/sha512/00/11/22"),
+            ),
+        ] {
+            assert!(profile.may_move(&from, &to), "{harness:?}: {from:?}");
+        }
+    }
+}
+
+/// #10344: at the full sandbox too, another project that lies below a `node_modules` the chat writes
+/// is no package in it: its own names stay held, whichever harness the chat runs.
+#[test]
+fn another_project_below_a_node_modules_a_chat_writes_keeps_its_own_names() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let project = StdPath::new(PROJECT);
+    let other = project.join("node_modules/other");
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let mut applied = under_presets(harness, &[Preset::Toolchains], &machine);
+        applied
+            .form
+            .hold_projects(vec![project.to_path_buf(), other.clone()]);
+        let profile = Profile::parse(&wrap_profile(&applied)).expect("the Linux wrap reads it");
+        let makes = |path: StdPathBuf| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path: &path,
+                kind: Kind::Regular,
+            })
+        };
+        assert!(makes(other.join("src/main.rs")), "{harness:?}");
+        assert!(!makes(other.join(".vscode/tasks.json")), "{harness:?}");
+        let package = project.join("node_modules/p");
+        assert!(makes(package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !profile.may_move(&package, &other.join("app")),
+            "{harness:?}"
+        );
+    }
+}
+
+/// #10344: a chat granted many folders still gets a profile it can be started with. Freeing the names
+/// a package ships makes the profile no longer than holding them everywhere does: said again for
+/// each held name, it took a real chat's profile past what a start may hand over.
+#[test]
+fn freeing_what_packages_ship_makes_a_chats_profile_no_longer() {
+    let sized = |packages| {
+        let own = seatbelt::Own {
+            roots: (0..24)
+                .map(|n| StdPathBuf::from(format!("/nonexistent-home/op/granted/{n}")))
+                .collect(),
+            packages,
+            ..Default::default()
+        };
+        let (cwd, tmp) = (StdPath::new(PROJECT), StdPath::new("/scratch"));
+        seatbelt::profile(&[], &own, cwd, tmp, &[], None).map(|text| text.len())
+    };
+    let held = sized(false).expect("it fits with the names held everywhere");
+    let written = sized(true);
+    assert!(
+        written.is_ok_and(|size| size <= held),
+        "{held} bytes with the names held everywhere: {written:?}"
+    );
+}
+
+/// #10344: Seatbelt cannot keep a folder from being moved out whole, so on macOS the names stay
+/// held in a `node_modules` as everywhere else.
+#[test]
+fn on_macos_the_names_stay_held_in_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let text = wrap_profile(&under_presets(
+        Harness::Codex,
+        &[Preset::Toolchains],
+        &mac_with(&[]),
+    ));
+    let profile = Profile::parse(&text).expect("it reads");
+    let makes = |below: &str| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path: &StdPath::new(PROJECT).join(below),
+            kind: Kind::Regular,
+        })
+    };
+    assert!(makes("node_modules/p/index.js"));
+    assert!(!makes("node_modules/p/.vscode/settings.json"));
 }
 
 #[test]

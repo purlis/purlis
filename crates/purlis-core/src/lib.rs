@@ -258,6 +258,7 @@ pub mod proseguard;
 pub mod provenance;
 pub mod prune;
 pub mod publishproject;
+pub mod pushasks;
 pub mod pyjson;
 pub mod pypath;
 pub mod pyrepr;
@@ -340,6 +341,7 @@ pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
 pub mod template;
+pub mod terminalsignins;
 pub mod tlsroute;
 // Public, and not `cfg(test)`: the integration tests of every crate copy the fixture planes
 // through it (#2089). Nothing in the product calls it.

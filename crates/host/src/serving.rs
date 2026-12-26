@@ -209,6 +209,8 @@ pub async fn serve_answering(
     // A stop written elsewhere is heard with no window there, as the host starts and every few
     // seconds while it serves; every start looks first too (#2190).
     let heeding = tokio::spawn(hosting.clone().heed_stops_written_elsewhere());
+    #[cfg(target_os = "linux")]
+    let keeping = tokio::spawn(hosting.clone().keep_what_changes());
     // The phones' route (#9759), which listens on nothing until the person turns it on.
     let routing = hosting.route().map(|route| {
         tokio::spawn(crate::phones::route::keep(
@@ -222,15 +224,25 @@ pub async fn serve_answering(
 
     let served = accept(&listener, &credentials, &hosting, until).await;
     heeding.abort();
+    #[cfg(target_os = "linux")]
+    keeping.abort();
     if let Some(routing) = routing {
         routing.abort();
     }
     if let Some(answering_links) = answering_links {
         answering_links.abort();
     }
-    // Quitting still ends every chat (ADR 0068 §2), as does the grace period passing.
+    // A host only started again leaves its chats to the next one (#10269). Quitting still ends
+    // every chat (ADR 0068 §2), as does the grace period passing.
     let ending = hosting.clone();
-    let _ = tokio::task::spawn_blocking(move || ending.end_all()).await;
+    let _ = tokio::task::spawn_blocking(move || {
+        #[cfg(target_os = "linux")]
+        if ending.leaves_its_programs() {
+            return;
+        }
+        ending.end_all();
+    })
+    .await;
     // The lock is still held, so the socket at the path is this host's.
     let _ = std::fs::remove_file(&place.socket);
     let _ = std::fs::remove_file(place.link());

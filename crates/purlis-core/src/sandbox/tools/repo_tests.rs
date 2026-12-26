@@ -167,6 +167,194 @@ fn an_included_config_or_a_hooks_folder_a_chat_writes_never_runs() {
     }
 }
 
+/// #10344: on Linux a chat writes, in a `node_modules`, the names a package ships, so a repository
+/// whose hooks or settings come from a package is not read by a run that holds a secret. What is
+/// below a held folder is held, a `node_modules` in it too. Elsewhere every such name is held.
+#[test]
+fn a_hooks_folder_or_config_a_package_ships_never_runs_where_a_chat_writes_it() {
+    let place = Place::new();
+    let clone = place.root.join("ws/repo");
+    for config in [
+        "[core]\n\thooksPath = node_modules/@org/x/.githooks\n",
+        "[core]\n\thooksPath = node_modules/x/.husky/_\n",
+        "[include]\n\tpath = ../node_modules/@org/x/.gitconfig\n",
+        "[core]\n\thooksPath = node_modules/x/node_modules/y/.githooks\n",
+        // Filled in the outer one under another name, then renamed.
+        "[core]\n\thooksPath = node_modules/x/.husky/node_modules/y\n",
+    ] {
+        git_folder(&clone.join(".git"), config);
+        let judged = place.judged(&clone, false);
+        assert_eq!(judged.is_err(), cfg!(target_os = "linux"), "{config}");
+    }
+    git_folder(
+        &clone.join(".git"),
+        "[core]\n\thooksPath = .husky/node_modules/x\n",
+    );
+    assert_eq!(place.judged(&clone, false), Ok(()));
+}
+
+/// #10344: a held name that is a link is judged by what it leads to as well, since git reads that.
+/// One that leads to another held name still runs.
+#[cfg(unix)]
+#[test]
+fn a_held_name_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let linux = cfg!(target_os = "linux");
+    let husky = "[core]\n\thooksPath = .husky\n";
+    let githooks = "[core]\n\thooksPath = .githooks\n";
+    let include = "[include]\n\tpath = ../.gitconfig\n";
+    for (link, target, config, refused) in [
+        (".husky", "node_modules/@org/x/.husky", husky, linux),
+        (".githooks", "tools/hooks", githooks, true),
+        (".git/hooks", "../node_modules/x/.githooks", "", linux),
+        (".gitconfig", "node_modules/x/.gitconfig", include, linux),
+        (".git/hooks/pre-commit", "../../tools/run", "", true),
+        (".husky", ".githooks", husky, false),
+        (
+            ".git/hooks/pre-commit",
+            "../../.husky/pre-commit",
+            "",
+            false,
+        ),
+    ] {
+        let place = Place::new();
+        let clone = place.root.join("ws/repo");
+        git_folder(&clone.join(".git"), config);
+        let at = clone.join(link);
+        fs::create_dir_all(at.parent().expect("parent")).expect("mkdir");
+        symlink(target, &at).expect("link");
+        let judged = place.judged(&clone, false);
+        assert_eq!(judged.is_err(), refused, "{link} -> {target}: {judged:?}");
+        // The refusal names both ends, and says what to do.
+        if let Err(why) = judged {
+            let end = clone.join(target.trim_start_matches("../"));
+            for said in [&at.display().to_string(), &end.display().to_string()] {
+                assert!(why.contains(said), "{said}: {why}");
+            }
+            assert!(why.contains("in place of the link"), "{why}");
+        }
+    }
+}
+
+/// The same of a repository out of every chat's reach that links into what a chat writes. What it
+/// links to need not be there yet: a chat could make it once the run is judged.
+#[cfg(unix)]
+#[test]
+fn a_repository_elsewhere_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let hooks = place.outside.join("hooks");
+    let end = place.outside.join("end");
+    fs::create_dir_all(&end).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    symlink(place.root.join("ws/run"), &hooks).expect("link");
+    assert!(place.judged(&bare, false).is_err(), "the folder is a link");
+
+    fs::remove_file(&hooks).expect("unlink");
+    symlink(&end, place.scratch.join("way")).expect("link");
+    symlink(place.scratch.join("way"), &hooks).expect("link");
+    assert!(place.judged(&bare, false).is_err(), "a link on the way");
+
+    fs::remove_file(&hooks).expect("unlink");
+    symlink(&end, &hooks).expect("link");
+    assert_eq!(place.judged(&bare, false), Ok(()));
+}
+
+/// And of a hook in a hooks folder that is a link, one that goes round for ever too.
+#[cfg(unix)]
+#[test]
+fn a_hook_that_links_to_what_a_chat_writes_never_runs() {
+    use std::os::unix::fs::symlink;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let hooks = place.outside.join("hooks");
+    fs::create_dir_all(&hooks).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    let hook = hooks.join("pre-commit");
+    for (target, refused) in [
+        (place.root.join("ws/run"), true),
+        (PathBuf::from("pre-commit"), true),
+        (place.outside.join("run"), false),
+    ] {
+        symlink(&target, &hook).expect("link");
+        let judged = place.judged(&bare, false);
+        assert_eq!(judged.is_err(), refused, "{}: {judged:?}", target.display());
+        fs::remove_file(&hook).expect("unlink");
+    }
+    // The refusal names the hook and what it links to, and says what to do.
+    for target in [place.root.join("ws/run"), place.scratch.join("run")] {
+        symlink(&target, &hook).expect("link");
+        let why = place.judged(&bare, false).expect_err("refused");
+        let named = format!(
+            "{} is a hook of the repository's and links to {}, which a chat may write",
+            hook.display(),
+            target.display()
+        );
+        assert!(why.starts_with(&named), "{why}");
+        assert!(why.contains("in place of the link"), "{why}");
+        fs::remove_file(&hook).expect("unlink");
+    }
+    // A disk that reads names in any letter case has the project under another spelling too.
+    let respelled = place.root.with_file_name("PROJECT");
+    if respelled.exists() {
+        symlink(respelled.join("ws/run"), &hook).expect("link");
+        assert!(place.judged(&bare, false).is_err(), "another letter case");
+    }
+}
+
+/// husky's own hooks, in `_`, run the ones in the folder above, so a link there is judged too.
+#[cfg(unix)]
+#[test]
+fn a_hook_husky_runs_that_links_to_what_a_chat_writes_never_runs() {
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    let above = place.outside.join("hooks");
+    fs::create_dir_all(above.join("_")).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", above.join("_").display()),
+    );
+    assert_eq!(place.judged(&bare, false), Ok(()));
+    std::os::unix::fs::symlink(place.root.join("ws/run"), above.join("pre-commit")).expect("link");
+    assert!(place.judged(&bare, false).is_err());
+}
+
+/// A hooks folder purlis cannot list may hold such a link, so it is refused. One that is not there,
+/// or is no folder, holds none.
+#[cfg(unix)]
+#[test]
+fn a_hooks_folder_that_cannot_be_read_never_runs() {
+    use std::os::unix::fs::PermissionsExt;
+    let place = Place::new();
+    let bare = place.outside.join("bare");
+    for none in [PathBuf::from("/dev/null"), place.outside.join("none")] {
+        git_folder(
+            &bare,
+            &format!("[core]\n\thooksPath = {}\n", none.display()),
+        );
+        assert_eq!(place.judged(&bare, false), Ok(()), "{}", none.display());
+    }
+    let hooks = place.outside.join("hooks");
+    fs::create_dir_all(&hooks).expect("mkdir");
+    git_folder(
+        &bare,
+        &format!("[core]\n\thooksPath = {}\n", hooks.display()),
+    );
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o000)).expect("chmod");
+    // Root reads it whatever its mode.
+    let unread = fs::read_dir(&hooks).is_err();
+    let judged = place.judged(&bare, false);
+    fs::set_permissions(&hooks, fs::Permissions::from_mode(0o700)).expect("chmod");
+    assert_eq!(judged.is_err(), unread, "{judged:?}");
+}
+
 #[test]
 fn a_config_included_in_turn_is_judged_too() {
     let place = Place::new();

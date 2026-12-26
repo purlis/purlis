@@ -7,8 +7,10 @@
 //! address in it is walked or parsed there ([`super::walk`]); what the walk arrived at is
 //! judged by the profile; and the supervisor makes the call itself on what it holds, then hands
 //! the chat the result: the number, the error, or the descriptor it opened or connected. The
-//! kernel never goes on with the chat's own call, so what the chat changes in its memory after
-//! the supervisor read it changes nothing.
+//! kernel never goes on with such a call of the chat's own, so what the chat changes in its memory
+//! after the supervisor read it changes nothing. What does go on ([`Answer::GoOn`]) is a bind of
+//! no file and no port, and a call on the caller itself ([`super::signal`],
+//! [`super::scheduling`]).
 //!
 //! Calls that change names (making, moving, linking, removing, a mode) are made one at a time,
 //! so no other call of the chat's moves a folder between one being judged and made.
@@ -43,6 +45,7 @@ use nix::sys::uio::{RemoteIoVec, process_vm_readv};
 use nix::unistd::{Pid, UnlinkatFlags, linkat, symlinkat, unlinkat};
 
 use super::notify;
+use super::scheduling;
 use super::signal::{self, Judged, Sending};
 use super::terminal::OwnTerminals;
 use super::walk::{self, Chat, Found, World, named, named_in};
@@ -118,6 +121,11 @@ pub(super) struct Supervisor {
     /// Held from a signal's answer until it is sent, so two signals one after the other
     /// (`SIGSTOP`, then `SIGCONT`) arrive in that order whichever thread sends each.
     sending: Mutex<()>,
+    /// Held while a call that names a process is judged: each holds a descriptor for every process
+    /// above it, so only one does at a time, and a chat's long line of them never uses up the
+    /// supervisor's. Those waiting their turn each keep a server, so a chat that makes as many at once
+    /// as there are servers has its other calls wait for them, and none fail.
+    climbing: Mutex<()>,
 }
 
 impl Supervisor {
@@ -139,6 +147,7 @@ impl Supervisor {
             own: OwnAddresses::read_by(Box::new(own_addresses)),
             landlock,
             sending: Mutex::new(()),
+            climbing: Mutex::new(()),
         })
     }
 
@@ -297,8 +306,24 @@ impl Supervisor {
                 libc::SYS_connect => self.connect(&chat, id, int(0), a[1], a[2] as usize),
                 libc::SYS_listen => self.listen(&chat, id, int(0), int(1)),
                 libc::SYS_bind => self.bind(&chat, id, int(0), a[1], a[2] as usize),
+                nr if super::filter::SCHEDULING_CALLS.contains(&nr) => {
+                    let mask = if nr == libc::SYS_sched_setaffinity {
+                        read_bytes(tid, a[2], scheduling::mask_len(&a))?
+                    } else {
+                        Vec::new()
+                    };
+                    if !self.alive(id) {
+                        return Ok(Answer::Gone);
+                    }
+                    let _one = self.climbing.lock();
+                    scheduling::judge(&chat, nr, &a, &mask).map(|judged| match judged {
+                        scheduling::Judged::Own => Answer::GoOn,
+                        scheduling::Judged::Made => Answer::Value(0),
+                    })
+                }
                 // Handed over only where Landlock has no scope for signals.
                 nr if nr == libc::SYS_fcntl || super::filter::SIGNAL_CALLS.contains(&nr) => {
+                    let _one = self.climbing.lock();
                     signal::judge(&chat, nr, &a).map(|judged| match judged {
                         Judged::Own => Answer::GoOn,
                         Judged::There => Answer::Value(0),
@@ -379,6 +404,10 @@ impl Supervisor {
         {
             return false;
         }
+        // Nor how the processes of its session are scheduled, the supervisor among them.
+        if !matches!(what, FileOp::ReadData | FileOp::ReadMetadata) && schedules_a_session(path) {
+            return false;
+        }
         // Whatever the profile says of the rest of `/dev`: only its own terminals are a chat's.
         if !self.terminals.allow(&self.world, path) {
             return false;
@@ -456,7 +485,7 @@ impl Supervisor {
                 &folder,
                 ".",
                 oflag | OFlag::O_CLOEXEC,
-                Mode::from_bits_truncate(mode & !umask(chat.tid)),
+                Mode::from_bits_truncate(mode & !umask(chat.tid)?),
             )?;
             return Ok(Answer::Opened { fd, cloexec });
         }
@@ -525,7 +554,7 @@ impl Supervisor {
                     &folder,
                     name.as_os_str(),
                     oflag | OFlag::O_NOFOLLOW | OFlag::O_CLOEXEC | OFlag::O_NOCTTY,
-                    Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)),
+                    Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?),
                 )?;
                 Ok(Answer::Opened { fd, cloexec })
             }
@@ -552,10 +581,12 @@ impl Supervisor {
         };
         let made = named_in(&folder, &name)?;
         self.judge(chat, &[(FileOp::Create, &made, kind)])?;
-        let mode = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid));
         match target {
             Some(target) => symlinkat(OsStr::from_bytes(target), &folder, name.as_os_str())?,
-            None => mkdirat(&folder, name.as_os_str(), mode)?,
+            None => {
+                let mode = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?);
+                mkdirat(&folder, name.as_os_str(), mode)?;
+            }
         }
         Ok(Answer::Value(0))
     }
@@ -583,7 +614,7 @@ impl Supervisor {
         };
         let made = named_in(&folder, &name)?;
         self.judge(chat, &[(FileOp::Create, &made, kind)])?;
-        let perm = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid));
+        let perm = Mode::from_bits_truncate(mode & 0o7777 & !umask(chat.tid)?);
         mknodat(&folder, name.as_os_str(), flag, perm, 0)?;
         Ok(Answer::Value(0))
     }
@@ -1426,6 +1457,12 @@ fn ends_or_moves_processes(path: &Path) -> bool {
     path.starts_with("/sys/fs/cgroup")
 }
 
+/// Whether `path` is a process's `autogroup`, which sets the priority of every process of its
+/// session at once (#10423), as no call may ([`scheduling`]).
+fn schedules_a_session(path: &Path) -> bool {
+    path.starts_with("/proc") && path.file_name() == Some(OsStr::new("autogroup"))
+}
+
 /// Whether `path` is no file of a process outside the sandbox but its `stat`: `/proc/<n>/…`
 /// and `/proc/<n>/task/<t>/…` of a process `n` outside are refused unless the rest is `stat`.
 fn outside_process_stat_only(chat: &Chat<'_>, path: &Path) -> bool {
@@ -1477,17 +1514,19 @@ fn process_name(tgid: i32) -> Option<String> {
     (!name.is_empty()).then(|| name.to_owned())
 }
 
-/// The process's file mode creation mask.
-fn umask(tid: i32) -> u32 {
-    std::fs::read_to_string(format!("/proc/{tid}/status"))
+/// The process's file mode creation mask, or a refusal where it cannot be read: a default could be
+/// looser than the mask the process set.
+fn umask(tid: i32) -> Result<u32, Errno> {
+    std::fs::read(format!("/proc/{tid}/status"))
         .ok()
-        .and_then(|status| {
-            status
-                .lines()
-                .find_map(|line| line.strip_prefix("Umask:"))
-                .and_then(|it| u32::from_str_radix(it.trim(), 8).ok())
-        })
-        .unwrap_or(0o022)
+        .and_then(|status| mask_in(&status))
+        .ok_or(REFUSED)
+}
+
+/// The mask `status` gives.
+fn mask_in(status: &[u8]) -> Option<u32> {
+    let mask = u32::from_str_radix(walk::field_in(status, "Umask:")?, 8).ok()?;
+    (mask <= 0o777).then_some(mask)
 }
 
 /// The status flags of the chat's descriptor `fd`, with `O_CLOEXEC` for its close-on-start.
@@ -1566,6 +1605,38 @@ fn read_path(tid: i32, addr: u64) -> Result<Vec<u8>, Errno> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The status holds the program's name, which may be no text: the mask is read all the same.
+    #[test]
+    fn a_mask_is_read_whatever_the_programs_name_is() {
+        let status = b"Name:\tna\xd0\xffUmask:\t0000\nUmask:\t0077\nState:\tS (sleeping)\n";
+        assert_eq!(mask_in(status), Some(0o077));
+        for none in [
+            &b"Name:\tna\xd0\nState:\tZ (zombie)\n"[..],
+            b"Umask:\t\n",
+            b"Umask:\t0o22\n",
+            b"Umask:\t7777777\n",
+            b"",
+        ] {
+            assert_eq!(mask_in(none), None, "{none:?}");
+        }
+    }
+
+    /// Never a mask made up for it, which could be looser than its own.
+    #[test]
+    fn a_process_whose_mask_cannot_be_read_makes_nothing() {
+        assert_eq!(umask(0x3fff_ffff), Err(REFUSED));
+    }
+
+    #[test]
+    fn a_sessions_priority_is_told_from_a_process_s_other_files() {
+        for held in ["/proc/41/autogroup", "/proc/41/task/41/autogroup"] {
+            assert!(schedules_a_session(Path::new(held)), "{held}");
+        }
+        for other in ["/proc/41/comm", "/proc/41/oom_score_adj", "/srv/autogroup"] {
+            assert!(!schedules_a_session(Path::new(other)), "{other}");
+        }
+    }
 
     #[test]
     fn a_control_group_s_files_are_told_from_any_other() {

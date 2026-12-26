@@ -18,6 +18,7 @@
 mod filter;
 mod layers;
 mod notify;
+mod scheduling;
 mod signal;
 mod supervisor;
 mod terminal;
@@ -185,6 +186,9 @@ fn supervise(
     // The supervisor makes files with the mode the chat asked for, less the chat's own mask,
     // so its own is none; set after the chat started, which keeps the mask it was given.
     nix::sys::stat::umask(nix::sys::stat::Mode::empty());
+    // Enough descriptors for every call served at once, whatever limit the wrap was started with;
+    // set after the chat started, which keeps the one it was given.
+    raise_descriptors(walk::descriptors_for(SERVERS));
 
     // Signals the terminal sends reach the chat's group itself; an ending asked of the wrap is
     // passed on to the chat.
@@ -246,6 +250,23 @@ fn supervise(
         told.flush(TOLD_WITHIN);
     }
     ended
+}
+
+/// Raises how many descriptors this process may have open to `wanted`, or as near as it is let. One
+/// it does not get only holds its walks to fewer folders ([`walk::most_above`]).
+fn raise_descriptors(wanted: u64) {
+    use rustix::process::{Resource, Rlimit, getrlimit, setrlimit};
+    let given = getrlimit(Resource::Nofile);
+    let wanted = given.maximum.map_or(wanted, |most| most.min(wanted));
+    if given.current.is_some_and(|now| now < wanted) {
+        let _ = setrlimit(
+            Resource::Nofile,
+            Rlimit {
+                current: Some(wanted),
+                maximum: given.maximum,
+            },
+        );
+    }
 }
 
 /// **Up to `count` ports the system picks on 127.0.0.1 now** (#3396), each told apart by holding
@@ -334,6 +355,23 @@ fn chat_side(words: &[String], env: Env) -> i32 {
     }
 }
 
+/// Leaves the chat no priority to take over what else runs here, whatever its account is let
+/// (#10423): not a real-time one, whose busy threads leave the supervisor no time, nor a better nice
+/// value than it has. It calls for its own itself, so its limits hold it: the hard ones too, which it
+/// cannot raise again.
+fn no_priority_over_others() -> Result<(), String> {
+    use rustix::process::{Resource, Rlimit, setrlimit};
+    for limit in [Resource::Rtprio, Resource::Nice] {
+        let none = Rlimit {
+            current: Some(0),
+            maximum: Some(0),
+        };
+        setrlimit(limit, none)
+            .map_err(|why| format!("the chat's priority could not be limited: {why}"))?;
+    }
+    Ok(())
+}
+
 fn restrict_and_hand_over(
     socket: &str,
     starts: &[std::path::PathBuf],
@@ -344,6 +382,7 @@ fn restrict_and_hand_over(
     // Ended with the supervisor, so the chat never outlives what serves its calls.
     nix::sys::prctl::set_pdeathsig(Signal::SIGKILL)
         .map_err(|why| format!("the chat could not be tied to the wrap: {why}"))?;
+    no_priority_over_others()?;
     layers::chat(starts, version)
         .map_err(|why| format!("Landlock could not be applied to the chat: {why}"))?;
     // The supervised filter first: the refusing ones refuse a listener, the chat's own among

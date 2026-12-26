@@ -16,7 +16,6 @@ use purlis_core::hookwire::{
     Answer, Ask, ChatTokens, Hearing, Listener, NOTHING_ANSWERS, Reading, Report, SessionSaved,
     StartedByHand,
 };
-use purlis_core::session::Exit;
 use purlis_core::state::{Board, State};
 
 use purlis_core::harness::asks::Asks;
@@ -435,7 +434,7 @@ pub struct Relayed {
     /// Where the lines heard at once go, to be heard one after another in the order they
     /// came, as the project's listener heard them when the window bound it (FD-9): one
     /// project's lines never wait on another's.
-    in_order: Mutex<Option<std::sync::mpsc::Sender<InOrder>>>,
+    in_order: Mutex<Option<std::sync::mpsc::Sender<FromItsRunner>>>,
     /// The socket the host listens on for this project: a sandbox charter wraps a chat in lets
     /// the chat reach it.
     socket: PathBuf,
@@ -550,6 +549,9 @@ type InOrder = (
     purlis_core::hookwire::relay::Heard,
     purlis_core::hookwire::relay::Reply,
 );
+
+/// [`InOrder`], with the runner its link reached, where its host said it ([`reached_over_the_link`]).
+type FromItsRunner = (Option<String>, InOrder);
 
 impl Relayed {
     /// Takes line `id` the host handed on over link `link`, replying through `reply`: a line
@@ -678,13 +680,17 @@ impl Relayed {
         }
         let mut in_order = self.in_order.lock().unwrap_or_else(PoisonError::into_inner);
         if in_order.is_none() {
-            let (lines, heard_in_order) = std::sync::mpsc::channel::<InOrder>();
+            // Each with the runner its link reached, which it is heard knowing, as an ask is.
+            let (lines, heard_in_order) = std::sync::mpsc::channel::<FromItsRunner>();
             let heeding = Arc::clone(&self.heeding);
+            let pool = self.pool.clone();
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
-                    for (link, id, heard, reply) in heard_in_order {
-                        heeding.hear(link, id, heard, reply);
+                    for (reached, (link, id, heard, reply)) in heard_in_order {
+                        heard_reaching(pool.clone(), reached, || {
+                            heeding.hear(link, id, heard, reply)
+                        });
                     }
                 });
             match spawned {
@@ -696,7 +702,7 @@ impl Relayed {
             }
         }
         if let Some(lines) = in_order.as_ref() {
-            let _ = lines.send((link, id, heard, reply));
+            let _ = lines.send((reached, (link, id, heard, reply)));
         }
     }
 
@@ -4707,15 +4713,6 @@ pub fn word(state: State) -> String {
         State::Failed => "failed",
     }
     .to_owned()
-}
-
-/// What an exit says about a chat: the code, or none for a program killed by a signal.
-pub fn code_of(exit: &Exit) -> Option<i32> {
-    match exit {
-        Exit::Code(code) => i32::try_from(*code).ok(),
-        // A signal leaves no code behind, and it is not a clean end.
-        Exit::Signal(_) => None,
-    }
 }
 
 /// [`Hooks::write_stop`], into `events` for the project at `root`: nothing where this machine

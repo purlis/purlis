@@ -1343,6 +1343,38 @@ fn a_notification_says_which_prompt_its_terminal_shows_or_that_it_only_informs()
 }
 
 #[test]
+fn only_a_refused_sign_in_says_so_and_an_older_line_says_nothing_of_it() {
+    // #10438: by the same category, on the event that ends a turn alone.
+    let env = env_of(&[(SOCKET_ENV, "/tmp/s.sock"), (CHAT_ENV, "7")]);
+    let detail = |event: Event, error: &str| {
+        let payload = serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "error": error,
+        });
+        Report::read(event, &payload.to_string(), &env)
+            .expect("a report")
+            .detail
+    };
+    let refused = detail(Event::StopFailure, "authentication_failed");
+    assert!(refused.sign_in_refused);
+    assert_eq!(refused.failed, Some(crate::state::Failed::Other));
+    for error in ["rate_limit", "server_error", "billing_error"] {
+        assert!(
+            !detail(Event::StopFailure, error).sign_in_refused,
+            "{error}"
+        );
+    }
+    assert!(!detail(Event::Stop, "authentication_failed").sign_in_refused);
+
+    let line = serde_json::to_value(&refused).unwrap();
+    assert_eq!(line["sign_in_refused"], true);
+    let mut older = line;
+    older.as_object_mut().unwrap().remove("sign_in_refused");
+    let read: crate::state::Detail = serde_json::from_value(older).unwrap();
+    assert!(!read.sign_in_refused);
+}
+
+#[test]
 fn a_turn_an_error_ended_says_which_kind_by_the_harnesses_own_category() {
     // #5718: Claude Code's `StopFailure` names its error's category in `error`; what it printed
     // (`error_details`) is never read.
@@ -5454,6 +5486,33 @@ fn a_chats_armed_key_is_on_disk_for_its_hook_while_the_chat_runs() {
 
     tokens.program_ended(3, std::process::id());
     assert_eq!(armed::ArmedKey::read(&socket, 3), None);
+}
+
+/// #10269: the next host holds a chat that runs on by the token the last one gave it, with the
+/// key its hook was armed with and the key its spooled lines check under, and issues it nothing.
+#[test]
+fn a_chat_that_runs_on_is_held_by_the_next_host_with_the_keys_it_has() {
+    let root = tempfile::tempdir().expect("a directory");
+    let app = root.path().join(".purlis").join("app");
+    std::fs::create_dir_all(&app).unwrap();
+    let spool = spool::dir_for(&app.join("hooks.sock"));
+    private_directory(&spool).unwrap();
+    let last = ChatTokens::spooling_into(spool.clone());
+    let token = last.issue_to_this_process(3).expect("a token");
+    let armed = last.armed_key(3).expect("armed");
+    let recorded = spool::chats_with_keys(&spool).unwrap();
+    drop(last);
+
+    let next = ChatTokens::spooling_into(spool.clone());
+    next.issued_before(3, token.clone());
+    next.bind(3, Program::of(std::process::id()).unwrap());
+
+    assert_eq!(
+        next.admission(3, Some(token.expose()), Some(std::process::id())),
+        Admission::Admitted
+    );
+    assert!(next.proves(3, Some(armed.expose())));
+    assert_eq!(spool::chats_with_keys(&spool).unwrap(), recorded);
 }
 
 /// #3822: only a report carries an armed key, as a string; any other kind that carries the
