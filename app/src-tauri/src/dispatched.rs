@@ -3764,6 +3764,11 @@ pub fn from_a_phone(
             why: why.to_owned(),
         };
     }
+    if let Some(why) = takes_none_from_a_phone(held, chat) {
+        return AskOutcome::Refused {
+            why: why.to_owned(),
+        };
+    }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
     tell_the_chat(held, chat);
@@ -3792,6 +3797,48 @@ pub fn from_a_phone(
         // Neither sent nor refused: the phone looks at the chat before it sends again.
         purlis_core::dispatched::PhoneMessage::OnItsWay => AskOutcome::NotKnown {},
     }
+}
+
+/// **Why chat `chat`, at rest, can be handed no message from a phone now, however long it is
+/// waited for**: what the phone is told at once, with what to do about it. None where purlis's
+/// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
+///
+/// A prompt where the keys followed on this computer left words, or may have left a menu open,
+/// takes no line; keys that left it empty again hold nothing back
+/// ([`dispatched::Ledger::holds_a_phone_back`]). Read from the keys alone, so it says nothing of
+/// what else the terminal shows.
+fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
+    if hibernated_or_in_flight(held, chat) {
+        return Some(
+            "this chat is hibernated, so nothing was sent. Resume it on your computer, then send \
+             it again",
+        );
+    }
+    if held.stopping().in_its_last_turn(chat) {
+        return Some("this chat is being stopped, so nothing was sent");
+    }
+    if seen(held, chat).ended {
+        return Some(
+            "this chat's program has ended, so nothing was sent. Start it again on your \
+             computer, then send it again",
+        );
+    }
+    // The ledger is held as the prompt is read, so a key sent meanwhile is marked after this.
+    let ledger = held.tasks().ledger();
+    let prompt = held.closing().left_in_prompt(chat);
+    ledger
+        .holds_a_phone_back(chat, prompt)
+        .map(|held_back| match held_back {
+            dispatched::HeldBack::Words => {
+                "this chat has words not sent on your computer, so nothing was sent. Send or \
+                 delete them there, then send it again"
+            }
+            // Closing the menu says nothing purlis can hear: only a turn does.
+            dispatched::HeldBack::MayBeOpen => {
+                "this chat may have a menu open on your computer, so nothing was sent. Open the \
+                 chat there, close the menu and send the chat a message, then send yours again"
+            }
+        })
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's
@@ -4025,7 +4072,12 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
         return false;
     }
     let seen = seen(held, chat);
-    let landed = held.tasks().ledger().nudge_step(chat, seen);
+    let landed = {
+        // The ledger is held as the prompt is read, as `takes_none_from_a_phone` holds it.
+        let mut ledger = held.tasks().ledger();
+        let prompt = held.closing().left_in_prompt(chat);
+        ledger.nudge_step_at(chat, seen, prompt)
+    };
     if landed.is_empty() {
         return false;
     }

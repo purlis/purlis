@@ -2046,6 +2046,11 @@ mod tests {
         let bytes = std::fs::read_to_string(&typed).unwrap_or_default();
         assert_eq!(bytes, wanted, "exactly one paste, and no Enter after it");
         assert!(!submits(&bytes));
+        assert_eq!(
+            held.closing().left_in_prompt(curating.session),
+            purlis_core::dispatched::InPrompt::Words,
+            "what purlis typed there waits to be sent"
+        );
         held.close_chat(curating.session).unwrap();
     }
 

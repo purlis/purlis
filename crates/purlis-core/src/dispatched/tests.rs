@@ -322,6 +322,103 @@ fn a_report_a_wait_read_is_not_handed_to_the_next_turn_too() {
 // ----- being told ----------------------------------------------------------------------
 
 #[test]
+fn keys_that_left_the_prompt_empty_hold_back_no_line_for_a_phone_and_are_still_keys() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        vec![Landed::FromAPhone]
+    );
+    assert!(ledger.keyed(ASKER), "the person typed in it all the same");
+}
+
+#[test]
+fn words_not_sent_hold_back_a_line_for_a_phone_though_a_turn_ended_since() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+    ledger.turn_ended(ASKER);
+    assert!(!ledger.keyed(ASKER), "the turn's end puts the keys behind");
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Words),
+        Vec::new()
+    );
+    assert_eq!(
+        ledger.holds_a_phone_back(ASKER, InPrompt::Words),
+        Some(HeldBack::Words)
+    );
+    // Held, not dropped.
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        vec![Landed::FromAPhone]
+    );
+}
+
+#[test]
+fn keys_that_may_have_opened_a_menu_hold_back_a_line_for_a_phone_until_a_turn() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+    let held_back = |ledger: &Ledger, prompt| ledger.holds_a_phone_back(ASKER, prompt);
+    assert_eq!(
+        held_back(&ledger, InPrompt::NotKnown),
+        Some(HeldBack::MayBeOpen)
+    );
+
+    // A line they sent may have opened one too, though it left the prompt empty.
+    ledger.person_sent(ASKER);
+    assert_eq!(
+        held_back(&ledger, InPrompt::Nothing),
+        Some(HeldBack::MayBeOpen)
+    );
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        Vec::new()
+    );
+
+    ledger.turn_ended(ASKER);
+    assert_eq!(held_back(&ledger, InPrompt::Nothing), None);
+}
+
+#[test]
+fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_ended_since() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+    ledger.turn_ended(ASKER);
+    assert!(!ledger.keyed(ASKER), "the turn's end puts the keys behind");
+
+    assert_eq!(
+        ledger.holds_a_phone_back(ASKER, InPrompt::NotKnown),
+        Some(HeldBack::MayBeOpen)
+    );
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::NotKnown),
+        Vec::new()
+    );
+    // Held, not dropped.
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        vec![Landed::FromAPhone]
+    );
+}
+
+#[test]
+fn keys_that_left_the_prompt_empty_still_hold_back_a_line_about_a_report() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    ledger.person_keyed(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        Vec::new()
+    );
+}
+
+#[test]
 fn a_waiting_asking_chat_is_typed_one_line_for_the_reports_that_landed() {
     let mut ledger = Ledger::default();
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));

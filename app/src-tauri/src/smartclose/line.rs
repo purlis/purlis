@@ -20,6 +20,13 @@
 //! must still say it was purlis's smart close (`smartclose::heard`). `/` and `/s` alone never count: too many everyday commands start so.
 //! An arrow in the picker means the person chose something other than the top match, which
 //! the keys cannot name, so it stays unknown.
+//!
+//! **What the prompt holds is asked too**, before purlis types its line for a phone's message
+//! ([`Followed::left`]). There, Ctrl+C empties only a line that was followed: after a key that was
+//! not, which may have opened a menu, one Ctrl+C may leave that menu open, so what the prompt
+//! holds is not known until the person sends a line.
+
+use purlis_core::dispatched::InPrompt;
 
 /// The longest line followed, as a bound on what is held per chat. Words after the command
 /// count, so it is room for a sentence, not for the command alone.
@@ -42,7 +49,15 @@ impl Default for Line {
     }
 }
 
-impl Line {
+/// The line, as the person's keys are followed into it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Followed {
+    line: Line,
+    /// Whether a Ctrl+C came after a key that was not followed, with no line sent since.
+    lost: bool,
+}
+
+impl Followed {
     /// Follows the person's `bytes`, answering the line the first Enter in them submitted, if
     /// one did. Only the first: it is the one that can land in a chat waiting for the person,
     /// and every later one lands in the turn the first began.
@@ -55,9 +70,9 @@ impl Line {
                 for &pasted in &body[..end] {
                     // A newline in a paste is a newline in the prompt, never an Enter.
                     if matches!(pasted, b'\r' | b'\n') || pasted < 0x20 {
-                        *self = Self::Unknown;
+                        self.line = Line::Unknown;
                     } else {
-                        self.push(pasted);
+                        self.line.push(pasted);
                     }
                 }
                 rest = body.get(end + PASTE_ENDS.len()..).unwrap_or_default();
@@ -66,27 +81,45 @@ impl Line {
             rest = &rest[1..];
             match byte {
                 b'\r' => {
-                    let line = std::mem::take(self);
+                    let line = std::mem::take(&mut self.line);
                     // A backslash before Enter is a newline to the harnesses, not a submit.
-                    if matches!(&line, Self::Typed(typed) if typed.ends_with(b"\\")) {
-                        *self = Self::Unknown;
-                    } else if submitted.is_none() {
+                    if matches!(&line, Line::Typed(typed) if typed.ends_with(b"\\")) {
+                        self.line = Line::Unknown;
+                        continue;
+                    }
+                    // An Enter on an empty line sends nothing: it may be a menu's.
+                    self.lost &= line == Line::default();
+                    if submitted.is_none() {
                         submitted = Some(line);
                     }
                 }
-                0x7f | 0x08 => self.backspace(),
-                0x03 => *self = Self::default(),
+                0x7f | 0x08 => self.line.backspace(),
+                0x03 => {
+                    self.lost |= self.line == Line::Unknown;
+                    self.line = Line::default();
+                }
                 0x1b => {
-                    *self = Self::Unknown;
+                    self.line = Line::Unknown;
                     rest = past_escape(rest);
                 }
-                0x00..=0x1f => *self = Self::Unknown,
-                _ => self.push(byte),
+                0x00..=0x1f => self.line = Line::Unknown,
+                _ => self.line.push(byte),
             }
         }
         submitted
     }
 
+    /// What the keys left in the prompt.
+    pub fn left(&self) -> InPrompt {
+        match &self.line {
+            Line::Typed(typed) if !typed.is_empty() => InPrompt::Words,
+            Line::Typed(_) if !self.lost => InPrompt::Nothing,
+            Line::Typed(_) | Line::Unknown => InPrompt::NotKnown,
+        }
+    }
+}
+
+impl Line {
     /// How many bytes are typed, where this could follow them.
     pub fn len(&self) -> Option<usize> {
         match self {
@@ -179,7 +212,7 @@ mod tests {
 
     /// The line the first Enter in `keys`, each one write, submitted.
     fn submitted(keys: &[&[u8]]) -> Option<Line> {
-        let mut line = Line::default();
+        let mut line = Followed::default();
         keys.iter().find_map(|key| line.follow(key))
     }
 
@@ -203,7 +236,7 @@ mod tests {
         ]));
 
         // A line starts empty after each Enter.
-        let mut line = Line::default();
+        let mut line = Followed::default();
         line.follow(b"anything\r");
         assert!(
             line.follow(b"/purlis-smart-close\r")
@@ -245,7 +278,7 @@ mod tests {
         ] {
             assert_eq!(submitted(keys), Some(Line::Unknown), "{keys:?}");
         }
-        let mut line = Line::default();
+        let mut line = Followed::default();
         assert_eq!(line.follow(b"\x1b[A\r"), Some(Line::Unknown));
         assert!(
             line.follow(b"/purlis-smart-close\r")
@@ -287,18 +320,18 @@ mod tests {
 
     #[test]
     fn ctrl_c_clears_a_typed_smart_close() {
-        let mut line = Line::default();
+        let mut line = Followed::default();
         assert_eq!(line.follow(b"/purlis-smart-close"), None);
         assert_eq!(line.follow(b"\x03"), None);
-        assert_eq!(line, Line::default());
+        assert_eq!(line, Followed::default());
         assert!(!line.follow(b"\r").is_some_and(|l| l.is_smart_close()));
     }
 
     #[test]
     fn a_line_longer_than_any_command_is_not_followed() {
-        let mut line = Line::default();
+        let mut line = Followed::default();
         line.follow(&[b'x'; LONGEST + 1]);
-        assert_eq!(line, Line::Unknown);
+        assert_eq!(line.line, Line::Unknown);
     }
 
     #[test]

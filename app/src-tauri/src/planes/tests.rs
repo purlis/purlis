@@ -8280,6 +8280,30 @@ fn a_line_the_host_refused_still_holds_hibernate_back() {
 }
 
 #[test]
+fn keys_the_host_refused_leave_what_the_prompt_holds_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    the_pane_sends(&held, session, b"x");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"x".to_vec()], "the word is there");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.refuses_input(Some("the link broke"));
+    the_pane_sends(&held, session, b"\x7f");
+    held.lanes.in_turn(session, || {});
+    host.refuses_input(None);
+
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        InPrompt::NotKnown,
+        "the Backspace never reached it"
+    );
+}
+
+#[test]
 fn a_line_no_turn_began_on_holds_its_chat_back_for_its_bound_on_the_gate_s_clock() {
     // #8235, 3: the 60 s lapse, as the facts a hibernation reads see it, on the clock the gate
     // tells the time by, so a paused clock pauses it too.
@@ -10093,6 +10117,11 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
     heard_from_the_woken_run(&held, woken);
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
+    assert_eq!(
+        held.closing().left_in_prompt(woken),
+        purlis_core::dispatched::InPrompt::Words,
+        "its prompt holds what it was handed"
+    );
 }
 
 #[test]
