@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798296999909,
+  "lastUpdate": 1798297420992,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87948,6 +87948,48 @@ window.BENCHMARK_DATA = {
             "value": 101.407066,
             "unit": "ms",
             "extra": "median of 5 runs: 100.840, 101.303, 101.407, 101.515, 101.568 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2fd6bb42534d257399eb83603ea99f932d567254",
+          "message": "A push waiting behind another's fetch says so, and its command keeps waiting (#10527) (#10551)\n\n* Tests: a push behind another's long fetch is told why it waits (#10527, red)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMKERJF0R4QSJM4C3AHWXW\nPurlis-Persona: steward\n\n* A verb waiting for a git directory's lock beats the pulse and says why (#10527)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMKERJF0R4QSJM4C3AHWXW\nPurlis-Persona: steward\n\n* Tests: return the replies directly, as clippy asks (#10527)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMKERJF0R4QSJM4C3AHWXW\nPurlis-Persona: steward\n\n* Tests: count only what a push asks of the forge (#10527)\n\nThe count took in the ls-remote --get-url purlis runs for its network log, which\nasks no forge, and what cutting the branch folder asked before the push.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMKERJF0R4QSJM4C3AHWXW\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T14:11:26Z",
+          "tree_id": "8cd692579c063e4bb029f9d3f6369fcfd565e1d4",
+          "url": "https://github.com/purlis/purlis/commit/2fd6bb42534d257399eb83603ea99f932d567254"
+        },
+        "date": 1798297400215,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566832,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.563, 0.567, 0.570, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2370485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.222, 16.228, 16.237, 16.267, 16.371 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.0580025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.824, 101.829, 102.058, 102.077, 102.099 ms"
           }
         ]
       }
