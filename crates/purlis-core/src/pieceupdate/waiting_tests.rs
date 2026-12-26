@@ -101,10 +101,15 @@ impl Place {
     }
 
     /// How many times the forge was asked for its default branch: the first a push asks of it.
+    /// Cutting the branch folder asks it too, so a test counts from after its place is made. The
+    /// `ls-remote --get-url` purlis runs for its network log asks no forge, and is not counted.
     fn asks_of_the_forge(&self) -> usize {
         git::tally::asked(&self.clone)
             .iter()
-            .filter(|args| args.iter().any(|arg| arg == "ls-remote"))
+            .filter(|args| {
+                let has = |word: &str| args.iter().any(|arg| arg == word);
+                has("ls-remote") && has("--symref")
+            })
             .count()
     }
 }
@@ -189,16 +194,17 @@ fn a_push_behind_anothers_long_fetch_is_neither_given_up_on_nor_run_beside_it() 
     };
     let gives_up_after = Duration::from_secs(5);
     let held = hold_the_fetch(&place.forge);
+    let to_cut = place.asks_of_the_forge();
 
     let (first, second, before, after) = std::thread::scope(|scope| {
         let first = scope.spawn(|| ask(Duration::from_secs(60)));
         let reached = held.reached.recv_timeout(IN_TIME * 3);
-        let before = place.asks_of_the_forge();
+        let before = place.asks_of_the_forge() - to_cut;
         let second = scope.spawn(|| ask(gives_up_after));
         if reached.is_ok() {
             std::thread::sleep(gives_up_after * 2);
         }
-        let after = place.asks_of_the_forge();
+        let after = place.asks_of_the_forge() - to_cut;
         drop(held);
         let (first, second) = (first.join().unwrap(), second.join().unwrap());
         reached.expect("the first push fetched");
