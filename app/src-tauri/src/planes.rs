@@ -5692,7 +5692,7 @@ impl Planes {
                     // record each time it changes (#5747): a restart that ends the chat tells
                     // it, brought back, what ended. Judged against the same conversation.
                     if held.chats().heard_own_work(report, now.as_deref()) {
-                        crate::poolprofiles::tell_restarts_owed(&held);
+                        crate::poolprofiles::carry_on_where_signed_in(&held, report.chat);
                     }
                     // A new turn of its own: each ask its hook raised in a turn before is
                     // withdrawn as a block (Q254). A helper's prompt is no turn of it.

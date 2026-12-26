@@ -17,8 +17,12 @@ in. The person ended such a chat to get it back, and lost it.
    what it printed. A chat stopped by any other error is left as it is, and so is one that has
    moved again since.
 3. **Once for each refusal, and never by another chat's turn.** A chat that was open as the profile
-   was signed in may still hold the old sign-in, and be refused only at a later turn. It is started
-   again then, once. A chat refused on the new sign-in too waits for the next one. That another chat ended a turn on the profile starts none: a chat that is always
-   refused would otherwise be started again at each of the other's turns.
+   was signed in may still hold the old sign-in, and be refused only at its next turn. purlis then
+   asks the pool's runner itself whether the profile is signed in, and starts the chat again, once,
+   only where it is: the chat's own word that it was refused starts nothing. A chat whose turn has
+   ended well since holds a sign-in that works, so a refusal after that waits for the next sign-in,
+   as does a chat refused on the new one too. That another chat ended a turn on the profile starts
+   none: a chat that is always refused would otherwise be started again at each of the other's
+   turns.
 4. **Kept in memory alone.** After a relaunch, or a sign-in made in the person's own terminal,
    which the window does not see, *Restart* on the chat is the way back: it is still open.

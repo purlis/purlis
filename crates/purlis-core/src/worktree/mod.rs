@@ -1499,7 +1499,8 @@ pub fn readd(
 /// `refs/remotes/<remote>/<branch>` has it, checked out in a folder of its own. The clone's own
 /// branch of that name is made following it where there is none, and moved forward to it where it
 /// is only behind; one that holds commits the remote's does not is refused and left alone, as is
-/// one checked out in another folder. `base` is recorded as what it was cut from where nothing is
+/// one checked out in another folder. A folder that had it and is gone lets it go
+/// ([`let_go_where_gone`]). `base` is recorded as what it was cut from where nothing is
 /// recorded for it yet. `vet` judges the commit before anything is written.
 pub fn add_on(
     plane: &Path,
@@ -1524,13 +1525,17 @@ pub fn add_on(
     let short = format!("{remote}/{branch}");
     let theirs = fresh::commit_of(&clone, &tracking)?
         .ok_or_else(|| stuck(format!("{repo} has no {short}")))?;
-    let_go_where_gone(plane, ws, repo, branch)?;
-    if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
-        return Err(stuck(format!(
+    let checked_out = |tree: &Path| {
+        stuck(format!(
             "{branch} is checked out in {} already, and git checks a branch out in one folder at \
              a time",
             tree.display()
-        )));
+        ))
+    };
+    if let Some(tree) = fresh::checked_out_in(&clone, branch)?
+        && std::fs::symlink_metadata(&tree).is_ok()
+    {
+        return Err(checked_out(&tree));
     }
     let local_ref = name::as_ref(branch);
     let ours = fresh::commit_of(&clone, &local_ref)?;
@@ -1548,6 +1553,11 @@ pub fn add_on(
         }
     }
     vet(&clone, &theirs, &path).map_err(stuck)?;
+    // Once nothing else refuses the cut, so that a refused one clears no record.
+    let_go_where_gone(plane, ws, repo, branch)?;
+    if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
+        return Err(checked_out(&tree));
+    }
 
     // Moved only from the commit it was read at, and made only where there is still none.
     let made = ours.is_none();

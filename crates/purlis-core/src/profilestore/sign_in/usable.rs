@@ -6,22 +6,25 @@
 //! key holds is looked at only to tell blank from not, as the file is parsed: it is never kept,
 //! compared, returned or put in an error, and the buffer it was read into is cleared.
 
+use std::io::Read as _;
 use std::path::Path;
 
 use serde::de::{DeserializeSeed, Deserializer, IgnoredAny, MapAccess, SeqAccess, Visitor};
 use zeroize::Zeroizing;
 
 /// The most of a sign-in file that is read. One is a few kilobytes; a longer one is not judged.
-const LONGEST: u64 = 1 << 20;
+const LONGEST: usize = 1 << 20;
 
 /// Whether the file at `path` was read whole and none of `tokens` is in it, there and not blank.
 /// `false` for one that is no regular file, could not be read or is longer than [`LONGEST`].
 pub(super) fn holds_none(path: &Path, tokens: &[&[&str]]) -> bool {
-    let Some(words) = crate::sandbox::arrived::read_regular(path, LONGEST + 1).map(Zeroizing::new)
-    else {
+    let Some(file) = crate::sandbox::arrived::open_regular(path) else {
         return false;
     };
-    if words.len() as u64 > LONGEST {
+    // Room for all that is read from the start, so it never grows and leaves a copy behind.
+    let mut words = Zeroizing::new(Vec::with_capacity(LONGEST + 1));
+    let read = file.take(LONGEST as u64 + 1).read_to_end(&mut words);
+    if read.is_err() || words.len() > LONGEST {
         return false;
     }
     let mut json = serde_json::Deserializer::from_slice(&words);

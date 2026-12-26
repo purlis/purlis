@@ -1403,6 +1403,17 @@ fn small_file(path: &Path) -> Option<String> {
 /// file once it is open, with no link followed and no wait, so swapping a name for a link or a pipe
 /// after a look at it reaches nothing and holds no look up.
 pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular(path)?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// The regular file at `path`, open to be read as [`read_regular`] reads it, or `None` for anything
+/// else: for a caller that brings a buffer of its own.
+pub(crate) fn open_regular(path: &Path) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1415,12 +1426,7 @@ pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
         return None;
     }
     let file = options.open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.metadata().ok()?.is_file().then_some(file)
 }
 
 /// **A repository this look may read**, known by what no chat can write, and what vouches for a

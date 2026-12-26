@@ -8734,22 +8734,62 @@ fn its_harness_says(
 fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_then() {
     use purlis_core::state::Event;
     let (chats, session) = a_chat_on_the_pool_builds();
+    let said = |event, refused| its_harness_says(&chats, session, event, refused);
 
     assert!(chats.signed_in_again("builds", "work").is_empty());
-    assert!(chats.owed_restarts().is_empty(), "nothing refused it yet");
-    assert!(!its_harness_says(
-        &chats,
-        session,
-        Event::UserPromptSubmit,
-        false
-    ));
-    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+    assert!(!said(Event::UserPromptSubmit, false));
+    assert!(said(Event::StopFailure, true), "its pool is to be asked");
+    assert!(
+        chats.owed_restarts().is_empty(),
+        "nothing by its word alone"
+    );
+    let mut asked = Vec::new();
+    assert!(chats.carry_on_where_signed_in(session, |pool, profile| {
+        asked.push((pool.to_owned(), profile.to_owned()));
+        true
+    }));
+    assert_eq!(asked, [("builds".to_owned(), "work".to_owned())]);
     assert_eq!(chats.owed_restarts(), [session]);
 
     lock(&chats.owed).clear();
-    assert!(!its_harness_says(&chats, session, Event::StopFailure, true));
-    assert!(chats.owed_restarts().is_empty(), "once for that sign-in");
+    assert!(!said(Event::StopFailure, true), "once for that sign-in");
     assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+}
+
+/// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
+/// later is of that one, and there is no new one to carry on.
+#[test]
+fn a_chat_that_worked_since_a_sign_in_is_owed_nothing_when_that_sign_in_is_refused() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    its_harness_says(&chats, session, Event::Stop, false);
+
+    assert!(!its_harness_says(&chats, session, Event::StopFailure, true));
+    assert!(chats.owed_restarts().is_empty());
+    assert_eq!(
+        chats.signed_in_again("builds", "work"),
+        [session],
+        "the next sign-in starts it again"
+    );
+}
+
+/// #10472: a chat's own word that it was refused starts nothing where its pool says the profile is
+/// not signed in, nor where the chat moved again while the pool was asked.
+#[test]
+fn a_refused_chat_is_owed_a_restart_only_where_its_pool_says_it_is_signed_in() {
+    use purlis_core::state::Event;
+    let (chats, session) = a_chat_on_the_pool_builds();
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+
+    assert!(!chats.carry_on_where_signed_in(session, |_, _| false));
+    assert!(chats.owed_restarts().is_empty(), "signed out there");
+    assert!(!chats.carry_on_where_signed_in(session, |_, _| {
+        its_harness_says(&chats, session, Event::UserPromptSubmit, false);
+        true
+    }));
+    assert!(chats.owed_restarts().is_empty(), "it moved meanwhile");
 }
 
 /// #10472: only the chats that stopped at that very sign-in are started again on the new one,

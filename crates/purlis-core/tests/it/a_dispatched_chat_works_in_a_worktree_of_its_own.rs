@@ -2652,6 +2652,24 @@ fn a_folder_that_is_gone_does_not_keep_a_new_task_off_its_branch() {
     );
 }
 
+/// A cut that is refused for another reason leaves git's record of the gone folder as it was
+/// (#10472).
+#[test]
+fn a_refused_cut_clears_no_record_of_a_gone_folder() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    let first = cut_on(&f, &repo).expect("the first task's folder");
+    f.commit(&first.path, "not-pushed");
+    std::fs::remove_dir_all(&first.path).unwrap();
+
+    let refused = cut_on(&f, &repo).unwrap_err().say();
+
+    assert!(refused.contains("holds commits"), "{refused}");
+    let left = on_record(&f);
+    assert!(left.contains(&first.piece), "{left}");
+}
+
 /// The folder that holds every branch folder of the repo may be deleted with them (#10472).
 #[test]
 fn a_branch_is_free_where_every_branch_folder_of_the_repo_went_at_once() {

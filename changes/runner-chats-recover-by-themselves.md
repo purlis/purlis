@@ -7,8 +7,9 @@
 - **A chat stopped at an expired sign-in on a pool carries on once you sign in again.** Each chat
   there that stopped as that sign-in was refused is started again on its conversation by itself
   when you sign its profile in on the pool from the window, and is told to go on. A chat that
-  hears only later that its old sign-in is refused is started again then. After a sign-in
-  in your own terminal, press *Restart* on the chat (#10472).
+  hears only at its next turn that its old sign-in is refused is started again then, if purlis
+  finds the profile signed in on the pool. After a sign-in in your own terminal, press *Restart*
+  on the chat (#10472).
 - **A profile whose sign-in was emptied is told as signed out.** Claude Code empties its sign-in
   file and leaves it in place once a renewal is refused, which purlis read as "cannot tell", so
   new chats were started on it and stopped at once. purlis now looks whether the file still holds

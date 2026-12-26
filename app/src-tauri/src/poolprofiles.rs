@@ -2579,8 +2579,30 @@ fn chats_carry_on(pool: &str, name: &str) {
     }
 }
 
+/// **Chat `session` of `held`'s project says it was refused for its sign-in, at its first turn
+/// since one was made** (#10472): its pool's runner is asked whether its profile is signed in
+/// there, off this thread, and only then is it owed a restart.
+pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session: u32) {
+    let held = Arc::clone(held);
+    tauri::async_runtime::spawn_blocking(move || {
+        if held
+            .chats()
+            .carry_on_where_signed_in(session, is_signed_in_on)
+        {
+            tell_restarts_owed(&held);
+        }
+    });
+}
+
+/// Whether this machine's profile `name` is signed in on pool `pool`'s runner, as its harness
+/// says there now: what a watcher asks after a sign-in. Not so where it could not be asked.
+fn is_signed_in_on(pool: &str, name: &str) -> bool {
+    watched_sign_in(pool.to_owned(), name.to_owned())
+        .is_some_and(|mut watched| (watched.signed_in)())
+}
+
 /// Tells the windows of `held`'s project that chats of it are owed a restart ([`RESTARTS_OWED`]).
-pub(crate) fn tell_restarts_owed(held: &crate::planes::Held) {
+fn tell_restarts_owed(held: &crate::planes::Held) {
     if let Some(app) = APP.get() {
         let plane = held.plane_id().clone();
         crate::windows::emit_for_plane(app, &plane, RESTARTS_OWED, plane.clone());
