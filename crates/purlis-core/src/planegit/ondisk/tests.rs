@@ -133,9 +133,12 @@ fn a_save_of_named_paths_stages_what_git_add_would_and_holds_a_second_name_back(
     std::fs::hard_link(root.join("outside"), dir.join("twice.md")).unwrap();
     std::fs::rename(root.join("a.md"), dir.join("moved.md")).unwrap();
 
-    let held = stage_named(&root, &[":(literal)d", ":(literal)a.md"], |path| {
-        path.starts_with("d/local")
-    })
+    let held = stage_named(
+        &root,
+        &[":(literal)d", ":(literal)a.md"],
+        |path| path.starts_with("d/local"),
+        |_| None,
+    )
     .unwrap();
 
     assert_eq!(
@@ -425,7 +428,7 @@ fn a_link_a_deletion_and_a_nested_repository_are_staged_as_they_were_looked_at()
             std::os::unix::fs::symlink("second-target", root.join("link")).unwrap();
             std::fs::write(root.join("b.md"), "back after the look\n").unwrap();
         },
-        || stage_named(&root, &[], |_| false),
+        || stage_named(&root, &[], |_| false, |_| None),
     )
     .unwrap();
 
@@ -463,7 +466,7 @@ fn many_files_are_each_staged_with_their_own_bytes_and_mode() {
         }
     }
 
-    assert_eq!(stage_named(&root, &[], |_| false).unwrap(), []);
+    assert_eq!(stage_named(&root, &[], |_| false, |_| None).unwrap(), []);
 
     for (n, name) in names.iter().enumerate() {
         let mode = if n % 2 == 1 { "100755" } else { "100644" };
@@ -495,7 +498,7 @@ fn a_folder_that_cannot_be_opened_refuses_the_staging_and_removes_nothing() {
     // Run with every permission (as root), nothing is shut out, and there is nothing to ask.
     let open_anyway = std::fs::read_dir(root.join("shut")).is_ok();
     let found = opened(&root, "shut/kept.md");
-    let staged = stage_named(&root, &[":(literal)shut"], |_| false);
+    let staged = stage_named(&root, &[":(literal)shut"], |_| false, |_| None);
     shut(0o755);
     if open_anyway {
         return;

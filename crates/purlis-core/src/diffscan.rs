@@ -343,8 +343,13 @@ fn through_the_allowlist(repo: &Path, found: Read) -> Scan {
 /// save, its standing and the write-time check ask too (ADR 0141), so one committed entry
 /// answers in every scan and one not committed in none.
 pub(crate) fn allowlist_at_head(repo: &Path) -> Allowlist {
+    allowlist_in(repo, "HEAD")
+}
+
+/// [`allowlist_at_head`], as the commit or tree `rev` has it.
+pub(crate) fn allowlist_in(repo: &Path, rev: &str) -> Allowlist {
     Allowlist::of(Allowlist::parse(
-        &allowlist_at(repo, "HEAD").unwrap_or_default(),
+        &allowlist_at(repo, rev).unwrap_or_default(),
     ))
 }
 

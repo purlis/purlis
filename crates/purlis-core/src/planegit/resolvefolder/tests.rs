@@ -506,3 +506,50 @@ fn a_resolve_folder_whose_gitfile_is_repointed_is_refused_and_the_root_is_untouc
         1
     );
 }
+
+/// Continue asks of the settled files what a save asks of the project's, and what may pass is
+/// what both sides committed, never what the folder holds.
+#[test]
+fn a_settled_file_that_holds_a_secret_is_refused_and_named_and_nothing_moves() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let folder = folder(&two.mine);
+    let settled = "one, both\npassword: hunter2is\nthree\n";
+    write(&folder, "shared.md", settled);
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    let Settled::Refused(why) = &refused else {
+        panic!("{refused:?}");
+    };
+    assert!(why.contains("`shared.md`, line 2"), "{why}");
+    assert!(!why.contains("hunter2is"), "{why}");
+    root_is_as_it_was(&two, &before);
+    assert_eq!(
+        crate::gitstate::unmerged(&folder),
+        vec!["shared.md".to_owned()],
+        "nothing was staged"
+    );
+
+    // An allowlist written in the folder lets nothing through: it is not a file in conflict.
+    write(
+        &folder,
+        crate::scanallow::NEW_FILE,
+        &crate::scanallow::with_entry(
+            None,
+            "shared.md",
+            &crate::scanallow::fingerprint("hunter2is"),
+        ),
+    );
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+    assert!(matches!(refused, Settled::Refused(_)), "{refused:?}");
+    root_is_as_it_was(&two, &before);
+    std::fs::remove_file(folder.join(crate::scanallow::NEW_FILE)).unwrap();
+
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+}

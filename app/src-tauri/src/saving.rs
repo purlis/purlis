@@ -152,8 +152,8 @@ pub struct PlaneSaving {
     pub mode_from: String,
     /// The newest [`JOURNAL_SHOWN`] saves, newest first.
     pub journal: Vec<SaveEntry>,
-    /// Each file the save is blocked in by what looks like a credential: its path, line and
-    /// kind, and what was matched with the value hidden; `null` when that is not why.
+    /// Each changed file the save holds back: its path, line and kind, and what was matched with
+    /// the value hidden; `null` when there is none. None of them is in `changed`.
     #[specta(optional)]
     pub secrets: Option<Vec<crate::blockedsave::SecretAt>>,
     /// What the window asks about the project's remote before automatic saves push it with the
@@ -381,9 +381,8 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
             .merge
             .clone()
             .map(|merge| SaveMerge::of(merge, standing.pr.as_deref(), &request)),
-        secrets: crate::blockedsave::shown(&standing.secrets),
-        // Said with the file and line for a secret-shaped value, so the title bar names it.
-        blocked: standing.blocked_said(),
+        secrets: crate::blockedsave::shown(&standing.held),
+        blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,
         ahead: standing.ahead,

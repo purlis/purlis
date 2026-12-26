@@ -321,7 +321,7 @@ fn commit_push(
             None => {
                 #[cfg(test)]
                 tests::before_the_add(clone);
-                let held = match planegit::ondisk::stage_named(clone, &[], |_| false) {
+                let held = match planegit::ondisk::stage_named(clone, &[], |_| false, |_| None) {
                     Ok(held) => held,
                     Err(said) => {
                         say(Say::Fail(

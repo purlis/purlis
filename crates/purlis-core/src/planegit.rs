@@ -532,7 +532,8 @@ impl Stage {
 pub struct Standing {
     pub stage: Stage,
     /// What the next save would commit: tracked changes and new files git does not ignore,
-    /// as `git add -A` would take them, sorted.
+    /// as `git add -A` would take them, sorted, without those it holds back
+    /// ([`Standing::held`]).
     pub changed: Vec<String>,
     /// Commits on HEAD that the remote-tracking branch does not have. `None` when there is no
     /// remote-tracking branch to count against.
@@ -569,9 +570,14 @@ pub struct Standing {
     /// HEAD's commit as it was read, or empty when there is none: what auto-save's
     /// [`fingerprint_of`] starts from, so a look asks git for it once.
     pub head: String,
-    /// Each changed file the next save would refuse for what looks like a credential, while
-    /// that is why it is blocked ([`SECRET_REFUSED`]); empty otherwise.
-    pub secrets: Vec<SecretAt>,
+    /// Each changed file the next save would hold back (ADR 0141), and why: none of them is in
+    /// [`Standing::changed`], so held files alone never start an automatic save. Listed whatever
+    /// else stops the save.
+    pub held: Vec<HeldFile>,
+    /// The changed paths no save commits while [`Standing::held`] is as it is, and so not in
+    /// [`Standing::changed`] either: the old name of a held file that was moved, and a memory
+    /// index whose only change is a held memory's line.
+    pub waiting: Vec<String>,
     /// Whether the save is blocked by the push record of a save's replay or bring-in that
     /// conflicted, git not being stopped part-way and no resolve open now: the window offers
     /// Resolve, which settles it in a resolve folder beside the project (#5824 F7, [`TO_RESOLVE`]).
@@ -604,11 +610,10 @@ pub struct Stale {
 }
 
 impl Standing {
-    /// Why the save is blocked, as a window says it: [`Standing::blocked`], and for a
-    /// secret-shaped value the file and line it is in ([`blockedby::said`]). `blocked` itself
-    /// stays the words the journal and every reader match whole.
-    pub fn blocked_said(&self) -> Option<String> {
-        blockedby::said(&self.secrets).or_else(|| self.blocked.clone())
+    /// What the next save holds back, in a sentence that names the first file and its line
+    /// ([`blockedby::said`]). `None` when it holds nothing back.
+    pub fn held_said(&self) -> Option<String> {
+        blockedby::said(&self.held)
     }
 }
 
@@ -635,7 +640,8 @@ pub fn standing(root: &Path) -> Standing {
             conflicts: Vec::new(),
             conflict_keys: BTreeMap::new(),
             notice: None,
-            secrets: Vec::new(),
+            held: Vec::new(),
+            waiting: Vec::new(),
             resolve_offered: false,
             stopped_by: None,
             merge: None,
@@ -669,7 +675,20 @@ pub fn standing(root: &Path) -> Standing {
         )
     ) && misconfigured.is_none()
         && origin_https(root).is_some();
-    let (changed, tracked) = status_of(root);
+    let (mut changed, tracked) = status_of(root);
+    // Git stopped part-way through a merge or rebase, asked of the tree now (#433): named
+    // before any other block, since a save refuses it first and auto-save waits while it is.
+    let stopped = gitstate::stopped(root);
+    // Asked of the files as they are, so a file mended is one to save at once.
+    let holding = blockedby::holding(root, &changed, false);
+    if !holding.files.is_empty() {
+        changed.retain(|path| !holding.leaves_out(path));
+    }
+    let blockedby::Holding {
+        files: held,
+        waiting: beside,
+        ..
+    } = holding;
     let ahead = count(root, &format!("refs/remotes/origin/{branch}..HEAD"));
     let behind = count(root, &format!("HEAD..refs/remotes/origin/{branch}"));
     let record = unlanded(root);
@@ -729,13 +748,12 @@ pub fn standing(root: &Path) -> Standing {
             )
         });
     // Every block is read from what is true now, never kept as a note: a block resolved by
-    // hand — a rebase finished in a terminal, a secret removed, the right branch checked out —
+    // hand — a rebase finished in a terminal, the right branch checked out —
     // is gone the moment it is, because auto-save waits while a plane is blocked and would
     // never write the line that cleared a stored one.
     // A request mode's `blocked` record (charter-app#298) holds only while the plane is still on the
     // commit it is about and that commit is not on the target (`unlanded`): moving the plane
     // off it by hand, or a save that opens a new pull request, clears it.
-    let mut secrets: Vec<SecretAt> = Vec::new();
     let blocked = matches!(
         outcome.as_deref(),
         Some("conflict" | "stranded" | "blocked")
@@ -751,17 +769,7 @@ pub fn standing(root: &Path) -> Standing {
             .as_deref()
             .filter(|target| *target != here_branch)
             .map(|target| format!("this plane is on {here_branch}, and [plane] branch is {target}"))
-    })
-    // A secret the next save would refuse: a changed file that holds one now. Asked of the
-    // files as they are, so removing it clears the block at once. Each is kept, so a window
-    // says which file and line (`blockedby`).
-    .or_else(|| {
-        secrets = blockedby::among(root, &changed);
-        (!secrets.is_empty()).then(|| SECRET_REFUSED.to_owned())
     });
-    // Git stopped part-way through a merge or rebase, asked of the tree now (#433): named
-    // before any other block, since a save refuses it first and auto-save waits while it is.
-    let stopped = gitstate::stopped(root);
     // The record's conflict is the block only while git is not stopped part-way, which is
     // named first and settled by its own way out.
     let resolve_offered = stopped.is_none()
@@ -786,10 +794,6 @@ pub fn standing(root: &Path) -> Standing {
         .map(|stopped| recover::said(root).unwrap_or_else(|| stopped.why()))
         .or_else(|| resolving.as_ref().map(|_| SAID_RESOLVING.to_owned()))
         .or(blocked);
-    // Named only while they are why: a stopped merge is settled first.
-    if blocked.as_deref() != Some(SECRET_REFUSED) {
-        secrets.clear();
-    }
     // A request mode's pull request carries the commit it was last pushed at; a commit made since
     // is not in it yet.
     let waiting = match outcome.as_deref() {
@@ -806,6 +810,10 @@ pub fn standing(root: &Path) -> Standing {
     } else if pushes && ahead != Some(0) {
         // Nothing to count against is not nothing unpushed: say committed, never saved.
         Stage::Committed
+    } else if !held.is_empty() {
+        // Held files are unsaved work, so never saved: `changed` is empty, and says that no save
+        // would take them.
+        Stage::Changed
     } else {
         Stage::Saved
     };
@@ -849,7 +857,8 @@ pub fn standing(root: &Path) -> Standing {
         notice,
         tracked,
         head,
-        secrets,
+        held,
+        waiting: beside,
         resolve_offered,
         stopped_by,
         merge,
@@ -2816,7 +2825,7 @@ impl Drop for Claim {
 }
 
 /// The journal's words for a save the secret scan refused — matched whole, never searched for.
-pub const SECRET_REFUSED: &str = "a secret-shaped value in a staged file";
+pub const HELD_BACK: &str = "every changed file is held back";
 
 /// The most bytes of a file outside memory and refs the secret guard reads. Larger ones are
 /// committed unscanned and named in the save's output.
@@ -2844,43 +2853,140 @@ fn in_an_artifact(path: &str) -> bool {
         && parts.next().is_some()
 }
 
-/// Why the secret guard commits a file without reading it, or `None` when it reads it: a file
-/// outside memory, refs and artifacts that git calls binary, or that is over [`SCAN_LIMIT`].
-/// The one rule the save and the standing both ask.
-fn unscanned(path: &str, bytes: &[u8]) -> Option<&'static str> {
-    if memory_or_ref(path) || in_an_artifact(path) {
-        None
-    } else if bytes.len() > SCAN_LIMIT {
-        Some("over 10 MiB")
-    } else if bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
-        Some("binary")
-    } else {
-        None
+/// The text the secret guard reads in `bytes`, the file at `path`, or why it reads none: a file
+/// outside memory, refs and artifacts that git calls binary, or that is over [`SCAN_LIMIT`]. The
+/// one rule the save and the standing both ask.
+///
+/// Text in UTF-16 is read as the text it is ([`utf16`]), though git calls it binary.
+fn text_in<'b>(path: &str, bytes: &'b [u8]) -> Result<std::borrow::Cow<'b, str>, &'static str> {
+    let whole = memory_or_ref(path) || in_an_artifact(path);
+    if !whole && bytes.len() > SCAN_LIMIT {
+        return Err("over 10 MiB");
     }
+    if let Some(text) = utf16(bytes) {
+        return Ok(text.into());
+    }
+    if !whole && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+        return Err("binary");
+    }
+    Ok(String::from_utf8_lossy(bytes))
+}
+
+/// `bytes` as UTF-16 text: with a byte-order mark, or without one where it plainly is, one byte of
+/// at least every fourth pair being zero and always the same one of the two. `None` for anything
+/// else.
+fn utf16(bytes: &[u8]) -> Option<String> {
+    let (little, body) = match bytes {
+        [0xff, 0xfe, body @ ..] => (true, body),
+        [0xfe, 0xff, body @ ..] => (false, body),
+        _ => {
+            let probe = &bytes[..bytes.len().min(BINARY_PROBE)];
+            let zeros = |at: usize| probe.chunks_exact(2).filter(|pair| pair[at] == 0).count();
+            let most = probe.len() / 2;
+            match (zeros(0), zeros(1)) {
+                (0, high) if high > 0 && high * 4 >= most => (true, bytes),
+                (high, 0) if high > 0 && high * 4 >= most => (false, bytes),
+                _ => return None,
+            }
+        }
+    };
+    let units = body.chunks_exact(2).map(|pair| {
+        let pair = [pair[0], pair[1]];
+        if little {
+            u16::from_le_bytes(pair)
+        } else {
+            u16::from_be_bytes(pair)
+        }
+    });
+    Some(
+        char::decode_utf16(units)
+            .map(|one| one.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect(),
+    )
+}
+
+/// What the secret guard read of a file on disk.
+#[derive(Debug, Clone, Default)]
+struct OnDiskRead {
+    /// What it holds that looks like a credential, before the allowlist is asked.
+    found: Sightings,
+    /// Whether it is a file whose text the guard does not read ([`text_in`]).
+    unread: bool,
 }
 
 /// What the working-tree file at `path` holds that looks like a credential, every one of them,
-/// before the allowlist is asked ([`not_allowed`]). Empty for a file the save's guard does not
-/// read. Outside memory and refs only a regular file within [`SCAN_LIMIT`] is read, so a link to a
-/// device or a huge export never stalls the standing.
-fn secrets_on_disk(root: &Path, path: &str) -> Sightings {
+/// before the allowlist is asked ([`not_allowed`]). Outside memory and refs only a regular file
+/// within [`SCAN_LIMIT`] is read, so a link to a device or a huge export never stalls the
+/// standing.
+fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
     let file = root.join(path);
-    if !memory_or_ref(path)
-        && !std::fs::symlink_metadata(&file).is_ok_and(|meta| {
-            meta.is_file()
-                && (in_an_artifact(path)
-                    || usize::try_from(meta.len()).is_ok_and(|len| len <= SCAN_LIMIT))
-        })
-    {
-        return Sightings::default();
+    if !memory_or_ref(path) {
+        let Some(meta) = std::fs::symlink_metadata(&file)
+            .ok()
+            .filter(std::fs::Metadata::is_file)
+        else {
+            return OnDiskRead::default();
+        };
+        if !in_an_artifact(path) && usize::try_from(meta.len()).is_ok_and(|len| len > SCAN_LIMIT) {
+            return OnDiskRead {
+                unread: true,
+                ..OnDiskRead::default()
+            };
+        }
     }
     remembered(&file, || {
-        std::fs::read(&file)
-            .ok()
-            .filter(|bytes| unscanned(path, bytes).is_none())
-            .map(|bytes| secrets_in(path, &String::from_utf8_lossy(&bytes)))
-            .unwrap_or_default()
+        #[cfg(test)]
+        tests::reads(&file);
+        let Ok(bytes) = std::fs::read(&file) else {
+            return OnDiskRead::default();
+        };
+        match text_in(path, &bytes) {
+            Ok(text) => OnDiskRead {
+                found: secrets_in(path, &text),
+                unread: false,
+            },
+            Err(_) => OnDiskRead {
+                unread: true,
+                ..OnDiskRead::default()
+            },
+        }
     })
+}
+
+/// [`read_on_disk`]'s findings alone.
+fn secrets_on_disk(root: &Path, path: &str) -> Sightings {
+    read_on_disk(root, path).found
+}
+
+/// The file at `path` as `HEAD` has it, or `None` where it has none.
+fn at_head(root: &Path, path: &str) -> Option<Vec<u8>> {
+    raw(root, &["cat-file", "blob", &format!("HEAD:{path}")])
+}
+
+/// What `args` print at `root`, byte for byte, or `None` where git refused.
+fn raw(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
+    git::run_with_input(root, args, Vec::new(), git::READ)
+        .ok()
+        .filter(|run| run.code == Some(0))
+        .map(|run| run.out)
+}
+
+/// The paths the last save that looked held back for a value in them, or because it could not
+/// read them.
+fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
+    journal(root)
+        .iter()
+        .rev()
+        .find_map(|line| line["held"].as_array())
+        .into_iter()
+        .flatten()
+        .filter(|one| {
+            ["value", "unreadable"]
+                .iter()
+                .any(|reason| one["reason"] == *reason)
+        })
+        .filter_map(|one| one["path"].as_str().map(str::to_owned))
+        .collect()
 }
 
 /// What a file holds that looks like a credential: shared, since the standing keeps it.
@@ -2954,9 +3060,9 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// **What is remembered is what the file holds, never whether it blocks**: the allowlist is
 /// asked of it each time ([`not_allowed`]), so an entry committed or taken away changes the
 /// standing with no file touched.
-fn remembered(file: &Path, ask: impl FnOnce() -> Sightings) -> Sightings {
+fn remembered(file: &Path, ask: impl FnOnce() -> OnDiskRead) -> OnDiskRead {
     use std::sync::{Mutex, OnceLock};
-    static ANSWERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, Sightings)>>> =
+    static ANSWERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, OnDiskRead)>>> =
         OnceLock::new();
     let Some(before) = Stamp::of(file) else {
         return ask();
@@ -3022,10 +3128,121 @@ fn allowlist_only_moved(root: &Path) -> bool {
     staged.is_some() && staged == one(&["ls-tree", "-z", "HEAD"])
 }
 
+/// [`allowlist_only_moved`], of the files on disk: what a save asks before it stages anything.
+fn allowlist_only_moved_on_disk(root: &Path) -> bool {
+    let mut committed = crate::scanallow::spellings().filter_map(|name| at_head(root, name));
+    let mut here = crate::scanallow::spellings()
+        .map(|name| root.join(name))
+        .filter(|file| std::fs::symlink_metadata(file).is_ok());
+    let (Some(was), None) = (committed.next(), committed.next()) else {
+        return false;
+    };
+    let (Some(file), None) = (here.next(), here.next()) else {
+        return false;
+    };
+    std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
+        && std::fs::read(&file).is_ok_and(|now| now == was)
+}
+
 /// What a save says of a change to the scan's allowlist that the person's own press did not
 /// save (ADR 0141): whoever changes it decides what every scan lets through.
 pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which only your own press \
      of Save takes";
+
+/// Why the file at `path` is one purlis will not read, so a save holds it back unexamined: it
+/// leads out of the plane, or it is a link. `None` for a file it reads.
+fn not_read(root: &Path, path: &str) -> Option<HeldFor> {
+    let file = root.join(path);
+    // charter #442's shape, asked first so its own sentence is the one a committed
+    // `memory/x -> /etc/passwd` gets: charter will not read through a link that leaves the
+    // plane, and a memory file it cannot read is not one it commits.
+    if !crate::contain::within_plane(root, &file) {
+        return Some(HeldFor::Outside);
+    }
+    // A link that lands back INSIDE the plane is held back too, and the blob is why: what a save
+    // commits for a link is the link — a blob holding the target's path — so scanning that blob
+    // would answer "no secret" about a file charter never read. Following it instead would be a
+    // guard whose answer is about bytes the commit does not carry.
+    std::fs::symlink_metadata(&file)
+        .is_ok_and(|found| found.file_type().is_symlink())
+        .then_some(HeldFor::Link)
+}
+
+/// The paths staged at `root`. **`-z`, and the reason is the secret guard** (M3): without it git
+/// applies `core.quotePath`, which is on by default, and a staged `personas/café/memory/note.md`
+/// comes back quoted and octal-escaped, a name no file has. `-z` turns the quoting off, and NUL
+/// is then the only separator, which is also the only one a filename cannot hold.
+fn staged_paths(root: &Path) -> Vec<String> {
+    git::run(root, &["diff", "--cached", "--name-only", "-z"], git::READ)
+        .map(|r| {
+            r.out
+                .split('\0')
+                .filter(|l| !l.trim().is_empty())
+                .map(str::to_string)
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// [`staged_paths`], a rename as the two names it is.
+fn staged_names(root: &Path) -> Vec<String> {
+    git::run(
+        root,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+        git::READ,
+    )
+    .map(|run| {
+        run.out
+            .split('\0')
+            .filter(|path| !path.is_empty())
+            .map(str::to_owned)
+            .collect()
+    })
+    .unwrap_or_default()
+}
+
+/// Says each file a save holds back: its path, and the line and kind of each value, never one.
+fn say_held(held: &[HeldFile], say: Sink) {
+    say(Say::Warn(
+        format!(
+            "Held back, so not saved: {}, left on disk as {}:",
+            counted(held.len(), "file", "files"),
+            plural(held.len(), "it is", "they are")
+        )
+        .into(),
+    ));
+    for one in held {
+        let path = shown::readable(&one.path, shown::DISPLAY_LIMIT);
+        if one.found.is_empty() {
+            say(Say::Warn(
+                format!("  {path}  ({})", one.reason.said()).into(),
+            ));
+        }
+        for found in &one.found {
+            let at = found
+                .line
+                .map(|line| format!(":{line}"))
+                .unwrap_or_default();
+            say(Say::Warn(format!("  {path}{at}  ({})", found.kind).into()));
+        }
+        if let Some(was) = &one.was {
+            say(Say::Info(
+                format!(
+                    "  It stays saved under its old name, {}, until then.",
+                    shown::readable(was, shown::DISPLAY_LIMIT)
+                )
+                .into(),
+            ));
+        }
+    }
+    if held.iter().any(|one| one.reason == HeldFor::Value) {
+        say(Say::Info(
+            "Secrets belong in the vault (`purlis persona secret set`). Take the value out of the \
+             file, then save again."
+                .into(),
+        ));
+    }
+}
 
 /// How many `git show`s the secret guard runs at once. Each is a process of its own, and a
 /// save that stages thousands of files spends its time starting them, not scanning.
@@ -3035,13 +3252,8 @@ const READERS: usize = 8;
 /// show. `:<path>` is the index's own blob for that path, resolved from the top of the tree,
 /// which is what `--name-only` printed and what `-C root` puts git in. Read-only, so the reads
 /// run side by side.
-fn staged_blobs(root: &Path, paths: &[&String]) -> Vec<Option<String>> {
-    let show = |path: &String| {
-        git::run(root, &["show", &format!(":{path}")], git::READ)
-            .ok()
-            .filter(git::Run::ok)
-            .map(|run| run.out)
-    };
+fn staged_blobs(root: &Path, paths: &[&String]) -> Vec<Option<Vec<u8>>> {
+    let show = |path: &String| raw(root, &["show", &format!(":{path}")]);
     let readers = std::thread::available_parallelism().map_or(1, |n| n.get().min(READERS));
     let chunk = paths.len().div_ceil(readers).max(1);
     // What each reader starts counts where this thread's does (#7892).
@@ -3391,6 +3603,10 @@ fn save_staging(
             "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "outcome": attempt.outcome,
             "detail": attempt.detail,
+            "held": attempt
+                .held
+                .as_ref()
+                .map(|held| held.iter().map(HeldFile::json).collect::<Vec<_>>()),
         }),
     );
     code
@@ -3399,12 +3615,14 @@ fn save_staging(
 /// What one save attempt came to, filled in as it goes — the journal's line.
 #[derive(Debug)]
 struct Attempt {
-    /// `saved`, `committed`, `pr-open`, `blocked`, `skipped` or `failed`.
+    /// `saved`, `committed`, `pr-open`, `held`, `blocked`, `skipped` or `failed`.
     outcome: &'static str,
     files: usize,
     commit: Option<String>,
     pr: Option<String>,
     detail: String,
+    /// The files it held back, and why each was: `None` where it stopped before it looked.
+    held: Option<Vec<HeldFile>>,
 }
 
 impl Default for Attempt {
@@ -3416,6 +3634,7 @@ impl Default for Attempt {
             commit: None,
             pr: None,
             detail: String::new(),
+            held: None,
         }
     }
 }
@@ -3809,6 +4028,52 @@ fn commit_push(
         return 1;
     }
 
+    // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
+    // no ending of this save leaves a held file staged, or its text in the object store.
+    let pressed = trigger == Trigger::Manual;
+    let earlier = staged_names(root);
+    let mut paths = match ondisk::to_stage(root, &staging.pathspec(), ondisk::Listing::All) {
+        Ok(listed) => listed,
+        Err(said) => {
+            return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
+        }
+    };
+    paths.retain(|path| !kept_out(path));
+    // One staged before this save is judged as it is staged too: a file git is told not to look
+    // at on disk is staged as it was, whatever is there now.
+    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new(), pressed).0;
+    let mut asked = paths.clone();
+    asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
+    let mut holding = blockedby::holding(root, &asked, pressed);
+    let mut unstage: Vec<&str> = earlier
+        .iter()
+        .map(String::as_str)
+        .filter(|path| holding.leaves_out(path) || holding.indexes.contains_key(*path))
+        .collect();
+    unstage.extend(as_staged.iter().map(|one| one.path.as_str()));
+    unstage.sort_unstable();
+    unstage.dedup();
+    let unstaged = if unstage.is_empty() {
+        Ok(())
+    } else {
+        ondisk::hold_back(root, &unstage)
+    };
+    // One the staging takes again is judged by what is on disk, which is then what is staged.
+    holding.files.extend(
+        as_staged
+            .into_iter()
+            .filter(|one| !paths.contains(&one.path))
+            .filter(|one| !holding.files.iter().any(|held| held.path == one.path))
+            .collect::<Vec<_>>(),
+    );
+    if !holding.files.is_empty() {
+        say_held(&holding.files, say);
+    }
+    attempt.held = Some(holding.files.clone());
+    if let Err(said) = unstaged {
+        return refuse_still_staged(&said, attempt, say);
+    }
+
     // Before anything is staged, too: a file the staging would take that has a second name
     // refuses the save here, so its bytes never reach the object store ([`ondisk`]).
     if let Some(refusal) =
@@ -3830,7 +4095,18 @@ fn commit_push(
     // pathspec leaves it out. **Staging's failure is the whole fix**: under a held
     // `.git/index.lock` git stages nothing, and the probe below would then answer 0, because
     // there is no difference between HEAD and an index nothing was written to.
-    let held = match ondisk::stage_named(root, &staging.pathspec(), kept_out) {
+    let staged = ondisk::stage_named(
+        root,
+        &staging.pathspec(),
+        |path| kept_out(path) || holding.leaves_out(path),
+        |path| {
+            holding
+                .indexes
+                .get(path)
+                .map(|text| text.clone().into_bytes())
+        },
+    );
+    let held = match staged {
         Ok(held) => held,
         Err(said) => {
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
@@ -3861,46 +4137,7 @@ fn commit_push(
     };
     match probe.code {
         Some(0) => {
-            // Commits a save of an explicit pushing mode left behind — pushed at quit past its
-            // bound, or made by an agent with plain git — are carried on by the next save,
-            // which is what a launch's save is for (ADR 0051). A plane that names no mode
-            // keeps `charter save`'s recorded answer.
-            // In a request mode, a known PR is settled by any save, so a clean `charter save` is how
-            // a plane with auto-save off moves onto its merged PR.
-            let pr_known = plane
-                .mode
-                .value
-                .is_some_and(crate::planesave::Mode::opens_a_pr)
-                && prsave::knows_a_pr(root);
-            // The person's own press in the window carries a mode-less plane's commits too.
-            let pressed = caller.surface() == forge::backend::Surface::Window;
-            let unpushed = unpushed(root, plane, pressed);
-            if !request.no_push && (unpushed.is_some() || pr_known) {
-                say(Say::Info(match unpushed {
-                    Some(n) => format!(
-                        "Nothing new to commit — carrying on {} this machine has not \
-                         saved yet.",
-                        counted(n, "commit", "commits")
-                    )
-                    .into(),
-                    None => format!(
-                        "Nothing new to commit — asking after the open {}.",
-                        forge::request_words_of(root, root).request_noun()
-                    )
-                    .into(),
-                }));
-                attempt.outcome = "committed";
-                attempt.commit = git::run(root, &["rev-parse", "HEAD"], git::READ)
-                    .ok()
-                    .map(|r| r.line().trim().to_string())
-                    .filter(|sha| !sha.is_empty());
-                return carry(request, plane, sign, caller, attempt, say);
-            }
-            say(Say::Info(
-                "Nothing to save — the control-plane working tree is clean.".into(),
-            ));
-            attempt.outcome = "skipped";
-            return 0;
+            return nothing_to_commit(request, plane, sign, caller, attempt, say);
         }
         Some(1) => {}
         other => {
@@ -3916,23 +4153,7 @@ fn commit_push(
             );
         }
     }
-    // **`-z`, and the reason is the secret guard below** (M3). Without it git applies
-    // `core.quotePath`, which is on by default: a staged `personas/café/memory/note.md`
-    // comes back as `"personas/caf\303\251/memory/note.md"` — surrounding quotes and octal
-    // escapes included. The guard still SELECTS that row — the substring test sees
-    // `/memory/` — and then looks for a file under a name that does not exist, finds
-    // nothing, and lets the row through. A path with a `"`, a backslash, a newline or any
-    // byte over 0x7f walks past the guard that way. `-z` turns the quoting off and NUL is
-    // then the only separator, which is also the only one a filename cannot hold.
-    let staged: Vec<String> = git::run(root, &["diff", "--cached", "--name-only", "-z"], git::READ)
-        .map(|r| {
-            r.out
-                .split('\0')
-                .filter(|l| !l.trim().is_empty())
-                .map(str::to_string)
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut staged = staged_paths(root);
 
     attempt.files = staged.len();
     show_what_is_staged(root, &staged, say);
@@ -3942,7 +4163,14 @@ fn commit_push(
     // guard below reads any blob. A row git does not look at is read by the guard, which names
     // what it finds, and taken out after it. What the refusal says comes
     // after the guard's own findings, so a save the guard refuses names both ([`ondisk`]).
-    let (first, after) = ondisk::split_for_guard(ondisk::not_as_staged(root));
+    // An index staged without a held memory's line is not as it is on disk, and is meant not to be.
+    let not_as_staged = ondisk::not_as_staged(root).map(|mut all| {
+        all.retain(|one| {
+            one.why != ondisk::Why::Changed || !holding.indexes.contains_key(&one.path)
+        });
+        all
+    });
+    let (first, after) = ondisk::split_for_guard(not_as_staged);
     let held_back: std::collections::HashSet<String> = first
         .as_ref()
         .map(|held| held.iter().map(|one| one.path.clone()).collect())
@@ -3951,137 +4179,9 @@ fn commit_push(
     #[cfg(test)]
     tests::at_the_secret_guard(root);
 
-    // The secret guard: refuse if any staged file looks like it holds a secret. Every file a
-    // save stages is committed and pushed to a shared repository, so a credential in any of
-    // them is disclosed the moment the save lands.
-    //
-    // **It reads the STAGED BLOB, which is the thing about to be committed** (M3). Reading
-    // the working-tree file instead asked about bytes that need not be the bytes of the
-    // commit, and the gap is not theoretical — measured with git 2.50.1:
-    //
-    //     git add <memory file with the secret in it>
-    //     git update-index --skip-worktree <that file>     # `add -A` now skips it
-    //     printf 'clean\n' > <that file>
-    //
-    // leaves the secret in the index, `clean` on disk, the row still listed by
-    // `diff --cached --name-only`, and the guard reading `clean`. `git show :<path>` asks
-    // the index instead, so there is no second copy of the file to disagree with. It also
-    // answers for a row with no file on disk at all, which the working-tree read could only
-    // skip.
-    // A path the save DELETES carries no content to disclose, and has no staged blob to read:
-    // asked for one, the guard below would refuse every save that removes a memory — which is
-    // what going LOCAL does to a workspace's (charter-app#301).
-    let deleted: std::collections::HashSet<String> = git::run(
-        root,
-        &["diff", "--cached", "--name-only", "-z", "--diff-filter=D"],
-        git::READ,
-    )
-    .map(|r| {
-        r.out
-            .split('\0')
-            .filter(|l| !l.trim().is_empty())
-            .map(str::to_string)
-            .collect()
-    })
-    .unwrap_or_default();
-    // Where each finding is: the line a credential starts on, or none for a file refused
-    // whole.
-    let mut flagged: Vec<(String, Option<usize>, &'static str)> = Vec::new();
-    let mut skipped: Vec<(String, &'static str)> = Vec::new();
-    let mut to_read: Vec<&String> = Vec::new();
-    for path in &staged {
-        // A row held back above is no longer staged: nothing of it is committed to scan.
-        if deleted.contains(path) || held_back.contains(path) {
-            continue;
-        }
-        let file = root.join(path);
-        // What is committed for a link outside memory and refs is the link, a path and no
-        // text of its target, and a directory is a nested repository's gitlink, a commit id:
-        // neither has a blob of text to scan. A memory or ref link goes on to be refused.
-        if !memory_or_ref(path)
-            && std::fs::symlink_metadata(&file)
-                .is_ok_and(|found| found.file_type().is_symlink() || found.is_dir())
-        {
-            continue;
-        }
-        // charter #442's shape, kept and asked first so its own sentence is the one a
-        // committed `memory/x -> /etc/passwd` gets: charter will not read through a link
-        // that leaves the plane, and a memory file it cannot read is not one it commits.
-        if !crate::contain::within_plane(root, &file) {
-            flagged.push((
-                path.clone(),
-                None,
-                "it leads out of the plane, so purlis will not read it",
-            ));
-            continue;
-        }
-        // A link that lands back INSIDE the plane is refused too, and the blob is why: what
-        // a save commits for a link is the link — a blob holding the target's path — so
-        // scanning that blob would answer "no secret" about a file charter never read.
-        // Following it instead would be a guard whose answer is about bytes the commit does
-        // not carry, which is the whole defect this loop was changed to close.
-        if std::fs::symlink_metadata(&file).is_ok_and(|found| found.file_type().is_symlink()) {
-            flagged.push((
-                path.clone(),
-                None,
-                "it is a link, and what a save commits for one is the link rather than the \
-                 text purlis would have read",
-            ));
-            continue;
-        }
-        to_read.push(path);
-    }
-    // The person's press is the window's Save button and nothing else: a command can be a
-    // chat's, and auto-save is nobody's. Deleting the file changes it too.
-    if trigger != Trigger::Manual && !allowlist_only_moved(root) {
-        for path in staged.iter().filter(|path| !held_back.contains(*path)) {
-            if crate::scanallow::is_the_file(path) {
-                flagged.push((path.clone(), None, ALLOWLIST_CHANGED));
-            }
-        }
-    }
-    // Read once, and only for a save that found something.
-    let allowlist = std::cell::OnceCell::new();
-    for (path, blob) in to_read.iter().zip(staged_blobs(root, &to_read)) {
-        match blob {
-            Some(text) => {
-                if let Some(why) = unscanned(path, text.as_bytes()) {
-                    skipped.push(((*path).clone(), why));
-                    continue;
-                }
-                let found = secrets_in(path, &text);
-                if found.is_empty() {
-                    continue;
-                }
-                let allowlist = allowlist.get_or_init(|| crate::diffscan::allowlist_at_head(root));
-                if let Some(one) = not_allowed(allowlist, path, &found).first() {
-                    flagged.push(((*path).clone(), one.line, one.kind));
-                }
-            }
-            // A row charter could not read what is staged for is not one it commits
-            // unexamined — the same rule as the link above, one source along. Before this,
-            // an unreadable row fell through to no flag at all, which is the one direction
-            // a guard may not fail in.
-            //
-            // **No test reaches this arm, and that is measured rather than assumed.** The
-            // obvious way to make one — `update-index --cacheinfo` with a sha that is not
-            // in the object store — does not survive the `add -A` this command runs first:
-            // git stages the DELETION of a path with no file on disk — a row the guard now
-            // skips before it gets here, because a deletion publishes nothing (it did reach
-            // here until charter-app#301, and refused every save that removed a memory). What
-            // is left that reaches here is a `git show` that fails for
-            // a reason a fixture cannot manufacture: a corrupt object store, the deadline,
-            // git gone from PATH mid-command. Deleting this arm therefore turns nothing
-            // red, and the next person to mutate it should know that before they conclude
-            // it is dead code.
-            None => flagged.push((
-                (*path).clone(),
-                None,
-                "purlis could not read what is staged for it, so it will not commit it \
-                 unexamined",
-            )),
-        }
-    }
+    // The secret guard again, over what is staged now: a file that changed between the look above
+    // and its staging is held back by what git holds of it.
+    let (late, skipped) = guarded(root, &staged, &held_back, pressed);
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
@@ -4093,36 +4193,30 @@ fn commit_push(
             ));
         }
     }
-    if !flagged.is_empty() {
-        say(Say::Fail(
-            "Refusing to save — a secret-shaped value in a staged file:".into(),
-        ));
-        for (path, line, kind) in &flagged {
-            let at = line.map(|line| format!(":{line}")).unwrap_or_default();
-            say(Say::Fail(
-                format!(
-                    "  {}{at}  ({kind})",
-                    shown::readable(path, shown::DISPLAY_LIMIT)
-                )
-                .into(),
-            ));
+    // Out of the index before anything else is said or done, so nothing after this commits one.
+    if !late.is_empty() {
+        let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
+        let taken_out = ondisk::hold_back(root, &paths);
+        say_held(&late, say);
+        attempt
+            .held
+            .get_or_insert_default()
+            .extend(late.iter().cloned());
+        if let Err(said) = taken_out {
+            return refuse_still_staged(&said, attempt, say);
         }
-        say(Say::Info(
-            "Secrets belong in the vault (`purlis persona secret set`). Remove it, then retry."
-                .into(),
-        ));
-        if let Some(refusal) = refusal {
-            for line in refusal.named {
-                say(Say::Fail(format!("  {line}").into()));
-            }
-            say(Say::Info(refusal.then.into()));
-        }
-        attempt.outcome = "blocked";
-        attempt.detail = SECRET_REFUSED.into();
-        return 1;
     }
     if let Some(refusal) = refusal {
         return refuse_not_as_staged(refusal, attempt, say);
+    }
+    if !late.is_empty() {
+        // Asked again rather than filtered: a rename's old name is listed only once its new one
+        // is out.
+        staged = staged_paths(root);
+        attempt.files = staged.len();
+        if staged.is_empty() {
+            return nothing_to_commit(request, plane, sign, caller, attempt, say);
+        }
     }
 
     let msg = match request.message {
@@ -4211,6 +4305,191 @@ fn commit_push(
     ));
 
     carry(request, plane, sign, caller, attempt, say)
+}
+
+/// Refuses a save whose held files git could not take out of the index: a commit would carry them.
+fn refuse_still_staged(said: &str, attempt: &mut Attempt, say: Sink) -> u8 {
+    say(Say::Fail(
+        format!(
+            "Refusing to save — git could not take what is held back out of the index ({said}). \
+             Nothing was committed."
+        )
+        .into(),
+    ));
+    attempt.outcome = "blocked";
+    attempt.detail = "what is held back is still staged".into();
+    1
+}
+
+/// **The secret guard over what is staged**: each of `staged` a save holds back for what the index
+/// has of it, and each it commits unread, with why. `not_asked` are no longer staged.
+///
+/// **It reads the STAGED BLOB, which is the thing about to be committed** (M3). Reading the
+/// working-tree file instead asked about bytes that need not be the bytes of the commit, and the
+/// gap is not theoretical — measured with git 2.50.1:
+///
+/// ```text
+/// git add <memory file with the secret in it>
+/// git update-index --skip-worktree <that file>     # `add -A` now skips it
+/// printf 'clean\n' > <that file>
+/// ```
+///
+/// leaves the secret in the index, `clean` on disk, and the row still listed by
+/// `diff --cached --name-only`. `git show :<path>` asks the index instead. It also answers for a
+/// row with no file on disk at all.
+fn guarded(
+    root: &Path,
+    staged: &[String],
+    not_asked: &std::collections::HashSet<String>,
+    pressed: bool,
+) -> (Vec<HeldFile>, Vec<(String, &'static str)>) {
+    let (mut flagged, mut skipped) = (Vec::new(), Vec::new());
+    if staged.is_empty() {
+        return (flagged, skipped);
+    }
+    // A path the save DELETES carries no content to disclose, and has no staged blob to read:
+    // asked for one, the guard below would refuse every save that removes a memory — which is
+    // what going LOCAL does to a workspace's (charter-app#301).
+    let deleted: std::collections::HashSet<String> = git::run(
+        root,
+        &[
+            "diff",
+            "--cached",
+            "--name-only",
+            "-z",
+            "--no-renames",
+            "--diff-filter=D",
+        ],
+        git::READ,
+    )
+    .map(|r| {
+        r.out
+            .split('\0')
+            .filter(|l| !l.trim().is_empty())
+            .map(str::to_string)
+            .collect()
+    })
+    .unwrap_or_default();
+    // The person's press is the window's Save button and nothing else: a command can be a chat's,
+    // and auto-save is nobody's. Deleting the allowlist changes it too.
+    let allowlist_is_theirs = pressed
+        || !staged
+            .iter()
+            .any(|path| crate::scanallow::is_the_file(path))
+        || allowlist_only_moved(root);
+    let mut to_read: Vec<&String> = Vec::new();
+    for path in staged.iter().filter(|path| !not_asked.contains(*path)) {
+        if !allowlist_is_theirs && crate::scanallow::is_the_file(path) {
+            flagged.push(HeldFile::whole(path, HeldFor::Allowlist));
+            continue;
+        }
+        if deleted.contains(path) {
+            continue;
+        }
+        // What is committed for a link outside memory and refs is the link, a path and no
+        // text of its target, and a directory is a nested repository's gitlink, a commit id:
+        // neither has a blob of text to scan. A memory or ref link goes on to be held back.
+        if !memory_or_ref(path)
+            && std::fs::symlink_metadata(root.join(path))
+                .is_ok_and(|found| found.file_type().is_symlink() || found.is_dir())
+        {
+            continue;
+        }
+        if let Some(why) = not_read(root, path) {
+            flagged.push(HeldFile::whole(path, why));
+            continue;
+        }
+        to_read.push(path);
+    }
+    // Read once, and only for a save that found something.
+    let allowlist = std::cell::OnceCell::new();
+    for (path, blob) in to_read.iter().zip(staged_blobs(root, &to_read)) {
+        // A row purlis could not read what is staged for is not one it commits unexamined.
+        //
+        // **No test reaches this, and that is measured rather than assumed**: a sha that is not
+        // in the object store does not survive the staging before it, and what is left is a `git
+        // show` that fails for a reason a fixture cannot manufacture (a corrupt object store, the
+        // deadline, git gone from PATH mid-command). Deleting it therefore turns nothing red.
+        let Some(blob) = blob else {
+            flagged.push(HeldFile::whole(path, HeldFor::Unreadable));
+            continue;
+        };
+        let text = match text_in(path, &blob) {
+            Ok(text) => text,
+            Err(why) => {
+                skipped.push(((*path).clone(), why));
+                continue;
+            }
+        };
+        let found = secrets_in(path, &text);
+        if !found.is_empty() {
+            let allowlist = allowlist.get_or_init(|| crate::diffscan::allowlist_at_head(root));
+            flagged.extend(HeldFile::of(path, &not_allowed(allowlist, path, &found)));
+        }
+    }
+    (flagged, skipped)
+}
+
+/// A save with nothing to commit: the tree is clean, or every change in it is held back
+/// ([`Attempt::held`]). It never makes an empty commit, and still carries on commits this machine
+/// has not saved yet.
+fn nothing_to_commit(
+    request: &Request,
+    plane: &crate::planesave::Plane,
+    sign: bool,
+    caller: &forge::Caller,
+    attempt: &mut Attempt,
+    say: Sink,
+) -> u8 {
+    let root = request.root;
+    // Commits a save of an explicit pushing mode left behind — pushed at quit past its bound, or
+    // made by an agent with plain git — are carried on by the next save, which is what a
+    // launch's save is for (ADR 0051). A plane that names no mode keeps `charter save`'s
+    // recorded answer.
+    // In a request mode, a known PR is settled by any save, so a clean `charter save` is how a
+    // plane with auto-save off moves onto its merged PR.
+    let pr_known = plane
+        .mode
+        .value
+        .is_some_and(crate::planesave::Mode::opens_a_pr)
+        && prsave::knows_a_pr(root);
+    // The person's own press in the window carries a mode-less plane's commits too.
+    let pressed = caller.surface() == forge::backend::Surface::Window;
+    let unpushed = unpushed(root, plane, pressed);
+    if !request.no_push && (unpushed.is_some() || pr_known) {
+        say(Say::Info(match unpushed {
+            Some(n) => format!(
+                "Nothing new to commit — carrying on {} this machine has not saved yet.",
+                counted(n, "commit", "commits")
+            )
+            .into(),
+            None => format!(
+                "Nothing new to commit — asking after the open {}.",
+                forge::request_words_of(root, root).request_noun()
+            )
+            .into(),
+        }));
+        attempt.outcome = "committed";
+        attempt.commit = git::run(root, &["rev-parse", "HEAD"], git::READ)
+            .ok()
+            .map(|r| r.line().trim().to_string())
+            .filter(|sha| !sha.is_empty());
+        return carry(request, plane, sign, caller, attempt, say);
+    }
+    if let Some(held) = attempt.held.as_deref().and_then(blockedby::said) {
+        say(Say::Fail(
+            format!("Nothing was saved: {HELD_BACK}, {held}.").into(),
+        ));
+        // Not a failure, and said apart from one: the save did all it may.
+        attempt.outcome = "held";
+        attempt.detail = HELD_BACK.into();
+        return 1;
+    }
+    attempt.outcome = "skipped";
+    say(Say::Info(
+        "Nothing to save — the control-plane working tree is clean.".into(),
+    ));
+    0
 }
 
 /// How many commits a clean plane has that its mode would still push: `None` unless the plane
@@ -4388,7 +4667,7 @@ pub use merging::{MergeState, Merging, Seen, changed_since};
 pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
-pub use blockedby::{SecretAt, file_of as blocked_file};
+pub use blockedby::{Finding, HeldFile, Reason as HeldFor, file_of as blocked_file};
 
 #[cfg(test)]
 mod tests;

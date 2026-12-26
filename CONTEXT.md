@@ -1934,6 +1934,26 @@ _Avoid_: purlis-dark, purlis-light (those are old ids), legacy theme, old theme
 Taking what changed in the plane or a repo as far as its mode allows: commit, push, PR, merge.
 _Avoid_: sync (that word is `purlis sync`'s), commit (a save may be more than one), publish
 
+**Held back**:
+Of a changed file: left on disk as it is and out of the save, which commits the rest (ADR 0141).
+A file is held back for a value that looks like a secret, for being a link in memory or leading out
+of the project, for being unreadable, or for being a change to the **Allowlist** that the person
+did not press Save on. The window names each one with its reason and its way out. In code, a file
+held back is a `HeldFile`, and what is changed and held is the standing's; _the standing_ is a word
+of the code and never of the window.
+_Avoid_: hold, on hold (a hold is a chat's sandbox's), blocked (that is a save that cannot go on),
+skipped, quarantined
+
+**Definite / Guess**:
+How sure the scan is of a value. _Definite_ is a key's own format, such as a forge's token or a
+private key. A _guess_ is a name and a value, such as `password: …`.
+_Avoid_: certain, probable, high or low confidence, severity
+
+**Not a secret**:
+The person's answer to a held value: it is let through in that one file, by an entry in the
+**Allowlist** that purlis commits as the person's own act. Never a chat's.
+_Avoid_: ignore, dismiss, false positive, whitelist
+
 **Sync**:
 Fetching every clone in a workspace and fast-forwarding the ones that hold no work:
 `purlis sync`, and _Sync repos_ in the window. Nothing else is called Sync: not a save, not
@@ -1991,9 +2011,11 @@ and personal data, and refused with each finding masked. `purlis scan` runs it o
 staged. Part of Workspace, as a check on a repo's save (ADR 0074).
 _Avoid_: secret scan (that is the plane save's), leak check
 
-**Allowlist** (of the commit scan):
-A repo's `.charter-scan-allow.toml`: the findings the commit scan lets through, each entry with
-its reason, committed by the operator and read as it is at `HEAD`. A setting of a repo.
+**Allowlist** (of the scans):
+A repo's `.purlis-scan-allow.toml`, or `.charter-scan-allow.toml` where it was made under that name:
+the findings every scan lets through (the commit scan, a push's and the plane save's), each entry
+with its reason, committed by the person and read as it is at `HEAD`; a chat's own push reads the
+remote's copy. Only the person's press or their own commit changes it. A setting of a repo.
 _Avoid_: ignore list, exceptions, whitelist
 
 **Shared / Local** (settings):

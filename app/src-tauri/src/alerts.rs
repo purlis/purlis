@@ -185,18 +185,39 @@ fn beside_the_indicator(alert: &alerts::Alert) -> Option<alerts::Alert> {
 /// caught is said at once: that save never goes through without somebody.
 const BLOCKED_FOR: f64 = 600.0;
 
-/// The Inbox's alert for a plane whose save is blocked, once it has been for [`BLOCKED_FOR`] —
-/// or at once for a secret. The app's alone, not the core's: the terminal status line reads the
-/// core's alerts, and the Saving view is where this one is resolved.
+/// The Inbox's alert for a plane whose save is blocked, once it has been for [`BLOCKED_FOR`], or
+/// at once for a file the save holds back for a definite secret (ADR 0141). The app's alone,
+/// not the core's: the terminal status line reads the core's alerts, and the Saving view is where
+/// this one is resolved.
 fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
     use purlis_core::planegit;
     // At once from the last standing while a newer one is read (H6c): the alerts never wait on
     // a busy plane's recomputation.
     let standing = planegit::kept_standing(root);
-    // A secret is said at once: that save never goes through without somebody. And said with
+    let row = |detail: String| AlertRow {
+        severity: "bad".to_owned(),
+        subject: "save".to_owned(),
+        detail,
+        workspaces: Vec::new(),
+        since: None,
+        way: AlertWay::Saving,
+    };
+    // A held secret is said at once: that file is never saved without somebody. And said with
     // the file and line it is in, so the Notice names what to mend.
-    let secret = standing.blocked.as_deref()? == planegit::SECRET_REFUSED;
-    let why = standing.blocked_said()?;
+    let held = standing
+        .held
+        .iter()
+        .any(|one| {
+            one.surest().is_some_and(|found| {
+                found.certainty == purlis_core::secretshape::Certainty::Definite
+            })
+        })
+        .then(|| standing.held_said())
+        .flatten()
+        .map(|held| row(format!("the plane's save holds back {held}")));
+    let Some(why) = standing.blocked.as_deref() else {
+        return held;
+    };
     // Otherwise from when the cause began, read from the cause itself: the push record for a
     // conflict or a stranded push, the journal line that recorded a branch mismatch. No cause
     // with a time, no alert — never a clock that restarts on every look.
@@ -208,17 +229,10 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
             .filter(|line| line["outcome"] == "blocked")
             .and_then(|line| line["at"].as_f64())
     };
-    if !secret && since.is_none_or(|since| now - since < BLOCKED_FOR) {
-        return None;
+    if since.is_none_or(|since| now - since < BLOCKED_FOR) {
+        return held;
     }
-    Some(AlertRow {
-        severity: "bad".to_owned(),
-        subject: "save".to_owned(),
-        detail: format!("the plane's save is blocked: {why}"),
-        workspaces: Vec::new(),
-        since: None,
-        way: AlertWay::Saving,
-    })
+    Some(row(format!("the plane's save is blocked: {why}")))
 }
 
 /// What a red request's alert is about: its subject in the Inbox, and the kind the docs name

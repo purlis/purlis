@@ -292,14 +292,14 @@ fn blocked_plane(detail: &str, at: f64) -> tempfile::TempDir {
 }
 
 #[test]
-fn a_save_blocked_by_a_secret_is_said_at_once() {
-    let dir = blocked_plane(purlis_core::planegit::SECRET_REFUSED, now());
+fn a_file_held_back_for_a_secret_is_said_at_once() {
+    let dir = blocked_plane("an earlier save's", now());
     let memory = dir.path().join("personas/steward/memory");
     std::fs::create_dir_all(&memory).unwrap();
     std::fs::write(
         memory.join("m.md"),
         // Split, so the commit scan reads no whole token in this file; the value is the same.
-        concat!("token: ghp", "_0123456789abcdefghijklmnopqrstuvwxyz\n"),
+        concat!("use ghp", "_0123456789abcdefghijklmnopqrstuvwxyz\n"),
     )
     .unwrap();
     let row = save_blocked(dir.path(), now()).expect("said at once");

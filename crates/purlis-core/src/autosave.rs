@@ -164,7 +164,9 @@ pub enum AtQuit {
     /// Committed, and the push had not finished within the bound. The launch after this one
     /// pushes what is left ([`on`] and [`worth_saving`] still say so then).
     CommittedPushStillRunning,
-    /// The commit itself was refused — a secret, a signer — and is in the journal.
+    /// Every changed file is held back (ADR 0141): the save did all it may, and nothing failed.
+    Held,
+    /// The commit itself was refused — a signer, git's own lock — and is in the journal.
     Refused,
 }
 
@@ -199,7 +201,12 @@ pub fn at_quit(root: &std::path::Path, bound: Duration) -> AtQuit {
             &mut |_| {},
         );
         if code != 0 {
-            return AtQuit::Refused;
+            let after = crate::planegit::standing(root);
+            return if after.changed.is_empty() && !after.held.is_empty() {
+                AtQuit::Held
+            } else {
+                AtQuit::Refused
+            };
         }
     }
     if !crate::planegit::standing(root).pushes {

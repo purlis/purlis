@@ -737,9 +737,13 @@ fn settled_tree(
         if left.marked.contains(path) || resolving.by_hand.contains(path) || resolving.keyed(path) {
             continue;
         }
-        if staged_text(folder, path).is_some_and(|text| markers_in(&text)) {
+        let Some(text) = staged_text(folder, path) else {
+            continue;
+        };
+        if markers_in(&text) {
             return Err(Settled::Refused(said_markers(path, "is staged with")));
         }
+        holds_no_secret(root, resolving, path, &text)?;
     }
     // Only the files in conflict change: everything else is as the folder was cut.
     let changed = paths_listed(
@@ -773,6 +777,7 @@ fn settled_tree(
         if markers_in(&bytes) {
             return Err(Settled::Refused(said_markers(path, "still has")));
         }
+        holds_no_secret(root, resolving, path, &bytes)?;
         rows.push(ondisk::Row {
             path: path.clone(),
             from: ondisk::Source::File {
@@ -796,6 +801,7 @@ fn settled_tree(
             .collect();
         let text = settings_chosen(root, &resolving.ours, &resolving.theirs, file, &theirs_for)
             .map_err(|why| Settled::Refused(format!("`{file}` could not be settled: {why}.")))?;
+        holds_no_secret(root, resolving, file, text.as_bytes())?;
         staged_as(folder, file, &text).map_err(|why| {
             Settled::Refused(format!(
                 "`{file}` could not be staged: {}",
@@ -836,6 +842,62 @@ fn settled_tree(
         })?;
     }
     written_tree(folder)
+}
+
+/// **The save's scan over a settled file** (ADR 0141): refused, with the file and line named, where
+/// `bytes` at `path` hold what looks like a secret. Continue commits what the folder holds, as a
+/// save commits what the project does, so both ask one question.
+///
+/// The allowlist is the one the two sides' committed entries merged to, as the folder was cut,
+/// never one written in the folder since. A value the remote's side has in the same file is not
+/// asked about: this commit does not publish it.
+fn holds_no_secret(
+    root: &Path,
+    resolving: &Resolving,
+    path: &str,
+    bytes: &[u8],
+) -> Result<(), Settled> {
+    if crate::scanallow::is_the_file(path) {
+        return Err(Settled::Refused(format!(
+            "`{path}` is the scan's allowlist, which is never settled by hand. Abort and Resolve \
+             again: purlis merges its entries."
+        )));
+    }
+    let Ok(text) = super::text_in(path, bytes) else {
+        return Ok(());
+    };
+    let found = super::secrets_in(path, &text);
+    if found.is_empty() {
+        return Ok(());
+    }
+    let allowlist = crate::diffscan::allowlist_in(root, &resolving.tree);
+    let theirs = super::raw(
+        root,
+        &["cat-file", "blob", &format!("{}:{path}", resolving.theirs)],
+    )
+    .and_then(|bytes| {
+        super::text_in(path, &bytes)
+            .ok()
+            .map(|text| super::secrets_in(path, &text))
+    })
+    .unwrap_or_default();
+    let judged = super::not_allowed(&allowlist, path, &found);
+    let Some(one) = judged.into_iter().find(|one| {
+        !theirs
+            .iter()
+            .any(|known| known.fingerprint == one.fingerprint)
+    }) else {
+        return Ok(());
+    };
+    let at = one
+        .line
+        .map(|line| format!(", line {line}"))
+        .unwrap_or_default();
+    Err(Settled::Refused(format!(
+        "`{path}`{at}, looks like it holds a secret ({}). Take the value out in the resolve \
+         folder, then Continue.",
+        one.kind
+    )))
 }
 
 /// **The settled files staged as the bytes that were checked**, as a save stages ([`ondisk`]):

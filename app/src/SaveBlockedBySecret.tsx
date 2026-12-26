@@ -2,21 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useState } from "react";
-import { commands, type PlaneId, type SecretAt } from "./bindings";
+import { commands, type PlaneId, type SecretAt, type SecretFound } from "./bindings";
 import { Notice } from "./Notice";
 import { showSettingsLink } from "./settings/show";
 import { CHOOSE_EDITOR, NO_EDITOR, yourEditor } from "./yourEditor";
 
-/** How many findings get a Notice each; the rest are counted in one line under them. */
-export const SHOWN_FINDINGS = 5;
-
 /**
- * **Where a save is blocked by what looks like a credential, and the ways out** (ADR 0051).
+ * **The files a save holds back, and the ways out** (ADR 0141).
  *
- * The title bar and the Inbox said only that a staged file held a secret-shaped value, with a
- * link to this view, and this view said no more: the person had to ask a chat which file it
- * was. So each finding is a Notice here: the file, the line, the kind of value the save read
- * there, and what it matched with the value hidden. Never the value: the core sends none.
+ * The save commits everything else, so each held file is a Notice here, whatever stage the save is
+ * at: the file, and for every value in it that looks like a secret its line, its kind and what was
+ * matched with the value hidden, or else why the file is held back. Never the value: the core
+ * sends none.
  *
  * - **Open the file** starts the person's editor on the file at that line. The core opens only
  *   a file its own reading of the project names, at the line it read, whatever this window
@@ -29,11 +26,14 @@ export const SHOWN_FINDINGS = 5;
 export function SaveBlockedBySecret({
   plane,
   secrets,
+  updatesWait,
   busy,
   onSaveAgain,
 }: {
   plane: PlaneId;
   secrets: readonly SecretAt[];
+  /** Whether the project has a remote whose changes wait while a file is not saved. */
+  updatesWait: boolean;
   /** While a save runs: Save again says it is busy and a press sends nothing. */
   busy: boolean;
   onSaveAgain: () => void;
@@ -54,18 +54,16 @@ export function SaveBlockedBySecret({
       })
       .catch((err: unknown) => setSaid({ path: one.path, trouble: String(err) }));
   };
-  const shown = secrets.slice(0, SHOWN_FINDINGS);
-  const more = secrets.length - shown.length;
   return (
     <>
-      {shown.map((one) => {
+      {secrets.map((one) => {
         const trouble = said?.path === one.path ? said.trouble : undefined;
         return (
           <Notice
             key={one.path}
             cause={`save-blocked-secret:${one.path}`}
             tone="trouble"
-            label={`The save is blocked in ${one.path}`}
+            label={`The save holds back ${one.path}`}
             fixes={[
               { label: "Open the file", onPress: () => open(one) },
               { label: "Save again", onPress: onSaveAgain, busy },
@@ -80,25 +78,49 @@ export function SaveBlockedBySecret({
                 : undefined
             }
           >
-            {whereAndWhy(one)} If it is a credential, keep it in a vault and name the vault entry
-            here. If it is not, reword the line. Then save again.
+            {whereAndWhy(one)} It stays on disk, and is not saved. {wayOut(one)}
+            {one.was !== null && ` Until then it stays saved as ${one.was}.`}
+            {updatesWait && " purlis brings in no updates by itself until it is settled."}
             {trouble !== undefined && ` ${trouble}`}
           </Notice>
         );
       })}
-      {more > 0 && (
-        <p className="saving-note">
-          {`And ${more} more ${more === 1 ? "file" : "files"} the save is blocked in: each is named here once the ones above are settled.`}
-        </p>
-      )}
     </>
   );
 }
 
-/** "notes/a.md, line 5: a credential assignment (token = ********)." */
+/** Whether a held file has a value that is certainly a credential, which the marks draw red. */
+export function holdsDefinite(secrets: readonly SecretAt[] | null | undefined): boolean {
+  return (secrets ?? []).some((one) =>
+    one.findings.some((found) => found.certainty === "definite"),
+  );
+}
+
+/** "notes/a.md, line 5: credential assignment (token = ********)", and each other value after it. */
 export function whereAndWhy(one: SecretAt): string {
-  const where =
-    one.line == null ? `${one.path}, read through its escapes` : `${one.path}, line ${one.line}`;
-  const matched = one.shown == null ? "" : ` (${one.shown})`;
-  return `${where}: ${one.kind}${matched}.`;
+  if (one.findings.length === 0) return `${one.path}: ${one.why}.`;
+  const [first, ...others] = one.findings;
+  return `${[`${one.path}, ${foundAt(first)}`, ...others.map(foundAt)].join("; ")}.`;
+}
+
+function foundAt(found: SecretFound): string {
+  const where = found.line === null ? "read through its escapes" : `line ${found.line}`;
+  const matched = found.shown === null ? "" : ` (${found.shown})`;
+  return `${where}: ${found.kind}${matched}`;
+}
+
+/** What settles a held file, by why it is held back. */
+function wayOut(one: SecretAt): string {
+  switch (one.reason) {
+    case "value":
+      return "If it is a credential, keep it in a vault and name the vault entry here. If it is not, reword the line. Then save again.";
+    case "allowlist":
+      return "Read the change, then save it yourself, or undo it.";
+    case "link":
+      return "Put the file itself there in place of the link, then save again.";
+    case "outside":
+      return "Move it into the project, then save again.";
+    default:
+      return "Make it plain text or remove it, then save again.";
+  }
 }

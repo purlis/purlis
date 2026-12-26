@@ -1424,7 +1424,54 @@ fn every_hit(text: &str) -> Vec<EveryHit> {
             key: None,
         },
     }));
+    vendor_hits(text, &mut out);
     out
+}
+
+/// Adds to `out` each vendor shape ([`GITLEAKS`]) in `text` that no key's own rule names already:
+/// a save holds back whatever its own push would refuse (ADR 0141). A line is asked only the rules
+/// whose marker it holds ([`vendor_keywords`]).
+fn vendor_hits(text: &str, out: &mut Vec<EveryHit>) {
+    let (keywords, rule_of) = vendor_keywords();
+    if !keywords.is_match(text) {
+        return;
+    }
+    let known = out.len();
+    let mut start = 0;
+    for line in text.split_inclusive('\n') {
+        let mut rules: Vec<usize> = keywords
+            .matches(line)
+            .iter()
+            .map(|keyword| rule_of[keyword])
+            .collect();
+        rules.sort_unstable();
+        rules.dedup();
+        for rule in rules {
+            let (id, label, rx) = &gitleaks()[rule];
+            for caps in rx.captures_iter(line) {
+                let hit = the_finding(&caps);
+                let span = start + hit.start()..start + hit.end();
+                let named = out[..known].iter().any(|one| {
+                    one.rule != Rule::Assignment.id()
+                        && one.hit.span.start < span.end
+                        && span.start < one.hit.span.end
+                });
+                if !named {
+                    out.push(EveryHit {
+                        rule: id,
+                        certainty: Certainty::Definite,
+                        value: text[span.clone()].to_owned(),
+                        hit: Hit {
+                            label,
+                            span,
+                            key: None,
+                        },
+                    });
+                }
+            }
+        }
+        start += line.len();
+    }
 }
 
 /// [`every_hit`] of a reading that joins lines, as [`joined_kind`] reads one: an assignment only
@@ -1455,6 +1502,7 @@ fn every_joined_hit(read: &str) -> Vec<EveryHit> {
             key: None,
         },
     }));
+    vendor_hits(read, &mut out);
     out
 }
 
@@ -6728,6 +6776,25 @@ mod wider_rule_tests {
                 "vault-token",
             ),
         ]
+    }
+
+    /// A save holds back what its own push would refuse (ADR 0141): each credential rule's example
+    /// is a definite finding of the scan a save asks.
+    #[test]
+    fn a_save_finds_every_credential_the_push_scan_does() {
+        for (gitleaks, example, rule) in anchored() {
+            let text = format!("# a note\n\nvalue = \"{example}\"\n");
+            let found = sightings(None, &text);
+            assert!(
+                found.iter().any(|one| one.rule == rule
+                    && one.line == Some(3)
+                    && one.certainty == Certainty::Definite),
+                "{gitleaks} was not found by {rule}: {:?}",
+                found.iter().map(|one| one.rule).collect::<Vec<_>>()
+            );
+        }
+        let address = ["ada", "@", "lovelace.dev"].concat();
+        assert!(sightings(None, &format!("write to {address}\n")).is_empty());
     }
 
     #[test]
