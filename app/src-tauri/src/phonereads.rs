@@ -1392,13 +1392,16 @@ mod tests {
         assert_eq!(report(), shown);
     }
 
-    /// Chat `id` closed in the project, and went on from the chat `from`.
+    /// Chat `id` closed in the project, and went on from the chat `from`. Each has a number of its
+    /// own, as the store keeps one chat of a number.
     fn closed_before(held: &Held, id: &str, from: Option<&str>) {
+        let before = purlis_core::chatrecords::every(held.root()).len();
+        let number = 900 + u32::try_from(before).expect("few closed");
         let time = "2026-12-20T09:00:00Z".to_owned();
         let closed = purlis_core::chatrecords::ChatRecord {
-            number: 900,
+            number,
             id: id.to_owned(),
-            title: "steward 900".to_owned(),
+            title: format!("steward {number}"),
             started: time.clone(),
             ended: time,
             started_by: purlis_core::chatrecords::StartedBy::Person,
@@ -1406,8 +1409,8 @@ mod tests {
             earlier: Vec::new(),
             chat: Some(purlis_core::reopen::Chat {
                 program: "claude".to_owned(),
-                name: "steward 900".to_owned(),
-                number: Some(900),
+                name: format!("steward {number}"),
+                number: Some(number),
                 identity: purlis_core::reopen::Identity {
                     id: Some(id.to_owned()),
                     resumed_from: from.map(str::to_owned),
@@ -1418,6 +1421,7 @@ mod tests {
         };
         purlis_core::chatrecords::keep(held.root(), &closed).expect("it is kept");
         let kept = purlis_core::chatrecords::every(held.root());
+        assert_eq!(kept.len(), before + 1, "those kept before it are too");
         let kept = purlis_core::chatrecords::of_id(&kept, id).and_then(|one| one.chat.clone());
         let kept = kept.expect("it is read back");
         assert_eq!(kept.identity.resumed_from.as_deref(), from);
