@@ -1853,6 +1853,11 @@ impl Ledger {
         self.last_said(chat)
     }
 
+    /// [`Self::last_said`], and whether this process heard it.
+    pub fn last_said_and_heard_here(&mut self, chat: u32) -> Option<(&str, bool)> {
+        self.last_said(chat).map(|said| (said, false))
+    }
+
     /// **Whether this process heard what chat `chat` said last** from its harness (#10390), as it hears
     /// a conversation: false for words an earlier one heard ([`Self::said_again`]).
     pub fn heard_here(&self, chat: u32) -> bool {

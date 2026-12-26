@@ -3542,6 +3542,18 @@ fn words_a_board_from_the_session_host_handed_back_are_never_what_a_phone_may_re
     assert_eq!(ledger.last_said_since(7, started), None);
 }
 
+#[test]
+fn what_a_chat_said_last_comes_with_whether_this_process_heard_it() {
+    let mut ledger = Ledger::default();
+    assert_eq!(ledger.last_said_and_heard_here(7), None);
+    ledger.said_again(7, vec!["An earlier process heard this.".to_owned()]);
+    let before = ledger.last_said_and_heard_here(7);
+    assert_eq!(before, Some(("An earlier process heard this.", false)));
+    ledger.said_last(7, "This one heard this.".to_owned());
+    let since = ledger.last_said_and_heard_here(7);
+    assert_eq!(since, Some(("This one heard this.", true)));
+}
+
 // ---- the person's answer to an Ask (#10092) ----
 
 fn browser_answered(answer: crate::askoutcome::Answer) -> crate::askoutcome::Outcome {

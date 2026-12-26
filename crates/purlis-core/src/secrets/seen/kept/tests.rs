@@ -674,6 +674,27 @@ fn an_older_file_is_taken_as_empty_where_the_item_holds_the_epoch_it_names() {
 }
 
 #[test]
+fn a_file_without_its_mark_is_taken_as_empty_once_a_value_was_learned_since() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let mark = dir.path().join(UNWRITTEN);
+    let mut kept = keyring.read_with_all_known(dir.path());
+    assert!(kept.remember("a-value-of-the-last-write-4x"));
+    writes(&mut kept);
+    assert!(finds(
+        &keyring.read(dir.path()),
+        "a-value-of-the-last-write-4x"
+    ));
+    assert!(kept.remember("a-value-learned-since-4y"));
+    assert!(mark.exists());
+
+    std::fs::remove_file(&mark).unwrap();
+
+    let read = keyring.read(dir.path());
+    assert!(!finds(&read, "a-value-of-the-last-write-4x"));
+    assert_eq!(read.unknown_before, Some(STARTED));
+}
+
+#[test]
 fn the_keyrings_item_is_made_once_and_then_changed_in_its_place() {
     let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
     let mut kept = keyring.read_with_all_known(dir.path());
@@ -785,6 +806,31 @@ fn a_chat_taken_back_is_from_before_whatever_time_its_id_has() {
     taken_back(&id_at(new));
     assert_eq!(began(&id_at(old)), Some(0));
     assert_eq!(began(&id_at(new)), Some(new));
+}
+
+#[test]
+fn a_chat_is_from_before_unless_the_app_saw_it_begin_whatever_time_its_id_has() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let id_at = |ms| ulid::Ulid::from_parts(ms, 7).to_string();
+    let dir = tempfile::tempdir().unwrap();
+    // There is no file, so what came before this start is unknown.
+    let started = starts(dir.path());
+    assert_eq!(unknown_before(), Some(started));
+    // Made as the clock ran ahead, and put back only by a later start.
+    let ahead = id_at(started + 60_000);
+    let new = id_at(started + 60_001);
+    began_here(&new);
+
+    quits();
+    starts(dir.path());
+    taken_back(&ahead);
+    taken_back(&new);
+
+    assert_eq!(unknown_before(), Some(started), "the file is whole");
+    assert_eq!(began(&new), Some(started + 60_001));
+    assert_eq!(began(&ahead), Some(0));
 }
 
 #[test]
