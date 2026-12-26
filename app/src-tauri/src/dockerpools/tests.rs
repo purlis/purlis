@@ -1038,7 +1038,8 @@ fn a_sign_out_line_ends_the_notice_to_sign_in_again() {
     line().expect_err("no line for a runner whose version cannot be read");
     assert_eq!(named().unwrap(), ["claude", "spare"], "no line was ready");
 
-    let ours = format!("purlis {}\n", crate::runnerlinks::desktop_version());
+    let ours = crate::runnerlinks::desktop_version();
+    let ours = format!("purlis {ours} (release profile)\n");
     std::fs::write(config.path().join("version"), ours).unwrap();
     let line = line().unwrap();
     assert!(line.contains("sign-out"), "{line}");
