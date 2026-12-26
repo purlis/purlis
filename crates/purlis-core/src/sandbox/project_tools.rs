@@ -53,8 +53,8 @@ pub const CONFIG: &str = "config";
 
 /// The files that declare a project's tools, by the name mise reads each under: these and no other
 /// ([`ProjectTools::of`]), since a chat writes none of them ([`super::PLANTED`]). In the order
-/// mise ranks its own, the last the strongest. Not `.config/mise/config.toml`: a chat may not write
-/// it, but may move a folder that holds a `mise` to `.config`.
+/// mise ranks its own, the last the strongest. mise's other names are held from a chat too
+/// ([`super::MISE_CONFIGS`]), and a project that declares its tools in one is not read here.
 pub const DECLARING: [&str; 4] = ["mise.toml", ".mise.toml", "mise.local.toml", TOOL_VERSIONS];
 
 /// The one of [`DECLARING`] that is no TOML: asdf's, a tool and its version a line.
@@ -720,7 +720,9 @@ fn told(ours: &Path, root: &Path, dir: &Path) -> Vec<(String, String)> {
         // only inside its sandbox, as its other code does.
         ("MISE_TRUSTED_CONFIG_PATHS", root.clone()),
     ];
-    // And none above the project is looked for.
+    // And none above the project is looked for. The folder a ceiling names is not searched itself,
+    // as with git's `GIT_CEILING_DIRECTORIES` (<https://mise.jdx.dev/configuration/settings.html>,
+    // `ceiling_paths`), so it is the one above: the project's own files are read (#10543).
     env.extend(
         root.parent()
             .map(|above| ("MISE_CEILING_PATHS", above.to_path_buf())),

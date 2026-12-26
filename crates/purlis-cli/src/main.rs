@@ -2948,7 +2948,7 @@ fn tell_the_host_about_the_tool_call(
 /// A block that is the chat's own to retry (#3861,
 /// [`purlis_core::sandboxblock::its_own_to_retry`]) is sent for the record too, and raises no
 /// Notice there; it is answered apart, as the shape the chat retries in, whether or not the app
-/// took it.
+/// took it. So is a refused file that mise reads ([`hooks::refused_a_mise_config`], #10543).
 #[cfg(unix)]
 fn tell_the_host_about_blocks(word: &str, payload: &str) -> hooks::Blocked {
     use std::io::Write as _;
@@ -2968,6 +2968,7 @@ fn tell_the_host_about_blocks(word: &str, payload: &str) -> hooks::Blocked {
     let data: serde_json::Value = serde_json::from_str(payload).unwrap_or_default();
     let token = hookwire::ChatToken::from_env();
     let harness = hookwire::chat_harness(&purlis_core::envvar::var);
+    taken.mise_config = hooks::refused_a_mise_config(&data, &purlis_core::envvar::var);
     // A tool that ran nothing (a read of a background command's output): a quiet line (#1884).
     let read_back = purlis_core::sandboxblock::read_back(&data);
     let chat_dir = hooks::chat_dir(&purlis_core::envvar::var);

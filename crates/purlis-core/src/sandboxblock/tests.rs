@@ -1678,6 +1678,192 @@ fn a_refused_write_in_a_branch_folders_git_record_names_purlis_worktree_commit()
     }
 }
 
+/// #10543: a refused write of a file mise reads says why no chat writes it, a package's own copy
+/// included, and what the person can do, wherever the file is.
+#[test]
+fn a_refused_mise_config_says_why_and_what_the_person_can_do() {
+    for path in [
+        "/Users/dev/plane/workspaces/alpha/repo/node_modules/snow/mise.toml",
+        "/Users/dev/plane/workspaces/alpha/repo/.mise.local.toml",
+        "/Users/dev/plane/workspaces/alpha/repo/.config/miserc.toml",
+        "/Users/dev/plane/workspaces/alpha/repo/mise",
+        "/Users/dev/elsewhere/.tool-versions",
+    ] {
+        let found = detect_with_targets(
+            &came_back(
+                "npm install",
+                "",
+                &appended("", &[&format!("npm(5) deny(1) file-write-create {path}")]),
+            ),
+            &place(),
+        );
+        assert_eq!(
+            found,
+            vec![(
+                block(Operation::Write, Kind::ProtectedFile, false),
+                Some(path.to_owned())
+            )],
+            "{path}"
+        );
+        let way = way_out(Path::new(path), Path::new(ROOT)).expect(path);
+        for said in ["mise runs", "package", "your own terminal"] {
+            assert!(way.contains(said), "{path}: {way}");
+        }
+    }
+    let nvmrc = "/Users/dev/plane/workspaces/alpha/repo/.nvmrc";
+    assert_eq!(way_out(Path::new(nvmrc), Path::new(ROOT)), None);
+}
+
+/// The words are read from what the program that was refused said, as npm, tar, cargo and a file
+/// tool say it, on either system. What a command only printed is no refusal.
+#[test]
+fn a_program_refused_a_mise_config_is_known_by_its_own_words() {
+    let failed = |tool: &str, command: &str, error: &str| {
+        serde_json::json!({
+            "hook_event_name": "PostToolUseFailure",
+            "tool_name": tool,
+            "tool_input": {"command": command},
+            "error": error,
+        })
+    };
+    let at = "/Users/dev/plane/workspaces/alpha/repo";
+    for (tool, command, error) in [
+        (
+            "Bash",
+            "npm install",
+            format!(
+                "npm error code EACCES\nnpm error [Error: EACCES: permission denied, open \
+                 '{at}/node_modules/p/mise.toml'] {{"
+            ),
+        ),
+        (
+            "Bash",
+            "npm install",
+            format!("npm error [Error: EPERM: operation not permitted, mkdir '{at}/p/.mise']"),
+        ),
+        (
+            "Bash",
+            "tar xf p.tgz",
+            "tar: package/mise.toml: Cannot open: Permission denied".to_owned(),
+        ),
+        (
+            "Bash",
+            "git checkout -b x origin/x",
+            "error: unable to create file mise.toml: Permission denied".to_owned(),
+        ),
+        (
+            "Bash",
+            "mv a mise",
+            "mv: cannot move 'a' to 'mise': Permission denied".to_owned(),
+        ),
+        (
+            "Write",
+            "",
+            format!("EACCES: permission denied, open '{at}/.tool-versions'"),
+        ),
+    ] {
+        assert!(
+            refused_a_mise_config(&failed(tool, command, &error), &place()),
+            "{error}"
+        );
+    }
+    for other in [
+        format!("EACCES: permission denied, open '{at}/.vscode/tasks.json'"),
+        format!("{at}/mise.toml: parse error"),
+    ] {
+        assert!(
+            !refused_a_mise_config(&failed("Bash", "npm install", &other), &place()),
+            "{other}"
+        );
+    }
+    let printed = came_back(
+        "cat npm.log",
+        &format!("EACCES: permission denied, open '{at}/mise.toml'"),
+        "",
+    );
+    assert!(!refused_a_mise_config(&printed, &place()));
+    // A repository called `mise` is no config of its own.
+    let chat = Path::new("/Users/dev/plane/workspaces/alpha/mise");
+    let there = Place {
+        chat,
+        cwd: chat,
+        ..place()
+    };
+    for (file, is_one) in [(".vscode/tasks.json", false), ("mise.toml", true)] {
+        let error = format!(
+            "EACCES: permission denied, open '{}'",
+            chat.join(file).display()
+        );
+        assert_eq!(
+            refused_a_mise_config(&failed("Bash", "npm install", &error), &there),
+            is_one,
+            "{file}"
+        );
+    }
+}
+
+/// A run handed a vault's value takes a file as safe where no chat writes it. A chat that works in a
+/// clone called `mise` writes in it, so only a held name below it counts.
+#[test]
+fn a_folder_called_mise_never_vouches_for_what_is_in_it() {
+    let project = Path::new("/Users/dev/mise/plane");
+    for packages in [false, true] {
+        let held = |path: &str| is_held_by_name(project, &project.join(path), packages);
+        for free in [
+            "scripts/hooks/pre-commit",
+            "workspaces/alpha/mise/scripts/hooks/pre-commit",
+            "workspaces/alpha/mise/node_modules/p/hook",
+        ] {
+            assert!(!held(free), "{free}");
+        }
+        for name in [
+            "workspaces/alpha/mise/.githooks/pre-commit",
+            "workspaces/alpha/repo/mise/config.toml",
+            "workspaces/alpha/repo/mise.toml",
+        ] {
+            assert!(held(name), "{name}");
+        }
+    }
+}
+
+/// A clone or a project called `mise` is no config of mise's: what is refused in it is sorted, and
+/// answered, by its own name.
+#[test]
+fn a_refusal_in_a_clone_called_mise_is_not_said_to_be_mises() {
+    let chat = Path::new("/Users/dev/plane/workspaces/alpha/mise");
+    let there = Place {
+        chat,
+        cwd: chat,
+        ..place()
+    };
+    assert_eq!(kind_of(&chat.join("src/main.rs"), &there), Kind::ChatFolder);
+    for (file, named) in [(".vscode/tasks.json", false), ("mise.toml", true)] {
+        let path = chat.join(file).display().to_string();
+        let found = detect_with_targets(
+            &came_back(
+                "npm install",
+                "",
+                &appended("", &[&format!("npm(5) deny(1) file-write-create {path}")]),
+            ),
+            &there,
+        );
+        assert_eq!(
+            found,
+            vec![(
+                block(Operation::Write, Kind::ProtectedFile, false),
+                named.then_some(path)
+            )]
+        );
+    }
+    let root = Path::new("/Users/dev/mise");
+    let way = |file: &str| way_out(&root.join(file), root);
+    assert_eq!(way(".vscode/tasks.json"), None);
+    assert!(
+        way("workspaces/alpha/workspace.md").is_some_and(|way| way.contains("workspace vision"))
+    );
+    assert!(way("web/mise.toml").is_some_and(|way| way.contains("mise runs")));
+}
+
 #[test]
 fn a_write_to_a_clones_git_folder_names_the_app_and_never_a_grant() {
     for path in [
