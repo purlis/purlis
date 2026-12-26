@@ -271,6 +271,21 @@ Everything below holds only from two computers up.
   square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
 
+## Approvals use Face ID only
+
+*Proposed in
+[ADR 0136's amendment of 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md), and not
+built until the operator accepts it. Until then an approval takes the phone's own unlock.*
+
+- **Allow once, Reply, Send and New chat ask for Face ID**, and never for the passcode in its place.
+- **While Face ID can't be used the phone is reading only.** Everything stays readable, and Deny,
+  Stop and marks still work. The button that would sign is off, and one line says why and what to
+  do: unlock the iPhone again, open Settings, or pair again. Words already typed stay in the box.
+- **A phone paired before this is offered one step**, "Approve with Face ID only", on the Inbox and
+  in Settings, with the day after which it is reading only.
+- **An iPhone with no Face ID** pairs as reading only, and says so before the code is scanned.
+- These states are drawn with the `Notice` the phone has already. None needs a new piece.
+
 ## Type sizes, and larger text
 
 - **The phone uses the window's text roles** (`ui-text-title`, `-heading`, `-body`,

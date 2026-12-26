@@ -1,0 +1,241 @@
+# Approvals use Face ID only, 2026-12-26
+
+Status: **proposed**. The operator ruled the rule itself on 2026-12-26: every signature a phone makes
+for its person uses a key that needs Face ID, with no other unlock in its place. This says how. It is
+not built until the operator accepts it.
+
+Amends [ADR 0136](../0136-a-phone-is-paired-once-by-a-code-and-reaches-its-home-only-by-its-own-key.md)
+§4, §6 and §8. Nothing here changes code.
+
+**Why:** an approval lets a chat act on the person's computer, so it carries the strongest proof an
+iPhone can give that the person made it. One rule for every signature is also simpler to explain than
+one rule for each kind of action.
+
+## The decision
+
+**A phone signs an Allow, a reply, a start, a message and its own removal with one key, the approval
+key, which works only with Face ID. While Face ID can't be used, the phone is reading only, and says
+so. It never asks for the passcode in place of Face ID.**
+
+**Reading only** means that the phone shows everything it shows today, and still sends what needs no
+signature under §6: Deny, Stop and a mark. It allows, replies, starts and sends nothing.
+
+### 1. The key
+
+- **The approval key takes the signing key's place.** It is a P-256 key in the Secure Enclave, one
+  for each home, made with:
+
+  | | Today's signing key | The approval key |
+  |---|---|---|
+  | access control | `privateKeyUsage`, `userPresence` | `privateKeyUsage`, `biometryCurrentSet` |
+  | accessible | `WhenPasscodeSetThisDeviceOnly` | the same |
+
+- **It is accessible only while the phone is unlocked, and on this device only.** The class stays
+  the one today's key has. It is `WhenUnlockedThisDeviceOnly` with one thing more: turning the
+  phone's passcode off, which turns Face ID off too, ends the key.
+- **Each signature asks for Face ID anew**, with the home's own words for what is signed, as today.
+  The prompt has no *Enter Passcode* button (`localizedFallbackTitle` is empty).
+- **The app checks that the phone has Face ID**, since iOS's flag also takes Touch ID.
+- **The home can't see which unlock a phone used.** It takes the app's word for the kind of key, as
+  §1 already says of the unlock. What the home checks is the signature and which key made it.
+- **Every later signature uses this key**: the large and root actions a later record may add are told
+  apart by what the home asks for them, never by a weaker or stronger key.
+- **Typing** (ADR 0139 §3) is not built. Its typing key has the same access control as this one, so
+  the change that builds it (#10569) decides whether one key serves both.
+
+### 2. When Face ID can't be used
+
+The app looks before it asks, and again when a signature fails. On every screen that would sign, the
+button is off and a line says why, with a way out. Reading goes on.
+
+| What the phone finds | What it says | The way out |
+|---|---|---|
+| Face ID is locked, as after several tries or a restart | *Face ID is locked, so this phone is reading only. Lock your iPhone and unlock it with its passcode, then try again.* | iOS's own unlock. The app looks again when it comes to the front |
+| Face ID isn't set up | *Face ID isn't set up, so this phone is reading only. Set it up in Settings, Face ID & Passcode, then pair again.* | the phone's Settings, then §3 |
+| Face ID is off for purlis | *purlis may not use Face ID, so this phone is reading only. Allow it in Settings, purlis.* | **Open Settings** |
+| The phone has no Face ID | *This iPhone has no Face ID, so it is reading only. Answer on your computer.* | the computer |
+| The key is gone (§3) | *Face ID changed on this iPhone, so it is reading only. Pair it again to answer from it.* | **Pair again** |
+
+- **Cancel is not one of these.** Nothing is sent, and the phone offers the same try again as today.
+- **Nothing waits for Face ID to come back.** An action that could not be signed was never made. The
+  words the person typed stay in the box.
+
+### 3. When the enrolled face changes
+
+- **iOS ends the key when the enrolled face changes.** The app keeps, beside the key, the enrolment
+  state iOS reported when it was made. The key is *gone* where iOS no longer finds it, or where it
+  can't sign while Face ID works and that state differs. Any other failure is only a failed
+  signature, and nothing is deleted for it.
+- **The phone tells the home at once**, or on its next link: *my approval key is gone*. This only
+  takes power away, so it needs no signature, as a Deny needs none. The link has proved the phone's
+  device key.
+- **The home forgets the key**, durably, under the lock of §8, before it answers. The phone stays
+  paired and is reading only. A signature by the forgotten key is refused, one still in flight
+  included.
+- **The person pairs the phone again**, as §4 has it, with new keys. The phone's introduction then
+  also names the device id it had, signed by its old device key over the new handshake's hash. The
+  home puts the new record in the old one's place in a single write once the number is typed, so no
+  old row is left in the list. The old id ends as a removed phone's does (§8).
+
+### 4. A phone paired before this
+
+**A paired phone changes its key once, at a step the person takes, without pairing again.**
+
+1. **The app stops offering the passcode at once.** From the version that has this, it asks iOS for
+   Face ID alone, then hands that unlock to the old key. So §2 holds for the old key too, whatever
+   version the home is.
+2. **The phone offers the step** once it is linked to a home that knows it, and no action of its own
+   still waits for an outcome: *Approve with Face ID only. This phone makes a new key for approvals.*
+   with **Continue**. It is offered on the Inbox and in Settings, and never done unasked.
+3. **The phone makes the new key and keeps the old one.** It sends one action, *use this approval
+   key*, holding the new public key and two signatures. The old key signs the whole action, as it
+   signs any other. The new key signs a label of its own, both device ids, the action's id and its
+   own public half, which shows that the phone holds it and that Face ID works with it. One Face ID
+   prompt covers both, since iOS lets an unlock already given be used for a second key.
+4. **The home checks both, then writes the new key over the old** in one write, under the lock of §8.
+   It refuses a key that any record already holds. From that write the old key is refused for this
+   phone.
+5. **The phone deletes the old key once the home has answered *done*.** If the answer is lost, it
+   sends the action again under the same id (ADR 0135 §4), or reads in the snapshot which kind of key
+   the home holds for it. If the step did not happen, the old key still stands and the new one is
+   deleted.
+6. **The window says it happened**: *Sam's iPhone now approves with Face ID only*, in the list of
+   paired phones and as a notification, with **Remove** beside it.
+
+**The cutover.** The first time a home with this change reads a record with an old key, it gives that
+record a last day, **30 days** on, and writes it down.
+
+- Until then the old key works. The phone and the window both show the day.
+- After it, the home refuses every signature by the old key, one for this step included, and deletes
+  the key. The day is judged by the home's clock when an action is carried out.
+- **A phone that never took the step is then reading only**, whether or not its app was updated. Its
+  way out is to pair again (§3). An older app shows the home's own words for the refusal: *Update
+  purlis on this phone, then pair it again to answer from it.*
+
+**A new pairing is never made with an old key.** A home with this change refuses an introduction that
+does not name the kind of its key: *Update purlis on this phone, then pair again.* A new app that
+pairs with an older home sends its approval key as the signing key, which that home accepts as it is.
+
+### 5. A phone with no Face ID
+
+- **It can pair, and is reading only.** Its introduction holds a device key and no approval key, and
+  says so. The code and the number typed on the computer are what pair it, as for any phone.
+- **The phone says so before the code is scanned**, and the window says so beside the number: *This
+  phone can read here, and can't approve.*
+- A phone with no passcode still can't pair. The app holds that rule.
+- **It can't sign its own removal**, so **Remove pairing…** forgets the pairing on the phone and says
+  to remove the phone on the computer too, as it does today where a removal can't be signed.
+- With an older home it can't pair, since that home needs a signing key. The phone says to update
+  purlis on the computer.
+
+### 6. What the home holds
+
+- **An action is refused where the phone's record has no approval key**, or an old one past its day.
+  The refusal has a reason of its own, so the phone can say which.
+- **The key is read again as the action is carried out**, under the lock that §3, §4 and removal
+  take. Today only the pairing is read again there.
+- **The event log records** the step taken, a key reported gone and a key past its day, each with the
+  phone's device id and never a key.
+- **The window's list of paired phones** says for each: *Approves with Face ID*, *Reading only*, or
+  *Approves until 25 January, then reading only*.
+
+## The protocol
+
+The build claims **client protocol 1.10** and **session protocol 1.129**. Whichever change lands
+second takes the next free number. Each part is additive, and a side that does not know it is never
+sent it.
+
+| Where | What |
+|---|---|
+| client protocol, action | *use this approval key*: the new public key and the new key's signature, signed as a whole by the old key |
+| client protocol, action | *my approval key is gone*: no signature |
+| client protocol, snapshot | what this phone approves with: Face ID, an old key and its last day, or nothing |
+| client protocol, outcome | a *refused* that says the approval key is missing, retired or past its day |
+| pairing, introduction | the kind of approval key, or that there is none; the device id it replaces, with the old device key's signature |
+| session protocol, paired phones | what each phone approves with, for the window |
+
+An older home refuses an action it does not know, so the app offers §4's step only where the hello
+agreed 1.10.
+
+## Where it is kept
+
+| What | Where | Tier |
+|---|---|---|
+| what each phone approves with: the approval key, an old key and its last day, or nothing | `<config>/phones.json` on the home, in place of `signing_key` | Machine, device-bound, not rebuildable, as today |
+| the approval key | the phone's Secure Enclave | (the phone) |
+| the enrolment state it was made under | the phone's Keychain, with the pairing's pin | (the phone) |
+
+**There is no new store.** `phones.json` goes to version 2, and `docs/plane-format.md` changes first,
+in the change that builds this. A home reads version 1 and writes version 2. An older purlis lets no
+phone in while it finds version 2, and never writes over it, so a retired key can't come back into
+use there.
+
+## Tests
+
+Each is seen to fail first. A simulator has no Secure Enclave and no enrolled face to sign with, so
+the rules are held in Rust and with keys made in software, and iOS's own behaviour is tried on a real
+iPhone.
+
+| Where | Test |
+|---|---|
+| Rust, the home, with a stub phone | `a_new_approval_key_needs_both_keys_signatures`, `the_old_key_is_refused_from_the_write_that_retires_it`, `an_action_in_flight_under_a_retired_key_is_refused`, `an_old_key_is_refused_after_its_last_day_and_cannot_bring_a_new_one`, `a_last_day_is_kept_through_a_restart`, `a_phone_with_no_approval_key_may_deny_stop_and_mark_and_nothing_else`, `a_key_reported_gone_is_forgotten_before_the_answer`, `an_approval_key_any_record_holds_is_refused` |
+| Rust, pairing | `an_introduction_that_names_no_kind_of_key_is_refused`, `a_phone_with_no_approval_key_pairs_as_reading_only`, `a_phone_paired_again_takes_its_old_records_place_in_one_write`, `a_replacement_not_signed_by_the_old_device_key_is_refused` |
+| Rust, versions and the file | `every_version_the_protocol_names_is_one_it_speaks`, `a_client_before_1_10_is_sent_nothing_of_approval_keys`, `version_1_phone_records_are_read_and_given_a_last_day` |
+| Rust, the bridge | a lost answer to the step ends with one key on each side, and the same one |
+| Swift, with keys and a Face ID made in software | each row of §2 shows its words and its way out; no path asks iOS for an unlock that takes the passcode; the old key is deleted only after *done*; a failed signature under an unchanged enrolment deletes nothing |
+| The page, in Vitest and stories | each reading-only state, the step and its last day, with Deny and Stop still there |
+| A real iPhone | the prompt offers no passcode; five failed tries lead to reading only, and unlocking the phone brings approvals back; changing the enrolled face, and adding an alternate appearance, end the key; one prompt covers §4's two signatures; turning Face ID off for purlis is told apart from having none |
+
+Apple's documentation does not say whether adding an alternate appearance ends the key. §3 works
+either way, and the real iPhone says which.
+
+## What it costs
+
+- **A phone out of Face ID's reach can't approve**, where today its passcode would do. The person
+  unlocks the phone and tries again, or answers on the computer.
+- **An iPhone with no Face ID loses approvals** at its last day.
+- One step for each phone and home already paired, and a new pairing after the enrolled face changes.
+
+## Alternatives
+
+| Weighed | Why not |
+|---|---|
+| Pair every phone again | Simpler to build, but it stops every phone on the day of an update |
+| Change the key with no step | The person would see a Face ID prompt they did not ask for |
+| `biometryAny` | The key would go on after the enrolled face changes, so the home's record would no longer mean the face it was made with |
+| Two keys, a lighter one for everyday actions | An Allow runs a command, so it needs the same proof as anything larger |
+| No last day | Two kinds of approval would stay for good |
+
+## For the operator to settle
+
+1. **iPhones with Touch ID.** This follows the ruling's words: Face ID only, so they are reading only.
+   ADR 0139 agreed *Face ID or Touch ID* for typing, and iOS's flag treats both alike. Taking Touch ID
+   too would remove one check in the app.
+2. **A press on the computer for §4's step.** As written, the phone takes the step alone and the
+   window says so. *Recommended:* the new key also waits for one press beside the phone in the
+   window's list, since every other grant to a phone is made at the computer.
+3. **The last day:** 30 days, or another number.
+
+## Not part of this change
+
+From the design the operator agreed on 2026-12-26. Each needs a record of its own.
+
+- **Presets of what a phone may do** (Read and answer, Standard, Full), kept in the home, and the
+  large and root actions they sort. They need a list of each device's keys in the home, on this
+  record's pairing path. A runner's link admits one paired computer and has no such list, so it is
+  **a prerequisite of the presets, and not of this change**.
+- **Delays for root actions**, and another device confirming one.
+- **Limits**: how long a phone's lasting grants hold, and a daily cap.
+- **Recovery**: by a second device, and by a printed code that unlocks a server home and does nothing
+  else. A server home that is locked after a restart is #10610, where these later steps join.
+
+## What changes when this is built
+
+| Where | What |
+|---|---|
+| ADR 0135 §5 | *A phone asks for its own unlock* becomes Face ID |
+| `docs/plane-format.md` | `phones.json` version 2 |
+| `docs/phone-inbox.md` | *asks for the phone's unlock* becomes Face ID, and reading only |
+| `docs/phone-app-design.md` | the screens of §2 and §4 |
+| `ios/README.md`, and iOS's Face ID prompt text | the passcode goes from what the unlock may be |
+| a changelog fragment | what the person sees, the last day included |
