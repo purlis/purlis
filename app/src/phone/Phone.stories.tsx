@@ -979,6 +979,23 @@ async function unfold(keys: Keys, line: RegExp, brings: RegExp) {
 }
 
 /**
+ * **The row with the keyboard stands in the middle**, and stays: each engine scrolls to a focused row
+ * its own way, or not at all if it was in sight, so where a picture ends would differ run to run.
+ */
+async function inTheMiddle(row: HTMLElement) {
+  let was: number | undefined;
+  await waitFor(async () => {
+    row.scrollIntoView({ block: "center" });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const top = row.getBoundingClientRect().top;
+    const stays = top === was;
+    was = top;
+    if (!stays) throw new Error("still scrolling");
+  });
+}
+
+/**
  * **A chat's tasks' own tasks fold into one line** (#9915), which counts all that is inside and says how
  * it stands. Drawn as the tab opens, once the keyboard has unfolded one and folded it again.
  */
@@ -1016,6 +1033,7 @@ const tasksUnfoldedAtTheSize = (body: number): Story => ({
     );
     if (body === PHONE_BODIES.accessibility) await expect(deepest).toBeVisible();
     else await expect(deepest).not.toBeVisible();
+    await inTheMiddle(canvas.getByRole("row", { name: /^1 task under Address form/ }));
     expectFocusInSight();
   },
 });
