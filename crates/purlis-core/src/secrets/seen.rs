@@ -17,7 +17,8 @@
 //!
 //! **It fails closed.** Where no key could be made, a value read cannot be remembered, so from
 //! then on every text is said to hold one ([`holds`]). A lock some thread poisoned is still
-//! read. What it knows is what this process read since it started.
+//! read. What it knows is what this process read since it started, and in the app what it
+//! remembered before that ([`keep_across_restarts`]).
 //!
 //! **What a chat told the app it read is kept apart** ([`Teller`], [`super::tells`]): it is looked for
 //! only in what a phone is shown ([`found_for_a_phone`]), so no chat changes a line the window
@@ -34,7 +35,7 @@
 //!
 //! **A part of a value is known too** ([`pieces_in`], ADR 0139 §2): of each value of [`PIECE`]
 //! bytes or more, a digest of each run of that many of its bytes is kept beside its own, under
-//! the same key and in memory only. A terminal draws a value in parts, and cuts one at an edge.
+//! the same key. A terminal draws a value in parts, and cuts one at an edge.
 //!
 //! **A value shorter than [`SHORTEST`] is not remembered**: three characters or fewer is an
 //! ordinary word as often as a secret, and every message holding it would be left out.
@@ -46,6 +47,10 @@ use std::sync::{Arc, LazyLock, Mutex, MutexGuard, OnceLock, PoisonError, Weak};
 
 use hmac::{Hmac, KeyInit as _, Mac};
 use sha2::Sha256;
+
+mod kept;
+
+pub use kept::{DIR, keep_across_restarts, root, unknown_before, write_what_is_owed};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;
@@ -97,6 +102,11 @@ struct Told {
     chats: BTreeMap<u64, Arc<OfAChat>>,
     /// Those that closed, [`CLOSED_KEPT`] at most. Their values make room for those of the open ones.
     closed: BTreeSet<u64>,
+    /// Those read back from before this start that were not closed ([`kept`]). Their values make
+    /// room once no closed one is left to.
+    before: BTreeSet<u64>,
+    /// How many of [`Self::before`] were let go of.
+    lost: u64,
 }
 
 /// The digests of what one chat told.
@@ -165,8 +175,8 @@ impl Told {
     /// This with `telling`, told by `chat`, kept too, or why it is not. None where it was already.
     ///
     /// **What some chats told leaves each other chat its room**: the values of those that closed go
-    /// first, in the order they began to tell, and a chat's first [`A_CHATS_OWN`] bytes are taken
-    /// whatever the rest told.
+    /// first, then of those read back from before this start, each in the order they began to tell,
+    /// and a chat's first [`A_CHATS_OWN`] bytes are taken whatever the rest told.
     fn taking(&self, chat: u64, telling: Telling) -> Result<Option<Self>, NotKept> {
         let mine = self.chats.get(&chat).cloned().unwrap_or_default();
         if mine.whole.contains(&telling.whole) {
@@ -179,10 +189,11 @@ impl Told {
         let mut next = self.clone();
         next.chats.remove(&chat);
         while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
-            let Some(gone) = next.closed.pop_first() else {
+            if let Some(gone) = next.closed.pop_first() {
+                next.chats.remove(&gone);
+            } else if !next.lets_go_of_one_from_before() {
                 break;
-            };
-            next.chats.remove(&gone);
+            }
         }
         if next.bytes().saturating_add(bytes) > TOLD_AT_MOST && bytes > A_CHATS_OWN {
             return Err(NotKept::Together);
@@ -211,6 +222,36 @@ impl Told {
             next.chats.remove(&gone);
         }
         next
+    }
+
+    /// Lets go of what the first of [`Self::before`] told: false where there is none.
+    fn lets_go_of_one_from_before(&mut self) -> bool {
+        let Some(gone) = self.before.pop_first() else {
+            return false;
+        };
+        self.chats.remove(&gone);
+        self.lost += 1;
+        true
+    }
+
+    /// Lets go of each of [`Self::before`] whose every value another of them has too, as those of a
+    /// chat taken back that told the same again.
+    fn keeps_each_from_before_once(&mut self) {
+        let mut once: Vec<u64> = Vec::new();
+        for at in self.before.iter().rev() {
+            let whole = &self.chats[at].whole;
+            if !once
+                .iter()
+                .any(|kept| whole.is_subset(&self.chats[kept].whole))
+            {
+                once.push(*at);
+            }
+        }
+        let once = BTreeSet::from_iter(once);
+        for gone in self.before.difference(&once) {
+            self.chats.remove(gone);
+        }
+        self.before = once;
     }
 
     /// The bytes of every value kept.
@@ -256,6 +297,12 @@ impl Told {
 }
 
 impl OfAChat {
+    /// How many digests are kept of it.
+    fn digests(&self) -> usize {
+        let short: usize = self.short.values().map(BTreeSet::len).sum();
+        self.whole.len() + short + self.runs.len()
+    }
+
     /// Whether `run`, `length` bytes digested, is what is looked for of a value.
     fn has(&self, length: usize, run: &Digest) -> bool {
         if length == A_TOLD_PART {
@@ -383,6 +430,12 @@ impl Seen {
         })
     }
 
+    /// The most bytes a search of a text has to see together ([`longest`]).
+    fn longest(&self) -> Option<usize> {
+        let remembered = self.by_length.keys().next_back().copied();
+        remembered.max(self.told.longest())
+    }
+
     /// Whether `value` is remembered ([`knows`]).
     fn knows(&self, keyed: Option<&Hmac<Sha256>>, value: &str) -> bool {
         self.blind
@@ -460,13 +513,13 @@ fn joined(mut found: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
 /// text, as written and with the white space around it trimmed, which a value read from a file
 /// often carries.
 pub fn remember(value: &str) {
-    let changed = {
+    let changed = kept::remember(value).unwrap_or_else(|| {
         let mut held = held();
         let seen = Arc::make_mut(&mut held);
         let before = seen.generation;
         seen.remember(keyed(), value);
         seen.generation != before
-    };
+    });
     if changed {
         told_remembered();
     }
@@ -483,6 +536,7 @@ pub(crate) fn remember_with_no_key(value: &str) {
 /// any value once one could not be remembered.
 pub fn knows(value: &str) -> bool {
     seen().knows(keyed(), value)
+        || kept::searched().is_some_and(|(kept, key)| kept.knows(Some(&key), value))
 }
 
 /// **One chat, as it tells this process the values its commands read from a vault**
@@ -493,7 +547,8 @@ pub struct Teller(u64);
 
 impl Default for Teller {
     fn default() -> Self {
-        static NEXT: AtomicU64 = AtomicU64::new(0);
+        // Past the number of any chat read back from before a restart, which began to tell first.
+        static NEXT: AtomicU64 = AtomicU64::new(1 << 32);
         Self(NEXT.fetch_add(1, Ordering::Relaxed))
     }
 }
@@ -502,17 +557,23 @@ impl Teller {
     /// **Takes `value`**: from now on [`found_for_a_phone`] finds it, trimmed, and any
     /// [`A_TOLD_PART`] bytes together of it. Otherwise why it is not kept.
     pub fn tell(&self, value: &str) -> Result<(), NotKept> {
-        let keyed = keyed().ok_or(NotKept::NoKey)?;
-        if seen().knows(Some(keyed), value) {
+        let own = keyed().ok_or(NotKept::NoKey)?;
+        if knows(value) {
             return Ok(());
         }
-        let telling = Telling::of(keyed, value);
-        let changed = {
+        let changed = if let Some((_, key)) = kept::searched() {
+            let telling = Telling::of(&key, value);
+            let _one_at_a_time = changing();
+            let next = told_kept().taking(self.0, telling)?;
+            next.map(|next| kept::now_told(next, true)).is_some()
+        } else {
+            let telling = Telling::of(own, value);
             let _one_at_a_time = changing();
             let next = seen().told.taking(self.0, telling)?;
             let changed = next.is_some();
             if let Some(next) = next {
                 now_told(next);
+                kept::missed();
             }
             changed
         };
@@ -528,7 +589,18 @@ impl Drop for Teller {
         let _one_at_a_time = changing();
         let next = seen().told.closing(self.0);
         now_told(next);
+        let kept = told_kept();
+        if kept.chats.contains_key(&self.0) {
+            kept::now_told(kept.closing(self.0), false);
+        }
     }
+}
+
+/// What chats told, of what is kept across a restart.
+fn told_kept() -> Arc<Told> {
+    kept::searched()
+        .map(|(kept, _)| Arc::clone(&kept.told))
+        .unwrap_or_default()
 }
 
 /// Held while what chats told is changed, so what is remembered is held only as the new takes the
@@ -553,7 +625,20 @@ fn now_told(next: Told) {
 /// **[`found_in`], with every value a chat told found too** ([`Teller::tell`]): for what a phone is shown
 /// and nothing else.
 pub fn found_for_a_phone(text: &str) -> Vec<Range<usize>> {
-    seen().found_for_a_phone(keyed(), text)
+    found_by(text, Seen::found_for_a_phone)
+}
+
+/// A search of a text, under a key.
+type Find = fn(&Seen, Option<&Hmac<Sha256>>, &str) -> Vec<Range<usize>>;
+
+/// Where `find` finds something in `text`, in what this process learned and in what is kept.
+fn found_by(text: &str, find: Find) -> Vec<Range<usize>> {
+    let mut found = find(&seen(), keyed(), text);
+    if let Some((kept, key)) = kept::searched() {
+        found.extend(find(&kept, Some(&key), text));
+        found = joined(found, text);
+    }
+    found
 }
 
 /// What is told each time what [`remember`] holds changes ([`when_remembered`]).
@@ -589,12 +674,14 @@ fn told_remembered() {
 /// for every text once a value could not be remembered.
 pub fn holds(text: &str) -> bool {
     seen().holds(keyed(), text)
+        || kept::searched().is_some_and(|(kept, key)| kept.holds(Some(&key), text))
 }
 
 /// **How many times what [`remember`] holds has changed**: a caller that keeps what it worked
 /// out from [`holds`] or [`found_in`] keeps it only while this stays the same.
 pub fn generation() -> u64 {
-    seen().generation
+    let kept = kept::searched().map_or(0, |(kept, _)| kept.generation);
+    seen().generation.wrapping_add(kept)
 }
 
 /// **The length in bytes of the longest value [`remember`] holds**, or of what is looked for of one
@@ -605,8 +692,8 @@ pub fn longest() -> Option<usize> {
     if seen.blind {
         return Some(usize::MAX);
     }
-    let remembered = seen.by_length.keys().next_back().copied();
-    remembered.max(seen.told.longest())
+    let kept = kept::searched().and_then(|(kept, _)| kept.longest());
+    seen.longest().max(kept)
 }
 
 /// **Where in `text` a value [`remember`] was given stands**: each stretch of its bytes, in
@@ -614,14 +701,14 @@ pub fn longest() -> Option<usize> {
 /// Once a value could not be remembered it is the whole of every text that is not empty, as
 /// [`holds`] is then true of every text.
 pub fn found_in(text: &str) -> Vec<Range<usize>> {
-    seen().found_in(keyed(), text)
+    found_by(text, Seen::found_in)
 }
 
 /// **Where in `text` [`PIECE`] bytes or more of a value [`remember`] was given stand together**,
 /// as [`found_in`] says where a whole one does: for a caller that shows a text a value may be
 /// drawn in only in part. The whole of a text once a value could not be remembered.
 pub fn pieces_in(text: &str) -> Vec<Range<usize>> {
-    seen().pieces_in(keyed(), text)
+    found_by(text, Seen::pieces_in)
 }
 
 #[cfg(test)]

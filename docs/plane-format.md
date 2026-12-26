@@ -2192,6 +2192,47 @@ and its tab says so (#3787).
 - **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
   route while it is not open.
 
+### `remembered/values` — what the masks know of the values purlis read
+
+- **Format:** `remembered/values` in purlis's data home on the machine (#10390,
+  [ADR 0138 as amended 2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)),
+  one file for the app. Its first line is the seal of the rest: an HMAC-SHA256, in base64. The rest is
+  one JSON object: `v` (1); `epoch`, 32 hex digits made anew for each write; `unknown_before`, where
+  there is one, the time in milliseconds since 1970 before which a chat may have drawn a value that
+  is not here; `more_known`, true where the app knew more than is here as it wrote it; `values`,
+  oldest first, each with `whole` (its length to its digest) and `runs` (the digests of its runs of
+  8 bytes); and `chats`, in the order they began to tell, each with `closed` (true where it was),
+  `bytes`, `whole`, `short` (a length to digests) and `runs` (of 16 bytes). Digests are HMAC-SHA256,
+  32 bytes each, joined and written as base64. **It never holds a value or a part of one.**
+- **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
+  for the digests and one for the seal, so it is read on the machine that wrote it. Its `epoch` is
+  kept [in the keyring too](#the-epoch-of-what-the-masks-know--the-keyring-item-purlis-remembered),
+  and the file is read only where the two are the same.
+- **Platforms:** macOS alone, where the keyring holds an item to the program that made it
+  (`keyhold::OWNERS_MATTER`). On Linux and Windows nothing is written, and each start is as one with
+  no file.
+- **Access:** no chat reads or writes the folder: the sandbox holds `remembered` in every spelling of
+  the data home, for every harness (`sandbox::kept_by_purlis`).
+- **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone, as what it remembers
+  changes, once a second at most, and as it quits. At most 4,096 values the app read are written, and
+  131,072 digests of them, and as many again of what chats told (each entry counts as four more). A
+  full file has about 11 MiB.
+- **`remembered/unwritten`**, an empty file beside it, is there from when a value is learned until a
+  write that holds it has landed. A start that finds it reads the file, and takes what came before
+  that start as unknown.
+- **Status:** **internal**. A file that is missing, past 16 MiB, of another `v` or another epoch, a
+  link, or whose seal does not hold reads as empty, and every chat begun before that start as one that
+  may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
+  a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
+  began, and as one from before where that cannot be told.
+- **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
+  sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
+  rebuilt whole. A value still in its vault is learned again as it is next read. One changed or
+  removed since, and one a chat told, is not. Without the file a phone is shown less of the chats from
+  before.
+- **Written by:** `purlis_core::secrets::seen`, in the app's own process.
+- **Read by:** the same, once, as the app starts.
+
 ### `push-asks/<project>.json` — a project's asks to let a chat push a branch
 
 - **Format:** `push-asks/<project>.json` in purlis's data home on the machine (#10507), one file
@@ -3059,7 +3100,8 @@ file `memstore.write` could have written in its new store.
   started is not a handoff), the handing chat's id for one a handoff opened (its
   `chats[].from.id`, #872), and `unknown` where that holds none; a record written by a command outside any chat says `unknown` for
   both. A **Resume** reads `chat-id` back, held to a ULID, and starts the new chat as having
-  resumed that chat; a record without it leaves the new chat's `resumed_from` absent. A record never carries the local principal or
+  resumed that chat; a record without it gives the new chat the `resumed_from` of a chat that is not
+  named (26 zeros), which a record writes as `unknown`. A record never carries the local principal or
   the OS user. Records written before these keys are never rewritten: a reader reads each absent
   key as `unknown`, and a reader that needs a key for such a record uses its plane-relative path.
   `piece`
@@ -5335,6 +5377,19 @@ like the app's own words for who spoke (the person, "you", purlis, and look-alik
 write into this folder cannot make its own text arrive as the person's.
 
 ---
+
+### The epoch of what the masks know — the keyring item `purlis-remembered`
+
+- **What:** the `epoch` of the last write of
+  [`remembered/values`](#rememberedvalues--what-the-masks-know-of-the-values-purlis-read), so the app
+  reads that one and no other (#10390).
+- **Format:** a generic password under the service `purlis-remembered`, at account
+  `epoch:<SHA-256 of the folder's path, in hex>`, 32 hex digits. macOS alone, as the file is.
+- **Tier:** Keyring — never written to a file by itself, never synced and in no backup.
+- **Writes:** by the app alone (`keyhold::make_own`), before each write of the file. It is made anew each
+  time, and `purlis-remembered/spare` holds it while it is. Where it cannot
+  be written the file is not either, and both are tried again after 30 seconds.
+- **Status:** **internal**. Without it the file reads as empty, and the next write makes both again.
 
 ### The seal's key — the keyring item `purlis-seal`
 - **What:** the random key purlis's app seals the answers this machine keeps with (rulings Q308b
@@ -7964,7 +8019,7 @@ unread.
 | `chats[].device` | str | default `""` (absent) | the chat's origin device: the device id, from the machine store, of the machine that minted `id`. Never a hostname. Absent where that machine had none (ADR 0031), which reads as `unknown` |
 | `chats[].sandbox` | str | default `""` (absent) | `"off"` where the chat's last run started without the sandbox in a project that has it on: a person's opt-out, or a system with no sandbox backend (ADR 0067 §7). A fact about the run that was, **never read as an opt-out**: a relaunch or a resume starts the chat sandboxed — the host then writes `trust.sandbox.on` for it — or refuses it where the sandbox cannot be applied (a Codex chat in a sandboxed project, a program the sandbox will not bind). The chat's session record says `sandbox: off` from it. `"none"` where the run started with no sandbox and no opt-out: the floor could not be applied here, a harness no sandbox is compiled for, or a shell. Also a fact about the run that was: what a command below that chat's program reads to know it is not in a sandboxed chat. Any other word reads as absent |
 | `chats[].run` | str | default `""` (absent) | the ULID of the chat's current run: the stretch of its conversation it is in now. Every start begins one (`start`, `reopen` or `fresh`), and a `/clear` the board follows begins another; ADR 0066's `wake` and `switch` will too once SC-4 and the switches exist. The event log's `run.started` names the same id |
-| `chats[].resumed_from` | str | default `""` (absent) | the id of the chat whose session record **Resume** started this one from, taken from that record's `chat-id` (#871). Absent for every other chat, and for one resumed from a record written before `chat-id`, which names its chat only by number. `from` (above) carries the parent's chat id the same way, as its `id` (#872) |
+| `chats[].resumed_from` | str | default `""` (absent) | the id of the chat whose session record **Resume** started this one from, taken from that record's `chat-id` (#871). 26 zeros, an id no chat has, for one resumed from a record that names no `chat-id` and that no dispatch names a chat for (#10390); a build before that left it absent. Absent for every other chat. `from` (above) carries the parent's chat id the same way, as its `id` (#872) |
 | `chats[].pid` | int | default `0` (absent) | the process the app started this chat's program as, while it runs (V82, #1018): what `commit-msg` and `purlis save` check that a commit runs below before they stamp provenance trailers. Taken from the running session at every write of the record, so one a record was put back with is replaced at the next write. It may be a wrapper profile's process; the harness runs below it. Written only while the chat's program runs: the record is written again when it ends, and the record written at quit names no pid. `0` reads as absent, and a chat with none stamps nothing. **A process that started after the record's last write (2 s of clock slack) is not the one it names** (#1021, `process::could_be_recorded`): provenance stamps nothing for it, and the check that refuses a vault's `--token-stdin` from inside a chat does not count it as the chat's (`secrets::setup::in_a_chat`) |
 | `chats[].model` | str | default `""` (absent) | the model the chat's harness said its program runs on, in the `model` of its `SessionStart` hook (ADR 0087 §6, #1021): what a provenance trailer's `Assisted-by: <harness>:<model>` names. Taken only from a report the board took as the chat's own harness (ADR 0024), never from a sub-agent's, and the latest one wins. Of the program that runs now, as `pid` is: a start knows none until its harness says, and the record written at quit names none. A value that is not one word of printable ASCII, at most 88 bytes (so `claude-code:<model>` fits a trailer value's 100), reads as absent, and absent leaves `Assisted-by: <harness>` |
 | `chats[].plane_skills` | bool | default absent (read the flag again) | whether the plane's skills reached the chat at its start: the Skill studio's flag as the window that started it read it (#3466). A chat reattached from the session host takes this rather than the flag as read at its reattach, so its arming, its Notice, its stamp and Use skill… keep its start's word; absent (a chat whose start in this launch has not returned, and every record written before #3466) has a reattach read the flag again; a chat that did not start at a launch keeps its record's, and a chat started again always reads it. A value that is not a flag reads as absent |

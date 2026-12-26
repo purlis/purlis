@@ -4900,6 +4900,8 @@ pub fn run() {
             // The local project out of the config home a chat's sandbox denies (#1670), after
             // rename-local named the folders and before any project opens.
             firstrun::move_the_local_project();
+            // What the masks knew before this start, before any chat is taken back (#10390).
+            purlis_core::secrets::seen::keep_across_restarts();
             // The copies of Docker's settings that runs which ended outright left behind
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
@@ -6100,6 +6102,8 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             // Letting go of every plane also saves each one whose auto-save is on, and gives
             // its push a few seconds (`Planes::let_go_of_every_plane`, ADR 0051).
             app.state::<Planes>().let_go_of_all();
+            // What was learned since the last write (#10390).
+            purlis_core::secrets::seen::write_what_is_owed();
             // Then the session host, once every plane has written its record and ended its
             // chats, wherever they ran (#1998): it is told the window quits, and ends what is
             // left as it stops. A window that goes without this crashed, and the host keeps

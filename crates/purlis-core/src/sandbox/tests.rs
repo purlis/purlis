@@ -750,6 +750,13 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #10390: what the app remembers of the values it read masks what a phone is shown. Held from
+/// every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
+    every_harness_denies_reading_and_writing(crate::secrets::seen::root);
+}
+
 /// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
 /// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
 /// would learn what other chats asked for. Held from every chat, reading and writing, in every

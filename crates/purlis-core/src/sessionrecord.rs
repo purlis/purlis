@@ -654,6 +654,12 @@ fn render(new: &New) -> String {
             "resumed-from: {}",
             match chat {
                 None => UNKNOWN.to_owned(),
+                Some(c)
+                    if c.identity.resumed_from.as_deref()
+                        == Some(crate::reopen::A_CHAT_NOT_NAMED) =>
+                {
+                    UNKNOWN.to_owned()
+                }
                 Some(c) => value(c.identity.resumed_from.as_deref(), NO_LINK),
             }
         ),

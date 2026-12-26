@@ -662,7 +662,10 @@ pub(crate) fn resuming(
         .and_then(|record| record.asker.chat.id)
         .or_else(|| dispatchrecord::askers::wrote(held.root(), path));
     if chat.identity.resumed_from.is_none() {
-        chat.identity.resumed_from = wrote.clone();
+        // One that cannot be named is said to be one, so the chat never reads as having resumed none.
+        chat.identity.resumed_from = wrote
+            .clone()
+            .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned()));
     }
     let coming = AskerComing::take(held, |record| {
         named(record) || (wrote.is_some() && record.asker.chat.id == wrote)

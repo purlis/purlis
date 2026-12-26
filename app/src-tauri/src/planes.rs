@@ -4571,6 +4571,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     crate::asking::asker_in(&held.chats, chat)
                 })
             },
+            &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
 
@@ -4588,7 +4589,9 @@ impl crate::hostedasks::AsksHere for AsksOf {
             };
         };
         let now = std::time::Instant::now();
-        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
+        let unknown = |chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat);
+        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer, &unknown)
+        {
             return outcome;
         }
         // **Noted as the window notes its own answer** (#9766): another client's, a phone's, is
