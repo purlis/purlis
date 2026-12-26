@@ -2192,6 +2192,34 @@ and its tab says so (#3787).
 - **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
   route while it is not open.
 
+### `remembered/values` — what the masks know of the values purlis read
+
+- **Format:** `remembered/values` in purlis's data home on the machine (#10390,
+  [ADR 0138 as amended 2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)),
+  one file for the app. Its first line is the seal of the rest, in hex: an HMAC-SHA256. The rest is
+  one JSON object: `v` (1); `unknown_before`, where there is one, the time in milliseconds since
+  1970 before which a chat may have drawn a value that is not here; `values`, oldest first, each with
+  `bytes`, `whole` (its length to its digest), `runs` (the digests of its runs of 8 bytes) and, where
+  it is of a vault, `plane` and `vault`; and `chats`, in the order they began to tell, each with
+  `bytes`, `whole`, `short` (a length to digests) and `runs` (of 16 bytes). Digests are
+  HMAC-SHA256, 32 bytes each, joined and written as base64. **It never holds a value or a part of
+  one.**
+- **Its keys** are derived from the [seal's key](#the-seals-key--the-keyring-item-purlis-seal), one
+  for the digests and one for the seal and the vaults' names, so only the app of this machine can
+  use the file.
+- **Access:** no chat reads or writes it: the sandbox holds `remembered` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`).
+- **Writes:** whole or not at all (`rewrite::replace`, 0600), by the app alone, as what it remembers
+  changes and as it quits. Where a write fails the file is deleted. At most 4,096 values and 512 KiB
+  of them are kept of what the app read, and of what chats told as much as is kept in memory.
+- **Status:** **internal**. A file that is missing, past 64 MiB, of another `v`, a link, or whose
+  seal does not hold reads as empty, and every chat begun before that start as one that may have
+  drawn a value not known: a phone reads such a chat's conversation only.
+- **Tier:** Machine, device-bound, rebuildable — never synced, never in a plane and in no backup. What
+  is lost with it is learned again as values are read; until then a phone is shown less.
+- **Written by:** `purlis_core::secrets::seen`, in the app's own process.
+- **Read by:** the same, once, as the app starts.
+
 ### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
 
 - **Format:** `lock-warned/<hash>.json` in purlis's data home on the machine (G12b, #7208), one
