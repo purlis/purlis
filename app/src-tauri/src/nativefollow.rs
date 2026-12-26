@@ -22,6 +22,7 @@ use purlis_core::driver::{Asleep, Driver, FindAsset, Here, OnSshHost, Place, Rel
 use purlis_core::runners;
 use tauri::Runtime;
 
+use crate::dockerpools::NativeOlder;
 use crate::runnerlinks::{ToARunner, chats_on, here_in};
 
 /// Moves each native host on `config` to this app's version, then lets the drained ones go.
@@ -30,6 +31,7 @@ pub async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path) {
         return;
     }
     let here = here_in(config);
+    let before = older(config);
     let looked = crate::off_the_window_background(
         "native_hosts_moved_to_this_version",
         "moving machines without Docker",
@@ -45,7 +47,7 @@ pub async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path) {
         },
     )
     .await;
-    done(app, config, looked);
+    done(app, config, looked, &before);
 }
 
 /// Each older version with no chat left goes; nothing else is looked at.
@@ -54,17 +56,54 @@ pub async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path) {
         return;
     }
     let here = here_in(config);
+    let before = older(config);
     let looked = crate::off_the_window_background(
         "drained_native_hosts_let_go",
         "letting go of older versions on machines without Docker",
         move || Ok(let_go_of_drained(&here)),
     )
     .await;
-    done(app, config, looked);
+    done(app, config, looked, &before);
 }
 
-/// What a look said in the log, and the window's links to what it let go ended.
-fn done<R: Runtime>(app: &tauri::AppHandle<R>, config: &Path, looked: Result<Vec<String>, String>) {
+/// How many chats an older version was last found to keep, by its config home, its pool and its
+/// version (#10451).
+type Waiting = std::collections::BTreeMap<(std::path::PathBuf, String, String), u32>;
+
+fn waiting() -> std::sync::MutexGuard<'static, Waiting> {
+    static WAITING: std::sync::Mutex<Waiting> = std::sync::Mutex::new(Waiting::new());
+    WAITING
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// **The older versions the native hosts on `config` still run** (#10451), each by its pool, with
+/// how many chats the last look found it waits for.
+pub(crate) fn older(config: &Path) -> Result<Vec<(String, NativeOlder)>, String> {
+    let draining = runners::host_draining(config).map_err(|why| why.to_string())?;
+    let waiting = waiting();
+    Ok(draining
+        .into_iter()
+        .map(|kept| {
+            let at = (config.to_path_buf(), kept.name, kept.version);
+            let chats = waiting.get(&at).copied();
+            let (_, pool, version) = at;
+            (pool, NativeOlder { version, chats })
+        })
+        .collect())
+}
+
+/// What a look said in the log, the window's links to what it let go ended, and the pools read
+/// again by an open Settings › Pools where their older versions are not as they were `before`.
+fn done<R: Runtime>(
+    app: &tauri::AppHandle<R>,
+    config: &Path,
+    looked: Result<Vec<String>, String>,
+    before: &Result<Vec<(String, NativeOlder)>, String>,
+) {
+    if older(config) != *before {
+        let _ = tauri::Emitter::emit(app, crate::poolsetuptab::POOL_TRIED, ());
+    }
     match looked {
         Ok(said) => {
             for line in said {
@@ -112,20 +151,26 @@ fn let_go_of_drained(here: &Here) -> Vec<String> {
     for kept in runners::host_draining(&here.config).unwrap_or_default() {
         let (pool, version) = (&kept.name, &kept.version);
         let driver = OnSshHost::of(here.clone(), pool);
+        let at = (here.config.clone(), pool.clone(), version.clone());
         let gone = driver.let_go(&kept, |place| {
             let keyring = purlis_core::linkkey::this_builds_keyring(&here.config);
-            chats_on(&ToARunner::at(
+            let chats = chats_on(&ToARunner::at(
                 &driver as &dyn Driver,
                 place,
                 Asleep::Leave,
                 &here.config,
                 &*keyring,
-            )?)
+            )?)?;
+            waiting().insert(at.clone(), chats);
+            Ok(chats)
         });
         match gone {
-            Ok(true) => said.push(format!(
-                "pool {pool}'s version {version} has no chat left and is let go of"
-            )),
+            Ok(true) => {
+                waiting().remove(&at);
+                said.push(format!(
+                    "pool {pool}'s version {version} has no chat left and is let go of"
+                ));
+            }
             Ok(false) => {}
             Err(why) => said.push(format!(
                 "pool {pool}'s version {version} is kept until the next look: {why}"
