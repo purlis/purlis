@@ -62,8 +62,9 @@ export const AnOlderVersion: Story = {
   },
 };
 
-/** Dismissed by the keyboard, it is gone. */
+/** Dismissed by the keyboard, it is gone: nothing is left to picture. */
 export const Dismissed: Story = {
+  parameters: { screenshot: false },
   play: async ({ canvas, userEvent }) => {
     await canvas.findByRole("button", { name: "Dismiss" });
     await userEvent.tab();
