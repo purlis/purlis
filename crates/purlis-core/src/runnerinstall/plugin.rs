@@ -54,12 +54,33 @@ pub fn place_here() -> Result<(), String> {
     place_in(&folder).map_err(|why| format!("its plugin could not be put beside it: {why}"))
 }
 
+/// How long an install waits for another that is putting the same plugin there: less than its
+/// desktop waits for it ([`crate::sshroute::RUN_WITHIN`]).
+const TURN: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// **This binary's plugin put in `version_folder`**, where it is not there exactly already. One
 /// install at a time: a second waits, then finds the first's.
+///
+/// They take turns by a lock on a file beside the plugin, `plugin.lock`, and not on the version's
+/// folder: a folder can't be opened for writing, which an exclusive lock can need on a network
+/// drive (#10496).
 pub fn place_in(version_folder: &Path) -> io::Result<()> {
-    // The folder itself is locked, so no file is left for it.
-    let held = std::fs::File::open(version_folder)?;
-    held.lock()?;
+    // Taking the lock would make the folder of a version that is not there.
+    std::fs::metadata(version_folder)?;
+    let plugin = version_folder.join(FOLDER);
+    let turn = crate::filelock::beside(&plugin, TURN, "this version's plugin");
+    place_with(version_folder, turn)
+}
+
+/// [`place_in`], with the `turn` it was given. **Where the filesystem has no locks it goes on
+/// without one**: each install makes a copy of its own and renames it into place, and one that is
+/// beaten to it finds the other's ([`put`]).
+fn place_with(version_folder: &Path, turn: io::Result<crate::filelock::Held>) -> io::Result<()> {
+    let _turn = match turn {
+        Ok(held) => Some(held),
+        Err(why) if crate::filelock::cannot_flock(&why) => None,
+        Err(why) => return Err(why),
+    };
     let plugin = version_folder.join(FOLDER);
     if is_whole(&plugin) {
         return Ok(());
@@ -78,15 +99,17 @@ pub fn place_in(version_folder: &Path) -> io::Result<()> {
     put(&made, &plugin, &making.path().join("before"))
 }
 
-/// `made` put at `plugin`, what is there moved to `before`, and back where that fails.
+/// `made` put at `plugin`, what is there moved to `before`, and back where that fails. Where
+/// another install put a whole one there first, that one stays.
 fn put(made: &Path, plugin: &Path, before: &Path) -> io::Result<()> {
     match std::fs::rename(plugin, before) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
         _ => {}
     }
-    std::fs::rename(made, plugin).inspect_err(|_| {
-        // Moves nothing where there was none.
+    std::fs::rename(made, plugin).or_else(|why| {
+        // Moves nothing where there was none, or where another's is there now.
         let _ = std::fs::rename(before, plugin);
+        if is_whole(plugin) { Ok(()) } else { Err(why) }
     })
 }
 

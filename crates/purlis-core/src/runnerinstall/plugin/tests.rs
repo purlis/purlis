@@ -7,6 +7,7 @@ use std::path::PathBuf;
 use super::*;
 
 const MANIFEST: &str = ".claude-plugin/plugin.json";
+const LOCK: &str = "plugin.lock";
 
 /// A version's folder with its binary in it, as an install leaves it.
 fn a_version() -> (tempfile::TempDir, PathBuf) {
@@ -17,12 +18,12 @@ fn a_version() -> (tempfile::TempDir, PathBuf) {
     (server, version)
 }
 
-/// What is in `version` beside its binary.
+/// What is in `version` beside its binary and the lock its installs take turns by.
 fn beside(version: &Path) -> Vec<String> {
     let mut names: Vec<String> = std::fs::read_dir(version)
         .unwrap()
         .map(|entry| entry.unwrap().file_name().into_string().unwrap())
-        .filter(|name| name != "purlis")
+        .filter(|name| name != "purlis" && name != LOCK)
         .collect();
     names.sort();
     names
@@ -96,6 +97,61 @@ fn installs_of_one_version_at_once_each_find_it_placed() {
             placed.join().unwrap().expect("it is placed");
         }
     });
+    assert_whole(&version);
+}
+
+/// An exclusive lock can need a file open for writing on a network drive, which a folder never is
+/// (#10496): so the lock is a file's, and a version whose folder someone else has locked is
+/// placed all the same.
+#[test]
+fn an_install_locks_a_file_beside_the_plugin_and_not_the_versions_folder() {
+    let (_server, version) = a_version();
+    let folder = std::fs::File::open(&version).unwrap();
+    folder.lock().unwrap();
+    let (done, placed) = std::sync::mpsc::channel();
+    let to = version.clone();
+    std::thread::spawn(move || done.send(place_in(&to).map_err(|why| why.to_string())));
+    placed
+        .recv_timeout(std::time::Duration::from_secs(60))
+        .expect("it does not wait for the folder's lock")
+        .expect("it is placed");
+    assert_whole(&version);
+    let mode = std::fs::metadata(version.join(LOCK))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600, "nobody else can hold an install up");
+}
+
+/// What `flock` answers on a filesystem with no locks (NFS without `lockd`).
+#[test]
+fn a_folder_that_cannot_be_locked_gets_its_plugin_all_the_same() {
+    let (_server, version) = a_version();
+    let no_locks = || Err(io::Error::from_raw_os_error(libc::ENOLCK));
+    place_with(&version, no_locks()).unwrap();
+    assert_whole(&version);
+    std::fs::write(version.join(FOLDER).join(MANIFEST), "{}").unwrap();
+    place_with(&version, no_locks()).unwrap();
+    assert_whole(&version);
+}
+
+#[test]
+fn an_install_that_waited_too_long_for_another_is_refused() {
+    let (_server, version) = a_version();
+    let refused = place_with(&version, Err(io::ErrorKind::TimedOut.into())).unwrap_err();
+    assert_eq!(refused.kind(), io::ErrorKind::TimedOut);
+    assert!(!version.join(FOLDER).exists(), "nothing is put there");
+}
+
+/// Without a lock, two installs can both find no plugin and both put theirs.
+#[test]
+fn an_install_beaten_to_it_by_another_finds_the_others_plugin() {
+    let (server, version) = a_version();
+    let plugin = version.join(FOLDER);
+    write_into(&plugin).unwrap();
+    // There is nothing at `made`, so its own can't be put there.
+    let (made, before) = (server.path().join("made"), server.path().join("before"));
+    put(&made, &plugin, &before).unwrap();
     assert_whole(&version);
 }
 
