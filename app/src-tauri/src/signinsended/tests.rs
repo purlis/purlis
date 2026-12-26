@@ -70,24 +70,21 @@ fn a_profile_taken_off_its_pool_or_a_pool_removed_is_not_named() {
     assert!(!on([]).contains_key("ended-chosen"));
 }
 
-/// Another runner holds the pool's sign-ins by then, so what a chat on the old one is refused, or
-/// is not, says nothing of them.
-#[test]
-fn only_a_runner_kept_draining_is_told_apart() {
-    let config = tempfile::tempdir().unwrap();
-    let config = config.path();
+/// Pool `pool`, kept under `config`, with a new runner and its older one draining: what a link to
+/// the older one reaches, and to the new one.
+pub(crate) fn a_pool_moving_on(config: &Path, pool: &str) -> (String, String) {
     runners::record_pool(
         config,
-        &Pool::new("first", image('a'), Set::default()).unwrap(),
+        &Pool::new(pool, image('a'), Set::default()).unwrap(),
     )
     .unwrap();
     let (_, ours) = kept_as("desktop", 'f');
-    let (old, old_answered) = kept_as("first", 'a');
-    let (new, new_answered) = kept_as("first-fedcba98", 'b');
+    let (old, old_answered) = kept_as(pool, 'a');
+    let (new, new_answered) = kept_as(&format!("{pool}-fedcba98"), 'b');
     {
         let locked = runners::lock(config);
-        runners::keep_for_its_pool(config, "first", &old, &old_answered, &ours, &locked).unwrap();
-        runners::succeed_locked(config, "first", &new, &new_answered, &ours, &locked).unwrap();
+        runners::keep_for_its_pool(config, pool, &old, &old_answered, &ours, &locked).unwrap();
+        runners::succeed_locked(config, pool, &new, &new_answered, &ours, &locked).unwrap();
     }
     let kept = runners::read(config).unwrap();
     let reached = |draining: bool| {
@@ -96,9 +93,38 @@ fn only_a_runner_kept_draining_is_told_apart() {
             .map(runners::Kept::reached)
             .unwrap()
     };
-    assert!(drains(config, Some(&reached(true))));
-    assert!(!drains(config, Some(&reached(false))));
+    (reached(true), reached(false))
+}
+
+/// Another runner holds the pool's sign-ins by then, so what a chat on the old one is refused, or
+/// is not, says nothing of them.
+#[test]
+fn only_a_runner_kept_draining_is_told_apart() {
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    let (old, new) = a_pool_moving_on(config, "first");
+    assert!(drains(config, Some(&old)));
+    assert!(!drains(config, Some(&new)));
     assert!(!drains(config, None), "a host before 1.48 does not say");
+}
+
+/// #10687: a restart would end the chat's run, so a chat whose runner is not known stays where it
+/// is while its pool has an older runner, and where the pools could not be read.
+#[test]
+fn a_chat_whose_runner_is_not_known_may_be_on_the_one_its_pool_drains() {
+    let config = tempfile::tempdir().unwrap();
+    let config = config.path();
+    assert!(!may_drain(config, "first", None), "no pool drains one");
+    let (old, new) = a_pool_moving_on(config, "first");
+    assert!(may_drain(config, "first", Some(&old)));
+    assert!(!may_drain(config, "first", Some(&new)));
+    assert!(may_drain(config, "first", None));
+    assert!(!may_drain(config, "second", None), "another pool's");
+    std::fs::write(config.join("runners.json"), "[").unwrap();
+    assert!(
+        may_drain(config, "first", Some(&new)),
+        "it could not be read"
+    );
 }
 
 /// **A sign-out is no sign-in that ended** (#10438): the turns its open chats are refused after it

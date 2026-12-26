@@ -13,7 +13,9 @@
 //!   until the profile is signed in again, or a turn that began since the sign-out ends.
 //! - **Kept in memory alone**: after a relaunch the next refused turn says it again.
 //! - A chat still on a runner that drains says nothing of the pool's own: another holds that one's
-//!   sign-ins.
+//!   sign-ins. Nor does a sign-in on the pool restart such a chat ([`may_drain`], #10687).
+//! - **A refusal of a chat from before the last sign-in waits for the look at its pool** (#10688):
+//!   it names nothing where the pool's runner says the profile is signed in ([`look`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -21,7 +23,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use purlis_core::hookwire::Report;
 
-use crate::chats::SignInHeard;
+use crate::chats::{Looked, SignInHeard};
 
 /// By pool, its profiles.
 static ENDED: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::new());
@@ -43,43 +45,80 @@ fn ended() -> MutexGuard<'static, BTreeMap<String, BTreeSet<String>>> {
 /// **Hears `report` of a chat of `chats`**, as [`crate::chats::Chats::heard_own_work`] does: its
 /// harness was refused for its sign-in, or ended a turn. `reached` is the runner its link reached
 /// ([`crate::hooks::reached_over_the_link`]).
+///
+/// Where the chat's pool is `to_be_asked` whether the profile is signed in there, as
+/// [`crate::chats::Chats::heard_own_work`] answered, a refusal is not named yet: it is answered,
+/// for [`look`] to name or drop.
+#[must_use = "a refusal its pool is to be asked about is named by the look alone"]
 pub fn heard(
     chats: &crate::chats::Chats,
     report: &Report,
     now: Option<&str>,
     reached: Option<&str>,
-) {
+    to_be_asked: bool,
+) -> Option<Refusal> {
     let said = crate::chats::sign_in_heard(report, now);
     let began = report.event == purlis_core::state::Event::UserPromptSubmit
         && report.agent.is_none()
         && !signed_out_of().is_empty();
     if said.is_none() && !began {
-        return;
+        return None;
     }
-    let Some((pool, profile)) = chats
+    let (pool, profile) = chats
         .pool_of(report.chat)
-        .zip(chats.profile_of(report.chat))
-    else {
-        return;
-    };
+        .zip(chats.profile_of(report.chat))?;
     let Some(said) = said else {
         turn_began(&pool, &profile, now);
-        return;
+        return None;
     };
     // Most turns end with nothing named: those read no file.
     if said == SignInHeard::Works && !is_ended(&pool, &profile) && !is_signed_out(&pool, &profile) {
-        return;
+        return None;
     }
     if chats
         .pools_in()
         .is_some_and(|config| drains(&config, reached))
     {
-        return;
+        return None;
     }
     match said {
+        SignInHeard::Refused if to_be_asked => return Some(Refusal { pool, profile }),
         SignInHeard::Refused => refused_on(&pool, &profile),
         SignInHeard::Works => works_on(&pool, &profile, now),
     }
+    None
+}
+
+/// A profile's sign-in refused on a pool, not named yet: the pool is to be asked first ([`heard`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Refusal {
+    pool: String,
+    profile: String,
+}
+
+impl Refusal {
+    /// Names it, as one its pool was not asked about is.
+    pub fn name(&self) {
+        refused_on(&self.pool, &self.profile);
+    }
+}
+
+/// **The look at the pool of chat `session` of `chats`, refused for its sign-in at its first turn
+/// since one was made** ([`crate::chats::Chats::carry_on_where_signed_in`]): `refusal` is named
+/// only where `signed_in` does not say that the profile is signed in there (#10688).
+pub fn look(
+    chats: &crate::chats::Chats,
+    session: u32,
+    refusal: Option<&Refusal>,
+    signed_in: impl FnOnce(&str, &str) -> bool,
+) -> Looked {
+    let looked = chats.carry_on_where_signed_in(session, signed_in);
+    if looked == Looked::NotSignedIn
+        && let Some(refusal) = refusal
+    {
+        refusal.name();
+    }
+    looked
 }
 
 /// A turn began in `conversation` on `profile`, on pool `pool`: noted where the profile was signed
@@ -112,13 +151,35 @@ fn works_on(pool: &str, profile: &str, conversation: Option<&str>) {
 /// Whether the runner a link reached is one kept draining, a native SSH host's too. A cluster
 /// pool's one runner never drains.
 fn drains(config: &Path, reached: Option<&str>) -> bool {
+    reached.is_some_and(|reached| {
+        kept_draining(config).is_ok_and(|kept| kept.iter().any(|(_, one)| one == reached))
+    })
+}
+
+/// **Whether a chat of pool `pool` may be on a runner kept draining** (#10687), as [`drains`]
+/// tells one by the runner its link `reached`. Every doubt is a yes, since what asks would end the
+/// chat's run: a link that is down or does not say, while the pool has a runner draining, and a
+/// file that could not be read.
+pub(crate) fn may_drain(config: &Path, pool: &str, reached: Option<&str>) -> bool {
+    kept_draining(config).map_or(true, |kept| {
+        kept.iter().any(|(of, one)| match reached {
+            Some(reached) => one == reached,
+            None => of == pool,
+        })
+    })
+}
+
+/// Each runner kept draining, a native SSH host's older versions too: its pool, and what a link to
+/// it reaches.
+fn kept_draining(config: &Path) -> Result<Vec<(String, String)>, purlis_core::runners::Refused> {
     use purlis_core::runners;
-    let Some(reached) = reached else {
-        return false;
-    };
-    runners::draining(config).is_ok_and(|kept| kept.iter().any(|one| one.reached() == reached))
-        || runners::host_draining(config)
-            .is_ok_and(|kept| kept.iter().any(|one| one.reached() == reached))
+    let docker = runners::draining(config)?;
+    let hosts = runners::host_draining(config)?;
+    Ok(docker
+        .iter()
+        .map(|one| (one.pool().to_owned(), one.reached()))
+        .chain(hosts.iter().map(|one| (one.name.clone(), one.reached())))
+        .collect())
 }
 
 fn is_ended(pool: &str, profile: &str) -> bool {
@@ -189,4 +250,4 @@ pub fn on<'a>(
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

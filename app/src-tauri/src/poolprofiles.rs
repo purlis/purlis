@@ -2567,7 +2567,7 @@ pub const RESTARTS_OWED: &str = "restarts-owed";
 
 /// **The chats stopped at `name`'s refused sign-in on pool `pool` carry on** (#10472), in every
 /// open project: each is owed a restart ([`crate::chats::Chats::signed_in_again`]), and its
-/// windows are told to make it.
+/// windows are told to make it. One left on an older runner of the pool says so on its tab.
 fn chats_carry_on(pool: &str, name: &str) {
     let Some(planes) = APP
         .get()
@@ -2576,27 +2576,47 @@ fn chats_carry_on(pool: &str, name: &str) {
         return;
     };
     for held in planes.every_held() {
-        if !held.chats().ending() && !held.chats().signed_in_again(pool, name).is_empty() {
+        if held.chats().ending() {
+            continue;
+        }
+        let carrying_on = held.chats().signed_in_again(pool, name);
+        if !carrying_on.owed.is_empty() {
             tell_restarts_owed(&held);
+        }
+        for left in carrying_on.left {
+            tell_left_on_an_older_runner(&held, left, pool, name);
         }
     }
 }
 
 /// **Chat `session` of `held`'s project says it was refused for its sign-in, at its first turn
 /// since one was made** (#10472): its pool's runner is asked whether its profile is signed in
-/// there, off this thread, and only then is it owed a restart.
-pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session: u32) {
+/// there, off this thread, and only then is it owed a restart. Its `refusal` is named in the
+/// window where it is not, or could not be asked ([`crate::signinsended::look`]).
+pub(crate) fn carry_on_where_signed_in(
+    held: &Arc<crate::planes::Held>,
+    session: u32,
+    refusal: Option<crate::signinsended::Refusal>,
+) {
     let held = Arc::clone(held);
+    let unasked = refusal.clone();
     tauri::async_runtime::spawn(async move {
         let looked = crate::off_the_window_background(
             "a_refused_sign_in_checked",
             "asking a pool whether a refused chat's profile is signed in",
             move || {
-                if held
-                    .chats()
-                    .carry_on_where_signed_in(session, is_signed_in_on)
-                {
-                    tell_restarts_owed(&held);
+                use crate::chats::Looked;
+                let chats = held.chats();
+                match crate::signinsended::look(chats, session, refusal.as_ref(), is_signed_in_on) {
+                    Looked::Owed => tell_restarts_owed(&held),
+                    Looked::Left => {
+                        if let (Some(pool), Some(name)) =
+                            (chats.pool_of(session), chats.profile_of(session))
+                        {
+                            tell_left_on_an_older_runner(&held, session, &pool, &name);
+                        }
+                    }
+                    Looked::Moved | Looked::NotSignedIn => {}
                 }
                 Ok(())
             },
@@ -2604,6 +2624,9 @@ pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session:
         .await;
         if let Err(why) = looked {
             tracing::warn!("purlis: a chat refused at its sign-in was not looked at: {why}");
+            if let Some(refusal) = unasked {
+                refusal.name();
+            }
         }
     });
 }
@@ -2613,6 +2636,21 @@ pub(crate) fn carry_on_where_signed_in(held: &Arc<crate::planes::Held>, session:
 fn is_signed_in_on(pool: &str, name: &str) -> bool {
     watched_sign_in(pool.to_owned(), name.to_owned())
         .is_some_and(|mut watched| (watched.signed_in)())
+}
+
+/// Says on the tab of chat `session` of `held`'s project that `name`'s sign-in on pool `pool` left
+/// it on an older runner (#10687). On the event that puts a note on an open chat's tab, which is
+/// named for the first note it carried.
+fn tell_left_on_an_older_runner(held: &crate::planes::Held, session: u32, pool: &str, name: &str) {
+    if let Some(app) = APP.get() {
+        let plane = held.plane_id().clone();
+        let told = crate::chatbrowsers::BrowsersEnded {
+            plane: plane.clone(),
+            session,
+            note: crate::chats::left_on_an_older_runner(pool, name),
+        };
+        crate::windows::emit_for_plane(app, &plane, crate::chatbrowsers::ENDED, told);
+    }
 }
 
 /// Tells the windows of `held`'s project that chats of it are owed a restart ([`RESTARTS_OWED`]).
