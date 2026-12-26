@@ -62,6 +62,7 @@ use crate::repocmd::Say;
 use crate::worktree::{self, git, name};
 
 mod merge;
+mod waiting;
 #[cfg(all(test, unix))]
 mod waiting_tests;
 
@@ -123,9 +124,7 @@ pub fn update(piece: &Piece, step: &UpdateStep, reach: &Reach, say: &mut dyn FnM
     let on_a_branch = matches!(step, UpdateStep::Start { .. } | UpdateStep::Merge { .. });
     let ran = Here::of(piece, on_a_branch).and_then(|here| {
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         // Before any git that writes runs in the folder (#7553).
         worktree::record::refused(&here.git_dir)?;
         here.say_if_noted_now(say);
@@ -180,9 +179,7 @@ pub fn update_clone(
     let ran = Here::of_clone(at, on_a_branch).and_then(|mut here| {
         here.chat_resumes = chat_resumes;
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         match step {
             UpdateStep::Start { .. } if here.chat_resumes && here.branch.is_empty() => {
                 if Record::read(&here.notes).is_none() {
@@ -281,9 +278,7 @@ fn pushed_from_a_runner(
     })?;
     let git_dir = clone.join(".git");
     let lock = broker::lock_of(&git_dir);
-    let _held = lock
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let _held = waiting::held(&lock, repo, say);
     let none = format!("{repo} has no remote to push {branch} to");
     let remote = remote_or_why(&clone, repo, branch, none)?;
     // Asked of the remote itself, never read from the clone.
@@ -419,9 +414,7 @@ pub fn push_sent(
     let mut sent = None;
     let ran = Here::of(piece, true).and_then(|here| {
         let lock = broker::lock_of(&here.git_dir);
-        let _held = lock
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let _held = waiting::held(&lock, &here.label, say);
         worktree::record::refused(&here.git_dir)?;
         here.say_if_noted_now(say);
         let went = pushed(piece, &here, reach, say, &mut unsigned, &mut sent);

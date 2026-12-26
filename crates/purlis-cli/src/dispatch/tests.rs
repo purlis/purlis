@@ -265,7 +265,7 @@ fn an_ask_that_runs_out_of_time_says_the_app_is_busy_not_gone() {
     assert!(no_answer_said(&Silence::Unreadable).contains("could not read"));
 
     // An answer that is not a task's is not one this command can use either.
-    let wrong = failed_of(Ok(Answer::Alive {}), within);
+    let wrong = failed_of(Ok(Answer::Alive { said: None }), within);
     assert!(matches!(wrong, Err(Failed::NoAnswer(Silence::Unreadable))));
     // And no sentence says the app is gone: `the_app` says that where nothing connected.
     for silence in [

@@ -1386,6 +1386,7 @@ fn the_window_is_told_an_asker_hung_up_until_its_ask_is_answered() {
             connection: 42,
             ask: Ask::Ticket { chat: 3 },
             alive: false,
+            tells: false,
         },
         nothing,
     );
@@ -2263,6 +2264,50 @@ fn an_ask_the_host_holds_no_pulse_for_is_replied_only_its_answer() {
     assert_eq!(
         *replies.lock().unwrap(),
         [Replied::Answer(Answer::Ticket { ticket: "t".into() })]
+    );
+}
+
+/// #10527: a host from before [`Replied::Waiting`] reads only [`Replied::Alive`], so why an ask
+/// waits is left out for it, and its asker still waits.
+#[test]
+fn a_host_that_reads_no_words_is_replied_only_that_the_ask_is_alive() {
+    let window = Arc::new(Heeding::new({
+        let (window, holding) = a_window();
+        let mut hearing = the_windows(&window, &holding);
+        hearing.answer = Box::new(|_, _| {
+            assert!(crate::hookwire::alive::tell("waiting"));
+            Answer::Ticket { ticket: "t".into() }
+        });
+        hearing
+    }));
+    window.linked(LINK);
+    let replied = |asked: serde_json::Value| {
+        let replies = Arc::new(Mutex::new(Vec::new()));
+        let reply: Reply = {
+            let replies = Arc::clone(&replies);
+            Arc::new(move |replied| replies.lock().unwrap().push(replied))
+        };
+        window.hear(LINK, 1, serde_json::from_value(asked).unwrap(), reply);
+        let replies = replies.lock().unwrap().clone();
+        replies
+    };
+    let answer = || Replied::Answer(Answer::Ticket { ticket: "t".into() });
+
+    let ask = serde_json::json!({"ticket": {"chat": 3}});
+    assert_eq!(
+        replied(serde_json::json!({"ask": {"connection": 42, "ask": ask, "alive": true}})),
+        [Replied::Alive, answer()]
+    );
+    assert_eq!(
+        replied(
+            serde_json::json!({"ask": {"connection": 43, "ask": ask, "alive": true, "tells": true}})
+        ),
+        [
+            Replied::Waiting {
+                said: "waiting".to_owned()
+            },
+            answer()
+        ]
     );
 }
 

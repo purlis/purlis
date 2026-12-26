@@ -84,6 +84,10 @@ pub enum Heard {
         /// older host never says so, so an older host is never sent a reply it cannot read.
         #[serde(default)]
         alive: bool,
+        /// Whether the host reads [`Replied::Waiting`] for it too (#10527). Unsaid by an older
+        /// host, which is sent [`Replied::Alive`] in its place.
+        #[serde(default)]
+        tells: bool,
     },
     /// A [`StartedByHand`]. Nothing is replied.
     StartedByHand(StartedByHand),
@@ -198,6 +202,9 @@ pub enum Replied {
     /// The ask is still being worked on, and shows life: sent only for an ask handed on saying
     /// its host reads this ([`Heard::Ask`]'s `alive`), before its [`Replied::Answer`] (#4161).
     Alive,
+    /// [`Replied::Alive`], and why the ask waits, for its asker to print: sent only for an ask
+    /// handed on saying its host reads this ([`Heard::Ask`]'s `tells`) (#10527).
+    Waiting { said: String },
     /// A permission ask is held, for at most `until_ms`.
     Held { until_ms: u64 },
     /// A permission ask is not held: the harness's own prompt decides.
@@ -1072,6 +1079,7 @@ impl Relaying {
             connection,
             ask,
             alive,
+            tells: alive,
         }) else {
             return match browsing {
                 Some(browse) => self.wait_for_the_window(connection, browse),
@@ -1103,6 +1111,9 @@ impl Relaying {
             match replied.recv_timeout(AN_ASKER_IS_LOOKED_AT_EVERY) {
                 Ok(Replied::Answer(answer)) => break answer,
                 Ok(Replied::Alive) => super::alive::beat(),
+                Ok(Replied::Waiting { said }) => {
+                    super::alive::tell(&said);
+                }
                 Ok(other) => {
                     break Answer::No {
                         why: format!("the window replied {other:?} to an ask"),
@@ -1373,6 +1384,7 @@ impl Relaying {
             connection,
             ask,
             alive: false,
+            tells: false,
         }) else {
             browse.waited = false;
             let chat = browse.chat;
@@ -2091,12 +2103,18 @@ impl Heeding {
                 connection,
                 ask,
                 alive,
+                tells,
             } => {
                 // Whatever runs the ask beats this as it would the asker's own (#4161).
                 let pulse = alive.then(|| {
                     let reply = Arc::clone(&reply);
-                    super::alive::Pulse::saying(move || {
-                        reply(Replied::Alive);
+                    super::alive::Pulse::telling(move |said| {
+                        reply(match said.filter(|_| tells) {
+                            Some(said) => Replied::Waiting {
+                                said: said.to_owned(),
+                            },
+                            None => Replied::Alive,
+                        });
                         true
                     })
                 });
