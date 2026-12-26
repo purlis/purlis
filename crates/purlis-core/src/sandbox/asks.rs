@@ -607,6 +607,33 @@ impl Asks {
         self.changed.notify_all();
     }
 
+    /// **What the person kept blocked**, for a board that takes this one's place (#10269): each
+    /// host as a grant writes it, and each service left out of the plan by its loopback address.
+    pub fn blocked(&self) -> Vec<String> {
+        let state = self.state();
+        let services = state.left_out_blocked.iter();
+        state
+            .blocked
+            .iter()
+            .map(ToString::to_string)
+            .chain(services.map(|port| format!("127.0.0.1:{port}")))
+            .collect()
+    }
+
+    /// Keeps blocked what `before`, another board's [`Self::blocked`], had blocked. Or why one of
+    /// them cannot be, in a sentence.
+    pub fn keep_blocked_as_before(&self, before: &[String]) -> Result<(), String> {
+        for one in before {
+            match super::localport::loopback_port(one) {
+                Some(port) => self.keep_left_out_blocked(port),
+                None => {
+                    self.keep_blocked(&Host::parse(one)?);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// **An Allow of the service on `port` left out of the chat's plan was removed** (#2510): it
     /// reaches nothing again, and is asked about again.
     pub fn forget_left_out(&self, port: u16) {

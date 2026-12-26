@@ -39,7 +39,9 @@
 //! its service back by name ([`remove_version`]).
 //!
 //! Nothing here reads what a manager prints but the exit status of its own query commands
-//! (`systemctl --user is-enabled`, `launchctl print`), which are their interfaces for scripts.
+//! (`systemctl --user is-enabled`, `launchctl print`), which are their interfaces for scripts,
+//! and one property at a time (`systemctl show --value`, `busctl get-property`), printed alone
+//! for them.
 //! Linger is read from the file `systemd-logind` keeps for it, `/var/lib/systemd/linger/<user>`.
 
 use std::path::{Path, PathBuf};
@@ -55,6 +57,12 @@ pub const AS_A_SERVICE: &str = "--as-a-service";
 /// `ExitTimeOut`. The host ends its chats within `purlis_host::ENDS_WITHIN` of `SIGTERM`;
 /// this is for a machine slow to shut down.
 pub const STOPS_WITHIN_SECONDS: u64 = 30;
+
+/// **How many descriptors systemd keeps for a host past its end** (#10269,
+/// `FileDescriptorStoreMax=`): four for each sandboxed chat (its terminal, its proxy's two
+/// listeners and what is written down of it), and one more while that is written again. A chat
+/// past it ends with its host, as every chat did.
+pub const DESCRIPTORS_KEPT: u32 = 512;
 
 /// Where `systemd-logind` notes each user whose manager lingers (`loginctl(1)`, `enable-linger`).
 pub const LINGER_DIR: &str = "/var/lib/systemd/linger";
@@ -127,9 +135,11 @@ impl Service {
 /// [`loginitem::EXITS`] failures within [`loginitem::WITHIN_SECONDS`]. **A stop or the machine's
 /// shutdown reaches the host first** (`KillMode=mixed`, #6700): `SIGTERM` goes to it alone, it
 /// ends every chat as a quit, empties its host record and exits 0, and only then, or after
-/// [`STOPS_WITHIN_SECONDS`], is what is left of its control group killed. A host killed outright
-/// leaves its record, and the next host of this version settles each chat in it as a crash
-/// (`purlis_host::HostRecord`). The config home install resolved is pinned in `Environment=`.
+/// [`STOPS_WITHIN_SECONDS`], is what is left of its control group killed. **A restart, and a host
+/// killed outright, leave its chats running** (#10269): systemd keeps each one's terminal and its
+/// proxy's listeners meanwhile ([`DESCRIPTORS_KEPT`]; `NotifyAccess=main` lets the host alone hand
+/// them over), and the next host of this version takes the chats back. One it cannot take back
+/// whole it ends and settles as a crash (`purlis_host::HostRecord`). The config home install resolved is pinned in `Environment=`.
 pub fn unit(service: &Service) -> String {
     let command: Vec<String> = std::iter::once(service.binary.to_string_lossy().into_owned())
         .chain(service.job().args)
@@ -163,6 +173,8 @@ pub fn unit(service: &Service) -> String {
          RestartSec=5\n\
          KillMode=mixed\n\
          TimeoutStopSec={STOPS_WITHIN_SECONDS}\n\
+         NotifyAccess=main\n\
+         FileDescriptorStoreMax={DESCRIPTORS_KEPT}\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -171,6 +183,44 @@ pub fn unit(service: &Service) -> String {
         loginitem::EXITS,
         command.join(" ")
     )
+}
+
+/// **Whether systemd is stopping `service`'s host only to start it again** (#10269): the unit's
+/// job is a restart. A stop, a remove and the machine going down are stops, and so is anything
+/// this cannot tell: its chats then end as a quit, as they always did.
+pub fn is_only_restarting(here: &Here, service: &Service) -> bool {
+    if here.keeper != Keeper::SystemdUser {
+        return false;
+    }
+    let asked = |program: &str, args: &[&str]| -> Option<String> {
+        let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+        let said = (here.runs)(program, &args).ok()?;
+        said.status
+            .success()
+            .then(|| String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    };
+    let unit = service.unit_name();
+    let Some(job) = asked(
+        "systemctl",
+        &["--user", "show", "--property=Job", "--value", &unit],
+    )
+    .and_then(|job| job.parse::<u32>().ok()) else {
+        return false;
+    };
+    let job = format!("/org/freedesktop/systemd1/job/{job}");
+    asked(
+        "busctl",
+        &[
+            "--user",
+            "get-property",
+            "org.freedesktop.systemd1",
+            &job,
+            "org.freedesktop.systemd1.Job",
+            "JobType",
+        ],
+    )
+    .as_deref()
+        == Some("s \"restart\"")
 }
 
 /// **The LaunchAgent**: loaded now, into the account's GUI domain or, signed in over SSH alone,
