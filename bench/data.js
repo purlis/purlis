@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798307558473,
+  "lastUpdate": 1798308650350,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88158,6 +88158,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2047815,
             "unit": "ms",
             "extra": "median of 5 runs: 99.815, 100.453, 101.205, 102.840, 103.273 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b8fa08b522f850503e430a43b706e1bea9eab2b0",
+          "message": "ADR 0140 accepted: a phone may fit a chat's terminal, and ADR 0139 allows four Ctrl keys (#10677)\n\n* ADR 0140 (proposed): a phone may fit a chat's terminal to its width, and the computer wins (#10569)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS75Y0H04HDADX1BC333E87\nPurlis-Persona: steward\n\n* Throwaway prototype of the fitted Screen tab, not for main\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS75Y0H04HDADX1BC333E87\nPurlis-Persona: steward\n\n* Take the fitted Screen tab's prototype out, as prototypes stay off main\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASFMHVJJG4K9JTYRB2DAF75\nPurlis-Persona: steward\n\n* ADR 0140 is accepted, and ADR 0139 allows four Ctrl keys (#10569)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASFMHVJJG4K9JTYRB2DAF75\nPurlis-Persona: steward\n\n* The four Ctrl keys, the fit's end and the history claim say what is ruled and what is not built (#10569)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASK0FXHJG24MCSXHE5HS0G8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T17:08:49Z",
+          "tree_id": "c67e15455d563ff19ab1377e629de53f3b6e0da1",
+          "url": "https://github.com/purlis/purlis/commit/b8fa08b522f850503e430a43b706e1bea9eab2b0"
+        },
+        "date": 1798308627655,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.412511,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.387, 0.409, 0.413, 0.433, 0.436 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4987645,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.373, 16.467, 16.499, 16.582, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.44163449999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.883, 102.348, 102.442, 102.826, 103.061 ms"
           }
         ]
       }
