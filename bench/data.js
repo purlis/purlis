@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798293178976,
+  "lastUpdate": 1798296999909,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87906,6 +87906,48 @@ window.BENCHMARK_DATA = {
             "value": 102.047173,
             "unit": "ms",
             "extra": "median of 5 runs: 101.299, 101.731, 102.047, 102.255, 102.429 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1f9fb0daac064bcd026bafb310172e3503610aad",
+          "message": "A native SSH host runs Claude Code chats, and its pool reads its kernel again (#10416, #10424, #10445) (#10480)\n\n* A native SSH host runs Claude Code chats, and its pool reads its kernel again (#10416, #10424, #10445)\n\nThe purlis placed on a native host puts the plugin it was built with beside\nitself, so its Claude Code chats start armed. The plugin is compiled into the\nbinary, so the release's signature and the digest checked there cover it.\n\nA link to a host on an older kernel reads its Landlock version again, so the\npool stops saying rules are off once the kernel has them.\n\nEvery program crates/host starts goes through the fork lock, and clippy fails\nwhere one does not.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The Ctrl-C test starts its host under the fork lock (#10445)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The review's findings on the plugin and the kernel re-read (#10416, #10424)\n\n- What a host was told of its kernel is kept apart from what was read last, so\n  a machine that starts its older kernel again has its pool say so.\n- A purlis installed as a version is armed from its own folder alone, the one\n  its install checks.\n- 'purlis plugin install' is refused from such a version, whose hooks would\n  name a binary that is removed later.\n- Installs of one version at once take turns, and a plugin that can't be\n  replaced stays.\n- Drained versions go before the plugin is placed, which may need their room.\n- A plugin file another user owns is replaced.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The second review's findings (#10416, #10424, #10445)\n\n- Moving the plugin to its new names, and the app's refresh, write no hooks\n  that name a purlis installed as one version of several, as 'purlis plugin\n  install' does not. The registration still follows its copy.\n- 'purlis doctor' recommends a purlis that can install the plugin there, and\n  offers no fix that would be refused.\n- A kernel that can't be read as a link is made is kept as not known, and the\n  pool says so.\n- The ADR, the changelog, the fork lock's docs and runners.json's say what is.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The stand-in's process starts under the fork lock (#10445)\n\n#10450 added it on main while this branch added the check that refuses it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T13:31:59Z",
+          "tree_id": "a64435ca6f1e7ff88619242f5c2d1595705dba24",
+          "url": "https://github.com/purlis/purlis/commit/1f9fb0daac064bcd026bafb310172e3503610aad"
+        },
+        "date": 1798296982706,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35820450000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.312, 0.346, 0.358, 0.360, 0.367 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.408956000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.337, 16.397, 16.409, 16.456, 17.120 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.407066,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.840, 101.303, 101.407, 101.515, 101.568 ms"
           }
         ]
       }
