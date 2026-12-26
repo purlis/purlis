@@ -14,10 +14,13 @@
 //!   asker's wait ends after it. At most one line every [`EVERY`].
 //! - **Held per thread**, as git's isolation is ([`crate::worktree::git::within`]): a command
 //!   that runs the work on threads of its own carries the pulse to them ([`held`], [`within`]).
+//! - **It may carry words** ([`tell`], #10527): why the ask waits, which the asker prints as they
+//!   come. An older command reads past them.
 //! - **Ended before the answer** ([`Pulse::end`]), so no line follows it on the connection.
 //! - **Carried over the relay** (#4161): where the session host hears the line and the window
 //!   runs the clone, the window holds a pulse that replies [`super::relay::Replied::Alive`]
-//!   ([`Pulse::saying`]), and the host beats the pulse on the asker's connection for each.
+//!   ([`Pulse::telling`]), and the host beats the pulse on the asker's connection for each. Words
+//!   cross as [`super::relay::Replied::Waiting`], to a host that said it reads them.
 
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -32,22 +35,42 @@ pub const EVERY: Duration = Duration::from_millis(50);
 /// How long one line may take to be written: an asker that reads nothing for this long has gone.
 const A_LINE_TAKES_AT_MOST: Duration = Duration::from_secs(2);
 
+/// Says an ask is alive, with words where there are any, and answers whether it could.
+type Say = Box<dyn FnMut(Option<&str>) -> bool + Send>;
+
 /// One asker's connection, told its ask is still being worked on.
 pub struct Pulse {
     to: Mutex<Beating>,
 }
 
 struct Beating {
-    /// What says it, which answers whether it could. `None` once ended, or once it could not.
-    say: Option<Box<dyn FnMut() -> bool + Send>>,
+    /// What says it, with words where there are any, and answers whether it could. `None` once
+    /// ended, or once it could not.
+    say: Option<Say>,
     last: Option<Instant>,
+}
+
+impl Beating {
+    fn send(&mut self, words: Option<&str>) {
+        let Some(say) = self.say.as_mut() else {
+            return;
+        };
+        if say(words) {
+            self.last = Some(Instant::now());
+        } else {
+            self.say = None;
+        }
+    }
 }
 
 impl Pulse {
     /// A pulse that writes its lines to `stream`.
     pub fn to(mut stream: impl Write + Send + 'static) -> Arc<Self> {
-        Self::saying(move || {
-            let Ok(mut line) = serde_json::to_vec(&super::Answer::Alive {}) else {
+        Self::telling(move |said| {
+            let alive = super::Answer::Alive {
+                said: said.map(str::to_owned),
+            };
+            let Ok(mut line) = serde_json::to_vec(&alive) else {
                 return false;
             };
             line.push(b'\n');
@@ -58,8 +81,14 @@ impl Pulse {
         })
     }
 
-    /// A pulse that says it by `say`, which answers whether it could.
-    pub fn saying(say: impl FnMut() -> bool + Send + 'static) -> Arc<Self> {
+    /// A pulse that says it by `say`, which answers whether it could, and drops any words.
+    pub fn saying(mut say: impl FnMut() -> bool + Send + 'static) -> Arc<Self> {
+        Self::telling(move |_| say())
+    }
+
+    /// A pulse that says it by `say`, handed the words where there are any, which answers whether
+    /// it could.
+    pub fn telling(say: impl FnMut(Option<&str>) -> bool + Send + 'static) -> Arc<Self> {
         Arc::new(Self {
             to: Mutex::new(Beating {
                 say: Some(Box::new(say)),
@@ -74,14 +103,16 @@ impl Pulse {
         if beating.last.is_some_and(|last| last.elapsed() < EVERY) {
             return;
         }
-        let Some(say) = beating.say.as_mut() else {
-            return;
-        };
-        if say() {
-            beating.last = Some(Instant::now());
-        } else {
-            beating.say = None;
-        }
+        beating.send(None);
+    }
+
+    /// Says the ask is alive and `words` with it, however lately it was said before: the caller
+    /// says them seldom.
+    pub fn tell(&self, words: &str) {
+        self.to
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .send(Some(words));
     }
 
     /// No more lines: the answer comes next.
@@ -122,6 +153,15 @@ pub fn within<T>(pulse: Option<&Arc<Pulse>>, then: impl FnOnce() -> T) -> T {
 /// The pulse this thread holds, for work that carries it to threads of its own.
 pub fn held() -> Option<Arc<Pulse>> {
     HELD.with(|held| held.borrow().clone())
+}
+
+/// Tells the pulse this thread holds `words` ([`Pulse::tell`]), and answers whether it holds one.
+pub fn tell(words: &str) -> bool {
+    let pulse = held();
+    if let Some(pulse) = &pulse {
+        pulse.tell(words);
+    }
+    pulse.is_some()
 }
 
 /// Beats the pulse this thread holds, if it holds one.
