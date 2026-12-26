@@ -431,7 +431,8 @@ impl Hosting {
     }
 
     /// **The person is at the phone `device`** now, by its link `link`: that link follows,
-    /// which the phone's app does only while it is in front, and it was heard lately (#9757).
+    /// which the phone's app does only while it is in front or left it a moment ago (#10363), and
+    /// it was heard lately (#9757).
     /// Said again while both hold, as its word lapses. **Its lapse is looked at on the host's
     /// own timer**, so the windows hear of it even where nothing else here moves, such as a link
     /// whose task is held up.
