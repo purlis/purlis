@@ -3803,9 +3803,10 @@ pub fn from_a_phone(
 /// waited for**: what the phone is told at once, with what to do about it. None where purlis's
 /// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
 ///
-/// **What the person typed on the computer is never sent or cleared for them**, so a prompt that
-/// holds words of theirs, or that may have a menu open, takes no line. Keys that left it empty
-/// again hold nothing back ([`dispatched::Ledger::keys_left_nothing`]).
+/// A prompt where the keys followed on this computer left words, or may have left a menu open,
+/// takes no line; keys that left it empty again hold nothing back
+/// ([`dispatched::Ledger::holds_a_phone_back`]). Read from the keys alone, so it says nothing of
+/// what else the terminal shows.
 fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
     if hibernated_or_in_flight(held, chat) {
         return Some(
@@ -3824,8 +3825,8 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
     }
     // The ledger is held as the prompt is read, so a key sent meanwhile is marked after this.
     let mut ledger = held.tasks().ledger();
-    let prompt_is_empty = held.closing().prompt_is_empty(chat);
-    if !ledger.keys_left_nothing(chat, prompt_is_empty) {
+    let is_empty = held.closing().left_in_prompt(chat) == dispatched::InPrompt::Nothing;
+    if !ledger.keys_left_nothing(chat, is_empty) {
         return Some(
             "this chat has words not sent, or a menu open, on your computer, so nothing was \
              sent. Send or clear them there, then send it again",
@@ -4065,7 +4066,12 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
         return false;
     }
     let seen = seen(held, chat);
-    let landed = held.tasks().ledger().nudge_step(chat, seen);
+    let landed = {
+        // The ledger is held as the prompt is read, as `takes_none_from_a_phone` holds it.
+        let mut ledger = held.tasks().ledger();
+        let prompt = held.closing().left_in_prompt(chat);
+        ledger.nudge_step_at(chat, seen, prompt)
+    };
     if landed.is_empty() {
         return false;
     }

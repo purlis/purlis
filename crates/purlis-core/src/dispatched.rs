@@ -644,6 +644,26 @@ impl Seen {
     }
 }
 
+/// What the person's keys left in a chat's prompt, as far as they could be followed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InPrompt {
+    /// Nothing: no key went there, or what they typed they took back.
+    Nothing,
+    /// Words not sent.
+    Words,
+    /// A key that could not be followed: it may have changed the words or opened a menu.
+    NotKnown,
+}
+
+/// Why the line for a phone's message is not typed into a chat ([`Ledger::holds_a_phone_back`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum HeldBack {
+    /// The prompt holds words not sent.
+    Words,
+    /// Keys the person sent may have left a menu open.
+    MayBeOpen,
+}
+
 /// Where a task stands, as its asking chat is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -1743,11 +1763,22 @@ impl Ledger {
         self.keyed.contains(&chat)
     }
 
-    /// **The keys the person sent chat `chat`'s pane left nothing open there**: they emptied the
-    /// prompt again (`prompt_is_empty`, by whoever follows their keys), and sent no line since the
-    /// chat's turn last began or ended. A line they sent may be a command of the harness's own,
-    /// whose picker no hook reports, so with one the keys still hold purlis's line back. Answers
-    /// whether no key of theirs does now.
+    /// **What holds back the line for a phone's message to chat `chat`**, where its prompt holds
+    /// `prompt`, or nothing.
+    ///
+    /// - Words followed there hold it back, whether they were typed since the chat's last turn or
+    ///   during it: the line would join them.
+    /// - Keys since a turn last began or ended hold it back, unless they are known to have left
+    ///   the prompt empty and sent no line. A line they sent may be a command of the harness's
+    ///   own, whose picker no hook reports.
+    ///
+    /// Only read: [`Self::keyed`] stays as it is, for all else that asks whether the person typed
+    /// in the chat.
+    pub fn holds_a_phone_back(&self, chat: u32, _prompt: InPrompt) -> Option<HeldBack> {
+        self.keyed(chat).then_some(HeldBack::MayBeOpen)
+    }
+
+    /// Whether no key of the person's holds a line back from chat `chat` now.
     pub fn keys_left_nothing(&mut self, chat: u32, prompt_is_empty: bool) -> bool {
         if prompt_is_empty && !self.sent.contains(&chat) {
             self.keyed.remove(&chat);
@@ -2743,7 +2774,22 @@ impl Ledger {
     /// the person's has gone to its pane since its last report. Taken, so one batch is one
     /// line.
     pub fn nudge_step(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
-        if !seen.takes_a_line() || self.keyed.contains(&chat) {
+        if self.keyed.contains(&chat) {
+            return Vec::new();
+        }
+        self.nudged(chat, seen)
+    }
+
+    /// [`Self::nudge_step`], where chat `chat`'s prompt holds `prompt`: a message from a phone goes
+    /// by what the person's keys left there ([`Self::holds_a_phone_back`]), and anything else by
+    /// whether there were any.
+    pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, _prompt: InPrompt) -> Vec<Landed> {
+        self.nudge_step(chat, seen)
+    }
+
+    /// What was left for chat `chat`'s next turn, taken where it takes a line.
+    fn nudged(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
+        if !seen.takes_a_line() {
             return Vec::new();
         }
         let landed = self.landed.remove(&chat).unwrap_or_default();

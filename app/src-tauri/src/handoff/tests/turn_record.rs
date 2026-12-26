@@ -324,11 +324,132 @@ fn a_message_from_a_phone_is_refused_at_once_where_the_prompt_holds_words_not_se
 
     let why = refused_at_once(&held, chat);
 
-    assert!(why.contains("on your computer"), "it says where: {why}");
+    assert_eq!(why, WORDS_NOT_SENT);
     assert_eq!(
         host.typed(chat),
         [b"half a thought".to_vec()],
-        "the person's words are left as they are"
+        "no line is typed after them"
+    );
+}
+
+/// What a phone is told of a chat whose prompt holds words not sent.
+const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so nothing was sent. \
+                              Send or delete them there, then send it again";
+
+/// What a phone is told of a chat the person's keys may have left a menu open in.
+const A_MENU_MAY_BE_OPEN: &str = "this chat may have a menu open on your computer, so nothing was \
+                                  sent. Open the chat there, close the menu and send the chat a \
+                                  message, then send yours again";
+
+#[test]
+fn a_message_from_a_phone_is_refused_where_words_typed_during_the_last_turn_are_not_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"half a thought").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert!(
+        !held.tasks().ledger().keyed(chat),
+        "the turn's end puts the keys behind it"
+    );
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(why, WORDS_NOT_SENT);
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
+}
+
+/// The person presses `key` in a chat at rest, then Ctrl+C once: a phone's message is refused.
+fn refused_after_ctrl_c(key: &[u8]) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, key).expect("typed");
+    held.operator_input(chat, b"\x03").expect("typed");
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(why, A_MENU_MAY_BE_OPEN, "{key:?}");
+    assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_escape_twice_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x1b\x1b");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_alt_p_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x1bp");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_ctrl_r_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x12");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_ctrl_o_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x0f");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_ctrl_g_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x07");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_ctrl_z_and_one_ctrl_c() {
+    refused_after_ctrl_c(b"\x1a");
+}
+
+#[test]
+fn a_message_from_a_phone_reaches_a_chat_whose_prompt_was_answered_with_a_digit() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Notification);
+    assert!(held.hooks().board().waits_on_its_prompt(chat));
+    held.operator_input(chat, b"1").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(
+        held.closing().left_in_prompt(chat),
+        purlis_core::dispatched::InPrompt::Nothing,
+        "the digit went to the prompt its harness showed"
+    );
+
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_to_a_hibernated_chat_says_so_and_not_that_its_program_ended() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.hibernated().asleep(
+        chat,
+        crate::hibernation::By::Operator,
+        crate::chats::Own::default(),
+    );
+    // A hibernated chat's program has ended too: which of the two is said is the point.
+    held.hooks().board().exited(chat, Some(0));
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(
+        why,
+        "this chat is hibernated, so nothing was sent. Resume it on your computer, then send it \
+         again"
     );
 }
 
@@ -341,10 +462,18 @@ fn a_message_from_a_phone_is_refused_at_once_where_a_command_may_have_opened_a_m
     rests(&held, chat);
     // Its Enter empties the prompt, and no hook reports the menu it opens.
     held.operator_input(chat, b"/model\r").expect("typed");
+    // Closing it says nothing either: what the phone is told to do has to be more than that.
+    held.operator_input(chat, b"\x1b").expect("typed");
 
     let why = refused_at_once(&held, chat);
+    assert_eq!(why, A_MENU_MAY_BE_OPEN);
 
-    assert!(why.contains("on your computer"), "it says where: {why}");
+    // Done as told: a message sent there, and its turn.
+    held.operator_input(chat, b"go on\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
 }
 
 #[test]

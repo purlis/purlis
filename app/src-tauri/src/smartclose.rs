@@ -63,6 +63,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::active::Place;
+use purlis_core::dispatched::InPrompt;
 use purlis_core::hookwire::{Answer, Report, SessionSaved};
 use purlis_core::reopen::Reopened;
 use purlis_core::state::State;
@@ -239,7 +240,7 @@ pub struct Closing {
     /// them, and when ([`Closing::person_typed`]).
     submitted: Mutex<HashMap<u32, std::time::Instant>>,
     /// The line the person has typed into each chat's pane since their last Enter.
-    lines: Mutex<HashMap<u32, line::Line>>,
+    lines: Mutex<HashMap<u32, line::Followed>>,
     /// The chats whose last prompt their harness reported as `/purlis-smart-close` with no typed
     /// `/purlis-smart-close` of the person's behind it, and when: a record such a chat writes leaves
     /// its tab open, and the window offers Close tab ([`Phase::KeptOpen`], D-1361-7); no record
@@ -382,7 +383,7 @@ impl Closing {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lines(&self) -> MutexGuard<'_, HashMap<u32, line::Line>> {
+    fn lines(&self) -> MutexGuard<'_, HashMap<u32, line::Followed>> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
@@ -486,12 +487,12 @@ impl Closing {
         sent
     }
 
-    /// Whether the person's keys left nothing in chat `session`'s prompt, as far as they could be
-    /// followed ([`line::Line`]): one that could not be is not known to be empty.
-    pub fn prompt_is_empty(&self, session: u32) -> bool {
+    /// What the person's keys left in chat `session`'s prompt, as far as they could be followed
+    /// ([`line::Followed::left`]).
+    pub fn left_in_prompt(&self, session: u32) -> InPrompt {
         self.lines()
             .get(&session)
-            .is_none_or(|line| line.len() == Some(0))
+            .map_or(InPrompt::Nothing, line::Followed::left)
     }
 
     /// Takes the person's `/purlis-smart-close` in chat `session`, answering whether they submitted
@@ -1169,6 +1170,67 @@ mod tests {
         // before the hook's own takes nothing.
         assert!(!the_person_submitted_smart_close(&[b"go on", b"\r"]));
         assert!(!the_person_submitted_smart_close(&[b"go on\r"]));
+    }
+
+    /// What chat 7's prompt is known to hold after the person's `keys`, each one write.
+    fn left_after(keys: &[&[u8]]) -> InPrompt {
+        let closing = Closing::default();
+        for key in keys {
+            closing.person_typed(7, key, std::time::Instant::now(), || true);
+        }
+        closing.left_in_prompt(7)
+    }
+
+    #[test]
+    fn a_prompt_holds_what_the_keys_left_there() {
+        let cases: [(&[&[u8]], InPrompt); 6] = [
+            (&[], InPrompt::Nothing),
+            (&[b"hi", b"\x7f", b"\x7f"], InPrompt::Nothing),
+            (&[b"hi", b"\x03"], InPrompt::Nothing),
+            (&[b"go on\r"], InPrompt::Nothing),
+            (&[b"hi"], InPrompt::Words),
+            (&[b"\x1b[A"], InPrompt::NotKnown),
+        ];
+        for (keys, left) in cases {
+            assert_eq!(left_after(keys), left, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn one_ctrl_c_after_a_key_that_was_not_followed_leaves_the_prompt_not_known() {
+        for key in [
+            &b"\x1b\x1b"[..],
+            b"\x1bp",
+            b"\x12",
+            b"\x0f",
+            b"\x07",
+            b"\x1a",
+        ] {
+            for keys in [
+                &[key, b"\x03"][..],
+                // Nor does a key taken back, or an Enter with nothing typed, say more.
+                &[key, b"\x03", b"x", b"\x7f"],
+                &[key, b"\x03", b"\r"],
+            ] {
+                assert_eq!(left_after(keys), InPrompt::NotKnown, "{keys:?}");
+            }
+            assert_eq!(left_after(&[key, b"\x03", b"hi"]), InPrompt::Words);
+            assert_eq!(
+                left_after(&[key, b"\x03", b"go on\r"]),
+                InPrompt::Nothing,
+                "a line sent since"
+            );
+        }
+    }
+
+    #[test]
+    fn a_smart_close_typed_after_a_ctrl_c_is_one_whatever_was_typed_before() {
+        assert!(the_person_submitted_smart_close(&[
+            b"go on",
+            b"\x1b[D",
+            b"\x03",
+            b"/purlis-smart-close\r"
+        ]));
     }
 
     #[test]
