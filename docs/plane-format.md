@@ -9192,7 +9192,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Tier:** Clone state, transient — emptied by the drain at the next open of the project.
 - **Written by:** nothing in this build.
 - **Read by:** `purlis_core::hookwire::spool::drain`, before the chat's folder and with the
-  same checks, under an exclusive lock on the file. **A line is taken from it only under a key
+  same checks, under an exclusive lock on the file, waited for at most 1 s: a chat whose file is
+  still held is left with its keys for the next drain. **A line is taken from it only under a key
   a build before V99i issued**, which is one `keys.json` holds with `file`: under a key this
   build issued every line in it is `repeated`, because this build's hooks never write it, and
   a line already drained from the folder could otherwise be put back here and taken again.
