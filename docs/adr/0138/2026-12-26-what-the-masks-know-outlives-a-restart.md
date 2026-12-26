@@ -53,8 +53,7 @@ before. Both are searched.
 - **What is learned is marked until it is written.** An empty file, `remembered/unwritten`, is made as
   a value is learned, before the masks are asked again, and goes once a write that holds the value has
   landed. A start that finds it reads the file, and takes what came before that start as unknown. The
-  mark is not synced to the disk, so one made in the last moments before the machine loses power may
-  not be there.
+  mark is not synced to the disk.
 - **It is bounded.** Of the values the app read itself the newest 4,096 are written, and 131,072
   digests of them; of what chats told, 131,072 digests, those of the chats that are open first. A
   digest is 43 bytes of the file, so **a full one has about 11 MiB**. What chats told keeps its bounds
@@ -98,7 +97,7 @@ chat is closed, over later restarts too.
 | The app learned a value before the file was open | Masked until the app quits. The next start says unknown from then |
 | A value goes past the bounds | Masked until the app quits. The next start says unknown from then |
 | The keyring does not take the epoch, or a write fails | What was learned stays marked. It is tried again after 30 seconds, and as the app quits |
-| The app is stopped between a value learned and its write | The next start finds the mark, and says unknown from then |
+| The app starts and finds the mark | Unknown from this start |
 | The person makes a new seal key | As another key, at the next start |
 
 ## What this costs
@@ -109,13 +108,6 @@ chat is closed, over later restarts too.
   the computer only, until they are closed. On Linux and Windows this is so of each start.
 - **The keyring's item is written with each write of the file**, once a second at most.
 - The masks know what purlis read, and what has a credential's shape.
-
-## Left open
-
-**What a chat from before says again in its conversation.** An entry heard since the start is masked by
-what the masks know now, and it may repeat something from before that start. It cannot be told which
-entry does, and holding back every entry would withhold the chat whole, which the operator ruled out.
-It is shown as any entry is, until that is ruled on.
 
 ## Weighed and not taken
 
