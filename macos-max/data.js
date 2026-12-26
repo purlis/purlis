@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798275759372,
+  "lastUpdate": 1798281296380,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -51148,6 +51148,126 @@ window.BENCHMARK_DATA = {
             "value": 123.5,
             "unit": "ms",
             "extra": "median of 10 switches: 135, 121, 140, 120, 113, 121, 128, 123, 124, 142 ms; worst 142 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "db765240d8732a97bb2ec94520235308569b653a",
+          "message": "A sandboxed Linux chat installs npm packages that ship .vscode (#10344) (#10481)\n\n* A sandboxed Linux chat installs npm packages that ship .vscode (#10344)\n\nCarries #10422 whole, onto current main. New here: the names a package ships\nare one pattern for each folder, with the places they are free said once.\nSaid again in each name's rule, a real chat's profile grew past the 768 KiB a\nstart may hand over, so the chat was refused, and each rename read the\nnode_modules pattern once a name.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sandboxed tool run trusts no hooks a package ships, and no rename makes a node_modules\n\nFrom the review of #10481:\n- A declared tool's run that holds a secret no longer trusts a git hooks folder or an included\n  config inside a node_modules, where a chat may now write on Linux.\n- Renaming a workspace asks the same question as making one, and the refusal of node_modules is in\n  any letter case, with words that say why.\n- The projects purlis knows keep their own names held below a node_modules at the full level too,\n  not only at the floor.\n- The size test no longer uses folders of a real home, and the Linux wrap test makes the npm cache\n  folder a real launch makes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A run with a secret judges git's links by where they lead, and the first node_modules decides\n\nFrom the second review of #10481:\n- A held name that is a link (.husky, .githooks, .git/hooks, an included .gitconfig, or a hook in a\n  hooks folder) is trusted only where each link on the way and its end are out of a chat's reach.\n- A held folder below a node_modules is no longer trusted for a node_modules in it: a chat may fill\n  it under another name, then rename it.\n- Tests: a rename to node_modules that already moved is finished, a remembered project among\n  packages in all three harnesses, and the rule comparison tries names in packages.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The refusal of a linked git hook names the hook, what it links to and what to do\n\nFrom the third review of #10481 and its ruling:\n- A run stopped by a link names both ends of it and says to put a copy in place of the link.\n- A link's place and end are read as the disk spells them, so another letter case on macOS is not\n  taken for a path outside the project.\n- With husky's hooks folder (.husky/_), links in the folder above are judged too.\n- A hooks folder purlis cannot read is refused. One that is not there, or is no folder, has no hooks.\n- The changelog and the decision record say that a hook linked to a script a chat may write stops a\n  run with a secret.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T06:10:47Z",
+          "tree_id": "a3592191232439cfa34b7842accaf1a39184eba7",
+          "url": "https://github.com/purlis/purlis/commit/db765240d8732a97bb2ec94520235308569b653a"
+        },
+        "date": 1798281280007,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 42, 42, 46, 39, 39, 41, 38, 43, 39 ms; worst 48 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 44, 45, 42, 44, 43, 43, 44, 43 ms; worst 54 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 49, 50, 50, 50, 60, 51, 52, 52, 50 ms; worst 60 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 35, 50, 50, 46, 51, 65, 49, 45, 51, 51 ms; worst 65 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 42, 45, 42, 35, 41, 44, 42, 41 ms; worst 45 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312,
+            "unit": "ms",
+            "extra": "median of 10 switches: 308, 303, 317, 319, 309, 312, 326, 315, 311, 312 ms; worst 326 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 41, 37, 44, 73, 44, 39, 43, 43, 50 ms; worst 73 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 130, 128, 117, 119, 117, 127, 122, 125, 125 ms; worst 143 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 41, 41, 42, 37, 44, 42, 38, 40 ms; worst 45 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 39, 39, 37, 41, 37, 36, 39, 39, 39 ms; worst 41 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 42, 41, 38, 40, 50, 42, 44, 41, 44 ms; worst 50 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 34, 42, 43, 43, 42, 41, 43, 44, 41 ms; worst 44 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 42, 41, 43, 51, 41, 47, 42, 44 ms; worst 51 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 267, 264, 269, 258, 254, 262, 270, 260, 264, 254 ms; worst 270 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 48,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 42, 38, 49, 54, 41, 40, 52, 50, 50 ms; worst 54 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 126, 128, 115, 119, 126, 121, 123, 125, 125, 126 ms; worst 128 ms; commit db765240d8732a97bb2ec94520235308569b653a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
