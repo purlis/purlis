@@ -452,6 +452,22 @@ describe("a conversation read by page", () => {
     const drawn = phone.drawn.flatMap((one) => (one.is === "shown" ? one.entries : []));
     expect(drawn).toEqual([said(1, "as it is")]);
   });
+
+  it("lets go of a message that was taken back, and keeps one that still waits", async () => {
+    const sent = (id: number): Entry => ({
+      id,
+      at: NOW,
+      kind: { sent: { text: `message ${id}`, by: "phone", state: "waiting" } },
+    });
+    const phone = followed();
+    phone.says(start("a", 1, [said(1), sent(2), said(3), sent(4)]));
+    phone.says({ is: "refused" });
+    (await phone.read(0)).answer(page("b", 1, []));
+    const open = await phone.read(1);
+    expect(open.page).toEqual({ after: 1 });
+    open.answer(page("b", 1, [said(3), sent(4)]));
+    await vi.waitFor(() => expect(phone.shown().entries.map(({ id }) => id)).toEqual([1, 3, 4]));
+  });
 });
 
 describe("a conversation whose older page the home will not have read", () => {
