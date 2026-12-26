@@ -53,4 +53,4 @@ does. The phone is told to send the chat a message at the computer, which is tha
 
 - Lines purlis types about reports go by the keys since a turn last began or ended (#10565).
 - What a chat reattached after a relaunch, or one whose home has no window, does without a line sent
-  at its pane.
+  at its pane (#10601).
