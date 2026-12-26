@@ -51,6 +51,52 @@ final class LinkerTests: XCTestCase {
         return linker
     }
 
+    /// What iOS gave a linker whose app left the front, and what a test has it say.
+    @MainActor
+    private final class Phone {
+        let center = NotificationCenter()
+        var isUnlocked = true
+        var givesTime = true
+        var keepsFor: TimeInterval = 25
+        var isOver: (@MainActor () -> Void)?
+        private(set) var begun = 0
+        private(set) var ended = 0
+
+        var behind: Linker.Behind {
+            Linker.Behind(
+                keepsFor: keepsFor,
+                begins: { over in
+                    guard self.givesTime else { return .invalid }
+                    self.begun += 1
+                    self.isOver = over
+                    return UIBackgroundTaskIdentifier(rawValue: self.begun)
+                },
+                ends: { _ in self.ended += 1 },
+                isUnlocked: { self.isUnlocked })
+        }
+
+        func leaves() { center.post(name: UIApplication.didEnterBackgroundNotification, object: nil) }
+        func comesBack() {
+            center.post(name: UIApplication.willEnterForegroundNotification, object: nil)
+        }
+        func locks() {
+            isUnlocked = false
+            center.post(name: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil)
+        }
+    }
+
+    /// A linker the computer has let in, on `phone`.
+    private func linked(on phone: Phone) throws -> Linker {
+        _ = try paired()
+        let linker = Linker(
+            keys: keys, pairing: { false }, behind: phone.behind, center: phone.center)
+        linkers.append(linker)
+        linker.start()
+        linker.took(ClientStep(send: Data(), events: [.linked]))
+        XCTAssertTrue(linker.said.reached, "the test's linker has no link")
+        return linker
+    }
+
     private static let other = "01J9HME0000000000000000001"
 
     private func pin(
@@ -287,13 +333,13 @@ final class LinkerTests: XCTestCase {
     func testAScreenWatchedWithNoLinkHasEndedAndKeepsNothing() async throws {
         _ = try paired()
         let linker = linker()
-        let first = linker.watch(chat: "c1")
+        let first = await linker.watch(chat: "c1")
         let shown = await linker.followScreen(watch: first, after: 0)
         XCTAssertEqual(shown.said?["is"] as? String, "ended")
         XCTAssertFalse(linker.showsAScreen)
 
         // Another takes its place, and what still follows the first hears that it ended.
-        let second = linker.watch(chat: "c1")
+        let second = await linker.watch(chat: "c1")
         XCTAssertNotEqual(first, second)
         let replaced = await linker.followScreen(watch: first, after: 7)
         XCTAssertEqual(replaced.version, 8)
@@ -304,9 +350,9 @@ final class LinkerTests: XCTestCase {
         _ = try paired()
         let linker = linker()
         linker.start()
-        let first = linker.converse(chat: "c1", since: nil)
+        let first = await linker.converse(chat: "c1", since: nil)
         // Another takes its place, and what still reads the first hears that it ended.
-        let second = linker.converse(chat: "c1", since: #"{"epoch":"e","count":3}"#)
+        let second = await linker.converse(chat: "c1", since: #"{"epoch":"e","count":3}"#)
         XCTAssertNotEqual(first, second)
         let replaced = await linker.nextOf(follow: first, after: 7)
         XCTAssertEqual(replaced.version, 8)
@@ -324,7 +370,7 @@ final class LinkerTests: XCTestCase {
         _ = try paired()
         let linker = linker()
         linker.start()
-        let follow = linker.converse(chat: "c1", since: nil)
+        let follow = await linker.converse(chat: "c1", since: nil)
         let first = await linker.nextOf(follow: follow, after: 0)
         XCTAssertEqual(first.version, 1)
         XCTAssertEqual(kinds(first), ["refused"])
@@ -420,5 +466,198 @@ final class LinkerTests: XCTestCase {
             _ = conversation.hears(["is": "moved", "n": n])
         }
         XCTAssertTrue(conversation.isToStartAfresh())
+    }
+
+    // MARK: A short switch away (#10363)
+
+    func testComingBackWithinTheTimeMakesNoNewConnection() throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let connections = linker.generation
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        phone.comesBack()
+        XCTAssertTrue(linker.said.reached)
+        XCTAssertEqual(linker.generation, connections, "a new connection was made")
+        XCTAssertNotNil(linker.ticking, "nothing looks for a silent link any more")
+        XCTAssertEqual(phone.begun, 1)
+        XCTAssertEqual(phone.ended, 1, "the time iOS gave was not handed back")
+    }
+
+    func testALinkIsClosedOnceItsTimeBehindIsOverAndMadeAgainInFront() async throws {
+        let phone = Phone()
+        phone.keepsFor = 0.2
+        let linker = try linked(on: phone)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed before its time")
+        for _ in 0..<100 where linker.said.reached || phone.ended == 0 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertFalse(linker.said.reached, "the link outlived its time")
+        XCTAssertEqual(phone.ended, 1, "the time iOS gave was not handed back")
+        let connections = linker.generation
+        phone.comesBack()
+        XCTAssertGreaterThan(linker.generation, connections, "no connection was made in front")
+    }
+
+    /// The app was suspended before its timer ran: the time by the clock says it is over.
+    func testALinkPastItsTimeIsMadeAgainWhereTheTimerNeverRan() throws {
+        let phone = Phone()
+        phone.keepsFor = 0.05
+        let linker = try linked(on: phone)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed before its time")
+        let connections = linker.generation
+        // The main queue is held, so no timer on it runs.
+        Thread.sleep(forTimeInterval: 0.1)
+        phone.comesBack()
+        XCTAssertFalse(linker.said.reached, "a link past its time was gone on with")
+        XCTAssertGreaterThan(linker.generation, connections)
+    }
+
+    func testTheLinkIsClosedAtOnceWhereIOSEndsTheTimeEarly() throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        try XCTUnwrap(phone.isOver)()
+        XCTAssertFalse(linker.said.reached)
+        XCTAssertEqual(phone.ended, 1, "iOS ends an app that keeps the time past its end")
+    }
+
+    func testTheLinkIsClosedAsIOSSaysThePhoneIsLocked() throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        phone.locks()
+        XCTAssertFalse(linker.said.reached, "a locked phone kept its link")
+    }
+
+    func testNoLinkIsKeptOnALockedPhoneOrWithNoTimeGiven() throws {
+        for isLocked in [true, false] {
+            let phone = Phone()
+            phone.isUnlocked = !isLocked
+            phone.givesTime = isLocked
+            let linker = try linked(on: phone)
+            phone.leaves()
+            XCTAssertFalse(linker.said.reached)
+            XCTAssertEqual(phone.begun, phone.ended)
+        }
+    }
+
+    func testTheScreenWatchedEndsAsTheAppLeavesTheFrontThoughTheLinkIsKept() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let watch = await linker.watch(chat: "c1")
+        linker.took(ClientStep(send: Data(), events: [.screen(screen: #"{"is":"shown"}"#)]))
+        XCTAssertTrue(linker.showsAScreen)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        XCTAssertFalse(linker.showsAScreen)
+        phone.comesBack()
+        let shown = await linker.followScreen(watch: watch, after: 0)
+        XCTAssertEqual(shown.said?["is"] as? String, "ended", "a screen was followed again by itself")
+    }
+
+    /// What the page asks by itself is sent only in front, and it hears nothing to ask for until
+    /// then.
+    func testNothingIsAskedOfTheComputerNorToldToThePageBehind() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let follow = await linker.converse(chat: "c1", since: nil)
+        _ = await linker.nextOf(follow: follow, after: 0)
+        let version = linker.said.version
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        XCTAssertNil(linker.ticking, "what waits is sent again while behind")
+
+        var came: [String] = []
+        let asked = [
+            Task {
+                _ = await linker.read(chat: "c1", what: "report", page: nil)
+                came.append("read")
+            },
+            Task {
+                let said = await linker.follow(after: version)
+                came.append("link \(said.reached)")
+            },
+            Task {
+                let next = await linker.nextOf(follow: follow, after: 1)
+                came.append("batch \(next.said.count)")
+            },
+        ]
+        for _ in 0..<20 { await Task.yield() }
+        linker.took(ClientStep(send: Data(), events: [.shown(snapshot: "{}"), .forget]))
+        linker.converses(["is": "moved"])
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertEqual(came, [], "the page was told, or asked, behind")
+
+        phone.comesBack()
+        for one in asked { await one.value }
+        XCTAssertEqual(Set(came), ["read", "link true", "batch 1"])
+        XCTAssertEqual(linker.said.snapshot, "{}")
+    }
+
+    /// The page was waiting for more as the app left the front, so it asks for nothing on its return:
+    /// what was let go of is made good all the same.
+    func testAPageThatWaitedThroughTooManyBatchesBehindIsFollowedAfreshInFront() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let follow = await linker.converse(chat: "c1", since: nil)
+        _ = await linker.nextOf(follow: follow, after: 0)
+        var heard: [String?]?
+        let waits = Task { heard = kinds(await linker.nextOf(follow: follow, after: 1)) }
+        for _ in 0..<20 { await Task.yield() }
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        move(linker, times: Linker.Conversation.most + 1)
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertNil(heard, "the page was told behind")
+
+        phone.comesBack()
+        for _ in 0..<20 { await Task.yield() }
+        // This computer has yet to show the chat, so a follow asked for anew is refused.
+        XCTAssertEqual(heard, ["refused"], "the conversation was not followed afresh")
+        await linker.unfollow(follow)
+        await waits.value
+    }
+
+    func testAConversationLeftBehindIsUnfollowedOnlyInFront() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        let follow = await linker.converse(chat: "c1", since: nil)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        var isLeft = false
+        let leaves = Task {
+            await linker.unfollow(follow)
+            isLeft = true
+        }
+        for _ in 0..<20 { await Task.yield() }
+        XCTAssertFalse(isLeft, "the computer was told behind")
+        phone.comesBack()
+        await leaves.value
+        XCTAssertTrue(isLeft)
+    }
+
+    func testThePageIsToldAtOnceThatALinkKeptBehindWasLost() async throws {
+        let phone = Phone()
+        let linker = try linked(on: phone)
+        phone.leaves()
+        XCTAssertTrue(linker.said.reached, "the link closed as the app left the front")
+        let version = linker.said.version
+        let told = Task { await linker.follow(after: version) }
+        for _ in 0..<20 { await Task.yield() }
+        let connections = linker.generation
+        linker.ended(.wentAway)
+        let said = await told.value
+        XCTAssertFalse(said.reached)
+        // The one more is its end: none is made while behind.
+        XCTAssertEqual(linker.generation, connections + 1)
+        for _ in 0..<60 where phone.ended == 0 {
+            try await Task.sleep(nanoseconds: 50_000_000)
+        }
+        XCTAssertEqual(phone.ended, 1, "the time iOS gave was kept with no link")
     }
 }

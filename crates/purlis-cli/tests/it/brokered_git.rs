@@ -742,6 +742,118 @@ fn a_sandboxed_chats_update_and_push_of_its_branch_folder_are_run_by_the_app() {
     assert!(err(&ran).contains("already up to date"), "{}", err(&ran));
 }
 
+/// The test's libtest path, as [`CREATING`].
+const WAITING: &str =
+    "brokered_git::a_push_behind_anothers_long_fetch_says_what_it_waits_for_and_then_pushes";
+
+#[test]
+fn a_push_behind_anothers_long_fetch_says_what_it_waits_for_and_then_pushes() {
+    // #10527: a fetch runs for as long as it makes progress, and a second push of the same branch
+    // folder waited behind it in silence until its command gave up.
+    purlis_core::unsteered!();
+    let Some(base) = std::env::var_os(IN_THE_CHILD) else {
+        let tmp = tempfile::tempdir().unwrap();
+        let home = std::fs::canonicalize(tmp.path()).unwrap().join("home");
+        purlis_core::testrun::rerun(
+            &[WAITING],
+            &[
+                (IN_THE_CHILD, tmp.path().as_os_str()),
+                ("HOME", home.as_os_str()),
+            ],
+        );
+        return;
+    };
+    let world = World::at(Path::new(&base));
+    world.widget();
+    let root = world.plane("waiting", "[\"forge\"]");
+    for args in [
+        &["clone", "widget", "-w", "alpha"][..],
+        &["worktree", "add", "widget", "p1", "-w", "alpha"][..],
+    ] {
+        let made = world.purlis(&root, args, &[]);
+        assert!(made.status.success(), "{args:?}: {}", err(&made));
+    }
+    let piece = root.join("workspaces/alpha/.worktrees/widget/p1");
+    let (_reading, token, socket, _asked) = an_app(
+        &world.base,
+        the_broker_at(root.clone(), root.join("workspaces/alpha"), &world.forge),
+    );
+    // What it says is read while it runs, so it goes to a file.
+    let push = |heard: &Path| {
+        support::purlis()
+            .args(["worktree", "push"])
+            .current_dir(&piece)
+            .env_clear()
+            .env("CHARTER_ROOT", &root)
+            .env("HOME", &world.home)
+            .env("PATH", "/usr/bin:/bin")
+            .env("USER", "tester")
+            .env(SANDBOXED_ENV, "1")
+            .envs(chat_3(&socket, &token))
+            .stderr(std::fs::File::create(heard).unwrap())
+            .spawn()
+            .expect("the binary runs")
+    };
+    let bare = world.forge.join("acme/widget.git");
+    let (reached, release) = hold_the_fetch(&bare);
+
+    let (one, two) = (world.base.join("one.err"), world.base.join("two.err"));
+    let mut first = push(&one);
+    let fetching = reached.recv_timeout(Duration::from_secs(30));
+    let mut second = push(&two);
+    let until = std::time::Instant::now() + Duration::from_secs(15);
+    let heard = |at: &Path| std::fs::read_to_string(at).unwrap();
+    while !heard(&two).contains("waiting") && std::time::Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let (while_it_waited, ended) = (heard(&two), second.try_wait().unwrap());
+    drop(release);
+    let (first, second) = (first.wait().unwrap(), second.wait().unwrap());
+
+    fetching.expect("the first push fetched");
+    assert!(
+        while_it_waited.contains("waiting") && while_it_waited.contains("widget \u{b7} p1"),
+        "the second push said {while_it_waited:?} while it waited"
+    );
+    assert!(ended.is_none(), "the second push ended: {ended:?}");
+    assert!(first.success(), "{}", heard(&one));
+    assert!(second.success(), "{}", heard(&two));
+    assert_eq!(
+        git_said(&bare, &["rev-parse", "refs/heads/p1"]),
+        git_said(&piece, &["rev-parse", "HEAD"])
+    );
+}
+
+/// The bare repository `bare` made to hold the first fetch asked of it: word once that fetch has
+/// come, and what lets it go on when dropped.
+///
+/// git reads `objects/info/alternates` as it serves a repository, and a pipe there is read until
+/// whoever writes it closes it. The first reader, a push's `ls-remote`, is let through; the
+/// second, its fetch, is held. The file is then gone, and nothing after it waits.
+fn hold_the_fetch(bare: &Path) -> (mpsc::Receiver<()>, mpsc::Sender<()>) {
+    let info = bare.join("objects/info");
+    std::fs::create_dir_all(&info).unwrap();
+    let (at, next) = (info.join("alternates"), info.join("next"));
+    for pipe in [&at, &next] {
+        let made = Command::new("mkfifo").arg(pipe).status().unwrap();
+        assert!(made.success(), "mkfifo {}", pipe.display());
+    }
+    let (reach, reached) = mpsc::channel();
+    let (release, released) = mpsc::channel::<()>();
+    std::thread::spawn(move || {
+        let write = |at: &Path| std::fs::OpenOptions::new().write(true).open(at).unwrap();
+        let listing = write(&at);
+        std::fs::rename(&next, &at).unwrap();
+        drop(listing);
+        let fetch = write(&at);
+        let _ = reach.send(());
+        let _ = released.recv();
+        std::fs::remove_file(&at).unwrap();
+        drop(fetch);
+    });
+    (reached, release)
+}
+
 #[test]
 fn a_host_outside_the_chats_internet_access_is_refused_and_never_cloned() {
     purlis_core::unsteered!();

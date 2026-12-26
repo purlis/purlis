@@ -162,7 +162,8 @@ fn a_second_ctrl_c_ends_the_host_at_once() {
         });
         return;
     }
-    let mut host = Command::new(std::env::current_exe().unwrap())
+    let mut command = Command::new(std::env::current_exe().unwrap());
+    command
         .args([
             "--exact",
             "a_host_told_to_stop_by_sigterm_hears_it_as_a_quit::a_second_ctrl_c_ends_the_host_at_once",
@@ -171,9 +172,8 @@ fn a_second_ctrl_c_ends_the_host_at_once() {
         ])
         .env(THE_HOST, "1")
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .expect("the host starts");
+        .stderr(Stdio::null());
+    let mut host = purlis_terminal::forklock::spawn(&mut command).expect("the host starts");
     let pid = nix::unistd::Pid::from_raw(i32::try_from(host.id()).unwrap());
     let mut said = BufReader::new(host.stdout.take().unwrap()).lines();
     // The test harness says the test's name on the line before the host's first word.

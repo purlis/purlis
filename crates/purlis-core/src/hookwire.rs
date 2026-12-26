@@ -2844,7 +2844,12 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    Alive {},
+    /// `said` is why it waits, where it does (#10527), for the asker to print as it comes; an
+    /// older asker does not know the field and reads past it too.
+    Alive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
     /// A chat's theme draft is started or saved ([`Ask::ThemeDraft`], #2332): every line the
     /// app said, its exit status, and whether the draft was **made** by this ask, a copy of its
     /// kept folder or a new theme, rather than there already. The command makes its working copy
@@ -4619,11 +4624,22 @@ impl Asking {
     /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
     /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        self.ask_hearing(ask, within, &mut |_| {})
+    }
+
+    /// [`Self::ask`], with the words an [`Answer::Alive`] line carries handed to `heard` as each
+    /// comes (#10527).
+    pub fn ask_hearing(
+        &mut self,
+        ask: &Ask,
+        within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
+    ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
         let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
         loop {
-            let answer = self.ask_on_this_connection(&line, within);
+            let answer = self.ask_on_this_connection(&line, within, heard);
             let Ok(Answer::No { why }) = &answer else {
                 return answer;
             };
@@ -4644,6 +4660,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4672,7 +4689,11 @@ impl Asking {
             }
             read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
-                Answer::Alive {} => {}
+                Answer::Alive { said } => {
+                    if let Some(said) = said {
+                        heard(said);
+                    }
+                }
                 answer => return Ok(answer),
             }
         }

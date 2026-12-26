@@ -2301,6 +2301,36 @@ fn a_machine_without_the_plugin_is_told_how_to_install_it_and_one_with_it_passes
     );
 }
 
+/// `purlis plugin install` is refused there, so the doctor names a purlis that can, and offers no fix
+/// that would be refused.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_recommends_no_install_it_refuses() {
+    let (d, root) = plane("schema = 1\n");
+    let mut m = plugin_machine(&d.path().canonicalize().unwrap().join("machine"));
+    let version = d.path().join("machine/server/1.2.3");
+    std::fs::create_dir_all(&version).unwrap();
+    std::fs::write(version.join("purlis"), "").unwrap();
+    let asks_for_another = |row: &Row| {
+        assert_eq!(row.status, Status::Warn, "{row:?}");
+        assert!(
+            row.hint
+                .contains("a purlis installed on this machine itself"),
+            "{row:?}"
+        );
+        assert!(row.fix.is_none(), "{row:?}");
+    };
+    let others = m.binary.clone();
+    m.binary = version.join("purlis");
+    asks_for_another(&plugin_row(&root, &m, "plugin install"));
+
+    // Installed by another purlis, which has gone since.
+    let mut other = m.clone();
+    other.binary = others.clone();
+    crate::plugin_install::run(&other, crate::plugin_install::Verb::Install, &[], false);
+    std::fs::remove_file(&others).unwrap();
+    asks_for_another(&plugin_row(&root, &m, "plugin files"));
+}
+
 #[test]
 fn an_older_copy_is_stale_and_one_whose_charter_is_gone_is_named() {
     let (d, root) = plane("schema = 1\n");
