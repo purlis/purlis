@@ -770,6 +770,7 @@ describe("which doctor findings stand as Notices (#1301, D-1301-1)", () => {
     discover: row("inventory", "warn", { fix: "discover" }),
     "persona-agents": row("personas", "warn", { fix: "persona-agents" }),
     "handoff-rule": row("handoff gate", "warn", { fix: "handoff-rule" }),
+    "set-vouches-aside": row("vouches", "warn", { fix: "set-vouches-aside" }),
     // D-1301-2: the doctor's layout row (#1289) offers this fix now, and it still stays in the
     // dialog: the Inbox stands it as an alert, and a second standing place would say it twice.
     "workspace-reinit": row("workspace layout", "warn", {
@@ -819,7 +820,7 @@ describe("which doctor findings stand as Notices (#1301, D-1301-1)", () => {
     draw(Object.values(findings), { fixIdentity: () => Promise.resolve(undefined) });
 
     expect(causes()).toEqual(["doctor-finding:*"]);
-    expect(screen.getByText("Doctor: 9 findings")).toBeInTheDocument();
+    expect(screen.getByText("Doctor: 10 findings")).toBeInTheDocument();
     const list = await opened();
     expect(
       within(list)
@@ -830,10 +831,16 @@ describe("which doctor findings stand as Notices (#1301, D-1301-1)", () => {
 
   it("stands no other fix that runs only by its name as a Notice", () => {
     // `by_name_only` in core doctor/fix.rs: the network, this machine's folders, or committed
-    // files every teammate pulls. One press in the Inbox is not how those are asked for. The
-    // one exception is `persona-agents` (#1990, Q67): the person is the one who removes the
-    // files, and the Notice's Fix names it as the dialog's does.
-    const byNameOnly = ["discover", "rename-plane", "rename-local", "handoff-rule"];
+    // files every teammate pulls, or every recorded vouch dropped. One press in the Inbox is not
+    // how those are asked for. The one exception is `persona-agents` (#1990, Q67): the person is
+    // the one who removes the files, and the Notice's Fix names it as the dialog's does.
+    const byNameOnly = [
+      "discover",
+      "rename-plane",
+      "rename-local",
+      "handoff-rule",
+      "set-vouches-aside",
+    ];
     expect([...FINDINGS_AS_NOTICES.keys()].filter((id) => byNameOnly.includes(id))).toEqual([]);
   });
 

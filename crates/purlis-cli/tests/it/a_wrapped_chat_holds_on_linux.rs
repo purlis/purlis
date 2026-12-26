@@ -321,11 +321,12 @@ fn a_claude_code_chat_on_a_runner_holds_as_they_do() {
     }
 }
 
-/// #10320: **a Claude Code chat on a runner unpacks a crate that ships a `.vscode` into its
-/// project's cargo cache**, by `tar`, under the profile it starts with, applied for real; and the
-/// same archive is still refused in its project and in a branch folder.
+/// #10320, #10344: **a Claude Code chat on a runner unpacks what ships a `.vscode` into its
+/// project's cargo and npm caches and a `node_modules`**, by `tar`, under the profile it starts
+/// with, applied for real; and the same archive is still refused in its project and in a branch
+/// folder.
 #[test]
-fn a_claude_code_chat_on_a_runner_unpacks_a_crate_that_ships_editor_settings() {
+fn a_claude_code_chat_on_a_runner_unpacks_what_ships_editor_settings() {
     purlis_core::unsteered!();
     assert!(
         purlis_linux_sandbox::abi() >= purlis_linux_sandbox::MIN_ABI,
@@ -407,7 +408,7 @@ fn a_claude_code_chat_on_a_runner_unpacks_a_crate_that_ships_editor_settings() {
     };
     sandbox::claude_wrap::prepare(wrap, &root).expect("readied");
     // What a start makes of the cache home before the chat.
-    for folder in ["cargo/registry", "cargo/git/checkouts"] {
+    for folder in ["cargo/registry", "cargo/git/checkouts", "npm"] {
         fs::create_dir_all(caches.join(folder)).expect("a cache folder");
     }
     let profile =
@@ -435,15 +436,31 @@ fn a_claude_code_chat_on_a_runner_unpacks_a_crate_that_ships_editor_settings() {
             caches.join("cargo/registry/src").display(),
             root.display()
         )),
+        // #10344: where npm unpacks a package that ships one, its cache's temp folder first.
+        unpacks(&caches.join("npm/_cacache/tmp/sFCooM")),
+        unpacks(&root.join("app/node_modules")),
+        unpacks(&branch.join("app/node_modules/@scope")),
+        tries(&format!(
+            "mkdir -p '{0}/node_modules/p/.git'",
+            branch.display()
+        )),
+        tries(&format!(
+            "mv '{0}/app/node_modules/editor-crate-0.1.0' '{0}/taken'",
+            root.display()
+        )),
     ]
     .join("; ");
     let said = under(&profile, &root, &script);
     assert_eq!(
         said.lines().collect::<Vec<_>>(),
-        ["yes", "yes", "no", "no", "yes", "no"],
-        "cargo's registry sources, its git checkouts, the project, a branch folder, and a folder \
-         made in the cache and moved to the project"
+        [
+            "yes", "yes", "no", "no", "yes", "no", "yes", "yes", "yes", "no", "no"
+        ],
+        "cargo's registry sources, its git checkouts, the project, a branch folder, a folder \
+         made in the cache and moved to the project, npm's cache, a node_modules in the project \
+         and one in a branch folder, a repository in one, and a package moved out of one"
     );
+    assert!(!root.join("taken/.vscode").exists());
     assert!(!root.join("sub/.vscode").exists());
     assert!(root.join("vendor/editor-crate-0.1.0").is_dir());
     assert!(!root.join("vendor/editor-crate-0.1.0/.vscode").exists());

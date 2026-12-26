@@ -293,20 +293,38 @@ pub fn signed_copy_as(
     signer: &Signer,
     email: Option<&str>,
 ) -> Result<String, String> {
-    let read = git::run_with_input(dir, &["cat-file", "commit", id], Vec::new(), git::READ)
-        .map_err(|why| why.to_string())?;
-    if read.code != Some(0) {
-        return Err(format!("git could not read commit {id} to sign it"));
-    }
     let header = signature_header(dir)?;
-    let payload = unsigned(&read.out, parents)
-        .ok_or_else(|| format!("commit {id} does not read as a commit, so it was not signed"))?;
+    let payload = payload_of(dir, id, parents)?;
     let payload = match email {
         Some(email) => as_email(&payload, email),
         None => payload,
     };
     let signature = signer.sign(&payload)?;
-    let object = with_signature(&payload, header, &signature);
+    written(dir, id, with_signature(&payload, header, &signature))
+}
+
+/// **A copy of commit `id` on other parents**, unsigned: [`signed_copy`] where there is no key.
+pub(crate) fn unsigned_copy(
+    dir: &Path,
+    id: &str,
+    parents: &HashMap<String, String>,
+) -> Result<String, String> {
+    written(dir, id, payload_of(dir, id, parents)?)
+}
+
+/// Commit `id` as it is signed, on the parents `parents` maps its own to ([`unsigned`]).
+fn payload_of(dir: &Path, id: &str, parents: &HashMap<String, String>) -> Result<Vec<u8>, String> {
+    let read = git::run_with_input(dir, &["cat-file", "commit", id], Vec::new(), git::READ)
+        .map_err(|why| why.to_string())?;
+    if read.code != Some(0) {
+        return Err(format!("git could not read commit {id} to copy it"));
+    }
+    unsigned(&read.out, parents)
+        .ok_or_else(|| format!("commit {id} does not read as a commit, so it was not copied"))
+}
+
+/// The commit `object`, a copy of `id`, written in the repository at `dir`: its id.
+fn written(dir: &Path, id: &str, object: Vec<u8>) -> Result<String, String> {
     let wrote = git::run_with_input(
         dir,
         &["hash-object", "-t", "commit", "-w", "--stdin"],
@@ -317,7 +335,7 @@ pub fn signed_copy_as(
     let new = String::from_utf8_lossy(&wrote.out).trim().to_owned();
     if wrote.code != Some(0) || !is_id(&new) {
         return Err(format!(
-            "git did not write the signed copy of commit {id}: {}",
+            "git did not write the copy of commit {id}: {}",
             String::from_utf8_lossy(&wrote.err)
                 .lines()
                 .next()

@@ -476,6 +476,7 @@ fn in_its_own_profile_a_chat_writes_only_what_a_turn_writes_at_the_floor_too() {
             config: Some(PathBuf::from(format!("{work}/config/opencode"))),
             cache: None,
             planes: Vec::new(),
+            projects: Vec::new(),
             profiles: Some(PathBuf::from("/Users/op/data/profiles")),
         };
         let profile = opencode::profile(
@@ -549,6 +550,7 @@ fn opencodes_data_folder_and_every_folder_above_it_stay_where_they_are() {
             config: None,
             cache: None,
             planes: Vec::new(),
+            projects: Vec::new(),
             profiles: None,
         };
         let profile = opencode::profile(
