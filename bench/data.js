@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798301902422,
+  "lastUpdate": 1798306168113,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88074,6 +88074,48 @@ window.BENCHMARK_DATA = {
             "value": 101.523656,
             "unit": "ms",
             "extra": "median of 5 runs: 100.826, 101.025, 101.524, 101.631, 101.915 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "3d4b6439f70c38897c0e298717827ea802e28e57",
+          "message": "Runner chats recover by themselves (#10472, #10494) (#10510)\n\n* Runner chats recover by themselves: Resume, a new sign-in, a slow fetch (#10472, #10494)\n\nWork in progress: the tests for a gone branch folder and an emptied sign-in are here\nahead of their fixes, and nothing in Rust has been compiled yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Sign-in file is parsed, not told by size (tests first); main's own slow-fetch change in place of ours (#10472, #10494)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An unusable sign-in file is signed out, and the review's findings, with three fixes off so their tests show red (#10472, #10494)\n\nA gone folder's record is not cleared yet, a fetch does not say how far it has\ngot, and a chat refused only after the new sign-in is not started again: the\nnext commit turns all three on.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A gone folder lets its branch go, a runner's fetch says how far it has got, and a chat refused only after a new sign-in is started again (#10472, #10494)\n\nThe three fixes the commit before held off, whose tests CI showed red. Also the\nsign-in file's read limit sorted, the new event counted, and one line formatted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A late refusal restarts a chat only where its pool says it is signed in, and a refused cut clears no record (#10472)\n\nThe security review's findings M1, L1, L2 and L3 on #10510. A chat's first good turn after a sign-in ends its claim to a restart, purlis asks the runner itself before one is owed, a sign-in file is read into a buffer that never grows, and a gone folder's record is cleared only once nothing else refuses the cut.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The look at a refused chat's pool goes through the app's one door for background work (#10472)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T16:28:52Z",
+          "tree_id": "7aca1fcc2595343da000a08bd6bce91258eb8d0c",
+          "url": "https://github.com/purlis/purlis/commit/3d4b6439f70c38897c0e298717827ea802e28e57"
+        },
+        "date": 1798306147521,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5713755,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.554, 0.571, 0.579, 0.588 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.362063,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.206, 16.313, 16.362, 16.376, 16.387 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.184091,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.606, 101.148, 101.184, 102.082, 103.929 ms"
           }
         ]
       }
