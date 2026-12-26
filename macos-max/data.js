@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798281789356,
+  "lastUpdate": 1798283171886,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -51386,6 +51386,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 130, 128, 129, 118, 152, 115, 121, 121, 135, 122 ms; worst 152 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b634c7a880b9d1565826b2f66640e599c664bc3e",
+          "message": "The iPhone app holds still: no zoom, no page scroll, and text at the iPhone's own size (#10538)\n\n* Tests: the phone page never zooms, and its words follow the iPhone's text size\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREEJJYZ2ASHTRVTHVKEMVJ\nPurlis-Persona: steward\n\n* The iPhone app holds still, follows the iPhone's text size, and hides what only a screen reader hears\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREEJJYZ2ASHTRVTHVKEMVJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T07:40:15Z",
+          "tree_id": "5c14f70a29a9357b0e7ce69e9dc5f220cb24bdb0",
+          "url": "https://github.com/purlis/purlis/commit/b634c7a880b9d1565826b2f66640e599c664bc3e"
+        },
+        "date": 1798283151961,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 41, 41, 41, 40, 40, 42, 41, 39 ms; worst 45 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 46, 46, 44, 41, 42, 45, 42, 44 ms; worst 56 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 47, 50, 66, 50, 48, 50, 44, 52, 44 ms; worst 66 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 49, 51, 51, 53, 49, 50, 50, 48, 51 ms; worst 53 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 40, 40, 45, 45, 37, 42, 42, 40, 41 ms; worst 45 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 303, 320, 311, 311, 312, 308, 313, 310, 325 ms; worst 325 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 37, 45, 63, 49, 37, 54, 62, 42 ms; worst 63 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 136, 127, 125, 128, 123, 136, 120, 135, 136, 115 ms; worst 136 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 41, 38, 41, 42, 39, 42, 41, 39, 38 ms; worst 44 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 41, 38, 40, 37, 40, 39, 36, 41 ms; worst 41 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 43, 41, 45, 42, 43, 41, 44 ms; worst 45 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 34, 42, 39, 43, 42, 40, 42, 44, 41 ms; worst 44 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 36, 49, 42, 42, 40, 44, 38, 51, 37 ms; worst 51 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 264, 263, 279, 269, 266, 267, 256, 266, 260 ms; worst 279 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 43, 38, 52, 65, 48, 64, 53, 57, 45 ms; worst 65 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 125,
+            "unit": "ms",
+            "extra": "median of 10 switches: 122, 125, 121, 124, 154, 121, 125, 125, 127, 136 ms; worst 154 ms; commit b634c7a880b9d1565826b2f66640e599c664bc3e, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
