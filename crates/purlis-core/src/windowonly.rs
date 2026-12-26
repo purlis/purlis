@@ -262,6 +262,7 @@ pub fn restore_push_asks(
     store: &pushasks::Store,
     ending: &dyn Fn() -> bool,
     session_of: &dyn Fn(&str) -> Option<u32>,
+    _not_back: &dyn Fn(&str) -> bool,
 ) -> Restored {
     let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
     if ending() || keepers.iter().any(|one| one.root == root) {
@@ -328,6 +329,25 @@ pub fn restore_push_asks(
     tell(root);
     restored
 }
+
+/// The chat `chat`, which was waiting to start, is open now as `session` (#10508): not yet.
+pub fn came_back(_root: &Path, _chat: &str, _session: u32) {}
+
+/// The chat `chat`, which was waiting to start, is let go of (#10508): not yet.
+pub fn let_go(_root: &Path, _chat: &str) -> Vec<Control> {
+    Vec::new()
+}
+
+/// Chat `session` ended and waits to be started again (#10508): not yet told from any other end.
+pub fn set_aside(root: &Path, session: u32) -> Vec<Control> {
+    forget(root, session)
+}
+
+/// Who is told of a push ask that ended unanswered (#10508): not yet.
+pub fn tell_unanswered_to(_root: &Path, _told: crate::heldact::Told) {}
+
+/// Ends the push asks that waited too long at `now` (#10508): not yet.
+pub fn expire(_root: &Path, _now: u64) {}
 
 /// Remembers the push asks among `controls` as lost, until each chat's next push of its branch.
 fn were_lost(root: &Path, controls: &[Control]) {

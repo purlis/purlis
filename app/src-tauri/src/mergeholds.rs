@@ -580,6 +580,12 @@ impl MergeHolds {
             .map(|(_, _, on)| on.clone())
     }
 
+    /// Whether the watch runs: for a test that raises what it runs for.
+    #[cfg(test)]
+    pub(crate) fn watched_in_a_test(&self) -> bool {
+        self.watching.load(Ordering::SeqCst)
+    }
+
     /// Chat `session`'s ask for `key` was raised on `on`: its viewed head and pushes are kept
     /// by that forge's host (Q277).
     fn on_forge(&self, session: u32, key: &MergeKey, on: OnForge) {
@@ -787,6 +793,10 @@ pub(crate) trait Project {
     fn allow(&self, chat: u32) -> Result<(), String>;
     /// The merge asks the project holds.
     fn holds(&self) -> &MergeHolds;
+    /// The time, in seconds since 1970: what a push ask's wait is counted by (#10508).
+    fn now(&self) -> u64 {
+        crate::sandboxing::now_secs()
+    }
     /// Request `number` of the repo `on` names, as the forge says it stands, read with the
     /// app's own login ([`mergehold::read`]) within `within`: the hook's
     /// [`mergehold::THE_FORGE_IS_READ_WITHIN`] where a hook waits on it, else
@@ -1142,7 +1152,7 @@ fn watch(held: &Weak<Held>) {
                 let Some(project) = watched.upgrade() else {
                     return;
                 };
-                if !watched_once(project.as_ref()) && !carries_on(project.merge_holds()) {
+                if !watched_once(project.as_ref()) && !carries_on(project.as_ref()) {
                     return;
                 }
             }
@@ -1162,7 +1172,8 @@ fn watch(held: &Weak<Held>) {
 /// more, so an ask raised between its look and its stop, whose own [`watch`] found it still
 /// running, is never left unwatched. It carries on only where an ask waits and no other watch
 /// took over meanwhile.
-fn carries_on(holds: &MergeHolds) -> bool {
+fn carries_on(project: &dyn Project) -> bool {
+    let holds = project.holds();
     holds.watching.store(false, Ordering::SeqCst);
     holds.watched() && !holds.watching.swap(true, Ordering::SeqCst)
 }
@@ -1176,6 +1187,7 @@ fn carries_on(holds: &MergeHolds) -> bool {
 /// ([`mergehold::Ruleset::still_to_read`]): a raise on a hook's path, whose short wait the lock
 /// read usually outlasts, shows it unknown until this read.
 fn watched_once(project: &dyn Project) -> bool {
+    purlis_core::windowonly::expire(project.root(), project.now());
     let holds = project.holds();
     for one in holds.queued() {
         match project.landed(&one.at.on, &one.at.key) {

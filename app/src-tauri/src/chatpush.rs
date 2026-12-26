@@ -198,10 +198,13 @@ pub(crate) fn restore(held: &Held) {
         return;
     };
     let chats = held.chats();
-    let restored =
-        purlis_core::windowonly::restore_push_asks(held.root(), store, &|| chats.ending(), &|id| {
-            chats.session_of_id(id)
-        });
+    let restored = purlis_core::windowonly::restore_push_asks(
+        held.root(),
+        store,
+        &|| chats.ending(),
+        &|id| chats.session_of_id(id),
+        &|id| chats.not_back().iter().any(|(one, _)| one == id),
+    );
     if let Some(file) = restored.unread {
         for open in chats.open_now() {
             chats.tell_outcome(
@@ -510,5 +513,43 @@ mod tests {
             assert!(told.lines().is_empty(), "the chat is told nothing");
             assert_eq!(windowonly::every(&root).len(), 1, "the ask still waits");
         }
+    }
+
+    /// **A second Allow on an answered ask tells the chat nothing** (the review of #10517), whether
+    /// it comes after the first or while that one is still at the forge.
+    #[test]
+    fn a_second_allow_tells_the_chat_nothing_after_the_first_or_beside_it() {
+        fn press(
+            (config, root): (&Path, &Path),
+            control: &Control,
+            told: &Told,
+            tip: TipAsThePerson<'_>,
+        ) -> Result<String, String> {
+            allowed(
+                Some(HostScope::for_a_test()),
+                Some(config.to_owned()),
+                root,
+                SESSION,
+                control,
+                tip,
+                &|session, outcome| told.tell(session, &outcome),
+            )
+        }
+        let (_dir, root, control) = an_ask_waits();
+        let config = tempfile::tempdir().unwrap();
+        let at = (config.path(), root.as_path());
+        let told = Told::default();
+
+        press(at, &control, &told, &|_, _, _, _, _| {
+            press(at, &control, &told, &|_, _, _, _, _| Ok("5".repeat(40)))
+                .expect_err("the first has the ask");
+            Ok("4".repeat(40))
+        })
+        .expect("the first press");
+        press(at, &control, &told, &|_, _, _, _, _| Ok("6".repeat(40)))
+            .expect_err("the ask is answered");
+
+        assert_eq!(told.lines().len(), 1, "{:?}", told.lines());
+        assert_eq!(recorded(config.path(), &root), Some("4".repeat(40)));
     }
 }
