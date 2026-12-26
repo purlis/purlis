@@ -64,6 +64,11 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # A stalled checkout is tried again, not waited on; why, and the numbers, are in ci.yml's `env`.
+  GIT_HTTP_LOW_SPEED_LIMIT: "100000"
+  GIT_HTTP_LOW_SPEED_TIME: "150"
+
 jobs:
   # Whether this change touches what the stories draw (`tools/ci-scope.mjs`, #3505). Its own job
   # on the runner, not a step of `stories`: that job's container is pulled before its first step.
