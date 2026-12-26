@@ -244,7 +244,7 @@ impl purlis_host::Record for EventLog {
 
 /// What chat `number` of the project at `root` spooled, beside its project's hook socket, is
 /// recorded in `log`.
-fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
+pub(super) fn what_it_spooled_is_recorded(log: &Mutex<Recorder>, root: &Path, number: u32) {
     let socket = socket_for(Some(root)).socket;
     drain_while_running(&crate::hookwire::spool::dir_for(&socket), root, log, number);
 }
@@ -271,7 +271,8 @@ pub fn how_its_run_ended(by: Option<StopBy>, exit: &crate::session::Exit) -> (Ru
 
 /// [`how_its_run_ended`], knowing whether its session said first that it was over for good
 /// (`session_ended`). **One whose code is lost**, as a program's is that ran on past the host that
-/// started it (#10269), is `completed` only where it did, and `failed` otherwise (V27b).
+/// started it (#10269), is `completed` only where it did, by what is known here or by the exit
+/// itself ([`crate::session::Exit::after_its_session`]), and `failed` otherwise (V27b).
 fn how_its_run_ended_after(
     by: Option<StopBy>,
     exit: &crate::session::Exit,
@@ -281,7 +282,9 @@ fn how_its_run_ended_after(
         return (RunState::Stopped, Cause::Stop(by));
     }
     let exit = match exit {
-        lost if lost.not_known() => Exit::Lost { session_ended },
+        lost if lost.not_known() => Exit::Lost {
+            session_ended: session_ended || lost.after_its_session(),
+        },
         crate::session::Exit::Code(code) => i32::try_from(*code).map_or(Exit::Signal, Exit::Code),
         // A signal leaves no code behind, and it is not a clean end.
         crate::session::Exit::Signal(_) => Exit::Signal,

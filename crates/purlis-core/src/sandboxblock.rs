@@ -2464,11 +2464,10 @@ fn under_a_planted_name(parts: &[&str], which: impl Fn(&crate::sandbox::Planted)
         if planted.path.contains("**") || !which(planted) {
             return false;
         }
-        let wanted: Vec<&str> = planted.path.split('/').collect();
-        parts.windows(wanted.len()).enumerate().any(|(at, here)| {
-            here == wanted.as_slice()
-                && (planted.reach == crate::sandbox::Reach::AndBelow
-                    || at + wanted.len() == parts.len())
+        let wanted = planted.path.split('/').count();
+        parts.windows(wanted).enumerate().any(|(at, here)| {
+            crate::sandbox::are_parts(planted.path, here)
+                && (planted.reach == crate::sandbox::Reach::AndBelow || at + wanted == parts.len())
         })
     })
 }

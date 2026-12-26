@@ -14,7 +14,7 @@ use purlis_core::driver::{self, Asleep};
 use purlis_core::poolsetup::native::{self, Native};
 use purlis_core::runners::{self, HostKept, HostPool};
 
-use crate::dockerpools::{NativeHostAdding, NativeHostKey, NativeHostRow, PoolLink};
+use crate::dockerpools::{NativeHostAdding, NativeHostKey, NativeHostRow, NativeOlder, PoolLink};
 use crate::poolconnection::{PoolConnection, PoolMet};
 use crate::runnerlinks::{ToARunner, here_in};
 
@@ -29,19 +29,34 @@ pub fn is_one(config: &Path, name: &str) -> Result<bool, String> {
 /// The native SSH hosts on `config`, as their rows draw them.
 pub fn rows(config: &Path) -> Result<Vec<NativeHostRow>, String> {
     let runners = runners::host_runners(config).map_err(|why| why.to_string())?;
+    let older = crate::nativefollow::older(config)?;
     Ok(runners::host_pools(config)
         .map_err(|why| why.to_string())?
         .iter()
-        .map(|pool| row(pool, runners.iter().find(|kept| kept.name == pool.name())))
+        .map(|pool| {
+            row(
+                pool,
+                runners.iter().find(|kept| kept.name == pool.name()),
+                &older,
+            )
+        })
         .collect())
 }
 
-fn row(pool: &HostPool, kept: Option<&HostKept>) -> NativeHostRow {
+fn row(pool: &HostPool, kept: Option<&HostKept>, older: &[(String, NativeOlder)]) -> NativeHostRow {
     NativeHostRow {
         name: pool.name().to_owned(),
         route: pool.route().spelled(),
         fingerprint: pool.host_key().fingerprint(),
         rules_off: kept.and_then(HostKept::rules_off),
+        older: Some(
+            older
+                .iter()
+                .filter(|(of, _)| of == pool.name())
+                .map(|(_, one)| one.clone())
+                .collect(),
+        )
+        .filter(|older: &Vec<NativeOlder>| !older.is_empty()),
     }
 }
 

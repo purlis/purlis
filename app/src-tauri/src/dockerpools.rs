@@ -167,6 +167,18 @@ pub struct NativeHostRow {
     /// Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268).
     #[specta(optional)]
     pub rules_off: Option<String>,
+    /// The older versions of purlis that still run there until their chats end (#10451), in the
+    /// order they were followed by a newer one; none where there are none.
+    #[specta(optional)]
+    pub older: Option<Vec<NativeOlder>>,
+}
+
+/// An older version of purlis on a native SSH host, kept there until its chats end (#10451).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct NativeOlder {
+    pub version: String,
+    /// How many chats it waits for, as purlis last found them; none where it has not yet.
+    pub chats: Option<u32>,
 }
 
 /// A native SSH host as the person typed it (#10266).

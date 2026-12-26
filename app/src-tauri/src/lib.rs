@@ -232,6 +232,8 @@ mod oldplugins;
 mod onboarding;
 mod opener;
 mod overlimit;
+#[cfg(unix)]
+pub mod ownbuild;
 mod panels;
 mod panics;
 mod passon;
@@ -4118,6 +4120,8 @@ fn commands() -> Builder<tauri::Wry> {
         // What `project-ready` carries, and the event's name (#5322).
         .typ::<projectready::ProjectReady>()
         .constant("PROJECT_READY", projectready::EVENT)
+        // Sent as purlis owes chats a restart by itself, its payload the project (#10472).
+        .constant("RESTARTS_OWED", poolprofiles::RESTARTS_OWED)
         // What `projects_not_held` answers, read again on `projects-not-held` (#2846).
         .typ::<notheld::ProjectNotHeld>()
         // What `chat-stop` carries (#1448).
@@ -4502,7 +4506,10 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostedconfinement::ConfinesHere,
         )
         .recording_with(kept)
-        .saving_with(hostsaving::InTheHost);
+        .saving_with(hostsaving::InTheHost)
+        // Said to each window that links, which may be of another build (#10478).
+        .built_as(ownbuild::here())
+        .making_way();
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
@@ -4966,6 +4973,13 @@ pub fn run() {
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |why: hostfailing::NotInTheBackground| {
                         let _ = window.emit(hostfailing::NOT_IN_THE_BACKGROUND, why);
+                    })
+                });
+                // And when the host it runs its chats in is of another build (#10478).
+                failing.telling_another_build({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |now: Option<hostfailing::AnotherBuild>| {
+                        let _ = window.emit(hostfailing::ANOTHER_BUILD, now);
                     })
                 });
                 app.manage(failing);

@@ -51,6 +51,7 @@ import {
 import {
   commands,
   PROJECT_READY,
+  RESTARTS_OWED,
   type AtRisk,
   type AwayRefusal,
   type ByHand,
@@ -637,7 +638,14 @@ import { owedAfterEnded, restartsDue, withRestartOwed } from "./restartAtPause";
 import { useFailuresSeen } from "./failuresSeen";
 import { tasksBelowOf, type TasksBelow } from "./sessionTasks";
 import { TasksBelowLent } from "./TasksBelow";
-import { finishedOf, qualifierOf, shownOf, useFinishedTasks, useRowsUntilRead } from "./finished";
+import {
+  finishedOf,
+  qualifierOf,
+  shownOf,
+  useFinishedTasks,
+  useRowsUntilRead,
+  whyNoReopen,
+} from "./finished";
 import { WaitingTaskWaysContext, type WaitingTaskWays } from "./waitingTasks";
 import {
   below as chatsBelow,
@@ -7616,21 +7624,20 @@ export const PlaneView = memo(function PlaneView({
     [reopenById],
   );
   /**
-   * **Resume, on the band of a pane left on a task that ended** (#4757, #4756): its finished row
-   * reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
-   * own. A refusal is the row's to say, as Reopen's is.
+   * **A task that ended, started again where chat `was` was shown** (#4757, #4756): its finished
+   * row reopened, as Reopen on that row does, in the pane that showed it rather than a tab of its
+   * own. A refusal is said where every refused press is (#10472), as the row may be out of sight.
    */
-  const resumeTaskIn = useCallback(
-    async (pane: number, task: FinishedTask) => {
-      const id = now.current.inFront;
-      const was =
-        id === undefined
-          ? undefined
-          : shownIn(now.current, id).find((one) => one.pane === pane)?.session;
+  const resumeTaskOver = useCallback(
+    async (was: number | undefined, task: FinishedTask) => {
       const said = await commands
         .reopenFinishedTask(plane, task.id, STARTING_SIZE.columns, STARTING_SIZE.rows)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
-      if (said.status === "error") return;
+      if (said.status === "error") {
+        setReport({ from: `resume:${was ?? task.id}`, refused: true, words: said.error });
+        rereadFinished();
+        return;
+      }
       const chat = said.data;
       noteStarted(chat);
       if (was === undefined)
@@ -7650,6 +7657,15 @@ export const PlaneView = memo(function PlaneView({
       rereadFinished();
     },
     [change, focused, forgetEndedFiled, noteStarted, plane, rereadFinished, showResumed],
+  );
+  /** **Resume, on the band of a pane left on a task that ended** ({@link resumeTaskOver}). */
+  const resumeTaskIn = useCallback(
+    (pane: number, task: FinishedTask) => {
+      const id = now.current.inFront;
+      const shown = id === undefined ? [] : shownIn(now.current, id);
+      return resumeTaskOver(shown.find((one) => one.pane === pane)?.session, task);
+    },
+    [resumeTaskOver],
   );
 
   /**
@@ -8042,9 +8058,21 @@ export const PlaneView = memo(function PlaneView({
    * owes it the restart (`ask_chat_restart`), and it happens when the chat's turn has ended.
    * Mid-turn it waits, as a restart for a grant does. A chat whose harness reports no state
    * restarts now: the person pressed for it, so there is nobody else to wait for.
+   *
+   * **A task whose program ended is closed in the core** (#10472), which restarts only an open
+   * chat: its way back is its finished row's Reopen, in the pane it was left in.
    */
   const askRestart = useCallback(
     async (session: number, { now }: { now: boolean } = { now: false }) => {
+      const ended = [...finishedNow.current.values()]
+        .flat()
+        .find((task) => task.chat === session && task.waits === null);
+      if (ended !== undefined) {
+        const why = whyNoReopen(ended);
+        if (why === undefined) await resumeTaskOver(session, ended);
+        else setReport({ from: `resume:${session}`, refused: true, words: why });
+        return;
+      }
       const said = await commands
         .askChatRestart(plane, session)
         .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
@@ -8061,7 +8089,7 @@ export const PlaneView = memo(function PlaneView({
       if (now || !inItsTurn(chats.store.statesFor(chats.plane), session))
         restartOwed(session, { now });
     },
-    [chats, oweRestart, plane, restartOwed],
+    [chats, oweRestart, plane, restartOwed, resumeTaskOver],
   );
   /** **A note another window of the project cleared** (#5225): it is not said here again. */
   useEffect(() => {
@@ -8633,6 +8661,17 @@ export const PlaneView = memo(function PlaneView({
     },
     [keepsItsPane, change, filedIn, followRestart, isPinned, noteStarted, plane, settleChatNotes],
   );
+  /** The restarts the core owes, read again beside those this view holds. */
+  const readOwedAgain = useCallback(() => {
+    void commands
+      .owedRestarts(plane)
+      .then((owed) => {
+        if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
+        const core: readonly number[] = owed.data;
+        setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
+      })
+      .catch(() => undefined);
+  }, [plane]);
   const readRestoredNow = useRef(readRestored);
   useEffect(() => {
     readRestoredNow.current = readRestored;
@@ -8650,17 +8689,17 @@ export const PlaneView = memo(function PlaneView({
         .catch(() => undefined);
       // A chat put back from the session host is owed a restart as it comes back, after this
       // view first read the list, where its program holds the old app's forge route (#7962).
-      void commands
-        .owedRestarts(plane)
-        .then((owed) => {
-          if (owed.status !== "ok" || !Array.isArray(owed.data)) return;
-          const core: readonly number[] = owed.data;
-          setOwedRestarts((was) => core.reduce((all, one) => withRestartOwed(all, one), was));
-        })
-        .catch(() => undefined);
+      readOwedAgain();
     }).catch(() => undefined);
     return () => void listening.then((stop) => stop?.()).catch(() => undefined);
-  }, [plane]);
+  }, [plane, readOwedAgain]);
+  // purlis owes a chat a restart by itself: its pool is signed in again (#10472).
+  useEffect(() => {
+    const listening = listen<string>(RESTARTS_OWED, ({ payload }) => {
+      if (payload === plane) readOwedAgain();
+    }).catch(() => undefined);
+    return () => void listening.then((stop) => stop?.()).catch(() => undefined);
+  }, [plane, readOwedAgain]);
 
   // Each chat of the launch as it starts, or is found not to. Read once more as the listener
   // is heard, for a chat that started before it was.

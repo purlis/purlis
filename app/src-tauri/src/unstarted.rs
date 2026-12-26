@@ -576,6 +576,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         task.name,
         task.why
     );
+    // Its push asks, set aside while it waited to start, go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, chat);
     held.rows_changed();
     told(
         held,

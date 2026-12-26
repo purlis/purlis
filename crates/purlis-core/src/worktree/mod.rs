@@ -1499,7 +1499,8 @@ pub fn readd(
 /// `refs/remotes/<remote>/<branch>` has it, checked out in a folder of its own. The clone's own
 /// branch of that name is made following it where there is none, and moved forward to it where it
 /// is only behind; one that holds commits the remote's does not is refused and left alone, as is
-/// one checked out in another folder. `base` is recorded as what it was cut from where nothing is
+/// one checked out in another folder. A folder that had it and is gone lets it go
+/// ([`let_go_where_gone`]). `base` is recorded as what it was cut from where nothing is
 /// recorded for it yet. `vet` judges the commit before anything is written.
 pub fn add_on(
     plane: &Path,
@@ -1524,12 +1525,17 @@ pub fn add_on(
     let short = format!("{remote}/{branch}");
     let theirs = fresh::commit_of(&clone, &tracking)?
         .ok_or_else(|| stuck(format!("{repo} has no {short}")))?;
-    if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
-        return Err(stuck(format!(
+    let checked_out = |tree: &Path| {
+        stuck(format!(
             "{branch} is checked out in {} already, and git checks a branch out in one folder at \
              a time",
             tree.display()
-        )));
+        ))
+    };
+    if let Some(tree) = fresh::checked_out_in(&clone, branch)?
+        && std::fs::symlink_metadata(&tree).is_ok()
+    {
+        return Err(checked_out(&tree));
     }
     let local_ref = name::as_ref(branch);
     let ours = fresh::commit_of(&clone, &local_ref)?;
@@ -1547,6 +1553,11 @@ pub fn add_on(
         }
     }
     vet(&clone, &theirs, &path).map_err(stuck)?;
+    // Once nothing else refuses the cut, so that a refused one clears no record.
+    let_go_where_gone(plane, ws, repo, branch)?;
+    if let Some(tree) = fresh::checked_out_in(&clone, branch)? {
+        return Err(checked_out(&tree));
+    }
 
     // Moved only from the commit it was read at, and made only where there is still none.
     let made = ours.is_none();
@@ -1822,6 +1833,64 @@ pub(crate) fn clear_registration(
     clear_stale(plane, ws, repo, piece, &clone)?;
     crate::pieceupdate::forget_notes(plane, &clone.join(".git").join("worktrees").join(piece));
     Ok(true)
+}
+
+/// **Lets `branch` go from a folder of this workspace that is gone** (#10472), so that a new one
+/// may stand on it: git's record of a folder keeps the folder's branch until the record is
+/// cleared, and one purlis's own removal locked and never came back to is never one git prunes.
+/// Only a folder that is not on the disk, on this branch, and only its own record
+/// ([`clear_stale`]), never a global `git worktree prune`. A folder still being removed is
+/// refused ([`not_marked`]), and one someone else locked is left as it is: it may only be away.
+pub(crate) fn let_go_where_gone(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    branch: &str,
+) -> Result<(), Refusal> {
+    let gone = |path: &Path| {
+        std::fs::symlink_metadata(path).is_err_and(|why| why.kind() == std::io::ErrorKind::NotFound)
+    };
+    // Where the folder of all of the repo's branch folders went too, [`list`] has nothing to look
+    // under. It is made again, as the cut is about to, only where git still holds this branch.
+    let root = within_workspace(plane, ws, &root_of(plane, ws).join(repo))?;
+    if gone(&root) {
+        let clone = clone_dir(plane, ws, repo)?;
+        let listed = walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
+        let held = listed.ok()
+            && porcelain::parse(&listed.out)
+                .iter()
+                .any(|row| row.branch.as_deref() == Some(branch) && gone(&row.path));
+        if !held {
+            return Ok(());
+        }
+        std::fs::create_dir_all(&root).map_err(|why| Refusal::Unreadable {
+            what: format!("the worktrees of {repo}"),
+            why: why.to_string(),
+        })?;
+    }
+    for held in list(plane, ws, repo)? {
+        if held.branch.as_deref() != Some(branch) || !gone(&held.path) {
+            continue;
+        }
+        let lock = match held.locked.as_deref().map(crate::sweep::purlis_locked) {
+            Some(None) => continue,
+            Some(Some(mark)) => Some(mark),
+            None => None,
+        };
+        not_marked(plane, ws, repo, &held.piece)?;
+        match lock {
+            Some(mark) => {
+                clear_registration(plane, ws, repo, &held.piece, mark)?;
+            }
+            None => {
+                let clone = clone_dir(plane, ws, repo)?;
+                clear_stale(plane, ws, repo, &held.piece, &clone)?;
+                let record = clone.join(".git").join("worktrees").join(&held.piece);
+                crate::pieceupdate::forget_notes(plane, &record);
+            }
+        }
+    }
+    Ok(())
 }
 
 /// **Step 7 of a removal** (A3b.1, R-114, design §3.4): git's registration of `piece` locked

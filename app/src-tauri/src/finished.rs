@@ -388,12 +388,16 @@ fn ended_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
 
 /// **The number chat `asker` still closes the finished task of `record` by** (#10458), where
 /// [`ended_as`] knows none: the one its record was opened under, which [`ended_tasks`] finds it
-/// by. None where that number is one of another task of `asker`'s now, which a close would mean
-/// instead, or the task is the person's.
+/// by. None where that number is another chat's now, or one of another task of `asker`'s, which
+/// a close would mean instead, or the task is the person's.
 fn closes_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
     let number = record.worker.chat.chat;
     let its_own = number != purlis_core::dispatched::NO_NUMBER_KNOWN
         && !record.asker.by_person
+        && held
+            .chats()
+            .logged_id_of(number)
+            .is_none_or(|id| record.worker.chat.id == Some(id))
         && held.tasks().ledger().gone(asker, number).is_none()
         && held
             .chats()
@@ -404,9 +408,10 @@ fn closes_as(held: &Held, record: &Record, asker: u32) -> Option<u32> {
 
 /// **The finished tasks chat `asker` asked for whose chat was `of`, and is not open** (#10458),
 /// newest first, cleared or not: what a close of a task whose chat has closed clears. By that
-/// chat's id where the app still knows it, since a chat started again in its own place has
-/// another number than its record; else by the number its record was opened under, which is all
-/// there is after a restart. Read through the store's summary, so only these records are read:
+/// chat's id alone where the app still knows it: a chat started again in its own place has
+/// another number than its record, and a record of that number under another id is another
+/// chat's (#10560). Else by the number its record was opened under, which is all there is after
+/// a restart. Read through the store's summary, so only these records are read:
 /// a read of the whole store took a close past its asker's wait under a machine's build load.
 pub(crate) fn ended_tasks(held: &Held, asker: u32, of: u32) -> Vec<Record> {
     if of == purlis_core::dispatched::NO_NUMBER_KNOWN {
@@ -415,23 +420,12 @@ pub(crate) fn ended_tasks(held: &Held, asker: u32, of: u32) -> Vec<Record> {
     let Some(me) = crate::dispatches::chat_ref(held, asker) else {
         return Vec::new();
     };
-    let store = dispatchrecord::ledger(held.root());
-    let worked = |id: Option<String>| {
-        let worker = dispatchrecord::ChatRef {
-            chat: of,
-            id,
-            ..Default::default()
-        };
-        store.ended_for(held.root(), &me, &worker)
+    let worker = dispatchrecord::ChatRef {
+        chat: of,
+        id: held.chats().logged_id_of(of),
+        ..Default::default()
     };
-    let mut found = held
-        .chats()
-        .logged_id_of(of)
-        .map(|id| worked(Some(id)))
-        .unwrap_or_default();
-    if found.is_empty() {
-        found = worked(None);
-    }
+    let mut found = dispatchrecord::ledger(held.root()).ended_for(held.root(), &me, &worker);
     let open = crate::dispatches::open_chats(held);
     found.retain(|record| {
         Finished::of(record).is_some() && !open.iter().any(|one| is_open(&record.worker.chat, one))
