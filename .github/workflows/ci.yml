@@ -2466,7 +2466,10 @@ jobs:
   #
   # The tests run as a normal user, not the container's root: root reads a file whose mode
   # says nobody may, and a test about refusing such a file would pass or fail for the wrong
-  # reason. The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
+  # reason. They run under nextest, as `rust` and `macos-tests` run theirs, each in a process of
+  # its own: under `cargo test` a secret one test remembered was masked in another's text, and the
+  # guard oracle's drain, which kills every process below its own, reached its neighbours'
+  # (#10598). The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
   # is held on the Ubuntu runners, not inside a container. No build cache: it would be evicted
   # within hours and saving it costs minutes, so only the crate registry is kept.
   fedora:
@@ -2476,10 +2479,18 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
-      # An init that reaps, as every desktop has. Without it PID 1 is the runner's
-      # `tail -f /dev/null`, a killed orphan stays a zombie, and the executor's tests that a
-      # helper is stopped read the zombie as still running (seen on this job's first run).
-      options: --init
+      # `--pid=host`: the system's own pid namespace, the one a person's Fedora runs purlis in. In
+      # one of the container's own, what runs above purlis is hidden, so purlis takes itself for a
+      # sandboxed chat's process (`hookwire/reach.rs`) and refuses what a terminal may do. That
+      # failed over 130 tests a night from 2026-11-18, the first with #6999 (#10598).
+      #
+      # It also puts the runner's own processes above the tests', and those reap a killed orphan.
+      # `--init` was here for that: with PID 1 the runner's `tail -f /dev/null`, an orphan stayed a
+      # zombie, and the executor's tests that a helper is stopped read it as still running.
+      #
+      # `--cap-add=SYS_PTRACE`: Docker's seccomp profile allows `pidfd_getfd`, which a session host
+      # calls to take over a terminal, only with it. The tests' user does not hold the capability.
+      options: --pid=host --cap-add=SYS_PTRACE
     env:
       CARGO_TARGET_DIR: /home/ci/target
       FEDORA: "44"
@@ -2496,6 +2507,12 @@ jobs:
       # test. `openssl-devel` is only the library's headers. `ssh` (`openssh-clients`), which the
       # CLI's test of a chat's ssh route runs through it (#3536): here, where `nc` is ncat, is
       # where the route once failed.
+      #
+      # For the same reason (#10598): `strace` and `systemd-tmpfiles` (`systemd`), which the guard
+      # oracle runs; `lsof`, which says whether a chat's background command still runs; `man`,
+      # which the merge guard trusts only where it is installed; and `docker` (`docker-cli`),
+      # without which `purlis pool doctor` stops before the check its test reads. `setsid`
+      # (`util-linux`) starts the tests, below.
       - name: Fedora's build dependencies for Tauri, and a display to start the app in
         timeout-minutes: 15
         run: |
@@ -2504,9 +2521,11 @@ jobs:
             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
             libappindicator-gtk3-devel librsvg2-devel \
             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
-            nmap-ncat openssh-clients python3
-          test -x /usr/bin/nc
-          test -x /usr/bin/ssh
+            nmap-ncat openssh-clients python3 \
+            strace lsof man-db systemd docker-cli util-linux
+          for program in nc ssh strace lsof man systemd-tmpfiles docker setsid; do
+            command -v "$program" || { echo "::error::Fedora's packages above gave no $program"; exit 1; }
+          done
           openssl version
           cat /etc/fedora-release
           got=$(. /etc/os-release && echo "$VERSION_ID")
@@ -2520,10 +2539,21 @@ jobs:
           node-version-file: .nvmrc
       # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
       - uses: ./.github/actions/pinned-gh
-      # A user to build and test as, owning the checkout, with its own rustup.
+      # In a system folder too, as Ubuntu's image has one: a test gives `gh` only those on its PATH.
+      - name: The pinned gh, in a system folder
+        run: install -m 0755 "$(command -v gh)" /usr/local/bin/gh
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # Out of root's folders, where the user below may not look.
+      - name: nextest, for every user
+        run: install -m 0755 "$(command -v cargo-nextest)" /usr/local/bin/cargo-nextest
+      # A user to build and test as, owning the checkout, with its own rustup. Its uid is never the
+      # runner's own, 1001: the container shares the runner's pid namespace, and
+      # `no-orphans.sh --reap` below kills what this uid left running.
       - name: A normal user, with Rust
         run: |
-          useradd --create-home --uid 1001 ci || useradd --create-home ci
+          useradd --create-home --uid 4200 ci
           chown -R ci: "$GITHUB_WORKSPACE"
           init=/tmp/rustup-init
           curl --proto =https --tlsv1.2 -sSfo "$init" \
@@ -2535,6 +2565,7 @@ jobs:
       # repository's caches turned over in under three hours at their 10 GB, so it was gone by
       # then and only pushed out caches the gates read.
       - name: Build the app
+        id: build
         run: |
           chown -R ci: /home/ci
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" sh -c \
@@ -2546,15 +2577,35 @@ jobs:
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             cargo fetch --locked
+      # The programs the tests look for beside their own binary, as `rust-build` builds them:
+      # without `sandbox-probe`, the tests of a chat's real sandbox fail or try nothing.
+      - name: The probes and the fake harness the tests run
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
       # Under `tools/no-orphans.sh`, as the `rust` job runs its tests (#923, #965), inside
       # `runuser` so the check counts the `ci` user's processes, the ones the tests start.
-      # `--reap` is safe here: the container is the job's own.
+      # `--reap` is safe here: nothing else on the runner has that user's uid.
+      #
+      # `setsid` gives them a process group of that user's own. The step's is led by its shell,
+      # which is root's, so purlis could not read which sockets its own group holds.
+      #
+      # The tests that need a Docker engine are left out, as in `rust`.
       - name: The core's and the CLI's tests, as a normal user
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
-            tools/no-orphans.sh --reap -- \
-            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --no-fail-fast
+            setsid --wait tools/no-orphans.sh --reap -- \
+            cargo nextest run --locked -p purlis-core -p purlis-terminal -p purlis-cli --profile ci \
+            -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+      # nextest runs no doctests. This and the start below run whatever the tests said, so a red
+      # night still says whether the app starts.
+      - name: The core's and the CLI's doctests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --doc
       - name: The app starts and draws a window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             APP=/home/ci/target/debug/purlis-app LIMIT_MS=20000 CEILING_MS=30000 \
