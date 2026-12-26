@@ -34,7 +34,7 @@ fn a_steward_and_a_working_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>
 }
 
 /// What a quit leaves: the record of every open chat, written where the next launch reads it.
-fn quits(held: &Held) -> Record {
+pub(super) fn quits(held: &Held) -> Record {
     let at_quit = held.chats().record();
     purlis_core::reopen::write(held.root(), &at_quit).expect("the record is written");
     at_quit
@@ -43,7 +43,7 @@ fn quits(held: &Held) -> Record {
 /// The app that quit is let go of, and the next one opens the project and puts `at_quit` back
 /// the way a launch does (`Held::reopen`). Answers the new host, the project, and the chats
 /// that came back.
-fn launches_again(
+pub(super) fn launches_again(
     plane: &Plane,
     quit: (Pretend, Planes, Arc<Held>),
     at_quit: &Record,
