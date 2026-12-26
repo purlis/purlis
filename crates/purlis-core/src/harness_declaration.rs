@@ -187,8 +187,8 @@ impl Answer {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SignInKind {
     /// A plan (Claude Pro or Max, ChatGPT, Copilot), signed in through the harness's own flow
-    /// and kept by the harness in its own folder. purlis never reads, copies, stores or relays
-    /// it.
+    /// and kept by the harness in its own folder. purlis never copies, stores or relays it, and
+    /// reads only whether one is there.
     Subscription,
     /// A provider's key, a vault value handed to the chat at start.
     ApiKey,

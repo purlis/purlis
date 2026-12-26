@@ -1219,9 +1219,13 @@ pub struct Chats {
     own_work: Mutex<HashMap<u32, Own>>,
     /// **The chats on a pool stopped at a sign-in that was refused** (#10472), by number: each is
     /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`]), and
-    /// is let go as soon as it moves again. In memory alone: after a relaunch a chat's next
-    /// refused turn says it again.
+    /// is let go as soon as it moves again. In memory alone: after a relaunch *Restart* on the
+    /// chat is the way back.
     stopped_at_sign_in: Mutex<std::collections::HashSet<u32>>,
+    /// **The chats that were open on a pool as their profile was signed in there again**
+    /// (#10472), by number: each may still hold the sign-in from before, and hear only at a later
+    /// turn that it is refused. It is then owed its restart at once, and that one alone.
+    from_before_sign_in: Mutex<std::collections::HashSet<u32>>,
     /// **What a chat's harness named while its start was under way** (#5170), by the chat's
     /// number, with the run a `/clear` began: an entry from the moment the start is announced, so
     /// before its program runs, until the chat is listed as open and takes what it holds. The
@@ -2137,6 +2141,7 @@ impl Chats {
             attendance: Mutex::new(HashMap::new()),
             own_work: Mutex::new(HashMap::new()),
             stopped_at_sign_in: Mutex::new(std::collections::HashSet::new()),
+            from_before_sign_in: Mutex::new(std::collections::HashSet::new()),
             going: crate::goingaway::Going::default(),
             presses: Arc::default(),
             reattached_starts: Mutex::new(HashMap::new()),
@@ -3937,23 +3942,41 @@ impl Chats {
     /// **Profile `profile` is signed in again on pool `pool`** (#10472): each chat there that
     /// stopped as that sign-in was refused is owed a restart on the new one, told to carry on.
     /// Its program holds the sign-in it was refused on, and `/login` in a runner's chat signs
-    /// nothing in. Answers the chats owed one, for their windows to restart them.
+    /// nothing in. Answers the chats owed one, for their windows to restart them. Every other
+    /// chat open there on that profile is owed one if it is refused later
+    /// ([`Self::refused_at_sign_in`]).
     pub fn signed_in_again(&self, pool: &str, profile: &str) -> Vec<u32> {
         // Copied out: a lock is never taken while another of these is held.
-        let stopped: Vec<u32> = lock(&self.stopped_at_sign_in).iter().copied().collect();
-        let mut carrying_on: Vec<u32> = stopped
-            .into_iter()
-            .filter(|chat| {
-                self.pool_of(*chat).as_deref() == Some(pool)
-                    && self.profile_of(*chat).as_deref() == Some(profile)
-            })
-            .collect();
-        carrying_on.sort_unstable();
-        for chat in &carrying_on {
-            lock(&self.stopped_at_sign_in).remove(chat);
-            self.owe_restart(*chat, carry_on_signed_in(pool, profile));
+        let open: Vec<u32> = lock(&self.open).keys().copied().collect();
+        let mut carrying_on = Vec::new();
+        for chat in open {
+            if self.pool_of(chat).as_deref() != Some(pool)
+                || self.profile_of(chat).as_deref() != Some(profile)
+            {
+                continue;
+            }
+            if lock(&self.stopped_at_sign_in).remove(&chat) {
+                self.owe_restart(chat, carry_on_signed_in(pool, profile));
+                carrying_on.push(chat);
+            }
         }
+        carrying_on.sort_unstable();
         carrying_on
+    }
+
+    /// Chat `session`'s turn was refused for its sign-in (#10472): whether it is owed a restart
+    /// for it now, as one from before its profile was last signed in is, once. Any other waits
+    /// for the next sign-in, and so does one whose restart then fails.
+    fn refused_at_sign_in(&self, session: u32) -> bool {
+        lock(&self.stopped_at_sign_in).insert(session);
+        if !lock(&self.from_before_sign_in).remove(&session) {
+            return false;
+        }
+        let (Some(pool), Some(profile)) = (self.pool_of(session), self.profile_of(session)) else {
+            return false;
+        };
+        self.owe_restart(session, carry_on_signed_in(&pool, &profile));
+        true
     }
 
     /// **Owes chat `session` a restart the person asked for** (#1428): Restart chat on its
@@ -7920,6 +7943,8 @@ impl Chats {
         lock(&self.folders).remove(&session);
         lock(&self.attendance).remove(&session);
         lock(&self.own_work).remove(&session);
+        lock(&self.stopped_at_sign_in).remove(&session);
+        lock(&self.from_before_sign_in).remove(&session);
         lock(&self.told).remove(&session);
         lock(&self.records).remove(&session);
         self.blocks.ended(session);
@@ -9414,20 +9439,26 @@ impl Chats {
     /// those ends the work. **Only the chat's own harness** ([`its_own_word`]): `now` is the
     /// conversation the board holds for the chat, so a harness nested in the chat, a `claude -p`
     /// in its shell, never clears it. Stamped on the app's clock, as the board stamps it.
-    pub fn heard_own_work(&self, report: &purlis_core::hookwire::Report, now: Option<&str>) {
+    ///
+    /// Answers whether the chat is owed a restart by it, for its windows to make
+    /// ([`Self::refused_at_sign_in`]).
+    pub fn heard_own_work(
+        &self,
+        report: &purlis_core::hookwire::Report,
+        now: Option<&str>,
+    ) -> bool {
         let Some(said) = its_own_word(report, now) else {
-            return;
+            return false;
         };
-        match said {
-            Heard::Failed if report.detail.sign_in_refused => {
-                lock(&self.stopped_at_sign_in).insert(report.chat);
-            }
+        let owed = match said {
+            Heard::Failed if report.detail.sign_in_refused => self.refused_at_sign_in(report.chat),
             // Idle at its prompt is where a refused turn leaves it.
-            Heard::Idle => {}
+            Heard::Idle => false,
             Heard::Ended(_) | Heard::Failed | Heard::Began | Heard::Cleared => {
                 lock(&self.stopped_at_sign_in).remove(&report.chat);
+                false
             }
-        }
+        };
         let now_at = jiff::Timestamp::now().as_second();
         self.own_changed(report.chat, |own| match said {
             Heard::Ended(said) => {
@@ -9455,6 +9486,7 @@ impl Chats {
             Heard::Idle => own.mid_turn = false,
             Heard::Cleared => *own = Own::default(),
         });
+        owed
     }
 
     /// **What a chat's own tool hook or turn's end said of each piece of its own work**

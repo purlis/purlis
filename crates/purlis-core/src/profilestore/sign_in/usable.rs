@@ -4,7 +4,7 @@
 //! **Whether a harness's own sign-in file holds a usable sign-in** (#10472, ADR 0095's amendment
 //! of 2026-12-26): whether one of the keys the harness signs in by is there and not blank. What a
 //! key holds is looked at only to tell blank from not, as the file is parsed: it is never kept,
-//! compared, returned or put in an error, and the bytes read are cleared.
+//! compared, returned or put in an error, and the buffer it was read into is cleared.
 
 use std::path::Path;
 

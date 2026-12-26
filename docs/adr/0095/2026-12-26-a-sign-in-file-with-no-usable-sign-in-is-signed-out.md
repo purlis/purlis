@@ -14,8 +14,10 @@ started on it, and stopped at once.
    or JSON whose access and refresh tokens are missing or blank. One of the two is enough to be
    usable, since a harness renews with the other. Beside a usable one it still cannot tell.
 2. **Only whether a key is there and blank is learned, never its value.** The value is looked at to
-   tell blank from not, and is never kept, compared, written, said or put in an error. That purlis
-   never copies, stores or relays a subscription's sign-in stands as it was.
+   tell blank from not, and is never kept, compared, written, said or put in an error. Where ADR
+   0095 says that purlis *"never reads, copies, stores, vaults or relays"* a subscription's sign-in,
+   and where it amends ADR 0087 §5 and ADR 0078 §9 to say so, "reads" now allows this one look; the
+   rest stands as it was.
 3. **What could not be read is not known to be empty.** A link, a folder, a file purlis may not
    read, or one longer than a megabyte leaves the answer at "cannot tell", so the chat starts.
 4. **Codex's own API key in the same file counts as a usable sign-in**, since `codex login` keeps

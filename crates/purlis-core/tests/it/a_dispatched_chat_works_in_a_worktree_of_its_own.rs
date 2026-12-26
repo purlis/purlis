@@ -2646,7 +2646,26 @@ fn a_folder_that_is_gone_does_not_keep_a_new_task_off_its_branch() {
     assert!(second.path.join("pr-work").is_file());
     let left = on_record(&f);
     assert!(!left.contains(&first.piece), "{left}");
-    assert!(left.contains("elsewhere"), "only that branch's record goes: {left}");
+    assert!(
+        left.contains("elsewhere"),
+        "only that branch's record goes: {left}"
+    );
+}
+
+/// The folder that holds every branch folder of the repo may be deleted with them (#10472).
+#[test]
+fn a_branch_is_free_where_every_branch_folder_of_the_repo_went_at_once() {
+    purlis_core::unsteered!();
+    let f = support::plane_with_clone("api");
+    let repo = with_a_pull_requests_branch(&f, "pr");
+    let first = cut_on(&f, &repo).expect("the first task's folder");
+    std::fs::remove_dir_all(first.path.parent().unwrap()).unwrap();
+
+    let second = cut_on(&f, &repo).expect("the branch is free");
+
+    assert!(second.path.join("pr-work").is_file());
+    let left = on_record(&f);
+    assert!(!left.contains(&first.piece), "{left}");
 }
 
 /// A removal that ended and left its lock behind (#10472): git never calls a locked record one
@@ -2677,7 +2696,10 @@ fn a_gone_folder_someone_else_locked_keeps_its_branch() {
     let repo = with_a_pull_requests_branch(&f, "pr");
     let first = cut_on(&f, &repo).expect("the first task's folder");
     let shown = first.path.display().to_string();
-    support::git(&f.clone, &["worktree", "lock", "--reason", "on my drive", &shown]);
+    support::git(
+        &f.clone,
+        &["worktree", "lock", "--reason", "on my drive", &shown],
+    );
     std::fs::remove_dir_all(&first.path).unwrap();
 
     let refused = cut_on(&f, &repo).unwrap_err().say();

@@ -16,8 +16,9 @@ in. The person ended such a chat to get it back, and lost it.
    (`Detail::sign_in_refused`, #10438), by the harness's own category of the error and never by
    what it printed. A chat stopped by any other error is left as it is, and so is one that has
    moved again since.
-3. **Once for each refusal, and never by another chat's turn.** A chat refused again waits for the
-   next sign-in. That another chat ended a turn on the profile starts none: a chat that is always
+3. **Once for each refusal, and never by another chat's turn.** A chat that was open as the profile
+   was signed in may still hold the old sign-in, and be refused only at a later turn. It is started
+   again then, once. A chat refused on the new sign-in too waits for the next one. That another chat ended a turn on the profile starts none: a chat that is always
    refused would otherwise be started again at each of the other's turns.
 4. **Kept in memory alone.** After a relaunch, or a sign-in made in the person's own terminal,
    which the window does not see, *Restart* on the chat is the way back: it is still open.

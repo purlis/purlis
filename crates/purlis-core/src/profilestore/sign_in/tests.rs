@@ -228,10 +228,7 @@ fn standing_beside(kind: &str, words: &[u8]) -> Standing {
         "auth.json"
     };
     std::fs::write(dir.path().join(file), words).unwrap();
-    standing(
-        &crate::profiles::of_record(&record).unwrap(),
-        &AnsweringOne,
-    )
+    standing(&crate::profiles::of_record(&record).unwrap(), &AnsweringOne)
 }
 
 /// **A sign-in file with no usable sign-in in it is signed out** (#10472): Claude Code empties its
@@ -243,7 +240,10 @@ fn a_status_answering_one_beside_a_file_with_no_usable_sign_in_is_signed_out() {
         ("claude", "{}"),
         ("claude", r#"{"claudeAiOauth":{"accessToken":"made-up"#),
         ("claude", "not json"),
-        ("claude", r#"{"claudeAiOauth":{"expiresAt":0,"scopes":["a"]}}"#),
+        (
+            "claude",
+            r#"{"claudeAiOauth":{"expiresAt":0,"scopes":["a"]}}"#,
+        ),
         (
             "claude",
             r#"{"claudeAiOauth":{"accessToken":"","refreshToken":" "}}"#,
@@ -253,7 +253,10 @@ fn a_status_answering_one_beside_a_file_with_no_usable_sign_in_is_signed_out() {
             r#"{"claudeAiOauth":{"accessToken":null,"refreshToken":null}}"#,
         ),
         // Another sign-in's tokens in the same file are not the harness's own.
-        ("claude", r#"{"mcpOAuth":{"one":{"accessToken":"made-up"}}}"#),
+        (
+            "claude",
+            r#"{"mcpOAuth":{"one":{"accessToken":"made-up"}}}"#,
+        ),
         ("codex", ""),
         ("codex", "{}"),
         ("codex", "{"),

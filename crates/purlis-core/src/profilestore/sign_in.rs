@@ -6,17 +6,19 @@
 //! Signing in runs the harness's own sign-in command (`claude auth login`, `codex login`,
 //! `opencode auth login`) with the profile's folder variables set, in a terminal the person
 //! drives: a shell tab in the window, or their own terminal with `purlis profile sign-in`. The
-//! harness keeps what it signs in with in the profile's folder. purlis never opens a file it
-//! writes ([`Login`]), and reads what it prints only where it drives it with no terminal: for its
-//! page, its prompt and its words of refusal ([`driven`], #4042).
+//! harness keeps what it signs in with in the profile's folder. purlis never copies, keeps or says
+//! what is in a file it writes ([`Login`]), and reads what it prints only where it drives it with
+//! no terminal: for its page, its prompt and its words of refusal ([`driven`], #4042).
 //!
 //! **Whether a profile is signed in is the harness's own answer** ([`standing`]): its status
 //! command's exit status where it has one (Claude Code's `auth status`, Codex's
-//! `login status`), with nothing it prints read; otherwise whether its credential file is
-//! there, by its name alone (opencode's `auth.json`), never opened. Each harness's words are
-//! here, beside [`crate::harness_declaration`]'s own list of sign-in variables, not yet
-//! declaration data. Every [`Look`] can run a program and look for a name, and none can read a
-//! file.
+//! `login status`), with nothing it prints read. Where that says signed out and its sign-in file is
+//! still there, the file is read for whether a usable sign-in is in it, never for its value
+//! (`usable`, #10472): with none, it is signed out. A harness with no such command is asked by
+//! whether its credential file is there, by its name alone (opencode's `auth.json`), never opened.
+//! Each harness's words are here, beside [`crate::harness_declaration`]'s own list of sign-in
+//! variables, not yet declaration data. A [`Look`] can run a program, look for a name, and say that
+//! a file holds no sign-in, and none gives what a file holds.
 //!
 //! **A chat is refused only where the harness says it is signed out** ([`refusal`]), and only
 //! on a profile purlis made: an adopted folder is signed in by the person's own sign-in and is
@@ -97,7 +99,8 @@ impl Standing {
 }
 
 /// What purlis may do to tell whether a profile is signed in: run a program and see how it
-/// exits, and look for a name. Nothing here reads a file, and nothing a program prints is kept.
+/// exits, look for a name, and say whether a file holds a usable sign-in. Nothing here gives what
+/// a file holds, and nothing a program prints is kept.
 pub trait Look {
     /// The exit status of `program`, found where a chat's program is found, run with `args`,
     /// `env` set over this process's own environment, its input empty and its output thrown
@@ -188,6 +191,10 @@ impl Look for ThisMachine {
         std::fs::symlink_metadata(path).is_ok()
     }
 
+    fn holds_no_sign_in(&self, path: &Path, tokens: &[&[&str]]) -> bool {
+        usable::holds_none(path, tokens)
+    }
+
     fn pinned_program(&self, record: &MachineProfile) -> Option<PathBuf> {
         super::installs::for_a_look(record)
     }
@@ -200,10 +207,13 @@ impl Look for ThisMachine {
 /// How a harness's status is told.
 enum Status {
     /// Its own command, run in the profile's folder: exit 0 signed in; 1 signed out, with no
-    /// file of the name `sign_in` in its config folder, which is never opened.
+    /// usable sign-in in the file of the name `sign_in` in its config folder.
     Command {
         words: &'static [&'static str],
         sign_in: &'static str,
+        /// The keys down to each thing in that file it can sign in by: one there and not blank
+        /// is a usable sign-in.
+        tokens: &'static [&'static [&'static str]],
         /// The state file in its config folder that the command may save as it starts, run
         /// holding that file's lock so it leaves no lock behind ([`asked_holding_the_lock`]).
         saves: Option<&'static str>,
@@ -278,6 +288,10 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["auth", "status"],
             sign_in: ".credentials.json",
+            tokens: &[
+                &["claudeAiOauth", "accessToken"],
+                &["claudeAiOauth", "refreshToken"],
+            ],
             saves: Some(crate::sandbox::claude_wrap::STATE_FILE),
         },
     },
@@ -294,6 +308,12 @@ const FLOWS: [Flow; 3] = [
         status: Status::Command {
             words: &["login", "status"],
             sign_in: "auth.json",
+            // What `codex login` keeps: a plan's tokens, or the API key it was given.
+            tokens: &[
+                &["tokens", "access_token"],
+                &["tokens", "refresh_token"],
+                &["OPENAI_API_KEY"],
+            ],
             saves: None,
         },
     },
@@ -369,6 +389,7 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
         Status::Command {
             words,
             sign_in,
+            tokens,
             saves,
         } => {
             let Some(program) = program_of(profile) else {
@@ -382,13 +403,18 @@ pub fn standing(profile: &Profile, look: &dyn Look) -> Standing {
             match said {
                 Some(0) => Standing::SignedIn,
                 // A program that failed for its own reasons answers one too: signed out only
-                // with no sign-in of its in its folder.
+                // with no usable sign-in of its in its folder.
                 Some(1) => {
                     let config = config_folder(profile).or_else(|| {
                         let home = crate::profiles::home()?;
                         super::defaults(&profile.kind, &home).map(|(config, ..)| config)
                     });
-                    if config.is_some_and(|config| look.is_there(&config.join(sign_in))) {
+                    if config
+                        .map(|config| config.join(sign_in))
+                        .is_some_and(|file| {
+                            look.is_there(&file) && !look.holds_no_sign_in(&file, tokens)
+                        })
+                    {
                         Standing::CannotTell
                     } else {
                         Standing::SignedOut
@@ -999,6 +1025,7 @@ pub mod driven;
 #[cfg(unix)]
 pub mod held;
 pub mod terminal;
+mod usable;
 pub mod waiting;
 
 #[cfg(test)]

@@ -16,5 +16,8 @@ that was not there.
   as before.
 - **A folder still being removed refuses the task**, as its open mark says: the removal, or the
   next launch's recovery, settles it.
-- Nothing is lost: the branch and its commits are not touched, and a folder that is gone has no
-  uncommitted work to keep.
+- **A folder of another workspace, or one cut outside purlis, is left as it is**, gone or not:
+  only this workspace's own records are purlis's to clear.
+- The branch and its commits are not touched. What goes with the record is what git kept of that
+  folder alone: what was staged there, and its own reflog. Someone who moved the folder by hand
+  keeps its files, and can no longer `git worktree repair` it.

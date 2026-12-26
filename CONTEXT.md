@@ -505,8 +505,8 @@ _Avoid_: model config, model settings
 How a chat reaches its model: its **profile**'s sign-in kind. A `subscription` signed in through
 the harness's own flow, an `api-key` or `cloud` credentials the person keeps in a vault and the
 profile names by reference, or a `local` model. None of them passes through purlis's servers. A
-subscription's sign-in is the harness's, kept in the profile's folder, and purlis never reads,
-copies, stores or relays it (ADR 0087, ADR 0095).
+subscription's sign-in is the harness's, kept in the profile's folder, and purlis never copies,
+stores or relays it, and reads only whether one is there (ADR 0087, ADR 0095).
 _Avoid_: provider (that is who serves the model), backend, BYO (for the whole of it)
 
 **Profile**:

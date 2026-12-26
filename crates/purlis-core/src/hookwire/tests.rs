@@ -1138,21 +1138,26 @@ fn an_asker_hears_how_far_the_work_has_got_before_its_answer() {
     );
     let mut heard = Vec::new();
 
-    let answer = Asking::on(&path, Some(token)).expect("connected").ask_hearing(
-        &Ask::Git(Box::new(GitAsk {
-            chat: 3,
-            workspace: "alpha".to_owned(),
-            work: GitWork::CloneUpdate {
-                repo: "widget".to_owned(),
-                step: UpdateStep::Start { base: None },
-            },
-            alive: true,
-        })),
-        std::time::Duration::from_secs(5),
-        &mut |said| heard.push(said.to_owned()),
-    );
+    let answer = Asking::on(&path, Some(token))
+        .expect("connected")
+        .ask_hearing(
+            &Ask::Git(Box::new(GitAsk {
+                chat: 3,
+                workspace: "alpha".to_owned(),
+                work: GitWork::CloneUpdate {
+                    repo: "widget".to_owned(),
+                    step: UpdateStep::Start { base: None },
+                },
+                alive: true,
+            })),
+            std::time::Duration::from_secs(5),
+            &mut |said| heard.push(said.to_owned()),
+        );
 
-    assert!(matches!(answer, Ok(Answer::Said { code: 0, .. })), "{answer:?}");
+    assert!(
+        matches!(answer, Ok(Answer::Said { code: 0, .. })),
+        "{answer:?}"
+    );
     assert_eq!(heard, ["Fetching from origin: Downloading, 40%"]);
 }
 
