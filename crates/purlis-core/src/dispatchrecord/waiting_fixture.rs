@@ -24,7 +24,7 @@ pub const TASK: &str = "01K6W0RKER000000000000000B";
 
 /// A task that reported while its request was open, and waits on it.
 #[derive(Debug, Clone)]
-pub struct WaitingTask {
+pub struct WaitingFixture {
     /// Its dispatch record, as stored: not ended.
     pub record: Record,
     /// What its chat's own record says of it.
@@ -33,7 +33,7 @@ pub struct WaitingTask {
 
 /// **A task of [`ASKER`]'s in the project at `root`, waiting on [`REQUEST`]**: its dispatch
 /// record is written, on [`BRANCH`], in the asking chat's own workspace and persona.
-pub fn waiting_task_fixture(root: &Path) -> WaitingTask {
+pub fn waiting_task_fixture(root: &Path) -> WaitingFixture {
     let chat = |number: u32, id: &str, name: &str| ChatRef {
         chat: number,
         id: Some(id.to_owned()),
@@ -69,7 +69,7 @@ pub fn waiting_task_fixture(root: &Path) -> WaitingTask {
         report_owed: true,
     };
     let record = open(root, opening, jiff::Timestamp::UNIX_EPOCH).expect("its record is written");
-    WaitingTask {
+    WaitingFixture {
         record,
         from: HandedFrom {
             chat: 3,
