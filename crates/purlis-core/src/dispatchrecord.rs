@@ -1491,7 +1491,7 @@ impl Finished {
     /// How `record`'s task finished; `None` for a handoff, a dispatch still running, and one
     /// that ended owing no report.
     pub fn of(record: &Record) -> Option<Self> {
-        if record.mode != Mode::Task {
+        if record.mode != Mode::Task || record.running() {
             return None;
         }
         let report = record.report.as_ref()?;
@@ -3310,6 +3310,9 @@ fn change_held(root: &Path, id: &str, edit: impl FnOnce(&mut Record) -> bool) ->
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(any(test, feature = "test-support"))]
+pub mod waiting_fixture;
 
 /// How many record files this thread has opened through [`read`], for a test that holds a
 /// read to its cost (felt speed round 2): a whole-store read ([`list`]) opens every one, so a

@@ -59,8 +59,12 @@ A phone never:
 The home holds every one of these, not only the phone's screens: a request from a phone that asks
 for one is refused (#9758).
 
-Also not in the first milestone: a home on a server, a relay, reaching the computer from outside
-its private network, Android, one inbox across several computers, port forwarding, file upload,
+Later, each phone gets a preset, and some presets may do part of this
+([ADR 0134, amended 2026-12-26](adr/0134/2026-12-26-what-each-phone-preset-may-decide.md)). Until
+that is built, this list holds for every phone.
+
+Also not in the first milestone: a home on a server ([its spec](server-home.md)), a relay, reaching
+the computer from outside its private network, Android, one inbox across several computers, port forwarding, file upload,
 moving a home, keeping the computer awake, notifications that follow where the person is, and
 limits and a daily budget held by the home.
 
