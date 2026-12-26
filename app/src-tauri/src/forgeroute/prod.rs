@@ -1113,6 +1113,44 @@ mod tests {
         assert_eq!(tip("parent", "task/work"), None);
     }
 
+    /// A task waiting on its request keeps its branch: its own next push stands, its asking chat
+    /// may merge the head and never push to it (S2).
+    #[test]
+    fn a_waiting_tasks_branch_is_its_own_to_push_and_its_askers_only_to_merge() {
+        use purlis_core::dispatchrecord::waiting_fixture::{
+            ASKER, BRANCH, TASK, waiting_task_fixture,
+        };
+        let config = tempfile::tempdir().unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        let project = std::fs::canonicalize(dir.path()).unwrap();
+        waiting_task_fixture(&project);
+        let recorded = ConfirmedRecorded::new(config.path().to_owned());
+        let pushed = "1".repeat(40);
+        recorded.record_created(
+            &project,
+            TASK,
+            &[CreatedBranch {
+                host: "github.com".into(),
+                repo: "acme/app".into(),
+                repo_id: Some(7),
+                branch: BRANCH.into(),
+                tip: pushed.clone(),
+                fast_forward_only: false,
+            }],
+        );
+        let may_push_from = |chat: &str| {
+            recorded
+                .own_tip(&project, chat, "github.com", 7, BRANCH)
+                .map(|owned| owned.tip)
+        };
+        assert_eq!(may_push_from(TASK), Some(pushed.clone()));
+        assert_eq!(may_push_from(ASKER), None);
+        assert_eq!(
+            recorded.running_tasks_tip(&project, ASKER, "github.com", 7, BRANCH),
+            Some(pushed)
+        );
+    }
+
     /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4
     /// runs with no gate): a run is given the chosen account's token for a repo its **project's**
     /// clones hold, confirmed by id, only once it is enrolled with that project, and nothing once
