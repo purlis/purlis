@@ -229,6 +229,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "task_question",
             "task_quiet",
             "tell_chat_blocked",
+            "time_typing",
             "title_bar_room",
             "type_installer",
             "type_profile_sign_in",

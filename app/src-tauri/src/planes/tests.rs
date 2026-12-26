@@ -10030,8 +10030,8 @@ fn a_key_typed_is_timed_in_the_command_its_lane_and_the_host_and_the_terminals_a
     let keys = purlis_core::slowlog::keys::KeySpans::reading(|| 1);
     let listening = tracing_subscriber::registry().with(keys.clone());
     tracing::subscriber::with_default(listening, || {
-        held.queue_operator_input(session, FOCUS_IN.to_vec());
-        held.queue_operator_input(session, b"a".to_vec());
+        held.queue_key(session, FOCUS_IN.to_vec(), true);
+        held.queue_key(session, b"a".to_vec(), true);
     });
     assert!(
         becomes(|| host.typed(session) == [FOCUS_IN.to_vec(), b"a".to_vec()]),
@@ -10054,6 +10054,96 @@ fn a_key_typed_is_timed_in_the_command_its_lane_and_the_host_and_the_terminals_a
             ("core host".to_owned(), 1),
         ]
     );
+}
+
+/// Counts the `key` spans opened, on the thread that opens them.
+#[derive(Clone, Default)]
+struct KeySpansOpened(Arc<std::sync::atomic::AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for KeySpansOpened {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _id: &tracing::span::Id,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if attrs.metadata().name() == purlis_core::slowlog::keys::SPAN {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[test]
+fn a_key_opens_a_span_only_while_typing_is_timed() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let opened = KeySpansOpened::default();
+    let count = || opened.0.load(std::sync::atomic::Ordering::SeqCst);
+    let listening = tracing_subscriber::registry().with(opened.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_key(session, b"a".to_vec(), true);
+        assert_eq!(count(), 1, "a key's span is not seen here at all");
+
+        held.queue_key(session, b"b".to_vec(), false);
+        assert_eq!(count(), 1, "a span was opened while typing is not timed");
+    });
+}
+
+/// Every string in `value`, a field's name apart.
+fn words_in(value: &serde_json::Value, words: &mut std::collections::BTreeSet<String>) {
+    match value {
+        serde_json::Value::String(word) => {
+            words.insert(word.clone());
+        }
+        serde_json::Value::Array(all) => all.iter().for_each(|one| words_in(one, words)),
+        serde_json::Value::Object(all) => all.values().for_each(|one| words_in(one, words)),
+        _ => {}
+    }
+}
+
+/// The line in `slow.jsonl`, with the core's half in it, of a key typed for real: all its words
+/// are its kind, its window's label and its steps' names. So nothing typed, and no chat, whose
+/// name a window once sent as the tab in front.
+#[test]
+fn a_typing_line_in_the_file_holds_nothing_typed_and_names_no_chat() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let keys = purlis_core::slowlog::keys::KeySpans::reading(|| 1);
+    let listening = tracing_subscriber::registry().with(keys.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_key(session, b"hunter2".to_vec(), true);
+    });
+    assert!(becomes(|| !keys.since(0).is_empty()), "no key was timed");
+    let sent = serde_json::json!({
+        "kind": "typing", "ms": 310, "at": 2.0, "since": 0.0, "window": "main", "keys": 1,
+        "streaming": 0, "hops": [{"name": "echo", "n": 1, "p50_ms": 310, "p99_ms": 310}],
+        "hot": 1, "front": "steward 3", "opening": false, "render_ms": 0, "terminal_ms": 0,
+        "react": [], "events": [], "listeners": [], "answers": [], "marks": [],
+    });
+    let moment = serde_json::from_value(sent).expect("a typing moment");
+    let file = dir.path().join("slow.jsonl");
+
+    let line = crate::slowlog::line_of(moment, |since| keys.since(since));
+    purlis_core::slowlog::record_in(&file, &line).expect("it is written");
+
+    let written = std::fs::read_to_string(&file).expect("a line");
+    let mut words = std::collections::BTreeSet::new();
+    words_in(
+        &serde_json::from_str(&written).expect("one JSON line"),
+        &mut words,
+    );
+    let only = [
+        "core entry",
+        "core host",
+        "core lane",
+        "echo",
+        "main",
+        "typing",
+    ];
+    let only = std::collections::BTreeSet::from(only.map(str::to_owned));
+    assert_eq!(words, only, "{written}");
 }
 
 #[test]

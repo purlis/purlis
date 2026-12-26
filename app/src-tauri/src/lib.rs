@@ -332,6 +332,7 @@ mod themewatch;
 mod thismachine;
 mod todos;
 mod turnfeed;
+mod typingtimed;
 mod unicoderule;
 mod unstarted;
 mod updates;
@@ -4754,6 +4755,8 @@ pub fn run() {
         .manage(artifact_links::Links::default())
         // The device's RAM class, read when the app starts (ADR 0082 §3, SC-4f #7635).
         .manage(diagnostics::Device::default())
+        // The windows that time typing (Settings › You › Diagnostics): none as purlis starts.
+        .manage(typingtimed::TypingTimed::default())
         .manage(pane_links::PaneLinkAsks::default())
         .register_uri_scheme_protocol(purlis_core::artifact::serve::SCHEME, |ctx, request| {
             mainwatch::command("artifact page request", || {
@@ -4803,6 +4806,8 @@ pub fn run() {
                         }
                         // And a vault set-up it began lets go of its token (#1527).
                         vaults::window_gone(window, window.label());
+                        // Nor does it time typing.
+                        typingtimed::window_gone(window, window.label());
                         // And it has no Inbox open to hold a notification back (#1694).
                         asknotify::window_gone(window, window.label());
                         // And its artifacts' webviews go with it (#5952).
@@ -4825,6 +4830,8 @@ pub fn run() {
             mainwatch::command("page load", || {
                 if payload.event() == tauri::webview::PageLoadEvent::Started {
                     vaults::window_gone(webview, webview.label());
+                    // Nor does it time typing: its page begins with that off.
+                    typingtimed::window_gone(webview, webview.label());
                     // Nor does it keep the artifacts its last load laid over its tabs (#5952).
                     if windows::is_charter_window(webview.label()) {
                         artifacts::close_window_children(webview.app_handle(), webview.label());

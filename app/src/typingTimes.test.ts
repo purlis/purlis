@@ -2,9 +2,18 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { emit } from "@tauri-apps/api/event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { commands, type SlowMoment } from "./bindings";
 import { countsHotChats, eventHandled, frontTabIs } from "./slowLog";
-import { GIVEN_UP_MS, LINE_EVERY_MS, percentile, timeKeys, timeTyping } from "./typingTimes";
+import {
+  GIVEN_UP_MS,
+  LINE_EVERY_MS,
+  percentile,
+  timeKeys,
+  timeTyping,
+  typingIsTimed,
+} from "./typingTimes";
 
 /**
  * **The typing probe times a key from the terminal to the frame its echo is drawn in, and writes
@@ -20,6 +29,7 @@ beforeEach(() => {
   vi.useFakeTimers({ now: 1_793_000_000_000 });
   written = [];
   frame = undefined;
+  mockIPC(() => null, { shouldMockEvents: true });
   vi.spyOn(commands, "recordSlow").mockImplementation((moment) => {
     if (moment.kind === "typing") written.push(moment);
     return Promise.resolve({ status: "ok", data: null });
@@ -30,6 +40,7 @@ afterEach(() => {
   timeTyping(false);
   vi.useRealTimers();
   vi.restoreAllMocks();
+  clearMocks();
 });
 
 const pane = () => timeKeys((then) => (frame = then));
@@ -98,6 +109,7 @@ describe("the typing probe", () => {
 
   it("says what the window's thread did while the slowest key waited, and not before", () => {
     const hot = countsHotChats(() => 7);
+    // Its name says which chat was typed in, so no line has it.
     const front = frontTabIs("steward 3");
     timeTyping(true);
     const keys = pane();
@@ -112,9 +124,9 @@ describe("the typing probe", () => {
 
     expect(written[0]).toMatchObject({
       hot: 7,
-      front: "steward 3",
       events: [{ name: "plane-changed", n: 1 }],
     });
+    expect(written[0]).not.toHaveProperty("front");
   });
 
   it("puts a second line off until ten seconds after the first, with every key between", () => {
@@ -179,6 +191,25 @@ describe("the typing probe", () => {
     timeTyping(false);
 
     expect(written.map((line) => line.ms)).toEqual([202, 302]);
+  });
+
+  it("is turned off by the core as the window is closed, which only hides it", async () => {
+    timeTyping(true);
+    // The window's listener is there once the core has answered.
+    await vi.advanceTimersByTimeAsync(0);
+    expect(typingIsTimed()).toBe(true);
+
+    await emit("typing-not-timed");
+
+    expect(typingIsTimed()).toBe(false);
+  });
+
+  it("has the core time its half of each key only while it is on", () => {
+    const told = vi.spyOn(commands, "timeTyping");
+    timeTyping(true);
+    timeTyping(true);
+    timeTyping(false);
+    expect(told.mock.calls).toEqual([[true], [false]]);
   });
 
   it("holds nothing of what was typed", () => {

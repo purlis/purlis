@@ -406,6 +406,7 @@ export const commands = {
 	reportsSent: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
+	timeTyping: __WINDOW_ONLY,
 	reportSamples: __WINDOW_ONLY_RESULT,
 	reportDrafts: __WINDOW_ONLY_RESULT,
 	editReportDraft: __WINDOW_ONLY_RESULT,

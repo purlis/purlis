@@ -656,14 +656,19 @@ impl From<Slow> for SlowMoment {
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
     crate::answer("record_slow", "writing the slow-answer log", move || {
-        let mut slow = Slow::from(moment);
-        // The core's half of the same keys, which the window cannot time.
-        if let Slow::Typing { since, hops, .. } = &mut slow {
-            hops.extend(keys::since(*since));
-        }
-        purlis_core::slowlog::record(&slow).map_err(|err| err.to_string())
+        purlis_core::slowlog::record(&line_of(moment, keys::since)).map_err(|err| err.to_string())
     })
     .await
+}
+
+/// The line `moment` is written as: a typing line with the core's half of the same keys, which the
+/// window cannot time, as `core` tells it from when the first was typed.
+pub(crate) fn line_of(moment: SlowMoment, core: impl FnOnce(u64) -> Vec<Hop>) -> Slow {
+    let mut slow = Slow::from(moment);
+    if let Slow::Typing { since, hops, .. } = &mut slow {
+        hops.extend(core(*since));
+    }
+    slow
 }
 
 /// **The log's recent entries on this machine, newest last**, or none when there is no log

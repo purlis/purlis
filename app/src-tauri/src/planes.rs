@@ -1544,6 +1544,12 @@ impl Held {
     /// before it joins the lane, its wait there and the host's answer. Three times, and never the
     /// key.
     pub fn queue_operator_input(self: &Arc<Self>, session: u32, bytes: Vec<u8>) {
+        self.queue_key(session, bytes, crate::typingtimed::timed());
+    }
+
+    /// [`Self::queue_operator_input`], with whether typing is timed handed in.
+    fn queue_key(self: &Arc<Self>, session: u32, bytes: Vec<u8>, timed: bool) {
+        let _ = timed;
         let asked = std::time::Instant::now();
         self.operator_typing(session, &bytes);
         let entered = asked.elapsed();

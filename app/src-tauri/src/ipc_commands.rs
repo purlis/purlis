@@ -118,6 +118,7 @@ macro_rules! app_commands {
                 reportconsent::reports_sent,
                 detailedlog::detailed_remote_log,
                 detailedlog::set_detailed_remote_log,
+                typingtimed::time_typing,
                 reportconsent::report_samples,
                 reportdrafts::report_drafts,
                 reportdrafts::edit_report_draft,
