@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { CHAT_ROW, PickUpHere } from "./paneDrag";
+import { probeRow } from "./openProbe"; // [PROBE-5615]
 import {
   isValidElement,
   memo,
@@ -1437,10 +1438,14 @@ function restartLine(name: string, words: string): string {
  */
 function sameRow(was: RowProps, now: RowProps): boolean {
   for (const key of Object.keys(now) as (keyof RowProps)[])
-    if (key !== "children" && !Object.is(was[key], now[key])) return false;
-  return (
-    Object.keys(was).length === Object.keys(now).length && sameNodes(was.children, now.children)
-  );
+    if (key !== "children" && !Object.is(was[key], now[key])) {
+      probeRow(key); // [PROBE-5615]
+      return false;
+    }
+  const same =
+    Object.keys(was).length === Object.keys(now).length && sameNodes(was.children, now.children);
+  probeRow(same ? undefined : "children"); // [PROBE-5615]
+  return same;
 }
 
 /** Two drawings of rows: the same rows, by their kind and key, with the same values. */

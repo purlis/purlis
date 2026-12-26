@@ -134,7 +134,7 @@ async function evidence(error?: unknown): Promise<Evidence> {
   };
 }
 
-const STRESS_SPEC = "stress.e2e.ts";
+const STRESS_SPEC = "open-probe.e2e.ts"; // [PROBE-5615] was stress.e2e.ts
 
 /** Every scenario spec's file name, in name order; `exclude` still drops the ones run apart. */
 function scenarioSpecs(): string[] {
@@ -174,6 +174,7 @@ const EXCLUDE = [
   // The nightly scale run opens a project of a thousand workspaces (`wdio.scale.conf.ts`, #5497).
   "./specs/**/*.scale.e2e.ts",
   ...(process.env.STRESS === "1" ? [] : ["./specs/stress.e2e.ts"]),
+  ...(process.env.STRESS === "1" ? [] : ["./specs/open-probe.e2e.ts"]), // [PROBE-5615]
   // A spec file that flaked three times in seven days waits in `ci/quarantine.toml` for its
   // fix, and only the nightly run runs it (ADR 0127, `quarantined.ts`).
   ...quarantinedSpecs(),
@@ -203,9 +204,7 @@ export const config: WebdriverIO.Config = {
   specs: process.env.PURLIS_E2E_PART
     ? specsOfPart(runSpecs(), process.env.PURLIS_E2E_PART).map((name) => `./specs/${name}`)
     : process.env.STRESS === "1"
-      ? [...scenarioSpecs().filter((name) => name !== STRESS_SPEC), STRESS_SPEC].map(
-          (name) => `./specs/${name}`,
-        )
+      ? [`./specs/${STRESS_SPEC}`] // [PROBE-5615] alone, in a fresh app
       : ["./specs/**/*.e2e.ts"],
   // The state specs run separately (above). The stress spec runs separately too, and for a
   // different reason: it exists to give charter-app#16 — an app that died once while fifty

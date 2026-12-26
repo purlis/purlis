@@ -7,6 +7,7 @@ import App from "./App";
 import { menuRowKey } from "./keys/registry";
 import { MenuShortcuts } from "./ui/menu/Menu";
 import { attach } from "./bench";
+import { attachProbe } from "./openProbe"; // [PROBE-5615]
 import { listenForLayoutChanges, settleLayout } from "./regions";
 import { keepTheirOrder } from "./commandOrder";
 import { startTheSwitchClock } from "./switchClock";
@@ -82,6 +83,7 @@ arriveAtOnceInScenarioTests(document.documentElement, Boolean(import.meta.env.VI
 
 // The seam `tools/bench.mjs` measures the window through, in that same build and no other.
 attach();
+attachProbe(); // [PROBE-5615]
 
 // The core's answers that read and change the same thing, in the order they were asked
 // (`commandOrder.ts`): the core answers them off the window's thread.

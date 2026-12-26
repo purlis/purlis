@@ -79,6 +79,7 @@ import { keepAltScreenToRows } from "./altScreenRows";
 import { useProjectShown } from "./projectShown";
 import { eventHandled, timedTerminalWrites, useMarkedOnMount, viewOpening } from "./slowLog";
 import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
+import { probeMade } from "./openProbe"; // [PROBE-5615]
 
 /** A full reset (RIS): what a pane is written before the screen of a view opened again. */
 const RESET = new TextEncoder().encode("\x1bc");
@@ -547,6 +548,7 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
     // its rows as a list a screen reader reads, and says what is written as it arrives.
     screenReaderMode: screenReaderMode(),
   });
+  probeMade("terminal", pane); // [PROBE-5615]
   // **Its alternate screen holds no more lines than it has rows** (#5478): xterm.js 6.0.0 lets
   // that slip on a resize, and its write loop then throws for good (`altScreenRows.ts`).
   const altScreenKept = keepAltScreenToRows(pane);

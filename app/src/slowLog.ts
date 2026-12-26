@@ -14,6 +14,7 @@ import {
 } from "react";
 import { commands, type SlowMoment } from "./bindings";
 import { thisWindow } from "./here";
+import { probeRendered } from "./openProbe"; // [PROBE-5615]
 import type { Write } from "./paneWrites";
 
 /**
@@ -243,6 +244,7 @@ function committed(id: string, parent: string | undefined, took: number): void {
   one.ms += took;
   one.own += took;
   one.commits += 1;
+  probeRendered(id, took); // [PROBE-5615]
   if (parent !== undefined) region(parent).own -= took;
 }
 
