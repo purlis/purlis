@@ -232,6 +232,8 @@ mod oldplugins;
 mod onboarding;
 mod opener;
 mod overlimit;
+#[cfg(unix)]
+pub mod ownbuild;
 mod panels;
 mod panics;
 mod passon;
@@ -4505,7 +4507,10 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostedconfinement::ConfinesHere,
         )
         .recording_with(kept)
-        .saving_with(hostsaving::InTheHost);
+        .saving_with(hostsaving::InTheHost)
+        // Said to each window that links, which may be of another build (#10478).
+        .built_as(ownbuild::here())
+        .making_way();
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
@@ -4975,6 +4980,13 @@ pub fn run() {
                     let window = app.handle().clone();
                     std::sync::Arc::new(move |why: hostfailing::NotInTheBackground| {
                         let _ = window.emit(hostfailing::NOT_IN_THE_BACKGROUND, why);
+                    })
+                });
+                // And when the host it runs its chats in is of another build (#10478).
+                failing.telling_another_build({
+                    let window = app.handle().clone();
+                    std::sync::Arc::new(move |now: Option<hostfailing::AnotherBuild>| {
+                        let _ = window.emit(hostfailing::ANOTHER_BUILD, now);
                     })
                 });
                 app.manage(failing);

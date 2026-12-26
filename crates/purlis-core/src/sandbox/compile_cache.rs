@@ -127,10 +127,9 @@ impl Declared {
     /// The compile cache of the project whose cache home is `home`, for a chat at `level` running
     /// as `persona`, on `machine`. `None` where the persona's name is not one a folder may have.
     pub fn of(home: &Path, machine: &Machine, level: Level, persona: Option<&str>) -> Option<Self> {
-        let dir = folder(home, level, persona)?;
-        let top = home.join(DIR);
+        let (dir, above) = split_in(&home.join(DIR), level, persona)?;
         Some(Self {
-            above: vec![top.clone(), top.join(level_word(level))],
+            above: above.to_vec(),
             dir,
             conf: home.join(CONF),
             search: crate::programs::search_dirs_from(
@@ -147,7 +146,7 @@ impl Declared {
     }
 }
 
-/// The level's folder name in [`DIR`].
+/// The level's folder name in [`DIR`], and in any folder split as it is ([`split_in`]).
 fn level_word(level: Level) -> &'static str {
     match level {
         Level::Full => "full",
@@ -159,12 +158,26 @@ fn level_word(level: Level) -> &'static str {
 /// `sccache/<level>/<persona>`, [`NO_PERSONA`] for a chat of none. `None` where `persona` is not
 /// a name purlis could have minted ([`crate::personas::valid_name`]).
 pub fn folder(home: &Path, level: Level, persona: Option<&str>) -> Option<PathBuf> {
+    split_in(&home.join(DIR), level, persona).map(|(dir, _)| dir)
+}
+
+/// **The folder in `top` of a chat at `level` running as `persona`**, `<level>/<persona>`
+/// ([`NO_PERSONA`] for a chat of none), with the folders purlis makes above it, `top` first: how
+/// what one chat leaves for a later one to run is kept from a chat of another persona or level.
+/// `None` where `persona` is not a name purlis could have minted
+/// ([`crate::personas::valid_name`]).
+pub(super) fn split_in(
+    top: &Path,
+    level: Level,
+    persona: Option<&str>,
+) -> Option<(PathBuf, [PathBuf; 2])> {
     let persona = match persona {
         None => NO_PERSONA,
         Some(name) if crate::personas::valid_name(name) => name,
         Some(_) => return None,
     };
-    Some(home.join(DIR).join(level_word(level)).join(persona))
+    let of_level = top.join(level_word(level));
+    Some((of_level.join(persona), [top.to_path_buf(), of_level]))
 }
 
 /// Where a chat's sccache server listens: in the folder Claude Code roots the chat's commands'
@@ -199,24 +212,49 @@ pub fn resolved(found: &Path, writable: &[PathBuf]) -> Option<PathBuf> {
     Some(real)
 }
 
+/// Who may change a file or folder a chat's program is taken from ([`held_by`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Holder {
+    /// Root or this account, and nobody else.
+    Ours,
+    /// Its group or others too.
+    Others,
+    /// Another account, whose it is.
+    AnotherAccount,
+}
+
+/// Who may change what is at `path`. One that cannot be read is said to be another account's.
+#[cfg(unix)]
+pub(super) fn held_by(path: &Path) -> Holder {
+    use std::os::unix::fs::MetadataExt as _;
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.uid() != 0 && meta.uid() != rustix::process::getuid().as_raw() => {
+            Holder::AnotherAccount
+        }
+        Ok(meta) if meta.mode() & 0o022 != 0 => Holder::Others,
+        Ok(_) => Holder::Ours,
+        Err(_) => Holder::AnotherAccount,
+    }
+}
+
+/// Off unix no file is known to be this account's alone.
+#[cfg(not(unix))]
+pub(super) fn held_by(_path: &Path) -> Holder {
+    Holder::AnotherAccount
+}
+
 /// Whether the program at `real`, a real file, is owned as one a chat may be handed: neither it
 /// nor its folder writable by its group or by others, its folder owned by root or by this user,
 /// and the file itself writable by nobody (as Homebrew installs one) or owned by root. One
 /// `cargo install` left writable by its owner is not taken until `chmod a-w` makes it so.
 #[cfg(unix)]
 pub fn owned_as_a_program(real: &Path) -> bool {
-    use std::os::unix::fs::MetadataExt;
-    let me = rustix::process::getuid().as_raw();
-    let Some(folder) = real.parent() else {
-        return false;
-    };
-    let (Ok(file), Ok(folder)) = (std::fs::metadata(real), std::fs::metadata(folder)) else {
-        return false;
-    };
-    file.mode() & 0o022 == 0
-        && folder.mode() & 0o022 == 0
-        && (folder.uid() == 0 || folder.uid() == me)
-        && (file.uid() == 0 || (file.uid() == me && file.mode() & 0o200 == 0))
+    use std::os::unix::fs::MetadataExt as _;
+    held_by(real) == Holder::Ours
+        && real
+            .parent()
+            .is_some_and(|folder| held_by(folder) == Holder::Ours)
+        && std::fs::metadata(real).is_ok_and(|file| file.uid() == 0 || file.mode() & 0o200 == 0)
 }
 
 /// Off unix no program is owned as one: no wrapper is handed there.

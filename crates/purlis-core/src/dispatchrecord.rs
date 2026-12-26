@@ -2557,22 +2557,121 @@ pub fn ended_child_branch(records: &[Record], parent: &str, child: &str, branch:
         .any(|r| r.ended.is_some() && is_task_on(r, parent, child, branch))
 }
 
-/// Whether `r` is the record of a task chat `parent` gave chat `child`, in its own workspace and
-/// persona, on `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether
-/// or not the task has ended.
+/// Whether `r` is the record of a task chat `parent` gave chat `child` ([`is_task_of`]) on
+/// `branch`, the branch purlis cut for it: the link of [`ended_child_branch`], whether or not the
+/// task has ended.
 fn is_task_on(r: &Record, parent: &str, child: &str, branch: &str) -> bool {
-    r.mode == Mode::Task
-        && r.worker.chat.id.as_deref() == Some(child)
-        && r.asker.chat.id.as_deref() == Some(parent)
-        && r.asker.workspace.is_some()
-        && r.asker.workspace == r.place.workspace
-        && r.persona.is_some()
-        && r.asker.chat.persona == r.persona
+    is_task_of(r, parent, child)
         && r.place
             .worktree
             .as_ref()
             .and_then(|w| w.branch.as_deref())
             .is_some_and(|cut| !cut.is_empty() && cut == branch)
+}
+
+/// **Whether `r` is the record of a task chat `asker` gave chat `worker`**, in the asking chat's
+/// own workspace and persona, both named: one step of [`above`], whatever branch the task works
+/// on and whether or not it has ended. Both chats are matched by ULID, and a record that does not
+/// read as one the app would have written ([`sound`]) is none. The project is the one whose store
+/// `r` was read from.
+///
+/// It says nothing of who pressed for the task ([`Asker::by_person`]): [`above`] refuses one the
+/// person dispatched from the asking chat's tab.
+pub fn is_task_of(r: &Record, asker: &str, worker: &str) -> bool {
+    r.mode == Mode::Task
+        && r.worker.chat.id.as_deref() == Some(worker)
+        && r.asker.chat.id.as_deref() == Some(asker)
+        && r.asker.workspace.is_some()
+        && r.asker.workspace == r.place.workspace
+        && r.persona.is_some()
+        && r.asker.chat.persona == r.persona
+        && sound(r)
+}
+
+/// **The most steps [`above`] ever walks**, whatever its caller asks for. A merge or a give
+/// passes 1 without the project's widening key and this with it; a vouch and a wake pass this
+/// whatever the key says. **Its own number, never `[dispatch].depth`**, so a project that changes
+/// how deep its chats may dispatch neither widens nor cuts who is above whom. It is 8 because no
+/// project may set a deeper chain today ([`crate::dispatchlimits::DEEPEST`]).
+pub const ABOVE_MAX_HOPS: usize = 8;
+
+/// **Whether chat `a` is above chat `b`** (#10635): whether the path from `b` to the chat that
+/// asked for it, to the chat that asked for that one, and so on, comes to `a` in at most `hops`
+/// steps, and never more than [`ABOVE_MAX_HOPS`]. `records` is the project's dispatch records
+/// ([`list`]) and `unread` its files that do not read as records ([`unread`]).
+///
+/// **It fails closed: anything the records do not show plainly is *not above*.** For `b` and
+/// every chat between it and `a`:
+///
+/// - there is a record it worked, and **every** record it worked is a task ([`is_task_of`]) the
+///   same chat gave it: a second asker, a handoff or an unsound record beside a good one is no
+///   path;
+/// - the asking chat gave the task itself, and not the person from that chat's tab
+///   ([`Asker::by_person`]);
+/// - no file of `unread` names it;
+/// - the workspace and the persona are those of every other step, so a chat that changed either
+///   between being asked and asking joins nobody;
+/// - the path comes back to no chat of its own, below `a` or by way of the chats above it.
+///
+/// Whether a task runs or has ended is not asked, nor is whether `a` is open: a caller that needs
+/// an open chat reads [`crate::reopen::Record::holds_open`].
+pub fn above(
+    records: &[Record],
+    unread: &[(String, String)],
+    a: &str,
+    b: &str,
+    hops: usize,
+) -> bool {
+    let mut path = vec![b];
+    let mut place = None;
+    for _ in 0..hops.min(ABOVE_MAX_HOPS) {
+        let at = path[path.len() - 1];
+        if unread.iter().any(|(_, text)| text.contains(at)) {
+            return false;
+        }
+        let worked: Vec<&Record> = worked_in(records, at).collect();
+        let Some(asker) = worked.first().and_then(|r| r.asker.chat.id.as_deref()) else {
+            return false;
+        };
+        let every = worked.iter().all(|r| {
+            let here = (&r.place.workspace, &r.persona);
+            is_task_of(r, asker, at) && !r.asker.by_person && *place.get_or_insert(here) == here
+        });
+        if !every || path.contains(&asker) {
+            return false;
+        }
+        if asker == a {
+            return !comes_back(records, a, &path);
+        }
+        path.push(asker);
+    }
+    false
+}
+
+/// Whether the chats that asked for chat `from`, and those that asked for them, by any record at
+/// all, come to a chat of `path`: a loop, which no dispatch makes.
+fn comes_back(records: &[Record], from: &str, path: &[&str]) -> bool {
+    let mut climbed = vec![from];
+    let mut next = 0;
+    while let Some(&at) = climbed.get(next) {
+        next += 1;
+        for asker in worked_in(records, at).filter_map(|r| r.asker.chat.id.as_deref()) {
+            if path.contains(&asker) {
+                return true;
+            }
+            if !climbed.contains(&asker) {
+                climbed.push(asker);
+            }
+        }
+    }
+    false
+}
+
+/// Those of `records` whose worker is chat `chat`, by its ULID.
+fn worked_in<'a>(records: &'a [Record], chat: &'a str) -> impl Iterator<Item = &'a Record> {
+    records
+        .iter()
+        .filter(move |r| r.worker.chat.id.as_deref() == Some(chat))
 }
 
 /// **Whether chat `parent` may merge `branch`, the branch purlis cut for the task its direct child

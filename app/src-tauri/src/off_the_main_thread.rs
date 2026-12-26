@@ -207,6 +207,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "send_input_bytes",
             "session_bus",
             "session_drawn",
+            "session_host_another_build",
             "session_host_failing",
             "session_host_not_in_the_background",
             "set_detailed_remote_log",

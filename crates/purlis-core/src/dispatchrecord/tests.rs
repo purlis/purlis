@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod above;
+
 fn project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
