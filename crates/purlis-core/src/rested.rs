@@ -116,7 +116,7 @@ impl AsATask {
     pub fn of(from: &crate::reopen::HandedFrom) -> Self {
         Self {
             owes_its_report: from.report == crate::reopen::Owed::Due,
-            waits_on_its_request: from.report.request().is_some(),
+            waits_on_its_request: false,
         }
     }
 }
@@ -184,10 +184,7 @@ pub fn rested(facts: &Facts) -> Result<(), NotRested> {
     if !facts.reports_its_own_work {
         return Err(NotRested::CannotSeeItsOwnWork);
     }
-    let waits_on_its_request = facts
-        .as_a_task
-        .is_some_and(|task| task.waits_on_its_request);
-    if facts.looked_at && !waits_on_its_request {
+    if facts.looked_at {
         return Err(NotRested::LookedAt);
     }
     Ok(())

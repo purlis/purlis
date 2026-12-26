@@ -721,17 +721,9 @@ pub enum Owed {
 
 impl Owed {
     /// Whether it has sent its report: [`Self::Sent`], or [`Self::Again`], which may send one
-    /// more and has reported all the same, or [`Self::Waiting`].
+    /// more and has reported all the same.
     pub fn reported(self) -> bool {
-        matches!(self, Self::Sent | Self::Again | Self::Waiting { .. })
-    }
-
-    /// The number of the request it waits on ([`Self::Waiting`]).
-    pub fn request(self) -> Option<u64> {
-        match self {
-            Self::Waiting { request } => Some(request),
-            _ => None,
-        }
+        matches!(self, Self::Sent | Self::Again)
     }
 
     fn word(self) -> &'static str {
@@ -741,17 +733,12 @@ impl Owed {
             Self::Sent => "sent",
             Self::Again => "again",
             Self::Failed => "failed",
-            Self::Waiting { .. } => "waiting",
+            Self::Waiting { .. } => "sent",
         }
     }
 
-    /// `word` as a record says it, beside the `request` it names. **A wait that names no request
-    /// has reported and waits on nothing**: nothing could ever end it.
-    fn of(word: &str, request: Option<u64>) -> Self {
+    fn of(word: &str) -> Self {
         match word {
-            "waiting" => request
-                .filter(|number| *number > 0)
-                .map_or(Self::Sent, |request| Self::Waiting { request }),
             "owed" => Self::Due,
             "sent" => Self::Sent,
             "again" => Self::Again,
@@ -2188,13 +2175,10 @@ struct FromOnDisk {
     name: String,
     #[serde(default)]
     workspace: String,
-    /// `"owed"`, `"sent"`, `"again"` (#1768), `"waiting"` (#10636), `"failed"`, or absent for a
-    /// handoff that asked for nothing.
+    /// `"owed"`, `"sent"`, `"again"` (#1768), `"failed"`, or absent for a handoff that asked for
+    /// nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     report: String,
-    /// The number of the request a `"waiting"` task waits on, or absent.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    request: Option<u64>,
     /// `"task"`, or absent for a handoff (#1436).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     mode: String,
@@ -2249,7 +2233,6 @@ impl From<&HandedFrom> for FromOnDisk {
             name: from.name.clone(),
             workspace: from.workspace.word().to_owned(),
             report: from.report.word().to_owned(),
-            request: from.report.request(),
             mode: match from.mode {
                 Mode::Handoff => String::new(),
                 Mode::Task => from.mode.word().to_owned(),
@@ -2293,7 +2276,7 @@ impl FromOnDisk {
     /// chat"). No other chat may. A handoff that asked for nothing, or has sent its one report,
     /// is the handoff it was. The next write of the record writes it in the newer shape.
     fn owed_by_an_older_handoff(&self) -> bool {
-        self.mode.is_empty() && Owed::of(&self.report, self.request) == Owed::Due
+        self.mode.is_empty() && Owed::of(&self.report) == Owed::Due
     }
 
     /// Held to what the app would have written: a number a chat can have, a name [`label`]
@@ -2318,7 +2301,7 @@ impl FromOnDisk {
             id: a_ulid(&self.id),
             name: label(&self.name).ok().flatten()?,
             workspace: crate::active::Place::read(&self.workspace)?,
-            report: Owed::of(&self.report, self.request),
+            report: Owed::of(&self.report),
             mode: if older {
                 Mode::Task
             } else {

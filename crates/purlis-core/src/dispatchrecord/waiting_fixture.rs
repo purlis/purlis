@@ -77,7 +77,7 @@ pub fn waiting_task_fixture(root: &Path) -> WaitingTask {
             name: "builder 3".to_owned(),
             workspace: crate::active::Place::Workspace("alpha".to_owned()),
             report: WAITING,
-            mode: Mode::Task,
+            mode: crate::reopen::Mode::Task,
             depth: 1,
             root: Some(ASKER.to_owned()),
             above: Some(vec![Some("builder".to_owned())]),

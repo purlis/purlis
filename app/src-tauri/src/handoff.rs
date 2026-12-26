@@ -869,10 +869,6 @@ fn report_under(
         // person took it up again after it. Not once the person's stop is recorded: a task
         // that had reported has no report of its stop's (#1488).
         (Owed::Again, Mode::Task) if !held.stopping().is_stopping(chat) => {}
-        // **A cancel of a task waiting on its request takes its last report** (#10636), which
-        // ends the wait.
-        (Owed::Waiting { .. }, Mode::Task)
-            if held.stopping().is_cancelling(chat) && !held.stopping().is_stopping(chat) => {}
         // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
         // reads themselves. Whatever its record says it owes, outside its stop's one turn.
         (_, Mode::Handoff) => {

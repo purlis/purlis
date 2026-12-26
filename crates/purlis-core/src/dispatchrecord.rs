@@ -1491,7 +1491,7 @@ impl Finished {
     /// How `record`'s task finished; `None` for a handoff, a dispatch still running, and one
     /// that ended owing no report.
     pub fn of(record: &Record) -> Option<Self> {
-        if record.mode != Mode::Task || record.running() {
+        if record.mode != Mode::Task {
             return None;
         }
         let report = record.report.as_ref()?;

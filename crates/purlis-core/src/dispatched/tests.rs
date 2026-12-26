@@ -3708,11 +3708,11 @@ fn a_chat_is_told_again_of_messages_its_turn_ended_without_and_never_for_ever() 
 
 // ----- a task waiting on its request ----------------------------------------------------
 
-use crate::dispatchrecord::waiting_fixture::{REQUEST, WAITING};
+use crate::dispatchrecord::waiting_fixture::{REQUEST, WAITING as WAITING_ON_IT};
 
 fn waiting_on_its_request() -> HandedFrom {
     HandedFrom {
-        report: WAITING,
+        report: WAITING_ON_IT,
         ..dispatched_by(ASKER)
     }
 }

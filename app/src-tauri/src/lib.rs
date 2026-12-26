@@ -1092,9 +1092,7 @@ impl HandedFromNote {
             by_person: (from.mode == purlis_core::reopen::Mode::Task && from.by_person)
                 .then_some(true),
             asker_waiting: None,
-            request: (from.mode == purlis_core::reopen::Mode::Task)
-                .then(|| from.report.request())
-                .flatten(),
+            request: None,
         }
     }
 }
