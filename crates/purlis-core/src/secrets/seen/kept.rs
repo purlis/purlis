@@ -283,6 +283,9 @@ struct Kept {
     on_disk: Vec<String>,
     /// The epoch of the next write, where the item names it already.
     next: Option<String>,
+    /// Whether the keyring did not take the epoch it was last asked to: its item then still names the
+    /// file's as the last one, so no file is left there until it takes one.
+    not_moved: bool,
     /// Whether more is known or unknown than the file says, so that the next write has a new epoch.
     /// One that does not keeps the file's, and asks the keyring nothing.
     behind: bool,
@@ -304,8 +307,6 @@ struct Kept {
     more_known: bool,
     /// Whether the file is behind.
     owed: bool,
-    /// How many times something was learned that the file did not hold: what a write is of.
-    learned: u64,
 }
 
 /// The file, as written.
@@ -462,6 +463,32 @@ impl ChatLine {
     }
 }
 
+/// The keyring's item as it is to move on, and the mark with it ([`Kept::to_move_on`]): what that
+/// takes of what is kept, so nothing is held while the keyring is asked.
+struct MovesOn {
+    keys: Keys,
+    epochs: Epochs,
+    on_disk: Vec<String>,
+    dir: PathBuf,
+}
+
+impl MovesOn {
+    /// The item names an epoch made now, and then the mark is made: that epoch, or why the keyring did
+    /// not take it. **The item is first**, so an app stopped between the two leaves a file that is not
+    /// the last one and has no mark, which the next start takes as empty.
+    fn done(&self) -> io::Result<String> {
+        let moved = an_epoch().and_then(|made| {
+            let tokens: Vec<String> = std::iter::once(&made)
+                .chain(&self.on_disk)
+                .map(|epoch| self.keys.token_of(epoch))
+                .collect();
+            self.epochs.keep(&tokens).map(|()| made)
+        });
+        mark_unwritten(&self.dir);
+        moved
+    }
+}
+
 /// A write that begins ([`Kept::begins_a_write`]).
 struct Begun {
     epoch: String,
@@ -478,6 +505,7 @@ impl Kept {
             epochs,
             on_disk: Vec::new(),
             next: None,
+            not_moved: false,
             behind: true,
             bytes: 0,
             dir: dir.to_path_buf(),
@@ -487,7 +515,6 @@ impl Kept {
             begun_since: BTreeSet::new(),
             more_known: false,
             owed: false,
-            learned: 0,
         };
         let more_known = kept.take_the_file(unwritten).unwrap_or_else(|why| {
             if why.kind() != io::ErrorKind::NotFound {
@@ -592,27 +619,44 @@ impl Kept {
         self.owed = true;
     }
 
-    /// **The file is behind from now on**: it is marked so, and the keyring's item names the epoch of
-    /// the next write, so from here on the file is not the last one, with its mark or without.
-    fn falls_behind(&mut self) -> io::Result<()> {
-        self.behind = true;
-        mark_unwritten(&self.dir);
-        if self.next.is_some() {
-            return Ok(());
+    /// What is to be done before what was learned counts as learned, or a write begins: none where the
+    /// item names the next epoch, or needs to name none. A keyring that did not take one is asked
+    /// `again` by the next write alone.
+    fn to_move_on(&self, again: bool) -> Option<MovesOn> {
+        let named = !self.behind || self.next.is_some();
+        if named || (self.not_moved && !again) {
+            return None;
         }
-        let made = an_epoch()?;
-        let tokens: Vec<String> = std::iter::once(&made)
-            .chain(&self.on_disk)
-            .map(|epoch| self.keys.token_of(epoch))
-            .collect();
-        self.epochs.keep(&tokens)?;
-        self.next = Some(made);
+        Some(MovesOn {
+            keys: self.keys.clone(),
+            epochs: self.epochs.clone(),
+            on_disk: self.on_disk.clone(),
+            dir: self.dir.clone(),
+        })
+    }
+
+    /// The keyring answered ([`MovesOn::done`]). **Where it did not take the epoch the file goes**: its
+    /// item would let the next start take that one as the last. All of it is known here still, and is
+    /// written once the keyring takes one.
+    fn moved_on(&mut self, answered: io::Result<String>) -> io::Result<()> {
+        self.not_moved = answered.is_err();
+        if self.not_moved {
+            self.lets_go_of_the_file();
+        }
+        self.next = Some(answered?);
         Ok(())
     }
 
+    /// The file is not there from now on, which the next start takes as an empty one.
+    fn lets_go_of_the_file(&self) {
+        if std::fs::remove_file(self.dir.join(FILE)).is_ok() {
+            let _ = sync_folder(&self.dir);
+        }
+    }
+
     /// The epoch of a write that begins now. **Where more is known or unknown than the file says it is
-    /// a new one**, which the keyring names already or is asked to now. A write that only says that a
-    /// chat closed or began keeps the file's.
+    /// a new one**, which the keyring names already ([`Self::to_move_on`]). A write that only says that
+    /// a chat closed or began keeps the file's.
     fn begins_a_write(&mut self) -> io::Result<Begun> {
         if !self.behind
             && let Some(epoch) = self.on_disk.last()
@@ -622,11 +666,10 @@ impl Kept {
                 is_new: false,
             });
         }
-        self.falls_behind()?;
         let epoch = self
             .next
             .take()
-            .ok_or_else(|| io::Error::other("there is no epoch"))?;
+            .ok_or_else(|| io::Error::other("the keyring names no epoch for it"))?;
         // What is learned from here on is not in this write.
         self.behind = false;
         self.on_disk.push(epoch.clone());
@@ -662,12 +705,15 @@ impl Kept {
         Ok(text.len() as u64)
     }
 
-    /// `begun` landed with `bytes` bytes, of what was kept once `learned` had been learned: whether
-    /// that is all there is.
-    fn landed(&mut self, begun: Begun, bytes: u64, learned: u64) -> bool {
+    /// `begun` landed with `bytes` bytes: whether nothing more was known or unknown as it was written.
+    fn landed(&mut self, begun: Begun, bytes: u64) -> bool {
         self.bytes = bytes;
         self.on_disk = vec![begun.epoch];
-        self.learned == learned
+        if self.not_moved {
+            // Something was learned meanwhile that the item says nothing of.
+            self.lets_go_of_the_file();
+        }
+        !self.behind
     }
 
     /// `begun` did not land, or is not known to have: the file is as it was or of that epoch, and the
@@ -723,12 +769,11 @@ impl Kept {
         more
     }
 
-    /// Something was learned that the file does not hold: it is behind until it does. Where the keyring
-    /// does not answer now, the mark says so alone until the write asks it again.
+    /// Something was learned that the file does not hold: it is behind until it does. The masks know it
+    /// from here on, and the caller has it once the item and the mark say so too ([`settles`]).
     fn is_learned(&mut self) {
-        self.learned += 1;
         self.owed = true;
-        let _ = self.falls_behind();
+        self.behind = true;
     }
 
     /// What chats told is `next` from now on, with a value more in it where one was `learned`.
@@ -946,7 +991,40 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
         }
         held.kept = Some(kept);
     }
+    settles();
     super::told_remembered();
+}
+
+/// **What was learned counts as learned once this returns**: the keyring's item has moved on and the
+/// mark is on the disk, or the keyring did not take it and there is no file. Called after each value
+/// learned, by one that was known already too, as another thread may still be waiting for the keyring
+/// with it. The masks wait for none of this.
+pub(super) fn settles() {
+    // Why it did not move is said by the write that asks again.
+    let _ = moves_on(false);
+}
+
+/// Moves the keyring's item on where it is to be ([`Kept::to_move_on`]). **What is known is not held
+/// as the keyring is asked**: it may wait for the person, and each mask takes that.
+fn moves_on(again: bool) -> io::Result<()> {
+    static MOVING: Mutex<()> = Mutex::new(());
+    let to_move_on = || {
+        let held = state();
+        held.kept.as_ref().and_then(|kept| kept.to_move_on(again))
+    };
+    if to_move_on().is_none() {
+        return Ok(());
+    }
+    let _one_at_a_time = MOVING.lock().unwrap_or_else(PoisonError::into_inner);
+    // Another may have moved it while this waited.
+    let Some(moving) = to_move_on() else {
+        return Ok(());
+    };
+    let answered = moving.done();
+    let mut held = state();
+    held.kept
+        .as_mut()
+        .map_or(Ok(()), |kept| kept.moved_on(answered))
 }
 
 /// **Writes what changed since the last write**, on this thread: what the app does as it quits.
@@ -955,14 +1033,22 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
 pub fn write_what_is_owed() -> bool {
     static WRITING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
-    let begun = {
-        let mut held = state();
-        let Some(kept) = held.kept.as_mut().filter(|kept| kept.owed) else {
-            return true;
-        };
-        let begun = kept.begins_a_write();
-        kept.owed = begun.is_err();
-        begun.map(|begun| (begun, kept.clone()))
+    let begun = loop {
+        {
+            let mut held = state();
+            let Some(kept) = held.kept.as_mut().filter(|kept| kept.owed) else {
+                return true;
+            };
+            if kept.to_move_on(true).is_none() {
+                let begun = kept.begins_a_write();
+                kept.owed = begun.is_err();
+                break begun.map(|begun| (begun, kept.clone()));
+            }
+        }
+        // It is still owed where the keyring does not take it.
+        if let Err(why) = moves_on(true) {
+            break Err(why);
+        }
     };
     let written = begun.and_then(|(begun, owed)| {
         let written = owed.write(&begun.epoch);
@@ -970,7 +1056,7 @@ pub fn write_what_is_owed() -> bool {
             match &written {
                 // Nothing was learned as it was written.
                 Ok(bytes) => {
-                    if kept.landed(begun, *bytes, owed.learned) {
+                    if kept.landed(begun, *bytes) {
                         let _ = std::fs::remove_file(owed.dir.join(UNWRITTEN));
                     }
                 }
@@ -1045,10 +1131,12 @@ pub(super) fn remember(value: &str) -> Option<bool> {
     if more.is_none() && value.len() >= SHORTEST {
         missed();
     }
+    settles();
     more
 }
 
-/// A value was learned that the file will not hold: marked so until the file says so too.
+/// A value was learned that the file will not hold: marked so until the file says so too. The caller
+/// [`settles`] it.
 pub(super) fn missed() {
     let mut held = state();
     held.missed = true;
@@ -1070,7 +1158,7 @@ pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
 }
 
 /// What chats told is `next` from now on, in what is kept, with a value more in it where one was
-/// `learned`.
+/// `learned`, which the caller [`settles`].
 pub(super) fn now_told(next: Told, learned: bool) {
     changed(|kept| kept.now_told(next, learned, now_ms()));
 }

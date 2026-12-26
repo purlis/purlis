@@ -5396,7 +5396,7 @@ write into this folder cannot make its own text arrive as the person's.
   learned that the file does not hold, or as that write begins where nothing was. An item the app
   proved its own, or made, is changed in its place (`keyhold::change_own`). Any other is made anew
   (`keyhold::make_own`), and `purlis-remembered/spare` holds it while it is. Where it cannot
-  be written the file is not either, and both are tried again after 30 seconds.
+  be written the file is removed, and both are tried again after 30 seconds.
 - **Read:** once, as the app starts, and proven the app's (`keyhold::owned_here`):
   `purlis-remembered/spare-proven` holds it while it is.
 - **Status:** **internal**. Without it, or where it is not proven the app's, the file reads as empty,

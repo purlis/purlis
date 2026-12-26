@@ -50,7 +50,13 @@ What `secrets::seen` holds in memory. Never a value, or a part of one.
 - **The item moves on as a value is learned**, with the mark (below) and not with the write: it names
   the epoch the next write will have, and then the one the file has. So from that moment the file is
   not the last one. With its mark it is read, and what came before is unknown. Without the mark it is
-  taken as empty. The write that follows asks the keyring nothing more.
+  taken as empty. The item is first and the mark second, so an app stopped between the two leaves a
+  file that is taken as empty. The write that follows asks the keyring nothing more.
+- **Where the keyring does not take the change, the file is removed**, as the item still names it as
+  the last one. The app knows all of it until it quits, and writes it whole once the keyring takes an
+  epoch. An app stopped before that starts as one with no file.
+- **The masks do not wait for the keyring.** They know a value as soon as it is learned. What learned it
+  waits until the item and the mark say so.
 - **The item is changed in its place.** There is no moment without it. It is made anew only where the
   start did not prove one its own.
 
@@ -65,7 +71,7 @@ before. Both are searched.
   together. Nothing is written as a text is masked. The app writes what is owed as it quits.
 - **Whole or not at all**: a temp file, synced, then renamed over the last one (`rewrite::replace`).
 - **What is learned is marked until it is written.** An empty file, `remembered/unwritten`, is made as
-  a value is learned, before the masks are asked again, and goes once a write that holds the value has
+  a value is learned, before what learned it goes on, and goes once a write that holds the value has
   landed. It and its folder are synced to the disk before the value counts as learned, so it is there
   after a power cut too. A start that finds it reads the file, and takes what came before that start as
   unknown.
@@ -125,7 +131,8 @@ it, and a mask alone where an earlier one did.
 | Linux, Windows, or no data home | Unknown from each start. Nothing is written |
 | The app learned a value before the file was open | Masked until the app quits. The next start says unknown from then |
 | A value goes past the bounds | Masked until the app quits. The next start says unknown from then |
-| The keyring does not take the epoch, or a write fails | What was learned stays marked. It is tried again after 30 seconds, and as the app quits |
+| The keyring does not take the next epoch | The file is removed, so a start before the next write is as one with no file. The keyring is asked again by the write, each 30 seconds, and as the app quits, and the file is then written whole |
+| A write fails | What was learned stays marked. It is tried again after 30 seconds, and as the app quits |
 | The app starts and finds the mark | Unknown from this start |
 | The mark is gone, and the file is behind what was learned | As a file of another epoch |
 | The clock was set anew, before the start or between runs | As with any other clock: a chat the app did not see begin since is from before |
@@ -140,8 +147,7 @@ it, and a mask alone where an earlier one did.
 - **The keyring's item is changed where the epoch is**, once for each write that says more, and proven
   once at each start.
 - **The first value learned after a write waits for the disk and the keyring**, as the mark is synced
-  and the item moves on. The next ones, until a write begins, do not, unless the keyring did not take
-  the change: then each asks it again.
+  and the item moves on. The next ones, until a write begins, do not. No mask waits for either.
 - **While values are learned without a pause and the file is large, up to 44 seconds of them are marked
   and not written.** An app stopped then says at its next start that what came before is unknown.
 - The masks know what purlis read, and what has a credential's shape.

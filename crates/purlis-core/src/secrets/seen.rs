@@ -561,6 +561,7 @@ impl Teller {
     pub fn tell(&self, value: &str) -> Result<(), NotKept> {
         let own = keyed().ok_or(NotKept::NoKey)?;
         if knows(value) {
+            kept::settles();
             return Ok(());
         }
         let changed = if let Some((_, key)) = kept::searched() {
@@ -579,6 +580,8 @@ impl Teller {
             }
             changed
         };
+        // With nothing held, as the keyring may take its time.
+        kept::settles();
         if changed {
             told_remembered();
         }

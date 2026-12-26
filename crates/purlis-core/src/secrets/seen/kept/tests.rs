@@ -156,12 +156,25 @@ impl Item for AKeyring {
     }
 }
 
+/// Has the keyring's item move on where it is to, for what `kept` holds, as [`moves_on`] does.
+fn settled(kept: &mut Kept, again: bool) -> io::Result<()> {
+    let answered = kept.to_move_on(again).map(|moving| moving.done());
+    answered.map_or(Ok(()), |answered| kept.moved_on(answered))
+}
+
+/// Remembers `value` in what `kept` holds, as the app does.
+fn learns(kept: &mut Kept, value: &str) -> bool {
+    let more = kept.remember(value);
+    settled(kept, false).unwrap();
+    more
+}
+
 /// Writes what `kept` holds, as the app does.
 fn writes(kept: &mut Kept) {
+    settled(kept, true).unwrap();
     let begun = kept.begins_a_write().unwrap();
     let bytes = kept.write(&begun.epoch).unwrap();
-    let learned = kept.learned;
-    assert!(kept.landed(begun, bytes, learned));
+    assert!(kept.landed(begun, bytes));
     let _ = std::fs::remove_file(kept.dir.join(UNWRITTEN));
 }
 
@@ -622,8 +635,9 @@ fn nothing_is_written_where_the_keyring_does_not_keep_the_epoch() {
         false,
     );
     assert!(kept.remember("a-value-no-epoch-is-kept-for-7n"));
-    let why = kept.begins_a_write().map(|_| ()).unwrap_err();
+    let why = settled(&mut kept, true).unwrap_err();
     assert_eq!(why.to_string(), "the keyring is locked");
+    assert!(kept.begins_a_write().is_err());
     assert!(!dir.path().join(FILE).exists());
 }
 
@@ -716,7 +730,7 @@ fn a_file_without_its_mark_is_taken_as_empty_once_a_value_was_learned_since() {
     let mut kept = keyring.read_with_all_known(dir.path());
     assert!(kept.remember("a-value-of-the-last-write-4x"));
     writes(&mut kept);
-    assert!(kept.remember("a-value-learned-since-4y"));
+    assert!(learns(&mut kept, "a-value-learned-since-4y"));
     assert!(mark.exists());
     // With its mark the file is read, and says what came before is unknown.
     let read = marked();
@@ -732,9 +746,9 @@ fn a_file_without_its_mark_is_taken_as_empty_once_a_value_was_learned_since() {
     // So it is where the value is learned as a write is under way.
     let begun = kept.begins_a_write().unwrap();
     let under_way = kept.clone();
-    assert!(kept.remember("a-value-learned-as-it-is-written-4z"));
+    assert!(learns(&mut kept, "a-value-learned-as-it-is-written-4z"));
     let bytes = under_way.write(&begun.epoch).unwrap();
-    assert!(!kept.landed(begun, bytes, under_way.learned));
+    assert!(!kept.landed(begun, bytes));
     assert!(finds(&marked(), "a-value-learned-since-4y"));
     let read = keyring.read(dir.path());
     assert!(!finds(&read, "a-value-learned-since-4y"));
@@ -752,13 +766,14 @@ fn a_write_that_is_not_known_to_have_landed_is_followed_by_one_of_another_epoch(
     let mut epochs = BTreeSet::new();
     for _ in 0..5 {
         // It is on the disk, and said not to be.
+        settled(&mut kept, true).unwrap();
         let begun = kept.begins_a_write().unwrap();
         kept.write(&begun.epoch).unwrap();
         kept.did_not_land(&begun);
         assert!(epochs.insert(begun.epoch), "each has its own");
         assert!(kept.on_disk.len() <= 2);
     }
-    assert!(kept.remember("a-value-learned-after-it-5b"));
+    assert!(learns(&mut kept, "a-value-learned-after-it-5b"));
     let _ = std::fs::remove_file(dir.path().join(UNWRITTEN));
     assert!(!finds(&keyring.read(dir.path()), "a-value-of-the-write-5a"));
 
@@ -970,23 +985,23 @@ fn a_file_is_read_no_further_than_one_byte_past_the_most() {
 }
 
 #[test]
-fn the_mark_is_on_the_disk_before_a_value_learned_is_known() {
+fn the_mark_is_on_the_disk_before_a_value_counts_as_learned() {
     let above = tempfile::tempdir().unwrap();
     let dir = above.path().join(DIR);
     let mark = dir.join(UNWRITTEN);
-    let mut kept = read(&dir);
+    let mut kept = Kept::read(keys(), epochs(above.path()), &dir, STARTED, false);
     SYNCED.take();
 
-    assert!(kept.remember("a-value-marked-as-learned-8a"));
+    assert!(learns(&mut kept, "a-value-marked-as-learned-8a"));
 
     assert!(mark.exists());
     let all = [mark.clone(), dir.clone(), above.path().to_path_buf()];
     assert_eq!(SYNCED.take(), all);
     // It stays until a write lands, so the next value waits on no disk.
-    assert!(kept.remember("a-value-marked-as-learned-8b"));
+    assert!(learns(&mut kept, "a-value-marked-as-learned-8b"));
     assert_eq!(SYNCED.take(), <[PathBuf; 0]>::default());
     writes(&mut kept);
-    assert!(kept.remember("a-value-marked-as-learned-8c"));
+    assert!(learns(&mut kept, "a-value-marked-as-learned-8c"));
     assert_eq!(SYNCED.take(), [mark, dir]);
 }
 
