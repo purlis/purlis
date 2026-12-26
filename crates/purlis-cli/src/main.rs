@@ -161,8 +161,9 @@ enum Command {
         suspends_unlinked: Option<Option<std::time::Duration>>,
         /// Hand this host to this machine's service manager and start it there, so it keeps
         /// running after you sign out or the SSH connection drops, and starts again after a
-        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. In a
-        /// container, run `purlis serve --foreground` instead.
+        /// restart: a systemd user unit with linger on Linux, a LaunchAgent on macOS. On Linux,
+        /// its chats keep running while the host restarts. In a container, run `purlis serve
+        /// --foreground` instead.
         #[arg(long, conflicts_with_all = ["remove", "foreground", "suspends_unlinked"])]
         install: bool,
         /// Take this host back from the service manager: it stops, with every chat in it, and
@@ -170,7 +171,8 @@ enum Command {
         #[arg(long, conflicts_with_all = ["install", "foreground", "suspends_unlinked"])]
         remove: bool,
         /// Run the host here, in the foreground, until it is ended: what a container's command
-        /// is. The same as `purlis serve` alone.
+        /// is. The same as `purlis serve` alone. Its chats end when it stops or restarts; on
+        /// Linux, `--install` keeps them running through a restart.
         #[arg(long)]
         foreground: bool,
         /// Started by the service manager (`--install`): another host of this version already
@@ -1362,6 +1364,17 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
         u8::try_from(purlis_host::serve_alone_answering(
             &place,
             |place| {
+                // Said once this host has the place, never by one that finds another serving.
+                if !as_a_service
+                    && suspends_after.is_none()
+                    && let Some(said) =
+                        purlis_core::runnerhost::Here::this(std::path::PathBuf::new(), &config)
+                            .and_then(|here| {
+                                purlis_core::runnerhost::chats_end_with_it(here.keeper)
+                            })
+                {
+                    voice::warn(said);
+                }
                 // The event log of this machine, opened as the host first holds a project.
                 let log = purlis_core::hookchannel::EventLog::on_this_machine();
                 let hosting = kept_in_the_data_home(purlis_core::browsers::given_to(

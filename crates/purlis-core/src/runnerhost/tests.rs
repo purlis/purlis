@@ -913,3 +913,23 @@ fn a_versions_service_is_started_at_boot_only_while_enabled_or_its_agent_is_ther
     assert!(!version_started_at_boot(&foreground, "2.0.0"));
     assert!(ran.take().is_empty(), "no manager was run");
 }
+
+/// #10452: a person learns that their chats end with the host before they lose one.
+#[test]
+fn a_host_started_by_hand_says_its_chats_end_with_it_and_what_keeps_them() {
+    for by_hand in [
+        Keeper::SystemdUser,
+        Keeper::Foreground(Why::NoServiceManager),
+    ] {
+        let said = chats_end_with_it(by_hand).expect("it is said");
+        assert!(said.contains("end when it stops or restarts"), "{said}");
+        assert!(said.contains("`purlis serve --install`"), "{said}");
+    }
+    for other in [
+        Keeper::Launchd,
+        Keeper::Foreground(Why::Container),
+        Keeper::Foreground(Why::Unsupported),
+    ] {
+        assert_eq!(chats_end_with_it(other), None, "{other:?}");
+    }
+}
