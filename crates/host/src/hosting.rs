@@ -80,7 +80,7 @@ use purlis_session_protocol::session::{
     self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind, Pushed,
     Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
 };
-use purlis_session_protocol::version::Version;
+use purlis_session_protocol::version::{Build, Speaks, Version};
 use purlis_session_protocol::view::{Attachment, Source, ViewId};
 use purlis_terminal::engine::{AlacrittyEngine, SCROLLBACK, Size};
 use purlis_terminal::session::{Session, Spec};
@@ -815,6 +815,10 @@ struct Inner {
     unattended: crate::unattended::Links,
     /// Set once the window has quit (#2006): whoever serves this host stops.
     quit: tokio::sync::watch::Sender<bool>,
+    /// The build this host is, as its binary says (#10478, [`Hosting::built_as`]).
+    build: OnceLock<Build>,
+    /// The build the last window to link said, where it said one: none before the first.
+    met: Mutex<Option<Option<Build>>>,
     /// Told whenever a window links or goes, or a project is held or let go of: what the host's
     /// life with a window that may come back waits on (`crate::lifetime`).
     changed: tokio::sync::Notify,
@@ -1544,6 +1548,8 @@ impl Hosting {
                 unattended: crate::unattended::Links::default(),
                 seen_elsewhere: Mutex::new(None),
                 quit: tokio::sync::watch::Sender::new(false),
+                build: OnceLock::new(),
+                met: Mutex::new(None),
                 changed: tokio::sync::Notify::new(),
             }),
         }
@@ -4186,6 +4192,73 @@ impl Hosting {
         Answer::Done
     }
 
+    /// **A window of another build asks this host to make way for one of its own** (`stand_down`,
+    /// 1.128, #10478). Decided under the one hold every start is listed by, and from then on none
+    /// is ([`State::ending_all`]), so no chat is ended by it: with any program here, or any link
+    /// holding a project, it refuses and nothing changes. A program that ended is still here until
+    /// a window has read how, so it keeps the host too.
+    fn stand_down(&self) -> Result<Answer, Refusal> {
+        {
+            let mut state = self.state();
+            let needed = state.ending_all;
+            if needed {
+                return Err(Refusal {
+                    code: session::IN_USE.into(),
+                    why: "chats or a project are still open in this session host, so it goes on"
+                        .into(),
+                    data: None,
+                });
+            }
+            state.ending_all = true;
+        }
+        crate::say("a window of another build of purlis takes this host's place, so it stops");
+        self.inner.quit.send_replace(true);
+        Ok(Answer::Done)
+    }
+
+    /// **This host is `build`** (#10478): what it says to each client as they agree on a version,
+    /// and holds each window's to. Set once, as the binary builds its host; a second is let go of.
+    /// A host given none says none.
+    pub fn built_as(self, build: Build) -> Hosting {
+        let _ = self.inner.build.set(build);
+        self
+    }
+
+    /// What this host answers a client's hello with: every version it speaks, and its build.
+    pub(crate) fn speaks(&self) -> Speaks {
+        match self.inner.build.get() {
+            Some(build) => session::speaks().of_build(build.clone()),
+            None => session::speaks(),
+        }
+    }
+
+    /// Says in this host's log that a window of another build linked, once for each build it
+    /// meets in a row: a window opens a link for each project.
+    pub(crate) fn meets_a_window_of(&self, theirs: Option<&Build>) {
+        let Some(ours) = self.inner.build.get() else {
+            return;
+        };
+        let mut met = self
+            .inner
+            .met
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Some(theirs.cloned());
+        if *met == now {
+            return;
+        }
+        *met = now;
+        match theirs {
+            Some(theirs) if theirs == ours => {}
+            Some(theirs) => crate::say(&format!(
+                "a window of another build linked: it is {theirs}, and this host is {ours}"
+            )),
+            None => crate::say(&format!(
+                "a window too old to say its build linked, and this host is {ours}"
+            )),
+        }
+    }
+
     /// Resolves once the window has quit: the host stops serving.
     pub async fn until_it_quits(&self) {
         let mut quit = self.inner.quit.subscribe();
@@ -5680,6 +5753,8 @@ impl session::Host for Hosting {
             Command::Hibernate { program } => self.hibernate(&program).await,
             // Only the window's link reaches this: the grants refuse every other.
             Command::Quit => Ok(self.quit().await),
+            // Only the window's link reaches this: the grants refuse every other.
+            Command::StandDown => self.stand_down(),
             // The person's own (#2014): each may wait on the engine (a take-over on an act's
             // last input, a key on a read of the page), so off the runtime.
             Command::TakeOver { program } => {

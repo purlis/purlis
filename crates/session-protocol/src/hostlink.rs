@@ -382,14 +382,14 @@ pub(crate) async fn connect_kept<S: AsyncRead + AsyncWrite + Unpin + Send + 'sta
 ) -> Result<(Link, channel::Ends), LinkRefused> {
     let step = crate::steps::begin(crate::steps::Name::LinkHandshake);
     let (stream, ends) = within_the_handshake(async {
-        let (version, offered, io) = version::offer_opening_with(io, &speaks(), MAGIC)
+        let (agreed, io) = version::offer_opening_with(io, &speaks(), MAGIC)
             .await
             .map_err(LinkRefused::from_hello)?;
         let mut messages = channel::framed(io);
         let (seal, mut open) = handshake::dial(
             handshake,
             &mut messages,
-            &prologue(&offered, version, &answering.device),
+            &prologue(&agreed.offered, agreed.version, &answering.device),
             ours,
             answering,
         )
@@ -418,14 +418,14 @@ pub async fn answer<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     liveness: Liveness,
 ) -> Result<Answered, LinkRefused> {
     let (stream, device) = within_the_handshake(async {
-        let (version, offered_versions, io) = version::answer_opening_with(io, &speaks(), MAGIC)
+        let (agreed, io) = version::answer_opening_with(io, &speaks(), MAGIC)
             .await
             .map_err(LinkRefused::from_hello)?;
         let mut messages = channel::framed(io);
         let (seal, open, offered) = handshake::answer(
             handshake,
             &mut messages,
-            &prologue(&offered_versions, version, &ours.device),
+            &prologue(&agreed.offered, agreed.version, &ours.device),
             ours,
         )
         .await?;

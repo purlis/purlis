@@ -17,6 +17,10 @@ pub const FAILING: &str = "session-host-failing";
 /// so the window runs it as before (FD-17).
 pub const NOT_IN_THE_BACKGROUND: &str = "session-host-not-in-the-background";
 
+/// The event the window is sent when it goes on with a session host of another build, and again,
+/// with nothing, once it links to one of its own (#10478).
+pub const ANOTHER_BUILD: &str = "session-host-another-build";
+
 /// Who stopped starting the session host again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "lowercase")]
@@ -49,12 +53,23 @@ pub struct NotInTheBackground {
     pub why: String,
 }
 
+/// **The window and the session host its chats run in are two builds of purlis** (#10478, ADR 0068
+/// §2): the window goes on with it, as the host is still needed or cannot make way.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct AnotherBuild {
+    /// The window's own version.
+    pub window: String,
+    /// The host's, where it says one: none from a host older than saying it.
+    pub host: Option<String>,
+}
+
 type TryAgain = Arc<dyn Fn() + Send + Sync>;
 type Tell = Arc<dyn Fn(Option<Failing>) + Send + Sync>;
+type TellAnotherBuild = Arc<dyn Fn(Option<AnotherBuild>) + Send + Sync>;
 type TellNotInTheBackground = Arc<dyn Fn(NotInTheBackground) + Send + Sync>;
 
 /// Whether the session host is failing now, what tries it again, and who is told; and whether
-/// it could not be run in the background.
+/// it could not be run in the background, or is of another build.
 #[derive(Default)]
 pub struct HostFailing {
     now: Mutex<Option<Failing>>,
@@ -62,6 +77,8 @@ pub struct HostFailing {
     tell: Mutex<Option<Tell>>,
     not_in_the_background: Mutex<Option<NotInTheBackground>>,
     tell_not_in_the_background: Mutex<Option<TellNotInTheBackground>>,
+    another_build: Mutex<Option<AnotherBuild>>,
+    tell_another_build: Mutex<Option<TellAnotherBuild>>,
 }
 
 impl HostFailing {
@@ -84,6 +101,29 @@ impl HostFailing {
     /// Who is told the host could not be run in the background: the window.
     pub fn telling_not_in_the_background(&self, tell: TellNotInTheBackground) {
         *lock(&self.tell_not_in_the_background) = Some(tell);
+    }
+
+    /// The window linked to a host and goes on with it: of another build, or, with nothing, of
+    /// its own. The window is told where that changed.
+    pub fn goes_on_with(&self, another: Option<AnotherBuild>) {
+        let was = std::mem::replace(&mut *lock(&self.another_build), another.clone());
+        if was == another {
+            return;
+        }
+        let tell = lock(&self.tell_another_build).clone();
+        if let Some(tell) = tell {
+            tell(another);
+        }
+    }
+
+    /// The other build of the host the window goes on with, while it is one.
+    pub fn another_build(&self) -> Option<AnotherBuild> {
+        lock(&self.another_build).clone()
+    }
+
+    /// Who is told the window goes on with a host of another build: the window.
+    pub fn telling_another_build(&self, tell: TellAnotherBuild) {
+        *lock(&self.tell_another_build) = Some(tell);
     }
 
     /// The supervisor's breaker tripped: the window is told.
@@ -155,6 +195,15 @@ pub fn session_host_not_in_the_background(
     failing.not_in_the_background()
 }
 
+/// The other build of the session host this window goes on with, while it is one (#10478).
+#[tauri::command]
+#[specta::specta]
+pub fn session_host_another_build(
+    failing: tauri::State<'_, Arc<HostFailing>>,
+) -> Option<AnotherBuild> {
+    failing.another_build()
+}
+
 /// **Try again**: the supervisor starts the session host once more, its breaker's count
 /// started over.
 #[tauri::command]
@@ -204,6 +253,29 @@ mod tests {
         assert_eq!(*tried.lock().unwrap(), 1);
         assert_eq!(*told.lock().unwrap(), [Some(three_exits()), None]);
         assert_eq!(failing.now(), None);
+    }
+
+    #[test]
+    fn the_window_is_told_once_of_a_host_of_another_build_and_once_it_has_one_of_its_own() {
+        let failing = HostFailing::default();
+        let told = Arc::new(Mutex::new(Vec::new()));
+        failing.telling_another_build({
+            let told = Arc::clone(&told);
+            Arc::new(move |now| told.lock().unwrap().push(now))
+        });
+        let another = AnotherBuild {
+            window: "0.5.3".into(),
+            host: Some("0.5.2".into()),
+        };
+
+        failing.goes_on_with(None);
+        failing.goes_on_with(Some(another.clone()));
+        failing.goes_on_with(Some(another.clone()));
+        assert_eq!(failing.another_build(), Some(another.clone()));
+        failing.goes_on_with(None);
+
+        assert_eq!(*told.lock().unwrap(), [Some(another), None]);
+        assert_eq!(failing.another_build(), None);
     }
 
     #[test]

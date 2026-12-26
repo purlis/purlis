@@ -698,6 +698,13 @@ export const commands = {
 	/**  What the system said, for the Notice's details. */
 	why: string,
 } | null>("session_host_not_in_the_background"),
+	/**  The other build of the session host this window goes on with, while it is one (#10478). */
+	sessionHostAnotherBuild: () => __TAURI_INVOKE<{
+	/**  The window's own version. */
+	window: string,
+	/**  The host's, where it says one: none from a host older than saying it. */
+	host: string | null,
+} | null>("session_host_another_build"),
 	startTheSessionHostAgain: __WINDOW_ONLY_RESULT,
 	/**  Task `session`'s quiet note for its tab, where it has one. */
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
@@ -3329,6 +3336,17 @@ export type AlwaysShown = {
 	 *  allow approves this line alone, and the persona's usual Notice stays up for the rest.
 	 */
 	others_wait: boolean,
+};
+
+/**
+ *  **The window and the session host its chats run in are two builds of purlis** (#10478, ADR 0068
+ *  §2): the window goes on with it, as the host is still needed or cannot make way.
+ */
+export type AnotherBuild = {
+	/**  The window's own version. */
+	window: string,
+	/**  The host's, where it says one: none from a host older than saying it. */
+	host: string | null,
 };
 
 /**

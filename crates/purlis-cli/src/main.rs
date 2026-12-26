@@ -1390,6 +1390,13 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     // and the skills folders no running program uses tidied after each end, as
                     // the window tidies them after a chat closes (#2879).
                     .recording_with(purlis_core::skills::TidiesAfterEachEnd::here(log))
+                    // Said to each client that links, which may be of another build (#10478).
+                    .built_as(purlis_session_protocol::version::Build {
+                        version: purlis_core::adopt::release_version().to_owned(),
+                        commit: option_env!("GITHUB_SHA")
+                            .filter(|commit| !commit.is_empty())
+                            .map(str::to_owned),
+                    })
                     // `purlis stop --all` is heard with no window there (#2190).
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
