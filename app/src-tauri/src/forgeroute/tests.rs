@@ -3772,15 +3772,22 @@ fn the_apps_git_for_a_chat_finds_its_ca_file_again_after_the_system_cleared_it()
     use std::os::unix::fs::PermissionsExt;
     let scene = Scene::new();
     scene.listener.no_socket.store(true, Ordering::SeqCst);
-    let guard = scene
-        .routes
-        .guard("chat-1", "run-1", Path::new("/p/one"), None);
+    let project = Path::new("/p/one");
+    let session = ChatSession::new(project, 7);
+    let guard = scene.routes.guard("chat-1", "run-1", project, None);
     let params = guard.params().expect("a route");
     let (ca, socket) = (params.ca.clone(), params.socket.clone());
-    guard.commit(7);
+    guard.commit(session.clone());
     // Its answer is not read: where no port may be bound (a chat's sandbox) its relay did not
     // start, and the file is put back before that is asked.
-    let git_route = || drop(scene.routes.git_route(7).expect("a route for the session"));
+    let git_route = || {
+        drop(
+            scene
+                .routes
+                .git_route(&session)
+                .expect("a route for the session"),
+        )
+    };
 
     // The file alone is cleared: it is back, whole, by the time git is handed its path.
     std::fs::remove_file(&ca).unwrap();
@@ -3816,7 +3823,8 @@ fn a_ca_file_that_cannot_be_put_back_gives_git_no_route_and_the_doctor_names_it(
     let project = Path::new("/p/one");
     let guard = scene.routes.guard("chat-1", "run-1", project, None);
     let ca = guard.params().expect("a route").ca.clone();
-    guard.commit(7);
+    let session = ChatSession::new(project, 7);
+    guard.commit(session.clone());
     assert!(!scene.routes.row(project).problem);
 
     // A folder stands where the file was, which purlis does not remove.
@@ -3825,7 +3833,7 @@ fn a_ca_file_that_cannot_be_put_back_gives_git_no_route_and_the_doctor_names_it(
     std::fs::write(ca.join("kept"), "").unwrap();
     let refused = scene
         .routes
-        .git_route(7)
+        .git_route(&session)
         .expect("a route for the session")
         .expect_err("git is handed no path it cannot read");
     assert!(refused.to_string().contains("certificate"), "{refused}");
