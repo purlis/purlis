@@ -4200,7 +4200,10 @@ impl Hosting {
     fn stand_down(&self) -> Result<Answer, Refusal> {
         {
             let mut state = self.state();
-            let needed = state.ending_all;
+            let needed = !state.programs.is_empty()
+                || !state.starting.is_empty()
+                || state.browsers_starting > 0
+                || state.projects.values().any(|held| !held.links.is_empty());
             if needed {
                 return Err(Refusal {
                     code: session::IN_USE.into(),
