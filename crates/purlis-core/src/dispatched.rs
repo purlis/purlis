@@ -644,25 +644,21 @@ impl Seen {
     }
 }
 
-/// What is left in a chat's prompt, as far as the person's keys could be followed.
+/// What is left in a chat's prompt, as far as the person's keys could be followed. **The line for
+/// a phone's message is typed only where that is [`Self::Nothing`]** (ADR 0139 as amended
+/// 2026-12-26).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InPrompt {
-    /// Nothing: no key went there since its program started, or what they typed they took back
-    /// or sent.
+    /// Nothing: no key went there since its program started, or what they typed they took back,
+    /// or sent and a turn of the chat's own has begun since.
     Nothing,
     /// Words not sent.
     Words,
-    /// A key could not be followed, so it may have changed the words or opened a menu, or the
-    /// keys were not followed from the chat's start.
-    NotKnown,
-}
-
-/// Why the line for a phone's message is not typed into a chat ([`Ledger::holds_a_phone_back`]).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum HeldBack {
-    /// The prompt holds words not sent.
-    Words,
-    /// The prompt is not known to be empty: it may hold words, or a menu may be open over it.
+    /// Text purlis typed there for the person to send.
+    PutThere,
+    /// A key could not be followed, so it may have changed the words or opened a menu; the keys
+    /// were not followed from the chat's start; or a line was sent and no turn of the chat's own
+    /// has begun since, so it may be a command whose menu no hook reports.
     NotKnown,
 }
 
@@ -1766,26 +1762,6 @@ impl Ledger {
         self.keyed.contains(&chat)
     }
 
-    /// **What holds back the line for a phone's message to chat `chat`**, where its prompt holds
-    /// `prompt`, or nothing: it is typed only into a prompt known to be empty.
-    ///
-    /// - Words followed there hold it back, whether they were typed since the chat's last turn or
-    ///   during it: the line would join them.
-    /// - So does a prompt not known to be empty, whatever turn has begun or ended since: a turn
-    ///   sends nothing that was typed during it. A line the person sends makes it known again.
-    /// - So does a line they sent since a turn last began or ended: it may be a command of the
-    ///   harness's own, whose picker no hook reports.
-    ///
-    /// Only read: [`Self::keyed`] stays as it is, for all else that asks whether the person typed
-    /// in the chat.
-    pub fn holds_a_phone_back(&self, chat: u32, prompt: InPrompt) -> Option<HeldBack> {
-        match prompt {
-            InPrompt::Words => Some(HeldBack::Words),
-            InPrompt::NotKnown => Some(HeldBack::NotKnown),
-            InPrompt::Nothing => self.sent.contains(&chat).then_some(HeldBack::NotKnown),
-        }
-    }
-
     /// `what` was left for chat `chat`'s next turn.
     pub fn landed(&mut self, chat: u32, what: Landed) {
         let told = self.landed.entry(chat).or_default();
@@ -2781,8 +2757,8 @@ impl Ledger {
     }
 
     /// [`Self::nudge_step`], where chat `chat`'s prompt holds `prompt`: a message from a phone goes
-    /// by what the person's keys left there ([`Self::holds_a_phone_back`]), and anything else by
-    /// whether there were any.
+    /// by what is known to be there, whatever turn has begun or ended since, and anything else by
+    /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
     pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
         let for_a_phone = self
             .landed
@@ -2791,7 +2767,7 @@ impl Ledger {
         if !for_a_phone {
             return self.nudge_step(chat, seen);
         }
-        if self.holds_a_phone_back(chat, prompt).is_some() {
+        if prompt != InPrompt::Nothing {
             return Vec::new();
         }
         self.nudged(chat, seen)

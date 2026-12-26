@@ -117,7 +117,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use purlis_core::active::Place;
 use purlis_core::dispatched::{
-    self, Answered, Asked, Ends, Landed, Ledger, Looked, Reply, Row, Seen, Waited, What,
+    self, Answered, Asked, Ends, InPrompt, Landed, Ledger, Looked, Reply, Row, Seen, Waited, What,
 };
 use purlis_core::dispatchtalk::{self, Kind, Message};
 use purlis_core::hookwire::{Answer, Report};
@@ -3803,9 +3803,10 @@ pub fn from_a_phone(
 /// waited for**: what the phone is told at once, with what to do about it. None where purlis's
 /// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
 ///
-/// Only a prompt known to be empty takes the line ([`dispatched::Ledger::holds_a_phone_back`]).
-/// Read from the keys followed on this computer, never from what the terminal shows. The chat
-/// itself takes the person's own line there all the same, which is what each refusal says to send.
+/// Only a prompt known to be empty takes the line ([`InPrompt`], ADR 0139 as amended
+/// 2026-12-26). Read from the keys followed on this computer, never from what the terminal shows.
+/// The chat itself takes the person's own line there all the same, which is what each refusal says
+/// to send.
 fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
     if hibernated_or_in_flight(held, chat) {
         return Some(
@@ -3822,24 +3823,25 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
              computer, then send it again",
         );
     }
-    // The ledger is held as the prompt is read, so a key sent meanwhile is marked after this.
-    let ledger = held.tasks().ledger();
-    let prompt = held.closing().left_in_prompt(chat);
-    ledger
-        .holds_a_phone_back(chat, prompt)
-        .map(|held_back| match held_back {
-            dispatched::HeldBack::Words => {
-                "this chat has words not sent on your computer, so nothing was sent. Open the \
-                 chat there and press Enter to send them or Backspace to delete them, then send \
-                 it again"
-            }
-            // Closing a menu says nothing purlis can hear: only a line sent, and its turn, do.
-            dispatched::HeldBack::NotKnown => {
-                "purlis can't tell whether this chat's prompt is empty on your computer, so \
-                 nothing was sent. Open the chat there, close any menu and send it a message, \
-                 then send yours again"
-            }
-        })
+    match held.closing().left_in_prompt(chat) {
+        InPrompt::Nothing => None,
+        InPrompt::Words => Some(
+            "this chat has words not sent on your computer, so nothing was sent. Open the chat \
+             there and press Enter to send them or Backspace to delete them, then send it again",
+        ),
+        // Backspace takes back the person's own words, and never says that this went.
+        InPrompt::PutThere => Some(
+            "this chat has a prompt waiting to be sent on your computer, so nothing was sent. \
+             Open the chat there and press Enter to send it or Ctrl+C to clear it, then send \
+             yours again",
+        ),
+        // Closing a menu says nothing purlis can hear: only a line sent, and its turn, do.
+        InPrompt::NotKnown => Some(
+            "purlis can't tell whether this chat's prompt is empty on your computer, so nothing \
+             was sent. Open the chat there, close any menu and send it a message, then send \
+             yours again",
+        ),
+    }
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's
@@ -4073,12 +4075,8 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
         return false;
     }
     let seen = seen(held, chat);
-    let landed = {
-        // The ledger is held as the prompt is read, as `takes_none_from_a_phone` holds it.
-        let mut ledger = held.tasks().ledger();
-        let prompt = held.closing().left_in_prompt(chat);
-        ledger.nudge_step_at(chat, seen, prompt)
-    };
+    let prompt = held.closing().left_in_prompt(chat);
+    let landed = held.tasks().ledger().nudge_step_at(chat, seen, prompt);
     if landed.is_empty() {
         return false;
     }
@@ -4140,6 +4138,10 @@ fn heard_now(held: &Held, report: &Report) {
     );
     match report.event {
         Event::UserPromptSubmit => {
+            // A helper's prompt takes no line the person sent the chat.
+            if report.agent.is_none() {
+                held.closing().own_turn_began(report.chat);
+            }
             // A background turn over its wait on the person keeps what it asked them (#4563):
             // the board has taken this report already, and says whether it is one.
             let background = held.hooks().board().background_turn(report.chat);

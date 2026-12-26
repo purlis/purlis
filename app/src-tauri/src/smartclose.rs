@@ -71,6 +71,7 @@ use purlis_core::state::State;
 use crate::planes::{Held, PlaneId, Planes};
 
 mod line;
+pub use line::ChatIs;
 
 /// What the chat is sent: one line naming charter's `purlis-smart-close` skill in words, never a
 /// `/slash` command, so every harness that reaches charter's skills can act on it (ADR 0063).
@@ -410,6 +411,14 @@ impl Closing {
         self.lines().insert(session, line::Followed::default());
     }
 
+    /// A turn of chat `session`'s own began, never a helper's: the line the person sent before it
+    /// was taken.
+    pub fn own_turn_began(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.own_turn_began();
+        }
+    }
+
     /// purlis types text into chat `session`'s prompt that the person is to send.
     pub fn put_in_prompt(&self, session: u32) {
         line_of(&mut self.lines(), session).put_there();
@@ -500,9 +509,13 @@ impl Closing {
 
     /// The person sent chat `session` `bytes` at `at`. Followed into the line they are typing
     /// ([`line::Line`]); an Enter in them that submits exactly `/purlis-smart-close`, while the chat
-    /// waits for the person and asks nothing (`waiting`), is the person submitting it — what a
-    /// smart-close pass is issued on (#1361). The terminal's own answers and the mouse are not
-    /// the person typing, and are not followed.
+    /// is at rest (`chat_is`), is the person submitting it — what a smart-close pass is issued on
+    /// (#1361). The terminal's own answers and the mouse are not the person typing, and are not
+    /// followed. **Nor is a digit that picks an option of the prompt its harness shows**: it goes
+    /// to that prompt, which takes it with no Enter.
+    ///
+    /// The line sent and what it leaves in the prompt change in one step, under one lock, so
+    /// [`Self::left_in_prompt`] never answers between the two.
     ///
     /// Answers the line the first Enter in `bytes` submitted, by how many bytes were typed on
     /// it where their keys could be followed (`Some(None)` where they could not), or `None`
@@ -513,14 +526,24 @@ impl Closing {
         session: u32,
         bytes: &[u8],
         at: std::time::Instant,
-        waiting: impl FnOnce() -> bool,
+        chat_is: impl FnOnce() -> ChatIs,
     ) -> Option<Option<usize>> {
         if !typed_by_the_operator(bytes) {
             return None;
         }
-        let submitted = line_of(&mut self.lines(), session).follow(bytes);
+        // Asked before the lines are locked, and only for keys it changes the reading of.
+        let is_a_digit = matches!(bytes, [b'0'..=b'9']);
+        let chat_is = if is_a_digit || bytes.iter().any(|byte| *byte < 0x20) {
+            chat_is()
+        } else {
+            ChatIs::AtRest
+        };
+        if is_a_digit && chat_is == ChatIs::ShowingAPrompt {
+            return None;
+        }
+        let submitted = line_of(&mut self.lines(), session).follow_while(chat_is, bytes);
         let sent = submitted.as_ref().map(line::Line::len);
-        if submitted.is_some_and(|line| line.is_smart_close()) && waiting() {
+        if submitted.is_some_and(|line| line.is_smart_close()) && chat_is == ChatIs::AtRest {
             self.submitted().insert(session, at);
         }
         sent
@@ -1198,7 +1221,7 @@ mod tests {
         let closing = Closing::default();
         let now = std::time::Instant::now();
         for key in keys {
-            closing.person_typed(7, key, now, || true);
+            closing.person_typed(7, key, now, || ChatIs::AtRest);
         }
         closing.took_submission(7, now)
     }
@@ -1216,7 +1239,7 @@ mod tests {
         let closing = Closing::default();
         closing.starts_empty(7);
         for key in keys {
-            closing.person_typed(7, key, std::time::Instant::now(), || true);
+            closing.person_typed(7, key, std::time::Instant::now(), || ChatIs::AtRest);
         }
         closing.left_in_prompt(7)
     }
@@ -1324,7 +1347,7 @@ mod tests {
     fn a_smart_close_into_a_chat_not_waiting_for_the_person_is_none() {
         let closing = Closing::default();
         let now = std::time::Instant::now();
-        closing.person_typed(7, b"/purlis-smart-close\r", now, || false);
+        closing.person_typed(7, b"/purlis-smart-close\r", now, || ChatIs::InATurn);
         assert!(!closing.took_submission(7, now));
     }
 
@@ -1334,7 +1357,7 @@ mod tests {
         let closing = Closing::default();
         let now = std::time::Instant::now();
         for key in keys {
-            closing.person_typed(7, key, now, || true);
+            closing.person_typed(7, key, now, || ChatIs::AtRest);
         }
         let heard = closing.heard_prompt(7, smart_close, now);
         (heard, closing.took_unbacked(7))

@@ -2049,7 +2049,7 @@ mod tests {
         assert!(!submits(&bytes));
         assert_eq!(
             held.closing().left_in_prompt(curating.session),
-            purlis_core::dispatched::InPrompt::Words,
+            purlis_core::dispatched::InPrompt::PutThere,
             "what purlis typed there waits to be sent"
         );
         held.close_chat(curating.session).unwrap();

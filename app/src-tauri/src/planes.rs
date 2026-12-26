@@ -1525,7 +1525,12 @@ impl Held {
     /// [`Self::queue_operator_input`] instead, which waits on nothing.
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
         self.operator_typing(session, bytes);
-        self.type_in_turn(session, bytes)
+        let typed = self.type_in_turn(session, bytes);
+        // They were followed as they were typed.
+        if typed.is_err() {
+            self.closing.no_longer_known(session);
+        }
+        typed
     }
 
     /// [`Self::operator_input`] for a pane's keys, paste or mouse report (#4734, ADR 0108): what
@@ -1682,19 +1687,18 @@ impl Held {
         // smart-close pass is issued on** (#1332): the line read from their own keys, never
         // what the chat reports (#1361). Marked before the bytes are sent, so it is there
         // before the hook the prompt fires can be.
-        // **A digit that picks an option of the prompt its harness shows is no text of theirs**:
-        // it goes to that prompt, which takes it with no Enter.
-        let picks_an_option =
-            matches!(bytes, [b'0'..=b'9']) && self.board().glance(session).waits_on_its_prompt();
-        let submitted = if picks_an_option {
-            None
-        } else {
+        let submitted =
             self.closing
                 .person_typed(session, bytes, std::time::Instant::now(), || {
                     let glance = self.board().glance(session);
-                    glance.state == purlis_core::state::State::Waiting && !glance.asking
-                })
-        };
+                    if glance.waits_on_its_prompt() {
+                        crate::smartclose::ChatIs::ShowingAPrompt
+                    } else if glance.state == purlis_core::state::State::Waiting {
+                        crate::smartclose::ChatIs::AtRest
+                    } else {
+                        crate::smartclose::ChatIs::InATurn
+                    }
+                });
         // And a prompt the person sends a dispatched task is what its report says of them: that
         // they stepped in, and nothing of what they typed (#1442, #1463).
         crate::dispatched::person_typed(self, session, bytes, submitted);
