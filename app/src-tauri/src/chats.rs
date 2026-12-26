@@ -3961,6 +3961,8 @@ impl Chats {
             if !lock(&self.stopped_at_sign_in).remove(&chat) {
                 lock(&self.from_before_sign_in).insert(chat);
             } else if self.stays_on_an_older_runner(chat, pool) {
+                // Looked at again at its next refusal: its runner may only not have been known.
+                lock(&self.from_before_sign_in).insert(chat);
                 carrying_on.left.push(chat);
             } else {
                 self.owe_restart(chat, carry_on_signed_in(pool, profile));
@@ -3978,8 +3980,7 @@ impl Chats {
         let Some(config) = &self.pools_in else {
             return false;
         };
-        self.id_of(session)
-            .is_none_or(|id| self.own_runner_of(&id).is_none())
+        !self.on_its_own_runner(session)
             && crate::signinsended::may_drain(
                 config,
                 pool,
@@ -4008,6 +4009,7 @@ impl Chats {
             return Looked::Moved;
         }
         if self.stays_on_an_older_runner(session, &pool) {
+            lock(&self.from_before_sign_in).insert(session);
             return Looked::Left;
         }
         self.owe_restart(session, carry_on_signed_in(&pool, &profile));
@@ -4643,6 +4645,19 @@ impl Chats {
                 "purlis did not restart chat {session}: it is owed no restart."
             ));
         };
+        // **One owed solely by a sign-in is not made once the chat's runner drains** (#10687): its
+        // pool may have moved on since it was owed. Owed no more, and the window says why.
+        if let Some((pool, profile)) = self.pool_of(session).zip(self.profile_of(session))
+            && !told.is_empty()
+            && told
+                .iter()
+                .all(|one| *one == carry_on_signed_in(&pool, &profile))
+            && self.stays_on_an_older_runner(session, &pool)
+        {
+            lock(&self.from_before_sign_in).insert(session);
+            self.unclaim(session);
+            return Err(left_on_an_older_runner(&pool, &profile));
+        }
         // **Held to its route only where the restart hands one back and nothing else** (#8673):
         // a restart owed for anything besides, a tightening above all (a grant revoked or taken
         // back, a pin narrowed), always starts, with no route if none can be made, as it did
@@ -11859,7 +11874,7 @@ impl Own {
 pub struct CarryingOn {
     /// Those owed a restart on it.
     pub owed: Vec<u32>,
-    /// Those left open on an older runner of the pool, where their conversations are (#10687).
+    /// Those left open, since each is on an older runner of the pool, or may be (#10687).
     pub left: Vec<u32>,
 }
 
@@ -11869,21 +11884,24 @@ pub struct CarryingOn {
 pub enum Looked {
     /// Its profile is signed in there, and it is owed a restart.
     Owed,
-    /// Its profile is signed in there, and it is left open on an older runner of the pool.
+    /// Its profile is signed in there, and it is left open: it is on an older runner of the pool,
+    /// or may be.
     Left,
-    /// Its profile is signed in there, and the chat moved again meanwhile.
+    /// Its profile is signed in there, and the chat moved again, or a sign-in saw to it, meanwhile.
     Moved,
     /// Its profile is not signed in there, or that could not be asked.
     NotSignedIn,
 }
 
 /// What the tab of a chat left on an older runner of pool `pool` says once `profile` is signed in
-/// on the pool's new one (#10687).
+/// on the pool's new one (#10687). *Resume* carries its conversation over or says why it can't, and
+/// the older runner may be removed soon after its last chat ends, so it is to be pressed at once.
 pub(crate) fn left_on_an_older_runner(pool: &str, profile: &str) -> String {
     format!(
-        "'{}' is signed in again on pool {}, but this chat runs on an older runner of the pool, \
-         where its conversation is, so purlis did not restart it. To go on, end this chat, then \
-         press Resume: purlis brings its conversation to the new runner first.",
+        "'{}' is signed in again on pool {}. purlis did not restart this chat: it seems to run on \
+         an older runner of the pool, and a restart would leave its conversation there. To go on, end \
+         this chat and press Resume right away, since the older runner is removed once it has no \
+         chats. Resume brings the conversation over, or says why it can't.",
         purlis_core::shown::short(profile),
         purlis_core::shown::short(pool)
     )

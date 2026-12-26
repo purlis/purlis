@@ -32,6 +32,14 @@ static ENDED: Mutex<BTreeMap<String, BTreeSet<String>>> = Mutex::new(BTreeMap::n
 /// in since.
 type SignedOut = BTreeMap<(String, String), BTreeSet<String>>;
 
+/// How often each profile was found signed in again on a pool, by pool and profile: what tells a
+/// [`Refusal`] that one came after it.
+static SIGN_INS: Mutex<BTreeMap<(String, String), u64>> = Mutex::new(BTreeMap::new());
+
+fn sign_ins() -> MutexGuard<'static, BTreeMap<(String, String), u64>> {
+    SIGN_INS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 static SIGNED_OUT: Mutex<SignedOut> = Mutex::new(BTreeMap::new());
 
 fn signed_out_of() -> MutexGuard<'static, SignedOut> {
@@ -82,7 +90,7 @@ pub fn heard(
         return None;
     }
     match said {
-        SignInHeard::Refused if to_be_asked => return Some(Refusal { pool, profile }),
+        SignInHeard::Refused if to_be_asked => return Some(Refusal::of(pool, profile)),
         SignInHeard::Refused => refused_on(&pool, &profile),
         SignInHeard::Works => works_on(&pool, &profile, now),
     }
@@ -92,14 +100,25 @@ pub fn heard(
 /// A profile's sign-in refused on a pool, not named yet: the pool is to be asked first ([`heard`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Refusal {
-    pool: String,
-    profile: String,
+    /// The pool, then the profile.
+    of: (String, String),
+    /// The sign-ins of it seen before the refusal ([`SIGN_INS`]).
+    after: Option<u64>,
 }
 
 impl Refusal {
-    /// Names it, as one its pool was not asked about is.
+    fn of(pool: String, profile: String) -> Self {
+        let of = (pool, profile);
+        let after = sign_ins().get(&of).copied();
+        Self { of, after }
+    }
+
+    /// Names it, as one its pool was not asked about is; not where the profile was signed in
+    /// while the pool was asked, since it was refused on the sign-in before that one.
     pub fn name(&self) {
-        refused_on(&self.pool, &self.profile);
+        if sign_ins().get(&self.of).copied() == self.after {
+            refused_on(&self.of.0, &self.of.1);
+        }
     }
 }
 
@@ -205,6 +224,9 @@ fn refused_on(pool: &str, profile: &str) {
 
 /// **`profile` is signed in again on pool `pool`**: named no more, until it is refused again.
 pub fn signed_in(pool: &str, profile: &str) {
+    *sign_ins()
+        .entry((pool.to_owned(), profile.to_owned()))
+        .or_default() += 1;
     signed_out_of().remove(&(pool.to_owned(), profile.to_owned()));
     named_no_more(pool, profile);
 }

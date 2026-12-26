@@ -157,6 +157,20 @@ fn a_profile_the_person_signed_out_is_not_named_until_it_is_signed_in_again() {
     assert_eq!(named(pool, None), ["work"]);
 }
 
+/// #10688: a sign-in made while the pool was asked is newer than what it answered, so the refusal
+/// from before it names nothing.
+#[test]
+fn a_refusal_a_sign_in_came_after_is_not_named() {
+    let pool = "ended-overtaken";
+    let refusal = Refusal::of(pool.to_owned(), "work".to_owned());
+    signed_in(pool, "work");
+    refusal.name();
+    assert_eq!(named(pool, None), Vec::<String>::new());
+
+    Refusal::of(pool.to_owned(), "work".to_owned()).name();
+    assert_eq!(named(pool, None), ["work"], "one after it is");
+}
+
 /// An older version kept on a native SSH host drains as a Docker pool's older runner does.
 #[test]
 fn a_native_host_s_older_version_is_told_apart_too() {
@@ -196,4 +210,7 @@ fn a_native_host_s_older_version_is_told_apart_too() {
     sshhost::move_host_locked(config, &old, &new, &locked).unwrap();
     assert!(drains(config, Some(&old.reached())));
     assert!(!drains(config, Some(&new.reached())));
+    assert!(may_drain(config, "box", Some(&old.reached())));
+    assert!(!may_drain(config, "box", Some(&new.reached())));
+    assert!(may_drain(config, "box", None));
 }

@@ -2639,8 +2639,7 @@ fn is_signed_in_on(pool: &str, name: &str) -> bool {
 }
 
 /// Says on the tab of chat `session` of `held`'s project that `name`'s sign-in on pool `pool` left
-/// it on an older runner (#10687). On the event that puts a note on an open chat's tab, which is
-/// named for the first note it carried.
+/// it where it is (#10687), on the event that puts a note on an open chat's tab.
 fn tell_left_on_an_older_runner(held: &crate::planes::Held, session: u32, pool: &str, name: &str) {
     if let Some(app) = APP.get() {
         let plane = held.plane_id().clone();

@@ -8873,6 +8873,29 @@ fn a_chat_stopped_on_a_draining_runner_is_left_open_when_its_pool_is_signed_in_a
     assert!(chats.chat_at(session).is_some(), "its run goes on");
 }
 
+/// #10687: a restart a sign-in owed waits for the chat's next pause, and its pool may get a new
+/// runner meanwhile. It is not made then, and is owed no more; the chat is looked at again at its
+/// next refusal.
+#[test]
+fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
+    use purlis_core::state::Event;
+    let (mut chats, session, _config) = a_chat_on_a_draining_runner();
+    let moved_on = chats.pools_in.take();
+    its_harness_says(&chats, session, Event::StopFailure, true);
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
+    chats.pools_in = moved_on;
+
+    let refused = chats.restart(session, SIZE).expect_err("it is not made");
+
+    assert!(refused.contains("press Resume right away"), "{refused}");
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+    assert!(
+        its_harness_says(&chats, session, Event::StopFailure, true),
+        "its pool is asked again"
+    );
+}
+
 /// #10687: the same for one still working at the sign-in and refused only after it.
 #[test]
 fn a_chat_refused_on_a_draining_runner_after_its_pool_was_signed_in_is_left_open() {
