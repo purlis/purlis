@@ -1401,12 +1401,17 @@ old `.ui-list` class: `eslint.config.js` refuses both (`purlis/list-family`, an 
   `data-variant` `default` in the accent's fill or `danger`, `data-armed` once past its point)
   fills the side the row left bare, kept from a reader; nothing is drawn at rest. A row given
   `menu` as well keeps that menu, and a swipe on it runs nothing.
-- **A row one step in** (`level={2}` on a `ListRow`, #10100): a row that belongs to the row
-  above it (a task under the chat that started it) stands its mark under that row's words, on
-  the tree's guide (`tree.guide`) from that row's mark, which turns into each mark of the block
-  and ends at the last. A mark's width is the list's `--list-mark`, a slot's icon's unless its
-  marks are wider. A grid's row has no level a reader hears, so its `textValue` says what it is
-  ("Payment tests, Task").
+- **A list drawn as a tree** (`place` on a `ListRow`, from `placesOf` the levels of the rows drawn;
+  #10100, #9915): a row that belongs to a row above it (a task under the chat that started it) stands
+  its mark under that row's words, on the tree's guide (`tree.guide`) from that row's mark, which
+  turns into each mark of the block and ends at the last. Four steps are drawn at most, two at the
+  accessibility text sizes; past them a row keeps the last step and `RowDepth` says its level in
+  words. A mark's width is the list's `--list-mark`, a slot's icon's unless its marks are wider. A
+  grid's row has no level a reader hears, so its `textValue` says what it is ("Payment tests, Task,
+  level 2"). **What belongs to one row folds to one line under it** (`ListFoldLine`, `Fold.tsx`): a
+  row in that block with the tree's twist where the marks stand, how many it folds, and at its end
+  what its owner says of them; its owner draws the rows it unfolds, and holds what is folded.
+  `current` on a `touch` row draws it as a chosen one: the row the list is at.
 - **Drawn by its parts** (ADR 0103): the list is `data-scope="list" data-part="body"`, a row the
   family's root (`data-part="root"`, its `data-size`) with React Aria's state attributes, its
   slots and a group's `header` (`data-named` for a name from data: a day, a file). `ui/list/list.css`

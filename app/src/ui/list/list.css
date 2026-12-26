@@ -372,84 +372,176 @@
   padding-inline: var(--space-5);
 }
 
-/* **A row one step in** (`level={2}`, #10100: a task under the chat that started it): its mark
-   stands under the words of the row it belongs to, which is one mark and one gap in. The mark's
-   width is the list's `--list-mark`, a slot's icon's unless its marks are wider. A dense
-   list's rows stand in and keep apart by its smaller step, a finger's stand in by its larger. */
-[data-scope="list"][data-part="root"]:is([data-level], :has(+ [data-level="2"])) {
+/* **A list drawn as a tree** (`place`, #10100, #9915: a task under the chat that started it, its own
+   tasks under that): a row's mark stands under the words of the row it belongs to, which is one
+   mark and one gap in, four steps at most. The mark's width is the list's `--list-mark`, a slot's
+   icon's unless its marks are wider. A dense list's rows stand in and keep apart by its smaller
+   step, a finger's stand in by its larger. Its fold's line (`ListFoldLine`) stands as a row does. */
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level] {
   --list-pad: var(--space-4);
   --list-gap: var(--space-4);
+  --list-most: var(--list-steps, 4);
+  --list-in: calc(var(--list-mark) + var(--list-gap));
+  /* Where its mark ends, and a guide from it starts: a row's marks are at its middle. (The guides'
+     box reaches a hairline past the row.) */
+  --list-from: calc((100% - var(--space-1)) / 2 + var(--list-mark) / 2);
+  --list-turns-at: 50%;
+
+  position: relative;
 }
 
-[data-scope="list"][data-part="root"][data-size="sm"]:is([data-level], :has(+ [data-level="2"])) {
+/* Its step in, which its size's padding gives way to (every such row has its step). */
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level][data-step] {
+  padding-inline-start: calc(
+    var(--list-pad) + min(var(--list-step), var(--list-most)) * var(--list-in)
+  );
+}
+
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-size="sm"][data-level] {
   --list-pad: var(--space-3);
   --list-gap: var(--space-3);
 }
 
-[data-scope="list"][data-part="root"][data-size="touch"]:is(
-    [data-level],
-    :has(+ [data-level="2"])
-  ) {
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-size="touch"][data-level] {
   --list-pad: var(--space-5);
 }
 
-[data-scope="list"][data-part="root"][data-level="2"] {
-  padding-inline-start: calc(var(--list-pad) + var(--list-mark) + var(--list-gap));
+/* A finger's row has its mark beside its first line, so its guides start and turn there. */
+[data-scope="list"][data-part="root"][data-size="touch"][data-level] {
+  --list-turns-at: calc(var(--space-3) + var(--font-size-md) * var(--line-height-body) / 2);
+  --list-from: calc(var(--list-turns-at) + var(--list-mark) / 2);
 }
 
-/* **The guide** (#10100), the tree's line in the tree's colour (`tree.guide`): from under the mark
-   of a row with rows one step in, down through each of them, turning into each one's mark; the
-   last one's ends at its mark. It reaches into the hairline between rows, so a block's guide is
-   one line, and takes no pointer. Drawn on the row's own layer, so a press's wash, the chosen
-   row's wash and the keyboard's ring keep their places. */
-[data-scope="list"][data-part="root"]:not([data-level="2"]):has(+ [data-level="2"])::after,
-[data-scope="list"][data-part="root"][data-level="2"]::before,
-[data-scope="list"][data-part="root"][data-level="2"]::after {
+/* **The guides** (#10100), the tree's lines in the tree's colour (`tree.guide`): one down the whole
+   row for each step a later row still hangs on (`--list-line-…`), and one from under its own mark
+   where the next row belongs to it (`--list-leads`). They reach into the hairline between rows, so
+   each is one line, and take no pointer. Drawn on the row's own layer, so a press's wash, the
+   chosen row's wash and the keyboard's ring keep their places. */
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level]::before {
   content: "";
   position: absolute;
+  /* A pixel into the next row too, so a row's fraction of a pixel leaves no gap in a guide. */
+  inset-block: 0 calc(-1 * var(--space-1) - 1px);
   inset-inline-start: calc(var(--list-pad) + var(--list-mark) / 2);
-  border-inline-start: 1px solid var(--tree-guide);
+  inline-size: calc(4 * var(--list-in));
+  background-image:
+    linear-gradient(var(--tree-guide), var(--tree-guide)),
+    linear-gradient(var(--tree-guide), var(--tree-guide)),
+    linear-gradient(var(--tree-guide), var(--tree-guide)),
+    linear-gradient(var(--tree-guide), var(--tree-guide)),
+    linear-gradient(var(--tree-guide), var(--tree-guide));
+  background-repeat: no-repeat;
+  background-position:
+    0 0,
+    var(--list-in) 0,
+    calc(2 * var(--list-in)) 0,
+    calc(3 * var(--list-in)) 0,
+    calc(var(--list-step) * var(--list-in)) 100%;
+  background-size:
+    calc(var(--list-line-0, 0) * 1px) 100%,
+    calc(var(--list-line-1, 0) * 1px) 100%,
+    calc(var(--list-line-2, 0) * var(--list-wide, 1) * 1px) 100%,
+    calc(var(--list-line-3, 0) * var(--list-wide, 1) * 1px) 100%,
+    calc(var(--list-leads, 0) * var(--list-leads-on, 1) * 1px) calc(100% - var(--list-from));
   pointer-events: none;
 }
 
-[data-scope="list"][data-part="root"]:not([data-level="2"]):has(+ [data-level="2"])::after {
-  inset-block: calc(50% + var(--list-mark) / 2) calc(-1 * var(--space-1));
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level]:dir(rtl)::before {
+  transform: scaleX(-1);
 }
 
-/* Down the whole row, to the next row one step in. */
-[data-scope="list"][data-part="root"][data-level="2"]:has(+ [data-level="2"])::before {
-  inset-block: 0 calc(-1 * var(--space-1));
+/* The turn into its own mark: down to its mark's middle, then along to just short of the mark. */
+[data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level]:not(
+    [data-step="0"],
+    [data-deep]
+  )::after {
+  content: "";
+  position: absolute;
+  inset-block-start: 0;
+  inset-inline-start: calc(
+    var(--list-pad) + (var(--list-step) - 1) * var(--list-in) + var(--list-mark) / 2
+  );
+  block-size: var(--list-turns-at);
+  inline-size: calc(var(--list-mark) / 2 + var(--list-gap) - var(--space-1));
+  border-inline-start: 1px solid var(--tree-guide);
+  border-block-end: 1px solid var(--tree-guide);
+  border-end-start-radius: var(--radius-md);
+  pointer-events: none;
 }
 
-[data-scope="list"][data-part="root"][data-level="2"]:not(:has(+ [data-level="2"]))::before {
+/* **The line that folds what belongs to a row** (`ListFoldLine`, #9915): its twist in its block's
+   marks' column, its words where the names start, in the secondary tier, and its end at the
+   row's. */
+[data-scope="list"][data-part="run"][data-level] {
+  gap: 0 var(--list-gap);
+  color: var(--text-secondary);
+}
+
+[data-scope="list"][data-part="run"][data-level] [data-scope="tree"][data-part="twist"] {
+  inline-size: var(--list-mark);
+}
+
+/* A row's level in words, where its steps do not show it (`RowDepth`). */
+[data-depth="narrow"] {
   display: none;
 }
 
-/* The turn into its own mark: down to the row's middle, then along to just short of the mark. */
-[data-scope="list"][data-part="root"][data-level="2"]::after {
-  inset-block-start: 0;
-  block-size: 50%;
-  inline-size: calc(var(--list-mark) / 2 + var(--list-gap) - var(--space-1));
-  border-block-end: 1px solid var(--tree-guide);
-  border-end-start-radius: var(--radius-md);
+/* **At the accessibility text sizes two steps are drawn**, so a row's words keep their room, and
+   the end of a fold's line, and of a row that stands in, is on a line of its own under its words.
+   Told by how much text the list has room for, as its two-line names are. */
+@container finger-list (max-width: 13rem) {
+  [data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level] {
+    --list-steps: 2;
+    --list-wide: 0;
+  }
+
+  [data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level]:not(
+      [data-step="0"],
+      [data-step="1"]
+    ) {
+    --list-leads-on: 0;
+  }
+
+  [data-scope="list"]:is([data-part="root"], [data-part="run"])[data-level]:is(
+      [data-step="3"],
+      [data-step="4"]
+    )::after {
+    content: none;
+  }
+
+  [data-scope="list"][data-part="run"][data-level] [data-part="trail"] {
+    flex: 1 0 100%;
+    margin-inline-start: var(--list-in);
+  }
+
+  /* Its guide turns at its first line of two. */
+  [data-scope="list"][data-part="run"][data-level]:has([data-part="trail"]) {
+    --list-turns-at: calc(50% - var(--font-size-md) * var(--line-height-body) / 2);
+  }
+
+  [data-scope="list"][data-part="root"][data-size="touch"][data-level]:not([data-step="0"])
+    [data-part="trail"] {
+    grid-row: 2;
+    grid-column: 2;
+    justify-self: start;
+    margin-inline-start: 0;
+  }
+
+  [data-depth="narrow"] {
+    display: inline;
+  }
 }
 
-/* A finger's row has its mark beside its first line, so its guide turns there, not at its middle. */
-[data-scope="list"][data-part="root"][data-size="touch"]:is(
-    [data-level],
-    :has(+ [data-level="2"])
-  ) {
-  --list-mark-at: calc(var(--space-3) + var(--font-size-md) * var(--line-height-body) / 2);
+/* **The row a finger's list is at** (`current`, #9915: the chat you are in, in the list of its tasks),
+   drawn as a chosen one is: the wash, the words in the primary tier and an edge down its start. */
+[data-scope="list"][data-part="root"][data-size="touch"][aria-current] {
+  color: var(--text-primary);
+  background-color: var(--list-selected);
+  box-shadow: inset var(--focus-ring-width) 0 0 var(--list-selected-edge);
 }
 
-[data-scope="list"][data-part="root"][data-size="touch"]:not([data-level="2"]):has(
-    + [data-level="2"]
-  )::after {
-  inset-block-start: calc(var(--list-mark-at) + var(--list-mark) / 2);
-}
-
-[data-scope="list"][data-part="root"][data-size="touch"][data-level="2"]::after {
-  block-size: var(--list-mark-at);
+[data-scope="list"][data-part="root"][data-size="touch"][aria-current]:dir(rtl) {
+  box-shadow: inset calc(-1 * var(--focus-ring-width)) 0 0 var(--list-selected-edge);
 }
 
 /* **A row with actions a swipe runs** (`menuActions`, #10100, `RowSwipe.tsx`): the browser keeps the

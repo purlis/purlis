@@ -31,6 +31,7 @@ import {
   GROUPED_TODAY,
   STARTS,
   INSTALL,
+  NESTED,
   NOT_WHOLE,
   NOW,
   ORDER_PAGE,
@@ -497,6 +498,175 @@ describe("the Chats tab", () => {
     expect(
       row(/^Order page: Run this command/).querySelector('[data-scope="chat-mark"]'),
     ).toBeNull();
+  });
+});
+
+describe("a chat's whole tree", () => {
+  /** A list's rows by their names, each two spaces in for each level past the first. */
+  const treeOf = (list: HTMLElement) =>
+    within(list)
+      .getAllByRole("row")
+      .map((one) => {
+        const name = (one.getAttribute("aria-label") ?? "").split(/[,.]/)[0] ?? "";
+        return "  ".repeat(Number(one.getAttribute("data-level") ?? 1) - 1) + name;
+      });
+  const chats = () => screen.getByRole("grid", { name: "Chats" });
+  const sheet = () => screen.findByRole("dialog");
+  const heading = (name: string) => screen.findByRole("heading", { level: 2, name });
+  const FOLDED = [
+    "checkout",
+    "Order page",
+    "  Tax rounding",
+    "  Payment tests",
+    "    5 tasks under Payment tests",
+    "  Address form",
+    "    1 task under Address form",
+    "Cart totals",
+  ];
+
+  it("draws a chat and its tasks, and folds what is deeper into a line that counts all of it", async () => {
+    const { user } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    expect(treeOf(chats())).toEqual(FOLDED);
+    const line = row(/^5 tasks under Payment tests/);
+    expect(line).toHaveAccessibleName(
+      "5 tasks under Payment tests, 1 waiting on you, 1 failed, 2 working",
+    );
+    expect(line).toHaveTextContent("5 tasks");
+    expect(row(/^Order page/)).toHaveTextContent("Task waits");
+  });
+
+  it("unfolds one level at a press, in place, and keeps it when the home sends again", async () => {
+    const { user, show } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    await user.click(row(/^5 tasks under Payment tests/));
+    const once = [
+      "    5 tasks under Payment tests",
+      "    Card declines",
+      "      2 tasks under Card declines",
+      "    Refund totals",
+      "    Receipts in euro",
+    ];
+    const from = () => {
+      const rows = treeOf(chats());
+      return rows.slice(rows.indexOf(once[0]), rows.indexOf(once[0]) + once.length);
+    };
+    expect(from()).toEqual(once);
+    show({ ...NESTED, snapshot: { ...NESTED.snapshot, revision: 13 } });
+    await user.click(tab("Inbox"));
+    await user.click(tab("Chats"));
+    expect(from()).toEqual(once);
+    await user.click(row(/^5 tasks under Payment tests/));
+    expect(screen.queryByRole("row", { name: /^Card declines/ })).toBeNull();
+  });
+
+  it("says which workspace a task works in where it is not its chat's, and lists it once", async () => {
+    const { user } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("row", { name: /^receipts/ })).toBeNull();
+    await user.click(row(/^1 task under Address form/));
+    expect(row(/^Postcode lookup/)).toHaveTextContent("in receipts · Reading the cases.");
+  });
+
+  it("says how many tasks an open chat has, or whose task it is, and nothing on a chat alone", async () => {
+    const { user } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    await user.click(row(/^Order page/));
+    await heading("Order page");
+    expect(screen.getByRole("button", { name: /^9 tasks/ })).toHaveAccessibleName(
+      "9 tasks, 2 waiting on you, 1 failed, 4 working",
+    );
+    await user.click(button("Back to Chats"));
+    await user.click(row(/^Tax rounding/));
+    await heading("Tax rounding");
+    expect(button("In Order page")).toBeInTheDocument();
+    await user.click(button("Back to Chats"));
+    await user.click(row(/^Cart totals/));
+    await heading("Cart totals");
+    expect(screen.queryByRole("button", { name: /task|^In / })).toBeNull();
+  });
+
+  it("opens the whole tree from the top chat, unfolded to where you are, to your tasks and to what waits for you", async () => {
+    const { user } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    await user.click(row(/^Payment tests/));
+    await user.click(await screen.findByRole("button", { name: /^In Order page · 5 tasks below/ }));
+    const open = await sheet();
+    expect(open).toHaveAccessibleName("9 tasks in Order page");
+    expect(treeOf(within(open).getByRole("grid"))).toEqual([
+      "Order page",
+      "  Tax rounding",
+      "  Payment tests",
+      "    5 tasks under Payment tests",
+      "    Card declines",
+      "      2 tasks under Card declines",
+      "      Retry timing",
+      "        1 task under Retry timing",
+      "    Refund totals",
+      "    Receipts in euro",
+      "  Address form",
+      "    1 task under Address form",
+    ]);
+    const here = within(open).getByRole("row", { name: /^Payment tests/ });
+    expect(here).toHaveAttribute("aria-current", "page");
+    expect(here).toHaveTextContent("You are here");
+    await waitFor(() => expect(here).toHaveFocus());
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(
+      button("In Order page · 5 tasks below, 1 waiting on you, 1 failed, 2 working"),
+    ).toHaveFocus();
+  });
+
+  it("switches to the chat pressed in this one's place, so Back goes where it went before", async () => {
+    const { user } = phone({ shown: NESTED });
+    await user.click(tab("Chats"));
+    await user.click(row(/^Order page/));
+    for (const name of ["Retry timing", "Address form"]) {
+      await user.click(await screen.findByRole("button", { name: /tasks?/ }));
+      await user.click(within(await sheet()).getByRole("row", { name: new RegExp(`^${name}`) }));
+      const title = await heading(name);
+      await waitFor(() => expect(title).toHaveFocus());
+      expect(screen.queryByRole("dialog")).toBeNull();
+      expect(screen.getByRole("tab", { name: "Conversation" })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+    }
+    await user.click(button("Back to Chats"));
+    expect(screen.getByRole("heading", { level: 1, name: "Chats" })).toBeInTheDocument();
+  });
+
+  it("keeps the words not sent to each chat over a switch, and lets go of those that were sent", async () => {
+    const running: Shown = {
+      ...NESTED,
+      snapshot: {
+        ...NESTED.snapshot,
+        chats: NESTED.snapshot.chats.map((one) => ({ ...one, run: "r1", turn: "t1" })),
+      },
+    };
+    const sent = later<Acted>();
+    const { user } = phone({ shown: running, home: { act: () => sent.promise } });
+    const box = () => screen.getByRole("textbox", { name: "Message" });
+    const switchTo = async (name: RegExp) => {
+      await user.click(await screen.findByRole("button", { name: /tasks?|^In Order page/ }));
+      await user.click(within(await sheet()).getByRole("row", { name }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await user.click(tab("Chats"));
+    await user.click(row(/^Order page/));
+    await user.type(box(), "Round per line");
+    await switchTo(/^Tax rounding/);
+    expect(box()).toHaveValue("");
+    await user.type(box(), "Per order");
+    await switchTo(/^Order page/);
+    expect(box()).toHaveValue("Round per line");
+    await user.click(button("Send"));
+    await switchTo(/^Tax rounding/);
+    expect(box()).toHaveValue("Per order");
+    await act(async () => sent.settle({ class: "done", outcome: { done: {} } }));
+    await switchTo(/^Order page/);
+    expect(box()).toHaveValue("");
   });
 });
 

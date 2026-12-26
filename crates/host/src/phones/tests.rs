@@ -2832,6 +2832,13 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
     a_task_runs(&home).await;
     let long = "é".repeat(10_000);
     let mut said = the_chats_tab();
+    said.name = Some(long.clone());
+    said.chats = [CHAT, CHAT + 1]
+        .map(|chat| purlis_session_protocol::phones::ChatNamed {
+            chat,
+            name: long.clone(),
+        })
+        .into();
     for about in &mut said.about {
         about.workspace = Some(long.clone());
         about.workspace_name = Some(long.clone());
@@ -2848,6 +2855,8 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
     assert_eq!(snapshot.chats.len(), 2);
     for chat in &snapshot.chats {
         for name in [
+            &chat.name,
+            &chat.project_name,
             &chat.workspace_name,
             &chat.persona,
             &chat.harness,
@@ -2863,6 +2872,15 @@ async fn every_string_a_window_says_of_a_chat_is_clipped_before_a_phone_is_sent_
             "a filed name too long to be one is not sent, as a clipped one would name another"
         );
     }
+    let project = snapshot.projects[0]
+        .name
+        .as_deref()
+        .expect("a name clipped");
+    assert!(
+        project.len() <= MOST_ABOUT_NAME_BYTES,
+        "{} bytes",
+        project.len()
+    );
 }
 
 #[tokio::test(start_paused = true)]

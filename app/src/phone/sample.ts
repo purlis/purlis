@@ -10,6 +10,7 @@ import type {
   Acted,
   Ask,
   Changes,
+  Chat,
   Entry,
   EntryKind,
   Home,
@@ -267,6 +268,65 @@ export const TROUBLED: Shown = {
         line: "Running the price tests again.",
       },
       ...GROUPED.snapshot.chats,
+    ],
+  },
+};
+
+export const CARD_DECLINES = "01J9ZQ3V7K8M2N4P6R8T0V2X30";
+export const RETRY_TIMING = "01J9ZQ3V7K8M2N4P6R8T0V2X31";
+export const CLOCK = "01J9ZQ3V7K8M2N4P6R8T0V2X32";
+export const REFUNDS = "01J9ZQ3V7K8M2N4P6R8T0V2X33";
+export const EURO = "01J9ZQ3V7K8M2N4P6R8T0V2X34";
+export const ADDRESS = "01J9ZQ3V7K8M2N4P6R8T0V2X35";
+export const POSTCODE = "01J9ZQ3V7K8M2N4P6R8T0V2X36";
+
+/** One chat of `NESTED`: a task where it has a `parent`. */
+const nested = (
+  chat: string,
+  parent: string | undefined,
+  name: string,
+  chat_state: string,
+  ago: number,
+  line: string,
+  where = CHECKOUT,
+): Chat => ({
+  ...IN_SHOP,
+  ...where,
+  chat,
+  ...(parent === undefined ? {} : { parent }),
+  state: chat_state === "ended" ? "ended" : "running",
+  ...(chat_state === "ended" ? {} : { run: `run-of-${chat}` }),
+  name,
+  kind: parent === undefined ? "chat" : "task",
+  chat_state,
+  last: NOW - ago,
+  line,
+});
+
+/**
+ * **A chat whose tasks started tasks, five levels in** (the phone design's "The whole tree"): one
+ * that waits for you four levels in, one that failed, one done, and one that works in another
+ * workspace than its chat.
+ */
+export const NESTED: Shown = {
+  ...SHOWN,
+  snapshot: {
+    ...SHOWN.snapshot,
+    projects: [{ project: SHOP, name: "shop" }],
+    asks: [],
+    finished: [],
+    chats: [
+      nested(ORDER_PAGE, undefined, "Order page", "waiting", 120, "Waiting for three tasks."),
+      nested(TAX_ROUNDING, ORDER_PAGE, "Tax rounding", "needs", 60, "Asks how totals round."),
+      nested(PAYMENT_TESTS, ORDER_PAGE, "Payment tests", "waiting", 240, "Split into three tasks."),
+      nested(CARD_DECLINES, PAYMENT_TESTS, "Card declines", "working", 180, "Adding the cases."),
+      nested(RETRY_TIMING, CARD_DECLINES, "Retry timing", "needs", 300, "Asks to run the suite."),
+      nested(CLOCK, RETRY_TIMING, "Clock in tests", "working", 20, "Replacing the wall clock."),
+      nested(REFUNDS, PAYMENT_TESTS, "Refund totals", "failed", 720, "Two tests still fail."),
+      nested(EURO, PAYMENT_TESTS, "Receipts in euro", "ended", 1_200, "Receipts show euro."),
+      nested(ADDRESS, ORDER_PAGE, "Address form", "working", 30, "Checking every width."),
+      nested(POSTCODE, ADDRESS, "Postcode lookup", "working", 70, "Reading the cases.", RECEIPTS),
+      nested(CART_TOTALS, undefined, "Cart totals", "idle", 1_080, "The totals match now."),
     ],
   },
 };

@@ -86,6 +86,7 @@ import {
 } from "../menu/ContextMenu";
 import {
   heardIds,
+  placed,
   withoutPart,
   withPart,
   InOption,
@@ -105,6 +106,7 @@ import {
   movesWithinItsRow,
   movedInARadioGroup,
 } from "./rowKeys";
+import type { ListRowPlace } from "./place";
 import type { Tip } from "../tooltip/Tooltip";
 import { groupAtTop, tellsOnceAGroup, type GroupPlace } from "./groupAtTop";
 import { onAMac } from "../../mac";
@@ -935,11 +937,6 @@ function InPart({
 export const LIST_ROW_VARIANTS = ["row", "card"] as const;
 export type ListRowVariant = (typeof LIST_ROW_VARIANTS)[number];
 
-/** **How far in a row stands** (#10100): at the list's start, or one step in, under the row it
- *  belongs to. */
-export const LIST_ROW_LEVELS = [1, 2] as const;
-export type ListRowLevel = (typeof LIST_ROW_LEVELS)[number];
-
 export interface ListRowProps<T extends object> extends Omit<
   AriaGridListItemProps<T>,
   "className" | "style"
@@ -947,13 +944,13 @@ export interface ListRowProps<T extends object> extends Omit<
   /** A row of one line (the default), or a card (`ListCardRow`, #3669). */
   variant?: ListRowVariant;
   /**
-   * **One step in** (#10100): `2` for a row that belongs to the row above it, a task under the
-   * chat that started it. Its mark stands under the words of the row it belongs to, on a guide
-   * that runs down from that row's mark and turns into its own (`list.css`); the rows of one
-   * block follow each other. Its `textValue` says what it is ("Task"), since a grid's row has
-   * no level a reader hears.
+   * **Where it stands in a list drawn as a tree** (#10100, #9915), from `placesOf` the levels of
+   * all the rows drawn: a task under the chat that started it, a task of that task under it. Its
+   * mark stands under the words of the row it belongs to, on a guide that runs down from that
+   * row's mark and turns into its own (`list.css`). Its `textValue` says what it is ("Task, level
+   * 2"), since a grid's row has no level a reader hears.
    */
-  level?: ListRowLevel;
+  place?: ListRowPlace;
   /** Its context menu: a right-click, Shift+F10 or the menu key opens it. */
   menu?: RowMenu;
   /**
@@ -989,7 +986,7 @@ export interface ListRowProps<T extends object> extends Omit<
 export function ListRow<T extends object>({
   className,
   variant = "row",
-  level,
+  place,
   menu,
   menuActions,
   tip,
@@ -1009,17 +1006,18 @@ export function ListRow<T extends object>({
   const { heard, describedBy } = useRowHeard();
   const held = useContext(ListStateHeld);
   const render = useMemo(() => rowElement({ heard: describedBy, current }), [describedBy, current]);
+  const { style: stands, ...standing } = placed(place);
   return (
     <AriaGridListItem
       {...mergeProps(rest, own.handlers, tipped.hover, swipe.handlers)}
-      style={swipe.style === undefined ? style : { ...style, ...swipe.style }}
+      style={{ ...stands, ...style, ...swipe.style }}
       render={render}
       className={className}
       data-scope="list"
       data-part="root"
       data-variant={variant}
       data-size={size}
-      data-level={level}
+      {...standing}
     >
       {(state) => (
         <RowHeard.Provider value={heard}>

@@ -21,6 +21,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from "react";
+import { LIST_STEPS, type ListRowPlace } from "./place";
 
 /** The families a row belongs to. */
 export type RowFamily = "list" | "tree" | "table";
@@ -288,6 +289,45 @@ export function RowBelow({
     </span>
   );
 }
+
+/** By step: what says that its guide passes a row. */
+const LINES = ["--list-line-0", "--list-line-1", "--list-line-2", "--list-line-3"] as const;
+
+/** What a row at `place` carries, for `list.css` to draw it by: nothing for a row with none. */
+export function placed(place: ListRowPlace | undefined): {
+  "data-level"?: number;
+  "data-step"?: number;
+  "data-deep"?: "";
+  style?: CSSProperties;
+} {
+  if (place === undefined) return {};
+  const { level, through, leads } = place;
+  const step = Math.min(level - 1, LIST_STEPS);
+  const lines = Object.fromEntries(through.map((one) => [LINES[one], 1]));
+  return {
+    "data-level": level,
+    "data-step": step,
+    "data-deep": level - 1 > LIST_STEPS ? "" : undefined,
+    style: { "--list-step": step, ...lines, ...(leads && { "--list-leads": 1 }) } as CSSProperties,
+  };
+}
+
+/**
+ * **A row's level, said in words where its steps no longer show it** (#9915): "Level 6 · " at the
+ * start of the line under it. Past the last step drawn; at the accessibility text sizes, where two
+ * are drawn, past those (`list.css`). Kept from a reader, who hears the level in the row's name.
+ */
+export function RowDepth({ level, children }: { level: number; children: ReactNode }) {
+  if (level <= NARROW_STEPS + 1) return null;
+  return (
+    <span data-depth={level - 1 > LIST_STEPS ? "deep" : "narrow"} aria-hidden="true">
+      {children}
+    </span>
+  );
+}
+
+/** The steps drawn at the accessibility text sizes (`list.css`, `--list-most`). */
+const NARROW_STEPS = 2;
 
 /** **What a card row's summary says it in** (#3669): its description in the muted tier, or a
  *  reason in its place, in the waiting colour (it needs the person) or the quiet tier (it is
