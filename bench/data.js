@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798301263291,
+  "lastUpdate": 1798301902422,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88032,6 +88032,48 @@ window.BENCHMARK_DATA = {
             "value": 101.68093350000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.810, 101.146, 101.681, 102.261, 102.783 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "330f794d75bafe2a58915436f9a14baac60c00ab",
+          "message": "A chat that outlives its native host keeps its secrets, its forge route and its end (#10464, #10465, #10514, #10452, #10495, #10451) (#10559)\n\n* A session host started by hand on Linux says its chats end with it (#10452)\n\nIt names the installed service as what keeps them through a restart, and the docs for a machine reached over SSH say the same.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Settings says which older version still runs on a machine, and what it waits for (#10451)\n\nThe pool's card names each older version of purlis kept on a machine without Docker until its chats end, with how many the last look found. The line goes with the version.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that outlives its host keeps its secrets' tools and ends as it should (#10464, #10514, #10495)\n\n#10464: the host keeps what it composed a chat with, naming tools and vaults and holding no value, so the next one runs purlis secret exec for it, held to its confinement as it is now.\n\n#10514: a chat taken back that ended after its session says so to a window that links later, and closing one that could not be taken back deletes what it recorded of its turns.\n\n#10495: what is kept is sealed against writing and resizing, and a file without the seals is refused: its chat is ended and settled as a crash's.\n\nTogether, because they share the host's lines and its tests' doubles.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat that outlives its host has its forge route again (#10465)\n\nThe next host opens the route the chat had, the desktop's or its own, behind the socket, sentinel and certificate path the chat already holds. It is the same kind or none, for no more repos than before, and one that cannot be opened stays closed. A run's folders go with its chat.\n\nThe amendment to ADR 0068 covers this and the tickets before it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A reopened forge route is no wider than it was, and no wiring outlives its chat (#10465)\n\nFrom the review of the change:\n- A repo is the one the chat had by its forge's own id, and the branches protected as the chat started stay so.\n- A chat's wire folder is held with its route from its first host on, and a host sweeps routes on every start.\n- The note of who holds a folder is put in place whole, and read without following a link or past a pid.\n- No reader's words about what is kept of a route are logged, since they may quote its sentinel.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The pictures of a machine with an older version, as CI drew them (#10451)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A forge check's wiring goes with it too, and three tests say what they mean (#10465, #10464, #10452)\n\nA chat's wiring is known by its real folder, as its sandbox may spell the project's path another way.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T15:23:52Z",
+          "tree_id": "70754cf2ed2a820a30db035f0496979c6efde6c9",
+          "url": "https://github.com/purlis/purlis/commit/330f794d75bafe2a58915436f9a14baac60c00ab"
+        },
+        "date": 1798301878518,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.32888249999999997,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.317, 0.319, 0.329, 0.340, 0.342 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.7087815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.038, 16.225, 16.709, 16.762, 16.839 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.523656,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.826, 101.025, 101.524, 101.631, 101.915 ms"
           }
         ]
       }
