@@ -18,3 +18,8 @@
 #   id = "e2e/specs/thing.e2e.ts"               # wdio: the spec file, from app/
 #   ticket = 7001                               # the flake's ticket
 #   added = "2026-11-21"                        # the day it went in
+
+[[test]]
+id = "purlis-app runnercode::tests::faults::a_link_cut_part_way_links_again_and_the_next_send_lands_whole"
+ticket = 9875
+added = "2026-12-26"
