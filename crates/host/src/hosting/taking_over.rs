@@ -89,7 +89,8 @@ fn says(whole: &[u8]) -> u64 {
 }
 
 /// What a host holds of a program that only its start knew.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+// No `Debug`: it holds the chat's hook token, and its route's sentinel.
+#[derive(Clone, serde::Serialize, serde::Deserialize)]
 pub(super) struct Begun {
     pub(super) started: Started,
     /// Its hook token.
@@ -110,7 +111,7 @@ pub(super) struct InItsBranchFolder {
 }
 
 /// **Everything the next host needs to hold a program as this one does**, but its descriptors.
-#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[derive(serde::Serialize, serde::Deserialize)]
 struct Left {
     begun: Begun,
     /// The run it is in, where that is no longer the one it began.

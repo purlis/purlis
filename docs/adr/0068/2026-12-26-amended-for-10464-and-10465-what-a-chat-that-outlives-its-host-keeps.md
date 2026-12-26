@@ -20,7 +20,9 @@ D-10464-9). The rest of the amendment for #10269 stands.
    the chat is started again, which the host's log says, and its proxy still tunnels to no forge
    host. *D-10464-3.*
 4. **The host's own is never wider than it was.** It serves the repos the chat had that the host's
-   credential still names. With none there is no route. *D-10464-4.*
+   credential still names, each known by the forge's own id: one made since at the same path is
+   another repo. A branch protected as the chat started stays protected, besides those the project
+   protects now. With no repo left there is no route. *D-10464-4.*
 5. **The host's own gets a new certificate authority.** The last one's key was in the last host's
    memory alone. The chat's copy of the certificate is written over in place, and the programs it
    starts from then on trust the new one. *Rejected:* keeping the key with the rest. It would be
@@ -28,10 +30,14 @@ D-10464-9). The rest of the amendment for #10269 stands.
 6. **The desktop's is carried only to the window that started the chat**, by the name that window
    gives each of its links. While it has no link, `gh` and git are told the desktop is not reached.
    *D-10464-6.*
-7. **No folder of a route outlives its chat.** The folders keep their names, which a chat was given,
-   and those name the host that made them. So a host that takes a chat over notes itself in each,
-   and every sweep leaves a folder that a running process made or holds. A host that takes over
-   removes the rest. *D-10464-7.*
+7. **No folder of a route outlives its chat**, on a host it started on or one that took it over: a
+   chat's wiring, which only a sweep removed before, is held and removed with its route. The folders
+   keep their names, which a chat was given, and those name the host that made them. So a host that
+   takes a chat over notes itself in each, and every sweep leaves a folder that a running process
+   made or holds. A host that takes over removes the rest, and a chat that starts with a route
+   removes what is left in its project. A purlis that sweeps in the seconds between a crash of a
+   host and its next start can still take the folders of its chats, whose routes then stay closed.
+   *D-10464-7.*
 8. **What is kept is sealed as it is written** (#10495): nobody who holds it can change it, make it
    longer or shorter, or seal it further. The next host refuses one without all four seals, and that
    chat is ended and settled as a crash's. A host from before this kept its own unsealed, and its

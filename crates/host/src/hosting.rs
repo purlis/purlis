@@ -6622,13 +6622,11 @@ impl Hosting {
         }
         #[cfg(target_os = "linux")]
         self.let_go_of_what_nobody_took();
-        if !left.is_empty() {
-            let mut projects: Vec<&Path> =
-                left.iter().map(|one| one.project_path.as_path()).collect();
-            projects.sort_unstable();
-            projects.dedup();
-            self.inner.compose.sweeps_routes(&projects);
-        }
+        // Where nothing was left running too: a chat that had ended may have had its route held still.
+        let mut projects: Vec<&Path> = left.iter().map(|one| one.project_path.as_path()).collect();
+        projects.sort_unstable();
+        projects.dedup();
+        self.inner.compose.sweeps_routes(&projects);
         if settled > 0 {
             host_record.write_again();
             crate::say(&format!(

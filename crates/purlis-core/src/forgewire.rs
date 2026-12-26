@@ -619,21 +619,41 @@ const HELD_BY: &str = "held-by";
 /// Notes that this process holds the run's folder at `folder` from now on, so no sweep takes it for
 /// a gone one's ([`held_by_a_running`]).
 pub fn note_held(folder: &Path) -> io::Result<()> {
-    let at = folder.join(HELD_BY);
-    // Made new each time: never written through a link.
-    match std::fs::remove_file(&at) {
+    // Made new and then put in its place, so it is never written through a link, and a sweep finds
+    // the last host's note or this one's.
+    let new = folder.join(format!("{HELD_BY}.new"));
+    match std::fs::remove_file(&new) {
         Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
         _ => {}
     }
-    write_new(&at, &std::process::id().to_string(), 0o600)
+    write_new(&new, &std::process::id().to_string(), 0o600)?;
+    std::fs::rename(&new, folder.join(HELD_BY))
 }
 
-/// Whether [`note_held`] noted a process that `may_run` on `folder`.
+/// Whether [`note_held`] noted a process that `may_run` on `folder`, a real folder.
 pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool) -> bool {
-    std::fs::read_to_string(folder.join(HELD_BY))
-        .ok()
-        .and_then(|pid| pid.trim().parse().ok())
-        .is_some_and(|pid| pid == std::process::id() || may_run(pid))
+    pid_noted_at(&folder.join(HELD_BY)).is_some_and(|pid| pid == std::process::id() || may_run(pid))
+}
+
+/// The pid the file at `at` says: a file of its own and never what a link names, opened without
+/// waiting for a writer, and read no further than a pid goes.
+fn pid_noted_at(at: &Path) -> Option<u32> {
+    use std::io::Read as _;
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        let flags = rustix::fs::OFlags::NOFOLLOW | rustix::fs::OFlags::NONBLOCK;
+        options.custom_flags(flags.bits().cast_signed());
+    }
+    let file = options.open(at).ok()?;
+    if !file.metadata().ok()?.is_file() {
+        return None;
+    }
+    let mut pid = String::new();
+    file.take(16).read_to_string(&mut pid).ok()?;
+    pid.trim().parse().ok()
 }
 
 /// The pid a run's folder in the forge route's root ([`route_root`]) says made it, where `name` is
@@ -668,13 +688,14 @@ pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
             continue;
         };
         let path = entry.path();
-        if pid == std::process::id() || may_run(pid) || held_by_a_running(&path, may_run) {
+        if pid == std::process::id() || may_run(pid) {
             continue;
         }
         let Ok(found) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        if found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine {
+        let is_a_run = found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine;
+        if is_a_run && !held_by_a_running(&path, may_run) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }

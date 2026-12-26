@@ -1095,13 +1095,12 @@ fn sweep_folder(root: &Path, within: &Path, one: &str, many: &str) -> usize {
         let Some(pid) = route_maker(&entry.file_name().to_string_lossy()) else {
             continue;
         };
-        if pid == std::process::id()
-            || crate::process::alive(pid)
-            || crate::forgewire::held_by_a_running(&entry.path(), &crate::process::alive)
-        {
+        if pid == std::process::id() || crate::process::alive(pid) {
             continue;
         }
-        if !entry.file_type().is_ok_and(|kind| kind.is_dir()) {
+        if !entry.file_type().is_ok_and(|kind| kind.is_dir())
+            || crate::forgewire::held_by_a_running(&entry.path(), &crate::process::alive)
+        {
             continue;
         }
         if std::fs::remove_dir_all(entry.path()).is_ok() {

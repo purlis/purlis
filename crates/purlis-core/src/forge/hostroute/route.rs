@@ -71,12 +71,16 @@ pub struct HostRoute {
     repos: Vec<Had>,
 }
 
-/// A repo a route serves, by where it is on its forge.
+/// A repo a route serves: which one it is, and the branches no push of its chat may touch.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Had {
     host: String,
     port: u16,
     path: String,
+    /// The forge's own id of it, so one made since at the same path is not taken for it.
+    id: Option<u64>,
+    github: bool,
+    protected: Vec<String>,
 }
 
 impl Had {
@@ -85,7 +89,29 @@ impl Had {
             host: repo.host().to_owned(),
             port: repo.port(),
             path: repo.path().to_owned(),
+            id: repo.forge_id(),
+            github: repo.kind() == crate::forge::proxy::Kind::GitHub,
+            protected: repo
+                .protected_branches
+                .iter()
+                .chain([&repo.default_branch])
+                .cloned()
+                .collect(),
         }
+    }
+
+    /// `repo` as its chat may have it from here: only where it is this one, and then with the
+    /// branches protected as its chat started protected still, besides those that are now.
+    fn again(&self, repo: AllowedRepo) -> Option<AllowedRepo> {
+        let now = Self::of(&repo);
+        let is_this = self.id.is_some()
+            && (&now.host, now.port, &now.path, now.id, now.github)
+                == (&self.host, self.port, &self.path, self.id, self.github);
+        let mut protected: Vec<&str> = now.protected.iter().map(String::as_str).collect();
+        protected.extend(self.protected.iter().map(String::as_str));
+        protected.sort_unstable();
+        protected.dedup();
+        is_this.then(|| repo.with_protected_branches(&protected))
     }
 }
 
@@ -157,7 +183,10 @@ impl HostRoute {
         let held = credential::status_of(run.config_root, run.project)?;
         let mut repos = allowed(&held, run.root);
         if let Some(was) = &was {
-            repos.retain(|repo| was.repos.contains(&Had::of(repo)));
+            repos = repos
+                .into_iter()
+                .filter_map(|repo| was.repos.iter().find_map(|had| had.again(repo.clone())))
+                .collect();
         }
         // No repo on a forge an administrator pinned, as on the desktop.
         repos.retain(|repo| pinned_forge(pin.as_ref(), repo.host(), repo.port()).is_none());
@@ -373,3 +402,6 @@ struct Record {
     project: String,
     chat: String,
 }
+
+#[cfg(test)]
+mod tests;

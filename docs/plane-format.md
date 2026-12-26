@@ -6548,7 +6548,7 @@ set = { PURLIS_HARNESS = "codex" }
   **A runner's host that takes over a chat the last one left** (#10465; ADR 0068 as amended
   2026-12-26) adds `held-by`, its own pid in decimal, `0600`: a sweep leaves a folder that a running
   process made or holds. That host writes the chat's copy of its certificate, `ca.pem`, again in
-  place, and removes the folder as the chat ends.
+  place. A runner's host removes the folder as the chat ends.
 - **Written by:** `crates/purlis-core/src/forgewire.rs` (`compose`), where the `forge-wiring`
   feature is on, which it is by default (ADR 0128 D3c, "One login", slices B and K). **Under the app's state,
   which every chat is denied writing**, never in the chat's own temporary folder: `bin/` goes

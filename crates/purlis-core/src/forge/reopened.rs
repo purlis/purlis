@@ -26,7 +26,7 @@ use std::any::Any;
 use std::io::{self, Write as _};
 use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use purlis_session_protocol::forge::{Forwarded, Opens};
 use serde::{Deserialize, Serialize};
@@ -50,6 +50,21 @@ pub struct Kept {
     /// The chat's wire folder, where its copy of the certificate is.
     wire: Option<PathBuf>,
     route: Of,
+    /// `wire` again, for what removes it with the chat ([`Self::wire_folder`]).
+    #[serde(skip)]
+    made: Arc<OnceLock<PathBuf>>,
+}
+
+/// **A chat's wire folder, removed when this is dropped**: held from its start beside its route,
+/// before the folder is made.
+pub struct WireFolder(Arc<OnceLock<PathBuf>>);
+
+impl Drop for WireFolder {
+    fn drop(&mut self) {
+        if let Some(folder) = self.0.get() {
+            let _ = std::fs::remove_dir_all(folder);
+        }
+    }
 }
 
 /// Whose route it is.
@@ -93,17 +108,28 @@ impl Kept {
             socket: inputs.gh_socket.clone(),
             wire: None,
             route,
+            made: Arc::default(),
         }
     }
 
-    /// With the wire folder the chat's environment `env` names, once its line is composed.
+    /// What removes the chat's wire folder with it, for its host to hold.
+    pub fn wire_folder(&self) -> WireFolder {
+        WireFolder(Arc::clone(&self.made))
+    }
+
+    /// With the wire folder the chat's environment `env` names, once its line is composed: one
+    /// purlis made for a chat of the project at `root`, whatever else a variable there says.
     #[must_use]
-    pub fn wired_by(mut self, env: &[(String, String)]) -> Self {
+    pub fn wired_by(mut self, env: &[(String, String)], root: &Path) -> Self {
         self.wire = env
             .iter()
-            .find(|(name, _)| name == forgewire::GLAB_CA_ENV)
-            .and_then(|(_, ca)| Path::new(ca).parent())
+            .filter(|(name, _)| name == forgewire::GLAB_CA_ENV)
+            .filter_map(|(_, ca)| Path::new(ca).parent())
+            .find(|folder| is_a_wire_folder_of(folder, root))
             .map(Path::to_path_buf);
+        if let Some(folder) = &self.wire {
+            let _ = self.made.set(folder.clone());
+        }
         self
     }
 
@@ -111,6 +137,15 @@ impl Kept {
     pub fn to_value(&self) -> Option<serde_json::Value> {
         serde_json::to_value(self).ok()
     }
+}
+
+/// Whether `folder` is, by its path, one purlis makes for a chat of the project at `root`.
+fn is_a_wire_folder_of(folder: &Path, root: &Path) -> bool {
+    folder.parent() == Some(forgewire::wire_folder(root).as_path())
+        && folder
+            .file_name()
+            .and_then(|name| name.to_str())
+            .is_some_and(forgewire::is_a_wire_folder)
 }
 
 /// A chat whose route is opened again.
@@ -220,10 +255,13 @@ pub fn open_with(
         _folders: Folders(Vec::new()),
     };
     let opened = (|| -> Result<Reopened, String> {
-        let kept = Kept::deserialize(kept).map_err(|why| why.to_string())?;
-        if kept.by != env!("CARGO_PKG_VERSION") {
+        // Its version first, and never serde's own words: they quote what they could not read, which
+        // may be the sentinel.
+        if kept.get("by").and_then(|by| by.as_str()) != Some(env!("CARGO_PKG_VERSION")) {
             return Err("another version of purlis wrote what is kept of it".to_owned());
         }
+        let kept =
+            Kept::deserialize(kept).map_err(|_| "what is kept of it does not read back whole")?;
         // Held from here, whether its route opens or not.
         held._folders.0 = taken_over(&kept, &again)?;
         let (route, reopened) = match kept.route {
@@ -312,9 +350,7 @@ fn taken_over(kept: &Kept, again: &Again<'_>) -> Result<Vec<PathBuf>, String> {
     };
     let taken = take(&kept.dir).and_then(|()| match &kept.wire {
         Some(wire) => {
-            let within = forgewire::wire_folder(again.root);
-            let is_a_chats = named(wire).is_some_and(|name| forgewire::is_a_wire_folder(&name));
-            if wire.parent() != Some(within.as_path()) || !is_a_chats {
+            if !is_a_wire_folder_of(wire, again.root) {
                 return Err(not_its_own(wire));
             }
             crate::contain::no_link_on_the_way(again.root, wire).map_err(|why| why.to_string())?;

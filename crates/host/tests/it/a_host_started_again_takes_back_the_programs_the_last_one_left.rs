@@ -995,6 +995,18 @@ async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
     assert_eq!(asked[1], "sweeps 1, held false");
 }
 
+/// Its last host may have been killed with an ended chat's route held still, and names none of it.
+#[tokio::test]
+async fn what_routes_left_is_swept_where_no_program_was_left() {
+    let service = Service::new();
+    drop(service.host());
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+    assert_eq!(*next.routes.asked.lock().unwrap(), ["sweeps 0, held false"]);
+}
+
 /// #10464: what its project's channel holds of a chat is the next host's channel's too, but only of
 /// one whose confinement stands again, which is what its asks are held to.
 #[tokio::test]

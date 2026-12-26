@@ -123,7 +123,10 @@ impl Machine {
             .find(|(name, _)| name == "GLAB_CA_CERT")
             .map(|(_, at)| PathBuf::from(at))
             .unwrap();
-        let kept = kept.wired_by(&wiring.env).to_value().unwrap();
+        let kept = kept
+            .wired_by(&wiring.env, &self.project)
+            .to_value()
+            .unwrap();
         // A killed host removes nothing: its folder is put back as it was, with a socket nobody
         // answers on.
         let dir = inputs.gh_socket.parent().unwrap().to_path_buf();
@@ -319,6 +322,70 @@ fn a_desktops_route_no_window_can_carry_stays_closed() {
     assert_eq!(machine.folders(), 0);
 }
 
+/// A repo deleted and made again at the same path is another one, which it never had.
+#[test]
+fn on_the_hosts_own_token_it_has_no_other_repo_at_the_path_of_its_own() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let chat = machine.a_chat_on_its_own_route();
+    // The forge's id of it is by its place here, so it has another now.
+    machine.holds_a_credential_for(&["acme/other", "acme/app"]);
+
+    let (_held, opened) = machine.takes_back(&chat, None);
+
+    assert!(opened.is_err());
+    assert!(UnixStream::connect(&chat.socket).is_err());
+}
+
+/// Its host's log says why a route stays closed, and the sentinel is in what is kept of it.
+#[test]
+fn why_it_stays_closed_never_says_what_the_chat_proves_itself_with() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let mut chat = machine.a_chat_on_its_own_route();
+    // Kept where something else is read: what a reader names as it refuses it.
+    let sentinel = chat.sentinel.clone();
+    chat.kept["route"]["Host"]["repos"] = serde_json::json!(sentinel);
+
+    let (_held, opened) = machine.takes_back(&chat, None);
+
+    let why = opened.err().unwrap();
+    assert!(!why.contains(&sentinel), "it says the sentinel");
+}
+
+/// The first host's too, where no restart ever comes: and nothing another variable names goes.
+#[test]
+fn the_wire_folder_of_a_chat_goes_with_it_from_its_first_host_on() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let mine = machine.project.join("mine");
+    std::fs::create_dir(&mine).unwrap();
+    let (doors, inputs) = purlis_core::forge::forwarding::route_for(
+        &a_desktops_route(),
+        no_window(),
+        &machine.routes,
+        "/usr/bin/purlis".into(),
+    )
+    .unwrap();
+    let kept = Kept::of_desktop(&a_desktops_route(), &inputs);
+    let held = (doors, kept.wire_folder());
+    let wiring = forgewire::compose(&inputs.route(EGRESS.to_owned()), &machine.project).unwrap();
+    let mut env = vec![(
+        "GLAB_CA_CERT".to_owned(),
+        mine.join("ca.pem").to_str().unwrap().to_owned(),
+    )];
+    env.extend(wiring.env);
+    let _kept = kept.wired_by(&env, &machine.project);
+    assert_eq!(machine.folders(), 2);
+
+    drop(held);
+
+    assert_eq!(machine.folders(), 0);
+    assert!(mine.exists());
+}
+
 /// What is kept is sealed, and still names only what purlis makes in the places it makes it.
 #[test]
 fn what_is_kept_removes_no_folder_that_is_not_a_routes() {
@@ -378,4 +445,29 @@ fn what_an_ended_chats_route_left_is_swept_and_a_held_ones_is_not() {
 
     assert!(left.iter().all(|at| !at.exists()), "{left:?}");
     assert!(held.iter().all(|at| at.exists()), "{held:?}");
+}
+
+/// A project's own files are read as it is opened, so a note there is never followed elsewhere.
+#[test]
+fn a_note_that_is_a_link_holds_no_folder() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let mut gone = purlis_core::forklock::spawn(&mut std::process::Command::new("true")).unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let note = machine.project.join("note");
+    std::fs::write(&note, std::process::id().to_string()).unwrap();
+    let left = [
+        machine.routes.join(format!("{pid}-0a0b0c0d")),
+        forgewire::wire_folder(&machine.project).join(format!("chat-{pid}-0a0b0c0d")),
+    ];
+    for at in &left {
+        std::fs::create_dir_all(at).unwrap();
+        std::os::unix::fs::symlink(&note, at.join("held-by")).unwrap();
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project]);
+
+    assert!(left.iter().all(|at| !at.exists()), "{left:?}");
+    assert!(note.exists());
 }

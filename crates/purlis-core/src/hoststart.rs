@@ -1081,11 +1081,14 @@ fn forge_route(
     beside: &dyn Beside,
 ) -> Option<(crate::forgewire::Inputs, crate::forge::reopened::Kept)> {
     if sandboxed {
+        // What a killed host's ended chats left here: the next one is not told of their projects.
+        crate::sandbox::tunnel::sweep_wiring(starting.root);
         match own_route(starting, beside) {
             Ok(Some((route, inputs))) => {
                 let desktop = starting.start.forge.as_ref();
                 let kept = crate::forge::reopened::Kept::of_host(&route, &inputs, desktop);
                 beside.hold(Box::new(route));
+                beside.hold(Box::new(kept.wire_folder()));
                 return Some((inputs, kept));
             }
             Ok(None) => {}
@@ -1150,6 +1153,7 @@ fn forwarded_route(
         Ok((doors, inputs)) => {
             beside.hold(Box::new(doors));
             let kept = crate::forge::reopened::Kept::of_desktop(forwarded, &inputs);
+            beside.hold(Box::new(kept.wire_folder()));
             Some((inputs, kept))
         }
         Err(why) => {
@@ -1649,7 +1653,7 @@ pub fn compose_ready(
     };
     // Its wire folder is made with its line, so what a next host opens its route by is whole now.
     #[cfg(unix)]
-    if let Some(kept) = route_kept.and_then(|kept| kept.wired_by(&wrapped).to_value()) {
+    if let Some(kept) = route_kept.and_then(|kept| kept.wired_by(&wrapped, root).to_value()) {
         beside.keeps_its_route(kept);
     }
     // Settings too long for one word of a command line go through a file of their own (SK-9).
