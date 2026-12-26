@@ -886,7 +886,8 @@ case "$1 $2" in
 'info --format') case "$*" in *.ID*) echo engine-a ;;
   *) echo '["name=seccomp,profile=builtin","name=cgroupns"]' ;; esac ;;
 'volume inspect') echo "[{\"Name\":\"$last\",\"Driver\":\"local\",\"Options\":null,\"Labels\":null,\"CreatedAt\":\"2026-12-25T00:00:00Z\"}]" ;;
-'exec '*) case "$*" in *--pair*) cat > /dev/null; cat 'AT/paired' ;; *) exit 1 ;; esac ;;
+'exec '*) case "$*" in *--pair*) cat > /dev/null; cat 'AT/paired' ;;
+  *--version*) cat 'AT/version' 2> /dev/null || exit 1 ;; *) exit 1 ;; esac ;;
 esac
 exit 0
 "#;
@@ -1001,6 +1002,47 @@ fn a_pool_moved_to_a_teams_own_image_keeps_its_sign_ins() {
     assert_eq!(kept[0].made.runner.image().as_str(), TEAMS);
     assert!(log.contains("-copy "), "its sign-ins were carried: {log}");
     assert!(kept[0].sign_in_again.is_empty(), "{kept:?}");
+}
+
+/// **The line that signs a profile out in a shell ends the Notice that asks to sign it in again**
+/// (#10438), once it is ready, and only of that profile.
+#[cfg(unix)]
+#[test]
+fn a_sign_out_line_ends_the_notice_to_sign_in_again() {
+    use crate::poolchange::{Changing, Told};
+    // An image of this test's own: a runner's version is kept by its container and its image.
+    const OWN: &str = "registry.example.com/team/runner@sha256:0f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a69780f1e2d3c4b5a6978";
+    let config = tempfile::tempdir().unwrap();
+    let pool = "sign-out-line";
+    let machine = a_machine_that_makes_a_runner_of(config.path(), pool, OWN, 1024);
+    let changing =
+        Changing::begin(&machine.config, pool, PoolImageKind::Runner, Told::Row).unwrap();
+    own_image_on(
+        &machine,
+        pool,
+        &teams_image(OWN).unwrap(),
+        &changing,
+        &|_| Ok(0),
+        &|_| Ok(Vec::new()),
+        &|_| Ok(None),
+    )
+    .unwrap();
+    crate::poolprofiles::a_profile_kept_in(config.path(), "claude");
+    for name in ["claude", "spare"] {
+        crate::signinsended::refused_on(pool, name);
+    }
+    let named = || crate::signinsended::on([(pool, None)]).remove(pool);
+    let engine = config.path().join("docker.sock");
+    let line = || crate::poolprofiles::sign_out_line_on(&machine, &engine, pool, "claude");
+
+    line().expect_err("no line for a runner whose version cannot be read");
+    assert_eq!(named().unwrap(), ["claude", "spare"], "no line was ready");
+
+    let ours = format!("purlis {}\n", crate::runnerlinks::desktop_version());
+    std::fs::write(config.path().join("version"), ours).unwrap();
+    let line = line().unwrap();
+    assert!(line.contains("sign-out"), "{line}");
+    assert_eq!(named().unwrap(), ["spare"]);
 }
 
 /// **A sign-in is never on two runners** (#4055, ADR 0095): while a chat runs on the old runner, a

@@ -64,7 +64,7 @@ pub fn no_planted_locks(home: &Path) {
 
 /// Whether the folder `lock` holds something, or keeps purlis from seeing whether it does, as no
 /// renewal's own does. One let go of since it was found holds nothing.
-fn holds_something(lock: &Path) -> bool {
+pub(super) fn holds_something(lock: &Path) -> bool {
     match std::fs::read_dir(lock) {
         Ok(mut held) => held.next().is_some(),
         Err(why) => why.kind() != io::ErrorKind::NotFound,
