@@ -2288,8 +2288,7 @@ fn a_host_that_reads_no_words_is_replied_only_that_the_ask_is_alive() {
             Arc::new(move |replied| replies.lock().unwrap().push(replied))
         };
         window.hear(LINK, 1, serde_json::from_value(asked).unwrap(), reply);
-        let replies = replies.lock().unwrap().clone();
-        replies
+        replies.lock().unwrap().clone()
     };
     let answer = || Replied::Answer(Answer::Ticket { ticket: "t".into() });
 
