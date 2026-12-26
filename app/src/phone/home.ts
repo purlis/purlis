@@ -3,7 +3,8 @@
 
 /**
  * **What the phone layout is drawn from, and all it may ask for** (#9763, ADR 0135): the home's
- * snapshot, whether the computer is reached, the acts of the client protocol, and four reads.
+ * snapshot, whether the computer is reached, the acts of the client protocol, four reads, and the
+ * two things it follows, a chat's screen and its conversation.
  * The stories and the demo stand sample data in (`sample.ts`); the link to a home does later.
  *
  * - **The protocol's shapes are written as the wire writes them** (`crates/client-protocol`,
@@ -22,6 +23,8 @@
  * - **A chat's terminal screen is watched, never typed into** (protocol 1.6, #9918): the home
  *   sends it whole, as masked text, each time it moves while it is open here ({@link ScreenSaid}).
  *   A screen the home could not mask takes the place of the one before it.
+ * - **A chat's conversation is followed** where the home does that (protocol 1.8, #10351;
+ *   `docs/phone-follow.md`): each entry is sent as it is said or changes ({@link FollowSaid}).
  */
 import type { ChangeMark, FileDiff, GitHunk } from "../bindings";
 
@@ -167,6 +170,9 @@ export interface Shown {
   reached: boolean;
   /** The answers this phone keeps for a day, oldest first, where it keeps any. */
   answers?: KeptAnswer[];
+  /** Goes up each time the home says that every conversation kept here, but the one followed, is
+   *  let go of: it learned a value to mask, or this phone was away too long to know. */
+  forgotten?: number;
 }
 
 /** The answer kept for `ask` as it is shown now, where there is one: the one still waiting, or
@@ -321,7 +327,8 @@ export type EntryKind =
         text: string;
         /** `other` is someone a later home names: the message is still drawn. */
         by: "phone" | "purlis" | "other";
-        act?: number;
+        /** The id of the act of a phone that sent it (protocol 1.8). */
+        action?: string;
         /** Whether a turn has begun since it was sent. */
         state: "waiting" | "delivered";
       };
@@ -344,6 +351,15 @@ export interface Entry {
   /** The turn it was heard in, from 1. Not the turn a message names. */
   turn?: number;
   kind: EntryKind;
+  /** `at`, in milliseconds (protocol 1.8). */
+  at_ms?: number;
+}
+
+/** **How far a phone has a conversation** (protocol 1.8): a life of what the home holds, and how
+ *  many changes of it. Counts of two epochs say nothing of each other. */
+export interface ChatCursor {
+  epoch: string;
+  count: number;
 }
 
 /** **A page of a chat's conversation** (protocol 1.5, #10104), as `talk.ts` reads it. */
@@ -354,7 +370,21 @@ export interface Conversation {
   earlier?: number;
   /** Whether the home still holds the run's first entry. */
   from_start: boolean;
+  /** What it was taken at (protocol 1.8). */
+  cursor?: ChatCursor;
 }
+
+/** **What a followed conversation says** (protocol 1.8): the newest page, in place of everything
+ *  held; each entry that is new or changed, whole; that it is on the computer alone, where nothing
+ *  held may stay; that it can't be followed and is read by page; that the chat's run is over; or
+ *  that this phone lost its pairing. Nothing follows the last three. */
+export type FollowSaid =
+  | ({ is: "start"; cursor: ChatCursor } & Omit<Conversation, "cursor">)
+  | { is: "moved"; cursor: ChatCursor; entries: Entry[] }
+  | { is: "withheld" }
+  | { is: "refused" }
+  | { is: "gone" }
+  | { is: "ended" };
 
 /** **A chat's terminal screen, as it is now** (protocol 1.6, #9918): whole, in place of the one
  *  before it. */
@@ -395,6 +425,14 @@ export interface Home {
   changes: (chat: string) => Promise<Read<Changes>>;
   /** A page of a chat's conversation, the newest where none is named (protocol 1.5). */
   conversation: (chat: string, page?: PageOf) => Promise<Read<Conversation>>;
+  /** Follows a chat's conversation, from `since` where some of it is held, until what it answers is
+   *  called, over every link this phone makes. It says nothing before it has answered. None where
+   *  a conversation is only read by page. */
+  follow?: (
+    chat: string,
+    since: ChatCursor | undefined,
+    told: (said: FollowSaid) => void,
+  ) => () => void;
   /** Watches a chat's terminal screen until what it answers is called. It only shows: nothing
    *  here types into a terminal. */
   screen: (chat: string, told: (said: ScreenSaid) => void) => () => void;
@@ -420,9 +458,16 @@ export interface Snoozed {
   until?: number;
 }
 
+/** The asks of a snapshot, told apart by their marks ({@link byMark}). */
+export interface ByMark {
+  waiting: Ask[];
+  snoozed: Snoozed[];
+}
+
 /** **The asks that wait, and those snoozed on any client**, each in the order they are read. A
- *  snooze whose time has come is over, whatever the snapshot still holds. */
-export function byMark({ asks, marks, now }: Snapshot): { waiting: Ask[]; snoozed: Snoozed[] } {
+ *  snooze whose time has come by `now`, the home's clock, is over, whatever the snapshot still
+ *  holds. */
+export function byMark({ asks, marks }: Snapshot, now: number): ByMark {
   const waiting: Ask[] = [];
   const snoozed: Snoozed[] = [];
   for (const ask of inOrder(asks)) {

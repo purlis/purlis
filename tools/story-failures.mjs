@@ -11,7 +11,8 @@
 //   stack does not repeat the message, as Chromium's does, so a report that keeps only the
 //   stack (Vitest's JSON one) loses why a story failed in WebKit;
 //   It also names each story that takes no picture (`screenshot: false`), whose baselines
-//   `tools/story-baselines.mjs` then calls obsolete;
+//   `tools/story-baselines.mjs` then calls obsolete, and each story file and cell the shard was
+//   given to run, which that tool's `check` holds to once each across the shards (#10491);
 // - run as a script, it reads those reports and prints one annotation per story that failed,
 //   those that stop the baselines being drawn first, a story whose picture alone failed once a
 //   browser with its cells, and no more than the 10 GitHub shows a step, the last saying how
@@ -530,6 +531,18 @@ export function cellOfTest(test, module) {
  *  file or a suite, those outside any, whether the run failed, and the stories that take no
  *  picture. */
 export default class StoryFailures {
+  /** Each story file and cell this shard was given to run (#10491), as Vitest cut its shard:
+   *  the specifications themselves, since a module can be handed over under another cell's
+   *  project once it has run (`cellOfTest`). */
+  given = [];
+
+  onTestRunStart(specifications) {
+    this.given = specifications.map(({ moduleId, project }) => ({
+      file: relative(project.config.root, moduleId).split("\\").join("/"),
+      cell: cellOf(project.name),
+    }));
+  }
+
   onTestRunEnd(testModules, unhandledErrors = [], reason) {
     const failures = testModules.flatMap((module) =>
       [...module.children.allTests("failed")].map((test) => ({
@@ -581,7 +594,18 @@ export default class StoryFailures {
     }
     writeFileSync(
       to,
-      JSON.stringify({ failed, failures, errors, unpictured }, null, 2),
+      JSON.stringify(
+        {
+          failed,
+          failures,
+          errors,
+          unpictured,
+          given: this.given,
+          attempt: Number(process.env.GITHUB_RUN_ATTEMPT) || 1,
+        },
+        null,
+        2,
+      ),
     );
   }
 }

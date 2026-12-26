@@ -109,6 +109,58 @@ fn a_proposal_is_held_only_where_it_applies_to_the_file_as_it_is() {
     assert_eq!(held.every().len(), 1);
 }
 
+/// #10506: a chat that proposes `[merge_lineage]` gets a proposal the person applies, and once
+/// they applied and committed it, one row that waits for their Accept. No step accepts it.
+#[test]
+fn a_proposed_merge_lineage_reaches_a_waiting_row_and_no_acceptance() {
+    let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
+    let (_dir, root) = project();
+    git(&root, &["init", "-q"]);
+    git(&root, &["add", "purlis.toml"]);
+    git(&root, &["commit", "-q", "-m", "p"]);
+    let waiting =
+        || crate::policypress::state_of_standing(purlis_core::enforcement::standing(&root)).waiting;
+    let accepted_none = || {
+        !purlis_core::enforcement::accepted(&root).merge_lineage()
+            && !matches!(
+                purlis_core::sandbox::local::policy_accepted_record(&root),
+                purlis_core::sandbox::local::PolicyAccepted::Held(_)
+            )
+    };
+    let any = "[plane]\n[merge_lineage]\nreach = \"any\"\n";
+    let whole = Change::Whole {
+        content: any.to_owned(),
+    };
+    let held = Proposals::default();
+    asked_in(&root, &held, &ask(3, base_of(Some(b"[plane]\n")), whole), 1).expect("held");
+    // Proposed: the person's to apply, and nothing written.
+    let proposals = held.every();
+    assert_eq!(proposals.len(), 1);
+    assert_eq!(manifest(&root), "[plane]\n");
+    assert_eq!(waiting(), []);
+    assert!(accepted_none());
+
+    // Applied by the person, not committed: nothing waits yet.
+    apply_in(
+        &root,
+        &proposals[0],
+        None,
+        &|_| Ok(()),
+        &Mutex::new(()),
+        From::Row,
+    )
+    .expect("applied");
+    assert_eq!(manifest(&root), any);
+    assert_eq!(waiting(), []);
+
+    // Committed: one row waits, and nothing is accepted.
+    git(&root, &["commit", "-q", "-a", "-m", "any step"]);
+    let rows = waiting();
+    assert_eq!(rows.len(), 1, "{rows:?}");
+    assert_eq!(rows[0].family, "merge_lineage");
+    assert!(accepted_none());
+}
+
 /// PC-14: policy's "off" holds none.
 #[test]
 fn policy_off_holds_no_proposal() {

@@ -72,8 +72,13 @@ fn keep(held: &Held, chat: u32, kind: Kind, cut: bool) {
     });
 }
 
+/// The time an entry is kept at, in milliseconds since 1970.
 fn now() -> u64 {
-    crate::sandboxing::now_secs()
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| {
+            u64::try_from(since.as_millis()).unwrap_or(u64::MAX)
+        })
 }
 
 /// **What chat `output.chat`'s own run put out, or began on**, as the board judged the line.
@@ -124,14 +129,19 @@ pub(crate) fn heard(held: &Held, output: &TurnOutput) {
 }
 
 /// **Keeps `text`, which the person sent chat `chat` from a phone**, for the chat's hook to read
-/// and in the record as waiting: the number the ledger keeps it under, and what takes it back
+/// and in the record as waiting, by the phone's `action` where it named one: the number the ledger keeps it under, and what takes it back
 /// from the record.
 ///
 /// **In one hold of the ledger**, so no hook reads what is not in the record yet, and nothing
 /// takes back the one and leaves the other.
-pub(crate) fn from_a_phone(held: &Held, chat: u32, text: String) -> (u32, Option<Sent>) {
+pub(crate) fn from_a_phone(
+    held: &Held,
+    chat: u32,
+    text: String,
+    action: Option<String>,
+) -> (u32, Option<Sent>) {
     let run = held.chats().run_of(chat);
-    let message = Masked::sent(text.clone(), SentBy::Phone);
+    let message = Masked::sent(text.clone(), SentBy::Phone, action);
     let mut ledger = held.tasks().ledger();
     let number = ledger.from_a_phone(chat, text);
     let mut sent = None;
@@ -188,7 +198,7 @@ pub(crate) fn read_from_person(held: &Held, chat: u32) -> Vec<PersonSaid> {
 /// typed, so the turn it begins finds it. Answers what takes it back.
 pub(crate) fn sent(held: &Held, chat: u32, line: &str) -> Option<Sent> {
     let run = held.chats().run_of(chat)?;
-    let message = Masked::sent(line.to_owned(), SentBy::Purlis);
+    let message = Masked::sent(line.to_owned(), SentBy::Purlis, None);
     let mut entry = None;
     held.tasks().ledger().keep_turns(|turns| {
         entry = turns.sent(chat, &run, now(), message, None);

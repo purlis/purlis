@@ -675,3 +675,10 @@ test("take still refuses a picture that is not a baseline when the rest match", 
   assert.throws(() => take(drawn, app), /not a baseline/, "a link");
   assert.equal(existsSync(join(app, at(2))), false, "a link");
 });
+
+test("the module loads on its own: the labelled job checks out no other file (stories-baselines.yml)", () => {
+  const source = readFileSync(new URL("./story-baselines.mjs", import.meta.url), "utf8");
+  const loaded = [...source.matchAll(/^(?:import|\} from)\b.*"([^"]+)";$/gm)].map((found) => found[1]);
+  assert.ok(loaded.includes("node:fs"), "the pattern reads this file's imports");
+  assert.deepEqual(loaded.filter((from) => !from.startsWith("node:")), []);
+});

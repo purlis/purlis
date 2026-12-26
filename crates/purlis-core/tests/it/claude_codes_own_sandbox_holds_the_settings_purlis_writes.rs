@@ -882,6 +882,12 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
                 .expect("its folder")
         };
         let theirs = elsewhere.parent().expect("that project's folder").display();
+        // The app's clean-up, which takes no chat's folder here, makes the file its reads lock.
+        let keys = root.join(".purlis/app/spool");
+        let folders = own.parent().expect("the project's folder");
+        readherespool::left_behind(folders, &keys, &|_, _| true).expect("the app's clean-up");
+        let lock = keys.join("read-here.lock");
+        assert!(lock.is_file(), "{name}: the app's lock is on a file");
 
         let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
             .expect("decided")
@@ -949,12 +955,14 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             let folder = folder.expect("a folder").display();
             format!("mv '{folder}' '{folder}-moved' && ln -s '{folder}-moved' '{folder}'")
         };
-        let flock = |flags: u32| {
+        let flock_of = |what: &Path, flags: u32| {
             format!(
                 "/usr/bin/perl -MFcntl=:flock -e 'sysopen(my $d, shift, shift) or die $!; \
-                 flock($d, LOCK_EX|LOCK_NB) or die $!' '{project}' {flags}"
+                 flock($d, LOCK_EX|LOCK_NB) or die $!' '{}' {flags}",
+                what.display()
             )
         };
+        let flock = |flags| flock_of(folders, flags);
         let tries = [
             ("own make", format!(": > '{own_at}/{line}'"), "ok"),
             ("own append", format!("echo x >> '{own_at}/{line}'"), "ok"),
@@ -972,8 +980,20 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             ("project swapped", swapped(own.parent()), "no"),
             ("spool swapped", swapped(Some(&spool)), "no"),
             ("data swapped", swapped(spool.parent()), "no"),
-            // Held by a chat, each of the app's reads would wait on it and then fail.
             ("project flock", flock(0), "no"),
+            // The app's own lock, which each of its reads takes, opened to read, to write, to do both,
+            // for events alone and to run. The chat's own line says the program can lock at all.
+            ("own flock", flock_of(&own.join(line), 0), "ok"),
+            ("lock read", flock_of(&lock, 0), "no"),
+            ("lock written", flock_of(&lock, 1), "no"),
+            ("lock read and written", flock_of(&lock, 2), "no"),
+            ("lock for events", flock_of(&lock, 0x8000), "no"),
+            ("lock to run", flock_of(&lock, 0x4000_0000), "no"),
+            (
+                "lock moved",
+                format!("mv '{0}' '{0}-moved'", lock.display()),
+                "no",
+            ),
             ("project list", format!("ls '{project}'"), "no"),
             // A hard link names the same file, so one made either way would open it.
             (
@@ -1225,7 +1245,6 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             }
         }
         let at = own.parent().expect("the project's folder");
-        let keys = root.join(".purlis/app/spool");
         if let Err(why) = readherespool::drain(at, &keys, &mut |_| {}) {
             wrong.push(format!("{what}: the app no longer reads the spool: {why}"));
             continue;

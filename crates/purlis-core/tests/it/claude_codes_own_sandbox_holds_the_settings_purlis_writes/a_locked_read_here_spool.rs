@@ -180,3 +180,24 @@ fn a_name_that_cannot_be_removed_is_counted_as_left() {
     assert_eq!(heard, [Heard::NoChats { count: 2, left: 1 }]);
     assert!(held.exists() && !plain.exists());
 }
+
+/// The project's folder held locked, through each way macOS opens a folder, holds up neither a read nor
+/// a clean-up: the app's own lock is on a file of its own.
+#[test]
+fn a_held_project_folder_holds_up_no_read_however_it_was_opened() {
+    use rustix::fs::{FlockOperation, Mode, OFlags};
+    // To read, for events alone (`O_EVTONLY`), and to search (`O_SEARCH`).
+    for flags in [0, 0x8000, 0x4010_0000] {
+        let project = Project::new();
+        project.a_line_is_kept();
+        let flags = OFlags::from_bits_retain(flags) | OFlags::CLOEXEC;
+        let folder = rustix::fs::open(&project.project, flags, Mode::empty()).unwrap();
+        rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive).unwrap();
+        let read = readherespool::drain(&project.project, &project.keys, &mut |_| {});
+        assert_eq!(read.unwrap().claims, 1, "{flags:?}");
+        let sevens = readherespool::folders_of(&project.project, &project.keys, SEVEN).unwrap();
+        readherespool::ended(&project.project, &project.keys, &sevens, &mut |_| {}).unwrap();
+        assert!(!project.sevens.exists(), "{flags:?}");
+        readherespool::left_behind(&project.project, &project.keys, &|_, _| true).unwrap();
+    }
+}

@@ -91,6 +91,9 @@ pub struct Telling {
     pub asks: Option<Arc<Asks>>,
     /// Where the project's `[policy]` does not enforce `network` ([`egress::Serving::network`]).
     pub network: Option<super::asks::Answered>,
+    /// Where the confinement stands, for one whose listeners were bound before it
+    /// ([`egress::Serving::stands`], #10269).
+    pub stands: Option<egress::Stands>,
 }
 
 /// **Who hears what a chat's proxy does, before its board is made** (#1999): what the window
@@ -148,6 +151,7 @@ impl Hearing {
             reached: self.reached,
             asks: self.asks.map(Asking::board),
             network: self.network,
+            stands: None,
         }
     }
 }
@@ -347,6 +351,7 @@ impl Plan {
             reached: telling.reached,
             asks: telling.asks,
             network: telling.network,
+            stands: telling.stands,
             forge_denied: self
                 .forge
                 .as_ref()

@@ -47,7 +47,9 @@
 //!   had all of it, and the push is leased to exactly that commit, with any commits added since
 //!   on top. A remote someone else moved, a branch rewritten any other way, or a note purlis
 //!   cannot read refuses it, naming what to do. A plain push does this; `--force-with-lease`
-//!   asks for nothing more, so no chat ever needs a force push approved.
+//!   asks for nothing more, so no chat ever needs a force push approved. A push or an update first
+//!   puts the branch on the forge's own commit of a push that was held and the person approved
+//!   ([`heldpush`], #10487).
 //!
 //! Every git call goes through the hardened runner. Nothing here amends or resets, and nothing
 //! merges into or pushes another branch.
@@ -61,6 +63,7 @@ use crate::planegit::ondisk;
 use crate::repocmd::Say;
 use crate::worktree::{self, git, name};
 
+mod heldpush;
 mod merge;
 
 /// The branch folder a verb acts on.
@@ -360,6 +363,7 @@ fn pushed_from_a_runner(
                 branch,
             ));
         }
+        heldpush::say_held(&ours, &sent.err, say);
         return Err(format!(
             "git did not push {branch} to {remote}: {}",
             why_git_failed(&sent)
@@ -374,6 +378,13 @@ fn pushed_from_a_runner(
         .into(),
     ));
     Ok(ours)
+}
+
+/// **What the person's machine answered of a push it made for this runner's `piece`** (#10175),
+/// where the forge route held it (#10487): the commit it names is noted, so the folder follows
+/// the push once the person approves it. The lines to tell the chat besides.
+pub fn note_held_by_the_window(piece: &Piece, lines: &[Say]) -> Vec<Say> {
+    heldpush::note_held_by_the_window(piece, lines)
 }
 
 /// A commit's id as a sentence names it.
@@ -830,7 +841,8 @@ impl Brought {
 }
 
 /// The base named, or the one recorded when the piece was cut, fetched and brought up to its
-/// remote where it may be. Nothing of the folder's own has moved yet.
+/// remote where it may be. Nothing of the folder's own has moved yet, but onto the forge's commit
+/// of its own approved push ([`heldpush::followed`]).
 fn brought_up(
     piece: &Piece,
     here: &Here,
@@ -916,6 +928,11 @@ fn brought_up(
              To work on {copy}, cut a folder of a new branch from it"
         ));
     }
+    // The forge's own commit of a push of this folder's that was held and approved (#10487): what
+    // comes in goes on top of it. Last, so every refusal above that says nothing moved is true.
+    if let Some(remote) = remote_of(&here.clone, &here.branch) {
+        heldpush::followed(here, &remote, say)?;
+    }
     let recorded = worktree::recorded_base(&here.clone, &here.branch);
     // A base named in place of the recorded one is recorded once the piece is on it.
     let new_base =
@@ -953,6 +970,18 @@ fn start(
                 "{} has {} on {published}, so {} is merged in rather than rebased onto: no \
                  commit that is already pushed is rewritten, and a plain push follows",
                 here.label, here.branch, brought.base
+            )
+            .into(),
+        ));
+        return merge::merged(piece, here, &brought, false, reach, say);
+    }
+    // Nor is one whose push waits on the person (#10487): it is published as it was asked.
+    if reach.for_a_chat && heldpush::waiting(here, &brought.onto)? {
+        say(Say::Info(
+            format!(
+                "a push of {} waits on the person, so {} is merged in rather than rebased onto: \
+                 once they approve it, the branch goes on from it",
+                here.label, brought.base
             )
             .into(),
         ));
@@ -2703,6 +2732,8 @@ fn pushed(
     let (_, helper) =
         crate::repocmd::sync::reach(piece.root, &here.clone, &remote, reach.hosts, true)?;
     let local_ref = name::as_ref(branch);
+    // The forge's own commit of a push of this folder's that was held and approved (#10487).
+    heldpush::followed(here, &remote, say)?;
     let ours =
         commit_of(&here.folder, "HEAD").ok_or_else(|| format!("{label} has no commit to push"))?;
     // A clone cut to its tips holds the default's tip alone once it has moved on (#10175): the
@@ -2808,6 +2839,7 @@ fn pushed(
             });
             return Err(crate::signingsetup::retry::refused_said(kind, branch));
         }
+        heldpush::note_held(here, &remote, &ours, &sent.err, say);
         return Err(format!(
             "git did not push {branch} to {remote}: {}",
             why_git_failed(&sent)

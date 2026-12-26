@@ -2788,7 +2788,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     }
     // Under EVERY spelling of the config home, there or not (RN-5): which one is the home
     // is decided by which is there, so a chat that could make `purlis/` beside `charter/`
-    // would be writing the approvals charter reads next.
+    // would be writing the approvals charter reads next. The whole folder, so the records in it
+    // that say what a chat may do are denied with it, and none needs a line of its own:
+    // `forge-created-branches.jsonl` and `vouches.jsonl`, each held by a test in
+    // `a_chat_owns_only_a_branch_it_cut.rs`.
     if let Some(config_root) = config_root {
         let a_runner = machine.is_a_runner();
         for home in crate::machine::dirs_spelled(&config_root) {
@@ -6311,6 +6314,7 @@ impl Applied {
                     reached,
                     asks,
                     network: None,
+                    stands: None,
                 })
             })
             .transpose()
@@ -6366,6 +6370,7 @@ impl Applied {
                     reached,
                     asks: None,
                     network: None,
+                    stands: None,
                 },
             )
         }
@@ -6493,16 +6498,49 @@ impl Drop for Elsewhere {
 #[derive(Debug)]
 enum Folder {
     Own(tempfile::TempDir),
+    /// Made by a session host before this one, whose chat runs on here (#10269): removed as this
+    /// ends, as one made here is.
+    TakenOver(TakenOver),
     Theirs(PathBuf),
+}
+
+/// A folder this process did not make and removes.
+#[derive(Debug)]
+struct TakenOver(PathBuf);
+
+impl TakenOver {
+    /// The folder at `path`, where it is one still: never a link put there since.
+    fn at(path: PathBuf) -> std::io::Result<Self> {
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            Ok(Self(path))
+        } else {
+            Err(std::io::Error::other(format!(
+                "{} is not the folder this chat was given",
+                path.display()
+            )))
+        }
+    }
+}
+
+impl Drop for TakenOver {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Folder {
     fn path(&self) -> &Path {
         match self {
             Self::Own(dir) => dir.path(),
-            Self::Theirs(path) => path,
+            Self::TakenOver(TakenOver(path)) | Self::Theirs(path) => path,
         }
     }
+}
+
+/// The folders the chat `serving` is for has already, where a session host before this one
+/// started it.
+fn folders_it_has(serving: &egress::Serving) -> Option<egress::Folders> {
+    serving.stands.as_ref()?.folders.clone()
 }
 
 /// **A chat's board of live asks, as the window answers it** (#1666): [`asks::Asks`] beside a
@@ -6744,6 +6782,9 @@ impl Confinement {
 
     /// A proxy serving `serving` on a pair of ports of its own (#1664), and a new temp directory.
     pub fn serving(serving: egress::Serving) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let asks = serving.asks.clone();
         let proxy = egress::Proxy::serving(serving)?;
         let tmp = chattmp::Place::this().make()?;
@@ -6762,6 +6803,28 @@ impl Confinement {
             asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
             ssh,
             routed: None,
+            kept: None,
+            serving: None,
+        })
+    }
+
+    /// **A confinement whose chat runs already** (#10269), started by a session host before this
+    /// one: a proxy on the listeners it was given, and the `folders` it has. Nothing is written
+    /// in them: the chat may have put anything there since, and its ssh route names the port its
+    /// proxy still answers on. Refused where one of them is gone.
+    fn standing(serving: egress::Serving, folders: egress::Folders) -> std::io::Result<Self> {
+        let taken = |path: Option<PathBuf>| -> std::io::Result<Option<Folder>> {
+            path.map(|path| TakenOver::at(path).map(Folder::TakenOver))
+                .transpose()
+        };
+        let asks = serving.asks.clone();
+        let proxy = egress::Proxy::serving(serving)?;
+        Ok(Self {
+            proxy: Proxied::Here(Box::new(proxy)),
+            tmp: taken(folders.tmp)?,
+            asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
+            ssh: folders.ssh.map(tunnel::SshRoute::at),
+            routed: taken(folders.routed)?,
             kept: None,
             serving: None,
         })
@@ -6795,6 +6858,9 @@ impl Confinement {
     /// ends (#1667). Where it cannot be written, ssh reaches nothing, as before, and it is
     /// logged.
     pub fn proxy_only_routed(serving: egress::Serving, within: &Path) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let mut confinement = Self::proxy_only(serving)?;
         // The folder is kept where the route in it is not written: the file Claude Code reads
         // before each command goes there all the same ([`Applied::claude_env_folder`], #7935).

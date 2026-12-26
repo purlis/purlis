@@ -38,6 +38,11 @@ rustix = { version = "1", features = ["fs", "process"] }
 # (`Session::edits_lines`). Already in this workspace's lockfile.
 libc = "0.2"
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# A program another process started, by its pidfd and its terminal's descriptor
+# (`session/taking_over.rs`): whether it has ended (`poll`), and the terminal's size and modes.
+rustix = { version = "1", features = ["event", "termios"] }
+
 [features]
 # `forklock::held_as_a_fork_holds_it`, for a test of another crate that asks what waits for a
 # fork. Only tests turn it on.

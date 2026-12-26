@@ -123,7 +123,7 @@ fn a_secret_purlis_handed_out_is_masked_in_every_entry_it_is_kept_in() {
         Kind::Sent {
             text: format!("try {value}"),
             by: SentBy::Phone,
-            act: Some(3),
+            action: Some("act-3".to_owned()),
             state: Delivery::Waiting,
         },
     );
@@ -297,7 +297,13 @@ fn what_is_heard_of_a_chat_after_it_closed_is_ignored() {
 fn purlis_s_line_waits_until_a_turn_begins_and_a_phone_s_message_until_the_hook_reads_it() {
     let mut turns = Turns::default();
     for (by, number) in [(SentBy::Purlis, None), (SentBy::Phone, Some(1))] {
-        turns.sent(7, RUN, 1, Masked::sent("go on".to_owned(), by), number);
+        turns.sent(
+            7,
+            RUN,
+            1,
+            Masked::sent("go on".to_owned(), by, None),
+            number,
+        );
     }
     let states = |turns: &Turns| -> Vec<Delivery> {
         kinds(turns)
@@ -320,7 +326,7 @@ fn only_the_message_the_hook_read_is_delivered() {
     // The first was taken back from the hook, and the record has not let go of it yet.
     let mut turns = Turns::default();
     for (text, number) in [("first", 1), ("second", 2)] {
-        let message = Masked::sent(text.to_owned(), SentBy::Phone);
+        let message = Masked::sent(text.to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number));
     }
     turns.phone_read(7, &[2]);
@@ -514,7 +520,7 @@ fn no_entry_moves_a_run_or_changes_what_the_ledger_answers() {
             Kind::Sent {
                 text: "go on".to_owned(),
                 by: SentBy::Phone,
-                act: Some(1),
+                action: Some("act-1".to_owned()),
                 state: Delivery::Waiting,
             },
         ),
@@ -1091,7 +1097,7 @@ fn no_debug_print_of_the_record_shows_its_words() {
         Kind::Sent {
             text: words.to_owned(),
             by: SentBy::Phone,
-            act: Some(1),
+            action: Some("act-1".to_owned()),
             state: Delivery::Waiting,
         },
         Kind::Asked {
@@ -1160,7 +1166,10 @@ fn the_ledger_reaches_the_turn_record_only_to_keep_read_and_forget_it() {
             reached.push(within.unwrap_or("outside any function"));
         }
     }
-    assert_eq!(reached, ["keep_turns", "read_turns", "forget"]);
+    assert_eq!(
+        reached,
+        ["keep_turns", "read_turns", "follow_turns", "forget"]
+    );
     assert!(
         !source.contains("pub turns"),
         "the turn record is a field others reach"
@@ -1421,7 +1430,7 @@ fn a_text_a_hook_cut_is_withheld_where_a_value_could_run_past_its_end() {
 fn a_message_that_never_reached_the_chat_is_not_kept_as_sent() {
     let mut turns = Turns::default();
     let sent = |turns: &mut Turns, text: &str, number: u32| {
-        let message = Masked::sent(text.to_owned(), SentBy::Phone);
+        let message = Masked::sent(text.to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number)).expect("kept")
     };
     sent(&mut turns, "first", 1);
@@ -1441,7 +1450,7 @@ fn a_message_that_never_reached_the_chat_is_not_kept_as_sent() {
 fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
     // Another turn began while it waited, and it was then taken back unread.
     let mut turns = Turns::default();
-    let message = Masked::sent("go on".to_owned(), SentBy::Phone);
+    let message = Masked::sent("go on".to_owned(), SentBy::Phone, None);
     let id = turns.sent(7, RUN, 1, message, Some(1)).expect("kept");
     turns.turn_began(7, RUN);
     let [Kind::Sent { state, .. }] = &kinds(&turns)[..] else {
@@ -1461,7 +1470,7 @@ fn a_phone_s_message_no_turn_read_goes_once_a_later_line_is_not_taken() {
     let mut ledger = Ledger::default();
     let number = ledger.from_a_phone(7, "go on".to_owned());
     ledger.keep_turns(|turns| {
-        let message = Masked::sent("go on".to_owned(), SentBy::Phone);
+        let message = Masked::sent("go on".to_owned(), SentBy::Phone, None);
         turns.sent(7, RUN, 1, message, Some(number));
     });
     ledger.line_typed(7);
@@ -1827,4 +1836,790 @@ fn an_entry_cut_before_a_value_was_remembered_while_its_page_was_masked_is_withh
 
     assert!(matches!(same.entries[0].kind, Kind::Answered { .. }));
     assert_eq!(moved.entries[0].kind, Kind::Withheld);
+}
+
+/// What a reader holds of chat 7's run, as a phone that follows it does: its entries by their ids,
+/// and its cursor.
+#[derive(Default)]
+struct Reader {
+    held: std::collections::BTreeMap<u64, Entry>,
+    cursor: Option<Cursor>,
+    /// The oldest entry of the page it last started from: it holds all from there on, and of those
+    /// before it only what changed since.
+    from: u64,
+}
+
+impl Reader {
+    /// Reads on from its cursor, as though `generation` were what is remembered, and says whether it
+    /// had to start again.
+    fn reads(&mut self, turns: &mut Turns, generation: u64) -> bool {
+        let mut taken = turns
+            .take_followed_under(7, RUN, self.cursor.as_ref(), generation)
+            .expect("the run's ring");
+        // What the test's process really remembers may have moved, and `generation` not.
+        taken.taken = taken.taken.unread();
+        let until = Instant::now() + std::time::Duration::from_secs(60);
+        let Batch::Whole(Followed { starts, read }) = taken.masked_under(|| generation, until)
+        else {
+            panic!("nothing was learned, and there was time");
+        };
+        if starts {
+            self.held.clear();
+            self.from = read.entries.first().map_or(0, |entry| entry.id);
+        }
+        for entry in read.entries {
+            self.held.insert(entry.id, entry);
+        }
+        self.cursor = Some(read.cursor);
+        starts
+    }
+}
+
+/// The kind of what a phone's message `text` is kept as, sent by the action `action`.
+fn from_a_phone(text: &str, action: &str) -> Masked {
+    Masked::sent(text.to_owned(), SentBy::Phone, Some(action.to_owned()))
+}
+
+fn an_ask(ask: &str) -> Masked {
+    Masked::of(Kind::Ask {
+        ask: ask.to_owned(),
+        title: "May it?".to_owned(),
+        outcome: None,
+    })
+}
+
+fn a_task_of(chat: u32) -> Kind {
+    Kind::Task {
+        chat,
+        name: "A task".to_owned(),
+        ended: None,
+    }
+}
+
+fn a_task_that_ended(outcome: &str) -> Masked {
+    Masked::task_ended(TaskEnded {
+        outcome: outcome.to_owned(),
+        says: None,
+    })
+}
+
+#[test]
+fn every_path_that_changes_an_entry_moves_the_count() {
+    type Change = fn(&mut Turns);
+    let changes: [(&str, Change); 14] = [
+        ("an entry is kept", |turns| {
+            turns.keeps(7, RUN, 1, answered("a"));
+        }),
+        ("a prompt", |turns| turns.prompted(7, RUN, 1, asks("go"))),
+        ("a phone's message", |turns| {
+            turns.sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4));
+        }),
+        ("the hook reads it", |turns| turns.phone_read(7, &[4])),
+        ("purlis's own line", |turns| {
+            let line = Masked::sent("a line".to_owned(), SentBy::Purlis, None);
+            turns.sent(7, RUN, 1, line, None);
+        }),
+        ("a turn takes it", |turns| turns.turn_began(7, RUN)),
+        ("an ask", |turns| {
+            turns.asked(7, RUN, 1, "a1", an_ask("a1"));
+        }),
+        ("the ask ends", |turns| {
+            turns.ask_ended(7, "a1", &Masked::ask_ended("Allow"));
+        }),
+        ("another ask", |turns| {
+            turns.asked(7, RUN, 1, "a2", an_ask("a2"));
+        }),
+        ("it no longer waits", |turns| {
+            turns.asks_no_longer_wait(|_, _| false, &Masked::ask_ended("no longer waiting"));
+        }),
+        ("a task", |turns| turns.keeps(7, RUN, 1, a_task_of(9))),
+        ("the task is started again", |turns| {
+            turns.task_followed(9, 10);
+        }),
+        ("the task ends", |turns| {
+            turns.task_ended(7, 10, &a_task_that_ended("done"));
+        }),
+        ("a level-3 tool call", |turns| {
+            turns.hears(7, RUN, 1, &whole(a_tool_call("Read a file")));
+        }),
+    ];
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("first"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    for (what, change) in changes {
+        let before = turns.rings[&7].count;
+        change(&mut turns);
+        assert_eq!(turns.rings[&7].count, before + 1, "{what}");
+        assert!(!reader.reads(&mut turns, 1), "{what} starts again");
+        let whole = turns.read(7, RUN).expect("the run's ring");
+        assert_eq!(
+            reader.held.values().cloned().collect::<Vec<_>>(),
+            whole.entries,
+            "{what} is read by whoever follows"
+        );
+    }
+}
+
+#[test]
+fn a_message_delivered_already_moves_nothing_when_another_turn_begins() {
+    let mut turns = Turns::default();
+    turns.sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4));
+    turns.phone_read(7, &[4]);
+    let count = turns.rings[&7].count;
+    turns.phone_read(7, &[4]);
+    turns.turn_began(7, RUN);
+    assert_eq!(turns.rings[&7].count, count);
+}
+
+#[test]
+fn a_reader_with_nothing_to_read_is_told_so_and_not_started_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    assert!(reader.reads(&mut turns, 1), "it held nothing");
+    let taken = turns
+        .take_followed_under(7, RUN, reader.cursor.as_ref(), 1)
+        .expect("the run's ring");
+    assert!(!taken.starts);
+    assert!(taken.taken.held.is_empty());
+}
+
+#[test]
+fn a_cursor_older_than_a_dropped_change_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut slow = Reader::default();
+    slow.reads(&mut turns, 1);
+    turns.keeps(7, RUN, 1, answered("b"));
+    let mut quick = Reader::default();
+    quick.reads(&mut turns, 1);
+    // Drops both, `b` among them, which only the quick one has read.
+    for _ in 0..ENTRIES_KEPT {
+        turns.keeps(7, RUN, 1, answered("c"));
+    }
+    let dropped_at = turns.rings[&7].dropped_at;
+    assert_eq!(dropped_at, 2);
+    let ring = &turns.rings[&7];
+    // More than a page moved after both: only whether what was dropped was read is asked here.
+    assert!(slow.cursor.as_ref().is_some_and(|at| at.count < dropped_at));
+    assert!(
+        ring.moved_after(slow.cursor.as_ref().expect("read"))
+            .is_none()
+    );
+    let after_the_drop = Cursor {
+        count: ring.count - 1,
+        ..ring.cursor()
+    };
+    assert_eq!(
+        ring.moved_after(&after_the_drop).map(|one| one.len()),
+        Some(1)
+    );
+}
+
+#[test]
+fn a_change_of_an_entry_that_was_dropped_with_it_starts_again() {
+    let mut turns = Turns::default();
+    turns.asked(7, RUN, 1, "a1", an_ask("a1"));
+    for _ in 1..ENTRIES_KEPT {
+        turns.keeps(7, RUN, 1, answered("b"));
+    }
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    turns.ask_ended(7, "a1", &Masked::ask_ended("Allow"));
+    turns.keeps(7, RUN, 1, answered("c"));
+    assert!(
+        reader.reads(&mut turns, 1),
+        "how the ask ended was dropped before it was read"
+    );
+}
+
+#[test]
+fn an_entry_taken_back_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let id = turns
+        .sent(7, RUN, 1, from_a_phone("go on", "A1"), Some(4))
+        .expect("kept");
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    turns.not_sent(7, RUN, id);
+    assert!(reader.reads(&mut turns, 1));
+    assert_eq!(reader.held.len(), 1);
+
+    turns.sent(7, RUN, 1, from_a_phone("again", "A2"), Some(5));
+    reader.reads(&mut turns, 1);
+    turns.none_sent(7);
+    assert!(reader.reads(&mut turns, 1));
+    // One that takes back nothing leaves every reader where it is.
+    turns.none_sent(7);
+    assert!(!reader.reads(&mut turns, 1));
+}
+
+#[test]
+fn more_than_a_page_of_changes_starts_again() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    for _ in 0..PAGE_MOST_ENTRIES {
+        turns.keeps(7, RUN, 1, answered("b"));
+    }
+    assert!(!reader.reads(&mut turns, 1), "a page of them");
+    for _ in 0..=PAGE_MOST_ENTRIES {
+        turns.keeps(7, RUN, 1, answered("c"));
+    }
+    assert!(reader.reads(&mut turns, 1), "one more than a page");
+    let long = "d".repeat(ENTRY_MOST_BYTES);
+    for _ in 0..=PAGE_MOST_BYTES / ENTRY_MOST_BYTES {
+        turns.keeps(7, RUN, 1, answered(&long));
+    }
+    assert!(reader.reads(&mut turns, 1), "more text than a page");
+}
+
+#[test]
+fn a_value_learned_starts_again_and_a_cursor_of_another_ring_does_too() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let mut reader = Reader::default();
+    reader.reads(&mut turns, 1);
+    assert!(!reader.reads(&mut turns, 1));
+    assert!(reader.reads(&mut turns, 2), "a value was learned");
+    assert!(!reader.reads(&mut turns, 2), "once");
+
+    // The window started again: another record of the same run, with as many changes.
+    let mut anew = Turns::default();
+    anew.keeps(7, RUN, 1, answered("a"));
+    assert!(reader.reads(&mut anew, 2));
+    // A count no ring reached names no place in it.
+    let past = Cursor {
+        count: 9,
+        ..anew.rings[&7].cursor()
+    };
+    assert!(anew.rings[&7].moved_after(&past).is_none());
+}
+
+#[test]
+fn a_value_learned_as_a_batch_is_masked_lets_go_of_the_batch() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("a"));
+    let later = || Instant::now() + std::time::Duration::from_secs(60);
+    let taken = |turns: &mut Turns| {
+        turns
+            .take_followed_under(7, RUN, None, 1)
+            .expect("the run's ring")
+    };
+    assert_eq!(
+        taken(&mut turns).masked_under(|| 2, later()),
+        Batch::Learned
+    );
+    let past = Instant::now();
+    assert_eq!(taken(&mut turns).masked_under(|| 1, past), Batch::TooSlow);
+    assert!(matches!(
+        taken(&mut turns).masked_under(|| 1, later()),
+        Batch::Whole(_)
+    ));
+}
+
+#[test]
+fn whoever_follows_a_chat_is_woken_by_what_moves_it_and_by_nothing_else() {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let woken = Arc::new(AtomicUsize::new(0));
+    let wakes: Wakes = {
+        let woken = Arc::clone(&woken);
+        Arc::new(move || {
+            woken.fetch_add(1, Ordering::SeqCst);
+        })
+    };
+    let times = || woken.load(Ordering::SeqCst);
+    let mut ledger = Ledger::default();
+    ledger.keep_turns(|turns| turns.keeps(7, RUN, 1, answered("a")));
+    ledger.keep_turns(|turns| turns.wake(7, &wakes));
+    assert_eq!(times(), 0, "what is there is there already");
+    ledger.keep_turns(|turns| turns.keeps(8, RUN, 1, answered("b")));
+    ledger.keep_turns(|turns| turns.none_sent(7));
+    assert_eq!(times(), 0, "nothing of it moved");
+    ledger.keep_turns(|turns| turns.keeps(7, RUN, 1, answered("c")));
+    assert_eq!(times(), 1);
+    ledger.keep_turns(|turns| turns.keeps(7, "run-b", 1, answered("d")));
+    assert_eq!(times(), 2, "another run");
+    ledger.forget(7, None);
+    assert_eq!(times(), 3, "it closed");
+    drop(wakes);
+    ledger.keep_turns(|turns| turns.keeps(8, RUN, 1, answered("e")));
+    assert!(ledger.turns.followers.is_empty(), "nobody follows");
+}
+
+/// One thing that happens to a chat, for the property below.
+#[derive(Debug, Clone)]
+enum Happens {
+    Answers(usize),
+    Sends(u32),
+    Reads(u32),
+    TakesBack(u32),
+    TakesAllBack,
+    TurnBegins,
+    Asks(u8),
+    AskEnds(u8),
+    Many(usize),
+    LearnsAValue,
+    /// The reader is there, and reads what it has not.
+    Follows,
+}
+
+fn a_thing_that_happens() -> impl proptest::strategy::Strategy<Value = Happens> {
+    use proptest::prelude::*;
+    prop_oneof![
+        3 => (1..64_usize).prop_map(Happens::Answers),
+        1 => Just(Happens::Answers(ENTRY_MOST_BYTES + 1)),
+        2 => (0..4_u32).prop_map(Happens::Sends),
+        2 => (0..4_u32).prop_map(Happens::Reads),
+        1 => (0..4_u32).prop_map(Happens::TakesBack),
+        1 => Just(Happens::TakesAllBack),
+        1 => Just(Happens::TurnBegins),
+        2 => (0..4_u8).prop_map(Happens::Asks),
+        2 => (0..4_u8).prop_map(Happens::AskEnds),
+        1 => (1..ENTRIES_KEPT).prop_map(Happens::Many),
+        1 => Just(Happens::LearnsAValue),
+        5 => Just(Happens::Follows),
+    ]
+}
+
+proptest::proptest! {
+    #![proptest_config(proptest::prelude::ProptestConfig::with_cases(48))]
+
+    /// Whatever happens to a chat, and however seldom its follower is there, what the follower holds
+    /// of the entries the home still holds is what the home has: an entry changed, taken back or
+    /// masked without a value learned since never stays as it was.
+    #[test]
+    fn what_moved_after_a_cursor_put_over_what_was_held_there_gives_the_same_conversation(
+        things in proptest::collection::vec(a_thing_that_happens(), 1..40)
+    ) {
+        let mut turns = Turns::default();
+        turns.keeps(7, RUN, 1, answered("first"));
+        let mut reader = Reader::default();
+        let mut generation = 1;
+        let mut sent = HashMap::new();
+        for thing in things.iter().chain([&Happens::Follows]) {
+            match thing {
+                Happens::Answers(bytes) => turns.keeps(7, RUN, 1, answered(&"a".repeat(*bytes))),
+                Happens::Sends(number) => {
+                    let message = from_a_phone("go on", "A1");
+                    if let Some(id) = turns.sent(7, RUN, 1, message, Some(*number)) {
+                        sent.insert(*number, id);
+                    }
+                }
+                Happens::Reads(number) => turns.phone_read(7, &[*number]),
+                Happens::TakesBack(number) => {
+                    if let Some(id) = sent.remove(number) {
+                        turns.not_sent(7, RUN, id);
+                    }
+                }
+                Happens::TakesAllBack => turns.none_sent(7),
+                Happens::TurnBegins => turns.turn_began(7, RUN),
+                Happens::Asks(ask) => {
+                    let ask = format!("ask {ask}");
+                    turns.asked(7, RUN, 1, &ask, an_ask(&ask));
+                }
+                Happens::AskEnds(ask) => {
+                    turns.ask_ended(7, &format!("ask {ask}"), &Masked::ask_ended("Allow"));
+                }
+                Happens::Many(count) => {
+                    for _ in 0..*count {
+                        turns.keeps(7, RUN, 1, answered("one of many"));
+                    }
+                }
+                Happens::LearnsAValue => generation += 1,
+                Happens::Follows => {
+                    let starts = reader.reads(&mut turns, generation);
+                    let home = turns
+                        .take_at_most(7, RUN, Page::Newest, usize::MAX, usize::MAX)
+                        .expect("the run's ring")
+                        .unread()
+                        .masked_under(|| generation);
+                    let oldest = home.entries.first().map_or(0, |entry| entry.id);
+                    let from = reader.from.max(oldest);
+                    let held: Vec<&Entry> =
+                        reader.held.values().filter(|one| one.id >= from).collect();
+                    let has: Vec<&Entry> =
+                        home.entries.iter().filter(|one| one.id >= from).collect();
+                    proptest::prop_assert_eq!(&held, &has);
+                    for one in &home.entries {
+                        // One older than the page it started from changed since, and is held as it is.
+                        if let Some(changed) = reader.held.get(&one.id) {
+                            proptest::prop_assert_eq!(changed, one);
+                        }
+                    }
+                    if starts {
+                        proptest::prop_assert!(held.len() <= PAGE_MOST_ENTRIES);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// How many texts `reads` hands to the masks, and what it answers.
+fn counting_masks<T>(reads: impl FnOnce() -> T) -> (usize, T) {
+    use crate::secrets::forphone::MASKED;
+    MASKED.set(0);
+    let read = reads();
+    (MASKED.get(), read)
+}
+
+/// A text of one entry too long to be kept whole.
+fn too_long() -> Kind {
+    answered(&"a".repeat(ENTRY_MOST_BYTES + 1))
+}
+
+#[test]
+fn a_page_read_again_with_no_new_value_asks_the_masks_nothing() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, ran("cargo test"));
+    turns.keeps(7, RUN, 2, answered("They pass."));
+    turns.keeps(7, RUN, 3, too_long());
+    let under = turns.rings[&7].held[2].cut_under.expect("it was cut");
+    let read = || {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        taken.masked_under(|| under)
+    };
+
+    let (first, shown) = counting_masks(read);
+    assert_eq!(first, 3, "each text is masked as it is first read");
+    let (again, shown_again) = counting_masks(read);
+
+    assert_eq!(again, 0, "nothing moved, and the masks were asked again");
+    assert_eq!(shown_again, shown);
+    assert!(matches!(shown.entries[2].kind, Kind::Answered { .. }));
+}
+
+#[test]
+fn a_value_remembered_between_two_reads_is_masked_in_the_second_and_a_cut_entry_is_withheld() {
+    let value = format!("{}-{}", "between two pages words", "c5t8");
+    let said = format!("the key is {value}");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&said));
+    turns.keeps(7, RUN, 2, too_long());
+    let under = turns.rings[&7].held[1].cut_under.expect("it was cut");
+    let read = |generation| {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        taken.masked_under(|| generation).entries
+    };
+    let first = read(under);
+    assert_eq!(first[0].kind, answered(&said));
+    assert!(matches!(first[1].kind, Kind::Answered { .. }));
+
+    crate::secrets::seen::remember(&value);
+
+    let second = read(under + 1);
+    assert_eq!(second[0].kind, answered("the key is ***"));
+    assert_eq!(second[1].kind, Kind::Withheld);
+}
+
+#[test]
+fn a_value_remembered_while_a_page_is_masked_is_masked_in_what_is_sent() {
+    let value = format!("{}-{}", "in the middle words", "w4n6");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {value}")));
+    turns.keeps(7, RUN, 2, too_long());
+    turns.keeps(7, RUN, 3, too_long());
+    let under = turns.rings[&7].held[1].cut_under.expect("it was cut");
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+
+    // It is remembered at the second look at the generation, once the first entry was masked.
+    let looks = std::cell::Cell::new(0);
+    let read = taken.masked_under(|| {
+        looks.set(looks.get() + 1);
+        if looks.get() < 2 {
+            return under;
+        }
+        crate::secrets::seen::remember(&value);
+        // One no other test's value can reach.
+        u64::MAX
+    });
+
+    assert!(looks.get() >= 2, "the value was never remembered");
+    assert_eq!(read.entries[0].kind, answered("the key is ***"));
+    assert_eq!(read.entries[1].kind, Kind::Withheld);
+    assert_eq!(read.entries[2].kind, Kind::Withheld);
+}
+
+#[test]
+fn a_page_masked_while_values_keep_coming_is_withheld() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("They pass."));
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+    let looks = std::cell::Cell::new(0);
+
+    let read = taken.masked_under(|| {
+        looks.set(looks.get() + 1);
+        looks.get()
+    });
+
+    assert_eq!(read.entries[0].kind, Kind::Withheld);
+}
+
+/// Chat 7's entries as they read where `generation` is what stands, by way of what is kept.
+fn reads_at(turns: &Turns, generation: u64) -> Vec<Kind> {
+    let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+    let read = taken.masked_under(|| generation);
+    read.entries.into_iter().map(|entry| entry.kind).collect()
+}
+
+#[test]
+fn an_entry_with_a_value_masked_as_it_was_read_asks_the_masks_nothing_the_next_time() {
+    let value = format!("{}-{}", "kept as it was read words", "p3d7");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {value}")));
+    crate::secrets::seen::remember(&value);
+
+    let (first, shown) = counting_masks(|| reads_at(&turns, 1));
+    let (again, shown_again) = counting_masks(|| reads_at(&turns, 1));
+
+    assert_eq!((first, again), (1, 0));
+    assert_eq!(shown, [answered("the key is ***")]);
+    assert_eq!(shown_again, shown);
+}
+
+#[test]
+fn a_longer_value_remembered_after_a_part_of_it_was_masked_is_hidden_whole() {
+    let part = format!("{}-{}", "Yq a part of one", "b6m2");
+    let whole = format!("{part} and the rest of it");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&format!("the key is {whole}")));
+    crate::secrets::seen::remember(&part);
+    assert_eq!(
+        reads_at(&turns, 1),
+        [answered("the key is *** and the rest of it")]
+    );
+
+    crate::secrets::seen::remember(&whole);
+
+    assert_eq!(reads_at(&turns, 2), [answered("the key is ***")]);
+}
+
+#[test]
+fn what_changes_of_an_entry_already_read_is_read_the_next_time() {
+    let mut turns = Turns::default();
+    let message = Masked::sent("go on".to_owned(), SentBy::Purlis, None);
+    turns.sent(7, RUN, 1, message, None);
+    let open = Masked::of(Kind::Ask {
+        ask: "ask-1".to_owned(),
+        title: "Run it?".to_owned(),
+        outcome: None,
+    });
+    turns.asked(7, RUN, 2, "ask-1", open);
+    reads_at(&turns, 1);
+
+    turns.turn_began(7, RUN);
+    turns.ask_ended(7, "ask-1", &Masked::ask_ended("allowed"));
+    let (masked, read) = counting_masks(|| reads_at(&turns, 1));
+
+    let Kind::Sent { state, .. } = &read[0] else {
+        panic!("{:?}", read[0]);
+    };
+    assert_eq!(*state, Delivery::Delivered);
+    let Kind::Ask { outcome, .. } = &read[1] else {
+        panic!("{:?}", read[1]);
+    };
+    assert_eq!(outcome.as_deref(), Some("allowed"));
+    assert_eq!(masked, 3, "only the ask's texts are other than they were");
+}
+
+#[test]
+fn masked_text_is_kept_only_where_there_is_room_and_gives_its_room_back() {
+    let room: &'static Room = Box::leak(Box::new(Room::of(20)));
+    let taken = || room.taken.load(Ordering::Relaxed);
+    let said = answered("the key is a long one");
+    let hidden = answered("the key is ***");
+    let (one, other) = (AsRead::default(), AsRead::default());
+
+    one.keep(1, &said, &hidden, room);
+    assert_eq!(one.under(1, &said), Some(hidden.clone()));
+    assert_eq!(one.under(2, &said), None, "a value was remembered since");
+    assert_eq!(taken(), 14);
+
+    other.keep(1, &said, &hidden, room);
+    assert_eq!(other.under(1, &said), None, "there is no room for it");
+    other.keep(1, &said, &said, room);
+    assert_eq!(other.under(1, &said), Some(said.clone()));
+    assert_eq!(taken(), 14, "what hides nothing takes no room");
+
+    // Kept again, it takes the place of what was kept of it.
+    one.keep(2, &said, &hidden, room);
+    assert_eq!(one.under(2, &said), Some(hidden.clone()));
+    drop(one);
+    assert_eq!(taken(), 0);
+
+    // None longer than the text it stands for, so a chat's are bounded as its entries are.
+    other.keep(3, &answered("abcd"), &hidden, room);
+    assert_eq!(other.under(3, &answered("abcd")), None);
+    assert_eq!(taken(), 0);
+}
+
+/// Chat 7's entries as a phone reads them, under the generation that stands, and how many texts
+/// were handed to the masks for it.
+fn reads_as_it_stands(turns: &Turns) -> (usize, Vec<Kind>) {
+    counting_masks(|| {
+        let taken = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+        let read = taken.masked();
+        read.entries.into_iter().map(|entry| entry.kind).collect()
+    })
+}
+
+/// A ring of one answer, `said`, read twice: masked at the first read and not at the second.
+fn read_and_kept(said: &str) -> Turns {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(said));
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![answered(said)]));
+    assert_eq!(reads_as_it_stands(&turns), (0, vec![answered(said)]));
+    turns
+}
+
+#[test]
+fn a_value_a_chat_tells_between_two_reads_is_masked_in_the_second_and_once_it_closes() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let value = format!("{}-{}", "told between two reads", "k8r2");
+    let turns = read_and_kept(&format!("the key is {value}"));
+    let hidden = vec![answered("the key is ***")];
+
+    let teller = crate::secrets::seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+    assert_eq!(reads_as_it_stands(&turns), (1, hidden.clone()));
+    assert_eq!(reads_as_it_stands(&turns), (0, hidden.clone()));
+
+    // What a closed chat told is kept while there is room, and the entry is masked again.
+    drop(teller);
+    assert_eq!(reads_as_it_stands(&turns), (1, hidden));
+}
+
+#[test]
+fn an_entry_already_read_is_withheld_once_a_value_could_not_be_remembered() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let turns = read_and_kept("They pass.");
+
+    crate::secrets::seen::remember_with_no_key("a value no key could digest");
+
+    assert_eq!(reads_as_it_stands(&turns).1, [Kind::Withheld]);
+}
+
+#[test]
+fn an_entry_the_masks_withheld_is_masked_again_once_the_generation_moves() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    // Hiding a value of two lines would move every line after it, so its entry is withheld.
+    let value = format!("{}\n{}", "the first line of it", "the second line of it");
+    let turns = read_and_kept(&format!("the key is {value}"));
+    let teller = crate::secrets::seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![Kind::Withheld]));
+    assert_eq!(reads_as_it_stands(&turns), (0, vec![Kind::Withheld]));
+
+    assert_eq!(teller.tell("a value that is in no entry"), Ok(()));
+
+    assert_eq!(reads_as_it_stands(&turns), (1, vec![Kind::Withheld]));
+}
+
+#[test]
+fn what_a_slower_read_keeps_under_an_older_generation_is_not_read_under_a_newer_one() {
+    let value = format!("{}-{}", "two reads at once words", "g7v3");
+    let said = format!("the key is {value}");
+    let hidden = [answered("the key is ***")];
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&said));
+    let kept = |turns: &Turns| {
+        let held = turns.rings[&7].held[0].as_read.held();
+        held.as_ref().map(|(under, _)| *under)
+    };
+    let slower = turns.take(7, RUN, Page::Newest).expect("the run's ring");
+
+    // The slower read masks the entry under 1. Before it keeps what that made, a value is
+    // remembered and another read keeps its own under 2.
+    let looks = std::cell::Cell::new(0);
+    let read = slower.masked_under(|| {
+        looks.set(looks.get() + 1);
+        match looks.get() {
+            1 => 1,
+            2 => {
+                crate::secrets::seen::remember(&value);
+                assert_eq!(reads_at(&turns, 2), hidden);
+                assert_eq!(kept(&turns), Some(2));
+                1
+            }
+            3 => {
+                assert_eq!(kept(&turns), Some(1), "the slower read kept its own last");
+                // Another read under 2 while that is what is kept.
+                assert_eq!(reads_at(&turns, 2), hidden);
+                2
+            }
+            _ => 2,
+        }
+    });
+
+    assert!(looks.get() > 3, "the slower read was not masked afresh");
+    assert_eq!(read.entries[0].kind, hidden[0]);
+    assert_eq!(reads_at(&turns, 2), hidden);
+}
+
+/// What a follower of chat 7 is sent from its start where `generation` is what stands, masked by
+/// `until`.
+fn follows_at(turns: &mut Turns, generation: u64, until: Instant) -> Batch {
+    let taken = turns.take_followed_under(7, RUN, None, generation);
+    taken
+        .expect("the run's ring")
+        .masked_under(|| generation, until)
+}
+
+/// The kinds of a batch that was masked in time.
+fn sent_in(batch: Batch) -> Vec<Kind> {
+    let Batch::Whole(Followed { read, .. }) = batch else {
+        panic!("not a whole batch: {batch:?}");
+    };
+    read.entries.into_iter().map(|entry| entry.kind).collect()
+}
+
+#[test]
+fn a_value_learned_between_two_batches_is_masked_in_the_second() {
+    let value = format!("{}-{}", "between two batches words", "m2q9");
+    let said = format!("the key is {value}");
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered(&said));
+    let later = Instant::now() + std::time::Duration::from_secs(60);
+
+    let (first, sent) = counting_masks(|| follows_at(&mut turns, 1, later));
+    assert_eq!((first, sent_in(sent)), (1, vec![answered(&said)]));
+    let (again, sent) = counting_masks(|| follows_at(&mut turns, 1, later));
+    assert_eq!((again, sent_in(sent)), (0, vec![answered(&said)]));
+
+    crate::secrets::seen::remember(&value);
+
+    let (since, sent) = counting_masks(|| follows_at(&mut turns, 2, later));
+    assert_eq!(
+        (since, sent_in(sent)),
+        (1, vec![answered("the key is ***")])
+    );
+}
+
+#[test]
+fn an_entry_there_was_no_time_to_mask_is_masked_in_the_next_batch() {
+    let mut turns = Turns::default();
+    turns.keeps(7, RUN, 1, answered("They pass."));
+    let past = Instant::now();
+    assert_eq!(
+        crate::secrets::forphone::masked_for_a_phone_by("They pass.", past),
+        None,
+        "there was time after all"
+    );
+    let (slow, batch) = counting_masks(|| follows_at(&mut turns, 1, past));
+    assert_eq!((slow, batch), (1, Batch::TooSlow));
+
+    let later = Instant::now() + std::time::Duration::from_secs(60);
+    let (next, sent) = counting_masks(|| follows_at(&mut turns, 1, later));
+
+    assert_eq!((next, sent_in(sent)), (1, vec![answered("They pass.")]));
 }

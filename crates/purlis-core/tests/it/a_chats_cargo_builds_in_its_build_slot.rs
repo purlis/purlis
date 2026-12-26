@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use purlis_core::buildslots::shim::{Asking, Build, run};
+use purlis_core::buildslots::shim::{Asking, Build, STILL_RUNS_EVERY, STILL_WAITS_EVERY, run};
 use purlis_core::buildslots::{Label, Owner, Shape, Slots};
 
 /// The stand-in for cargo: records its jobserver and the tokens its fifo holds, then waits as
@@ -65,6 +65,7 @@ fn build(dir: &Path, shape: Shape, how: &[&str]) -> Build {
         jobs: None,
         forwards_signals: false,
         holds_build_output: false,
+        still_runs_every: STILL_RUNS_EVERY,
     }
 }
 
@@ -111,6 +112,7 @@ fn running(
             reconnects_for: Duration::from_millis(200),
             first_answer_within: Duration::from_secs(10),
             quiet_at_most: Duration::from_secs(60),
+            still_waits_every: STILL_WAITS_EVERY,
         };
         let code = run(&build, Some(&mut asking), &mut |said| {
             let _ = writeln!(std::io::stderr(), "chat {chat}: {said}");
@@ -504,6 +506,7 @@ fn a_real_cargo_told_8_jobs_runs_its_slots_width() {
         jobs: None,
         forwards_signals: false,
         holds_build_output: false,
+        still_runs_every: STILL_RUNS_EVERY,
     };
     let code = running(real, 5, reaching(&slots))
         .recv_timeout(Duration::from_secs(300))

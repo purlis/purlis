@@ -446,7 +446,6 @@ export const ORDER_TALK: readonly Entry[] = entries(
       sent: {
         text: "Also show the receipt number next to the link.",
         by: "phone",
-        act: 3,
         state: "waiting",
       },
     },
