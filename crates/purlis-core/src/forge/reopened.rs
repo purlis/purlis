@@ -125,8 +125,14 @@ impl Kept {
             .iter()
             .filter(|(name, _)| name == forgewire::GLAB_CA_ENV)
             .filter_map(|(_, ca)| Path::new(ca).parent())
-            .find(|folder| is_a_wire_folder_of(folder, root))
-            .map(Path::to_path_buf);
+            .find_map(|folder| {
+                // As `root` spells it: its sandbox may have the project by another name.
+                let within = forgewire::wire_folder(root);
+                let at = within.join(folder.file_name()?);
+                let real = |at: &Path| std::fs::canonicalize(at).ok();
+                let is_there = real(folder.parent()?)? == real(&within)?;
+                (is_there && is_a_wire_folder_of(&at, root)).then_some(at)
+            });
         if let Some(folder) = &self.wire {
             let _ = self.made.set(folder.clone());
         }

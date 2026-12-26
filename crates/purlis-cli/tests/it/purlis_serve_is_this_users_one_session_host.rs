@@ -56,7 +56,9 @@ fn purlis_serve_listens_under_the_runtime_directory_and_a_second_one_leaves_it_s
     .unwrap();
     std::fs::create_dir_all(dir.path().join("config")).unwrap();
 
-    let said_in = dir.path().join("said");
+    // Beside the homes, not among them: what is there is counted below.
+    let said = tempfile::tempdir().unwrap();
+    let said_in = said.path().join("said");
     let mut first = Ends(
         serve(dir.path())
             .stdout(Stdio::piped())

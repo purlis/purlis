@@ -143,10 +143,10 @@ pub fn took_back(
     live: Option<Live>,
 ) -> Result<(), String> {
     use serde::Deserialize as _;
-    let kept = Kept::deserialize(kept).map_err(|why| why.to_string())?;
-    if kept.by != env!("CARGO_PKG_VERSION") {
+    if kept.get("by").and_then(|by| by.as_str()) != Some(env!("CARGO_PKG_VERSION")) {
         return Err("another version of purlis wrote it".into());
     }
+    let kept = Kept::deserialize(kept).map_err(|why| why.to_string())?;
     record(
         root,
         number,

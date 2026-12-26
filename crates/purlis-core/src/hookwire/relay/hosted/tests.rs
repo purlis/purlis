@@ -335,6 +335,8 @@ fn a_chat_taken_back_from_the_last_host_runs_its_tools_here() {
     let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
     crate::hostedchats::took_back(project.path(), COMPOSED, &kept, None).expect("read back");
     let (_, asker, done) = an_exec_on(host, kubectl_asked());
+    // One that hung up before its values came would be run nothing.
+    soon("it never ran", || !desktop.ran.lock().unwrap().is_empty());
     drop(asker);
     assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
     assert_eq!(

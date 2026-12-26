@@ -1261,6 +1261,9 @@ fn compose_probe(
         )
     })?;
     beside.hold(Box::new(doors));
+    // Only so its wiring goes with it: a check is not taken back.
+    let kept = crate::forge::reopened::Kept::of_desktop(forwarded, &inputs);
+    beside.hold(Box::new(kept.wire_folder()));
     let applied = applied.with_forge_route(inputs);
     let plan = applied.plan().ok_or_else(|| PROBE_NOT_WRAPPED.to_owned())?;
     let (confinement, _) = confined(&plan, beside)?;
@@ -1287,6 +1290,7 @@ fn compose_probe(
     // Its `gh` keeps its settings in its own temporary folder, never the runner's home, where
     // the runner's own sign-in may be.
     let mut wrapped = line.env;
+    let _ = kept.wired_by(&wrapped, root);
     wrapped.extend(forge_programs_settings_in(&wrapped));
     wrapped.push((PROBE_CLONE_ENV.to_owned(), clone.display().to_string()));
     wrapped.push((PROBE_REMOTE_ENV.to_owned(), probe_remote(repo)));
