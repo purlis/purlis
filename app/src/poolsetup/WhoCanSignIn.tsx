@@ -137,9 +137,9 @@ export function WhoCanSignIn({
     </div>
   ) : (
     <section className="pool-setup-action">
-      <h2 id={id} className="pool-setup-h2">
+      <h5 id={id} className="pool-setup-h2">
         {question}
-      </h2>
+      </h5>
       {choices}
     </section>
   );

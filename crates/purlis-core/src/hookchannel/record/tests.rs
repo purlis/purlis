@@ -464,7 +464,18 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
         action: "01J9ACTN000000000000000000",
         act,
         on: Some("01J9ASKK000000000000000000"),
+        unnamed: false,
         choice: Some(choice),
+        outcome: &outcome,
+        unwritten: 0,
+    };
+    let started = PhoneEvent::Did {
+        device,
+        action: "01J9ACTN000000000000000001",
+        act: "start_chat",
+        on: None,
+        unnamed: true,
+        choice: None,
         outcome: &outcome,
         unwritten: 0,
     };
@@ -492,6 +503,7 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             why: NotPaired::WrongNumber,
             tried: 1,
         },
+        started,
     ] {
         log.phone(&event).expect("the host records it");
     }
@@ -515,6 +527,7 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             "phone.removed",
             "phone.watched",
             "phone.not_paired",
+            "phone.acted",
         ]
     );
     for event in &read {
@@ -536,4 +549,8 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
     assert_eq!(said(7, "on"), "01J9CHAT000000000000000000");
     assert_eq!(said(7, "run"), "01J9RUNN000000000000000000");
     assert_eq!(said(8, "why"), "wrong_number");
+    // A chat the host cannot name is said to be one, and no id is made up for it.
+    assert_eq!(read[9].body["unnamed"], true);
+    assert_eq!(read[9].body["on"], serde_json::Value::Null);
+    assert_eq!(read[2].body["unnamed"], false);
 }

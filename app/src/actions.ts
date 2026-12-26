@@ -2882,7 +2882,7 @@ export function catalogue(now: Now): Offer[] {
   // front (#4484), else in its dialog; a cluster pool in its own dialog (#3292).
   offers.push({
     ...can("pool.add", "Add a pool…", { verb: "addDockerPool" }),
-    note: "A runner on your Docker, set up step by step in Pool setup.",
+    note: "A runner on your Docker, set up step by step in Settings.",
   });
   offers.push({
     ...can("pool.add-cluster", "Add a cluster pool…", { verb: "addClusterPool" }),

@@ -369,6 +369,147 @@ fn what_is_not_shown_whole_is_allowed_in_the_window_alone_and_denied_anywhere() 
 }
 
 #[test]
+fn an_ask_that_holds_a_value_a_chat_told_is_masked_for_a_client_and_allowed_in_the_window_alone() {
+    // Built from parts so no line of this file holds the value whole.
+    let value = format!("{}-{}", "Vb6ask", "told-by-its-chat");
+    let (hooks, now) = (holding(&bash(&format!("echo {value}"))), Instant::now());
+    let before = shown(&hooks, now, &nobody).remove(0);
+    assert_eq!(before.says, format!("Run a command: echo {value}"));
+    assert!(allows_outside_the_window(&before));
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+
+    let ask = shown(&hooks, now, &nobody).remove(0);
+    assert_eq!(ask.says, "Run a command: echo ***");
+    assert!(!allows_outside_the_window(&ask), "{ask:?}");
+    for choice in &ask.choices {
+        let answer = AnswerToCarry {
+            ask: ask.ask.clone(),
+            ..to_carry(&choice.id, "phone:01M82PHONE", "D")
+        };
+        assert_eq!(
+            may_carry(&hooks, now, &answer).is_ok(),
+            !choice.in_the_window,
+            "{choice:?}"
+        );
+    }
+    assert!(ask.choices.iter().any(|choice| !choice.in_the_window));
+    // The window draws the ask as it did.
+    let drawn = crate::asking::permission(hooks.pending(now).remove(0)).expect("a chat's");
+    assert_eq!(drawn.says, before.says);
+}
+
+#[test]
+fn a_line_cut_in_a_told_value_or_laid_out_anew_is_a_mask_alone_for_a_client() {
+    let teller = seen::Teller::default();
+    let short = "Gq2 cut\nin 9";
+    assert_eq!(teller.tell(short), Ok(()));
+    assert_eq!(
+        masked_for_a_client("echo Gq2 c…", &format!("echo {short}")),
+        "***"
+    );
+    let anew = "echo Gq2 cut in 9 now";
+    assert_eq!(
+        masked_for_a_client(anew, &format!("echo {short} now")),
+        "***"
+    );
+    assert_eq!(
+        masked_for_a_client("echo Gq2…", "echo Gq2 and more"),
+        "echo Gq2…"
+    );
+}
+
+#[test]
+fn a_told_value_of_long_and_short_lines_is_a_mask_alone_for_a_client_however_it_is_written() {
+    let teller = seen::Teller::default();
+    // One long line and one short.
+    let value = "user=admin-long-name-Yd3\npass=Yd3short";
+    assert_eq!(teller.tell(value), Ok(()));
+    for command in [
+        format!("echo '{value}'"),
+        format!("printf '{}'", value.replace('\n', "\\n")),
+        format!(
+            "echo '{}'{}'{value}'",
+            value.replace('\n', " "),
+            " ".repeat(9000)
+        ),
+    ] {
+        let hooks = holding(&bash(&command));
+        let ask = shown(&hooks, Instant::now(), &nobody).remove(0);
+        assert_eq!(ask.says, "***", "{command:?}");
+        assert!(!allows_outside_the_window(&ask), "{ask:?}");
+    }
+    // A tool's input is written as JSON, with its line ends as escapes.
+    let asks = raised(serde_json::json!({
+        "hook_event_name": "PermissionRequest",
+        "tool_name": "mcp__notes__add",
+        "tool_input": {"text": value},
+    }));
+    assert_eq!(asks[0].says, "***");
+    // What the value does not stand in is shown as it is.
+    let asks = raised(bash("echo 'one\ntwo'"));
+    assert_eq!(asks[0].says, "Run a command: echo 'one two'");
+}
+
+#[test]
+fn a_title_or_a_label_cut_in_a_told_value_is_a_mask_alone_for_a_client() {
+    use purlis_core::harness::{asked, asks::Asks, model::Ask};
+    let held = |ask: Ask| {
+        let (asks, now) = (Arc::new(Asks::new()), Instant::now());
+        asks.raise("3", ask, now);
+        shown(&HookAsks::new(asks), now, &nobody).remove(0)
+    };
+    let value = format!("{}-{}", "Zt5title", "told-by-its-chat");
+    let long = format!("{} {value}", "a".repeat(180));
+    // An agent's own title, which nothing else of the ask repeats.
+    let titled = asked::acp_request_permission(&serde_json::json!({
+        "sessionId": "s1",
+        "toolCall": {"toolCallId": "c1", "title": long, "kind": "other"},
+        "options": [{"optionId": "a", "name": "Allow", "kind": "allow_once"}],
+    }));
+    let labelled = asked::opencode_permission(&serde_json::json!({
+        "permission": "bash", "patterns": [long], "always": [long],
+    }));
+    let always = |ask: &AskShown| {
+        let mut choices = ask.choices.iter().filter(|choice| choice.id == "always");
+        choices.next().expect("it is offered").label.clone()
+    };
+    assert!(held(titled.clone()).says.contains("a Zt5title"));
+    assert!(always(&held(labelled.clone())).contains("a Zt5"));
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell(&value), Ok(()));
+
+    assert_eq!(held(titled).says, "***");
+    assert_eq!(always(&held(labelled)), "***");
+}
+
+#[test]
+fn the_host_is_given_the_asks_again_as_a_chat_tells_a_value() {
+    let host = Scripted::new((0..20).map(|_| held()).collect());
+    let asks = Arc::new(showing(vec![an_ask()]));
+    let given = host.clone();
+    asks.moved(move |_| Some(given.clone()), |_| None::<Scripted>);
+    let until = Instant::now() + Duration::from_secs(20);
+    while host.sent().is_empty() && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    // Let the first list be the last one asked for so far.
+    std::thread::sleep(Duration::from_millis(50));
+    let before = host.sent().len();
+    assert!(before > 0, "it was given them once");
+
+    let teller = seen::Teller::default();
+    assert_eq!(teller.tell("Kp7-told-as-an-ask-waits"), Ok(()));
+
+    while host.sent().len() == before && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    assert!(host.sent().len() > before, "it was given them again");
+}
+
+#[test]
 fn an_ask_given_again_later_is_the_same_ask() {
     let (hooks, now) = (holding(&bash("ls")), Instant::now());
 
@@ -482,4 +623,31 @@ fn only_a_scope_that_answers_asks_is_an_answerer() {
     ] {
         assert!(answerer(other).is_none(), "{other}");
     }
+}
+
+/// What the window says a start for a phone came to.
+fn a_start_ended(question: u64) -> Command {
+    Command::PhoneStarted {
+        question,
+        action: format!("action {question}"),
+        outcome: AskOutcome::Done {},
+        chat: Some(9),
+    }
+}
+
+#[test]
+fn what_a_start_for_a_phone_came_to_is_said_on_the_next_link_until_the_host_answers_it() {
+    let asks = showing(Vec::new());
+    asks.says_later(a_start_ended(1));
+    asks.says_later(a_start_ended(2));
+
+    asks.says_what_was_unsaid(|| None::<Scripted>);
+    let quiet = Scripted::new(vec![refused(""), refused("unknown_command")]);
+    asks.says_what_was_unsaid(|| Some(quiet.clone()));
+    let answers = Scripted::new(vec![Ok(Answer::Done)]);
+    asks.says_what_was_unsaid(|| Some(answers.clone()));
+    asks.says_what_was_unsaid(|| -> Option<Scripted> { panic!("nothing is left to say") });
+
+    assert_eq!(quiet.sent(), [a_start_ended(1), a_start_ended(2)]);
+    assert_eq!(answers.sent(), [a_start_ended(1)], "the one not answered");
 }

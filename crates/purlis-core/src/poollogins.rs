@@ -15,7 +15,9 @@
 //!   whose pin no run has found changed since. A Docker pool on any other engine of the window's
 //!   (`tcp://`, `ssh://`, a socket forwarded by anything but that kind) is refused in words, and
 //!   so is an unmarked cluster pool or pool on another machine. A runner not shown to be owned
-//!   never receives a value.
+//!   never receives a value. **A native SSH host** (#10267, the person's ruling of 2026-12-24) is
+//!   under the conditions of the person's own Docker pool: paired, its host key pinned, and no chat
+//!   run there without the sandbox ([`Bound::of_native_host`]).
 //! - **The desktop connected**: the window is the one reading the values, so it is.
 //! - **The person's opt-in for that persona's login on that pool**, standing for the pool and its
 //!   runner as they are now. It is bound ([`Bound`]) to a digest of what defines the pool (its
@@ -41,7 +43,7 @@
 
 use std::path::Path;
 
-use crate::runners::{ClusterKept, ClusterPool, Kept, Pool};
+use crate::runners::{ClusterKept, ClusterPool, HostKept, HostPool, Kept, Pool};
 
 mod allows;
 pub use allows::{
@@ -257,6 +259,64 @@ impl Bound {
         Ok(Some(Bound::of_cluster(&now, &runner, &pod)))
     }
 
+    /// The native SSH host `pool` and its runner `kept`, as they are now (#10267): bound to the
+    /// machine and its pinned host key, the purlis installed there and its link key.
+    pub fn of_native_host(pool: &HostPool, kept: &HostKept) -> Bound {
+        let purlis = format!("purlis {}", kept.version);
+        Bound {
+            pool: pool.name().to_owned(),
+            definition: pool.definition_digest(),
+            image: purlis.clone(),
+            runner: kept.pinned.device.clone(),
+            runner_key: crate::runnerlink::hex_of(kept.pinned.key.as_bytes()),
+            runner_image: purlis,
+            pod: String::new(),
+            engine: format!(
+                "{}, host key {}",
+                pool.route().spelled(),
+                pool.host_key().fingerprint()
+            ),
+            marked: false,
+        }
+    }
+
+    /// **The native SSH host `pool`, where one is called so, and may be sent a value now**
+    /// (#10267): `None` where none is. The person paired it from here and confirmed its host key
+    /// as they added it, and every link is held to both; so what is asked is that `reached`, where
+    /// it is named, is the runner kept here, and that no chat ran there without the sandbox.
+    pub fn of_a_native_host(
+        config_root: &Path,
+        pool: &str,
+        reached: Option<&str>,
+    ) -> Result<Option<Bound>, NotSent> {
+        let unread = |why: crate::runners::Refused| NotSent::Unconfirmed(why.to_string());
+        let is_one = crate::runners::host_pools(config_root)
+            .map_err(unread)?
+            .iter()
+            .any(|one| one.name() == pool);
+        if !is_one {
+            return Ok(None);
+        }
+        let not_paired = |why: crate::runners::Refused| NotSent::NotYours(why.to_string());
+        let Some((held, kept)) =
+            crate::runners::host_runner_for(config_root, pool).map_err(not_paired)?
+        else {
+            return Ok(None);
+        };
+        if crate::runnertaint::pool_ran_unsandboxed(config_root, pool) {
+            return Err(NotSent::NotYours(crate::runnertaint::sent_nothing_on(pool)));
+        }
+        // A link that names none is to that machine all the same, whichever version it reached.
+        if reached.is_some_and(|reached| reached != kept.reached()) {
+            return Err(NotSent::NotYours(format!(
+                "this chat's link does not reach the purlis pool {pool} is paired with now, so \
+                 purlis sent it no vault value and no token: restart purlis, and start the chat \
+                 again"
+            )));
+        }
+        Ok(Some(Bound::of_native_host(&held, &kept)))
+    }
+
     /// **The pool and runner a runner chat's link reached, as this machine keeps them now**
     /// (#3417), where purlis can show that runner is the person's own ([`owned`]): what the
     /// window judges a chat already on a runner by. `reached` is the runner the desktop's host
@@ -314,6 +374,9 @@ impl Bound {
         pool: &str,
         reached: Option<&str>,
     ) -> Result<Bound, NotSent> {
+        if let Some(bound) = Self::of_a_native_host(config_root, pool, reached)? {
+            return Ok(bound);
+        }
         let unread = |why: crate::runners::Refused| NotSent::Unconfirmed(why.to_string());
         // A pool on another machine runs on its own engine, never this machine's (#6271): its
         // mark and pin decide, below, and this machine's engine says nothing of it.

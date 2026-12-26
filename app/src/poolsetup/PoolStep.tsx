@@ -21,7 +21,7 @@ import {
 } from "../pools";
 import { PoolLimits } from "../settings/PoolLimits";
 import { mintStartId } from "../startId";
-import { Button, ButtonRow } from "../ui/button/Button";
+import { Button } from "../ui/button/Button";
 import { CheckLine, CheckList } from "../ui/checks/Checks";
 import { CodeBlock } from "../ui/code/CodeBlock";
 import { Radio, RadioGroup } from "../ui/choice/Radio";
@@ -190,7 +190,7 @@ function NewPoolOptions({
           help="purlis checks it keeps the contract before it makes anything."
         />
       )}
-      <h2 className="pool-setup-h2">Limits of its runner</h2>
+      <h5 className="pool-setup-h2">Limits of its runner</h5>
       <p className="pool-setup-does">
         Each is set to what purlis recommends. The limits on what's sent to a runner are under
         Options once the pool exists.
@@ -535,8 +535,6 @@ export function PoolStep({
       recommended={recommended}
       typing={typing}
       taken={taken}
-      others={shown.others}
-      changed={changed}
       chosen={chosen}
       team={team}
       newer={newer?.version}
@@ -600,8 +598,6 @@ function NewPool({
   recommended,
   typing,
   taken,
-  others,
-  changed,
   chosen,
   team,
   newer,
@@ -624,8 +620,6 @@ function NewPool({
   recommended: string;
   typing: (to: string) => void;
   taken: boolean;
-  others: readonly string[];
-  changed: () => void;
   chosen: Chosen;
   team: boolean;
   newer: string | undefined;
@@ -692,21 +686,6 @@ function NewPool({
               taken ? `You already have a pool called ${name.trim() || recommended}.` : undefined
             }
           />
-          {others.length > 0 && (
-            <section className="pool-setup-others" aria-label="Your pools">
-              <p className="pool-setup-does">Or carry on with a pool you already have:</p>
-              <ButtonRow size="md">
-                {others.map((other) => (
-                  <Button
-                    key={other}
-                    onPress={() => void commands.poolSetupPool(other).then(changed)}
-                  >
-                    {`Use pool ${other}`}
-                  </Button>
-                ))}
-              </ButtonRow>
-            </section>
-          )}
           <dl className="pool-setup-facts" aria-label="What purlis chose for you">
             <div>
               <dt>Image</dt>

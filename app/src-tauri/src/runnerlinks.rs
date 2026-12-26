@@ -294,6 +294,11 @@ pub fn runs_now(config: &Path, pool: &str) -> bool {
 /// for each of its runners, which made every fetch of the pool fail and so no draining runner of
 /// it ever go.
 pub fn draining_to_ask(config: &Path, pool: &str) -> Vec<Result<String, String>> {
+    if purlis_core::runners::host_pools(config)
+        .is_ok_and(|hosts| hosts.iter().any(|host| host.name() == pool))
+    {
+        return crate::nativefollow::draining_to_ask(&here_in(config), pool);
+    }
     // None of that pool drains: a machine with no Docker has nothing to say of it.
     if purlis_core::runners::draining(config)
         .is_ok_and(|draining| draining.iter().all(|kept| kept.pool() != pool))
@@ -494,6 +499,10 @@ fn drains(config_root: &Path, name: &str) -> bool {
         && fresh.iter().any(|kept| kept.link_name() == name)
     {
         return false;
+    }
+    // A native SSH host's older versions do (#10269); the one its pool's new chats start on not.
+    if let Some(stands) = purlis_core::runners::host_runner_stands(config_root, pool, runner) {
+        return stands != purlis_core::runners::Stands::TakesChats;
     }
     match purlis_core::runners::read(config_root) {
         Ok(kept) => !kept
@@ -714,17 +723,20 @@ fn on_one_link_within<T>(
 
 /// **A link that is down, with where the person looks next** (finding of 2026-11-17): a runner
 /// that answers with another key is paired anew; one gone for good already says what to do; any
-/// other is checked in Pool setup, which says what it finds.
+/// other is looked at in the pool's Settings, which say what purlis finds.
 fn with_a_way_on(pool: &str, mut down: hostlink::Down) -> hostlink::Down {
     if down.gone {
         return down;
     }
     let way_on = if down.host_key_changed {
-        format!("Check pool {pool} in Pool setup, and trust it again if the change is expected")
+        format!(
+            "Check pool {pool}'s machine in Settings › Pools, and trust it again if the change is \
+             expected"
+        )
     } else if down.key_changed {
-        format!("To pair it again, remove pool {pool} in Pool setup and add it again")
+        format!("To pair it again, remove pool {pool} in Settings › Pools and add it again")
     } else {
-        format!("Check pool {pool} in Pool setup")
+        format!("Look at pool {pool} in Settings › Pools")
     };
     down.why = format!("{}. {way_on}", down.why.trim_end_matches('.'));
     down

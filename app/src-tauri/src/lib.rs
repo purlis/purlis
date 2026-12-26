@@ -108,6 +108,8 @@ mod doing;
 mod e2eforge;
 mod editortab;
 #[cfg(unix)]
+mod nativefollow;
+#[cfg(unix)]
 mod nativehosts;
 // The browser engine's first download, shown as it goes (#2207).
 mod enginedownload;
@@ -161,6 +163,7 @@ mod hibernation;
 mod homepush;
 mod hooks;
 mod host;
+mod hostforge;
 mod inboxupdates;
 mod machineprofiles;
 mod mainwatch;
@@ -237,12 +240,14 @@ mod personas;
 mod phonereads;
 mod phones;
 mod phonescreens;
+mod phonestart;
 mod piecefiles;
 mod pin;
 mod pinproposals;
 mod planes;
 mod planewatch;
 mod poolchange;
+mod poolconnection;
 mod poolfollow;
 mod poolprofiles;
 mod poolsetuptab;
@@ -5060,8 +5065,8 @@ pub fn run() {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
                 }));
             }
-            // A pool that gained its proof is offered no Finish setup in a Pools already open
-            // (#9952).
+            // A pool that gained its proof is no longer said to wait for a first chat in a Pools
+            // already open (#9952).
             #[cfg(unix)]
             {
                 let window = app.handle().clone();
@@ -5491,7 +5496,7 @@ pub fn run() {
                 .telling_noticed({
                     let batches = batches.clone();
                     std::sync::Arc::new(move |told: stuck::ChatNoticed| {
-                        batches.tell(chatevents::ChatEvent::Noticed(told));
+                        batches.tell(chatevents::ChatEvent::Noticed(Box::new(told)));
                     })
                 })
                 // Each chat's router extension is asked with the app's one executor (SK-15b),

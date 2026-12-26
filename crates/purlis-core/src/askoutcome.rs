@@ -87,6 +87,10 @@ pub enum About {
         repo: String,
         named: String,
     },
+    /// **The chat's push to branch `branch` of `repo`, a branch it had no record of** (ADR 0128,
+    /// amended 2026-11-23, #10516): the ask Let this chat push it. An Allow records the chat as
+    /// the branch's owner, so it may push it from then on.
+    BranchPush { repo: String, branch: String },
     /// **The chat's merge the merge hold held** (#9463, #9920): request `number` of `repo`. Its
     /// chat is told what became of it: the person's press merged it, queued it, or merged it
     /// other than as asked; the forge refused it; it was asked again or put away, a conflict
@@ -187,6 +191,9 @@ impl About {
                 code(named),
                 code(repo)
             ),
+            Self::BranchPush { repo, branch } => {
+                format!("pushing to branch {} in {}", code(branch), code(repo))
+            }
             Self::Merge { repo, number } => {
                 format!("your held merge of request {number} of {}", code(repo))
             }

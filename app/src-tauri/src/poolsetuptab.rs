@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **The Pool setup tab's commands** (spec #4469, #4480): what `purlis_core::poolsetup` answers, as
-//! the window reads it, and the choices the person makes there. Reading changes nothing here;
-//! each change happens on its own button.
+//! **The commands of a new pool's setup**, in Settings › Pools (spec #4469, #4480): what
+//! `purlis_core::poolsetup` answers, as the window reads it, and the choices the person makes
+//! there. Reading changes nothing here; each change happens on its own button.
 
 use crate::dockerpools::PoolAdding;
 use crate::planes::{PlaneId, Planes};
@@ -2195,7 +2195,7 @@ pub async fn pool_setup_move_runner(app: tauri::AppHandle, pool: String) -> Resu
                 return Err(crate::dockerpools::refused_said(&why.0));
             }
             changing.making();
-            let to = Release {
+            let to = Release::Image {
                 kind,
                 image: &image,
                 only_where_needed: false,

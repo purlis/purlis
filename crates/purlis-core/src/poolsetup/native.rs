@@ -12,6 +12,7 @@ use std::sync::Arc;
 use purlis_session_protocol::hostlink::Pinned;
 
 use crate::driver::{Asset, Driver as _, FindAsset, Here, OnSshHost};
+use crate::forge::hostroute::credential::Ask;
 use crate::profilestore::installs::OverHttps;
 use crate::runnerinstall::release;
 use crate::runners::{HostKept, HostPool, Refused, sshhost};
@@ -101,6 +102,42 @@ pub fn key_shown(on: &str, identity: Option<&str>) -> Result<HostKey, Refused> {
     met(on, identity).map(|met| met.key)
 }
 
+/// **[`key_shown`], with the key the person's own ssh knows for the machine**: what a change of a
+/// pool's connection shows (#10265).
+pub fn meet(on: &str, identity: Option<&str>) -> Result<super::connecting::Met, Refused> {
+    let met = met(on, identity)?;
+    let home = crate::envvar::var_os("HOME").map(PathBuf::from);
+    let known = connect::resolve(&met.ssh, &met.route)
+        .ok()
+        .and_then(|resolved| connect::known_to_the_person(&resolved, home.as_deref()));
+    Ok(super::connecting::Met {
+        key: met.key,
+        known,
+    })
+}
+
+/// **The native SSH host `name`, reached at `on` instead** (#10265), met there and held to
+/// `trust`, the fingerprint the person confirmed; and its runner. Nothing is kept: the caller
+/// links to that runner there ([`OnSshHost::reached_as`]), so another machine is never taken for
+/// the pool's, and then keeps it ([`sshhost::reach_at`]).
+pub fn another_way(
+    config: &Path,
+    name: &str,
+    on: &str,
+    identity: Option<&str>,
+    trust: &str,
+) -> Result<(HostPool, HostKept), Refused> {
+    let (pool, kept) = crate::runners::host_runner_for(config, name)?.ok_or_else(|| {
+        Refused::Other(format!(
+            "no pool named {} is a machine reached over SSH here",
+            crate::shown::short(name)
+        ))
+    })?;
+    let met = met(on, identity)?;
+    confirmed(&met.route, &met.key, Some(trust))?;
+    Ok((pool.reached_by(met.route, met.key)?, kept))
+}
+
 /// **Removes the native SSH host `name`**: `unpair` has its host forget this desktop, its
 /// machine's service manager stops the host and every chat on it, and the pool is forgotten here
 /// whatever the machine answers. What may be left there is said, with what removes it.
@@ -112,14 +149,35 @@ pub fn remove(
     let kept = crate::runners::host_runner_for(config, name);
     let left = match &kept {
         Ok(Some((pool, kept))) => {
+            let driver = OnSshHost::of(Here::with_no_program(config), name);
+            // First: whatever else the machine then refuses, it can reach no forge by itself.
+            let forgot = driver.forge_credential(&Ask::RevokeAll);
             let unpaired = unpair(pool, kept);
-            let taken = OnSshHost::of(Here::with_no_program(config), name).take_back();
-            left_there(pool, kept, taken, unpaired)
+            let taken = driver.take_back();
+            let left = left_there(pool, kept, taken, unpaired);
+            match forgot {
+                Ok(_) => left,
+                Err(why) => Some(token_left(pool, &why, left)),
+            }
         }
         _ => None,
     };
     crate::runners::forget_pool_locked(config, name, &crate::runners::lock(config))?;
     Ok(left)
+}
+
+/// What is said where the machine did not say it forgot its forge credentials: the token is the
+/// person's to end on the forge.
+fn token_left(pool: &HostPool, why: &Refused, left: Option<String>) -> String {
+    let host = pool.route().host();
+    let token = format!(
+        "If you gave {host} a forge token, it may still be there: {why}. Revoke the token on the \
+         forge."
+    );
+    match left {
+        Some(left) => format!("{left} {token}"),
+        None => token,
+    }
 }
 
 /// What stays on the machine, and what removes it: its service where it was not `taken` back, else

@@ -78,12 +78,13 @@ use purlis_core::forge::proxy::{
 };
 use purlis_core::secrets::keyring::Secret;
 
+// Asked by a native host's own route too (#10267), so they are the core's.
+pub use purlis_core::forge::{runobjects as objects, runprotection as protection};
+
 pub mod forwarded;
-pub mod objects;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
-pub mod protection;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]
@@ -250,6 +251,30 @@ pub trait Recorded: Send + Sync {
         _repo_id: u64,
         _branch: &str,
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
+        None
+    }
+    /// The tip a task `chat` dispatched, running now, last pushed to `branch`, the branch purlis
+    /// cut for it (#9745; ADR 0128, amended 2026-12-25). **Asked at a merge alone**: no push and no
+    /// other write is let through by it. Any doubt is none.
+    fn running_tasks_tip(
+        &self,
+        _project: &Path,
+        _chat: &str,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+    ) -> Option<String> {
+        None
+    }
+    /// Why the record gives a chat no tip of `branch`, at `head` on the forge, for the words a
+    /// held merge is told with (#9745); it lets nothing through. `None` is not said.
+    fn why_not_owned(
+        &self,
+        _host: &str,
+        _repo_id: u64,
+        _branch: &str,
+        _head: &str,
+    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
         None
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
@@ -471,7 +496,7 @@ pub trait HeldSinks: Send + Sync {
         proxy: Arc<ForgeProxy>,
     ) -> Option<Arc<dyn PushGate>>;
     /// A chat's session closed: the quarantines of its waiting pushes go.
-    fn forget(&self, _session: u32) {}
+    fn forget(&self, _session: &ChatSession) {}
     /// **What waits, in project `project`, of the merge of request `number` of `repo` on the
     /// forge at `host` and `port`** (#9444): a merge ask, or the request in a merge queue
     /// (#9491). Asked before the route carries a chat's retarget of it. Nothing where the
@@ -512,11 +537,38 @@ impl PushGate for BlindGate {
     }
 }
 
+/// **A chat's session, named for the whole app** (#10400): its project and its number there. Each
+/// project's host deals its own numbers, so two open projects each have a chat 3, while the
+/// routes, what was told of them and the held pushes are the app's. All are keyed by this, never
+/// by a number alone: a lookup that does not say whose number it holds does not compile.
+///
+/// `project` is the open project's root as the app holds it ([`crate::planes::Held::root`]),
+/// which its [`crate::chats::Chats`] and its held acts' context hold too.
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+pub struct ChatSession {
+    project: PathBuf,
+    number: u32,
+}
+
+impl ChatSession {
+    pub fn new(project: &Path, number: u32) -> Self {
+        Self {
+            project: project.to_path_buf(),
+            number,
+        }
+    }
+
+    /// Its number in its project: for what is that project's own already, and for a message.
+    pub fn number(&self) -> u32 {
+        self.number
+    }
+}
+
 /// Which session a run's chat is, while it is open.
 pub trait SessionOfRun: Send + Sync {
-    fn session(&self, run: &str) -> Option<u32>;
+    fn session(&self, run: &str) -> Option<ChatSession>;
     /// Whether `session` is a chat that is open now.
-    fn is_open(&self, session: u32) -> bool;
+    fn is_open(&self, session: &ChatSession) -> bool;
 }
 
 /// The stub where no project holds acts: a held act stays refused.
@@ -737,7 +789,7 @@ pub struct ProjectCredentials {
 }
 
 /// The Notices told: the state of each open chat session's host.
-type Told = HashMap<(u32, String), SignInState>;
+type Told = HashMap<(ChatSession, String), SignInState>;
 
 impl ProjectCredentials {
     /// A credential was given for `request`, on `host`: no old reason stays for it, and a Notice
@@ -749,10 +801,12 @@ impl ProjectCredentials {
         };
         let cleared = {
             let mut told = self.told.lock().unwrap_or_else(PoisonError::into_inner);
-            told.remove(&(session, host.to_owned())).is_some()
+            told.remove(&(session.clone(), host.to_owned())).is_some()
         };
         if cleared {
-            self.seams.notices.sign_in_ok(&self.project, session, host);
+            self.seams
+                .notices
+                .sign_in_ok(&self.project, session.number(), host);
         }
     }
 }
@@ -809,7 +863,7 @@ impl CredentialSource for ProjectCredentials {
         if state != SignInState::Unavailable
             && let Some(session) = self.sessions.session(&self.run)
         {
-            let key = (session, host.clone());
+            let key = (session.clone(), host.clone());
             let new = self
                 .told
                 .lock()
@@ -820,20 +874,22 @@ impl CredentialSource for ProjectCredentials {
                 && self
                     .seams
                     .notices
-                    .sign_in_needed(&self.project, session, &host, state)
+                    .sign_in_needed(&self.project, session.number(), &host, state)
             {
                 self.told
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .insert(key, state);
+                    .insert(key.clone(), state);
                 // The chat may have closed while the pane was told, after its told state was
                 // forgotten: nothing of it stays, here or on its pane.
-                if !self.sessions.is_open(session) {
+                if !self.sessions.is_open(&session) {
                     self.told
                         .lock()
                         .unwrap_or_else(PoisonError::into_inner)
-                        .remove(&(session, host.clone()));
-                    self.seams.notices.sign_in_ok(&self.project, session, &host);
+                        .remove(&key);
+                    self.seams
+                        .notices
+                        .sign_in_ok(&self.project, session.number(), &host);
                 }
             }
         }
@@ -872,22 +928,22 @@ struct RunSessions {
 }
 
 impl SessionOfRun for RunSessions {
-    fn session(&self, run: &str) -> Option<u32> {
+    fn session(&self, run: &str) -> Option<ChatSession> {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .of_run
             .iter()
             .find(|(_, of)| of.as_str() == run)
-            .map(|(session, _)| *session)
+            .map(|(session, _)| session.clone())
     }
 
-    fn is_open(&self, session: u32) -> bool {
+    fn is_open(&self, session: &ChatSession) -> bool {
         self.sessions
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .of_run
-            .contains_key(&session)
+            .contains_key(session)
     }
 }
 
@@ -924,16 +980,17 @@ struct Live {
 /// another thread, and an exit that finds nothing to stop must not be lost.
 #[derive(Default)]
 struct Sessions {
-    of_run: HashMap<u32, String>,
-    /// The session numbers the host dealt pending starts' programs, each with the runs of every
-    /// start still open that was dealt it ([`Dealing`], #10222). More than one may be: each
-    /// project's numbers are its own. An exit of the number may then be any of theirs (#10376).
-    dealt: HashMap<u32, BTreeSet<String>>,
+    of_run: HashMap<ChatSession, String>,
+    /// The sessions the host dealt pending starts' programs, each with the runs of every start
+    /// still open that was dealt it ([`Dealing`], #10222). More than one may be, where the host
+    /// deals a number again before the exit of its last program is told: an exit of the session
+    /// may then be any of theirs (#10376).
+    dealt: HashMap<ChatSession, BTreeSet<String>>,
     /// Sessions that ended with an uncommitted route pending, each with every run its number was
     /// dealt to by then (#10222, #10376), and how many starts had begun by then
     /// ([`ForgeRoutes::starts_begun`]): an exit is only for a start that began before it, and is
     /// kept only while one of those is still pending (#10047).
-    exited: HashMap<(u32, BTreeSet<String>), u64>,
+    exited: HashMap<(ChatSession, BTreeSet<String>), u64>,
 }
 
 impl Sessions {
@@ -943,6 +1000,16 @@ impl Sessions {
         self.dealt.retain(|_, runs| {
             runs.remove(run);
             !runs.is_empty()
+        });
+    }
+
+    /// `run`'s start ended uncommitted: an exit told to it is forgotten where no other start it
+    /// was told to is still open (#10400). It was one of theirs, and none is left to stop, so a
+    /// later start dealt that number again is not stopped by it.
+    fn forget_exits_told_to(&mut self, run: &str) {
+        let dealt = &self.dealt;
+        self.exited.retain(|(session, of), _| {
+            !of.contains(run) || dealt.get(session).is_some_and(|open| !open.is_disjoint(of))
         });
     }
 }
@@ -1345,24 +1412,16 @@ impl ForgeRoutes {
             let chat = chat.to_owned();
             let project = project.to_owned();
             let forgets = recorded.clone();
-            let tips = recorded.clone();
             let listed = recorded.clone();
             let holds = recorded.clone();
             let names = recorded.clone();
             let (name_chat, name_project) = (chat.clone(), project.clone());
-            let (tip_chat, tip_project) = (chat.clone(), project.clone());
             let (held_chat, held_project) = (chat.clone(), project.clone());
             let (list_chat, list_project) = (chat.clone(), project.clone());
             let listed_project = project.clone();
             let storage_project = project.clone();
             let (gone_chat, gone_project) = (chat.clone(), project.clone());
-            // A branch is this chat's to move only from the tip it last put there, read from the
-            // app's record at each update: a push of another chat through the route moves it, so
-            // a branch someone made again is refused, whatever this run read or was told at start.
-            proxy = proxy
-                .with_tips(Arc::new(move |host, repo_id, branch| {
-                    tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
-                }))
+            proxy = owning_by_the_record(proxy, &recorded, &project, &chat)
                 .with_recorded(Arc::new(move |host, repo_id| {
                     listed.own_branches(&list_project, &list_chat, host, repo_id)
                 }))
@@ -1413,7 +1472,7 @@ impl ForgeRoutes {
             proxy = proxy.with_branch_ask(Box::new(purlis_core::windowonly::PushAsks {
                 root: project.to_owned(),
                 chat: chat.to_owned(),
-                session: Box::new(move || sessions.session(&run)),
+                session: Box::new(move || sessions.session(&run).map(|session| session.number())),
                 owner_of: Box::new(move |host, repo_id, branch| {
                     owners.branch_owner(host, repo_id, branch)
                 }),
@@ -1791,10 +1850,11 @@ impl ForgeRoutes {
         let gone = self.live().remove(run);
         {
             let mut sessions = self.sessions();
-            let ended: Vec<u32> = sessions
+            let ended: Vec<ChatSession> = sessions
                 .of_run
                 .iter()
-                .filter_map(|(session, r)| (r == run).then_some(*session))
+                .filter(|(_, r)| *r == run)
+                .map(|(session, _)| session.clone())
                 .collect();
             sessions.of_run.retain(|_, r| r != run);
             sessions.undeal(run);
@@ -1822,20 +1882,21 @@ impl ForgeRoutes {
     /// ended: the program's exit arrives on its own thread, and the start commits afterwards
     /// ([`RouteGuard::commit`]), which then stops the route it was about to keep. **So it is where
     /// a run is committed to `session` and a pending start was dealt that number too** (#10376):
-    /// the program that ended may be either's, so both stop.
-    pub fn stop_session(&self, session: u32) {
+    /// the program that ended may be either's, so both stop. Another project's chat of the same
+    /// number is another session ([`ChatSession`]), and is untouched (#10400).
+    pub fn stop_session(&self, session: &ChatSession) {
         // Counted before the pending check looks (#10116): a start that draws its number while
         // the check runs began after this exit, and its commit must not take the exit as its own.
         let begun = self.starts_begun.load(Ordering::SeqCst);
         let run = {
             let mut sessions = self.sessions();
-            let run = sessions.of_run.remove(&session);
-            self.forget_told(&[session]);
+            let run = sessions.of_run.remove(session);
+            self.forget_told(std::slice::from_ref(session));
             // Told to every run its number was dealt to (#10222, #10376): a start dealt the number
             // only after this exit, by a host that reused it, is not stopped by it.
-            let of = sessions.dealt.get(&session).cloned().unwrap_or_default();
+            let of = sessions.dealt.get(session).cloned().unwrap_or_default();
             if (run.is_none() || !of.is_empty()) && self.oldest_pending(&sessions).is_some() {
-                sessions.exited.insert((session, of), begun);
+                sessions.exited.insert((session.clone(), of), begun);
             }
             run
         };
@@ -1847,7 +1908,7 @@ impl ForgeRoutes {
 
     /// What was told of `ended` sessions is no longer kept: a session's Notice goes with it, and a
     /// restart's new session is told afresh.
-    fn forget_told(&self, ended: &[u32]) {
+    fn forget_told(&self, ended: &[ChatSession]) {
         self.told
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -2225,12 +2286,12 @@ impl ForgeRoutes {
     /// the forge through this run's proxy with its sentinel, as the chat's own git does, and holds
     /// none of the person's credentials. `None` where the session has no live route: a chat with
     /// no recorded repo, one on a pool's runner put back from the session host, one whose route
-    /// stopped.
+    /// stopped. Another project's chat of the same number is never answered for (#10400).
     pub fn git_route(
         &self,
-        session: u32,
+        session: &ChatSession,
     ) -> Option<std::io::Result<purlis_core::worktree::git::NetworkRoute>> {
-        let run = self.sessions().of_run.get(&session).cloned()?;
+        let run = self.sessions().of_run.get(session).cloned()?;
         self.live().get(&run).map(Self::route_of)
     }
 
@@ -2253,7 +2314,7 @@ impl ForgeRoutes {
     /// with the run's own CA, and only where `url` is the address of a repository recorded for the
     /// run the session belongs to: never another host or repository, and never another run's
     /// route. The error is the sentence the hook's chat is told.
-    pub fn remote_refs(&self, session: u32, url: &str) -> Result<Vec<String>, String> {
+    pub fn remote_refs(&self, session: &ChatSession, url: &str) -> Result<Vec<String>, String> {
         self.remote_refs_asking(session, url, purlis_core::diffscan::remote_tips_through)
     }
 
@@ -2262,7 +2323,7 @@ impl ForgeRoutes {
     /// the two cannot be checked for one and asked on another's route.
     fn remote_refs_asking(
         &self,
-        session: u32,
+        session: &ChatSession,
         url: &str,
         ask: impl FnOnce(&str, purlis_core::worktree::git::NetworkRoute) -> Option<Vec<String>>,
     ) -> Result<Vec<String>, String> {
@@ -2270,7 +2331,7 @@ impl ForgeRoutes {
         let run = self
             .sessions()
             .of_run
-            .get(&session)
+            .get(session)
             .cloned()
             .ok_or_else(no_route)?;
         // Only a recorded repository's route is built.
@@ -2496,7 +2557,7 @@ pub struct Dealing {
 impl Dealing {
     /// The host dealt the start's program `session`. A start already let go of holds no route,
     /// and nothing would forget its number, so it is not kept (#10376).
-    pub fn dealt(&self, session: u32) {
+    pub fn dealt(&self, session: ChatSession) {
         let mut sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         if self.open.load(Ordering::SeqCst) {
             sessions
@@ -2515,6 +2576,10 @@ pub enum NotKept {
     ItsProgramEnded,
     /// Its host could not say, so its program may run on, with no route.
     ItsHostDidNotSay,
+    /// An exit of its session came as it started, and its host says a program still runs there:
+    /// the exit was of another program dealt that number, and its own runs on, with no route
+    /// (#10400).
+    AnotherProgramEnded,
 }
 
 impl RouteGuard<'_> {
@@ -2560,19 +2625,36 @@ impl RouteGuard<'_> {
     ///
     /// Where `runs` says the program has ended, or cannot say, the run's route stops now (fail
     /// closed), and the log says which. Any other start is committed as [`Self::commit`] commits
-    /// it, and `runs` is not asked.
+    /// it, and `runs` is not asked unless an exit kept for `session` stopped it.
+    ///
+    /// **An exit that stopped a start whose program still runs** was of another program dealt its
+    /// number (#10376): its route stays stopped, since nothing says which of them the exit was,
+    /// and that is answered as [`NotKept::AnotherProgramEnded`], so its chat can be started
+    /// again with a route (#10400).
     pub fn commit_while_it_runs(
         self,
-        session: u32,
+        session: ChatSession,
         runs: impl FnOnce(u32) -> Option<bool>,
     ) -> Result<(), NotKept> {
         let (routes, run, put_back) = (self.routes, self.run.clone(), self.put_back);
         let had_a_route = self.holds_a_route();
-        self.commit(session);
-        if !put_back {
+        let number = session.number();
+        let stopped = self.commit_or_stop(session);
+        if !put_back && !stopped {
             return Ok(());
         }
-        let (why, said) = match runs(session) {
+        let (why, said) = match runs(number) {
+            Some(true) if stopped => {
+                if had_a_route {
+                    tracing::warn!(
+                        "purlis: chat {number} keeps no forge route: another program dealt its \
+                         number ended as it started"
+                    );
+                }
+                return Err(NotKept::AnotherProgramEnded);
+            }
+            // The exit that stopped it was its own: its host says it ended, or no longer holds it.
+            _ if !put_back => return Err(NotKept::ItsProgramEnded),
             Some(true) => return Ok(()),
             Some(false) => (
                 NotKept::ItsProgramEnded,
@@ -2585,7 +2667,7 @@ impl RouteGuard<'_> {
         };
         routes.stop(&run);
         if had_a_route {
-            tracing::warn!("purlis: chat {session}, put back, keeps no forge route: {said}");
+            tracing::warn!("purlis: chat {number}, put back, keeps no forge route: {said}");
         }
         Err(why)
     }
@@ -2603,7 +2685,12 @@ impl RouteGuard<'_> {
     /// **A run is committed to one session only**: every start is a run of its own, and a chat
     /// put back keeps its run only where its host still runs its number (`Chats::reattaches`). One
     /// recorded with no number is dealt a new one, and opens as a new run (#10376).
-    pub fn commit(mut self, session: u32) {
+    pub fn commit(self, session: ChatSession) {
+        self.commit_or_stop(session);
+    }
+
+    /// [`Self::commit`], and whether an exit kept for `session` stopped it instead.
+    fn commit_or_stop(mut self, session: ChatSession) -> bool {
         self.armed = false;
         let ended = {
             let mut sessions = self.routes.sessions();
@@ -2631,7 +2718,7 @@ impl RouteGuard<'_> {
                 !its || !of.is_disjoint(&others)
             });
             if !ended && (self.routes.is_live(&self.run) || self.routes.kept_left_out(&self.run)) {
-                sessions.of_run.insert(session, self.run.clone());
+                sessions.of_run.insert(session.clone(), self.run.clone());
             }
             self.routes.forget_stale_exits(&mut sessions);
             ended
@@ -2639,7 +2726,7 @@ impl RouteGuard<'_> {
         // Its program ended before this commit: the route goes now, not at the app's exit.
         if ended {
             self.routes.stop(&self.run);
-            return;
+            return true;
         }
         // **The route is given to the chat's run** (G12b): its repos' locks are looked at, and an
         // open one warned of, off this start.
@@ -2652,8 +2739,9 @@ impl RouteGuard<'_> {
             self.routes
                 .seams
                 .notices
-                .route_given(&project, session, &params.repos);
+                .route_given(&project, session.number(), &params.repos);
         }
+        false
     }
 }
 
@@ -2669,6 +2757,14 @@ impl Drop for RouteGuard<'_> {
         if self.armed {
             self.routes.stop(&self.run);
         }
+        // An exit told to this start goes with it (#10400), whether or not it held a route. While
+        // a put-back chat's start is pending every exit stays: its program ran before any of
+        // them, so each may be its own (#10116).
+        let mut sessions = self.routes.sessions();
+        if self.routes.oldest_pending(&sessions) != Some(None) {
+            sessions.forget_exits_told_to(&self.run);
+        }
+        self.routes.forget_stale_exits(&mut sessions);
     }
 }
 
@@ -2698,6 +2794,33 @@ impl RouteRow {
             hint,
         }
     }
+}
+
+/// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
+/// it from, the tip a running task of the chat's pushed, which a merge alone reads, and the words
+/// for a head that is not the chat's (#9745). Each is asked of the app's record at the request.
+fn owning_by_the_record(
+    proxy: ForgeProxy,
+    recorded: &Arc<dyn Recorded>,
+    project: &Path,
+    chat: &str,
+) -> ForgeProxy {
+    let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let (tasks, task_project, task_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
+    let whys = recorded.clone();
+    proxy
+        // A branch is this chat's to move only from the tip it last put there, read from the
+        // app's record at each update: a push of another chat through the route moves it, so
+        // a branch someone made again is refused, whatever this run read or was told at start.
+        .with_tips(Arc::new(move |host, repo_id, branch| {
+            tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
+        }))
+        .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
+            tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
+        }))
+        .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
+            whys.why_not_owned(host, repo_id, branch, head)
+        }))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each
@@ -3491,19 +3614,21 @@ pub fn guard_runner_reattached(
 }
 
 /// The route the app's own git takes for chat `session` ([`ForgeRoutes::git_route`]).
-pub fn git_route(session: u32) -> Option<io::Result<purlis_core::worktree::git::NetworkRoute>> {
+pub fn git_route(
+    session: &ChatSession,
+) -> Option<io::Result<purlis_core::worktree::git::NetworkRoute>> {
     routes()?.git_route(session)
 }
 
 /// The ref tips of a recorded remote, for chat `session`'s hook ([`ForgeRoutes::remote_refs`]).
-pub fn remote_refs(session: u32, url: &str) -> Result<Vec<String>, String> {
+pub fn remote_refs(session: &ChatSession, url: &str) -> Result<Vec<String>, String> {
     routes()
         .ok_or_else(|| "this chat has no forge route".to_owned())?
         .remote_refs(session, url)
 }
 
 /// A chat's session closes, or its program ends on its own (`chats.rs`).
-pub fn stop_session(session: u32) {
+pub fn stop_session(session: &ChatSession) {
     if let Some(routes) = routes() {
         routes.stop_session(session);
     }

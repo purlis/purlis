@@ -39,7 +39,19 @@ say what it needs that is not built.
 | **An ask** | Inbox, a chat's conversation, a notification | Who asks (the path to the chat, its computer first with two or more), what would happen, the whole command, its risk, how long it lasts. **Deny** and **Allow once** at the bottom, **Reply instead…** under them |
 | **Settings** | the computer button at the top of both tabs | Each paired computer and whether it is reached, with **Remove pairing…** for each, then **Add a computer**; notifications, quiet on this phone, theme, the version |
 | **Add a computer** | Settings | The same three steps as Pairing, pushed over Settings, with Back. The computer it pairs joins the same lists |
+| **New chat** (not in the prototype; approved, and built in #10436) | the button at the end of the Chats bar, only where the computer says a project takes a start | **Project**, only where two or more take one, a line saying the computer picks the persona and harness, and the composer at the bottom. The chat takes the screen's place once the computer lists it, so Back goes to Chats. See [New chat](#new-chat-what-was-decided) |
 | **Pairing** | first start, or after the last pairing is removed | Three steps, Scan the code, the number to type on the computer, then Paired. **Try it with sample data** shows the app before pairing (#9773) |
+
+### New chat: what was decided
+
+The operator approved the New chat screen (#9914) as pictured in its pull request, and it merged in
+#10436 on 2026-12-25. With it they decided:
+
+- **Each phone may start twenty chats an hour.**
+- **A chat started from a phone always runs in the sandbox**, and so do the tasks it hands out.
+
+[The decision on starting a chat from a phone](adr/0135/2026-12-24-a-phone-starts-a-chat-on-its-first-message.md)
+has the rest of its rules.
 
 Two states hold on every screen:
 
@@ -309,7 +321,8 @@ Everything below holds only from two computers up.
   - swipe from the left edge: Back;
   - pull down on a list: read again from the computer;
   - on an Inbox row, swipe left: **Mark seen**; on an ask, swipe right: **Snooze** (#9757). The
-    row's long press opens the same actions as a menu;
+    row's long press opens the same actions as a menu. A snoozed ask can be snoozed for another
+    time. **Until tomorrow** is 09:00 the next day or, chosen before 05:00, 09:00 the same day;
   - long press on a chat row: a menu with Open, Mark seen, and Stop chat….
 - **No gesture answers an ask.** Allow is only ever on the ask's own screen, under its whole
   words, after the phone's unlock.
@@ -405,6 +418,8 @@ is sent.
 | `branch`, and a count of files and lines changed | `ChatShown` | The Changes tab's count, without reading every chat's changes |
 | `ask_chat`: the asking chat's id | `AskShown` | Opening the chat from an ask without matching by project and number |
 | `projects`: each project's id and name | `Snapshot` | The project filter, including a project with no chat now |
+| `starts`: whether a chat may be started in the project from the phone | `ProjectShown` | The New chat button, and which projects it offers (#9914). Built in 1.7 |
+| `action`: the id of the action that started the chat | `ChatShown` | Opening the chat the phone started (#9914). Built in 1.7 |
 | `home_name`: the computer's name, as the person named it there | `Snapshot`, and in pairing's last message so Paired can say it | "Can't reach Studio Mac", Settings, notifications; with several computers, every row's path, Chats' computer headings and the computer filter. `Snapshot::home` (the device id) already tells snapshots apart; the name is what is shown |
 | a read of a chat's **conversation** | `Reads` | The Conversation tab (#9917): its turns, masked, from the source #9917 decides per harness |
 | a watch of a chat's **screen**, and a read of its history | `Watch`, `Screen`, `Reads` | The Screen tab (#9913, #9918), only while it is open. Built in 1.6 |

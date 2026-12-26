@@ -2176,6 +2176,9 @@ export const commands = {
 	poolSetupTrust: __WINDOW_ONLY_RESULT,
 	poolSetupCheckAndTrustAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAgain: __WINDOW_ONLY_RESULT,
+	poolConnection: __WINDOW_ONLY_RESULT,
+	poolConnectionMeet: __WINDOW_ONLY_RESULT,
+	poolConnectionTrust: __WINDOW_ONLY_RESULT,
 	poolSetupTlsFiles: __WINDOW_ONLY_RESULT,
 	poolSetupChooseOwned: __WINDOW_ONLY_RESULT,
 	poolSetupChooseCluster: __WINDOW_ONLY_RESULT,
@@ -2206,6 +2209,8 @@ export const commands = {
 	addDockerPool: __WINDOW_ONLY_RESULT,
 	nativeHostKey: __WINDOW_ONLY_RESULT,
 	addNativeHost: __WINDOW_ONLY_RESULT,
+	nativeHostForge: __WINDOW_ONLY_RESULT,
+	revokeNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	removeDockerPool: __WINDOW_ONLY_RESULT,
 	forgetDockerPool: __WINDOW_ONLY_RESULT,
 	dockerPoolLink: __WINDOW_ONLY_RESULT,
@@ -2223,10 +2228,14 @@ export const commands = {
 	clusterPoolKey: __WINDOW_ONLY_RESULT,
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
+	setClusterPoolContext: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
+	setPoolPrice: __WINDOW_ONLY_RESULT,
+	setPoolLinkFrames: __WINDOW_ONLY_RESULT,
 	setDockerPoolImageKind: __WINDOW_ONLY_RESULT,
+	setDockerPoolOwnImage: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -2929,6 +2938,7 @@ export const commands = {
 	vaultSetupChange: __WINDOW_ONLY_RESULT,
 	vaultSetupCancel: __WINDOW_ONLY_RESULT,
 	forgeSignInWithToken: __WINDOW_ONLY_RESULT,
+	giveNativeHostForgeToken: __WINDOW_ONLY_RESULT,
 	clipboardText: __WINDOW_ONLY_RESULT,
 };
 
@@ -2985,7 +2995,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -3388,8 +3398,8 @@ export type AnswerPath =
  */
 { via: "signing" } | 
 /**
- *  Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
- *  Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+ *  Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+ *  Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
  */
 { via: "pool-setup" } | 
 /**
@@ -5494,6 +5504,11 @@ export type ChatNoticed = {
 	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
+	/**
+	 *  **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
+	 */
+	memory_ended: MemoryEndedShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -8951,6 +8966,35 @@ export type Hibernation =
 /**  It may not be hibernated now, for this reason. */
 { outcome: "refused"; why: Why };
 
+/**  What came of giving a machine a token. */
+export type HostForgeGiven = {
+	rows: HostForgeRow[],
+	left_out: HostForgeLeftOut[],
+};
+
+/**  A repo a token was not given for. */
+export type HostForgeLeftOut = {
+	path: string,
+	why: string,
+};
+
+/**  One forge the project's repos are on, and what a machine holds for it. */
+export type HostForgeRow = {
+	/**  `github` or `gitlab`. */
+	kind: string,
+	/**  The forge, as a sentence names it (`GitHub`, `GitLab`). */
+	title: string,
+	host: string,
+	/**  The project's confirmed repos there: what a token is given for. */
+	repos: string[],
+	/**  The repos the machine holds a token for; none where it holds no token for this forge. */
+	held: string[] | null,
+	/**  The forge's page that makes a token. */
+	create_at: string,
+	/**  The forge's page that lists the person's tokens, to delete one there. */
+	tokens_at: string,
+};
+
 /**
  *  The project's hosts as they changed (`sandbox::local::HostsChange`): each spelled as the
  *  sandbox writes it.
@@ -10120,6 +10164,19 @@ export type MemoryEdited =
  */
 { kind: "stale"; now: MemoryView | null };
 
+/**
+ *  **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+ *  it, each size as a person reads one.
+ */
+export type MemoryEndedShown = {
+	/**  What the runner has. */
+	total: string,
+	/**  The chat's process purlis ended; none where the system ended one, and whose is not known. */
+	process: ProcessEndedShown | null,
+	/**  How many have been told of this chat so far: another is another report. */
+	times: number,
+};
+
 /**  Which store a memory is in. */
 export type MemoryScope = 
 /**  A workspace's journal, `workspaces/<name>/memory/`. */
@@ -10488,6 +10545,8 @@ export type NativeHostRow = {
 	route: string,
 	/**  The fingerprint of the host key confirmed for it. */
 	fingerprint: string,
+	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
+	rules_off?: string | null,
 };
 
 /**
@@ -12525,6 +12584,11 @@ export type PolicyState = {
 	/**  Each value of `[policy]` purlis could not read, in one sentence, enforced meanwhile. */
 	refused: string[],
 	/**
+	 *  What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
+	 *  that key is off, and nothing else is enforced for it (#10502).
+	 */
+	merge_lineage_refused: string | null,
+	/**
 	 *  The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
 	 *  where the project's level is no sandbox: said beside the press that would make it so.
 	 */
@@ -12628,6 +12692,8 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**  The team's own image it is of instead, by its digest (#10265). */
+	image?: string | null,
 	at: PoolChangeAt,
 };
 
@@ -12692,6 +12758,26 @@ export type PoolCodeSettingRow = {
 	 *  where the person set it or it could not be read.
 	 */
 	origin: PoolCodeOrigin,
+};
+
+/**
+ *  **How a pool's machine is reached**, as it is kept or as the person typed it: an `ssh://` or
+ *  `tcp://` address, and what signs in there. A file's path and a vault entry's name alone, never
+ *  what they hold.
+ */
+export type PoolConnection = {
+	route: string,
+	/**  Over SSH: the key file ssh signs in with, where one is named. Else the person's own agent. */
+	identity: string | null,
+	/**  Over TLS: the authority's file, the client certificate's, and its key's file. */
+	ca: string | null,
+	cert: string | null,
+	key: string | null,
+	/**  Over TLS: the vault entry that holds the key, in place of its file. */
+	key_vault: string | null,
+	key_name: string | null,
+	/**  The Docker context the address was read from, where it was read from one. */
+	context: string | null,
 };
 
 /**
@@ -12872,6 +12958,18 @@ export type PoolLink =
  */
 { state: "pin_changed"; change: PoolPinChanged };
 
+/**  **What the machine showed**, for the person to check before it is trusted. */
+export type PoolMet = 
+/**
+ *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
+ *  machine: `None` where it knows none.
+ */
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+/**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
+{ state: "ca"; fingerprint: string; subject: string | null; file: string } | 
+/**  It was not met, `why`. */
+{ state: "not_met"; why: string };
+
 /**
  *  **A project, and its workspaces, that name a pool** (#4678): what removing the pool sets back
  *  to this machine, which its question names first.
@@ -12932,6 +13030,15 @@ export type PoolPinChanged = {
 	now: string,
 	title: string,
 	said: string,
+};
+
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+ *  currency code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
 };
 
 /**  One of this machine's profiles, as a pool's runner stands with it. */
@@ -13058,8 +13165,8 @@ export type PoolRow = {
 	 */
 	warms_on_open?: boolean | null,
 	/**
-	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
-	 *  Finish setup. Left out once one has.
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+	 *  Overview says so. Left out once one has.
 	 */
 	unfinished?: boolean | null,
 	/**
@@ -13072,6 +13179,15 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where they declared none.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its runner's browsers are watched at over the link (#3297). */
+	frames?: number | null,
+	/**  The widest frame its runner's browsers are watched at over the link, in pixels (#3297). */
+	width?: number | null,
 };
 
 /**  One step's next action. */
@@ -13748,6 +13864,20 @@ export type Pressure = { kind: "off" } |
 export type PricePerHour = {
 	amount: string,
 	currency: string,
+};
+
+/**  **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers. */
+export type ProcessEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  What it used. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  How many chats shared the runner. */
+	chats: number,
 };
 
 /**

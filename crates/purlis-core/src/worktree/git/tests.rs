@@ -845,6 +845,37 @@ fn a_wired_clones_filter_is_left_no_helper_off_the_network() {
     assert_eq!(helpers_read(&on).first(), Some(&"!the-rules"), "{}", on.out);
 }
 
+/// The lock such a git holds keeps chats without the sandbox from starting (#10267).
+#[test]
+fn a_git_with_a_token_on_loan_leaves_no_clean_up_behind_and_ends_a_dead_transfer_itself() {
+    let repo = repo();
+    let lock = std::fs::File::create(repo.path().join("reading.lock")).unwrap();
+    let called_off = AtomicBool::new(false);
+    let loan = OnLoan {
+        called_off: &called_off,
+        lock: &lock,
+    };
+
+    let run = run_network_stalling(
+        repo.path(),
+        None,
+        &["var", "-l"],
+        READ,
+        None,
+        (None, Some(loan)),
+    )
+    .expect("git runs");
+
+    for setting in [
+        "gc.auto=0",
+        "maintenance.auto=false",
+        "http.lowspeedlimit=1",
+        "http.lowspeedtime=",
+    ] {
+        assert!(run.out.contains(setting), "{setting}: {}", run.out);
+    }
+}
+
 #[test]
 fn a_link_in_the_lfs_store_holds_the_filter_outside_a_wired_clone_too() {
     // #4400: the filter would write a chat's bytes where the link says, outside its sandbox.
@@ -2329,6 +2360,132 @@ fn a_call_that_keeps_writing_runs_past_the_stall_without_being_cut() {
             .matches("progress")
             .count(),
         8
+    );
+}
+
+/// #10397: what ends a call is its silence, however long it has run, until its upper bound.
+#[test]
+fn a_call_is_over_at_its_deadline_or_after_its_silence_and_never_for_being_slow() {
+    let at = |ran, silent, stall: Option<u64>| {
+        over(
+            Duration::from_secs(ran),
+            Duration::from_secs(silent),
+            FETCH_AT_MOST,
+            stall.map(Duration::from_secs),
+        )
+    };
+    let most = FETCH_AT_MOST.as_secs();
+    assert_eq!(at(most - 1, 179, Some(180)), None);
+    assert_eq!(at(180, 180, Some(180)), Some(Over::Silence));
+    assert_eq!(at(most, 0, Some(180)), Some(Over::Deadline));
+    assert_eq!(at(most, 180, Some(180)), Some(Over::Deadline));
+    assert_eq!(at(most - 1, most - 1, None), None);
+}
+
+/// #10397: a stopped fetch's half-written pack goes, and the one another fetch is writing into
+/// the same clone stays, though it was begun later and has the same kind of name.
+#[cfg(unix)]
+#[test]
+fn a_stopped_fetch_leaves_no_half_written_pack_and_takes_no_other_fetchs() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = std::fs::canonicalize(dir.path()).expect("its real path");
+    let packs = root.join("objects/pack");
+    std::fs::create_dir_all(&packs).expect("a pack folder");
+    let (own, other) = (packs.join("tmp_pack_own"), packs.join("tmp_pack_other"));
+    // The pack is held by a process below the one started, as git's index-pack holds it.
+    let writing = |pack: &Path| {
+        let mut command = std::process::Command::new("sh");
+        command
+            .args(["-c", "(exec 5>\"$1\"; sleep 30; :) & wait", "sh"])
+            .arg(pack)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::piped());
+        lead(&mut command);
+        crate::forklock::spawn(&mut command).expect("sh runs")
+    };
+    let stopped = writing(&own);
+    let mut beside = writing(&other);
+    let until = Instant::now() + Duration::from_secs(10);
+    while !(own.exists() && other.exists()) {
+        assert!(Instant::now() < until, "the packs were never begun");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let raw = wait_raw_watched(
+        stopped,
+        Duration::from_secs(60),
+        None,
+        Some(Duration::from_millis(300)),
+        None,
+        (GIT_DEADLINE, true),
+    )
+    .expect("waits");
+    let (own_left, other_left) = (own.exists(), other.exists());
+    stop(&mut beside);
+    assert_eq!(raw.code, None, "the fetch was ended");
+    assert!(!own_left, "its half-written pack was left behind");
+    assert!(other_left, "another fetch's pack was removed");
+}
+
+/// #10397: a fetch asks git for its progress, which keeps the waiting command told, and the
+/// caller reads git's own words without it.
+#[test]
+fn a_fetch_tells_whoever_waits_that_it_is_alive_and_answers_without_its_progress() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = std::fs::canonicalize(dir.path()).expect("its real path");
+    let (theirs, ours) = (root.join("theirs"), root.join("ours"));
+    for at in [&theirs, &ours] {
+        std::fs::create_dir_all(at).expect("a folder");
+        assert!(
+            run(at, &["init", "-q", "-b", "main", "."], READ)
+                .unwrap()
+                .ok()
+        );
+    }
+    std::fs::write(theirs.join("a.txt"), "a\n").expect("a file");
+    assert!(run(&theirs, &["add", "a.txt"], READ).unwrap().ok());
+    let commit = [
+        "-c",
+        "user.name=t",
+        "-c",
+        "user.email=t@example.invalid",
+        "commit",
+        "-q",
+        "-m",
+        "a",
+    ];
+    assert!(run(&theirs, &commit, READ).unwrap().ok());
+    let beats = std::sync::Arc::new(std::sync::atomic::AtomicU32::new(0));
+    let counted = beats.clone();
+    let pulse = crate::hookwire::alive::Pulse::saying(move || {
+        counted.fetch_add(1, Ordering::Relaxed);
+        true
+    });
+    let from = theirs.to_string_lossy().into_owned();
+    let fetched = crate::hookwire::alive::within(Some(&pulse), || {
+        fetch(
+            &ours,
+            None,
+            &[&from, "+refs/heads/main:refs/remotes/origin/main"],
+        )
+    })
+    .expect("git runs");
+    assert!(fetched.ok(), "{}", fetched.err);
+    assert!(beats.load(Ordering::Relaxed) > 0, "nothing was told");
+    assert!(fetched.err.contains("origin/main"), "{}", fetched.err);
+    assert!(!fetched.err.contains('%'), "{}", fetched.err);
+}
+
+/// #10397: git rewrites a progress line with `\r`, so a reason can stand on the same line.
+#[test]
+fn a_reason_is_read_from_among_progress_lines() {
+    assert_eq!(
+        without_progress(
+            "git was silent for 180 s and was stopped\nremote: Counting objects:  50% (1/2)\r\
+             remote: Counting objects: 100% (2/2), done.\nReceiving objects:  10% (1/9)\r\
+             fatal: early EOF\n * [new branch] a -> origin/a\n"
+        ),
+        "git was silent for 180 s and was stopped\nfatal: early EOF\n * [new branch] a -> origin/a\n"
     );
 }
 

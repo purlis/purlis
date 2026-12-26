@@ -995,6 +995,17 @@ test("a job that only asks whether it is needed is not started on a pull request
   yes("crates/purlis-core/src/driver.rs", "parity");
   yes("crates/purlis-core/src/driver/cluster.rs", "parity");
   yes("crates/purlis-core/tests/it/every_driver_passes_one_conformance_suite.rs", "parity");
+  // Its pushes from a native SSH host, and the forge and the gate they meet (#10267).
+  yes(
+    "crates/purlis-core/tests/it/every_driver_passes_one_conformance_suite/on_an_ssh_host/pushes.rs",
+    "parity",
+  );
+  yes("crates/purlis-core/tests/support/native_forge.rs", "parity");
+  yes("crates/fake-forge/src/lib.rs", "parity");
+  yes("crates/fixture-forge/src/tls.rs", "parity");
+  yes("crates/purlis-core/src/heldact/pushread.rs", "parity");
+  yes("crates/purlis-core/src/forge/proxy/listener/serve.rs", "parity");
+  yes("crates/purlis-core/src/forge/runprotection.rs", "parity");
   // The fault suite and what it is built from (#7188).
   yes("crates/purlis-core/tests/it/a_live_remote_chat_survives_the_faults_that_define_trust.rs", "parity");
   yes("crates/purlis-core/tests/support/outage.rs", "parity");

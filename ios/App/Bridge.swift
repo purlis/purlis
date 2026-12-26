@@ -45,6 +45,8 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             let after = (said["after"] as? NSNumber)?.intValue ?? -1
             let link = await Linker.shared.follow(after: after)
             var answer: [String: Any] = ["version": link.version, "reached": link.reached]
+            if let home = link.home { answer["home"] = home }
+            if let heard = link.heard { answer["heard"] = heard.timeIntervalSince1970 }
             if let ended = link.ended { answer["ended"] = ended }
             if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
             if let answers = link.answers { answer["answers"] = answers }
@@ -82,6 +84,11 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)
+        case "set_look":
+            guard let look = said["look"] as? String, Look.keep(look) else {
+                return (nil, "which theme?")
+            }
+            return ([String: Any](), nil)
         case let ask:
             return answer(ask)
         }
@@ -107,7 +114,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static func answer(_ ask: String?) -> (Any?, String?) {
         switch ask {
         case "hello":
-            return (["protocol": protocolVersion()], nil)
+            var said = ["protocol": protocolVersion(), "look": Look.kept()]
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            if let version = version as? String { said["version"] = version }
+            return (said, nil)
         default:
             return (nil, "the app does not know this question")
         }

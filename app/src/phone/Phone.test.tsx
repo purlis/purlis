@@ -5,9 +5,10 @@
  *  waits for, what it never sends, and what is never drawn. Its look, keyboard and axe are its
  *  stories' (`Phone.stories.tsx`). */
 import type { ReactNode } from "react";
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { pinClock } from "../rowClock";
 import { DRAWN_JUST_NOW } from "./AskPage";
 import type {
   Acted,
@@ -20,6 +21,7 @@ import type {
   Unlock,
   Unlocked,
 } from "./home";
+import { LISTED_WITHIN } from "./NewChat";
 import { backSaid } from "./Page";
 import { Phone } from "./Phone";
 import { SEARCH_LOOKS_IN } from "./Chats";
@@ -27,10 +29,12 @@ import {
   FOOTER_COLOURS,
   GROUPED,
   GROUPED_TODAY,
+  STARTS,
   INSTALL,
   NOT_WHOLE,
   NOW,
   ORDER_PAGE,
+  PUSH,
   ROUND_PRICES,
   sampleHome,
   sampleUnlock,
@@ -470,6 +474,21 @@ describe("the Chats tab", () => {
     ]);
   });
 
+  it("keeps a chat whose last line is hidden in the list and in the Inbox, with the mask as its line", async () => {
+    const hidden: Shown = {
+      ...GROUPED,
+      snapshot: {
+        ...GROUPED.snapshot,
+        chats: GROUPED.snapshot.chats.map((one) => ({ ...one, line: "***" })),
+        finished: (GROUPED.snapshot.finished ?? []).map((one) => ({ ...one, says: "***" })),
+      },
+    };
+    const { user } = phone({ shown: hidden });
+    expect(row(/^Footer links: \*\*\*/)).toBeInTheDocument();
+    await user.click(tab("Chats"));
+    expect(row(/^Order page/)).toHaveTextContent("***");
+  });
+
   it("marks the Inbox's rows by their chat's state only where the home sent it", () => {
     const { show } = phone({ shown: GROUPED });
     expect(row(/^Order page: Run this command/)).toHaveAccessibleName(/\. Waiting on you$/);
@@ -478,6 +497,327 @@ describe("the Chats tab", () => {
     expect(
       row(/^Order page: Run this command/).querySelector('[data-scope="chat-mark"]'),
     ).toBeNull();
+  });
+});
+
+describe("an ask's marks", () => {
+  const named = { project: INSTALL.project, item: INSTALL.ask, digest: INSTALL.digest };
+  const order = () => row(/^Order page: Run this command/);
+  /** `INSTALL` waiting, with the marks the home sends of it. */
+  const marked = (marks: Shown["snapshot"]["marks"]): Shown => {
+    const shown = withAsks([INSTALL]);
+    return { ...shown, snapshot: { ...shown.snapshot, marks } };
+  };
+  /** A finger carries `on` across by `across`, and lets go. */
+  const swipe = (on: HTMLElement, across: number) => {
+    const touch = { pointerId: 7, pointerType: "touch", isPrimary: true, button: 0, clientY: 10 };
+    fireEvent.pointerDown(on, { ...touch, clientX: 200 });
+    fireEvent.pointerMove(on, { ...touch, clientX: 200 + across });
+    fireEvent.pointerUp(on, { ...touch, clientX: 200 + across });
+  };
+  const openMenu = async (user: ReturnType<typeof userEvent.setup>, on: HTMLElement) => {
+    act(() => on.focus());
+    await user.keyboard("{Shift>}{F10}{/Shift}");
+    return screen.findByRole("menu");
+  };
+
+  it("marks an ask seen on a swipe left, with no unlock, and does not open it", async () => {
+    const { act: acts } = phone();
+    swipe(order(), -150);
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(1));
+    expect(acts).toHaveBeenCalledWith({ mark: { ...named, mark: { seen: {} } } });
+    expect(screen.queryByRole("heading", { level: 2, name: "Order page" })).toBeNull();
+  });
+
+  it("asks how long on a swipe right, and snoozes for what is chosen", async () => {
+    const { act: acts, user } = phone();
+    swipe(order(), 150);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    expect(acts).not.toHaveBeenCalled();
+    const before = Math.floor(Date.now() / 1000);
+    await user.click(button("For 1 hour"));
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(1));
+    const [doing] = acts.mock.calls[0];
+    if (!("mark" in doing) || !("snoozed" in doing.mark.mark)) throw new Error("not a snooze");
+    expect(doing.mark).toMatchObject(named);
+    expect(doing.mark.mark.snoozed.until - before).toBeGreaterThanOrEqual(3_600);
+    expect(doing.mark.mark.snoozed.until - before).toBeLessThan(3_700);
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  });
+
+  it("snoozes nothing when the question is cancelled", async () => {
+    const { act: acts, user } = phone();
+    swipe(order(), 150);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    await user.click(button("Cancel"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("has both in the row's menu", async () => {
+    const { act: acts, user } = phone();
+    const menu = await openMenu(user, order());
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((one) => one.textContent)).toEqual(["Mark seen", "Snooze…"]);
+    await user.click(items[0]);
+    await waitFor(() =>
+      expect(acts).toHaveBeenCalledWith({ mark: { ...named, mark: { seen: {} } } }),
+    );
+  });
+
+  it("shows an ask seen on the computer as seen, still waiting, and offers only Snooze", async () => {
+    const seen = [{ project: INSTALL.project, ask: INSTALL.ask }];
+    const { user } = phone({ shown: marked({ seen }) });
+    const waiting = screen.getByRole("grid", { name: "Waiting for you" });
+    const ask = within(waiting).getByRole("row", { name: /^Order page: .*\. Seen/ });
+    expect(within(ask).getByText("Seen")).toBeInTheDocument();
+    const menu = await openMenu(user, ask);
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((one) => one.textContent)).toEqual(["Snooze…"]);
+  });
+
+  it("lists an ask snoozed on the computer apart, uncounted, and still opens it", async () => {
+    const until = NOW + 7_200;
+    const snoozed = [{ project: INSTALL.project, ask: INSTALL.ask, until }];
+    const { user, show } = phone({ shown: marked({ snoozed }) });
+    expect(screen.queryByRole("grid", { name: "Waiting for you" })).toBeNull();
+    expect(tab("Inbox")).not.toHaveAccessibleDescription();
+    const apart = screen.getByRole("grid", { name: "Snoozed" });
+    expect(
+      within(apart).getByRole("row", { name: /^Order page: .*Snoozed until/ }),
+    ).toBeInTheDocument();
+    show(marked(undefined));
+    expect(screen.getByRole("grid", { name: "Waiting for you" })).toBeInTheDocument();
+    expect(screen.queryByRole("grid", { name: "Snoozed" })).toBeNull();
+    show(marked({ snoozed }));
+    await user.click(within(screen.getByRole("grid", { name: "Snoozed" })).getByRole("row"));
+    await screen.findByRole("heading", { level: 2, name: "Order page" });
+  });
+
+  it("offers neither while the computer is not reached", async () => {
+    const { act: acts } = phone({ shown: { ...withAsks([INSTALL]), reached: false } });
+    swipe(order(), -150);
+    swipe(order(), 150);
+    expect(screen.queryByRole("dialog")).toBeNull();
+    expect(acts).not.toHaveBeenCalled();
+  });
+
+  it("says when the computer did not keep a mark, until it is dismissed", async () => {
+    const refused = vi.fn<Home["act"]>(() =>
+      Promise.resolve<Acted>({
+        class: "nothing_done",
+        outcome: { refused: { why: "the record could not be written" } },
+      }),
+    );
+    const { user } = phone({ home: { act: refused } });
+    swipe(order(), -150);
+    await screen.findByText(/the record could not be written/);
+    await user.click(screen.getByRole("button", { name: /Dismiss/ }));
+    await waitFor(() => expect(screen.queryByText(/could not be written/)).toBeNull());
+  });
+
+  const DONE: Acted = { class: "done", outcome: { done: {} } };
+  const refusedFor = (why: string): Acted => ({
+    class: "nothing_done",
+    outcome: { refused: { why } },
+  });
+  /** `INSTALL`'s snooze, as the home sends it, until `until`. */
+  const snoozedUntil = (until: number) => ({
+    snoozed: [{ project: INSTALL.project, ask: INSTALL.ask, until }],
+  });
+  const release = () => row(/^Opening hours › Release: /);
+
+  it("ends a refusal that ends in a full stop with that one alone", async () => {
+    phone({ home: { act: () => Promise.resolve(refusedFor("the disk is full.")) } });
+    swipe(order(), -150);
+    await screen.findByText(/the disk is full\.$/);
+  });
+
+  it("says a mark was not sent once the computer can't be reached, and nothing of a Deny", async () => {
+    const answer = later<Acted>();
+    const { show } = phone({ home: { act: () => answer.promise } });
+    swipe(order(), -150);
+    show({ ...withAsks([INSTALL]), reached: false });
+    answer.settle(refusedFor("your computer can't be reached, and only a Deny is sent later"));
+    await screen.findByText(/so this mark wasn't sent\. Try again when it's back\.$/);
+    expect(screen.queryByText(/Deny/)).toBeNull();
+    show(withAsks([INSTALL]));
+    expect(screen.getByText(/so this mark wasn't sent/)).toBeInTheDocument();
+  });
+
+  it("says a mark is late while the computer is lost before it answers", async () => {
+    const answer = later<Acted>();
+    const { show, user } = phone({ home: { act: () => answer.promise } });
+    const lost = { ...withAsks([INSTALL]), reached: false };
+    swipe(order(), -150);
+    expect(screen.queryByText(/This mark is late/)).toBeNull();
+    show(lost);
+    expect(screen.getByText(/This mark is late.*within five minutes/)).toBeInTheDocument();
+    show(withAsks([INSTALL]));
+    expect(screen.queryByText(/This mark is late/)).toBeNull();
+    show(lost);
+    await user.click(screen.getByRole("button", { name: /Dismiss/ }));
+    await waitFor(() => expect(screen.queryByText(/This mark is late/)).toBeNull());
+  });
+
+  it("sends one mark of an ask until the computer shows it", async () => {
+    const answer = later<Acted>();
+    const acts = vi.fn<Home["act"]>(() => answer.promise);
+    const { show } = phone({ home: { act: acts } });
+    swipe(order(), -150);
+    swipe(order(), -150);
+    expect(acts).toHaveBeenCalledTimes(1);
+    // The computer answers before its snapshot has the mark.
+    await act(async () => {
+      answer.settle(DONE);
+      await answer.promise;
+    });
+    swipe(order(), -150);
+    expect(acts).toHaveBeenCalledTimes(1);
+    show(marked({ seen: [{ project: INSTALL.project, ask: INSTALL.ask }] }));
+    swipe(order(), 150);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+  });
+
+  it("can mark an ask again once the computer did not keep its mark", async () => {
+    const acts = vi.fn<Home["act"]>(() => Promise.resolve(refusedFor("the disk is full")));
+    phone({ home: { act: acts } });
+    swipe(order(), -150);
+    await screen.findByText(/the disk is full/);
+    swipe(order(), -150);
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(2));
+  });
+
+  it.each([
+    ["kept", DONE],
+    ["refused", refusedFor("the older one")],
+  ])("keeps what a newer mark came to when an older one is %s after it", async (_what, older) => {
+    const first = later<Acted>();
+    const second = later<Acted>();
+    phone({
+      shown: withAsks([INSTALL, PUSH]),
+      home: {
+        act: (doing) =>
+          "mark" in doing && doing.mark.item === INSTALL.ask ? first.promise : second.promise,
+      },
+    });
+    swipe(order(), -150);
+    swipe(release(), -150);
+    second.settle(refusedFor("the newer one"));
+    await screen.findByText(/the newer one/);
+    await act(async () => {
+      first.settle(older);
+      await first.promise;
+    });
+    expect(screen.getByText(/the newer one/)).toBeInTheDocument();
+    expect(screen.queryByText(/the older one/)).toBeNull();
+  });
+
+  it.each<[string, Acted["outcome"], RegExp]>([
+    ["changed", { changed: {} }, /^This ask changed before your mark arrived\. Read it again\.$/],
+    ["gone", { gone: {} }, /^The chat no longer asks this, so there was nothing to mark\.$/],
+    ["too late", { too_old: {} }, /^This mark didn't arrive in time.* Check the list/],
+  ])("says why a mark was not made: %s", async (_what, outcome, said) => {
+    phone({ home: { act: () => Promise.resolve({ class: "nothing_done", outcome }) } });
+    swipe(order(), -150);
+    await screen.findByText(said);
+  });
+
+  it("says it can't tell when the computer did not answer a mark, and lets it be made again", async () => {
+    const acts = vi.fn<Home["act"]>(() => Promise.reject(new Error("no answer")));
+    phone({ home: { act: acts } });
+    swipe(order(), -150);
+    await screen.findByText(/can't tell whether your computer kept this mark/);
+    swipe(order(), -150);
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(2));
+  });
+
+  it("offers to snooze a snoozed ask for another time, in its menu", async () => {
+    const { act: acts, user } = phone({ shown: marked(snoozedUntil(NOW + 7_200)) });
+    const menu = await openMenu(user, order());
+    const items = within(menu).getAllByRole("menuitem");
+    expect(items.map((one) => one.textContent)).toEqual(["Snooze…"]);
+    await user.click(items[0]);
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    await user.click(button("For 1 hour"));
+    await waitFor(() => expect(acts).toHaveBeenCalledTimes(1));
+  });
+
+  it.each([
+    ["in the afternoon", 14, 21],
+    ["at half past midnight", 0, 20],
+  ])("snoozes until 09:00 after the night to come, asked %s", async (_when, hour, day) => {
+    pinClock(new Date(2026, 11, 20, hour, 30).getTime(), false);
+    try {
+      const { act: acts, user } = phone();
+      swipe(order(), 150);
+      await screen.findByRole("dialog", { name: "Snooze Order page?" });
+      await user.click(button("Until tomorrow"));
+      const until = new Date(2026, 11, day, 9, 0).getTime() / 1000;
+      await waitFor(() =>
+        expect(acts).toHaveBeenCalledWith({ mark: { ...named, mark: { snoozed: { until } } } }),
+      );
+    } finally {
+      pinClock(undefined, false);
+    }
+  });
+
+  it("lists an ask as waiting again once its snooze runs out, with nothing new sent", () => {
+    vi.useFakeTimers();
+    try {
+      phone({ shown: marked(snoozedUntil(NOW + 60)) });
+      act(() => {
+        vi.advanceTimersByTime(58_000);
+      });
+      expect(screen.getByRole("grid", { name: "Snoozed" })).toBeInTheDocument();
+      act(() => {
+        vi.advanceTimersByTime(3_000);
+      });
+      expect(screen.queryByRole("grid", { name: "Snoozed" })).toBeNull();
+      const waiting = screen.getByRole("grid", { name: "Waiting for you" });
+      expect(within(waiting).getAllByRole("row")).toHaveLength(1);
+      expect(tab("Inbox")).toHaveAccessibleDescription("1 ask waits for you");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says nothing else waits where only snoozed asks are listed", () => {
+    const unfinished = (shown: Shown): Shown => ({
+      ...shown,
+      snapshot: { ...shown.snapshot, finished: [] },
+    });
+    const { show } = phone({ shown: unfinished(marked(snoozedUntil(NOW + 7_200))) });
+    expect(screen.getByText("Nothing else waits for you")).toBeInTheDocument();
+    show(unfinished(withAsks([])));
+    expect(screen.getByText("Nothing waits for you")).toBeInTheDocument();
+  });
+
+  /** Snoozes the ask at `order` from its menu, and waits for the keyboard to be back on it. */
+  const snoozeFromItsMenu = async (user: ReturnType<typeof userEvent.setup>) => {
+    const menu = await openMenu(user, order());
+    await user.click(within(menu).getByRole("menuitem", { name: "Snooze…" }));
+    await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    await user.click(button("For 1 hour"));
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await waitFor(() => expect(order()).toHaveFocus());
+  };
+
+  it("puts the keyboard on the next ask once a snoozed one has left its list", async () => {
+    const both = withAsks([INSTALL, PUSH]);
+    const { user, show } = phone({ shown: both });
+    await snoozeFromItsMenu(user);
+    show({ ...both, snapshot: { ...both.snapshot, marks: snoozedUntil(NOW + 3_600) } });
+    await waitFor(() => expect(release()).toHaveFocus());
+  });
+
+  it("puts the keyboard on the Inbox's title once the only ask that waited is snoozed", async () => {
+    const { user, show } = phone();
+    await snoozeFromItsMenu(user);
+    show(marked(snoozedUntil(NOW + 3_600)));
+    await waitFor(() =>
+      expect(screen.getByRole("heading", { level: 1, name: "Inbox" })).toHaveFocus(),
+    );
   });
 });
 
@@ -999,6 +1339,18 @@ describe("a running chat", () => {
     await screen.findByText(/moved on since you read it, so nothing was sent/);
   });
 
+  it("says why the computer sent nothing in its words alone, and keeps yours", async () => {
+    const why = "this chat is at work, so nothing was sent. Send it once the chat waits for you";
+    const refused = () =>
+      Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } });
+    const { user } = phone({ shown: running(), home: { act: refused } });
+    await openOrderPage(user);
+    await user.type(screen.getByRole("textbox", { name: "Message" }), "Add the tests too");
+    await user.click(button("Send"));
+    await screen.findByText(`Your computer didn't send it: ${why}.`);
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Add the tests too");
+  });
+
   it("stops the chat in the run it showed, once asked twice, with no unlock", async () => {
     const unlock = vi.fn(sampleUnlock);
     const { act: acts, user } = phone({ shown: running(), unlock });
@@ -1016,5 +1368,153 @@ describe("a running chat", () => {
     await openChat(user, /^Order page/);
     await screen.findByText(/You can send a message when your computer is back in reach/);
     expect(screen.queryByRole("button", { name: "Stop…" })).toBeNull();
+  });
+});
+
+describe("a new chat", () => {
+  /** What the home sends once the chat the act `action` started is listed. */
+  const withStarted = (action: string, shown: Shown = STARTS): Shown => ({
+    ...shown,
+    snapshot: {
+      ...shown.snapshot,
+      chats: [
+        ...shown.snapshot.chats,
+        { chat: "new-1", project: "p-shop", number: 40, state: "running", name: "Chat 40", action },
+      ],
+    },
+  });
+  const compose = async (user: ReturnType<typeof userEvent.setup>, words = "Fix the footer") => {
+    await user.click(tab("Chats"));
+    await user.click(button("New chat"));
+    await screen.findByRole("heading", { level: 2, name: "New chat" });
+    if (words !== "") await user.type(screen.getByRole("textbox", { name: "Message" }), words);
+  };
+  /** The New chat screen: with room, the Chats list and its own filter stand beside it. */
+  const onPage = () => within(screen.getByRole("region", { name: "New chat" }));
+  const [first, second] = STARTS.snapshot.projects ?? [];
+
+  it("is offered only where the computer says a project takes a start", async () => {
+    const { user, show } = phone({ shown: GROUPED });
+    await user.click(tab("Chats"));
+    expect(screen.queryByRole("button", { name: "New chat" })).toBeNull();
+    show(STARTS);
+    expect(button("New chat")).toBeInTheDocument();
+  });
+
+  it("starts only once the phone is unlocked, in the project picked, with the first message", async () => {
+    const unlock = vi.fn(sampleUnlock);
+    const { act: acts, user } = phone({ shown: STARTS, unlock });
+    await compose(user);
+    await user.click(onPage().getByRole("button", { name: /Project/ }));
+    await user.click(await screen.findByRole("option", { name: second?.name }));
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    const doing = { start_chat: { project: second?.project, words: "Fix the footer" } };
+    expect(unlock).toHaveBeenCalledWith(doing);
+    expect(acts).toHaveBeenCalledWith(doing, "sample");
+    expect(acts).toHaveBeenCalledTimes(1);
+  });
+
+  it("offers no choice of project where only one takes a start", async () => {
+    const only: Shown = {
+      ...STARTS,
+      snapshot: {
+        ...STARTS.snapshot,
+        projects: (STARTS.snapshot.projects ?? []).map((one) =>
+          one === first ? one : { project: one.project, name: one.name },
+        ),
+      },
+    };
+    const { act: acts, user } = phone({ shown: only });
+    await compose(user);
+    expect(onPage().queryByRole("button", { name: /Project/ })).toBeNull();
+    await user.click(button("Start chat"));
+    await waitFor(() =>
+      expect(acts).toHaveBeenCalledWith(
+        { start_chat: { project: first?.project, words: "Fix the footer" } },
+        "sample",
+      ),
+    );
+  });
+
+  it("opens the chat its act started once the computer lists it, and Back goes to Chats", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/^Started\./);
+    show(withStarted("another act"));
+    expect(screen.getByRole("heading", { level: 2, name: "New chat" })).toBeInTheDocument();
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+    await user.click(button("Back to Chats"));
+    expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+  });
+
+  it("sends the person to Chats when the computer lists no chat it said it started", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const { user } = phone({ shown: STARTS });
+      await compose(user);
+      await user.click(button("Start chat"));
+      await screen.findByText(/^Started\./);
+      expect(screen.queryByRole("button", { name: "Go to Chats" })).toBeNull();
+      await act(() => vi.advanceTimersByTimeAsync(LISTED_WITHIN));
+      expect(screen.getByText(/hasn't listed it yet/)).toBeInTheDocument();
+      await user.click(button("Go to Chats"));
+      expect(screen.queryByRole("heading", { level: 2, name: "New chat" })).toBeNull();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("opens the chat though its answer never came", async () => {
+    const { user, show } = phone({
+      shown: STARTS,
+      home: { act: () => Promise.reject(new Error("no answer")) },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(/can't tell whether the chat started/);
+    show(withStarted("sample"));
+    await screen.findByRole("heading", { level: 2, name: "Chat 40" });
+  });
+
+  it("starts nothing when the phone was not unlocked, and keeps the words", async () => {
+    const { act: acts, user } = phone({
+      shown: STARTS,
+      unlock: () => Promise.resolve<Unlocked>({ is: "declined" }),
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText("Your phone wasn't unlocked, so nothing was started.");
+    expect(acts).not.toHaveBeenCalled();
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("says why the computer did not start it, and keeps the words", async () => {
+    const why = "the profile isn't approved. Approve it there";
+    const { user } = phone({
+      shown: STARTS,
+      home: {
+        act: () => Promise.resolve<Acted>({ class: "nothing_done", outcome: { refused: { why } } }),
+      },
+    });
+    await compose(user);
+    await user.click(button("Start chat"));
+    await screen.findByText(
+      "Your computer didn't start it. The profile isn't approved. Approve it there.",
+    );
+    expect(screen.getByRole("textbox", { name: "Message" })).toHaveValue("Fix the footer");
+  });
+
+  it("starts nothing with no message, or while the computer is not reached", async () => {
+    const { user, show } = phone({ shown: STARTS });
+    await compose(user, "");
+    expect(button("Start chat")).toHaveAttribute("aria-disabled", "true");
+    show({ ...STARTS, reached: false });
+    expect(screen.queryByRole("button", { name: "Start chat" })).toBeNull();
+    expect(
+      screen.getByText("You can start a chat when your computer is back in reach."),
+    ).toBeInTheDocument();
   });
 });

@@ -500,7 +500,7 @@ pub fn answer(
         // The ref tips a remote has, for the pre-push scan (#7302): asked by the app, outside the
         // chat's sandbox, on the route of the run of the chat whose token the line carries, and
         // only of a repository recorded for that run. Never a route or a chat the line names.
-        Ask::RemoteRefs(asked) => remote_refs_answer(asked.chat, &asked.url),
+        Ask::RemoteRefs(asked) => remote_refs_answer(held, asked.chat, &asked.url),
         // What the asking chat's project needs from the person (ADR 0130 §2): the list this
         // app holds for the project it holds the chat in, never one the line names. No ticket,
         // for the record's reason: it reads.
@@ -531,6 +531,14 @@ pub fn answer(
         // log, under its own record of the chat whose token the line carries, never a value. No
         // ticket, for the record's reason: it changes nothing but the log.
         Ask::VaultReadHere(read) => crate::vaults::read_here_for_chat(held, &read),
+        // A runner's host answers this itself (#10429); this app ends nothing for want of memory.
+        Ask::EndedForMemory(_) => Answer::EndedForMemory {
+            told: Vec::new(),
+            through: 0,
+        },
+        // A value a `purlis` command read in the asking chat (#9917): no ticket, as all it does is
+        // have this app mask it. Never logged, and kept only as this app keeps what it reads.
+        Ask::VaultValueRead(read) => crate::vaults::value_read_in_chat(held, &read),
         // A chat's Secret ask (#5072, ADR 0109): no ticket, for the listing's reason. It can
         // only ask: the vault is this app's record of the chat's persona unless the line names
         // one, which the broker authorises, and only the person, in the window, fills it.
@@ -2236,6 +2244,9 @@ fn start_on(
         runs_on: opening.runs_on.clone(),
         // Its row says "new" until the person has looked at it (#4759).
         unseen: announced,
+        // Kept down the chain (#9914), so each later start of it, and of what it asks for, is
+        // held to the sandbox as this one is.
+        from_a_phone: start.made.came_from_a_phone(),
         ..Default::default()
     };
     // **A dispatch decided and reserved before a stop was recorded does not start**
@@ -3252,8 +3263,11 @@ fn dispatch_telling(
     let pass_on = held.chats().pass_on();
     let standing = pass_on.standing(from);
     let runs_unsandboxed = held.chats().started_unsandboxed(from);
-    let may_pass_on =
-        standing != purlis_core::sandbox::passon::Standing::Neither && runs_unsandboxed;
+    // A chat that came from a phone passes none on: each of its tasks starts in the sandbox, and
+    // nobody is asked about it (#9914).
+    let may_pass_on = !asking.from_a_phone
+        && standing != purlis_core::sandbox::passon::Standing::Neither
+        && runs_unsandboxed;
     let held_by_policy = may_pass_on
         && purlis_core::sandbox::passon::held_by_policy(
             root,
@@ -3706,6 +3720,7 @@ fn dispatch_telling(
                         purlis_core::sandbox::Asking::Dispatch
                     },
                     above: chain_above,
+                    from_a_phone: asking.from_a_phone,
                 }
             };
             let start = start::Start {
@@ -4880,6 +4895,31 @@ pub(crate) fn profile_now(
         .map(|chosen| chosen.profile)
 }
 
+/// **The profile a chat a paired phone starts runs on** (#9914): `persona`'s own, else the
+/// project's default, by the rules a dispatched chat's is held to ([`profile_for`]), or why there
+/// is none.
+pub(crate) fn profile_for_a_phones_chat(
+    root: &std::path::Path,
+    persona: Option<&str>,
+) -> Result<String, String> {
+    use purlis_core::personaprofile::Refused;
+    let default = crate::curation::default_profile(root, "nothing was started");
+    let of_the_project = default.as_ref().ok().map(|(name, _)| name.as_str());
+    match profile_for(root, of_the_project, persona, None).chosen {
+        Ok(chosen) => Ok(chosen.profile),
+        Err(Refused::NoProfile) => Err(default
+            .err()
+            .unwrap_or_else(|| "this project has no harness profile".to_owned())),
+        // No chat asked, so none is named in the reason.
+        Err(Refused::NotApproved { profile, .. }) => Err(format!(
+            "the harness profile '{}' is not approved on your computer. Start a chat on it there \
+             once to approve it",
+            purlis_core::shown::short(&profile)
+        )),
+        Err(refused) => Err(refused.say()),
+    }
+}
+
 /// `ready` with `message` as the chat's first message, **by the route the harness it runs
 /// takes one** (`purlis_core::handoff::first_message_argv`): the harness is the one `profile`
 /// names, whatever the asking chat runs, so nothing here knows which harness asked.
@@ -5528,15 +5568,16 @@ mod tests;
 
 /// The answer to a hook's ask for a remote's ref tips ([`Ask::RemoteRefs`], #7302).
 #[cfg(feature = "forge-wiring")]
-fn remote_refs_answer(chat: u32, url: &str) -> Answer {
-    match crate::forgeroute::remote_refs(chat, url) {
+fn remote_refs_answer(held: &Held, chat: u32, url: &str) -> Answer {
+    let session = crate::forgeroute::ChatSession::new(held.root(), chat);
+    match crate::forgeroute::remote_refs(&session, url) {
         Ok(tips) => Answer::RemoteRefs { tips },
         Err(why) => Answer::No { why },
     }
 }
 
 #[cfg(not(feature = "forge-wiring"))]
-fn remote_refs_answer(_chat: u32, _url: &str) -> Answer {
+fn remote_refs_answer(_: &Held, _chat: u32, _url: &str) -> Answer {
     Answer::No {
         why: "this chat has no forge route".to_owned(),
     }

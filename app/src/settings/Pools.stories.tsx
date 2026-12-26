@@ -17,6 +17,9 @@ import { expect, userEvent, waitFor, within } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { AddDockerPoolHost } from "../AddDockerPool";
 import type {
+  PoolConnection,
+  PoolMet,
+  PoolSetupShown,
   ClusterPoolRow,
   NativeHostRow,
   PoolChange,
@@ -27,17 +30,25 @@ import type {
   PoolsShown,
   PoolVersion,
 } from "../bindings";
-import { askProfiles, dismissUnreachable, startAddingAPool, stopAddingAPool } from "../pools";
+import {
+  forgetPools,
+  askProfiles,
+  dismissUnreachable,
+  startAddingAPool,
+  stopAddingAPool,
+} from "../pools";
 import {
   expectFocusInSight,
   pictureNow,
+  picturedWhole,
   tabInto,
   untilFocused,
   untilFocusInSight,
 } from "../stories.testkit";
-import { SettingGroup, SettingRow } from "./components";
+import { SettingGroup, SettingRow, SettingsLayout } from "./components";
 import type { LiveSetting } from "./groups";
-import { poolsGroup } from "./pools";
+import { POOLS, poolsGroup } from "./pools";
+import { LiveRow } from "./SettingsTab";
 
 const IMAGE = `ghcr.io/purlis/purlis-runner@sha256:${"4f".repeat(32)}`;
 const DEFAULTS = { cpus: "2", memory_mib: 4096, processes: 1024, tmp_mib: 1024 };
@@ -89,6 +100,8 @@ type Kept = {
   version?: PoolVersion;
   profiles?: PoolProfileRow[];
   removal?: PoolRemoval;
+  /** A new pool's setup, once Add a pool… starts it. */
+  setup?: PoolSetupShown;
   /** What the runner of the pool so named answers, where it is not what the others do. */
   of?: Record<string, { link?: PoolLink; version?: PoolVersion; profiles?: PoolProfileRow[] }>;
 };
@@ -104,12 +117,33 @@ function theCore({
   version = LEVEL,
   profiles = SIGNED_IN,
   removal = { state: "removed", left: null },
+  setup,
   of = {},
 }: Kept) {
   let kept = pools;
   mockIPC(
     (cmd, args) => {
       if (cmd === "remove_docker_pool") return removal;
+      if (cmd === "pool_setup") return setup;
+      if (cmd === "pool_setup_add") return { left: null, unpicked: null };
+      if (cmd === "pool_connection")
+        return {
+          route: "ssh://me@build-box",
+          identity: null,
+          ca: null,
+          cert: null,
+          key: null,
+          key_vault: null,
+          key_name: null,
+          context: null,
+        } satisfies PoolConnection;
+      if (cmd === "pool_connection_meet")
+        return {
+          state: "key",
+          algorithm: "ssh-ed25519",
+          fingerprint: "SHA256:uNiVztksCsDhcc0u9e8BrsShGA2mYPq2pTEVOBpEeXk",
+          known: true,
+        } satisfies PoolMet;
       // The person's warming setting is kept, as the core keeps it (#7866).
       if (cmd === "set_pool_warms_on_open") {
         const asked = args as { name: string; on: boolean };
@@ -156,7 +190,7 @@ function Row({ setting }: { setting: LiveSetting }) {
 }
 
 /** The Pools group as Settings › You draws it, with the dialog its Add a pool… opens: in project
- *  `plane`, where a story names one, whose Pool setup a pool's row opens. */
+ *  `plane`, where a story names one, a new pool is set up in the page instead. */
 function Pools({ plane }: { plane?: string }) {
   const group = poolsGroup(plane);
   return (
@@ -166,22 +200,26 @@ function Pools({ plane }: { plane?: string }) {
           <Row key={one.id} setting={one as LiveSetting} />
         ))}
       </SettingGroup>
-      <AddDockerPoolHost />
+      <AddDockerPoolHost plane={plane} />
     </>
   );
 }
 
 const meta = {
   component: Pools,
+  afterEach: picturedWhole,
   // The pools the faked core keeps: a story's `parameters.kept`, none by default.
   beforeEach: async ({ parameters }) => {
     const kept = (parameters.kept as Kept | undefined) ?? {};
+    forgetPools();
     theCore(kept);
     // The window's pools are held once for every story drawn in this page: a pool of the same
     // name another story's faked core answered for is asked again here, so its profiles' line is
     // this core's.
     await Promise.all(
-      [...(kept.pools ?? []), ...(kept.clusters ?? [])].map((one) => askProfiles(one.name)),
+      [...(kept.pools ?? []), ...(kept.clusters ?? []), ...(kept.native ?? [])].map((one) =>
+        askProfiles(one.name),
+      ),
     );
     return () => {
       stopAddingAPool();
@@ -244,6 +282,43 @@ export const WithAPool: Story = {
       "Tab goes on to the pool's tabs",
     );
     expectFocusInSight();
+  },
+};
+
+/**
+ * **The page in Settings itself** (#10265): the list and the pool shown take the page's whole
+ * width, starting where its title and blurb do, with no empty label column beside them.
+ */
+export const OnTheSettingsPage: Story = {
+  parameters: { kept: { pools: [BUILDS, { ...BUILDS, name: "tests" }] } satisfies Kept },
+  render: () => {
+    const group = poolsGroup("p");
+    return (
+      <SettingsLayout
+        levels={[{ id: "you", label: "You" }]}
+        level="you"
+        onLevelChange={() => undefined}
+        groups={[{ id: POOLS, label: group.label }]}
+        group={POOLS}
+        onGroupChange={() => undefined}
+        filter=""
+        onFilterChange={() => undefined}
+      >
+        <SettingGroup label={group.label} help={group.help}>
+          {group.settings.map((one) => (
+            <LiveRow key={one.id} setting={one as LiveSetting} />
+          ))}
+        </SettingGroup>
+      </SettingsLayout>
+    );
+  },
+  play: async ({ canvas }) => {
+    const { group, detail } = await thePool(canvas, "builds");
+    const title = within(group).getByRole("heading", { name: "Pools", level: 2 });
+    const head = title.parentElement?.getBoundingClientRect();
+    const list = within(group).getByRole("navigation", { name: "Your pools" });
+    await expect(list.getBoundingClientRect().left).toBeCloseTo(head?.left ?? -1, 0);
+    await expect(detail.getBoundingClientRect().right).toBeCloseTo(head?.right ?? -1, 0);
   },
 };
 
@@ -447,6 +522,7 @@ export const RunnerChangeFailed: Story = {
  * where what it holds is a count that opens to the list. Pictured open.
  */
 export const OlderRunnerHoldsWork: Story = {
+  args: { plane: "p" },
   parameters: {
     kept: {
       pools: [BUILDS],
@@ -479,6 +555,7 @@ export const OlderRunnerHoldsWork: Story = {
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(held).toHaveAttribute("aria-expanded", "true"));
     await within(detail).findByText("a commit on no branch in alpha: 4f2a91c");
+    await expect(within(detail).getByRole("button", { name: "Show devices" })).toBeVisible();
     expectFocusInSight();
   },
 };
@@ -508,6 +585,44 @@ export const AMachineWithoutDocker: Story = {
   },
 };
 
+/** **How such a machine is reached, changed in place** (#10265): over SSH alone, and always the
+ *  same machine. */
+export const ChangingAMachineWithoutDocker: Story = {
+  args: { plane: "p" },
+  parameters: { kept: { native: [BOX] } satisfies Kept },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await openTab(detail, /^Settings/);
+    const address = await within(detail).findByRole("textbox", { name: "The machine's address" });
+    await expect(within(detail).getByText(/It has to be the same machine/)).toBeVisible();
+    await tabInto(() => address);
+    expectFocusInSight();
+  },
+};
+
+/** **The same on an older kernel** (#10268): which of the sandbox's rules are off there. */
+export const AMachineOnAnOlderKernel: Story = {
+  parameters: {
+    kept: {
+      native: [
+        {
+          ...BOX,
+          rules_off:
+            "Network rules are off: this machine's kernel is older than Linux 6.7. File rules " +
+            "still apply, and purlis itself still checks each connection and each signal.",
+        },
+      ],
+    } satisfies Kept,
+  },
+  play: async ({ canvas }) => {
+    const { detail } = await thePool(canvas, "box");
+    await expect(within(detail).getByText(/^Network rules are off: /)).toBeVisible();
+    const overview = within(detail).getByRole("tab", { name: "Overview" });
+    await tabInto(() => overview);
+    expectFocusInSight();
+  },
+};
+
 /** **A cluster pool's Settings**: whether it is the person's own, and Remove, which releases its
  *  claim. */
 export const AClusterPoolsSettings: Story = {
@@ -524,38 +639,152 @@ export const AClusterPoolsSettings: Story = {
 };
 
 /**
- * **A pool whose setup is unfinished** (#9925): no chat has started on it yet, so its row says so
- * and offers Finish setup, beside Add a pool…, which still starts a new pool.
+ * **A pool moved to a team's own image** (#10265): the choice asks for its digest, and Change runner
+ * can't be pressed until there is one.
  */
-export const SetupUnfinished: Story = {
+export const ToATeamsImage: Story = {
   args: { plane: "p" },
-  parameters: { kept: { pools: [{ ...BUILDS, unfinished: true }] } satisfies Kept },
-  play: async ({ canvas }) => {
-    const group = await canvas.findByRole("region", { name: "Pools" });
-    await within(group).findByText("Its setup isn't finished: no chat has started on builds yet.");
-    const finish = await within(group).findByRole("button", {
-      name: "Finish setup of pool builds",
-    });
-    await expect(within(group).queryByRole("button", { name: /Open setup/ })).toBeNull();
-    await expect(within(group).getByRole("button", { name: "Add a pool…" })).toBeVisible();
-    finish.focus();
-    await untilFocused(() => finish, "the pool's Finish setup");
-    expectFocusInSight();
+  parameters: { kept: { pools: [BUILDS] } satisfies Kept },
+  play: async ({ canvas, userEvent }) => {
+    const { detail } = await thePool(canvas, "builds");
+    await openTab(detail, /^Settings/);
+    await userEvent.click(within(detail).getByRole("radio", { name: "My team's own image" }));
+    const change = within(detail).getByRole("button", { name: "Change runner" });
+    await expect(change).toHaveAttribute("aria-disabled", "true");
+    await userEvent.type(
+      within(detail).getByRole("textbox", { name: "Image, by digest" }),
+      `registry.example.com/team/runner@sha256:${"1".repeat(64)}`,
+    );
+    await expect(change).not.toHaveAttribute("aria-disabled", "true");
   },
 };
 
-/** **A pool whose setup is finished** (#9925): a chat has started on it, so its row offers Open
- *  setup, and says nothing of its setup. */
-export const SetupFinished: Story = {
+/**
+ * **A pool no chat has started on yet** (#10265): its Overview says so and what to do, and like
+ * every pool that is there it offers no setup.
+ */
+export const NoChatYet: Story = {
   args: { plane: "p" },
-  parameters: { kept: { pools: [BUILDS] } satisfies Kept },
+  parameters: { kept: { pools: [{ ...BUILDS, unfinished: true }] } satisfies Kept },
   play: async ({ canvas }) => {
-    const group = await canvas.findByRole("region", { name: "Pools" });
-    const open = await within(group).findByRole("button", { name: "Open setup of pool builds" });
-    await expect(within(group).queryByText(/setup isn't finished/)).toBeNull();
-    open.focus();
-    await untilFocused(() => open, "the pool's Open setup");
-    expectFocusInSight();
+    const { group, detail } = await thePool(canvas, "builds");
+    await within(detail).findByText(/No chat has started on builds yet\./);
+    await expect(within(group).queryByRole("button", { name: /setup/i })).toBeNull();
+  },
+};
+
+/** A new pool's setup at its first step, as the core reads it. */
+const SETUP = {
+  kind: "docker",
+  pool: null,
+  name: null,
+  at: "where",
+  noticed: false,
+  recommended: "docker",
+  others: ["builds"],
+  contexts: {
+    names: [],
+    recommended: null,
+    chosen: null,
+    pools: [],
+    joining: false,
+    pinned: null,
+    key_changed: false,
+    kubeconfig: null,
+  },
+  steps: [
+    ["where", "Where chats run"],
+    ["pool", "Pool"],
+    ["signins", "Sign-ins"],
+    ["identity", "Forge sign-in"],
+    ["try", "Try it"],
+  ].map(([id, name], at) => ({
+    id,
+    name,
+    state: at === 0 ? "current" : "later",
+    line: null,
+    findings: at === 0 ? ["Docker is ready."] : [],
+    next:
+      at === 0
+        ? {
+            id: "use-docker",
+            label: "Continue with Docker",
+            does: "Keeps Docker on this machine as the place your chats run.",
+            command: null,
+            url: null,
+          }
+        : null,
+    skippable: false,
+    see: null,
+    checks: [],
+    other: null,
+    also: null,
+    machine: null,
+    cause: null,
+    parts: [],
+    undo: null,
+  })),
+} as unknown as PoolSetupShown;
+
+/**
+ * **A new pool set up in the page** (#10265): Add a pool… puts New pool in the list, and its steps
+ * where the pool shown was, in no tab. Close setup goes back to the pools, the keyboard with it.
+ */
+export const SettingUpANewPool: Story = {
+  args: { plane: "p" },
+  parameters: { kept: { pools: [BUILDS], setup: SETUP } satisfies Kept },
+  play: async ({ canvas, userEvent }) => {
+    const { group } = await thePool(canvas, "builds");
+    await userEvent.click(within(group).getByRole("button", { name: "Add a pool…" }));
+    const setup = await within(group).findByRole("region", { name: "New pool" });
+    await within(setup).findByRole("heading", { name: "Where should your chats run?" });
+    const list = within(group).getByRole("navigation", { name: "Your pools" });
+    await expect(within(list).getByRole("button", { name: "New pool" })).toHaveAttribute(
+      "aria-current",
+    );
+    await expect(within(group).queryByRole("button", { name: "Add a pool…" })).toBeNull();
+  },
+};
+
+/** **The same where the page is narrow**: the list, then the steps, then the one shown. */
+export const SettingUpANewPoolNarrow: Story = {
+  ...SettingUpANewPool,
+  decorators: [
+    (Drawn) => (
+      <div style={{ inlineSize: "28rem" }}>
+        <Drawn />
+      </div>
+    ),
+  ],
+};
+
+/** A pool on another machine reached over SSH. */
+const FAR: PoolRow = {
+  ...BUILDS,
+  name: "far",
+  machine: "build-box",
+  over: "ssh",
+  owned: false,
+  pin: "{}",
+  warms_on_open: true,
+};
+
+/**
+ * **How a pool's machine is reached, changed in place** (#10265): the machine is checked first, and
+ * the key it shows is what the person trusts; until then nothing changes.
+ */
+export const ChangingTheConnection: Story = {
+  args: { plane: "p" },
+  parameters: { kept: { pools: [FAR] } satisfies Kept },
+  play: async ({ canvas, userEvent }) => {
+    const { detail } = await thePool(canvas, "far");
+    await openTab(detail, /^Settings/);
+    const address = await within(detail).findByRole("textbox", { name: "The machine's address" });
+    await expect(address).toHaveValue("ssh://me@build-box");
+    await userEvent.click(within(detail).getByRole("button", { name: "Check this machine" }));
+    const met = await within(detail).findByRole("group", { name: "Check it's the right machine" });
+    await untilFocused(() => met, "what the machine showed");
+    await expect(within(met).getByRole("button", { name: "Trust this machine" })).toBeVisible();
   },
 };
 
@@ -778,6 +1007,19 @@ const ON_LAB: PoolRow = {
   pin: '{"engine":"ABCD","hostKey":"ssh-ed25519 AAAA"}',
 };
 
+/** **A pool reached at another machine than its runner is on** (#10265): Make the runner again
+ *  makes one there. */
+export const NoRunnerOnItsMachine: Story = {
+  parameters: { kept: { pools: [ON_LAB], link: { state: "on_another_engine" } } satisfies Kept },
+  play: async ({ canvas }) => {
+    const group = await canvas.findByRole("region", { name: "Pools" });
+    await within(group).findByText(/has no runner on the Docker engine at lab/);
+    await within(group).findByRole("button", { name: "Make the runner again" });
+    // Its version settles before the picture.
+    await waitFor(() => expect(within(group).queryByText("Asking its runner…")).toBeNull());
+  },
+};
+
 const LAB_SILENT =
   "lab didn't answer on port 22. Check that it's on and on this network, and connect your VPN if you use one.";
 
@@ -839,7 +1081,6 @@ export const ConnectsWhenAProjectOpens: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(warm).not.toBeChecked());
     await expect(warm).toHaveAccessibleDescription(/only when a chat needs it/);
-    await pictureNow();
   },
 };
 

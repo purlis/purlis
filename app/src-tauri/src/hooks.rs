@@ -379,6 +379,9 @@ pub struct Hooks {
     /// Told of each run a runner's host refused of a program its chat's persona declares no tool
     /// for (#9736), as its line comes: a slot filled after the fact, as `committed` is.
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
+    /// comes: a slot filled after the fact, as `committed` is.
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -460,7 +463,13 @@ pub struct Relayed {
     committed: Arc<Mutex<Option<Commits>>>,
     /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
 }
+
+/// Told of a process of a chat's ended for want of memory on its runner (#10429), as
+/// [`Undeclareds`] is of a refused run.
+pub type MemoryEndeds = Arc<dyn Fn(purlis_core::hookwire::MemoryEnded) + Send + Sync + 'static>;
 
 /// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
 /// been found to come from the host its chat runs on. **Called on the link's own thread**, as
@@ -604,6 +613,17 @@ impl Relayed {
             }
             return;
         }
+        if let purlis_core::hookwire::relay::Heard::MemoryEnded(ended) = heard {
+            let told = self
+                .memory_ended
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(told) = told {
+                told(ended);
+            }
+            return;
+        }
         if let Some(waiting) = self
             .waiting
             .lock()
@@ -725,6 +745,7 @@ impl Relayed {
             said_taken: Arc::clone(&self.said_taken),
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
+            memory_ended: Arc::clone(&self.memory_ended),
         })
     }
 
@@ -2555,6 +2576,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2626,6 +2648,7 @@ impl Hooks {
             said_taken: Arc::clone(&hooks.said_taken),
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
+            memory_ended: Arc::clone(&hooks.memory_ended),
         }));
         hooks
     }
@@ -3126,6 +3149,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             doings,
             skill_runs,
             blocked,
@@ -3727,8 +3751,8 @@ impl Hooks {
     /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
     pub fn read_here_folders(&self, id: &str) -> Vec<String> {
         #[cfg(unix)]
-        if self.socket.is_some() {
-            return crate::vaults::read_here_folders(self.plane.root(), id);
+        if let Some(socket) = &self.socket {
+            return crate::vaults::read_here_folders(self.plane.root(), socket, id);
         }
         let _ = id;
         Vec::new()
@@ -3901,6 +3925,14 @@ impl Hooks {
             .undeclared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
+    }
+
+    /// Who is told of each process of a chat's its runner ended for want of memory (#10429).
+    pub fn when_memory_ended(&self, told: MemoryEndeds) {
+        *self
+            .memory_ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told what a chat's turn put out (#1981), once the board has judged the line its

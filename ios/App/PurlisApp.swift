@@ -8,6 +8,8 @@ import SwiftUI
 /// `launch-ground.mjs`), so nothing flashes between the two.
 @main
 struct PurlisApp: App {
+    @AppStorage(Look.key) private var look = Look.phones
+
     init() {
         // Keys a deleted install left in the Keychain are not this install's (ADR 0136 §8).
         Keys.standard.wipeWhatAnOldInstallLeft()
@@ -23,6 +25,7 @@ struct PurlisApp: App {
             Page()
                 .ignoresSafeArea()
                 .background(Color("LaunchGround").ignoresSafeArea())
+                .preferredColorScheme(Look.scheme(look))
         }
     }
 }

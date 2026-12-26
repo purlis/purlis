@@ -51,6 +51,9 @@ pub struct PolicyState {
     pub waiting: Vec<PolicyWaiting>,
     /// Each value of `[policy]` purlis could not read, in one sentence, enforced meanwhile.
     pub refused: Vec<String>,
+    /// What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
+    /// that key is off, and nothing else is enforced for it (#10502).
+    pub merge_lineage_refused: Option<String>,
     /// The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
     /// where the project's level is no sandbox: said beside the press that would make it so.
     pub not_in_force: Vec<String>,
@@ -122,6 +125,10 @@ const DISPATCH_ROW: &str = "workflow_dispatch";
 /// What a waiting row for a CI storage host the project now names for a GitLab instance is named,
 /// before the `instance=storage` (G9b-I).
 const CI_STORAGE_ROW: &str = "gitlab_ci_storage";
+
+/// What the waiting row for `[merge_lineage]` is named: how far below a chat a request it merges
+/// may come from (#10502).
+const MERGE_LINEAGE_ROW: &str = "merge_lineage";
 
 /// The project's `[policy]` as the window says it: one [`enforcement::standing`], so the template,
 /// the families set apart, what waits and the digest Accept names are all of one read of the
@@ -230,8 +237,15 @@ pub(crate) fn state_of_standing(standing: enforcement::Standing) -> PolicyState 
                         committed: "followed".to_owned(),
                     }),
             )
+            // `merge_lineage from one step below to any step below` (#10502).
+            .chain(standing.merge_lineage_waiting.then(|| PolicyWaiting {
+                family: MERGE_LINEAGE_ROW.to_owned(),
+                accepted: "one step below".to_owned(),
+                committed: "any step below".to_owned(),
+            }))
             .collect(),
         refused: standing.refused,
+        merge_lineage_refused: standing.said.merge_lineage_refused,
         not_in_force: standing
             .not_in_force
             .into_iter()
@@ -624,6 +638,32 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn a_committed_merge_lineage_waits_as_one_row_once_the_gate_is_lifted() {
+        let dir = plane("[merge_lineage]\nreach = \"any\"\n");
+        assert_eq!(state_of(dir.path()).waiting, []);
+        let _lifted = purlis_core::enforcement::lift_merge_lineage_gate();
+        assert_eq!(
+            state_of(dir.path()).waiting,
+            [PolicyWaiting {
+                family: "merge_lineage".into(),
+                accepted: "one step below".into(),
+                committed: "any step below".into(),
+            }]
+        );
+    }
+
+    #[test]
+    fn a_merge_lineage_purlis_cannot_read_is_said_apart_from_what_is_enforced() {
+        let state = state_of(plane("[merge_lineage]\nreach = 7\n").path());
+        assert_eq!(
+            state.merge_lineage_refused.as_deref(),
+            Some("purlis can't read `[merge_lineage]` (`{ reach = 7 }`), so it is off.")
+        );
+        assert!(state.refused.is_empty());
+        assert_eq!(state_of(plane("").path()).merge_lineage_refused, None);
     }
 
     #[test]

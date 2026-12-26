@@ -588,7 +588,7 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "the one about a new Blocking ask (ADR 0121 decision 25): heard, never drawn; the ask is " +
       "answered in Asks, where the ✋ leads",
   },
-  "PoolSetupTab.tsx": {
+  "PoolSetup.tsx": {
     count: 2,
     why:
       "Pool setup's progress, said politely as it goes (#4480): reading what this machine has " +
@@ -820,11 +820,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
     why: "the reference picker saying it found no chat, inside its menu",
   },
   "settings/pools.tsx": {
-    count: 4,
+    count: 3,
     why:
       ACTION +
-      ". The Pools group's read refusing (#2679), in the core's words: the group is read again " +
-      "as it comes on screen, and This is my own refused on its row (#4071), which the switch " +
+      ". This is my own refused on its row (#4071), which the switch " +
       "pressed again retries. A runner whose key changed has a Notice of its own. And where " +
       "a change of a pool's runner has got to (#10241), while it runs: how it ended is a Notice. " +
       "How it ended on a pool, or a tab, that is not the one shown is heard and never drawn " +
@@ -865,6 +864,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what came of a message or a stop sent from a phone (#9912), inside the chat's page, " +
       "beside the field and buttons that send again",
   },
+  "phone/NewChat.tsx": {
+    count: 1,
+    why:
+      "what came of a start from a phone (#9914), under the message it was made with, which stays " +
+      "there to be tried again",
+  },
   "phone/Conversation.tsx": {
     count: 3,
     why:
@@ -888,6 +893,12 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "Follow it again; and that the lines above it could not be read, under the button that " +
       "reads them again",
   },
+  "phone/Announced.tsx": {
+    count: 1,
+    why:
+      "what removing a pairing came to (#10101), said aloud over the phone's screens and drawn " +
+      "by the one that follows, beside what to do next",
+  },
   "phone/UnlockStep.tsx": {
     count: 1,
     why: "the phone's unlock for one answer (#9763), with its Try again and Cancel under it",
@@ -906,12 +917,22 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
       "under the switch and beside the network and port that change it",
   },
+  "settings/HostForge.tsx": {
+    count: 2,
+    why:
+      "a machine's forge tokens (#10267): why the machine could not be asked, beside Check tokens " +
+      "again; and why a pasted token was not taken, inside its dialog",
+  },
   "settings/PoolChooseProfiles.tsx": {
     count: 1,
     why:
       ACTION +
       ". What choosing a new pool's profiles said (#4048), beside the Sign in and Not now that " +
       "did it; the pool's own lines follow it",
+  },
+  "settings/PoolKept.tsx": {
+    count: 4,
+    why: "what a pool's own settings say politely as they go (#10265): a field being saved, a cluster's context saved, how its machine is reached being read, and that machine checked and saved. Why one was refused is a Notice, or stands under its field.",
   },
   "settings/PoolLimits.tsx": {
     count: 2,

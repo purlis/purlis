@@ -261,6 +261,7 @@ fn a_chats_to_make(top: &Path, place: &Path) -> bool {
 fn temp_folders() -> Vec<PathBuf> {
     let mut all = vec![std::env::temp_dir()];
     all.extend(["/tmp", "/var/tmp"].map(PathBuf::from));
+    all.extend(crate::sandbox::chattmp::Place::beyond_the_systems());
     let mut real: Vec<PathBuf> = all
         .iter()
         .filter_map(|folder| std::fs::canonicalize(folder).ok())

@@ -2781,7 +2781,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     }
     // Under EVERY spelling of the config home, there or not (RN-5): which one is the home
     // is decided by which is there, so a chat that could make `purlis/` beside `charter/`
-    // would be writing the approvals charter reads next.
+    // would be writing the approvals charter reads next. The whole folder, so the records in it
+    // that say what a chat may do are denied with it, and none needs a line of its own:
+    // `forge-created-branches.jsonl` and `vouches.jsonl`, each held by a test in
+    // `a_chat_owns_only_a_branch_it_cut.rs`.
     if let Some(config_root) = config_root {
         let a_runner = machine.is_a_runner();
         for home in crate::machine::dirs_spelled(&config_root) {
@@ -2817,6 +2820,13 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             for file in [crate::machine::PHONES_FILE, crate::machine::ROUTE_FILE] {
                 deny(Class::HumanPowers, home.join(file), Access::ReadWrite);
             }
+            // The forge credentials a native SSH host holds (#10267): the whole folder, so the file
+            // a write makes beside them too. Chats push through the host's route, never with these.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::machine::FORGE_HOST_DIR),
+                Access::ReadWrite,
+            );
             // The runners this desktop pinned (ADR 0078 §8, #2525): denied to chats.
             deny(
                 Class::HumanPowers,
@@ -5848,6 +5858,27 @@ impl Applied {
                 crate::forgewire::first_on_path(already.as_deref(), &wiring.bin),
             ));
         }
+        // A chat inside purlis's own wrap on Linux builds in a build slot too (#10429): its
+        // `cargo` shim first on the `PATH` of its whole harness, all of which the wrap holds.
+        #[cfg(unix)]
+        if let Some(bin) = self.wrapped_build_slot(at) {
+            let already = line
+                .env
+                .iter()
+                .find(|(key, _)| key == tools::FIRST_ON_PATH)
+                .map(|(_, dir)| dir.clone());
+            line.env.retain(|(key, _)| key != tools::FIRST_ON_PATH);
+            line.env.push((
+                tools::FIRST_ON_PATH.to_owned(),
+                crate::forgewire::first_on_path(already.as_deref(), &bin),
+            ));
+            // And for a build that does not meet the shim: as wide as a slot is.
+            if crate::envvar::var_os(JOBS).is_none() && !line.env.iter().any(|(key, _)| key == JOBS)
+            {
+                let width = crate::buildslots::Shape::of_this_machine().width;
+                line.env.push((JOBS.to_owned(), width.to_string()));
+            }
+        }
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
         // first on each command's `PATH` through the one file Claude Code reads before each
         // command, never on the harness's own `PATH`. The persona's tools go before it there.
@@ -5938,6 +5969,30 @@ impl Applied {
                 None
             }
         }
+    }
+
+    /// **The folder of the `cargo` shim of a chat inside purlis's own wrap on Linux** (#10429),
+    /// written now in the chat's own temporary folder, beside its `ssh`. The chat may change it,
+    /// as it may its own `PATH`, and only what the wrap holds runs it. `None` for any other chat,
+    /// or where it cannot be had: the chat then builds as before.
+    #[cfg(unix)]
+    fn wrapped_build_slot(&self, at: &At<'_>) -> Option<PathBuf> {
+        if matches!(*self.form, Form::ClaudeCode(_)) || Os::this() != Os::Linux {
+            return None;
+        }
+        let tmp = at.confinement.and_then(Confinement::tmp)?;
+        let purlis = crate::buildslots::shim::judged_purlis(
+            &tools::purlis_binary()?,
+            &self.chat_writes(at),
+        )?;
+        crate::buildslots::shim::write_shims(tmp, &purlis)
+            .inspect_err(|err| {
+                tracing::warn!(
+                    "purlis: a chat's builds take no build slot: its cargo shim was not written \
+                     ({err})"
+                );
+            })
+            .ok()
     }
 
     /// Off unix there is no shim: it is a POSIX shell script.
@@ -6648,6 +6703,10 @@ impl Placed {
     }
 }
 
+/// How many compilers cargo runs at once.
+#[cfg(unix)]
+const JOBS: &str = "CARGO_BUILD_JOBS";
+
 impl Confinement {
     /// A proxy carrying `hosts`, and a new temp directory.
     pub fn start(hosts: Vec<String>) -> std::io::Result<Self> {
@@ -6666,7 +6725,7 @@ impl Confinement {
     pub fn serving(serving: egress::Serving) -> std::io::Result<Self> {
         let asks = serving.asks.clone();
         let proxy = egress::Proxy::serving(serving)?;
-        let tmp = tempfile::Builder::new().prefix("charter-chat-").tempdir()?;
+        let tmp = chattmp::Place::this().make()?;
         let ssh = tunnel::SshRoute::write(
             tmp.path(),
             proxy.socks_port(),
@@ -7801,6 +7860,9 @@ pub enum NotStarted {
     /// this system (D-1423-1): the chat is not started, and never started unconfined.
     /// [`Self::said`] names the policy and who set it.
     RequiredWithoutBackend(Os),
+    /// A chat that came from a paired phone runs only in the sandbox
+    /// ([`Made::came_from_a_phone`]): why the sandbox was not applied.
+    FromAPhone(String),
 }
 
 impl NotStarted {
@@ -8040,6 +8102,16 @@ impl NotStarted {
                 }
             ),
             Self::OptOutLocked(why) => format!("{why} Nothing was started."),
+            Self::FromAPhone(why) => {
+                let why = why
+                    .strip_prefix("This chat runs with no sandbox: ")
+                    .unwrap_or(why);
+                format!(
+                    "A chat started from your phone, or by one that was, runs only in the \
+                     sandbox: {} Nothing was started.",
+                    why.trim_end()
+                )
+            }
             // The Windows backend is M46, #565.
             Self::RequiredWithoutBackend(os) => format!(
                 "purlis has no sandbox backend on {} yet, and policy requires the sandbox for \
@@ -9081,8 +9153,14 @@ pub enum Made {
     Resume,
     /// The app, starting a chat again from its record: a relaunch, a restart, a start in the
     /// place of one that could not resume. A chat another chat asked for is [`Self::Asked`]
-    /// at every later start too.
+    /// at every later start too, and one a paired phone started is [`Self::Phone`].
     Relaunch,
+    /// The person, from their paired phone (#9914), at its first start and every later one, as
+    /// its record says ([`crate::reopen::Chat::from_a_phone`]). **It runs in the sandbox or does
+    /// not start** ([`decide_granted`]): no level of `off` is read for it, and where the sandbox
+    /// cannot be applied it is refused. Only the opt-out the person gives one start in the window
+    /// lifts it.
+    Phone,
     /// Another chat asked for it.
     Asked {
         how: Asking,
@@ -9091,6 +9169,10 @@ pub enum Made {
         /// never from a request. `None`, or an empty chain, where the record cannot say, and
         /// then a person's `off` is not honoured.
         above: Option<Vec<Option<String>>>,
+        /// Whether the chat that asked came from a paired phone (#9914), itself or through the
+        /// chats above it, as its record says. This one is then held to the sandbox as that one
+        /// is ([`Made::came_from_a_phone`]).
+        from_a_phone: bool,
     },
 }
 
@@ -9107,6 +9189,7 @@ pub enum Via {
     Window,
     Resume,
     Relaunch,
+    Phone,
     Dispatch,
     Handoff,
 }
@@ -9118,6 +9201,7 @@ impl Via {
             Self::Window => "local-ui",
             Self::Resume => "resume",
             Self::Relaunch => "relaunch",
+            Self::Phone => "phone",
             Self::Dispatch => "dispatch",
             Self::Handoff => "handoff",
         }
@@ -9128,6 +9212,7 @@ impl Via {
     fn actor(self) -> (&'static str, &'static str, &'static str) {
         match self {
             Self::Window | Self::Resume => ("human", "operator", "local-ui"),
+            Self::Phone => ("human", "operator", "phone"),
             Self::Relaunch => ("host", "purlis", "relaunch"),
             Self::Dispatch | Self::Handoff => ("agent", "a chat", self.word()),
         }
@@ -9135,6 +9220,21 @@ impl Via {
 }
 
 impl Made {
+    /// **Whether the chat came from a paired phone** (#9914): the person started it there, or a
+    /// chat that came from there asked for it. It runs in the sandbox or does not start, never
+    /// below the project's own level, and without the words of a profile that switch its
+    /// harness's prompts off.
+    pub fn came_from_a_phone(&self) -> bool {
+        matches!(
+            self,
+            Self::Phone
+                | Self::Asked {
+                    from_a_phone: true,
+                    ..
+                }
+        )
+    }
+
     /// How the audit names it; `None` for [`Self::Unnamed`], which never lifts anything.
     fn via(&self) -> Option<Via> {
         match self {
@@ -9142,6 +9242,7 @@ impl Made {
             Self::Window => Some(Via::Window),
             Self::Resume => Some(Via::Resume),
             Self::Relaunch => Some(Via::Relaunch),
+            Self::Phone => Some(Via::Phone),
             Self::Asked {
                 how: Asking::Dispatch,
                 ..
@@ -9204,7 +9305,7 @@ pub fn your_level_read_as(
     // A start that does not say how it was made, or whose chain purlis cannot read whole, is
     // never read as a shorter chain: never `off`, and never below the project's own level.
     let unread = || not_off(own).map(|level| level.min(personal::base_read_as(root, plane, locks)));
-    match made {
+    let level = match made {
         Made::Unnamed | Made::Asked { above: None, .. } => unread(),
         Made::Asked {
             above: Some(above), ..
@@ -9230,8 +9331,19 @@ pub fn your_level_read_as(
                 .unwrap_or(personal::Choice::On);
             Some(own.unwrap_or(unset).min(theirs))
         }
-        Made::Window | Made::Resume | Made::Relaunch => own,
+        Made::Phone | Made::Window | Made::Resume | Made::Relaunch => own,
+    };
+    if !made.came_from_a_phone() {
+        return level;
     }
+    // Never `off`, and never below the project's own level: with neither read as "no level", so
+    // nothing after this falls back to a project that has no sandbox.
+    Some(
+        level
+            .unwrap_or(unset)
+            .min(personal::base_read_as(root, plane, locks))
+            .min(personal::Choice::Floor),
+    )
 }
 
 /// **`level`, within `bound`**, the one place a start reads a person's level through (#2071,
@@ -9266,7 +9378,34 @@ fn yours_lifted(yours: Option<(personal::Choice, Via)>) -> Option<Lifted> {
 }
 
 /// [`decide`], for a chat a person let do `chat` besides (#1342).
+///
+/// **A chat that came from a phone is sandboxed or refused** ([`Made::came_from_a_phone`],
+/// #9914), whatever the answer would have been: nobody is at the computer to read that it started
+/// without one.
 pub fn decide_granted(
+    harness: Harness,
+    root: &Path,
+    machine: &Machine,
+    has: &dyn Fn(&str) -> bool,
+    person: &Person<'_>,
+    persona: Option<&str>,
+    chat: &grant::Grants,
+) -> Result<Option<Decided>, NotStarted> {
+    let decided = decide_as_made(harness, root, machine, has, person, persona, chat)?;
+    if !person.made.came_from_a_phone() || person.opt_out.is_some() {
+        return Ok(decided);
+    }
+    match decided {
+        Some(Decided::Sandboxed(_)) => Ok(decided),
+        Some(Decided::Floorless(why)) => Err(NotStarted::FromAPhone(why)),
+        Some(Decided::Unsandboxed(_)) | None => Err(NotStarted::FromAPhone(
+            "purlis could not apply the sandbox here.".to_owned(),
+        )),
+    }
+}
+
+/// [`decide_granted`], before a chat that came from a phone is held to the sandbox.
+fn decide_as_made(
     harness: Harness,
     root: &Path,
     machine: &Machine,
@@ -9469,6 +9608,7 @@ pub mod browser_listing;
 pub mod browser_reach;
 pub mod browser_sites;
 pub mod caches;
+pub mod chattmp;
 pub mod claude;
 pub mod claude_wrap;
 pub mod codex;
@@ -9528,6 +9668,8 @@ mod forge_moved_tests;
 mod forge_route_tests;
 #[cfg(all(test, unix))]
 mod git_held_tests;
+#[cfg(all(test, unix))]
+mod judging_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
@@ -9548,3 +9690,5 @@ mod tests;
 mod tunnel_tests;
 #[cfg(all(test, unix))]
 mod walks_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod wrapped_build_tests;

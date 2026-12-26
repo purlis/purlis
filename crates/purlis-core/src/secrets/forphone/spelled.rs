@@ -250,7 +250,7 @@ impl<'a> Readings<'a> {
 
     /// Each stretch of the text that is, or spells, a remembered value.
     pub(super) fn values(&self) -> Vec<Range<usize>> {
-        let mut found = seen::found_in(self.text);
+        let mut found = seen::found_for_a_phone(self.text);
         let Some(longest) = seen::longest() else {
             return found;
         };
@@ -289,7 +289,7 @@ impl<'a> Readings<'a> {
     }
 }
 
-fn is_past(until: Option<Instant>) -> bool {
+pub(super) fn is_past(until: Option<Instant>) -> bool {
     until.is_some_and(|until| Instant::now() >= until)
 }
 
@@ -335,7 +335,7 @@ fn values_near(
     }
     near.into_iter()
         .flat_map(|part| {
-            seen::found_in(&text[part.clone()])
+            seen::found_for_a_phone(&text[part.clone()])
                 .into_iter()
                 .map(move |span| part.start + span.start..part.start + span.end)
         })
