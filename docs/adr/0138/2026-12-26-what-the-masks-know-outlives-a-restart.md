@@ -26,8 +26,8 @@ What `secrets::seen` holds in memory. Never a value, or a part of one.
 ## Where, and under which key
 
 - **`remembered/values` in purlis's data home**, 0600, beside the other stores of this machine.
-  Machine, device-bound, not rebuildable: never synced, never in a plane, and in no backup. No chat's
-  sandbox reads or writes it.
+  Machine and device-bound, and it cannot be rebuilt whole, so it is not marked rebuildable: never
+  synced and never in a plane, and a backup may carry it. No chat's sandbox reads or writes it.
 - **Its keys are derived from the seal's key** (`secrets::seal`), in the system keyring. One derived
   key digests the values and another seals the file. The key is of this machine, as the file is, and
   of the whole app, as what the masks know is.

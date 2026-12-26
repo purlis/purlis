@@ -2225,9 +2225,11 @@ and its tab says so (#3787).
   may have drawn a value not known: a phone is shown such a chat's conversation only, and its asks as
   a mask. A chat resumed from a session record counts from when the first of the chats it goes on from
   began, and as one from before where that cannot be told.
-- **Tier:** Machine, device-bound — never synced, never in a plane and in no backup. The whole of it
-  cannot be rebuilt. A value still in its vault is learned again as it is next read. One changed or removed since, and
-  one a chat told, is not. Without the file a phone is shown less of the chats from before.
+- **Tier:** Machine, device-bound — never synced, and never in a plane. A backup may carry it: it is
+  sealed, and is read on this machine alone, while its epoch is the last one written. It cannot be
+  rebuilt whole. A value still in its vault is learned again as it is next read. One changed or
+  removed since, and one a chat told, is not. Without the file a phone is shown less of the chats from
+  before.
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
 - **Read by:** the same, once, as the app starts.
 
