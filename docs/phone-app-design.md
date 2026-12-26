@@ -273,6 +273,50 @@ Everything below holds only from two computers up.
   square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
 
+## A message that waits
+
+*Proposed in
+[ADR 0142](adr/0142-a-phones-message-waits-in-its-home-until-the-chat-can-take-it.md), and not built
+until the operator accepts it and these screens. Until then a message to a chat at work is refused.*
+
+**A message sent to a chat at work waits, and the phone shows it between the status line and the box.**
+It is not in the conversation until the chat has it, so the conversation keeps its true order.
+
+- **One raised card holds what waits**, oldest first: a message's words on one line, *Waiting to send*
+  with a clock under them, and **Cancel** at its end, 44 points tall. The box under it is empty and
+  ready for the next message. The status line counts them, as today: "Working · 2 queued".
+- **A message that was not sent** stays in the card with its words, why, and **Use again** and
+  **Dismiss**. Where the chat has ended there is no box, so **Copy** stands in place of Use again.
+- **Use again and Cancel put the words in the box.** Words already there are never written over: the
+  others go after them.
+- **The why is the home's own sentence**, the one a message sent now is refused with.
+- **At the largest text sizes** the card scrolls inside itself, and the box stays in view.
+- **It is drawn with what is there**: Card, Button, and the status line's words. The list of waiting
+  messages is the one new part.
+
+| State | In the card | Under the box |
+|---|---|---|
+| **Queued** | Waiting to send · **Cancel** | Goes to the chat when it waits for you, within 4 hours. |
+| Several queued | the same, for each | They go together, in this order, when the chat waits for you. |
+| Behind a question | the same | Answer the chat's question first. A message never answers it. |
+| Held at the computer | the same | This chat has words not sent on your computer. Send or delete them there. |
+| Out of reach | Waiting to send, with no Cancel | Your computer sends it when the chat waits for you, also while this phone is away. To cancel it, get back in reach first. |
+| **Sent** | gone: it is in the conversation, "You · just now" | Sent. |
+| **Not sent** | Not sent · the words · why · **Use again** · **Dismiss** | |
+| Not known | Not known if it was sent · Your computer stopped while sending it. Look at the chat before you send it again. | |
+| **Cancelled** | gone: the words are in the box | Cancelled. Nothing was sent. |
+| Cancelled too late | gone: it is in the conversation | Too late to cancel: the chat already has it. |
+
+**Why a message was not sent**, where the gate has no sentence for it:
+
+- *This chat ended before it could take the message.*
+- *You stopped this chat before it could take the message.*
+- *The chat didn't wait for you within 4 hours.*
+- *This phone's key changed after you sent it.*
+
+**Stop** asks as today. With messages waiting it says: *The chat ends its run now, and your queued
+messages are not sent. You can start it again on your computer.*
+
 ## The whole tree
 
 **Built as drawn, waiting for the operator's look (2026-12-26).** The operator tried the app and asked
