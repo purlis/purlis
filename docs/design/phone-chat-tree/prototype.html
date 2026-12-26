@@ -1,0 +1,351 @@
+<!doctype html>
+<!-- Copyright 2026 Purlis -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  PROTOTYPE, throwaway: the phone's whole chat tree, and switching between a chat and its tasks.
+  The design is docs/phone-app-design.md, "The whole tree". Nothing here is production code and
+  nothing imports it. Open the file in a browser. In a narrow window it is the phone alone; in a
+  wide one it stands beside its switches. Sample data only.
+
+  The tokens are the built-in Purlis theme's own values (app/.storybook/built-in-themes.json) and
+  the sizes are the phone's (app/src/phone/phone.css, app/src/ui/list/list.css).
+
+  ?screen=chats|chat|tasks  ?chat=<id>  ?theme=light|dark  ?size=17|21|28  ?open=<id,id|all>
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Prototype: the phone's chat tree</title>
+    <style>
+      :root {
+        --space-1: calc(2rem / 14); --space-2: calc(4rem / 14); --space-3: calc(6rem / 14);
+        --space-4: calc(8rem / 14); --space-5: calc(12rem / 14); --space-6: calc(16rem / 14);
+        --space-7: calc(24rem / 14);
+        --font-size-2xl: calc(26rem / 14); --font-size-lg: calc(15rem / 14);
+        --font-size-base: calc(13rem / 14); --font-size-md: calc(13rem / 14);
+        --font-size-sm: calc(12rem / 14); --font-size-xs: calc(11rem / 14);
+        --line-height-body: 1.55; --line-height-tight: 1.2;
+        --radius-control: 8px; --radius-md: 7px; --radius-xl: 12px; --radius-full: 9999px;
+        --motion-quick: 150ms; --motion-open: 240ms; --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+        /* The body role in the iPhone's body size, as ios/web/phone.css sets it. */
+        --body: 17;
+        font-size: calc(var(--body) * 1px * 14 / 13);
+        font-family: system-ui, -apple-system, sans-serif;
+        -webkit-text-size-adjust: 100%;
+      }
+      :root, :root[data-theme="light"] {
+        color-scheme: light;
+        --accent-base:#554691; --accent-fill:#6d58bb; --accent-fill-text:#ffffff; --accent-surface:#dedcef; --accent-text:#403667; --accent-wash:#7507ff24;
+        --border-input:#82808d; --border-subtle:#d5d5df; --control-base:#e4e4ec; --control-count:#dbdce5; --focus-ring:#554691;
+        --list-selected:#dbdbec; --list-selected-edge:#554691; --needs-you-base:#682e2c; --needs-you-count:#682e2c; --needs-you-count-text:#f7f7fd;
+        --overlay-scrim:#0000008c; --overlay-shadow:#00000099; --placeholder:#61606c; --state-failed:#682f2a; --state-running:#25426e; --state-success:#20562f;
+        --state-unreadable:#653410; --state-waiting:#523601; --surface-base:#f7f7fd; --surface-hover:#dbdce5; --surface-overlay:#e4e4ec;
+        --surface-raised:#eeeef5; --text-faint:#7c7a87; --text-muted:#5d5b67; --text-primary:#252329; --text-quiet:#61606c; --text-secondary:#3b3942;
+        --tree-guide:#a9a7b5; --wash-warning:#fdb0051f;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --accent-base:#a99cf0; --accent-fill:#6d58bb; --accent-fill-text:#ffffff; --accent-surface:#292735; --accent-text:#c3baf5; --accent-wash:#a99cf024;
+        --border-input:#74727f; --border-subtle:#2f2f37; --control-base:#24242a; --control-count:#2a2a31; --focus-ring:#a99cf0;
+        --list-selected:#2a2936; --list-selected-edge:#a99cf0; --needs-you-base:#f0aaa5; --needs-you-count:#f0aaa5; --needs-you-count-text:#17171b;
+        --overlay-scrim:#0000008c; --overlay-shadow:#00000099; --placeholder:#91909d; --state-failed:#f0aaa2; --state-running:#9ec1f5; --state-success:#8fc79a;
+        --state-unreadable:#ebb08c; --state-waiting:#e5c08a; --surface-base:#17171b; --surface-hover:#2a2a31; --surface-overlay:#24242a;
+        --surface-raised:#1d1d22; --text-faint:#74727f; --text-muted:#a09eab; --text-primary:#e6e4ec; --text-quiet:#91909d; --text-secondary:#c9c7d2;
+        --tree-guide:#55535f; --wash-warning:#e5c08a1f;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--surface-base); color: var(--text-primary); }
+      button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-control); }
+      p, h1, h2 { margin: 0; }
+      svg { display: block; flex: none; }
+      .vh { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+      /* The phone. Its safe areas are an iPhone's: 47 over, 34 under. */
+      #phone { --safe-top: 47px; --safe-bottom: 34px; position: relative; display: flex; flex-direction: column; inline-size: 100%; block-size: 100dvh; overflow: hidden; background: var(--surface-base); }
+      #switches { display: none; }
+      @media (min-width: 700px) {
+        body { display: flex; gap: 32px; justify-content: center; align-items: center; min-block-size: 100dvh; background: var(--surface-overlay); }
+        #phone { inline-size: 390px; block-size: 844px; border-radius: 44px; box-shadow: 0 8px 24px var(--overlay-shadow); }
+        #switches { display: flex; flex-direction: column; gap: 10px; inline-size: 260px; font-size: 13px; }
+        #switches a { color: var(--accent-text); }
+      }
+      .status { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: var(--safe-top); display: flex; align-items: center; justify-content: space-between; padding: 8px 32px 0; font-size: 15px; font-weight: 600; }
+
+      /* The bars: 44 at every text size, their words capped at 19 and 15 (phone.css). */
+      .head { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); grid-template-rows: 44px; align-items: center; padding-block-start: var(--safe-top); padding-inline: var(--space-2) var(--space-4); }
+      .head .end { display: flex; justify-content: flex-end; }
+      .icon-button { display: grid; place-items: center; inline-size: 44px; block-size: 44px; }
+      .back { display: flex; align-items: center; block-size: 44px; padding-inline-end: 8px; color: var(--accent-text); font-size: min(var(--font-size-base), 19px); }
+      .titles { min-inline-size: 0; text-align: center; line-height: var(--line-height-tight); }
+      .titles h1 { font-size: min(var(--font-size-base), 19px); font-weight: 600; }
+      .titles h1, .titles p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .titles p { display: flex; justify-content: center; align-items: center; gap: var(--space-2); font-size: min(var(--font-size-xs), 15px); color: var(--text-quiet); }
+      .titles p span { overflow: hidden; text-overflow: ellipsis; }
+      .scroll { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; padding-block: var(--space-2) var(--space-6); }
+      .large { padding-inline: var(--space-5); font-size: var(--font-size-2xl); font-weight: 600; line-height: 1.3; }
+      .find { display: flex; align-items: center; gap: var(--space-3); min-block-size: 44px; margin: var(--space-4) var(--space-5) var(--space-5); padding-inline: var(--space-4); border: 1px solid var(--border-input); border-radius: var(--radius-control); color: var(--placeholder); font-size: var(--font-size-md); }
+      .section { margin: var(--space-5) var(--space-5) var(--space-2); font-size: var(--font-size-xs); font-weight: 600; letter-spacing: 0.05em; text-transform: uppercase; color: var(--text-secondary); }
+
+      /* A state's glyph, in its one colour (chat-mark.css). */
+      .mark { --m: calc(12rem / 14); display: inline-grid; place-items: center; inline-size: var(--m); block-size: var(--m); }
+      .mark svg { inline-size: calc(10rem / 14); block-size: calc(10rem / 14); }
+      .needs { color: var(--needs-you-base); } .stuck { color: var(--state-unreadable); } .failed { color: var(--state-failed); }
+      .working { color: var(--state-running); } .waiting { color: var(--state-waiting); } .idle { color: var(--accent-base); } .ended { color: var(--state-success); }
+
+      /* A row: the list family's touch grid. One step in for each level: a mark and its gap, so a
+         task's mark stands under its chat's name at every depth. At most four steps are drawn. */
+      .tree { --mark: calc(12rem / 14); --gap: var(--space-4); --pad: var(--space-5); --step: calc(var(--mark) + var(--gap)); --line: calc(var(--font-size-md) * var(--line-height-body)); --at: calc(var(--space-3) + var(--line) / 2); }
+      .row { position: relative; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-content: center; min-block-size: 44px; inline-size: 100%; padding-block: var(--space-3); padding-inline: calc(var(--pad) + var(--in, 0) * var(--step)) var(--pad); }
+      .row:active { background: var(--surface-hover); }
+      .row > .mark, .row > .end { grid-row: 1; block-size: var(--line); }
+      .row > .mark { margin-inline-end: var(--gap); }
+      .row > .name { grid-column: 2; grid-row: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-md); line-height: var(--line-height-body); }
+      .row > .end { grid-column: 3; display: flex; align-items: center; gap: var(--space-4); margin-inline-start: var(--space-4); font-size: var(--font-size-sm); color: var(--text-secondary); white-space: nowrap; }
+      .row > .below { grid-column: 2 / -1; font-size: var(--font-size-sm); line-height: 1.4; color: var(--text-secondary); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
+      .row.brief > .below { -webkit-line-clamp: 1; }
+      .badge { padding-inline: var(--space-3); border-radius: var(--radius-full); background: var(--wash-warning); color: var(--state-waiting); font-size: var(--font-size-xs); }
+      .row.top + .row.top::before, .row.divided::before { content: ""; position: absolute; inset-block-start: 0; inset-inline: calc(var(--pad) + var(--step)) 0; border-block-start: 1px solid var(--border-subtle); }
+      .row.here { background: var(--list-selected); box-shadow: inset 2px 0 0 var(--list-selected-edge); }
+
+      /* The guides: one line for each chat above that has more under it, and the turn into this. */
+      .guide { position: absolute; inset-block: 0; border-inline-start: 1px solid var(--tree-guide); inset-inline-start: calc(var(--pad) + var(--g) * var(--step) + var(--mark) / 2); pointer-events: none; }
+      .guide.from { inset-block-start: calc(var(--at) + var(--mark) / 2 + 1px); }
+      .guide.turn { inset-block-end: auto; block-size: var(--at); inline-size: calc(var(--mark) / 2 + var(--gap) - 2px); border-block-end: 1px solid var(--tree-guide); border-end-start-radius: var(--radius-md); }
+
+      /* What a chat holds folded: how many, and how they stand. */
+      .fold > .name { color: var(--text-secondary); font-size: var(--font-size-sm); line-height: var(--line); }
+      .twist { transition: rotate var(--motion-quick); color: var(--text-muted); }
+      [aria-expanded="true"] .twist { rotate: 90deg; }
+      .counts { display: inline-flex; align-items: center; gap: var(--space-4); font-variant-numeric: tabular-nums; font-size: var(--font-size-sm); }
+      .counts > span { display: inline-flex; align-items: center; gap: 2px; }
+      .counts > .needs { padding: 0 var(--space-3); border-radius: var(--radius-full); background: var(--needs-you-count); color: var(--needs-you-count-text); font-weight: 600; line-height: 1.5; }
+
+      .counts svg { inline-size: 0.85em; block-size: 0.85em; }
+      /* At the accessibility text sizes the counts take a line of their own, so "5 tasks" is whole. */
+      [data-large] .fold > .end { grid-row: 2; grid-column: 2 / -1; margin-inline-start: 0; }
+
+      .group { position: sticky; inset-block-start: calc(var(--space-2) * -1); z-index: 1; display: grid; grid-template-columns: var(--mark) minmax(0, 1fr) auto; column-gap: var(--gap); align-items: center; min-block-size: 44px; inline-size: 100%; padding-inline: var(--pad); background: var(--surface-base); font-weight: 600; font-size: var(--font-size-sm); }
+      .group .n { font-weight: 400; color: var(--text-quiet); }
+      .group[data-waits] .n { padding-inline: var(--space-3); border-radius: var(--radius-full); background: var(--wash-warning); color: var(--state-waiting); }
+
+      .tabbar { flex: none; display: grid; grid-template-columns: 1fr 1fr; padding-block-end: var(--safe-bottom); border-block-start: 1px solid var(--border-subtle); background: var(--surface-raised); }
+      .tabbar > button { display: grid; place-items: center; block-size: 49px; }
+      .tabbar .cap { position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px; block-size: 42px; min-inline-size: 64px; border-radius: var(--radius-full); color: var(--text-secondary); font-size: 10px; font-weight: 500; line-height: 1; }
+      .tabbar .cap.on { background: var(--accent-surface); color: var(--accent-text); }
+      .tabbar .cap b { position: absolute; inset-block-start: 0; inset-inline-start: 34px; min-inline-size: 20px; padding: 3px 6px; border-radius: 99px; text-align: center; font-size: 13px; background: var(--needs-you-count); color: var(--needs-you-count-text); }
+
+      /* The task line of an open chat: 44, between the bar and the tabs. */
+      .taskline { flex: none; display: flex; align-items: center; gap: var(--space-4); block-size: 44px; padding-inline: var(--space-5); background: var(--surface-raised); border-block: 1px solid var(--border-subtle); font-size: min(var(--font-size-sm), 17px); color: var(--text-secondary); }
+      .taskline .words { flex: 1 1 auto; min-inline-size: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .taskline .counts { font-size: inherit; }
+      .taskline:active { background: var(--surface-hover); }
+      .tabs { flex: none; display: flex; padding-inline: var(--space-5); border-block-end: 1px solid var(--border-subtle); }
+      .tabs span { flex: 1 0 auto; display: grid; place-items: center; block-size: 44px; font-size: min(var(--font-size-md), 19px); color: var(--text-secondary); }
+      .tabs .on { color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--accent-base); }
+      .talk { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-5) var(--space-5); font-size: var(--font-size-md); line-height: 1.45; }
+      .talk .meta { font-size: var(--font-size-xs); color: var(--text-quiet); }
+      .talk .mine { align-self: flex-end; max-inline-size: 80%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl); background: var(--accent-wash); }
+      .foot { flex: none; padding: var(--space-2) var(--space-4) var(--safe-bottom); border-block-start: 1px solid var(--border-subtle); }
+      .doing { display: flex; align-items: center; gap: var(--space-2); block-size: 32px; padding-inline: var(--space-2); font-size: var(--font-size-sm); color: var(--text-secondary); }
+      .doing span:nth-child(2) { flex: 1; }
+      .composer { display: flex; align-items: center; justify-content: space-between; min-block-size: 39px; padding-inline: var(--space-4) 4px; border: 1px solid var(--border-input); border-radius: 20px; background: var(--surface-raised); color: var(--placeholder); font-size: var(--font-size-md); }
+      .send { display: grid; place-items: center; inline-size: 31px; block-size: 31px; border-radius: 99px; background: var(--control-base); color: var(--text-faint); }
+
+      /* The sheet (dialog family, size sheet). */
+      .scrim { position: absolute; inset: 0; z-index: 5; display: flex; flex-direction: column; justify-content: flex-end; padding-block-start: calc(var(--safe-top) + 12px); background: var(--overlay-scrim); }
+      .sheet { display: flex; flex-direction: column; min-block-size: 0; max-block-size: 100%; padding-block-end: var(--safe-bottom); border-start-start-radius: var(--radius-xl); border-start-end-radius: var(--radius-xl); background: var(--surface-base); animation: rise var(--motion-open) var(--ease); }
+      @keyframes rise { from { translate: 0 100%; } }
+      .sheet header { flex: none; padding: var(--space-5) var(--space-5) var(--space-3); border-block-end: 1px solid var(--border-subtle); }
+      .sheet h2 { font-size: var(--font-size-lg); font-weight: 600; }
+      .sheet .body { min-block-size: 0; overflow-y: auto; padding-block: var(--space-2); }
+      .sheet footer { flex: none; padding: var(--space-4) var(--space-5); border-block-start: 1px solid var(--border-subtle); }
+      .sheet footer button { display: grid; place-items: center; inline-size: 100%; min-block-size: 44px; border-radius: var(--radius-control); background: var(--control-base); font-size: var(--font-size-md); }
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+    </style>
+  </head>
+  <body>
+    <main id="phone"></main>
+    <aside id="switches"></aside>
+    <script>
+      "use strict";
+      const asked = new URLSearchParams(location.search);
+      const P = {
+        needs: ["M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2", "M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2", "M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8", "M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"],
+        stuck: ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"],
+        failed: ["M18 6 6 18", "m6 6 12 12"], working: ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0"],
+        waiting: ["M5 22h14", "M5 2h14", "M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22", "M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"],
+        idle: ["M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"],
+        ended: ["M20 6 9 17l-5-5"], right: ["m9 18 6-6-6-6"], left: ["m15 18-6-6 6-6"], plus: ["M5 12h14", "M12 5v14"],
+        laptop: ["M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z", "M20.054 15.987H3.946"],
+        inbox: ["M22 12h-6l-2 3h-4l-2-3H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"],
+        chats: ["M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z", "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"],
+        search: ["m21 21-4.34-4.34", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0"], up: ["m5 12 7-7 7 7", "M12 19V5"],
+        tree: ["M8 5h13", "M13 12h8", "M13 19h8", "M3 10a2 2 0 0 0 2 2h3", "M3 5v12a2 2 0 0 0 2 2h3"],
+      };
+      const icon = (name, size, wide = 2) =>
+        `<svg aria-hidden="true" ${size ? `width="${size}" height="${size}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${wide}" stroke-linecap="round" stroke-linejoin="round">${P[name].map((d) => `<path d="${d}"/>`).join("")}</svg>`;
+
+      /* Sample data, as the home sends it: a flat list, each chat with its parent. */
+      const SAID = { needs: "Waiting on you", stuck: "Stuck", failed: "Failed", working: "Working", waiting: "Waiting", idle: "Idle", ended: "Done" };
+      const ORDER = Object.keys(SAID);
+      const one = (id, parent, name, state, when, line, space = "checkout", project = "shop") => ({ id, parent, name, state, when, line, space, project });
+      const CHATS = [
+        one("order", null, "Order page", "waiting", "2m", "Waiting for three tasks to report."),
+        one("tax", "order", "Tax rounding", "needs", "1m", "Asks whether totals round per line or per order."),
+        one("pay", "order", "Payment tests", "waiting", "4m", "Split the suite into three tasks."),
+        one("card", "pay", "Card declines", "working", "3m", "Adding the declined-card cases."),
+        one("retry", "card", "Retry timing", "needs", "5m", "Asks to run the suite against the sandbox shop."),
+        one("clock", "retry", "Clock in tests", "working", "now", "Replacing the wall clock with a fake one."),
+        one("refund", "pay", "Refund totals", "failed", "12m", "Two refund tests still fail."),
+        one("euro", "pay", "Receipts in euro", "ended", "20m", "Receipts show euro amounts."),
+        one("address", "order", "Address form", "working", "now", "Checking the form at every width."),
+        one("post", "address", "Postcode lookup", "working", "1m", "Reading the lookup's error cases."),
+        one("cart", null, "Cart totals", "idle", "18m", "The totals match the order page now."),
+        one("import", null, "Price import", "working", "now", "Importing the March price list.", "receipts"),
+        one("hours", null, "Opening hours", "idle", "1h", "The holiday hours are in.", "opening-hours", "website"),
+      ];
+      const at = (id) => CHATS.find((c) => c.id === id);
+      /** What waits on you first, itself or anything inside it, then by Chat state. */
+      const holdsAsk = (c) => c.state === "needs" || CHATS.some((t) => t.parent === c.id && holdsAsk(t));
+      const rank = (a, b) => holdsAsk(b) - holdsAsk(a) || ORDER.indexOf(a.state) - ORDER.indexOf(b.state);
+      const tasks = (id) => CHATS.filter((c) => c.parent === id).sort(rank);
+      const inside = (id) => tasks(id).flatMap((c) => [c, ...inside(c.id)]);
+      const path = (c) => (c.parent ? [...path(at(c.parent)), c] : [c]);
+
+      const state = {
+        screen: asked.get("screen") ?? "chats", chat: asked.get("chat") ?? "order",
+        folds: new Set(asked.get("open") === "all" ? CHATS.map((c) => c.id) : (asked.get("open") ?? "").split(",")),
+        sheet: new Set(), groups: new Set(),
+      };
+      const root = document.documentElement;
+      root.dataset.theme = asked.get("theme") ?? "light";
+      const size = Number(asked.get("size") ?? 17);
+      root.style.setProperty("--body", size);
+      /** How many steps in are drawn: four, or two at the accessibility text sizes. */
+      const STEPS = size >= 28 ? 2 : 4;
+      if (size >= 28) root.dataset.large = "";
+
+      const many = (n) => (n === 1 ? "1 task" : `${n} tasks`);
+      const mark = (s) => `<span class="mark ${s}">${icon(s)}</span>`;
+      /** How the chats inside stand: what needs a look, and what is at work. Each a shape, a colour
+       *  and a number, and said in words. Quiet ones (waiting, idle, done) are in the total only. */
+      function counts(list) {
+        const words = { needs: "waiting on you", stuck: "stuck", failed: "failed", working: "working" };
+        const has = Object.keys(words).map((s) => [s, list.filter((c) => c.state === s).length]).filter(([, n]) => n > 0);
+        const heard = has.map(([s, n]) => `${n} ${words[s]}`).join(", ");
+        return has.length === 0 ? "" : `<span class="counts" aria-hidden="true">${has.map(([s, n]) => `<span class="${s}">${icon(s, 13, 2.25)}${n}</span>`).join("")}</span><span class="vh">${heard}</span>`;
+      }
+
+      /* One tree, both screens. `open(chat, level)` says whether a chat's tasks are drawn, and
+         `folds(chat, level)` whether it has a fold line of its own. */
+      function rows(c, level, how, above = [], last = true) {
+        const under = tasks(c.id);
+        const folds = under.length > 0 && level >= 2;
+        const isOpen = !folds || how.open.has(c.id);
+        const step = Math.min(level - 1, STEPS);
+        const guides = (more, isTurn, from) => {
+          const lines = above.map((goes, g) => (goes && g < STEPS ? `<i class="guide" style="--g:${g}"></i>` : "")).join("");
+          const own = isTurn > 0 && isTurn <= STEPS ? `<i class="guide turn" style="--g:${isTurn - 1}"></i>${more ? `<i class="guide" style="--g:${isTurn - 1}"></i>` : ""}` : "";
+          return lines + own + (from && step < STEPS ? `<i class="guide from" style="--g:${step}"></i>` : "");
+        };
+        const waits = level === 1 && c.state !== "needs" && inside(c.id).some((t) => t.state === "needs");
+        const here = how.here === c.id;
+        const deep = level - 1 > STEPS ? `Level ${level} · ` : "";
+        let html = `<button class="row${level === 1 ? " top" : ""}${here ? " here" : ""}${how.brief ? " brief" : ""}" style="--in:${step}" data-go="${c.id}"${here ? ' aria-current="page"' : ""}>
+          ${guides(!last, level - 1, under.length > 0)}${mark(c.state)}<span class="name">${c.name}</span>
+          <span class="end">${here ? "You are here" : c.when}</span><span class="vh">, ${level > 1 ? `Task, level ${level}, ` : ""}${SAID[c.state]}. </span>
+          <span class="below">${waits && !how.brief ? '<span class="badge">Task waits</span> ' : ""}${deep}${c.line}</span></button>`;
+        const mine = level === 1 ? [] : [...above, !last];
+        if (folds) {
+          const all = inside(c.id);
+          const f = Math.min(level, STEPS);
+          const lines = mine.map((goes, g) => (goes && g < STEPS ? `<i class="guide" style="--g:${g}"></i>` : "")).join("");
+          html += `<button class="row fold" style="--in:${f}" data-fold="${c.id}" aria-expanded="${isOpen}">
+            ${lines}${level <= STEPS ? `<i class="guide turn" style="--g:${level - 1}"></i>${isOpen ? `<i class="guide" style="--g:${level - 1}"></i>` : ""}` : ""}
+            <span class="mark twist">${icon("right")}</span><span class="name">${many(all.length)}<span class="vh"> under ${c.name}, </span></span><span class="end">${counts(all)}</span></button>`;
+        }
+        if (isOpen) under.forEach((t, i) => { html += rows(t, level + 1, how, mine, i === under.length - 1); });
+        return html;
+      }
+
+      const STATUS = '<div class="status" aria-hidden="true"><span>9:41</span><span>100%</span></div>';
+      function chatsPage() {
+        const groups = [["shop", "checkout"], ["shop", "receipts"], ["website", "opening-hours"]];
+        let was = "";
+        const body = groups.map(([project, space]) => {
+          const tops = CHATS.filter((c) => c.parent === null && c.project === project && c.space === space).sort(rank);
+          const waits = tops.some((c) => [c, ...inside(c.id)].some((t) => t.state === "needs"));
+          const folded = state.groups.has(space);
+          const title = project === was ? "" : `<h2 class="section">${project}</h2>`;
+          was = project;
+          return `${title}<button class="group" data-group="${space}" aria-expanded="${!folded}"${waits ? " data-waits" : ""}><span class="mark twist">${icon("right")}</span><span>${space}</span><span class="n">${tops.length}</span></button>${folded ? "" : tops.map((c, i) => rows(c, 1, { open: state.folds }).replace('class="row top', `class="row top${i > 0 ? " divided" : ""}`)).join("")}`;
+        }).join("");
+        return `${STATUS}<header class="head"><span></span><span></span><span class="end"><button class="icon-button" aria-label="New chat">${icon("plus", 22)}</button><button class="icon-button" aria-label="Your computer and settings">${icon("laptop", 22)}</button></span></header>
+          <div class="scroll tree"><h1 class="large">Chats</h1><div class="find">${icon("search", 16)}Search chats</div>${body}</div>
+          <nav class="tabbar" aria-label="Places"><button><span class="cap">${icon("inbox", 30, 1.5)}Inbox<b>2</b></span></button><button aria-current="page"><span class="cap on">${icon("chats", 30, 1.5)}Chats</span></button></nav>`;
+      }
+
+      const TALK = {
+        order: ["Get the order page ready for the new receipts.", "I started three tasks: the payment tests, tax rounding and the address form. I'll put their work together when they report."],
+        retry: ["Make the retry tests stop depending on real time.", "The delays are in one place now. I'd like to run the whole suite against the sandbox shop before I report."],
+      };
+      function chatPage() {
+        const c = at(state.chat);
+        const below = inside(c.id);
+        const top = path(c)[0];
+        const inTree = below.length > 0 || c.parent !== null;
+        const words = c.parent === null ? many(below.length) : `In ${top.name}${below.length ? ` · ${many(below.length)} below` : ""}`;
+        const [asks, says] = TALK[c.id] ?? ["Go on with this part.", c.line];
+        return `${STATUS}<header class="head"><button class="back" data-back aria-label="Back to Chats">${icon("left", 24, 2.25)}Chats</button>
+          <div class="titles"><h1 tabindex="-1">${c.name}</h1><p>${mark(c.state)}<span>${SAID[c.state]} · ${c.project} › ${c.space}</span></p></div><span></span></header>
+          ${inTree ? `<button class="taskline" data-tasks aria-haspopup="dialog" aria-label="Tasks: ${words}">${icon("tree", 18)}<span class="words">${words}</span>${counts(below)}${icon("right", 18)}</button>` : ""}
+          <div class="tabs"><span class="on">Conversation</span><span>Changes</span><span>Screen</span></div>
+          <div class="scroll"><div class="talk"><p class="mine">${asks}</p><div><p class="meta"><b>${c.parent ? "engineer" : "steward"}</b> · ${c.when} ago</p><p>${says}</p></div></div></div>
+          <footer class="foot"><div class="doing">${mark(c.state)}<span>${SAID[c.state]}</span><b>Stop</b></div><div class="composer">Message<span class="send">${icon("up", 18)}</span></div></footer>`;
+      }
+      function sheet() {
+        const top = path(at(state.chat))[0];
+        return `<div class="scrim" data-close><section class="sheet" role="dialog" aria-modal="true" aria-labelledby="t"><header><h2 id="t">${many(inside(top.id).length)} in ${top.name}</h2></header>
+          <div class="body tree">${rows(top, 1, { open: state.sheet, here: state.chat, brief: true })}</div><footer><button data-close>Close</button></footer></section></div>`;
+      }
+      /** The sheet opens with the way to where you are, your own tasks, and the way to each chat
+       *  that waits on you unfolded. */
+      function openSheet() {
+        const top = path(at(state.chat))[0];
+        const shown = [at(state.chat), ...inside(top.id).filter((c) => c.state === "needs").flatMap((c) => path(c).slice(0, -1)), ...path(at(state.chat))];
+        state.sheet = new Set(shown.map((c) => c.id));
+        state.screen = "tasks";
+      }
+      const phone = document.getElementById("phone");
+      function draw(kept = {}) {
+        phone.innerHTML = state.screen === "chats" ? chatsPage() : chatPage() + (state.screen === "tasks" ? sheet() : "");
+        if (kept.still) phone.querySelector(".sheet")?.style.setProperty("animation", "none");
+        for (const [where, top] of kept.tops ?? []) { const el = phone.querySelector(where); if (el) el.scrollTop = top; }
+        if (!kept.tops) phone.querySelector(".sheet .here")?.scrollIntoView({ block: "center" });
+        if (kept.focus) phone.querySelector(kept.focus)?.focus({ preventScroll: true });
+      }
+      phone.addEventListener("click", (event) => {
+        const hit = event.target.closest("[data-go],[data-fold],[data-group],[data-back],[data-tasks],[data-close],.sheet");
+        if (!hit || hit.classList.contains("sheet")) return;
+        const { go, fold, group } = hit.dataset;
+        const tops = [".scroll.tree", ".sheet .body"].flatMap((w) => { const el = phone.querySelector(w); return el ? [[w, el.scrollTop]] : []; });
+        const flip = (set, id) => (set.has(id) ? set.delete(id) : set.add(id));
+        if (go) { state.chat = go; state.screen = "chat"; return draw({ focus: ".titles h1" }); }
+        if (fold) { flip(state.screen === "tasks" ? state.sheet : state.folds, fold); return draw({ still: true, tops, focus: `[data-fold="${fold}"]` }); }
+        if (group) { flip(state.groups, group); return draw({ tops, focus: `[data-group="${group}"]` }); }
+        if ("tasks" in hit.dataset) { openSheet(); return draw({ focus: ".sheet .here" }); }
+        if ("back" in hit.dataset) { state.screen = "chats"; return draw(); }
+        state.screen = "chat"; draw({ focus: ".taskline" });
+      });
+      addEventListener("keydown", (event) => { if (event.key === "Escape" && state.screen === "tasks") { state.screen = "chat"; draw({ focus: ".taskline" }); } });
+      if (state.screen === "tasks") openSheet();
+      draw({ still: asked.has("still") });
+      document.getElementById("switches").innerHTML =
+        "<b>Prototype</b><span>Press a chat to open it, a “tasks” line to unfold it, and the line under a chat's name to see its tasks.</span>" +
+        [["Chats, as it opens", ""], ["Chats, all unfolded", "?open=all"], ["A chat with tasks", "?screen=chat"], ["Its tasks", "?screen=tasks"], ["A task four levels in", "?screen=chat&chat=retry"], ["Chats, dark", "?theme=dark"], ["Chats, the largest text", "?size=28"]].map(([t, to]) => `<a href="${location.pathname}${to}">${t}</a>`).join("");
+    </script>
+  </body>
+</html>

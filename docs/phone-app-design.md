@@ -150,6 +150,8 @@ Two states hold on every screen:
     corner arrow floated between lines at a different place on each row; it is gone. A chat whose
     task waits for you says "Task waits" at the start of its line, so a folded or long list still
     shows it.
+  - **Tasks of tasks** are drawn one step in too, at any depth: proposed in
+    [The whole tree](#the-whole-tree), not approved yet.
   - **A workspace's line** has its twist in the marks' column and its name where the chats' names
     start, its count at the end, and stays at the top while its chats scroll under it.
   - **Done chats fold into one line** at the end of their group ("3 done", `ListRun`), its words
@@ -270,6 +272,109 @@ Everything below holds only from two computers up.
   must be, and **Stop** at its end, a button with its words and a
   square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
+
+## The whole tree
+
+**Proposed 2026-12-26, not approved and not built.** The operator tried the app and asked for two
+things: the full tree of chats, with everything past two levels folded, and, in an open chat, a good
+view of the tasks under it at any depth, with a way to switch to one. The prototype is
+[`design/phone-chat-tree/prototype.html`](design/phone-chat-tree/prototype.html), with pictures beside
+it. "Task" stays the word for a chat another chat started to get a report (`CONTEXT.md`).
+
+### Where the two levels come from
+
+**The page alone.** The home sends the whole tree, and nothing on the host is cut by depth.
+
+| Where | What it does |
+|---|---|
+| `app/src/phone/grouped.ts:174` and `:214` | Finds tasks at every depth, then puts them all in one flat list at level 2. A task of a task looks like its sibling |
+| `app/src/phone/grouped.ts:132`, `app/src/phone/Chats.tsx:78` | The level is typed `1 \| 2` |
+| `app/src/ui/list/List.tsx:940` | The list family draws levels 1 and 2 only |
+| `app/src/phone/grouped.ts:185` | A task that works in another workspace than its chat stands at the top of that workspace, away from its chat |
+| `crates/client-protocol/src/lib.rs:906` | `parent`, on every chat since 1.4. The page builds the tree from it |
+| `crates/host/src/hosting/of_phones.rs:1024` | Fills `parent` at any depth, where the starter is still listed |
+
+**A closed chat in the middle breaks the link.** The home lists open chats, so the tasks of a chat that
+was closed have no `parent` and stand at the top. The window does the same, and says "asked by … (closed)".
+
+### Chats: two levels open, the rest folded
+
+- **Levels 1 and 2 are always drawn**: a chat, and the tasks it started.
+- **A task with tasks of its own has a fold line under it**, a row of its own, 44 points tall: a twist,
+  "5 tasks", and at its end how they stand. It counts everything inside, at every depth.
+- **How they stand** is up to four counts, each with its Chat state's glyph and colour: waiting on you,
+  stuck, failed, working. Waiting on you is the filled pill. A count of none is not drawn, and chats
+  that wait, rest or are done are only in the total. A screen reader hears "5 tasks under Payment
+  tests, 1 waiting on you, 1 failed, 2 working".
+- **A press on the line unfolds one level**, in place. A task there with tasks of its own has its own
+  fold line. A press on a chat's row opens the chat, as today.
+- **Nothing unfolds by itself.** An ask deep inside changes the count on the line, "Task waits" on the
+  chat at the top, and the workspace's colour. What is unfolded is kept while the app is open.
+- **Order:** at every level, what waits on you or holds something that does comes first, then Chat
+  state, then what moved last.
+- **Each level is one step in**, with the guides there are now. **Four steps are drawn at most**, as in
+  the window's tree, and two at the accessibility text sizes. Past that a row keeps the last step and
+  its line starts with its level: "Level 6 · …". At the accessibility sizes the counts take a second line.
+- **A task is listed under its chat whatever workspace it works in**, as in the window. Where that is
+  another workspace, its line starts with "in receipts · ". It is listed once, and counts for the
+  workspace it is drawn in.
+- **Only a task is nested.** A handoff moved the work, so its chat stands at the top, as in the window.
+  Today the phone draws it one step in.
+- **Search** still gives one flat list, at any depth.
+
+### An open chat: its tasks, and switching
+
+- **The task line** stands between the bar and the tabs, 44 points, only on a chat that has tasks or
+  is one. On a chat: "9 tasks" and the same counts. On a task: "In Order page · 1 task below", with
+  the counts of what is below it.
+- **It opens a sheet with the whole tree**, from the chat at the top, whichever chat you are in. So
+  going up, down and across is the same act. The chat you are in is marked "You are here" and is in
+  view. The rows are the Chats tab's, with one line under each name.
+- **The sheet opens with these unfolded:** the way to where you are, that chat's own tasks, and the way
+  to every chat that waits on you.
+- **A press switches to that chat**: the sheet goes and the chat takes this one's place, on its
+  Conversation. **Back still goes where it went before**, so five switches are not five steps back.
+  A task opened from a conversation's own row is pushed, as today.
+- **Words not sent are kept** for each chat while the app is open, so a switch loses nothing.
+- **Out of reach**, the line and the sheet work on what was last read, under the same `Notice`.
+- **On a wide screen** the sheet is the dialog family's own, over the chat.
+
+### What it asks of the protocol
+
+**Neither screen needs a new field.** `parent`, `kind`, `chat_state`, `last` and `line` are in 1.4, and
+`ask_chat` ties an ask to its chat. Two additions would make it better. Neither has a version number:
+that is given by the order they merge in.
+
+| Addition | On | Why |
+|---|---|---|
+| `chats_left_out`: how many chats the home did not send | `Snapshot`, and a change of its own | Saying "12 more chats on your computer" once the bound below cuts |
+| `parent_name`: the name of the chat that started it, masked, where that chat is closed | `ChatShown`, and `ChatAbout` between window and host | Saying "Started by Order page (closed)" on a task that stands at the top |
+
+### Bounds
+
+| What | Today | Proposed |
+|---|---|---|
+| Depth | A dispatch goes at most 8 below the chat the person started (`dispatchlimits.rs`, `DEEPEST`), so 9 levels | The same. The page walks any depth, lists each chat once and cuts a loop, as `blocks` does |
+| Chats sent | No bound | 500. First each chat that waits, is stuck or failed, with every chat above it, then what moved last |
+| Text of a chat | A line is cut at 512 bytes; workspace, persona, harness and branch at 256. **A chat's name and its project's are not cut by the host** | Both names cut at 256 too |
+| A snapshot | One frame, at most 4 MiB, on both ends. A larger one cannot be sent | 500 chats at their longest are about 1.4 MB, or 2.8 MB with every character escaped |
+| Rows drawn | Every chat | Only what is unfolded. The tree is worked out once for each snapshot |
+
+### The reading rule
+
+**Nothing unmasked reaches the phone, and this adds no way around that.** A task is a chat like any
+other: its name and line are masked by the window before they are sent, and its conversation, changes
+and screen are read through the same check. The counts come from Chat states, which are eight fixed
+words. A task whose line cannot be masked is listed and counted with no line. `parent_name` would be
+masked and cut as a chat's name is.
+
+### Building it, once approved
+
+1. The list family: a row at any level, four steps drawn, its guides, and a fold line with counts.
+2. `grouped.ts`: a real tree in place of the flat list, and the Chats tab drawn from it.
+3. The task line, the sheet and switching. The sheet is the dialog family's, which is built.
+4. The host's bounds.
+5. The two additions to the protocol, each on its own.
 
 ## Type sizes, and larger text
 
