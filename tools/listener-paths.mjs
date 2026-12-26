@@ -12,9 +12,11 @@
 //   with them. A dev-dependency counts for purlis-core alone, whose tests the workflow builds. A
 //   dependency for one platform counts on every one: the workflow runs on two;
 // - `BUILD_FILES`, which every crate is built by;
-// - each file outside `crates/` that those crates' product code compiles in (`include_str!`,
-//   `include_bytes!`). What only a test compiles in is left out: the window's stylesheets and the
-//   docs are among it, and a change to one would start two 75-minute jobs that cannot fail on it.
+// - each file outside its own crate that those crates' product code embeds (`include_str!`,
+//   `include_bytes!`). What only a test embeds is left out: the window's stylesheets and the docs
+//   are among it, and a change to one's text would start two 75-minute jobs that compile the same;
+// - each module they take from outside `crates/` by its path (`#[path]`), a test's too: it is Rust
+//   the workflow compiles and lints.
 //
 // The filter is read as the merge queue reads it (`ci-scope.mjs`), so a line that a later `!` line
 // takes back counts as missing.
@@ -68,15 +70,27 @@ function inATestsItem(text, index) {
   return false;
 }
 
-/** The files outside `crates/` that the product code of the Rust file at `path` compiles in. */
+/** The modules outside `crates/` that the Rust file at `path` takes by their path. */
+export function modulesIn(path, text) {
+  return [...text.matchAll(/^\s*#\[path\s*=\s*"([^"]+)"\]/gm)]
+    .map(([, named]) => posix.join(posix.dirname(path), named))
+    .filter((file) => !file.startsWith("crates/"));
+}
+
+/** The files outside its own crate that the product code of the Rust file at `path` embeds. */
 export function embedsIn(path, text) {
   if (TEST_FILE.test(path)) return [];
   const crate = path.split("/").slice(0, 2).join("/");
   return [...text.matchAll(EMBED)]
     .filter((found) => !inATestsItem(text, found.index))
     .map(([, fromCrate, named]) => posix.join(fromCrate ? crate : posix.dirname(path), named))
-    .filter((file) => !file.startsWith("crates/"));
+    .filter((file) => !file.startsWith(`${crate}/`));
 }
+
+/** Whether purlis-core's build reads `path` of `crate`: another crate's own tests it does not. */
+const isBuilt = (crate, path) =>
+  path.startsWith(`${crate}/`) &&
+  (crate === `crates/${ROOT_CRATE}` || !path.startsWith(`${crate}/tests/`));
 
 /**
  * The lines `filter` lacks: `<crate>/**` for each of `crates` with a tracked file (of `files`)
@@ -85,11 +99,10 @@ export function embedsIn(path, text) {
 export function missing({ filter, crates, files, others }) {
   if (filter === null) throw new Error("no pull_request paths filter could be read");
   const out = (path) => !workflowNeeded(filter, [path]);
-  const built = (crate) => (path) =>
-    path.startsWith(`${crate}/`) &&
-    (crate === `crates/${ROOT_CRATE}` || !path.startsWith(`${crate}/tests/`));
   return [
-    ...crates.filter((crate) => files.filter(built(crate)).some(out)).map((crate) => `${crate}/**`),
+    ...crates
+      .filter((crate) => files.some((path) => isBuilt(crate, path) && out(path)))
+      .map((crate) => `${crate}/**`),
     ...others.filter(out),
   ];
 }
@@ -102,23 +115,26 @@ function main() {
   );
   const crates = builtWith(metadata, ROOT_CRATE);
   const files = run("git", "ls-files", "--", ...crates).split("\n").filter(Boolean);
-  const embeds = new Set(
+  const outside = new Set(
     files
-      .filter((path) => path.endsWith(".rs"))
-      .flatMap((path) => embedsIn(path, readFileSync(path, "utf8"))),
+      .filter((path) => path.endsWith(".rs") && crates.some((crate) => isBuilt(crate, path)))
+      .flatMap((path) => {
+        const text = readFileSync(path, "utf8");
+        return [...embedsIn(path, text), ...modulesIn(path, text)];
+      }),
   );
   const lacks = missing({
     filter: pullRequestPathsOf(readFileSync(WORKFLOW, "utf8")),
     crates,
     files,
-    others: [...BUILD_FILES, ...[...embeds].sort()],
+    others: [...BUILD_FILES, ...[...outside].sort()],
   });
   for (const line of lacks)
     console.log(
       `::error file=${WORKFLOW},title=the listener's path filter::${ROOT_CRATE} is built from ${line} and the filter does not list it: add it to pull_request.paths`,
     );
   if (lacks.length > 0) process.exitCode = 1;
-  else console.log(`the filter covers ${crates.length} crates and ${embeds.size} embedded files`);
+  else console.log(`the filter covers ${crates.length} crates and ${outside.size} files outside them`);
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) main();

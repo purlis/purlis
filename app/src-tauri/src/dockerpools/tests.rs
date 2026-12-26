@@ -1027,13 +1027,15 @@ fn a_sign_out_line_ends_the_notice_to_sign_in_again() {
         &|_| Ok(None),
     )
     .unwrap();
-    crate::poolprofiles::a_profile_kept_in(config.path(), "claude");
     for name in ["claude", "spare"] {
         crate::signinsended::refused_on(pool, name);
     }
     let named = || crate::signinsended::on([(pool, None)]).remove(pool);
     let engine = config.path().join("docker.sock");
-    let line = || crate::poolprofiles::sign_out_line_on(&machine, &engine, pool, "claude");
+    let line = || {
+        let runner = purlis_core::runners::runner_for(config.path(), pool).unwrap();
+        crate::poolprofiles::sign_out_line_on(&machine, &engine, runner, "claude")
+    };
 
     line().expect_err("no line for a runner whose version cannot be read");
     assert_eq!(named().unwrap(), ["claude", "spare"], "no line was ready");

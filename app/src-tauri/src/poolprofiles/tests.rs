@@ -159,7 +159,7 @@ fn a_watched_profile_is_there_until_it_is_taken_away() {
 }
 
 /// One of this machine's made profiles, `name`, of `harness`.
-pub(super) fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
+fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
     profilestore::MachineProfile {
         name: name.to_owned(),
         harness: harness.to_owned(),
@@ -185,7 +185,8 @@ fn a_sign_out_in_the_window_ends_the_notice_to_sign_in_again() {
     let config = tempfile::tempdir().unwrap();
     let pool = "sign-out-in-the-window";
     let judged = Yours::Native(Box::new(crate::nativehosts::kept_for_a_test(config.path())));
-    a_profile_kept_in(config.path(), "work");
+    let work = record("work", "claude");
+    profilestore::update(config.path(), |store| store.profiles.push(work)).unwrap();
     for name in ["spare", "work"] {
         crate::signinsended::refused_on(pool, name);
     }

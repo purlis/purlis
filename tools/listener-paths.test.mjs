@@ -6,7 +6,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { builtWith, embedsIn, missing } from "./listener-paths.mjs";
+import { builtWith, embedsIn, missing, modulesIn } from "./listener-paths.mjs";
 
 // In the shape `cargo metadata --no-deps` prints: a dependency on a crate of the workspace has a
 // `path`, one from the registry has none, and a normal dependency's `kind` is null.
@@ -60,6 +60,25 @@ test("a file outside crates/ that the product compiles in is an embed", () => {
     "CHANGELOG.md",
     "tests/fixtures/claude.txt",
     "logo.bin",
+  ]);
+});
+
+test("a file of another crate that the product compiles in is an embed", () => {
+  const text = 'const SHIM: &str = include_str!("../../purlis-cli/src/shim.cjs");';
+  assert.deepEqual(embedsIn("crates/purlis-core/src/a.rs", text), ["crates/purlis-cli/src/shim.cjs"]);
+});
+
+test("a module taken from outside the crate by its path is built with it, a test's too", () => {
+  const text = [
+    '#[path = "../../../../operator/tests/app_key/mod.rs"]',
+    "mod app_key;",
+    '#[path = "../support/mod.rs"]',
+    "mod support;",
+    "// The words below are read, not built.",
+    'const WORDS: &str = r##"#[path = "../../../../docs/a.rs"]"##;',
+  ].join("\n");
+  assert.deepEqual(modulesIn("crates/purlis-core/tests/it/a.rs", text), [
+    "operator/tests/app_key/mod.rs",
   ]);
 });
 

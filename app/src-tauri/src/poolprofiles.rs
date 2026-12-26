@@ -2079,21 +2079,22 @@ pub fn sign_out_line(pool: &str, name: &str) -> Result<String, String> {
             ));
         }
     };
-    sign_out_line_on(&Machine::here(&config)?, &engine, pool, name)
+    let record = record_named(&config, name)?;
+    onrunner::Kept::of(&record)?;
+    let runner = purlis_core::runners::runner_for(&config, pool).map_err(|why| why.to_string())?;
+    sign_out_line_on(&Machine::here(&config)?, &engine, runner, name)
 }
 
-/// [`sign_out_line`] on `machine`, whose Docker pool `pool` is on `engine`.
+/// [`sign_out_line`] on `machine`, for its pool's `runner`, on `engine`.
 pub(crate) fn sign_out_line_on(
     machine: &Machine,
     engine: &Path,
-    pool: &str,
+    runner: purlis_core::runners::Kept,
     name: &str,
 ) -> Result<String, String> {
     let config = &machine.config;
-    let record = record_named(config, name)?;
-    onrunner::Kept::of(&record)?;
-    let runner = purlis_core::runners::runner_for(config, pool).map_err(|why| why.to_string())?;
     let runner = as_this_desktops(machine, runner)?;
+    let pool = runner.pool();
     let docker = machine.for_pool(pool)?.docker;
     let line = docker.sign_out_line(&runner.made, engine, name)?;
     // A sign-in open on it would say signed in over this sign-out, so it ends first, and so does
@@ -2650,13 +2651,6 @@ pub fn signing_in_on(pool: &str) -> bool {
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
         .any(|one| one.pool == pool && one.driving.is_driven())
-}
-
-/// Keeps the Claude Code profile `name` on `config`, as the window makes one.
-#[cfg(test)]
-pub(crate) fn a_profile_kept_in(config: &Path, name: &str) {
-    let record = tests::record(name, "claude");
-    profilestore::update(config, |store| store.profiles.push(record)).unwrap();
 }
 
 /// A sign-in held on pool `pool` that says nothing until [`cancel_sign_ins_on`] ends it.

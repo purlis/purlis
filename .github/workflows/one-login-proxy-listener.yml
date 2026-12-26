@@ -23,7 +23,7 @@ on:
       # met on the pull request and not on main (#10474): the workspace crates purlis-core is built
       # with, its dev-dependencies too, without their own tests, which it does not build; then all of
       # purlis-core. The order matters: a later line overrides an earlier one. ci.yml's lint job
-      # fails when a crate, or a file below that purlis-core embeds, is missing here
+      # fails when a crate, or a file below that is built into them, is missing here
       # (`tools/listener-paths.mjs`, #10537).
       - crates/browser-engine/**
       - crates/changelog/**
@@ -46,6 +46,7 @@ on:
       - rust-toolchain.toml
       - CHANGELOG.md
       - operator/deploy/**
+      - operator/tests/app_key/**
       - operator/vendor/agent-sandbox/**
       - tests/fixtures/harness-versions/claude.txt
       - tools/runner-image-contract.sh
