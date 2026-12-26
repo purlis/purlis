@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798323329553,
+  "lastUpdate": 1798324701030,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88452,6 +88452,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2270125,
             "unit": "ms",
             "extra": "median of 5 runs: 100.999, 101.188, 101.227, 101.362, 101.983 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "97947d5dad87cf463c2edbf090471ae0f54e2c40",
+          "message": "Server home: the spec, ADR 0142, and what each phone preset may decide (#10679)\n\n* Spec and records for a home on a server, and what each phone preset may decide (#10605)\n\ndocs/server-home.md is the spec, ADR 0142 the decision, and an amendment of ADR 0134 §3 says\nwhat a phone may do at each preset. CONTEXT.md gains the six terms they use. Docs only.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Answer the phone review: ADR 0143, and the presets' limits spelled out (#10605)\n\nThe server home ADR moves to 0143, since #10678 holds 0142. The preset record says where the preset\nis kept, how a root action waits through a lock, the counts, the log and the company cap, and leaves\none question to the operator: whether a phone may raise its own preset by waiting.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Answer the independent review: pairing after the first device, what a backup opens with, the recovery code, sign-in without a device code (#10605)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Only a full device's confirmation raises a phone's preset, as the operator ruled (#10605)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Claude Code signs in by its page and a pasted code, as the operator ruled (#10605)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T21:13:17Z",
+          "tree_id": "e0c3712c46a62aac015010ea834e1057eaa53330",
+          "url": "https://github.com/purlis/purlis/commit/97947d5dad87cf463c2edbf090471ae0f54e2c40"
+        },
+        "date": 1798324680987,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6964385,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.684, 0.685, 0.696, 0.701, 0.704 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6147135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.476, 16.606, 16.615, 16.639, 16.823 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5300115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.234, 101.461, 101.530, 102.530, 103.101 ms"
           }
         ]
       }
