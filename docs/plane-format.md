@@ -7808,7 +7808,7 @@ unread.
 
 ### `app/worktree-updates/<id>/`
 - **Format:** one folder per git directory an update has run in, named by the SHA-256 of that
-  directory's real path, so a branch folder and its clone never share one. It holds up to seven
+  directory's real path, so a branch folder and its clone never share one. It holds up to eight
   files, each replaced whole (`rewrite::replace`, mode 0600, written through no link): `purlis-update`, while an update
   is under way, and `purlis-updated`, for the update last left and not yet pushed, each with the
   branch, then the commit, then the remote and the commit it had where a push may go over it, a line
@@ -7823,7 +7823,11 @@ unread.
   `HEAD` to exactly `ref: refs/heads/<that branch>`, never to the folder's name, which `--branch`
   makes a different string (a piece cut before it was kept has it noted from the branch it is on only
   where that branch is exactly the folder's name and no other worktree has it checked out, and
-  says so; otherwise the app does not act on it for a chat, and the piece is cut again); and
+  says so; otherwise the app does not act on it for a chat, and the piece is cut again);
+  `purlis-held-pushes`, **the commits whose push the forge route held for the person**, oldest
+  first and at most 16, a line each with the branch, the remote and the commit: the only pushes
+  whose published commit the folder's next push or update puts its branch on, and while one waits an
+  update for a chat merges rather than rebases (`pieceupdate::heldpush`, #10487); and
   `purlis-brokered-commit`, while a brokered commit stages: empty, then the id of the tree it
   staged (it was kept in the worktree's git directory, which a chat may write; that one is not
   read, and a link where it was refuses the commit).
@@ -7852,8 +7856,9 @@ unread.
   run. Earlier versions kept these in the git directory, and those are not read.
 - **Tier:** Clone state — what the app itself did to this clone's branches, never rebuilt from the
   git directory. Deleting it costs a stopped update's `--continue` and `--abort`, and the next push
-  over a rewritten branch: each says so, and goes from a terminal.
-- **Written by:** `crates/purlis-core/src/pieceupdate.rs`. A branch folder's goes with it when it is
+  over a rewritten branch: each says so, and goes from a terminal. It costs a held push's follow too:
+  once the person approves it, the folder's next push is refused as one over the forge's commits.
+- **Written by:** `crates/purlis-core/src/pieceupdate.rs` and `pieceupdate/heldpush.rs`. A branch folder's goes with it when it is
   removed (`purlis worktree remove`).
 
 ### `app/reopen.json`
