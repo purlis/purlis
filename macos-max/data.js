@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798318811058,
+  "lastUpdate": 1798322138322,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -52586,6 +52586,126 @@ window.BENCHMARK_DATA = {
             "value": 126,
             "unit": "ms",
             "extra": "median of 10 switches: 124, 104, 125, 131, 130, 127, 127, 131, 122, 124 ms; worst 131 ms; commit 1c9c7cb0dd7e5f284f4dc12af6eaad330a6700f6, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7c965d024cd42dae50e96eecf4722484fc86f0d5",
+          "message": "A native SSH host runs a project's own tools through mise (part of #10270) (#10534)\n\n* Plan for project tools on a native host via mise (#10270)\n\nA working note: the design, the confirmed test seams and the mise claims\nstill to be checked against its documentation. Removed before the pull\nrequest is ready.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native host gives a chat the tools its project declares, through mise (#10270)\n\nOn a machine that runs chats without a container, a chat whose repository has a mise.toml or\n.tool-versions gets a small stand-in for each declared command, ahead of the machine's own on its\nPATH. The stand-in runs the command through the machine's mise inside the chat's sandbox, so the\nfirst use installs it, the chat's proxy judges the download, and the project's cache home keeps it.\nWithout a usable mise, without the full sandbox or with Package registries off, the chat is told\nwhy once and uses the machine's own tools.\n\nThe two SSH conformance rows are ignored until a person pins mise in tests/ssh-runner/mise.sh.\nThe plan this was built from is deleted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project's declared tools: fixes from the independent review (#10270)\n\nA run that is handed a vault's value takes no program from the stand-ins, which run what the\nproject's files say. The harness itself keeps the machine's own interpreter. A missing tool is\ninstalled in words, and an install that fails is said each time with the machine's own run. A mise\nthat goes while a chat runs, or that others may write, is named as that. Rust is left to the\nmachine's rustup. Claude Code finds the stand-ins first after the shell's own start files.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The SSH rows of a project's tools take the rig main now gives them (#10270)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The SSH rows of a project's tools move to a file of their own (#10270)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Failing tests and docs for the review of a project's declared tools (#10270)\n\nWork in progress: 12 of the new tests fail on purpose, each for a point of the\nreview on #10449. The docs and the ADR amendment already describe the fixes,\nwhich come in the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project's declared tools are held per persona, installed one at a time, and never another version unsaid (#10270)\n\nEach persona and sandbox level has its own mise data, cache and state. A stand-in installs only the tool it runs, only in a folder that declares it, and says why when it cannot. The files that declare tools join the later-code names.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* No chat writes a stand-in on any system, and an install shares nothing between personas (#10270)\n\nA chat in the basic sandbox on a Mac could write the stand-ins, which its harness runs outside the sandbox: every project's cache home is now held there too. An install uses its persona's own package caches, mise's variables stay in the stand-ins, the stand-ins go before what mise adds to the PATH, and a declaring file that is a link is said and not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a link above a persona's tool folder makes it at a path with no trailing slash (#10270)\n\nLinux refuses to make a link at a path that ends in a slash on CI's machines, and\nthe check after it would have read through the link.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The mise stand-in takes no other folder to go to, and no system's own config (#10270)\n\nmise -C, --cd and MISE_CD moved mise after the stand-in had looked at the folder,\nso a link to another persona's folder was read. The config names are written out\nin a test, so one taken out of the list is seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T19:35:45Z",
+          "tree_id": "52db15d5b9d936f1557b375c5ea8499896b4b63e",
+          "url": "https://github.com/purlis/purlis/commit/7c965d024cd42dae50e96eecf4722484fc86f0d5"
+        },
+        "date": 1798322121863,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 43, 43, 45, 41, 39, 40, 41, 41, 43 ms; worst 45 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 44, 44, 45, 44, 43, 43, 43, 41, 45 ms; worst 54 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 51, 47, 49, 65, 53, 45, 51, 51, 50 ms; worst 65 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 48, 51, 49, 50, 58, 46, 50, 50, 48 ms; worst 58 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 39, 45, 51, 43, 47, 40, 43, 41, 41 ms; worst 51 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309,
+            "unit": "ms",
+            "extra": "median of 10 switches: 309, 304, 314, 301, 311, 309, 299, 337, 306, 309 ms; worst 337 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 37, 51, 47, 50, 44, 42, 42, 46, 51 ms; worst 51 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 127.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 139, 125, 127, 131, 127, 125, 128, 125, 132, 130 ms; worst 139 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 41, 39, 39, 37, 40, 41, 39, 37, 38 ms; worst 45 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 40, 38, 39, 39, 38, 41, 39, 38 ms; worst 41 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 38, 42, 42, 41, 44, 47, 42, 40, 44 ms; worst 47 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 59, 44, 40, 40, 36, 42, 40, 43, 43, 40 ms; worst 59 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 40, 45, 47, 51, 40, 47, 38, 52, 37 ms; worst 52 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 266.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 270, 259, 266, 271, 258, 281, 267, 261, 252, 280 ms; worst 281 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 48, 41, 46, 46, 50, 38, 50, 66, 53 ms; worst 66 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 125, 129, 128, 129, 129, 121, 130, 131, 129, 109 ms; worst 131 ms; commit 7c965d024cd42dae50e96eecf4722484fc86f0d5, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
