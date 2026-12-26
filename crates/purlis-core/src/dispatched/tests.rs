@@ -365,14 +365,14 @@ fn keys_that_may_have_opened_a_menu_hold_back_a_line_for_a_phone_until_a_turn() 
     let held_back = |ledger: &Ledger, prompt| ledger.holds_a_phone_back(ASKER, prompt);
     assert_eq!(
         held_back(&ledger, InPrompt::NotKnown),
-        Some(HeldBack::MayBeOpen)
+        Some(HeldBack::NotKnown)
     );
 
     // A line they sent may have opened one too, though it left the prompt empty.
     ledger.person_sent(ASKER);
     assert_eq!(
         held_back(&ledger, InPrompt::Nothing),
-        Some(HeldBack::MayBeOpen)
+        Some(HeldBack::NotKnown)
     );
     assert_eq!(
         ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
@@ -393,7 +393,7 @@ fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_en
 
     assert_eq!(
         ledger.holds_a_phone_back(ASKER, InPrompt::NotKnown),
-        Some(HeldBack::MayBeOpen)
+        Some(HeldBack::NotKnown)
     );
     assert_eq!(
         ledger.nudge_step_at(ASKER, WAITING, InPrompt::NotKnown),

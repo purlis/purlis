@@ -1564,8 +1564,14 @@ impl Held {
                     return Ok(());
                 }
             }
-            held.linked(session)?;
-            held.chats.sessions().input(session, &bytes)
+            let typed = held
+                .linked(session)
+                .and_then(|()| held.chats.sessions().input(session, &bytes));
+            // They were followed as they were typed, and what was queued behind them is dropped.
+            if typed.is_err() {
+                held.closing.no_longer_known(session);
+            }
+            typed
         };
         if answering {
             self.lanes.send_answer(session, work);
@@ -2722,6 +2728,7 @@ impl Held {
             self.lanes
                 .in_turn_within(woken, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let bytes = self.hibernated.heard_from(woken)?;
+                    self.closing.handed_what_was_typed(woken, &bytes);
                     let typed = self.chats.sessions().input(woken, &bytes);
                     typed.err().map(|why| (bytes, why))
                 });
@@ -7254,15 +7261,20 @@ impl Planes {
         let lost_with_the_host: Arc<crate::hostlost::Lost> = Arc::default();
         // The chats the person hibernated (#7630).
         let hibernated: Arc<crate::hibernation::Hibernated> = Arc::default();
+        // What each chat's prompt is known to hold, which a chat started here begins empty and a
+        // reattached one does not.
+        let closing = Arc::new(crate::smartclose::Closing::default());
         {
             let board = hooks.shared_board();
             chats.when_one_starts(Box::new({
                 let board = Arc::clone(&board);
                 let started_on = Arc::clone(&started_on);
                 let mcp_failures = Arc::clone(&mcp_failures);
+                let closing = Arc::clone(&closing);
                 let root = root.clone();
                 move |session, harness, conversation, graded| {
                     mcp_failures.began(session, std::time::Instant::now());
+                    closing.starts_empty(session);
                     // A grade's chat is drawn nowhere, so it is never in the queue (#3583).
                     hooks::held_board(&board).opened_as(session, harness, conversation, graded);
                     // Read before the lock is taken: a stamp is a read of several files.
@@ -7291,7 +7303,9 @@ impl Planes {
             // first, so it can be about a chat that never happens.
             let started_on = Arc::clone(&started_on);
             let mcp_failures = Arc::clone(&mcp_failures);
+            let closing = Arc::clone(&closing);
             chats.when_one_does_not_start(Box::new(move |session| {
+                closing.forget(session);
                 hooks::held_board(&board).closed(session);
                 lock_started(&started_on).remove(&session);
                 mcp_failures.did_not_start(session);
@@ -7341,7 +7355,6 @@ impl Planes {
         // the handoff's reason; set by `open` as soon as the plane is in its `Arc`.
         let me: Arc<std::sync::OnceLock<std::sync::Weak<Held>>> = Arc::default();
         let typed = Arc::new(crate::curation::Typed::default());
-        let closing = Arc::new(crate::smartclose::Closing::default());
         {
             let board = hooks.shared_board();
             let tell = Arc::clone(&tell);

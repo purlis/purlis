@@ -3803,10 +3803,9 @@ pub fn from_a_phone(
 /// waited for**: what the phone is told at once, with what to do about it. None where purlis's
 /// line can be typed into it, or can once it is heard from, as a chat that is still starting is.
 ///
-/// A prompt where the keys followed on this computer left words, or may have left a menu open,
-/// takes no line; keys that left it empty again hold nothing back
-/// ([`dispatched::Ledger::holds_a_phone_back`]). Read from the keys alone, so it says nothing of
-/// what else the terminal shows.
+/// Only a prompt known to be empty takes the line ([`dispatched::Ledger::holds_a_phone_back`]).
+/// Read from the keys followed on this computer, never from what the terminal shows. The chat
+/// itself takes the person's own line there all the same, which is what each refusal says to send.
 fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
     if hibernated_or_in_flight(held, chat) {
         return Some(
@@ -3830,13 +3829,15 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
         .holds_a_phone_back(chat, prompt)
         .map(|held_back| match held_back {
             dispatched::HeldBack::Words => {
-                "this chat has words not sent on your computer, so nothing was sent. Send or \
-                 delete them there, then send it again"
+                "this chat has words not sent on your computer, so nothing was sent. Open the \
+                 chat there and press Enter to send them or Backspace to delete them, then send \
+                 it again"
             }
-            // Closing the menu says nothing purlis can hear: only a turn does.
-            dispatched::HeldBack::MayBeOpen => {
-                "this chat may have a menu open on your computer, so nothing was sent. Open the \
-                 chat there, close the menu and send the chat a message, then send yours again"
+            // Closing a menu says nothing purlis can hear: only a line sent, and its turn, do.
+            dispatched::HeldBack::NotKnown => {
+                "purlis can't tell whether this chat's prompt is empty on your computer, so \
+                 nothing was sent. Open the chat there, close any menu and send it a message, \
+                 then send yours again"
             }
         })
 }

@@ -644,14 +644,16 @@ impl Seen {
     }
 }
 
-/// What the person's keys left in a chat's prompt, as far as they could be followed.
+/// What is left in a chat's prompt, as far as the person's keys could be followed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InPrompt {
-    /// Nothing: no key went there, or what they typed they took back.
+    /// Nothing: no key went there since its program started, or what they typed they took back
+    /// or sent.
     Nothing,
     /// Words not sent.
     Words,
-    /// A key that could not be followed: it may have changed the words or opened a menu.
+    /// A key could not be followed, so it may have changed the words or opened a menu, or the
+    /// keys were not followed from the chat's start.
     NotKnown,
 }
 
@@ -660,8 +662,8 @@ pub enum InPrompt {
 pub enum HeldBack {
     /// The prompt holds words not sent.
     Words,
-    /// Keys the person sent may have left a menu open.
-    MayBeOpen,
+    /// The prompt is not known to be empty: it may hold words, or a menu may be open over it.
+    NotKnown,
 }
 
 /// Where a task stands, as its asking chat is told.
@@ -1674,6 +1676,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        self.sent.remove(&chat);
         for told in self.landed.values_mut() {
             told.retain(|one| match one {
                 Landed::Report(of) | Landed::Ended(of) => *of != chat || waits,
@@ -1764,23 +1767,22 @@ impl Ledger {
     }
 
     /// **What holds back the line for a phone's message to chat `chat`**, where its prompt holds
-    /// `prompt`, or nothing.
+    /// `prompt`, or nothing: it is typed only into a prompt known to be empty.
     ///
     /// - Words followed there hold it back, whether they were typed since the chat's last turn or
     ///   during it: the line would join them.
-    /// - Keys since a turn last began or ended hold it back, unless they are known to have left
-    ///   the prompt empty and sent no line. A line they sent may be a command of the harness's
-    ///   own, whose picker no hook reports.
+    /// - So does a prompt not known to be empty, whatever turn has begun or ended since: a turn
+    ///   sends nothing that was typed during it. A line the person sends makes it known again.
+    /// - So does a line they sent since a turn last began or ended: it may be a command of the
+    ///   harness's own, whose picker no hook reports.
     ///
     /// Only read: [`Self::keyed`] stays as it is, for all else that asks whether the person typed
     /// in the chat.
     pub fn holds_a_phone_back(&self, chat: u32, prompt: InPrompt) -> Option<HeldBack> {
         match prompt {
             InPrompt::Words => Some(HeldBack::Words),
-            InPrompt::Nothing if !self.sent.contains(&chat) => None,
-            InPrompt::Nothing | InPrompt::NotKnown => {
-                self.keyed(chat).then_some(HeldBack::MayBeOpen)
-            }
+            InPrompt::NotKnown => Some(HeldBack::NotKnown),
+            InPrompt::Nothing => self.sent.contains(&chat).then_some(HeldBack::NotKnown),
         }
     }
 

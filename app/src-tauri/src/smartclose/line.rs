@@ -24,7 +24,9 @@
 //! **What the prompt holds is asked too**, before purlis types its line for a phone's message
 //! ([`Followed::left`]). There, Ctrl+C empties only a line that was followed: after a key that was
 //! not, which may have opened a menu, one Ctrl+C may leave that menu open, so what the prompt
-//! holds is not known until the person sends a line.
+//! holds is not known until the person sends a line. Nor is it in a chat whose keys were not
+//! followed from its start ([`Followed::from_now`]). Text put there for the person to send
+//! ([`Followed::put_there`]) counts as words not sent.
 
 use purlis_core::dispatched::InPrompt;
 
@@ -53,11 +55,28 @@ impl Default for Line {
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Followed {
     line: Line,
-    /// Whether a Ctrl+C came after a key that was not followed, with no line sent since.
+    /// Whether what else the prompt holds is not known, with no line sent since: a Ctrl+C came
+    /// after a key that was not followed, or the keys were not followed from the chat's start.
     lost: bool,
+    /// Whether purlis put text in the prompt for the person to send, with no line sent since.
+    put_there: bool,
 }
 
 impl Followed {
+    /// The line in a chat whose keys are followed from now, not from its start: what its prompt
+    /// already holds is not known.
+    pub fn from_now() -> Self {
+        Self {
+            lost: true,
+            ..Self::default()
+        }
+    }
+
+    /// purlis puts text in the prompt, for the person to send.
+    pub fn put_there(&mut self) {
+        self.put_there = true;
+    }
+
     /// Follows the person's `bytes`, answering the line the first Enter in them submitted, if
     /// one did. Only the first: it is the one that can land in a chat waiting for the person,
     /// and every later one lands in the turn the first began.
@@ -88,7 +107,8 @@ impl Followed {
                         continue;
                     }
                     // An Enter on an empty line sends nothing: it may be a menu's.
-                    self.lost &= line == Line::default();
+                    self.lost &= line == Line::default() && !self.put_there;
+                    self.put_there = false;
                     if submitted.is_none() {
                         submitted = Some(line);
                     }
@@ -96,6 +116,7 @@ impl Followed {
                 0x7f | 0x08 => self.line.backspace(),
                 0x03 => {
                     self.lost |= self.line == Line::Unknown;
+                    self.put_there = false;
                     self.line = Line::default();
                 }
                 0x1b => {
@@ -109,10 +130,10 @@ impl Followed {
         submitted
     }
 
-    /// What the keys left in the prompt.
+    /// What is left in the prompt, as far as it could be followed.
     pub fn left(&self) -> InPrompt {
         match &self.line {
-            Line::Typed(typed) if !typed.is_empty() => InPrompt::Words,
+            Line::Typed(typed) if !typed.is_empty() || self.put_there => InPrompt::Words,
             Line::Typed(_) if !self.lost => InPrompt::Nothing,
             Line::Typed(_) | Line::Unknown => InPrompt::NotKnown,
         }
@@ -325,6 +346,45 @@ mod tests {
         assert_eq!(line.follow(b"\x03"), None);
         assert_eq!(line, Followed::default());
         assert!(!line.follow(b"\r").is_some_and(|l| l.is_smart_close()));
+    }
+
+    #[test]
+    fn keys_followed_from_now_leave_the_prompt_not_known_until_a_line_is_sent() {
+        for keys in [&b""[..], b"x\x7f", b"x\x03", b"\r"] {
+            let mut line = Followed::from_now();
+            line.follow(keys);
+            assert_eq!(line.left(), InPrompt::NotKnown, "{keys:?}");
+        }
+        let mut line = Followed::from_now();
+        line.follow(b"go on");
+        assert_eq!(line.left(), InPrompt::Words);
+        line.follow(b"\r");
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_smart_close_typed_in_a_line_followed_from_now_is_one() {
+        let mut line = Followed::from_now();
+        assert!(
+            line.follow(b"/purlis-smart-close\r")
+                .is_some_and(|l| l.is_smart_close())
+        );
+    }
+
+    #[test]
+    fn text_put_in_the_prompt_is_words_until_it_is_sent_or_cleared() {
+        for (keys, left) in [
+            (&b""[..], InPrompt::Words),
+            (b"x\x7f", InPrompt::Words),
+            (b"\x1b[D", InPrompt::NotKnown),
+            (b"\r", InPrompt::Nothing),
+            (b"\x03", InPrompt::Nothing),
+        ] {
+            let mut line = Followed::default();
+            line.put_there();
+            line.follow(keys);
+            assert_eq!(line.left(), left, "{keys:?}");
+        }
     }
 
     #[test]
