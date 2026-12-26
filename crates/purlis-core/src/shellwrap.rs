@@ -1055,6 +1055,19 @@ impl Word {
         let bare = self.text.replace(['\'', '"', '\\'], "");
         bare.rsplit('/').next().unwrap_or_default().to_owned()
     }
+
+    /// Whether, as a command's first word, it is its program, and neither built nor one that runs
+    /// another.
+    fn is_a_plain_program(&self) -> bool {
+        let text = self.text.as_str();
+        let base = self.program();
+        !self.built
+            && !is_before_a_program(text)
+            && redirection_target(text).is_none()
+            && !HANDS_A_SHELL.contains(&base.as_str())
+            && !is_wrapper(&base)
+            && base != "find"
+    }
 }
 
 /// How a shell reads the next character: outside quotes, or in one of its three.
@@ -1093,6 +1106,9 @@ struct Level {
     in_word: bool,
     /// Whether the command's program is still to come: each word so far may stand before one.
     leads: bool,
+    /// Whether the command's first word is a plain program ([`Word::is_a_plain_program`]): kept,
+    /// as each line's end asks it and the word may be as long as the text.
+    plain: bool,
     /// Whether a word of the command is one of [`STARTS_A_COMMAND`].
     starts_another: bool,
     /// Where the first bare paren of a zsh pattern stands in the word's text.
@@ -1112,6 +1128,7 @@ impl Level {
             word: Word::default(),
             in_word: false,
             leads: true,
+            plain: false,
             starts_another: false,
             paren: None,
             piped: false,
@@ -1141,6 +1158,9 @@ impl Level {
             _ => {}
         }
         self.leads &= is_before_a_program(&word.text);
+        if self.command.is_empty() {
+            self.plain = word.is_a_plain_program();
+        }
         self.starts_another |= STARTS_A_COMMAND.contains(&word.text.as_str());
         self.command.push(word);
     }
@@ -1149,6 +1169,7 @@ impl Level {
     fn end_command(&mut self, asked: Asked) -> bool {
         self.end_word();
         self.leads = true;
+        self.plain = false;
         self.starts_another = false;
         let command = std::mem::take(&mut self.command);
         let piped = std::mem::take(&mut self.piped);
@@ -1189,23 +1210,13 @@ impl Reading {
     /// word is its program and neither built nor one that runs another. No later word of that
     /// command is asked about, so it reads what follows as any other such reading does.
     fn has_a_plain_program(&self) -> bool {
-        let plain = |word: &Word| {
-            let text = word.text.as_str();
-            let base = word.program();
-            !word.built
-                && !is_before_a_program(text)
-                && redirection_target(text).is_none()
-                && !HANDS_A_SHELL.contains(&base.as_str())
-                && !is_wrapper(&base)
-                && base != "find"
-        };
         let top = &self.top;
         self.nested.is_empty()
             && top.quote.is_none()
             && !top.in_word
             && top.cases == 0
             && !top.starts_another
-            && top.command.first().is_some_and(plain)
+            && top.plain
     }
 
     fn level(&mut self) -> &mut Level {
