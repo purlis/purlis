@@ -1070,6 +1070,10 @@ pub struct HandedFromNote {
     /// a chat whose asker is open, or closed.
     #[specta(optional)]
     pub asker_waiting: Option<bool>,
+    /// The number of the request it waits on, as a task that reported while that request was
+    /// open (`Owed::Waiting`). Absent for every other chat.
+    #[specta(optional, type = Option<u32>)]
+    pub request: Option<u64>,
 }
 
 impl HandedFromNote {
@@ -1090,6 +1094,9 @@ impl HandedFromNote {
             by_person: (from.mode == purlis_core::reopen::Mode::Task && from.by_person)
                 .then_some(true),
             asker_waiting: None,
+            request: (from.mode == purlis_core::reopen::Mode::Task)
+                .then(|| from.report.request())
+                .flatten(),
         }
     }
 }

@@ -1086,7 +1086,7 @@ pub fn same_name_open<'a>(
 pub fn standing(owes: crate::reopen::Owed, ended: bool, waits: bool) -> Standing {
     use crate::reopen::Owed;
     match owes {
-        Owed::Sent | Owed::Again => Standing::Reported,
+        Owed::Sent | Owed::Again | Owed::Waiting { .. } => Standing::Reported,
         Owed::Failed => Standing::Ended,
         Owed::Due | Owed::Nothing if ended => Standing::Ended,
         Owed::Due | Owed::Nothing if waits => Standing::WaitingOnOperator,
