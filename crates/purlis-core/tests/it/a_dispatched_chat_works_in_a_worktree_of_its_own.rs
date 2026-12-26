@@ -2623,7 +2623,8 @@ fn a_named_branch_that_cannot_be_stood_on_is_refused_and_nothing_is_left() {
 
 /// The folders git has a record of in the clone.
 fn on_record(f: &support::Fixture) -> String {
-    support::git(&f.clone, &["worktree", "list", "--porcelain"]).stdout
+    let listed = support::git(&f.clone, &["worktree", "list", "--porcelain"]);
+    String::from_utf8(listed.stdout).unwrap()
 }
 
 #[test]

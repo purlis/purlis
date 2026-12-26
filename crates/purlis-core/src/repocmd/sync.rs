@@ -22,13 +22,10 @@
 //!   of it under Python's sync, with a tick printed over it.
 
 use std::path::Path;
-use std::time::Duration;
 
 use super::{Say, Sink, banner, submodules};
-use crate::cloning::read_progress;
 use crate::forge;
 use crate::gitstate;
-use crate::hookwire::alive;
 use crate::repos::{self, Head};
 use crate::workspaces::Plane;
 use crate::worktree::git;
@@ -160,72 +157,17 @@ pub fn reach(
     Ok((url, helper))
 }
 
-/// **How long a fetch may take** (#10494): as long as it keeps moving. Its `--progress` lines say
-/// whether it does.
-#[derive(Debug, Clone, Copy)]
-struct Patience {
-    /// How long it may write nothing before it is ended as stalled.
-    silent: Duration,
-    /// The most it may take, however much it moves.
-    most: Duration,
-}
-
-/// **A fetch is ended for standing still, never for being slow** (#10494): held to
-/// [`git::NETWORK`] in all, a `main` that gained large files never came in over a slow link,
-/// however often it was asked again. That limit is on its silence now, so a dead one is ended as
-/// soon as it was; `most` only bounds a remote that would send for ever.
-const FETCHING: Patience = Patience {
-    silent: git::NETWORK,
-    most: Duration::from_secs(2 * 60 * 60),
-};
-
-/// Runs `args`, a `git fetch --progress` from `remote` in the clone at `clone`, for as long as it
-/// moves ([`Patience`]), telling whoever waits on this thread's work how far it has got
-/// ([`alive`]). Its standard error where it worked, and why it did not where it did not.
-fn fetching(
-    clone: &Path,
-    helper: Option<&str>,
-    remote: &str,
-    args: &[&str],
-    patience: Patience,
-) -> Result<String, String> {
-    // Git's words are read on a thread of its own, which holds no pulse.
-    let watch = alive::held().map(|pulse| -> git::Watch {
-        let remote = crate::shown::short(remote);
-        std::sync::Arc::new(move |chunk: &str| {
-            let how_far = chunk.split(['\r', '\n']).rev().find_map(read_progress);
-            pulse.beat_saying(how_far.map(|now| {
-                let percent = now.percent.map_or(String::new(), |it| format!(", {it}%"));
-                format!("Fetching from {remote}: {}{percent}", now.stage.words())
-            }));
-        })
-    });
-    let fetched = git::run_network_stalling(
-        clone,
-        helper,
-        args,
-        patience.most,
-        Some(patience.silent),
-        (watch, None),
-    )
-    .map_err(|e| e.to_string())?;
-    if fetched.ok() {
-        return Ok(fetched.err);
-    }
-    Err(format!(
-        "git could not fetch from '{remote}' (access or network): {}",
-        why_it_failed(&fetched.err)
-    ))
-}
-
-/// The first line of `said`, a failed fetch's standard error, that is not its progress.
-fn why_it_failed(said: &str) -> &str {
-    said.split(['\r', '\n'])
-        .map(str::trim)
-        .find(|line| {
-            !line.is_empty() && read_progress(line).is_none() && !line.starts_with("remote: Total ")
-        })
-        .unwrap_or("")
+/// Why the fetch of `what` that ended as `run` brought nothing: git's own first words, and for
+/// one purlis stopped, what to do about it.
+fn not_fetched(what: &str, run: &git::Run) -> String {
+    let said = run.err.lines().next().unwrap_or("").trim();
+    let next = if run.code.is_none() {
+        ". A fetch that is still receiving is not stopped for being slow, so check the network, \
+         then run the command again"
+    } else {
+        ""
+    };
+    format!("git could not fetch {what} (access or network): {said}{next}")
 }
 
 /// Fetches remote `remote` of the clone at `clone`, reached as [`reach`] reaches it.
@@ -235,42 +177,32 @@ pub fn fetch_remote(
     remote: &str,
     hosts: Option<&[String]>,
 ) -> Result<(), String> {
-    fetch_remote_within(root, clone, remote, hosts, FETCHING)
-}
-
-/// [`fetch_remote`], held to `patience`.
-fn fetch_remote_within(
-    root: &Path,
-    clone: &Path,
-    remote: &str,
-    hosts: Option<&[String]>,
-    patience: Patience,
-) -> Result<(), String> {
     let (_, helper) = reach(root, clone, remote, hosts, false)?;
     // A chat may write the clone's git folder: no ref is moved through a link it left there,
     // and no garbage is collected for objects it put there.
     crate::worktree::ref_records_refused(&clone.join(".git"))?;
-    let said = fetching(
+    let fetched = git::fetch(
         clone,
         helper.as_deref(),
-        remote,
         // Nothing reads FETCH_HEAD after this: the remote-tracking branches say what came.
         &[
-            "fetch",
-            "--progress",
             "--prune",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
             "--no-auto-maintenance",
             remote,
         ],
-        patience,
-    )?;
-    // The forge's word that the repository moved, kept for the window's Notice (#1985).
-    if remote == "origin" {
-        crate::staleclone::heard(clone, &said);
+    )
+    .map_err(|e| e.to_string())?;
+    if fetched.ok() {
+        // The forge's word that the repository moved, kept for the window's Notice (#1985).
+        if remote == "origin" {
+            crate::staleclone::heard(clone, &fetched.err);
+        }
+        Ok(())
+    } else {
+        Err(not_fetched(&format!("from '{remote}'"), &fetched))
     }
-    Ok(())
 }
 
 /// **Fetches what a verb in the clone at `clone` needs of remote `remote`** (#10067): the whole
@@ -280,8 +212,8 @@ fn fetch_remote_within(
 /// (#10022), only `branches` of the remote are fetched, each its tip alone (`--depth=1`), into
 /// its remote-tracking branch. git sends a shallow clone the whole history of every ref that does
 /// not descend from what it holds, so a plain fetch of a forge with many branches asks for nearly
-/// all of it, and took more than two minutes on a pool. A branch the remote does not have
-/// is left out, as it would have no remote-tracking branch after a whole fetch either.
+/// all of it, and took longer than a fetch was then given on a pool. A branch the remote does not
+/// have is left out, as it would have no remote-tracking branch after a whole fetch either.
 ///
 /// Answers the branches it fetched one by one, or `None` where it fetched the whole remote.
 pub fn fetch_branches(
@@ -416,8 +348,6 @@ fn fetched_as(
         return Ok(());
     }
     let mut args = vec![
-        "fetch",
-        "--progress",
         "--no-tags",
         "--no-recurse-submodules",
         "--no-write-fetch-head",
@@ -426,11 +356,15 @@ fn fetched_as(
         remote,
     ];
     args.extend(refspecs.iter().map(String::as_str));
-    let said = fetching(clone, helper, remote, &args, FETCHING)?;
-    if remote == "origin" {
-        crate::staleclone::heard(clone, &said);
+    let fetched = git::fetch(clone, helper, &args).map_err(|e| e.to_string())?;
+    if fetched.ok() {
+        if remote == "origin" {
+            crate::staleclone::heard(clone, &fetched.err);
+        }
+        Ok(())
+    } else {
+        Err(not_fetched(&format!("from '{remote}'"), &fetched))
     }
-    Ok(())
 }
 
 /// Whether the clone at `clone` is shallow, as git itself says: its history is cut below some
@@ -457,11 +391,10 @@ pub fn fetch_ref(
         ));
     }
     let (_, helper) = reach(root, clone, remote, hosts, false)?;
-    let fetched = git::run_network(
+    let fetched = git::fetch(
         clone,
         helper.as_deref(),
         &[
-            "fetch",
             "--no-tags",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
@@ -473,10 +406,7 @@ pub fn fetch_ref(
     if fetched.ok() {
         Ok(())
     } else {
-        Err(format!(
-            "git could not fetch {refspec} from '{remote}' (access or network): {}",
-            fetched.err.lines().next().unwrap_or("").trim()
-        ))
+        Err(not_fetched(&format!("{refspec} from '{remote}'"), &fetched))
     }
 }
 
@@ -623,11 +553,10 @@ fn sync_one(root: &Path, ws: &str, repo: &repos::Repo, say: Sink) {
         say(Say::Fail(format!("{label}: {why} — skipping.").into()));
         return;
     }
-    let fetched = git::run_network(
+    let fetched = git::fetch(
         d,
         helper.as_deref(),
         &[
-            "fetch",
             "--prune",
             "--no-recurse-submodules",
             "--no-write-fetch-head",
@@ -694,6 +623,28 @@ fn sync_one(root: &Path, ws: &str, repo: &repos::Repo, say: Sink) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fetch_purlis_stopped_says_what_to_do_next_and_one_git_ended_says_gits_reason() {
+        // #10397: the push that ran it adds that nothing was pushed.
+        let run = |code, err: &str| git::Run {
+            code,
+            out: String::new(),
+            err: err.to_owned(),
+        };
+        let stopped = run(None, "git was silent for 180 s and was stopped\n");
+        assert_eq!(
+            not_fetched("from 'origin'", &stopped),
+            "git could not fetch from 'origin' (access or network): git was silent for 180 s and \
+             was stopped. A fetch that is still receiving is not stopped for being slow, so check \
+             the network, then run the command again"
+        );
+        let ended = run(Some(128), "fatal: no such host\nmore\n");
+        assert_eq!(
+            not_fetched("from 'origin'", &ended),
+            "git could not fetch from 'origin' (access or network): fatal: no such host"
+        );
+    }
 
     #[test]
     fn an_ssh_remote_is_told_apart_from_an_https_one_and_a_local_path() {

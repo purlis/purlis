@@ -289,23 +289,41 @@ fn a_prune_is_asked_to_show_life_as_it_goes_and_a_removal_is_not() {
 }
 
 #[test]
-fn an_update_is_waited_for_as_long_as_its_fetch_moves() {
-    // #10494: a fetch over a slow link outlasts any one wait, so its wait is on a silence, and
-    // the app ends a silent fetch, and says so, before this command gives up on it.
+fn every_ask_that_fetches_is_waited_on_by_its_silence() {
+    // #10397: a fetch has no limit but its silence, so its asker cannot hold one either.
+    let (repo, piece) = ("api".to_owned(), "lane".to_owned());
+    let step = || hookwire::UpdateStep::FetchOnly;
     for work in [
+        GitWork::WorktreeAdd {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+        },
+        GitWork::WorktreeCut {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            branch: None,
+            base: None,
+        },
         GitWork::WorktreeUpdate {
-            repo: "api".to_owned(),
-            piece: "lane".to_owned(),
-            step: hookwire::UpdateStep::Start { base: None },
+            repo: repo.clone(),
+            piece: piece.clone(),
+            step: step(),
         },
         GitWork::CloneUpdate {
-            repo: "api".to_owned(),
-            step: hookwire::UpdateStep::Start { base: None },
+            repo: repo.clone(),
+            step: step(),
+        },
+        GitWork::WorktreePush {
+            repo: repo.clone(),
+            piece: piece.clone(),
+            lease: false,
         },
     ] {
-        assert!(git_ask(4, "alpha", work.clone()).alive, "{work:?}");
+        let ask = git_ask(4, "alpha", work);
+        assert!(ask.alive, "{ask:?}");
     }
-    assert!(A_PIECE_UPDATE_TAKES_AT_MOST > git::NETWORK + hookwire::alive::EVERY);
+    assert!(A_PIECE_UPDATE_TAKES_AT_MOST > git::FETCH_STALL + git::NETWORK);
 }
 
 #[test]

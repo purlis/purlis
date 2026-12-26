@@ -8,12 +8,15 @@
   there that stopped as that sign-in was refused is started again on its conversation by itself
   when you sign its profile in on the pool from the window, and is told to go on. After a sign-in
   in your own terminal, press *Restart* on the chat (#10472).
+- **A profile whose sign-in was emptied is told as signed out.** Claude Code empties its sign-in
+  file and leaves it in place once a renewal is refused, which purlis read as "cannot tell", so
+  new chats were started on it and stopped at once. purlis now looks whether the file still holds
+  a usable sign-in, and refuses the start with *Sign in* where it holds none. What the sign-in is,
+  it never keeps or says (#10472).
 - **A branch whose folder is gone no longer refuses a new task.** Git goes on listing a folder
   that was deleted, and purlis's own unfinished removal could leave that listing locked, so a new
   task on the branch was told it "is checked out already". purlis now clears that one listing and
   goes on. A folder that is still there, or that someone else locked, still keeps its branch
   (#10472).
-- **`purlis worktree update` waits for a slow fetch.** A fetch was ended after two minutes however
-  well it was going, so a `main` that had gained large files never came in over a slow
-  connection. It is now ended only when nothing has come for two minutes, and says it stalled.
-  In a chat, the command prints how far it has got (#10494).
+- **A long fetch in a chat says how far it has got.** `purlis worktree update`, and each other
+  command that fetches first, prints its progress as it goes (#10494).
