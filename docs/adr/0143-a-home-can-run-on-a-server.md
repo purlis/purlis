@@ -52,7 +52,8 @@ clients.**
   hold the chats' terminals.
 - **D-10605-5. An account already used as a native SSH pool stops being one before it is a home.**
   ADR 0068 §1 allows one host for each user on a device.
-- **D-10605-10. After the first device, a pairing waits for a full device**, over SSH too. With none
+- **D-10605-10. After the first device, a full device's pairing waits for a full device**, over SSH
+  too. A phone may also be added by a paired phone, as a root action that waits. With no full device
   left, a shell on the server may pair for 10 minutes after the recovery code unlocked the home. SSH
   vouching each time would let a removed laptop pair itself again. This keeps the pairing honest, and
   is no wall against the server's own account, which is the person.

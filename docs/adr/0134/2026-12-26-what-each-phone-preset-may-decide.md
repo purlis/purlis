@@ -47,8 +47,7 @@ one before it. What no row names is a full device's alone.
 
 These change who holds power, or can't be taken back:
 
-- add or remove a device (a phone still removes itself at once, ADR 0136 §8); raise a preset; pair
-  or remove a pool;
+- add or remove a device (a phone still removes itself at once, ADR 0136 §8); pair or remove a pool;
 - accept the policy, a profile or an extension; turn a sandbox off;
 - Always, or a grant, wider than the chat (persona or project scope);
 - sign in a new account; a stable release.
@@ -66,6 +65,17 @@ These change who holds power, or can't be taken back:
 
 **Merge is not one**, because a wait would block everyday work. **A stable release is one**, because
 releases are the person's word.
+
+### Raising a preset
+
+**A phone may ask for a higher preset, and it takes effect only when a full device confirms it.
+Waiting alone never raises one** (ruled by the operator on 2026-12-26, after Q9).
+
+- **Every device is told of the ask, and any device may cancel it.** It counts as one of the phone's
+  3 root requests a day, and lapses after 24 hours with no answer.
+- **The same holds for adding a full device from a phone.** Otherwise a phone could wait for a full
+  device of its own, and confirm itself there. A phone added by waiting starts at Read and answer.
+- **A person with no full device** pairs one first (ADR 0143, D-10605-10).
 
 ### Limits on every phone
 
@@ -111,16 +121,14 @@ them.
 - **D-10605-18. Only a full device unfreezes, and a frozen phone may still cancel, freeze and Stop
   all.** Any phone may freeze, so a phone that could unfreeze would undo it.
 
-## For the operator to settle
-
-**May a phone raise its own preset by waiting?** As ruled, raising a preset is a root action, and a
-phone at any preset may ask for one, so it can. *Recommended:* it takes effect only when a full
-device confirms it, however long it waits. A person with no full device would raise it from a shell
-on the server. This record holds the ruling as it is until the operator says.
+- **D-10605-19. Adding a full device from a phone needs a full device's confirmation too, and an ask
+  for a higher preset lapses after 24 hours.** The first follows from the ruling on presets, and
+  narrows Q9's *add a device*. The second keeps an old ask from being confirmed by mistake.
 
 ## Consequences
 
-- With one phone and no other device, a root action always takes 24 hours.
+- With one phone and no other device, a root action always takes 24 hours, and the phone's preset
+  can't be raised.
 - Today's phones may allow once and start a chat. A new phone gets those with Standard.
 - ADR 0135's closed list of actions (§4) and its *only one-time choices* (§5) grow with the presets,
   in the changes that build them.
@@ -134,5 +142,6 @@ on the server. This record holds the ruling as it is until the operator says.
 - **No limits, with Face ID alone.** A wait and a notice give the person time to think again.
 - **A weaker key for everyday actions.** An Allow can run a command, so it needs the same proof.
 - **Full skips the wait.** Who holds power at a home should always be seen on a second device first.
+- **A preset raised by waiting.** A phone left alone for a day would then set its own limits.
 - **Lasting grants from a phone, kept for good.** They pile up unread. A full device shows them
   whole.

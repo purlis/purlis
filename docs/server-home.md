@@ -69,10 +69,13 @@ across its own restart. The change that writes it gives it a tier line in
 - **The first device** is paired from the server's own account: by the setup the window runs over
   SSH, or by a `purlis home` command in a shell there. No other device exists to confirm it, so
   the SSH sign-in vouches, as it does for a runner (ADR 0078). A locked home pairs nobody.
-- **Every later device waits for a full device to confirm it**, over SSH too. Where no full device is
+- **Every later window waits for a full device to confirm it**, over SSH too. Where no full device is
   left, the person stops the home, unlocks it with the recovery code in a shell on the server, and
   that shell can remove and pair devices for the next 10 minutes. The code itself still only unlocks.
+- **A phone's preset is raised only by a full device**, or when one confirms the phone's own ask.
+  Waiting never raises it.
 - **A phone is paired from a full device**, which shows the code and takes the number (ADR 0136 §4).
+  A paired phone may ask to add another phone, which is a root action and waits.
   A full device also turns listening on and picks its network (ADR 0136 §5).
 - A key can be removed from the home's list or by the device itself.
 
