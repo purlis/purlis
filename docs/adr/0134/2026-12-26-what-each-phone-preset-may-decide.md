@@ -38,9 +38,10 @@ one before it. What no row names is a full device's alone.
 
 - **A full device may do all of this at once.** No client ever reads a secret's value back.
 - **Marking as seen and snoozing stay with every preset**, as ADR 0134 §3 has them.
-- **Stop all** can be pressed by a phone at any preset. Only the device that pressed it, or a full
-  device, re-arms.
-- **Unlocking a server home** is for Standard and Full (#10605, Q6).
+- **Stop all** can be pressed by a phone at any preset, with no Face ID. Only the device that pressed
+  it, or a full device, re-arms. Re-arming gives power back, so a phone signs it.
+- **Unlocking a server home** is for Standard and Full (D-10605-16).
+- **Renewing a sign-in keeps its account.** One of another account is dropped (ADR 0143, D-10605-14).
 
 ### Root actions
 
@@ -82,6 +83,9 @@ releases are the person's word.
   still show on a full device.
 - **Any device may freeze a phone**, at once and with no Face ID. A full device unfreezes it. A phone
   can't freeze a full device.
+- **A frozen phone can still take power away**: cancel a waiting root action, freeze another phone,
+  and press Stop all. It reads nothing, decides nothing else and re-arms nothing. So a stolen phone
+  that freezes the person's own can't keep them from cancelling what it asks for.
 - **Every device is told** when a phone is frozen or its preset changes, up or down.
 - **The home logs each big action and each root action of a phone**, with its target and never a
   secret. Every full device can read the log.
@@ -95,12 +99,17 @@ them.
   record. Thirty leaves room for a heavy day of merges, about two an hour while awake, and keeps one
   phone's day within what a person can review. Allow once is not counted: a busy chat asks for
   dozens. Root actions are rare, so three is plenty.
-- **D-10605-7. The wait is 1 hour once opened, and 24 hours at most**, from the starting values the
-  operator agreed.
+- **D-10605-7. The wait is 1 hour once opened, and 24 hours at most.** The ruling gave no number. An
+  hour lets the person think again, and a day passes at least one time they look.
 - **D-10605-8. A phone paired before presets keeps today's rights** until a full device gives it a
   preset. No phone gains or loses anything unasked.
 - **D-10605-9. A chat is paused for the phone past 10 asks in 10 minutes, for an hour.** The ruling
   gave no number. A person can't read more than one a minute with care.
+- **D-10605-16. Standard may unlock a server home.** The ruling says *a phone whose preset allows it*.
+  Unlocking brings back what was running, and Standard may already start a chat.
+- **D-10605-17. A new phone starts at Read and answer**, so a wider preset is always given on purpose.
+- **D-10605-18. Only a full device unfreezes, and a frozen phone may still cancel, freeze and Stop
+  all.** Any phone may freeze, so a phone that could unfreeze would undo it.
 
 ## For the operator to settle
 

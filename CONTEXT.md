@@ -342,18 +342,23 @@ computer is off. It is still one person's, and a **pool** is never one. It belon
 _Avoid_: remote home, cloud home, headless home, server (alone), runner
 
 **Locked home**:
-A **server home** nobody has unlocked since its server started: it holds its secrets sealed, runs
-no chat, and answers only that it is locked. It belongs to **Project** (ADR 0143).
+A **server home** whose secrets are sealed until the person unlocks it. It runs no chat. It belongs
+to **Project** (ADR 0143).
 _Avoid_: signed out, paused, offline, locked (for a setting an admin fixed, in the same sentence)
 
 **Unlock** (of a server home):
-The person's act that opens a **locked home**, from a paired device allowed to or with the printed
-recovery code, which does nothing else. It belongs to **Project** (ADR 0143).
+The person's act that opens a **locked home**, from a paired device or with the **recovery code**.
+It belongs to **Project** (ADR 0143).
 _Avoid_: sign in, start, resume; unlock (for a phone's own Face ID, without naming the phone)
 
+**Recovery code**:
+The printed code that unlocks a **server home** when no paired device can. It belongs to **Project**
+(ADR 0143).
+_Avoid_: backup code, master password, pairing code (that pairs a phone)
+
 **Full device**:
-A **client** that may do everything a person may do at a **home**: a paired window. A phone is
-never one, even at the Full **phone preset**. It belongs to **Project** (ADR 0134, amended
+A **client** that may do everything a person may do at a **home**: a window attached to it. A phone
+is never one, even at the Full **phone preset**. It belongs to **Project** (ADR 0134, amended
 2026-12-26).
 _Avoid_: main device, trusted device, admin
 
@@ -364,10 +369,13 @@ _Avoid_: preset (alone, where a sandbox's host presets may be meant), role, perm
 
 **Root action**:
 An act that changes who holds power at a **home**, or can't be taken back, such as adding a device
-or a stable release. Asked for from a phone, it waits, so that a **full device** may confirm it or
-any device cancel it. It belongs to **Project** (ADR 0134, amended 2026-12-26).
-_Avoid_: admin action, sudo, dangerous action, big action (that is any act a phone's daily cap
-counts)
+or a stable release. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: admin action, sudo, dangerous action, **big action**
+
+**Big action**:
+An act that only the Full **phone preset** lets a phone take, such as a merge. It belongs to
+**Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: **root action**, risky action, important action
 
 **Relay**:
 A service that joins the outward connections of a **client** and a **home**, so that neither has
