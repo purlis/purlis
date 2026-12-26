@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798275932807,
+  "lastUpdate": 1798281847863,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87570,6 +87570,48 @@ window.BENCHMARK_DATA = {
             "value": 101.55729199999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.447, 101.482, 101.557, 101.802, 102.057 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b634c7a880b9d1565826b2f66640e599c664bc3e",
+          "message": "The iPhone app holds still: no zoom, no page scroll, and text at the iPhone's own size (#10538)\n\n* Tests: the phone page never zooms, and its words follow the iPhone's text size\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREEJJYZ2ASHTRVTHVKEMVJ\nPurlis-Persona: steward\n\n* The iPhone app holds still, follows the iPhone's text size, and hides what only a screen reader hears\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREEJJYZ2ASHTRVTHVKEMVJ\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T07:40:15Z",
+          "tree_id": "5c14f70a29a9357b0e7ce69e9dc5f220cb24bdb0",
+          "url": "https://github.com/purlis/purlis/commit/b634c7a880b9d1565826b2f66640e599c664bc3e"
+        },
+        "date": 1798281821890,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5050159999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.479, 0.504, 0.505, 0.517, 0.521 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.483401,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.334, 16.465, 16.483, 17.125, 17.133 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.247804,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.987, 102.228, 102.248, 102.922, 102.999 ms"
           }
         ]
       }
