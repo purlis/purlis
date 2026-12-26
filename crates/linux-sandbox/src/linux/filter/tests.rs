@@ -342,3 +342,59 @@ fn a_chat_sets_its_own_limits_and_no_other_process_s() {
         "0, to the kernel"
     );
 }
+
+/// #10423: a call that changes how a process is scheduled is the caller's own where it names 0, the
+/// supervisor's to judge where it names a number, and refused where it names a group or a user.
+#[test]
+fn a_chat_schedules_itself_and_any_other_by_the_supervisor() {
+    let process = 0;
+    let io_process = 1;
+    let calls = |who: u64| {
+        [
+            (libc::SYS_setpriority, [process, who, 19, 0, 0, 0]),
+            (libc::SYS_ioprio_set, [io_process, who, 3 << 13, 0, 0, 0]),
+            (libc::SYS_sched_setscheduler, [who, 5, 0x1000, 0, 0, 0]),
+            (libc::SYS_sched_setparam, [who, 0x1000, 0, 0, 0, 0]),
+            (libc::SYS_sched_setattr, [who, 0x1000, 0, 0, 0, 0]),
+            (libc::SYS_sched_setaffinity, [who, 128, 0x1000, 0, 0, 0]),
+        ]
+    };
+    for (nr, args) in calls(0) {
+        assert_eq!(verdict(nr, args), libc::SECCOMP_RET_ALLOW, "call {nr}");
+    }
+    // Zero to the kernel, which reads the low half alone.
+    for (nr, args) in calls(1 << 32) {
+        assert_eq!(verdict(nr, args), libc::SECCOMP_RET_ALLOW, "call {nr}");
+    }
+    for who in [1, 77, u64::from(u32::MAX), (1 << 32) | 77] {
+        for (nr, args) in calls(who) {
+            assert_eq!(
+                verdict(nr, args),
+                libc::SECCOMP_RET_USER_NOTIF,
+                "call {nr} of {who}"
+            );
+        }
+    }
+    // Every process of a group (its own, 0, holds the supervisor), or of this user.
+    for who in [0, 77] {
+        for which in [1u64, 2, 3] {
+            let args = [which, who, 19, 0, 0, 0];
+            assert_eq!(verdict(libc::SYS_setpriority, args), errno(libc::EPERM));
+            let steered = [which | 1 << 32, who, 19, 0, 0, 0];
+            assert_eq!(verdict(libc::SYS_setpriority, steered), errno(libc::EPERM));
+        }
+        for which in [0, 2, 3] {
+            let args = [which, who, 3 << 13, 0, 0, 0];
+            assert_eq!(verdict(libc::SYS_ioprio_set, args), errno(libc::EPERM));
+        }
+    }
+    // Asking is no change.
+    for nr in [
+        libc::SYS_getpriority,
+        libc::SYS_ioprio_get,
+        libc::SYS_sched_getaffinity,
+        libc::SYS_sched_getattr,
+    ] {
+        assert_eq!(verdict(nr, [77; 6]), libc::SECCOMP_RET_ALLOW, "call {nr}");
+    }
+}

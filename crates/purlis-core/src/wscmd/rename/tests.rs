@@ -581,6 +581,35 @@ fn a_name_that_cannot_be_a_workspace_is_refused_before_anything_moves() {
     assert!(!journal_path(&plane.root).exists());
 }
 
+/// #10344: a workspace folder named `node_modules` would be read as packages by the sandbox, and one
+/// named `nul` is no folder on Windows. purlis makes neither by a rename, as by any other way.
+#[test]
+fn a_name_purlis_would_not_make_a_workspace_under_is_refused_before_anything_moves() {
+    // No repository in it: a sandboxed chat running this test may make none.
+    let dir = tempfile::tempdir().unwrap();
+    let root = std::fs::canonicalize(dir.path()).unwrap().join("plane");
+    let config = root.parent().unwrap().join("config");
+    std::fs::create_dir_all(root.join("workspaces/alpha")).unwrap();
+    std::fs::create_dir_all(&config).unwrap();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    let plane = Plane {
+        _dir: dir,
+        root,
+        config,
+    };
+    for name in ["node_modules", "Node_Modules", "nul"] {
+        let (code, said) = run(&plane, "alpha", name);
+        assert_eq!(code, 1, "{name}: {said:?}");
+        assert!(
+            said.iter().any(|line| line.contains("was not renamed to")),
+            "{said:?}"
+        );
+        assert!(plane.root.join("workspaces/alpha").is_dir(), "{name}");
+        assert!(!plane.root.join("workspaces").join(name).exists(), "{name}");
+        assert!(read_journal(&plane.root).is_none(), "{name}");
+    }
+}
+
 #[test]
 fn a_plane_that_relocates_its_worktrees_is_refused() {
     let plane = a_plane();
@@ -994,6 +1023,26 @@ fn a_rename_left_by_a_sandboxed_chat(old: &str, new: &str, moved: bool) -> tempf
     )
     .unwrap();
     dir
+}
+
+/// #10344: a rename to a name purlis no longer makes, begun before it was refused, is still
+/// finished: its folder has the name already.
+#[test]
+fn a_rename_to_node_modules_that_already_moved_is_finished() {
+    let dir = a_rename_left_by_a_sandboxed_chat("alpha", "node_modules", true);
+    let root = std::fs::canonicalize(dir.path()).unwrap();
+    std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"commit\"\n").unwrap();
+    let config = root.join("config");
+    std::fs::create_dir_all(&config).unwrap();
+    let plane = Plane {
+        _dir: dir,
+        root,
+        config,
+    };
+    let (code, said) = run(&plane, "alpha", "node_modules");
+    assert_eq!(code, 0, "{said:?}");
+    assert!(plane.root.join("workspaces/node_modules").is_dir());
+    assert!(read_journal(&plane.root).is_none());
 }
 
 #[test]

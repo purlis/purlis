@@ -11,8 +11,8 @@
 //!
 //! **A path-only open** (`O_PATH`), which GNU tar makes of each folder it unpacks into, is
 //! answered with the folder or the file open for reading, judged as a read: the kernel hands no
-//! path-only descriptor over. One of anything else (a link itself, a socket, a device) is still
-//! answered as a kernel without the call.
+//! path-only descriptor over. One of anything else (a link itself, a socket, a device), or of what
+//! its mode lets nobody read, is answered as a kernel without the call.
 
 use nix::errno::Errno;
 use nix::fcntl::OFlag;
@@ -183,7 +183,13 @@ impl Supervisor {
             format!("/proc/self/fd/{}", fd.as_raw_fd()).as_str(),
             OFlag::O_RDONLY | OFlag::O_CLOEXEC,
             Mode::empty(),
-        )?;
+        )
+        // Not to be read by its mode, which a path-only open never asks: the kernel would open it, so
+        // it is answered as a kernel without the call, and a program goes on to `openat`.
+        .map_err(|why| match why {
+            Errno::EACCES => Errno::ENOSYS,
+            why => why,
+        })?;
         Ok(Answer::Opened {
             fd: opened,
             cloexec: flags.contains(OFlag::O_CLOEXEC),

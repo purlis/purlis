@@ -535,6 +535,14 @@ pub fn rename(request: &Request, say: Sink) -> u8 {
             say(Say::Fail(format!("no workspace '{old}'").into()));
             return 1;
         }
+        // The new name is one purlis is about to make, as `ensure` makes a workspace's. Never
+        // asked of a rename that is being finished: its folder has the name already.
+        if let Err(why) = crate::contain::mintable(new) {
+            say(Say::Fail(
+                format!("'{old}' was not renamed to '{new}': {why}.").into(),
+            ));
+            return 1;
+        }
         if let Err(why) = crate::contain::no_link_on_the_way(root, &from) {
             say(Say::Fail(
                 format!(

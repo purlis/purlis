@@ -256,11 +256,12 @@ means.
   are never written: a cached package is code a later build runs, often without checking it
   again, so a chat that could write your caches could change what your own builds run. A chat
   can still change what a later sandboxed chat of the same project builds, never what an
-  unsandboxed build runs. Crates ship editor and shell settings (`.vscode`, `.envrc`), so on
-  Linux a chat writes those names where cargo unpacks them, and moves nothing between there and
-  your project; opening an unpacked crate there in an editor, or a link to one, trusts what a
-  chat could have written. The Inbox names such a link when the chat's turn ends. The project's cargo home is seeded with where your
-  crates come from
+  unsandboxed build runs. Crates and npm packages ship editor and shell settings (`.vscode`,
+  `.envrc`), so on Linux a chat writes those names where cargo unpacks crates, in npm's cache there
+  and in a `node_modules`, and moves nothing between those and the rest of your project; opening an
+  unpacked crate or package in an editor, or a link to one, trusts what a chat could have written.
+  What git runs from stays refused in a `node_modules`. The Inbox names such a link when the chat's
+  turn ends. The project's cargo home is seeded with where your crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
   and a first download in each project.

@@ -12,15 +12,15 @@ use std::time::{Duration, Instant};
 use super::*;
 
 /// A stand-in supervisor, in a group of its own with `inside` below it, and one process `outside`.
-struct Sandbox {
+pub(in crate::linux) struct Sandbox {
     shell: Child,
-    outside: Child,
+    pub outside: Child,
     /// Two processes the shell started, in its group.
-    inside: [i32; 2],
-    world: World,
+    pub inside: [i32; 2],
+    pub world: World,
 }
 
-fn sandbox() -> Sandbox {
+pub(in crate::linux) fn sandbox() -> Sandbox {
     let mut shell = Command::new("sh")
         .args([
             "-c",
@@ -47,7 +47,7 @@ fn sandbox() -> Sandbox {
     }
 }
 
-fn number(child: &Child) -> i32 {
+pub(in crate::linux) fn number(child: &Child) -> i32 {
     i32::try_from(child.id()).expect("a process number")
 }
 
@@ -69,16 +69,20 @@ impl Drop for Sandbox {
 }
 
 impl Sandbox {
-    /// What the call `nr` with `args`, made by the first process inside, comes to.
-    fn judge(&self, nr: i64, args: [i64; 4]) -> Result<Judged, Errno> {
-        let [a, b, c, d] = args.map(|arg| arg as u64);
-        let chat = Chat {
+    /// The first process inside, as the caller.
+    pub fn chat(&self) -> Chat<'_> {
+        Chat {
             tid: self.inside[0],
             tgid: self.inside[0],
             world: &self.world,
             resolve: super::super::walk::Resolve::default(),
-        };
-        judge(&chat, nr, &[a, b, c, d, 0, 0])
+        }
+    }
+
+    /// What the call `nr` with `args`, made by the first process inside, comes to.
+    fn judge(&self, nr: i64, args: [i64; 4]) -> Result<Judged, Errno> {
+        let [a, b, c, d] = args.map(|arg| arg as u64);
+        judge(&self.chat(), nr, &[a, b, c, d, 0, 0])
     }
 
     fn says(&self, nr: i64, args: [i64; 4]) -> String {
@@ -112,7 +116,7 @@ fn ended(pid: i32) -> bool {
 }
 
 /// The number no process has: above the most the kernel gives.
-const NOBODY: i64 = 0x3fff_ffff;
+pub(in crate::linux) const NOBODY: i64 = 0x3fff_ffff;
 
 #[test]
 fn a_signal_reaches_a_process_inside_the_sandbox_and_none_outside() {

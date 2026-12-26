@@ -1624,8 +1624,13 @@ describe("You › This machine › Pools", () => {
     await userEvent.click(within(group).getByRole("button", { name: "Update runner…" }));
     const asked = await screen.findByRole("alertdialog", { name: "Replace pool builds's runner?" });
     expect(asked).toHaveTextContent(/Chats running now carry on on the old runner until they end/);
-    // The profiles the new runner asks for are named before the press (#10174).
-    await waitFor(() => expect(asked).toHaveTextContent(/Signed in there now: claude\./));
+    // When the sign-ins move, whose they are, and why not sooner, before the press (#10425).
+    await waitFor(() =>
+      expect(asked).toHaveTextContent(
+        /Sign-ins \(claude\) move once nothing on the old runner is left to finish or bring back\. Until then, new chats ask you to sign in, because only one runner holds a sign-in at a time\./,
+      ),
+    );
+    expect(asked).not.toHaveTextContent(/Signed in there now/);
     expect(calls).not.toContainEqual({ cmd: "pool_setup_move_runner", args: { pool: "builds" } });
 
     await userEvent.click(within(asked).getByRole("button", { name: "Replace the runner" }));

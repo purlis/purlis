@@ -35,7 +35,7 @@ own, as long as it keeps the contract below.
   manifest names the image by digest as `runnerImage`, signed with the updater's key (see
   [Updating](updating.md#the-runner-image-a-release-names)).
 - **Its runner contract** (#10066): the image carries the label `dev.purlis.runner-contract`,
-  such as `session-1.link-1.runner-2`. It holds the session protocol's major, the host link's
+  such as `session-1.link-1.runner-3`. It holds the session protocol's major, the host link's
   major and the runner contract's own number, which goes up whenever a desktop needs something
   an older runner cannot do. After an update, a Docker pool of this image keeps its runner while
   that runner's image has the same label as the desktop's build, so the runner's home and the
@@ -77,9 +77,9 @@ own, as long as it keeps the contract below.
   runner takes each sign-in in as it keeps the profile. One the new runner was signed in with
   meanwhile is kept over it. One that cannot be carried is signed in again, and the old runner is
   removed all the same (#4011, #4055; ADR 0095, amended 2026-10-30). When the person changes
-  which image a pool runs, the old runner is looked at as the last step of the change, so one with
-  nothing left to finish or bring back has handed on the sign-ins that can be carried before the
-  change is said to be done (#10410).
+  which image a pool runs, or presses Update runner or Replace runner, the old runner is looked at
+  as the last step, so one with nothing left to finish or bring back has handed on the sign-ins that
+  can be carried before the press is said to be done (#10410, #10425).
 - **Tags:** `sha-<commit>` for the commit it was built from, and `main` for the image of
   the latest commit. `main` only moves forward: when an older commit's run finishes after
   a newer one's, its image gets only its `sha-<commit>` tag. Tags can move, so a pool names

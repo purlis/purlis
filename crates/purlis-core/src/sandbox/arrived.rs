@@ -136,11 +136,16 @@ const SKIPPED: [&str; 2] = ["node_modules", "target"];
 pub struct Watched {
     /// The folders walked: what the chat may write, never a temp folder or a cache.
     pub folders: Vec<PathBuf>,
-    /// Where a sandboxed chat may write these names ([`super::caches::CARGO_UNPACKED`]). Not
+    /// Where a sandboxed chat may write these names ([`super::caches::UNPACKED`]). Not
     /// walked: a link in the folders above that leads into one is told, as it puts what a chat
     /// wrote there at a path of the project's (#10320).
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub unpacked: Vec<PathBuf>,
+    /// Whether the chat may write these names in a `node_modules` too
+    /// ([`super::seatbelt::Own::packages`]): a link outside one that leads into one, wherever it
+    /// is, is then told, for the same reason (#10344).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub packages: bool,
     /// The home whose own names are asked for, for a chat at the floor.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home: Option<PathBuf>,
@@ -607,6 +612,7 @@ pub fn begin_since(
     let mut walked = walk(&Watched {
         folders: new_folders.clone(),
         unpacked: watched.unpacked.clone(),
+        packages: watched.packages,
         home: watched.home.clone().filter(|_| had.watched.home.is_none()),
         contents: watched.contents,
         lifted: watched.lifted.clone(),
@@ -625,6 +631,7 @@ pub fn begin_since(
             }
         }
         record.watched.unpacked.clone_from(&watched.unpacked);
+        record.watched.packages = watched.packages;
         record.watched.home = watched.home.clone().or(record.watched.home);
         record.watched.contents = watched.contents;
         record.watched.lifted.clone_from(&watched.lifted);
@@ -1241,8 +1248,9 @@ impl Walked {
 
 /// **The walk**: the home's own names, then shallowest first, each folder in name order so that one
 /// bound stops at the same place twice. No link is followed: one named as a name is itself found,
-/// and so is one that leads to where a chat may write the names ([`Watched::unpacked`]). Any other
-/// says nothing. A watched folder that is a link or isn't there is not read, and says so.
+/// and so is one that leads to where a chat may write the names ([`Watched::unpacked`],
+/// [`Watched::packages`]). Any other says nothing. A watched folder that is a link or isn't there is
+/// not read, and says so.
 fn walk(watched: &Watched) -> Walked {
     let asked = by_last_part(&watched.lifted);
     let unpacked: Vec<PathBuf> = watched
@@ -1250,6 +1258,29 @@ fn walk(watched: &Watched) -> Walked {
         .iter()
         .filter_map(|folder| folder.canonicalize().ok())
         .collect();
+    // Whether a link at `path` leads to where a chat may write the names. A `node_modules` counts
+    // wherever it is: a temp folder's, a cache's and another branch's are written too. A link that
+    // is itself a `node_modules` and leads to one is an install shared, and no other path of the
+    // project's. In a watched folder, only what is below it counts: a project may itself lie below
+    // a `node_modules`.
+    let folders: Vec<PathBuf> = watched
+        .folders
+        .iter()
+        .filter_map(|folder| folder.canonicalize().ok())
+        .collect();
+    let modules = std::ffi::OsStr::new(super::seatbelt::NODE_MODULES);
+    let leads_to_names = |path: &Path| {
+        path.canonicalize().is_ok_and(|to| {
+            let below = folders
+                .iter()
+                .find_map(|folder| to.strip_prefix(folder).ok())
+                .unwrap_or(&to);
+            unpacked.iter().any(|folder| to.starts_with(folder))
+                || watched.packages
+                    && below.iter().any(|part| part == modules)
+                    && !(path.file_name() == Some(modules) && to.file_name() == Some(modules))
+        })
+    };
     let mut walked = Walked::default();
     if let Some(home) = &watched.home {
         for name in names(&watched.lifted) {
@@ -1304,11 +1335,9 @@ fn walk(watched: &Watched) -> Walked {
                 }
                 let kind = entry.file_type();
                 // Asked where it leads, and nothing there is read.
-                if !unpacked.is_empty()
+                if (watched.packages || !unpacked.is_empty())
                     && kind.as_ref().is_ok_and(std::fs::FileType::is_symlink)
-                    && path
-                        .canonicalize()
-                        .is_ok_and(|to| unpacked.iter().any(|folder| to.starts_with(folder)))
+                    && leads_to_names(&path)
                 {
                     walked.keep(path, depth, false);
                     continue;

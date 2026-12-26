@@ -196,6 +196,12 @@ pub struct Detail {
     /// names it (#5718). Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub failed: Option<Failed>,
+    /// On a `StopFailure`: the harness's own category names its sign-in as what was refused (Claude
+    /// Code's `authentication_failed`, #10438), so every chat on the profile is refused until it is
+    /// signed in again. Beside [`Detail::failed`] and not a kind of it, which an older purlis would
+    /// not read. Absent on every other event, and from an older hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub sign_in_refused: bool,
     /// The folder the chat's harness says it works in now, as its adapter reads the payload's
     /// `cwd` ([`crate::harness::HarnessAdapter::reported_folder`], #6367): where a relative path
     /// in its pane starts ([`crate::panelinks::folder`]), and nothing else. Never kept at rest

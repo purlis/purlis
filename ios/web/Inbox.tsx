@@ -38,6 +38,7 @@ export function Inbox({
   const [removing, setRemoving] = useState<string>();
   // What the last removal came to, until the person goes on from it.
   const [said, setSaid] = useState<string>();
+  const [underWay, setUnderWay] = useState(false);
   const gone = useRef(false);
 
   const readHomes = useCallback(
@@ -85,6 +86,12 @@ export function Inbox({
       stopped = true;
     };
   }, [paired, link, pairing]);
+
+  const onUnderWay = useCallback((now: boolean) => {
+    setUnderWay(now);
+    // The person has gone on from what the last removal came to.
+    if (now) setSaid(undefined);
+  }, []);
 
   const go = (to: typeof at) => {
     setSaid(undefined);
@@ -151,12 +158,13 @@ export function Inbox({
   return over(
     <main className="phone-shell">
       <header className="phone-shell-head">
-        <h1>Inbox</h1>
+        <h1>{underWay ? "Pair a computer" : "Inbox"}</h1>
       </header>
       <div className="phone-shell-scroll" data-testid="scroll">
         <PairWithComputer
           native={pairing}
           said={said}
+          onUnderWay={onUnderWay}
           onPaired={() => {
             go("tabs");
             void readHomes();
@@ -164,7 +172,7 @@ export function Inbox({
         />
       </div>
       <footer className="phone-shell-foot">
-        {hello !== undefined && (
+        {hello !== undefined && !underWay && (
           <p className="phone-facts">{`Client protocol ${hello.protocol}`}</p>
         )}
       </footer>

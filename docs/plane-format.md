@@ -2192,6 +2192,38 @@ and its tab says so (#3787).
 - **Read by:** `purlis_core::mergequeued::Store::read`, as the project opens, and for the forge
   route while it is not open.
 
+### `push-asks/<project>.json` — a project's asks to let a chat push a branch
+
+- **Format:** `push-asks/<project>.json` in purlis's data home on the machine (#10507), one file
+  per project, named by the digest the Inbox's updates (`inbox/<project>.json`) are named by. One
+  JSON object: `v` (1), `waiting` (the *Let this chat push it* asks nobody has answered, oldest
+  first) and `kept_blocked` (the pushes the person answered with Keep blocked). Each entry has
+  `chat` (the chat's lasting id, ADR 0066, never its number, which a restart gives to another
+  chat), `host`, `repo`, `repo_id` (the forge's number for the repo) and `branch`; one that waits
+  has `since` too (when it was raised, in seconds since 1970) and, where purlis's record named
+  another chat as the branch's owner then, `owner` (that chat's name).
+- **Access:** no chat reads or writes it: the sandbox holds `push-asks` in every spelling of the
+  data home, for every harness (`sandbox::kept_by_purlis`). The person's Allow is honoured only
+  for an ask that waits, so a chat that wrote the file could make one up, or take its own Keep
+  blocked away.
+- **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
+  once nothing is kept: as an ask is raised or answered, as its chat ends, and as a launch drops
+  an ask whose chat did not come back. **Closing the project or quitting writes nothing**, so both
+  lists are there at the next open. A write that fails is said in the log, and the ask is raised
+  all the same.
+- **At a launch**, once the project's chats are put back, each entry is put back under its chat's
+  number now. An ask whose chat is not open again is dropped, and the chat that asked for that
+  task is told once; where no open chat did, the person gets an Update. Nothing is written before
+  the file has been read. Where the record of what was open could not be read, no chat could come
+  back, so the file waits untouched.
+- **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is told to each open
+  chat at the launch, by its path, and is replaced by the next write.
+- **Tier:** Machine, device-bound — what waits on the person at this machine's app, and not
+  rebuildable: a lost ask is raised again only by the chat's next push. Never synced and never in
+  a plane.
+- **Written by:** `purlis_core::pushasks::Store::write`, from `purlis_core::windowonly`.
+- **Read by:** `purlis_core::pushasks::Store::read`, at `windowonly::restore_push_asks`.
+
 ### `lock-warned/<hash>.json` — the day the window last warned of a repo's open lock
 
 - **Format:** `lock-warned/<hash>.json` in purlis's data home on the machine (G12b, #7208), one
@@ -8917,6 +8949,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   A report of a Claude Code chat carries `folder` (#6367, ADR 0131): the payload's `cwd`, where it
   is a plain absolute folder, which the app keeps in memory only as where a relative path in the
   chat's pane starts. It is never spooled.
+  A `StopFailure` report carries `sign_in_refused` (#10438), `true` where the harness's own category
+  of the error is its sign-in (Claude Code's `authentication_failed`) and absent otherwise, so the
+  window names the profile to sign in again on the chat's pool. It holds no word of the sign-in, and
+  is spooled with its report.
   A `UserPromptSubmit` report carries `prompt_marks` (#2775): a 256-bit Bloom filter of the
   HMAC-SHA256 digests, keyed by the chat's prompt key (`PURLIS_PROMPT_KEY`, #3369), of the stretches
   of each line of the prompt (from any word, up to 6 words; at most 36), and never the prompt's
@@ -10259,6 +10295,7 @@ refuses a `<data>` under a project or inside any git work tree.
 | `<app data>/code-kept/` | Machine, device-bound, rebuildable | **Written** (#9356, ADR 0078 and ADR 0067, as amended 2026-12-16). In the desktop app's data folder: for each pool runner, project and repository, the bundle of the last send that did not land (`<hash>.bundle`) and its record (`<hash>.json`: the send id, what the bundle carries and was cut against, the project, the runner and when it was kept), so a later send of the same work resumes; and `<send id>.drop`, a send a runner is still to be told to let go of. A bundle goes once taken, at Cancel, when its work or what it leaves out changes, 24 hours after it was kept, or when its project is closed; at most 2 GiB in all, the oldest first; swept as the app starts. `0700`. **No chat reaches it**, reading or writing, held from before it is made. Never committed; any of it can be made again from the clone | the desktop app (`purlis_core::codelink::kept`) |
 | `refs/purlis/moved/<branch>` in a workspace's clone, and in a runner's repository of it | Clone state, rebuildable | Written since #2048 (ADR 0078, amended 2026-10-27; an internal ref name, accepted by the dispatcher on 2026-10-27). The last state of the work tree on `<branch>` that the desktop and a runner agreed as a chat moved between them: a snapshot commit of the work tree as one end sent it and the other took it, whose parent is the branch's commit then. A chat's work tree is taken over by a move only where it is still exactly that, or has nothing uncommitted and no commit the move lacks, so work done since on either device is never written over. Moved by each move, the old branch's forgotten where the work tree changes branch. `refs/purlis/incoming/…` holds a move's refs while it is taken, and is removed with it. Removing either only makes the next move ask for a clean work tree | the window and the runner's `purlisd` (`purlis_core::codelink::moving`, #2048) |
 | keyring `purlis/@link-key/<device>` (account `key`), `<device>` = this device's id | Keyring | Written since #2679 (ADR 0078 §3 and §8; its name decided in implementation, to be confirmed). A desktop's static X25519 key for the Noise `XX` handshake of a runner link, apart from the device key: its private half as 64 lower-case hex, made from the operating system's generator on first use (a pool's first runner), under `link-key.lock` beside the machine store, and read back before any runner pins its public half. An item that does not read as one key is refused and never replaced. Losing it unpairs every runner (ADR 0066, amended). A runner keeps its own link key in `<config>/purlisd/link-key` instead (above; ADR 0078 as amended 2026-10-17). Written by purlis's own binary; denied to chats | `purlis_core::linkkey`, as a pool is added and as the desktop's host links to a runner (#2679) |
+| `<config>/purlisd/pool-sign-ins/<pool>@<16 hex digits>` | Machine, device-bound, transient | Written since #10428 (ADR 0095 as amended 2026-12-25), as `<config>/charterd/pool-sign-ins/` before rename-local has moved the folder. One empty file, `0600`, for each `purlis profile sign-in --pool` running in a terminal of this machine, whose process holds its `flock` and takes it away as it ends: while one is held, no draining runner of that pool is removed. One not locked counts for nothing, and the next look takes it away | `purlis_core::terminalsignins` |
 | `<config>/purlisd/sandbox-grants.lock` | Machine, device-bound, transient | the `flock` under which `sandbox-grants` files are rewritten, kept in the session host's folder, which chats are denied | `purlis_core::sandbox::local` |
 | `<config>/purlisd/network-record.lock` | Machine, device-bound, transient | the `flock` under which `<data>/network/` files are written, kept in the session host's folder, which chats are denied, so a chat that can open the record's folder cannot hold its writer | `purlis_core::sandboxblock::record` |
 | `<config>/link-key.lock` | Machine, device-bound, transient | the `flock` under which this desktop's link key is made once, so a window and its session host asking at once make one key between them | `purlis_core::linkkey` (#2679) |

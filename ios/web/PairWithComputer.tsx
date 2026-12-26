@@ -38,6 +38,7 @@ export function PairWithComputer({
   native,
   said,
   beside,
+  onUnderWay,
   onPaired,
   onDone,
 }: {
@@ -46,6 +47,8 @@ export function PairWithComputer({
   said?: string;
   /** The computers the phone has, where this adds one to them. */
   beside?: readonly PairedHome[];
+  /** A pairing is under way, from the scan until it ends, or no longer is. */
+  onUnderWay?: (underWay: boolean) => void;
   /** The phone is paired with one more now. */
   onPaired?: () => void;
   /** The person has read that the computer was added. */
@@ -55,6 +58,8 @@ export function PairWithComputer({
   // Those it had as this opened: the one added joins `beside` once it is paired.
   const [had] = useState(beside);
   const gone = useRef(false);
+  const underWay = step.at === "pairing" || step.at === "number";
+  useEffect(() => onUnderWay?.(underWay), [underWay, onUnderWay]);
 
   useEffect(() => {
     gone.current = false;
