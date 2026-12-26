@@ -241,3 +241,74 @@ fn a_forward_slow_to_open_holds_up_no_other_pools() {
         );
     });
 }
+
+/// **A pool reached another way is never handed the forward to where it was** (#10265): its
+/// address changed in its settings, its socket, named for the pool alone, still answers, and what
+/// answers there is the machine it left.
+#[test]
+fn a_forward_held_for_another_address_is_let_go_of_and_opened_to_the_new_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = an_ssh(dir.path());
+    let (was, now) = (
+        Route::parse("ssh://me@box/var/run/docker.sock").unwrap(),
+        Route::parse("ssh://me@other-box/var/run/docker.sock").unwrap(),
+    );
+    let key = key();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let to = |route| Opening {
+        ssh: &ssh,
+        route,
+        pool: "moved-10265",
+        key: &key,
+        engine_links: &links,
+        settings_in: &settings,
+    };
+    hold(&to(&was)).expect("it opens");
+    let before = ssh_of("moved-10265").expect("held here");
+    let (_, opened) = hold_noting(&to(&was)).unwrap();
+    assert!(!opened, "the same way is the same forward");
+
+    let (socket, opened) = hold_noting(&to(&now)).expect("it opens to the new address");
+    assert!(opened, "the forward to the address it left was handed on");
+    assert_ne!(ssh_of("moved-10265"), Some(before));
+    assert!(something_answers(&socket));
+    let_go("moved-10265");
+}
+
+/// The same, where **another process** holds the forward to where the pool was: it lets go, though
+/// it never looks at the pool again, and the one that asked opens its own.
+#[test]
+fn a_forward_another_process_holds_to_another_address_is_let_go_of_by_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let ssh = an_ssh(dir.path());
+    let (was, now) = (
+        Route::parse("ssh://me@box/var/run/docker.sock").unwrap(),
+        Route::parse("ssh://me@other-box/var/run/docker.sock").unwrap(),
+    );
+    let key = key();
+    let (links, settings) = (dir.path().join("l"), dir.path().join("s"));
+    let to = |route| Opening {
+        ssh: &ssh,
+        route,
+        pool: "moved-elsewhere",
+        key: &key,
+        engine_links: &links,
+        settings_in: &settings,
+    };
+    let Held::Own(mut theirs) = open(&to(&was)).expect("it opens") else {
+        panic!("the first to open it holds it");
+    };
+    assert!(
+        matches!(open(&to(&was)).unwrap(), Held::Shared(_)),
+        "the same way is shared"
+    );
+
+    let ours = open(&to(&now)).expect("a forward to the new address");
+    assert!(
+        matches!(ours, Held::Own(_)),
+        "handed the forward to the address it left"
+    );
+    assert!(!theirs.alive());
+    drop(theirs);
+    assert!(something_answers(ours.socket()));
+}

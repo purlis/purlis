@@ -236,6 +236,8 @@ pub(crate) struct ThisTry {
     pub(crate) named: Option<Resumable>,
     /// How much of the time all the send's tries share is left.
     pub(crate) left: Duration,
+    /// Where it says how far it has got to the starts that wait on it (#10411), where any may.
+    pub(crate) progress: Option<crate::runnercode::Progress>,
 }
 
 /// **What one send of code is held to** (spec #4275): the most bytes, the longest time, what the
@@ -286,6 +288,13 @@ impl SendHeld {
             self.moved = named.moved;
         }
         self
+    }
+
+    /// This try, told to the starts that wait on its send (#10411).
+    fn tells(&self, progress: Option<&crate::runnercode::Progress>) {
+        if let Some(progress) = progress {
+            progress.goes(&self.moved, self.bytes, self.within);
+        }
     }
 
     /// A host's own bounds, which no limit moves: a moving chat's conversation.
@@ -1620,7 +1629,7 @@ impl Connection {
                         )
                     })?
                     .with_pools_in(self.runners_config())
-                    .keeping_code(kept_code_here())
+                    .keeping_code(kept_code_here().map(purlis_core::codelink::kept::Store::at))
                     .named(self.link_name())
             }
             None => {
@@ -2060,7 +2069,7 @@ fn code_refused(why: session::CallError) -> String {
 
 /// **Why a send of code to the host did not land** (#7866): in this window's words, and whether
 /// it was the host's refusal, the runner's or its relay's. Only a refusal is worth a send made
-/// again whole: one that never left this machine, or ran out of time, would fail the same way.
+/// again: one that never left this machine, or ran out of time, would fail the same way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct NotSent {
     pub(crate) why: String,
@@ -2079,6 +2088,9 @@ pub(crate) struct NotSent {
     pub(crate) code: String,
     /// Every byte of it had gone to the host when it failed.
     pub(crate) went: bool,
+    /// The commits its refusal is about: what the runner said it lacks (`missing_base`, 1.109), or
+    /// what this window knows it does where it was sent no bundle (#10411).
+    pub(crate) lacks: Vec<String>,
 }
 
 impl NotSent {
@@ -2104,6 +2116,7 @@ impl From<String> for NotSent {
             reached: false,
             code: String::new(),
             went: false,
+            lacks: Vec::new(),
         }
     }
 }
@@ -2139,6 +2152,10 @@ fn code_not_sent(why: session::CallError) -> NotSent {
     let code = why
         .refusal()
         .map_or_else(String::new, |refusal| refusal.code.clone());
+    let lacks = why
+        .refusal()
+        .and_then(|refusal| refusal.data.as_ref())
+        .map_or_else(Vec::new, |data| data.oids.clone());
     // The link ended before the host answered (#8495).
     let ended = matches!(why, session::CallError::Closed(_));
     NotSent {
@@ -2149,6 +2166,7 @@ fn code_not_sent(why: session::CallError) -> NotSent {
         reached: false,
         code,
         went: false,
+        lacks,
     }
 }
 
@@ -2542,7 +2560,7 @@ pub struct HostLink {
     /// whose link ended under it asks first. None asks nothing, as a link of no pool's does.
     stands: Option<RunnerStands>,
     /// Where bundles of sends to its runner are kept (#9356).
-    keeps_code: Option<PathBuf>,
+    keeps_code: Option<purlis_core::codelink::kept::Store>,
     /// The name the window keeps for the runner it reaches, `<pool>` or `<pool>/<runner>`
     /// ([`Connection::link_name`]), whose kinds each transfer's line names (#9338).
     named: Option<String>,
@@ -3151,9 +3169,19 @@ impl HostLink {
             },
         );
         let lost = Arc::clone(&shared);
+        // Phones are this machine's own host's alone.
+        let forgets = relaying
+            .is_none()
+            .then(|| has_phones_forget(Arc::clone(&client)));
         let hearing = runtime
             .spawn(async move {
-                hearing.await;
+                match forgets {
+                    Some(forgets) => tokio::select! {
+                        () = hearing => {}
+                        () = forgets => {}
+                    },
+                    None => hearing.await,
+                }
                 reconnect(&lost, Reconnect::Over);
                 // Off the runtime: each end told reads and moves the window's board.
                 let _ =
@@ -3238,6 +3266,18 @@ impl HostLink {
     /// its host will not link to the runner again.
     pub(crate) fn no_send_goes_on(&self) -> bool {
         was_cancelled() || self.has_ended() || self.shared.runner_gave_up.load(Ordering::SeqCst)
+    }
+
+    /// **Why a start stops waiting on another chat's send over this link's runner** (#10411): the
+    /// person's Cancel of this thread's start, or this link's own end, as [`Self::no_send_goes_on`]
+    /// has it. `None` while it may wait on.
+    pub(crate) fn stops_a_wait(&self) -> Option<NotSent> {
+        if was_cancelled() {
+            return Some(NotSent::from(Cancelled::Midway));
+        }
+        self.no_send_goes_on().then(|| {
+            ended_said("the link to the runner ended while another chat was sending it".to_owned())
+        })
     }
 
     /// Whether the host says the link to the runner is down.
@@ -3326,18 +3366,19 @@ impl HostLink {
         self.end();
     }
 
-    /// This link, reading its pool's limits from `config`.
-    fn keeping_code(mut self, root: Option<PathBuf>) -> HostLink {
-        self.keeps_code = root;
+    /// This link, keeping the bundles of its sends in `store`.
+    pub(crate) fn keeping_code(
+        mut self,
+        store: Option<purlis_core::codelink::kept::Store>,
+    ) -> HostLink {
+        self.keeps_code = store;
         self
     }
 
     /// Where this link keeps the bundles of sends to its runner (#9356): none on a link to no
     /// pool.
     pub(crate) fn kept_code(&self) -> Option<purlis_core::codelink::kept::Store> {
-        self.keeps_code
-            .clone()
-            .map(purlis_core::codelink::kept::Store::at)
+        self.keeps_code.clone()
     }
 
     /// The runner a kept bundle is kept for.
@@ -3834,6 +3875,7 @@ impl HostLink {
         let whole = ThisTry {
             named: None,
             left: Duration::MAX,
+            progress: None,
         };
         self.send_code_within(project, repo, refs, checkout, bundle, Vec::new(), whole)
     }
@@ -3852,7 +3894,11 @@ impl HostLink {
         shallow: Vec<String>,
         this: ThisTry,
     ) -> Result<Vec<session::CodeRef>, NotSent> {
-        let ThisTry { named, left } = this;
+        let ThisTry {
+            named,
+            left,
+            progress,
+        } = this;
         if self.version() < MOVES_CODE {
             return Err(moves_no_code().into());
         }
@@ -3873,6 +3919,7 @@ impl HostLink {
         // What the start's progress says of its time left (#9928): this try's share of the
         // pool's Code send time.
         step.gives_up_within(held.within);
+        held.tells(progress.as_ref());
         self.send_in_its_step(step, bundle, held, move |client, transfer| {
             Box::pin(async move {
                 client
@@ -3936,6 +3983,7 @@ impl HostLink {
             .held_for_a_send(bundle)?
             .named(this.named)
             .within_at_most(this.left);
+        held.tells(this.progress.as_ref());
         let given = held.given;
         self.write_on_a_stream(bundle, held, move |client, transfer| {
             Box::pin(async move {
@@ -5376,12 +5424,68 @@ async fn a_phones_screen(
     }
 }
 
+/// Sends the phone that follows `follow` the batch `shown`, and says what the host made of it once
+/// the phone's link took it. That is waited for: the link ends the wait if it ends.
+async fn a_phones_conversation(
+    client: &Client,
+    follow: u64,
+    shown: purlis_session_protocol::phones::PhoneConversation,
+) -> crate::phonescreens::Took {
+    use crate::phonescreens::Took;
+    match client.phone_conversation(follow, shown).await {
+        Ok(()) => Took::Watched,
+        Err(why)
+            if why.refusal().is_some_and(|refusal| {
+                refusal.code == purlis_session_protocol::session::NOT_WATCHED
+            }) =>
+        {
+            Took::NotWatched
+        }
+        Err(_) => Took::Failed,
+    }
+}
+
+/// How what this process remembers stood as phones were last told to let go of the conversations
+/// they keep.
+static FORGOTTEN_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// **Has phones let go of the conversations they keep each time this process learns a value to
+/// mask** (#10351), and once as the link begins where it learned one while there was none: over the
+/// link of `client`, to this machine's own host, for as long as this is polled. Values learned while one word
+/// is on its way are told by one more.
+async fn has_phones_forget(client: Arc<Client>) {
+    use purlis_core::secrets::seen;
+    use purlis_session_protocol::session::FOLLOWS_CONVERSATIONS;
+    if client.version() < FOLLOWS_CONVERSATIONS {
+        return std::future::pending().await;
+    }
+    let learned = Arc::new(tokio::sync::Notify::new());
+    let told: seen::Remembered = {
+        let learned = Arc::clone(&learned);
+        Arc::new(move || learned.notify_one())
+    };
+    seen::when_remembered(&told);
+    loop {
+        let knew = seen::generation();
+        if knew != FORGOTTEN_AT.load(Ordering::Relaxed) {
+            if client.forget_phone_conversations().await.is_err() {
+                // The link is over, and the next one tells it.
+                return std::future::pending().await;
+            }
+            FORGOTTEN_AT.store(knew, Ordering::Relaxed);
+        }
+        learned.notified().await;
+    }
+}
+
 /// What the host pushes: a program's end, a view's, and its projects' hook lines.
 async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, lines: HookLines) {
     // Whether this link said a phone has the person, which its loss takes back (#9757).
     let mut said_at_a_phone = false;
     // The screens phones watch through this link, which end with it (#9918).
-    let mut screens = crate::phonescreens::Screens::default();
+    let mut screens = crate::phonescreens::AtWork::<crate::phonescreens::Following>::default();
+    // The conversations they follow, too (#10351).
+    let mut follows = crate::phonescreens::AtWork::<crate::phonefollows::Following>::default();
     while let Some(told) = events.recv().await {
         match told {
             Told::Pushed(Pushed::Heard {
@@ -5599,6 +5703,46 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
                 }
             }
             Told::Pushed(Pushed::UnwatchForAPhone { watch }) => screens.ends(watch),
+            // A phone follows a chat's conversation (#10351): sent from a thread of its own for as
+            // long as it does, since it masks, and waits on what moves.
+            Told::Pushed(Pushed::FollowForAPhone(follow)) => {
+                let here = lock(&shared.asks_here)
+                    .get(&follow.project)
+                    .and_then(std::sync::Weak::upgrade);
+                let following = follows.begins(&follow);
+                let number = follow.follow;
+                let on = tokio::runtime::Handle::current();
+                let sends = {
+                    let client = Arc::clone(&client);
+                    move |shown, came_to: Box<dyn FnOnce(crate::phonescreens::Took) + Send>| {
+                        let client = Arc::clone(&client);
+                        on.spawn(async move {
+                            came_to(a_phones_conversation(&client, number, shown).await);
+                        });
+                    }
+                };
+                let spawned = std::thread::Builder::new()
+                    .name("a phone's chat".to_owned())
+                    .spawn(move || match here {
+                        Some(here) => here.send_a_phone(&follow, &following, &sends),
+                        None => sends(
+                            purlis_session_protocol::phones::PhoneConversation::Gone {},
+                            Box::new(|_| {}),
+                        ),
+                    });
+                if let Err(why) = spawned {
+                    tracing::warn!("purlis: a phone could not be sent a chat ({why})");
+                    let client = Arc::clone(&client);
+                    tokio::spawn(async move {
+                        let shown = purlis_session_protocol::phones::PhoneConversation::Refused {
+                            why: "purlis's window on your computer could not send this chat"
+                                .to_owned(),
+                        };
+                        a_phones_conversation(&client, number, shown).await
+                    });
+                }
+            }
+            Told::Pushed(Pushed::UnfollowForAPhone { follow }) => follows.ends(follow),
             // A phone's mark of an ask (#9757): kept in the project's records off the runtime,
             // since it writes a file.
             Told::Pushed(Pushed::MarkForAPhone(mark)) => {
@@ -5889,10 +6033,6 @@ pub struct HostedSessions {
     kept_on_the_runner: bool,
     /// What the runner held of each repository after the window last sent it (#2046).
     sent: Arc<crate::runnercode::Sent>,
-    /// **Held for the length of a code send, and never `held`** (#9612): one send of the project's
-    /// code at a time, where a start that comes meanwhile waits for it and sees it sent. Anything
-    /// else that asks for the link is answered meanwhile.
-    sending: Mutex<()>,
     /// Who logs the skill runs of the project's chats a runner keeps in its own checkout
     /// (SK-20b, #3084), told to each link the project is held on there.
     skill_runs: Arc<Mutex<Option<crate::host::SkillRunsHeard>>>,
@@ -5958,7 +6098,6 @@ impl HostedSessions {
             left_unread: std::sync::atomic::AtomicBool::new(false),
             kept_on_the_runner: false,
             sent: Arc::default(),
-            sending: Mutex::default(),
             skill_runs: Arc::default(),
             asks: Arc::default(),
         }
@@ -6150,12 +6289,32 @@ impl HostedSessions {
             return Ok(());
         }
         // **Never `held` across the send** (#9612): it is the lock every request for the link
-        // waits on, and a large send keeps it for minutes. Sends take turns on `sending`, and a
-        // start that waited there finds the code sent.
-        let _turn = lock(&self.sending);
-        if sent_on_it() {
-            return Ok(());
-        }
+        // waits on, and a large send keeps it for minutes. Sends of it go one at a time, and a
+        // start that waited says how far the other's has got (#10411) and finds the code
+        // sent.
+        let sends = crate::runnercode::Sends::WithCheckout;
+        crate::runnercode::in_its_slot(
+            link,
+            project,
+            "",
+            sends,
+            crate::runnercode::not_sent,
+            |slot| {
+                if sent_on_it() {
+                    return Ok(());
+                }
+                self.sends_the_code_on(slot, link, project)
+            },
+        )
+    }
+
+    /// [`Self::sends_the_code`], in the slot of the project's own repository.
+    fn sends_the_code_on(
+        &self,
+        slot: &crate::runnercode::HeldSlot,
+        link: &Arc<HostLink>,
+        project: &str,
+    ) -> Result<(), String> {
         // The hold the send is for. A hold made again on this link while it goes on
         // ([`held_on`]: a runner gone, or a start with the link down) forgets what was sent, and
         // the relay may hold the project on a runner that has none of it.
@@ -6172,7 +6331,7 @@ impl HostedSessions {
             // **Nor ever to a chat's fresh runner that holds it already** (#4569): what it holds
             // may be the only copy of its task's work, which this machine's branches would move.
             if !(self.connection.names_a_fresh_runner() && holds_its_own_code(link, project)?) {
-                crate::runnercode::send(link, project, &self.root, "", &self.sent)?;
+                crate::runnercode::send_on(slot, link, project, &self.root, "", &self.sent)?;
             }
             match lock(&self.held).as_mut().filter(|on| on.on == link.id) {
                 Some(on) if Some(on.hold) == began_on => {

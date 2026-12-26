@@ -37,7 +37,7 @@ import { WhoCanSignIn } from "./WhoCanSignIn";
 import { MergedFields, type Merged } from "./MergedFields";
 import { poolStateOf, type WithPoolState } from "./poolState";
 import { asked, type Adding } from "./PoolStep";
-import { readReleaseImage, type ReleaseImage } from "../pools";
+import { readReleaseImage, rereadPools, type ReleaseImage } from "../pools";
 
 /**
  * **Connect, the step of a pool on another machine** (#6266, ADR 0123 §3 and §6), as the accepted
@@ -267,9 +267,9 @@ function Asked({
   const id = useId();
   return (
     <section className="pool-setup-action">
-      <h2 id={id} className="pool-setup-h2">
+      <h5 id={id} className="pool-setup-h2">
         {label}
-      </h2>
+      </h5>
       <RadioGroup aria-labelledby={id} value={value} onChange={onChange}>
         {children}
       </RadioGroup>
@@ -696,7 +696,7 @@ function ConfirmCa({
   const host = machine.host ?? "the machine";
   return (
     <>
-      <h2 className="pool-setup-h2">Check it&apos;s the right machine&apos;s authority</h2>
+      <h5 className="pool-setup-h2">Check it&apos;s the right machine&apos;s authority</h5>
       {step.findings.map((finding) => (
         <p key={finding} className="pool-setup-does">
           {finding}
@@ -764,7 +764,7 @@ function Confirm({
   const host = machine.host ?? "the machine";
   return (
     <>
-      <h2 className="pool-setup-h2">Check it&apos;s the right machine</h2>
+      <h5 className="pool-setup-h2">Check it&apos;s the right machine</h5>
       {step.findings.map((finding) => (
         <p key={finding} className="pool-setup-does">
           {finding}
@@ -814,7 +814,7 @@ function Checked({ step, done }: { step: PoolSetupStep; done: boolean }) {
   const verdicts = verdictsOf(step.cause, done, over, engineCheckedOf(step.machine));
   return (
     <>
-      <h2 className="pool-setup-h2">{`Docker on ${host}`}</h2>
+      <h5 className="pool-setup-h2">{`Docker on ${host}`}</h5>
       <CheckList aria-label={`What purlis checked on ${host}`}>
         {checksOf(over).map((check, at) => {
           // A line's time is the core's, by the cause it would fail with (#7191).
@@ -989,6 +989,8 @@ export function ConnectStep({
     void commands.poolSetupTrustAndCreate(plane, fingerprint, owned, wanted).then((answer) => {
       setPressing(undefined);
       if (answer.status === "error") return setTrouble(answer.error);
+      // The rest of the window lists the new pool too, a refused one that was kept included.
+      void rereadPools();
       onShown(answer.data.shown);
       if (answer.data.breaks.length > 0) {
         adding.set({ making: false, breaks: answer.data.breaks });

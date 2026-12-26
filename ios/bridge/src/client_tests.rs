@@ -352,6 +352,7 @@ async fn the_page_is_handed_what_the_chats_tab_needs_and_the_projects_a_change_b
     .await;
     let shown = last_shown(&seen).unwrap();
     assert_eq!(shown.home_name.as_deref(), Some("Studio Mac"));
+    assert_eq!(client.home_name().as_deref(), Some("Studio Mac"));
     assert_eq!(shown.chats[0].chat_state.as_deref(), Some("needs"));
     assert_eq!(shown.chats[0].workspace.as_deref(), Some("smart-ide"));
     assert_eq!(shown.asks[0].ask_chat.as_deref(), Some("c1"));
@@ -690,6 +691,52 @@ async fn an_allow_is_not_made_while_the_computer_is_not_reached() {
     assert_eq!(client.make(&allow()), Err(NotMade::NotReached));
     let stop = serde_json::json!({ "stop": { "chat": "c1", "run": "r1" } }).to_string();
     assert_eq!(client.make(&stop), Err(NotMade::NotReached));
+}
+
+/// The page's mark of the ask `ask` as it was shown as `digest`.
+fn a_mark(ask: &str, digest: &str, mark: &serde_json::Value) -> String {
+    serde_json::json!({ "mark": {
+        "project": "p1", "item": ask, "digest": digest, "mark": mark
+    }})
+    .to_string()
+}
+
+#[tokio::test]
+async fn an_ask_shown_is_marked_seen_or_snoozed_with_no_unlock() {
+    for mark in [
+        serde_json::json!({ "seen": {} }),
+        serde_json::json!({ "snoozed": { "until": 4_600 } }),
+    ] {
+        let identity = Arc::new(home_identity());
+        let client = client(&identity);
+        let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+        let home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
+        carry(&client, &mut phone_end, connected(&client), linked).await;
+        let doing = a_mark("a1", "d1", &mark);
+        let prepared = client.make(&doing).expect("a mark is made");
+        assert!(!prepared.needs_unlock, "a mark answers nothing");
+        let step = client.send(prepared.action.clone(), None).unwrap();
+        assert!(kept_of(&step.events).is_none(), "a mark is not kept for the day");
+        let seen = carry(&client, &mut phone_end, step, |seen| acted_of(seen).is_some()).await;
+        assert_eq!(acted_of(&seen).unwrap().1.outcome, Outcome::Done {});
+        let act = home.await.unwrap();
+        let sent = serde_json::to_value(&act.doing).unwrap();
+        assert_eq!(sent, serde_json::from_str::<serde_json::Value>(&doing).unwrap());
+    }
+}
+
+#[tokio::test]
+async fn a_mark_is_made_only_of_an_ask_as_it_is_shown_while_the_computer_is_reached() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let _home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let seen = serde_json::json!({ "seen": {} });
+    assert_eq!(client.make(&a_mark("a1", "d0", &seen)), Err(NotMade::Changed));
+    assert_eq!(client.make(&a_mark("a9", "d1", &seen)), Err(NotMade::Gone));
+    let cut_off = read_then_cut_off(&identity).await;
+    assert_eq!(cut_off.make(&a_mark("a1", "d1", &seen)), Err(NotMade::NotReached));
 }
 
 #[tokio::test]

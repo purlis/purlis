@@ -81,9 +81,9 @@ pub struct Scan {
     /// Whether the commit changes the allowlist file itself, which only a commit made outside a
     /// chat may.
     pub changes_the_allowlist: bool,
-    /// **Whether the commit stages a project file whose `[sandbox]`, `[chat_env]` or
-    /// `[dispatch]` tables differ from that file in the working tree** (#1464), wherever the
-    /// project sits in the repository. A chat's `pre-commit` refuses it, as a brokered write is
+    /// **Whether the commit stages a project file whose `[sandbox]`, `[chat_env]`, `[dispatch]`,
+    /// `[policy]` or `[merge_lineage]` tables differ from that file in the working tree** (#1464,
+    /// Q308a, #10506), wherever the project sits in the repository. A chat's `pre-commit` refuses it, as a brokered write is
     /// refused ([`crate::brokered::runs_under_differs`]). **A staged or working file that cannot
     /// be read, or one staged as anything but a regular file, is refused too.** Committing the
     /// file as it stands in the working tree is not this. Like every arm of the hooks, a guard
@@ -255,9 +255,9 @@ fn is_a_project_file(name: &str) -> bool {
         .any(|file| file.eq_ignore_ascii_case(last))
 }
 
-/// **Whether the staged `name` holds other `[sandbox]`, `[chat_env]` or `[dispatch]` tables
-/// than the file in the working tree** of `repo`, or either cannot be read: [`Scan`]'s
-/// [`Scan::stages_what_a_chat_runs_under`]. It fails closed: a staged blob git does not show,
+/// **Whether the staged `name` holds other tables a chat runs under
+/// ([`crate::brokered::runs_under_differs`]) than the file in the working tree** of `repo`,
+/// or either cannot be read: [`Scan`]'s [`Scan::stages_what_a_chat_runs_under`]. It fails closed: a staged blob git does not show,
 /// a working file that is there and does not read, or a text that is not UTF-8 refuses. **So
 /// does a file staged as anything but a regular file** (a link, a submodule, a conflict's
 /// several entries), and a working file that is not one.
@@ -1911,10 +1911,11 @@ pub fn under_policy(
 }
 
 pub const RUNS_UNDER_REFUSAL: &str = "purlis: commit refused — it stages a version of the \
-     project's file (purlis.toml) whose [sandbox], [chat_env], [dispatch] or [policy] tables \
-     differ from the file in the working tree, or one purlis cannot read as a regular file. A \
-     chat never changes what chats run under, who may dispatch to whom, or which refusals run. Take it out of the commit \
-     (`git restore --staged <the file>`), or stage the file as it is. Do not use --no-verify; \
+     project's file (purlis.toml) whose [sandbox], [chat_env], [dispatch], [policy] or \
+     [merge_lineage] tables differ from the file in the working tree, or one purlis cannot read \
+     as a regular file. A chat never changes what chats run under, who may dispatch to whom, \
+     which refusals run, or how far below it a request it merges may come from. Take it out of \
+     the commit (`git restore --staged <the file>`), or stage the file as it is. Do not use --no-verify; \
      the operator has been told.\n";
 
 /// What a chat's push of a range that changes the allowlist is refused with.

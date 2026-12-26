@@ -22,7 +22,9 @@
  *
  * It is drawn from what the home sends (`home.ts`) and reaches nothing else, so it runs on
  * sample data and on the link alike. Opening a screen puts the keyboard on its heading; going
- * back puts it on the row that opened it.
+ * back puts it on the row that opened it. A row that leaves the Inbox with the keyboard on it and
+ * takes its list along, as the last ask that waited does once it is snoozed, leaves the keyboard on
+ * the Inbox's title.
  */
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { Inbox as InboxIcon, Laptop, MessagesSquare, Plus } from "lucide-react";
@@ -34,6 +36,7 @@ import { FilePage } from "./ChangesPage";
 import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
 import {
+  byMark,
   chatOf,
   keptFor,
   type Ask,
@@ -43,6 +46,8 @@ import {
   type Unlock,
 } from "./home";
 import { PhoneInbox, waitingSaid } from "./Inbox";
+import { useSnoozeClock } from "./marks";
+import { useReads, useTalkMemory } from "./memory";
 import { NewChat, startable } from "./NewChat";
 import { PhonePage, type Back } from "./Page";
 import { askerSaid, chatSaid, oneLine, projectSaid } from "./said";
@@ -122,6 +127,8 @@ export function Phone({
   start?: PhoneTab;
 }) {
   const [tab, setTab] = useState<PhoneTab>(start);
+  const memory = useTalkMemory(shown);
+  const reads = useReads(home, memory);
   const [stacks, setStacks] = useState<Record<PhoneTab, readonly Place[]>>({
     inbox: [],
     chats: [],
@@ -145,6 +152,17 @@ export function Phone({
     was.current = { tab, isOpen };
   }, [isOpen, tab]);
 
+  // The Inbox's row that has the keyboard. A list that still has rows moves it to the next one
+  // itself; one that went with the row leaves it nowhere.
+  const inboxRow = useRef<Element | null>(null);
+  useEffect(() => {
+    const row = inboxRow.current;
+    if (row === null || row.isConnected) return;
+    inboxRow.current = null;
+    const listWentToo = row.closest('[role="grid"]') !== null;
+    if (listWentToo && document.activeElement === document.body) headings.current.inbox?.focus();
+  });
+
   const setStack = (of: PhoneTab, to: (was: readonly Place[]) => readonly Place[]) =>
     setStacks((was) => ({ ...was, [of]: to(was[of]) }));
   /** Opens `to` from the tab's first screen, keeping the row it was opened from. */
@@ -166,6 +184,7 @@ export function Phone({
   };
 
   const { snapshot } = shown;
+  const now = useSnoozeClock(snapshot);
   const named = (id: string) => {
     const chat = snapshot.chats.find((one) => one.chat === id);
     return chat === undefined ? "A chat" : chatSaid(chat);
@@ -239,7 +258,8 @@ export function Phone({
             key={place.chat}
             chat={chat}
             shown={shown}
-            home={home}
+            home={reads.home}
+            memory={memory}
             unlock={unlock}
             back={back}
             tab={place.tab}
@@ -271,7 +291,8 @@ export function Phone({
         );
     }
   };
-  const asks = snapshot.asks.length;
+  const asks = byMark(snapshot, now);
+  const waits = asks.waiting.length;
   return (
     <main className="phone" data-open={isOpen || undefined}>
       <div className="phone-panes">
@@ -282,12 +303,20 @@ export function Phone({
             ref={(element) => {
               lists.current.inbox = element;
             }}
+            onFocus={(event) => {
+              inboxRow.current = event.target;
+            }}
+            onBlur={() => {
+              inboxRow.current = null;
+            }}
           >
             <PhoneInbox
               shown={shown}
+              asks={asks}
               end={computer}
               standing={<Standing shown={shown} />}
-              conversation={home.conversation}
+              conversation={reads.ahead}
+              act={home.act}
               heading={(element) => {
                 headings.current.inbox = element;
               }}
@@ -329,8 +358,8 @@ export function Phone({
                 id: "inbox",
                 label: TAB_SAID.inbox,
                 icon: <InboxIcon aria-hidden strokeWidth={1.5} />,
-                count: asks,
-                countSaid: waitingSaid(asks),
+                count: waits,
+                countSaid: waitingSaid(waits),
               },
               {
                 id: "chats",

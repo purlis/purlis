@@ -14,6 +14,7 @@ import { ChatActs } from "./ChatActs";
 import { Conversation } from "./Conversation";
 import { stateOf, stateSaid, whereSaid } from "./grouped";
 import type { Ask, ChangedFile, Chat, Home, Shown, Unlock } from "./home";
+import type { TalkMemory } from "./memory";
 import { PhonePage, type Back } from "./Page";
 import { chatSaid } from "./said";
 import { ScreenView } from "./ScreenPage";
@@ -26,6 +27,7 @@ export function ChatPage({
   chat,
   shown,
   home,
+  memory,
   unlock,
   back,
   tab,
@@ -37,6 +39,8 @@ export function ChatPage({
   chat: Chat;
   shown: Shown;
   home: Home;
+  /** What the phone keeps of the conversations it read. */
+  memory: TalkMemory;
   unlock: Unlock;
   back: Back;
   /** The tab shown: the owner's, so a screen opened from one comes back to it. */
@@ -50,10 +54,13 @@ export function ChatPage({
   const { snapshot, reached } = shown;
   const name = chatSaid(chat);
   const state = stateOf(chat);
-  const { talk, older, again, refresh } = useTalk({
+  const { talk, older, again, refresh, topRef } = useTalk({
     chat: chat.chat,
     run: chat.run,
     conversation: home.conversation,
+    follow: home.follow,
+    forgotten: shown.forgotten,
+    memory,
     // All the home says of a chat that moves when it says or does more.
     moved: JSON.stringify([chat.last, chat.line]),
     // And what moves when an ask, a message or a task of its may have ended too.
@@ -95,7 +102,7 @@ export function ChatPage({
             reached={reached}
             waiting={waiting}
             act={(...doing) =>
-              // What you sent shows at once, as the home has it.
+              // What you sent is read at once where the home does not send it by itself.
               home.act(...doing).finally(refresh)
             }
             unlock={unlock}
@@ -139,6 +146,7 @@ export function ChatPage({
                 chat={chat}
                 shown={shown}
                 talk={talk}
+                topRef={topRef}
                 onOlder={older}
                 onAgain={again}
                 onChat={onChat}

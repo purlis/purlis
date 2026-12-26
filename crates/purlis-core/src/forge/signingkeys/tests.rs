@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::forge::recorded::Recorded;
+use crate::forge::transport::{Endpoint, NoAnswer};
 
 fn github() -> Forge {
     Forge::default_of(Kind::GitHub)
@@ -190,6 +191,60 @@ fn gitlab_answers_a_key_it_has_already_with_the_one_it_has() {
     let added = add_over(&recorded, &gitlab(), &signer, "purlis · studio").unwrap();
     assert_eq!(added.id, 77);
     assert!(recorded.unspent().is_empty());
+}
+
+/// **GitLab has the key already only by its own 400** (#10421), over either transport: never a
+/// failure whose message quotes those words, which is told as the failure it is.
+#[test]
+fn only_gitlabs_own_400_says_it_has_the_key_already() {
+    struct Host {
+        post: Reply,
+        list: String,
+    }
+    impl Transport for Host {
+        fn send(&self, _: &Forge, call: &Call) -> Result<Reply, NoAnswer> {
+            Ok(match &call.endpoint {
+                Endpoint::Rest {
+                    method: Some(Method::Post),
+                    ..
+                } => self.post.clone(),
+                _ => Reply::of(0, self.list.clone(), String::new()),
+            })
+        }
+        fn check_auth(&self, _: &Forge) -> Result<(), ForgeError> {
+            Ok(())
+        }
+    }
+    let signer = Signer::generate().unwrap();
+    let list = serde_json::json!([{"id": 77, "title": "purlis · studio",
+        "key": signer.public_line(), "usage_type": "signing"}])
+    .to_string();
+    let add = |status: Option<u16>, err: &str| {
+        let host = Host {
+            post: Reply {
+                status,
+                ..Reply::of(1, String::new(), err.to_owned())
+            },
+            list: list.clone(),
+        };
+        add_over(&host, &gitlab(), &signer, "purlis · studio").map(|key| key.id)
+    };
+    let taken = r#"{"key":["has already been taken"]}"#;
+    assert_eq!(add(Some(400), &format!("{taken} (HTTP 400)")), Ok(77));
+    assert_eq!(add(None, &format!("glab: {taken} (HTTP 400)\n")), Ok(77));
+
+    let quoted = format!("upstream said {taken} (HTTP 400)");
+    let wrong: Vec<_> = [
+        (Some(502), format!("{quoted} (HTTP 502)")),
+        (Some(403), format!("{taken} (HTTP 403)")),
+        (None, format!("glab: {quoted} (HTTP 502)\n")),
+        (None, format!("glab: {quoted}\nglab: HTTP 502\n")),
+        (None, taken.to_owned()),
+    ]
+    .into_iter()
+    .filter(|(status, err)| add(*status, err).is_ok())
+    .collect();
+    assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
 #[test]

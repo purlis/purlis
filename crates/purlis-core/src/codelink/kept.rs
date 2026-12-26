@@ -115,8 +115,11 @@ pub enum Found {
 }
 
 /// The kept bundles in one folder.
+#[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+    /// The most bytes they take together.
+    most: u64,
 }
 
 fn seconds(now: SystemTime) -> u64 {
@@ -137,7 +140,16 @@ fn private(path: &Path) -> std::io::Result<()> {
 
 impl Store {
     pub fn at(root: PathBuf) -> Store {
-        Store { root }
+        Store {
+            root,
+            most: MOST_BYTES,
+        }
+    }
+
+    /// This store, keeping at most `most` bytes: a test's own bound.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn at_most(self, most: u64) -> Store {
+        Store { most, ..self }
     }
 
     fn bundle(&self, name: &str) -> PathBuf {
@@ -183,8 +195,14 @@ impl Store {
         Found::Stale(record.send_id)
     }
 
+    /// Whether a bundle of `whose` is kept now.
+    pub fn keeps(&self, whose: For<'_>) -> bool {
+        let name = whose.name();
+        self.record(&name).is_some() && self.bundle(&name).is_file()
+    }
+
     /// **Keeps `bundle` as `whose`'s**, under `send_id`, the oldest others going until all are
-    /// within [`MOST_BYTES`]. One larger than that is not kept.
+    /// within the most bytes this store keeps ([`MOST_BYTES`]). One larger than that is not kept.
     pub fn keep(
         &self,
         whose: For<'_>,
@@ -196,11 +214,11 @@ impl Store {
         let name = whose.name();
         self.remove(&name);
         let bytes = std::fs::metadata(bundle)?.len();
-        if bytes > MOST_BYTES {
+        if bytes > self.most {
             return Ok(());
         }
         private(&self.root)?;
-        self.make_room(MOST_BYTES - bytes);
+        self.make_room(self.most - bytes);
         std::fs::copy(bundle, self.bundle(&name))?;
         let record = Record {
             send_id: send_id.to_owned(),

@@ -67,7 +67,7 @@ pub enum ChatEvent {
     /// The chat's open skill run changed (`chat-skill-run` before, SK-3).
     SkillRun(ChatSkillRun),
     /// The chat's Stuck? or work left behind changed (#6014).
-    Noticed(crate::stuck::ChatNoticed),
+    Noticed(Box<crate::stuck::ChatNoticed>),
 }
 
 impl ChatEvent {

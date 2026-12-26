@@ -125,10 +125,10 @@ pub enum PoolCommand {
     /// Take a profile off a pool: its runner forgets it first, and its sign-in there with it, and
     /// then the pool leaves it out.
     ///
-    /// This is what Pool setup's Sign-ins button does to a profile you untick. Only the running
+    /// This is what Remove does to a profile on the pool's Profiles tab, in Settings. Only the running
     /// purlis window can reach the runner, so you confirm it there, against the code this prints,
     /// and with no window it refuses. A pool that names no profiles yet keeps your project's
-    /// default: take that off in Pool setup.
+    /// default: take that off there.
     RemoveProfile {
         /// The pool's name.
         pool: String,
@@ -540,7 +540,7 @@ fn status_in_a_chat(name: &str) -> Result<purlis_core::poolstatus::Standing, Str
         A_STATUS_IS_SAID_WITHIN,
     );
     let no_answer = "the app that started this chat did not say where the pool stands, so \
-                     nothing is shown. Pool setup in the window shows it.";
+                     nothing is shown. Settings › Pools in the window shows it.";
     match asked {
         Ok(Ok(Answer::PoolStatus(standing))) => (*standing).checked().ok_or_else(|| {
             "the app answered for no pool, so nothing is shown: update purlis.".to_owned()
@@ -579,8 +579,8 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
                 .ok_or_else(|| purlis_core::poolstatus::NOT_A_POOL_NAME.to_owned())
         }
         Answered::NoAnswer => Err(
-            "the purlis window did not say in time where the pool stands. Pool setup in the \
-             window shows it."
+            "the purlis window did not say in time where the pool stands. Settings › Pools in \
+             the window shows it."
                 .to_owned(),
         ),
     }
@@ -592,7 +592,7 @@ fn status_from_the_window(name: &str) -> Result<purlis_core::poolstatus::Standin
     runners::usable_pool_name(name)?;
     Err(
         "only the purlis window keeps a pool's link, and this command cannot reach it on this \
-         system. Pool setup in the window shows it."
+         system. Settings › Pools in the window shows it."
             .to_owned(),
     )
 }
@@ -802,6 +802,11 @@ fn added_native(config: &std::path::Path, asked: &poolsetup::native::Native) -> 
         "Pool {} is added: purlis is installed on that machine, and chats run there.",
         asked.name
     ));
+    let kept = purlis_core::runners::host_runner_for(config, asked.name.trim())
+        .map_err(|why| why.to_string())?;
+    if let Some(off) = kept.and_then(|(_, kept)| kept.rules_off()) {
+        println!("{off}");
+    }
     Ok(0)
 }
 

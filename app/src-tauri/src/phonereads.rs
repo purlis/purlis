@@ -26,11 +26,10 @@
 //! - **A read of its terminal's history** ([`read`], ADR 0139 §2, #9918), masked together with the
 //!   screen and then cut into pages (`phonescreens`, which shows a phone the screen itself).
 //!
-//! **Nothing is sent where purlis is in doubt.** What a chat said or changed is shown only of a
-//! chat whose every secret came to it through this process (`forphone::may_read`), and only in
-//! the run the phone saw: a finished chat of any other shows no line of what it said, and a read
-//! of one, a text the masks cannot be sure of, and a change outside a branch of the chat's own
-//! each answer *open it on your computer*. A read larger than a frame carries, or slower to make
+//! **What is in doubt is not sent.** Every chat is read (`forphone::may_read`), and only in the run
+//! the phone saw, but a shell tab, of whose words nothing is told ([`is_read`]). A line the masks
+//! cannot be sure of is hidden by itself, and a text whose doubt has no lines to be kept to, and a
+//! change outside a branch of the chat's own, each answer *open it on your computer*. A read larger than a frame carries, or slower to make
 //! than a phone waits, answers *too large*.
 
 use std::collections::HashMap;
@@ -39,7 +38,7 @@ use std::time::{Duration, Instant};
 
 use purlis_core::dispatched::turns;
 use purlis_core::inboxupdates::Store;
-use purlis_core::secrets::forphone::{self, HowItRuns};
+use purlis_core::secrets::forphone;
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::phones::{
     AskSeen, AskSnoozed, CHAT_STATES, ChatAbout, ChatFinished, ChatNamed, MOST_READ_BYTES,
@@ -60,6 +59,10 @@ const MOST_SIDE_BYTES: usize = 1 << 20;
 /// How long a read of changes is made for before it is answered as too large: well inside what
 /// the host waits for it.
 const MOST_READ_TIME: Duration = Duration::from_secs(10);
+
+/// The most time the lines of a project's chats a list shows are masked in, all together: one there
+/// was no time for is a mask alone, until the next time the list is told.
+const MOST_LIST_TIME: Duration = Duration::from_secs(5);
 
 /// The lines of what did not change sent on each side of a hunk.
 const CONTEXT: usize = 3;
@@ -146,40 +149,14 @@ pub fn phone_chat_states(
 /// One open chat that waits for the person, and what it said last.
 struct Waiting {
     chat: u32,
-    how: Option<HowItRuns>,
     said: String,
-    /// What it said was heard by this process since the chat's start: not words of an earlier
-    /// run, or of an earlier process that the session host handed back.
-    said_in_this_run: bool,
 }
 
 /// **What a phone's screens show of the project `held`**, at `now`, in seconds since 1970.
 pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSummary {
     let chats = held.chats();
     let open = chats.open_now();
-    let waiting = open
-        .iter()
-        .filter(|one| one.harness.is_some())
-        .filter_map(|one| {
-            let glance = held.board().glance(one.session);
-            if glance.in_its_turn() || glance.asking {
-                return None;
-            }
-            // Read before the ledger is taken, so no lock of the chats is taken under it.
-            let how = chats.how_it_runs_for_a_phone(one.session);
-            let since = chats.started_here_at(one.session);
-            let mut ledger = held.tasks().ledger();
-            let said_in_this_run =
-                since.is_some_and(|since| ledger.last_said_since(one.session, since).is_some());
-            Some(Waiting {
-                chat: one.session,
-                how,
-                said: ledger.last_said(one.session)?.to_owned(),
-                said_in_this_run,
-            })
-        })
-        .collect();
-    let finished = finished(waiting, first_seen, now);
+    let finished = finished(waiting_of(held, &open), first_seen, now);
     let about = told_about(held, &open);
     let (quiet, away_since) = crate::asknotify::quiet_and_away();
     let (snoozed, seen) = marks_in(Store::here().as_ref(), held.root(), now);
@@ -201,43 +178,63 @@ pub(crate) fn summary(held: &Held, first_seen: &FirstSeen, now: u64) -> PhoneSum
     }
 }
 
+/// Those of `open` that a phone reads ([`is_read`]), said something and wait for the person with
+/// nothing asked.
+fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
+    open.iter()
+        .filter(|one| is_read(held.chats(), one.session))
+        .filter_map(|one| {
+            let glance = held.board().glance(one.session);
+            if glance.in_its_turn() || glance.asking {
+                return None;
+            }
+            Some(Waiting {
+                chat: one.session,
+                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
+            })
+        })
+        .collect()
+}
+
 /// **What a phone's Chats tab is told of each of `open`** (#10098), in their order.
-fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
+pub(crate) fn told_about(held: &Held, open: &[crate::chats::Open]) -> Vec<ChatAbout> {
     let chats = held.chats();
-    open.iter().map(|one| about(held, chats, one)).collect()
+    let until = Instant::now() + MOST_LIST_TIME;
+    open.iter()
+        .map(|one| about(held, chats, one, until))
+        .collect()
 }
 
 /// **What a phone's Chats tab shows of the open chat `one` of `held`** (#10098). What is the
-/// plane's own is given for every chat, each name masked; what the chat said or the branch it
-/// changed only where a phone may read the chat ([`may_show`]), and its line only where it said
-/// it in this run, as a finished chat's line is.
-fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> ChatAbout {
+/// plane's own is given for every chat, each name masked, and so are its branch and the first line
+/// of what it said last, masked by `until`, for a chat a harness runs.
+fn about(
+    held: &Held,
+    chats: &crate::chats::Chats,
+    one: &crate::chats::Open,
+    until: Instant,
+) -> ChatAbout {
     let workspace_name = one
         .workspace
         .as_deref()
         .and_then(forphone::masked_for_a_phone);
-    let readable = may_show(chats.how_it_runs_for_a_phone(one.session).as_ref());
-    let shown = held.shown_for_phones().of(one.session);
-    // Read before the ledger is taken, so no lock of the chats is taken under it.
-    let since = chats.started_here_at(one.session);
-    let cwd = chats.chat_at(one.session).and_then(|at| at.cwd);
-    let line = if readable && one.harness.is_some() {
-        let mut ledger = held.tasks().ledger();
-        let said_in_this_run =
-            since.is_some_and(|since| ledger.last_said_since(one.session, since).is_some());
-        said_in_this_run
-            .then(|| ledger.last_said(one.session).and_then(first_line_masked))
-            .flatten()
-    } else {
-        None
-    };
-    let branch = if readable {
-        cwd.and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
-            .and_then(|place| place.piece)
-            .and_then(|piece| forphone::masked_for_a_phone(&piece))
-    } else {
-        None
-    };
+    let shown = as_the_board_has_it(held, one.session, held.shown_for_phones().of(one.session));
+    let read = is_read(chats, one.session);
+    let cwd = read
+        .then(|| chats.chat_at(one.session))
+        .flatten()
+        .and_then(|at| at.cwd);
+    // The ledger is let go of before what it held is masked.
+    let said = read
+        .then(|| {
+            let mut ledger = held.tasks().ledger();
+            ledger.last_said(one.session).map(str::to_owned)
+        })
+        .flatten();
+    let branch = cwd
+        .and_then(|cwd| purlis_core::files::turns::place_of(held.root(), &cwd))
+        .and_then(|place| place.piece)
+        .and_then(|piece| forphone::masked_for_a_phone(&piece));
     ChatAbout {
         chat: one.session,
         // Its filed name, only where masking leaves it whole: a name a phone starts a chat in.
@@ -256,7 +253,9 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         // every chat, as its board's state is.
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
-        line,
+        line: said
+            .as_deref()
+            .and_then(|said| first_line_masked(said, until)),
         persona: one
             .persona
             .as_deref()
@@ -266,6 +265,29 @@ fn about(held: &Held, chats: &crate::chats::Chats, one: &crate::chats::Open) -> 
         // Not known without reading the branch's whole change, which no summary does, and the
         // window keeps no count of it (#10130).
         changed: None,
+    }
+}
+
+/// **`shown`, what the window's page last told of chat `chat`, unless the board has moved on
+/// since**: a page that is hidden or asleep tells its states late, and a phone's message is judged
+/// by the board ([`crate::dispatched::from_a_phone`]). A chat told as one at rest whose turn runs
+/// now, and that does not wait for the person through it, is working, from a time nobody told.
+/// Which state a chat at work wears besides stays the page's to say.
+fn as_the_board_has_it(
+    held: &Held,
+    chat: u32,
+    shown: Option<(&'static str, Option<u64>)>,
+) -> Option<(&'static str, Option<u64>)> {
+    let (state, _) = shown?;
+    if !matches!(state, "needs" | "idle" | "ended") {
+        return shown;
+    }
+    let board = held.hooks().board();
+    let runs = board.state(chat) == purlis_core::state::State::Running;
+    if runs && !board.needs_you().contains(&chat) {
+        Some(("working", None))
+    } else {
+        shown
     }
 }
 
@@ -420,8 +442,8 @@ fn mark_in(
 }
 
 /// **The names a phone is shown of the chats `open`**, each given as its number and the name the
-/// window shows it under: of every open chat, masked as a read is, whether or not a phone may read
-/// the chat. A chat's name is the person's label or purlis's own default, never the chat's words.
+/// window shows it under: of every open chat, masked as a read is. A chat's name is the person's
+/// label or purlis's own default, never the chat's words.
 /// One that cannot be masked is left out.
 fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed> {
     open.into_iter()
@@ -434,18 +456,18 @@ fn named(open: impl IntoIterator<Item = (u32, Option<String>)>) -> Vec<ChatNamed
         .collect()
 }
 
-/// Whether a phone may be shown what the chat that runs as `how` said or changed, in its own run.
-pub(crate) fn may_show(how: Option<&HowItRuns>) -> bool {
-    how.is_some_and(|how| {
-        how.run
-            .as_deref()
-            .is_some_and(|run| forphone::may_read(how, run))
-    })
-}
-
-/// **The finished chats of `waiting`, newest first**: each with the first line of what it said
-/// where a phone may be shown it, and none of it where not.
+/// **The finished chats of `waiting`, newest first**: each with the first line of what it said,
+/// masked.
 fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<ChatFinished> {
+    // Masked before anything is held.
+    let until = Instant::now() + MOST_LIST_TIME;
+    let waiting: Vec<(Waiting, Option<String>)> = waiting
+        .into_iter()
+        .map(|one| {
+            let says = first_line_masked(&one.said, until);
+            (one, says)
+        })
+        .collect();
     let mut seen = first_seen
         .0
         .lock()
@@ -453,15 +475,10 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
     let mut still = HashMap::new();
     let mut finished: Vec<ChatFinished> = waiting
         .into_iter()
-        .map(|one| {
+        .map(|(one, says)| {
             let at = match seen.get(&one.chat) {
                 Some((was, at)) if *was == one.said => *at,
                 _ => now,
-            };
-            let says = if one.said_in_this_run && may_show(one.how.as_ref()) {
-                first_line_masked(&one.said)
-            } else {
-                None
             };
             still.insert(one.chat, (one.said, at));
             ChatFinished {
@@ -476,10 +493,13 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
     finished
 }
 
-/// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: none where it cannot be
-/// masked.
-fn first_line_masked(said: &str) -> Option<String> {
-    let masked = forphone::masked_for_a_phone(said)?;
+/// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: a mask alone where that line is in
+/// doubt, or all of `said` is, or `until` passes first. None where it says nothing.
+fn first_line_masked(said: &str, until: Instant) -> Option<String> {
+    let first = said.lines().any(|line| !line.trim().is_empty());
+    let Some(masked) = forphone::masked_by_line_for_a_phone(said, Some(until)) else {
+        return first.then(|| forphone::MASK.to_owned());
+    };
     let line = masked.lines().find(|line| !line.trim().is_empty())?.trim();
     let mut end = line.len().min(MOST_SAYS_BYTES);
     while !line.is_char_boundary(end) {
@@ -497,14 +517,19 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if !held.is_the_chat_a_phone_saw(read.chat, &read.program) {
         return PhoneRead::Gone {};
     }
-    let how = held.chats().how_it_runs_for_a_phone(read.chat);
-    if let Some(not_read) = not_read(how.as_ref(), &read.run) {
+    read_of_the_chat(held, read)
+}
+
+/// [`read`], once the chat is known to be the one the phone saw.
+fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
+    if let Some(not_read) = not_read(held.chats(), read.chat, &read.run) {
         return not_read;
     }
+    let until = Instant::now() + MOST_READ_TIME;
     let shown = match read.what {
-        PhoneReads::Report => report(held, read.chat),
-        PhoneReads::Changes => changes(held, read.chat, Instant::now() + MOST_READ_TIME),
-        PhoneReads::Conversation => conversation(held, read.chat, &read.run, read.page),
+        PhoneReads::Report => report(held, read.chat, until),
+        PhoneReads::Changes => changes(held, read.chat, until),
+        PhoneReads::Conversation => Some(conversation(held, read.chat, &read.run, read.page)),
         PhoneReads::History => crate::phonescreens::history(
             &crate::phonescreens::OfAChat {
                 held: held.weak(),
@@ -513,6 +538,7 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
                 run: &read.run,
             },
             read.page,
+            until,
         ),
     };
     match shown {
@@ -522,50 +548,67 @@ pub(crate) fn read(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     }
 }
 
-/// **Why nothing of the chat that runs as `how` is read in the run `run`**, whatever was asked for:
-/// none where it may be ([`forphone::may_read`]).
-pub(crate) fn not_read(how: Option<&HowItRuns>, run: &str) -> Option<PhoneRead> {
-    let how = match how {
-        Some(how) if how.run.as_deref() == Some(run) => how,
-        _ => return Some(PhoneRead::Gone {}),
-    };
-    (!forphone::may_read(how, run)).then_some(PhoneRead::OpenOnYourComputer {})
+/// **Whether a phone reads chat `chat` at all**: where a harness runs in it. A shell tab's words are
+/// told to no phone, by a read, a screen or a summary alike (ADR 0139 §2).
+fn is_read(chats: &crate::chats::Chats, chat: u32) -> bool {
+    chats.harness(chat).is_some()
 }
 
-/// **The page `page` of what this process heard of chat `chat` in its run `run`**: none where it
-/// heard nothing of that run, as an empty conversation would say the chat did nothing.
-fn conversation(held: &Held, chat: u32, run: &str, page: Option<PhonePage>) -> Option<PhoneRead> {
+/// **Why nothing of chat `chat` is read in the run `run`**, whatever was asked for: it is in another
+/// run now ([`forphone::may_read`]), or it is one no phone reads ([`is_read`]).
+pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Option<PhoneRead> {
+    if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
+        return Some(PhoneRead::Gone {});
+    }
+    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer {})
+}
+
+/// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
+/// is the conversation from its start: not where the chat was resumed or taken back, whose earlier
+/// messages are only on the computer. With no entries where nothing was heard yet.
+fn conversation(held: &Held, chat: u32, run: &str, page: Option<PhonePage>) -> PhoneRead {
     let page = match page {
         None => turns::Page::Newest,
         Some(PhonePage::Before(id)) => turns::Page::Before(id),
         Some(PhonePage::After(id)) => turns::Page::After(id),
     };
     // The ledger is let go of at the end of this line: the page is masked after it.
-    let taken = held.tasks().ledger().read_turns(chat, run, page)?;
-    let read = taken.masked();
-    Some(PhoneRead::Conversation {
+    let taken = held.tasks().ledger().read_turns(chat, run, page);
+    let began_here = held.chats().began_its_conversation_here(chat);
+    let Some(read) = taken.map(turns::Taken::masked) else {
+        return PhoneRead::Conversation {
+            entries: Vec::new(),
+            earlier: None,
+            from_start: began_here,
+            cursor: None,
+        };
+    };
+    PhoneRead::Conversation {
+        cursor: Some(crate::phonefollows::cursor_told(&read.cursor)),
         entries: read.entries.into_iter().map(entry).collect(),
         earlier: read.earlier,
-        from_start: read.from_start,
-    })
+        from_start: began_here && read.from_start,
+    }
 }
 
 /// One entry of a turn record, already masked, as the session protocol says it.
-fn entry(entry: turns::Entry) -> PhoneEntry {
+pub(crate) fn entry(entry: turns::Entry) -> PhoneEntry {
     PhoneEntry {
         id: entry.id,
-        at: entry.at,
+        at: entry.at / 1000,
+        at_ms: Some(entry.at),
         turn: (entry.turn > 0).then_some(entry.turn),
         kind: match entry.kind {
             turns::Kind::Sent {
                 text,
                 by,
-                act,
+                action,
                 state,
             } => PhoneEntryKind::Sent {
                 text,
                 from_a_phone: by == turns::SentBy::Phone,
-                act,
+                act: None,
+                action,
                 delivered: state == turns::Delivery::Delivered,
             },
             turns::Kind::Asked { text } => PhoneEntryKind::Asked { text },
@@ -598,26 +641,20 @@ fn fits(read: &PhoneRead) -> bool {
     serde_json::to_string(read).is_ok_and(|json| json.len() <= MOST_READ_BYTES)
 }
 
-/// What chat `chat` said last, where this process heard it since the chat's start: none where it
-/// has said nothing yet, and an answer of none where what it said last is an earlier run's.
-fn report(held: &Held, chat: u32) -> Option<PhoneRead> {
-    let since = held.chats().started_here_at(chat)?;
-    let mut ledger = held.tasks().ledger();
-    let said = ledger.last_said_since(chat, since).map(str::to_owned);
-    if said.is_none() && ledger.last_said(chat).is_some() {
-        return None;
-    }
-    drop(ledger);
+/// What chat `chat` said last, in this run or in an earlier one it goes on from: none where it has
+/// said nothing yet. Not shown where it is not masked by `until`.
+fn report(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
+    let said = held.tasks().ledger().last_said(chat).map(str::to_owned);
     Some(PhoneRead::Report {
         text: match said {
-            Some(said) => Some(forphone::masked_for_a_phone(&said)?),
+            Some(said) => Some(forphone::masked_by_line_for_a_phone(&said, Some(until))?),
             None => None,
         },
     })
 }
 
 /// What chat `chat`'s branch of its own changed against the branch it was cut from, made by
-/// `until`: none where it works in no branch of its own, or anything of it cannot be masked.
+/// `until`: none where it works in no branch of its own, or its changes cannot be read.
 fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
     let cwd = held.chats().chat_at(chat)?.cwd?;
     let place = purlis_core::files::turns::place_of(held.root(), &cwd)?;
@@ -628,7 +665,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
         return Some(PhoneRead::TooLarge {});
     }
     let base = match status.base {
-        Some(base) => forphone::masked_for_a_phone(&base)?,
+        Some(base) => name_masked(&base, until),
         None => String::new(),
     };
     changes_for_a_phone(base, status.changes, until, |path| {
@@ -638,7 +675,7 @@ fn changes(held: &Held, chat: u32, until: Instant) -> Option<PhoneRead> {
 }
 
 /// `changes` against `base`, already masked, each with what `diff_of` says changed in the file at
-/// its path, made by `until`: none where anything of them cannot be read or masked. The time is
+/// its path, made by `until`: none where anything of them cannot be read. The time is
 /// looked at inside each file too, as masking a long one takes a while.
 fn changes_for_a_phone(
     base: String,
@@ -653,15 +690,12 @@ fn changes_for_a_phone(
             return Some(PhoneRead::TooLarge {});
         }
         let Some(diff) = diff_for_a_phone(diff_of(&change.path)?, until) else {
-            return (Instant::now() >= until).then_some(PhoneRead::TooLarge {});
+            return Some(PhoneRead::TooLarge {});
         };
         let mut file = PhoneFileChanged {
-            path: forphone::masked_for_a_phone(&change.path)?,
+            path: name_masked(&change.path, until),
             mark: mark_word(change.mark).to_owned(),
-            from: match change.from {
-                Some(from) => Some(forphone::masked_for_a_phone(&from)?),
-                None => None,
-            },
+            from: change.from.as_deref().map(|from| name_masked(from, until)),
             diff,
         };
         let mut bytes = json_bytes(&file);
@@ -682,13 +716,30 @@ fn changes_for_a_phone(
     Some(PhoneRead::Changes { base, files })
 }
 
+/// `name`, a branch's or a file's, masked: a mask alone where it is in doubt, or not masked by
+/// `until`.
+fn name_masked(name: &str, until: Instant) -> String {
+    forphone::masked_by_line_for_a_phone(name, Some(until))
+        .unwrap_or_else(|| forphone::MASK.to_owned())
+}
+
+/// The lines of `side`, masked: each a mask alone where the doubt is about no line more than another.
+/// None where `until` passes first.
+fn lines_masked(side: &str, until: Instant) -> Option<Vec<String>> {
+    match forphone::masked_by_line_for_a_phone(side, Some(until)) {
+        Some(masked) => Some(masked.lines().map(str::to_owned).collect()),
+        None if Instant::now() >= until => None,
+        None => Some(vec![forphone::MASK.to_owned(); side.lines().count()]),
+    }
+}
+
 /// The bytes of `file` as JSON.
 fn json_bytes(file: &PhoneFileChanged) -> usize {
     serde_json::to_string(file).map_or(usize::MAX, |json| json.len())
 }
 
-/// One file's change, its hunks masked with a few lines around each: none where a side cannot be
-/// masked, or not by `until`.
+/// One file's change, its hunks masked with a few lines around each: none where that was not made by
+/// `until`.
 fn diff_for_a_phone(diff: FileDiff, until: Instant) -> Option<PhoneDiff> {
     Some(match diff {
         FileDiff::Text { base, head, hunks } => {
@@ -698,13 +749,13 @@ fn diff_for_a_phone(diff: FileDiff, until: Instant) -> Option<PhoneDiff> {
                     bytes: u32::try_from(bytes).unwrap_or(u32::MAX),
                 });
             }
-            // Each side masked whole, so a stretch the masks find over several lines withholds
-            // it, though the lines sent hold only a part of it. A mask never takes a line's end,
-            // so each line stands where it stood.
-            let base = forphone::masked_for_a_phone_by(&base, until)?;
-            let head = forphone::masked_for_a_phone_by(&head, until)?;
-            let base: Vec<&str> = base.lines().collect();
-            let head: Vec<&str> = head.lines().collect();
+            // Each side masked whole, so a stretch the masks find over several lines hides each
+            // of them, though the lines sent hold only a part of it. A mask never takes a line's
+            // end, so each line stands where it stood.
+            let base = lines_masked(&base, until)?;
+            let head = lines_masked(&head, until)?;
+            let base: Vec<&str> = base.iter().map(String::as_str).collect();
+            let head: Vec<&str> = head.iter().map(String::as_str).collect();
             PhoneDiff::Text {
                 base_lines: u32::try_from(base.len()).unwrap_or(u32::MAX),
                 head_lines: u32::try_from(head.len()).unwrap_or(u32::MAX),
@@ -1002,7 +1053,6 @@ mod tests {
         );
     }
 
-    /// A chat this process started whole in a sandbox of its own, in the run `R1`.
     /// A project with two chats in its workspace `alpha`: the first as `steward`, and a task it
     /// started working in a branch folder of its own.
     fn two_chats() -> (tempfile::TempDir, std::sync::Arc<Held>, u32, u32) {
@@ -1080,20 +1130,25 @@ mod tests {
     }
 
     #[test]
-    fn a_chat_a_phone_may_not_read_has_no_line_or_branch_told() {
+    fn a_chat_outside_a_sandbox_that_went_on_from_an_earlier_run_has_its_line_told() {
         let (_dir, held, _lead, task) = two_chats();
-        assert!(
-            !may_show(held.chats().how_it_runs_for_a_phone(task).as_ref()),
-            "a program purlis started no secret through is not read"
-        );
+        held.chats()
+            .runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
+        // As a chat resumed or taken back keeps what it said: with nothing of when it was heard.
+        held.tasks()
+            .ledger()
+            .said_again(task, vec!["Checked: 3 errors.\nMore.".to_owned()]);
 
         let about = told_about(&held, &held.chats().open_now());
 
-        let task = about
-            .iter()
-            .find(|one| one.chat == task)
-            .expect("the task is told");
-        assert_eq!((&task.line, &task.branch), (&None, &None));
+        let told = about.iter().find(|one| one.chat == task).expect("told");
+        assert_eq!(told.line.as_deref(), Some("Checked: 3 errors."));
+        assert_eq!(
+            report(&held, task, in_a_while()),
+            Some(PhoneRead::Report {
+                text: Some("Checked: 3 errors.\nMore.".to_owned())
+            })
+        );
     }
 
     #[test]
@@ -1140,42 +1195,193 @@ mod tests {
         assert_eq!((&lead.chat_state, lead.last), (&None, None));
     }
 
-    fn readable() -> HowItRuns {
-        HowItRuns {
-            started_by_this_process: true,
-            resumes_an_earlier_conversation: false,
-            composed_by_its_host: false,
-            sandboxed: true,
-            whole: true,
-            vaults_kept_out: true,
-            run: Some("R1".into()),
-        }
+    /// A time no test reaches.
+    fn in_a_while() -> Instant {
+        Instant::now() + Duration::from_secs(600)
     }
 
     #[test]
-    fn whatever_is_asked_nothing_is_read_of_a_chat_a_phone_may_not_read() {
-        assert_eq!(not_read(Some(&readable()), "R1"), None);
-        assert_eq!(
-            not_read(Some(&readable()), "R0"),
-            Some(PhoneRead::Gone {}),
-            "another run than the phone saw"
-        );
-        assert_eq!(not_read(None, "R1"), Some(PhoneRead::Gone {}));
-        let resumed = HowItRuns {
-            resumes_an_earlier_conversation: true,
-            ..readable()
-        };
-        let unconfined = HowItRuns {
-            sandboxed: false,
-            ..readable()
-        };
-        for how in [resumed, unconfined] {
-            assert_eq!(
-                not_read(Some(&how), "R1"),
-                Some(PhoneRead::OpenOnYourComputer {}),
-                "{how:?}"
-            );
+    fn what_is_not_masked_by_its_time_is_not_shown() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "All done.");
+        let now = Instant::now();
+        assert_eq!(first_line_masked("All done.", now).as_deref(), Some("***"));
+        assert_eq!(name_masked("fix-the-test", now), "***");
+        assert_eq!(report(&held, lead, now), None);
+        assert!(report(&held, lead, in_a_while()).is_some());
+    }
+
+    /// What a phone reads of chat `chat` in the run it is in. These chats run under no session host,
+    /// so they have no id a phone would name them by.
+    fn reads(held: &Held, chat: u32, what: PhoneReads) -> PhoneRead {
+        read_of_the_chat(
+            held,
+            &ReadForAPhone {
+                question: 1,
+                project: "01J9PRJCT00000000000000000".into(),
+                chat,
+                program: String::new(),
+                run: held.chats().run_of(chat).expect("a run"),
+                by: "phone:01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
+                what,
+                page: None,
+            },
+        )
+    }
+
+    /// Chat `chat` runs Claude Code and answered `text` in the run it is in.
+    fn answered(held: &Held, chat: u32, text: &str) {
+        held.chats()
+            .runs_a_harness_for_tests(chat, purlis_core::harness::Harness::ClaudeCode);
+        let run = held.chats().run_of(chat).expect("a run");
+        let kind = turns::Kind::Answered { text: text.into() };
+        held.tasks()
+            .ledger()
+            .keep_turns(|record| record.keep(chat, &run, 1, turns::Masked::of(kind)));
+        held.tasks()
+            .ledger()
+            .said_again(chat, vec![text.to_owned()]);
+    }
+
+    /// The answers of the conversation a phone reads of chat `chat`, and whether it is told that
+    /// they are all of it.
+    fn conversation_read(held: &Held, chat: u32) -> (Vec<String>, bool) {
+        match reads(held, chat, PhoneReads::Conversation) {
+            PhoneRead::Conversation {
+                entries,
+                from_start,
+                ..
+            } => {
+                let answers = entries.into_iter().map(|one| match one.kind {
+                    PhoneEntryKind::Answered { text } => text,
+                    other => panic!("an answer, not {other:?}"),
+                });
+                (answers.collect(), from_start)
+            }
+            other => panic!("no conversation: {other:?}"),
         }
+    }
+
+    /// As a Claude Code chat runs on macOS: its sandbox holds the commands it runs, and not its
+    /// own process.
+    #[test]
+    fn the_conversation_of_a_claude_code_chat_whose_sandbox_holds_its_commands_alone_is_read() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let confines = purlis_core::sandbox::Confines::default();
+        assert!(!confines.whole);
+        held.chats().runs_so_for_tests(lead, false, Some(confines));
+
+        let (answers, from_start) = conversation_read(&held, lead);
+
+        assert_eq!(answers, ["The build is fixed."]);
+        assert!(from_start, "that is all of it");
+    }
+
+    #[test]
+    fn a_resumed_chat_is_read_and_says_that_its_earlier_messages_are_elsewhere() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "Picked up where it was.");
+        held.chats().runs_so_for_tests(lead, true, None);
+
+        assert_eq!(
+            conversation_read(&held, lead),
+            (vec!["Picked up where it was.".to_owned()], false)
+        );
+        assert_eq!(
+            reads(&held, lead, PhoneReads::Report),
+            PhoneRead::Report {
+                text: Some("Picked up where it was.".to_owned())
+            }
+        );
+    }
+
+    #[test]
+    fn a_shell_tab_has_neither_its_branch_nor_a_line_told_nor_is_it_finished() {
+        let (_dir, held, _lead, task) = two_chats();
+        held.tasks()
+            .ledger()
+            .said_again(task, vec!["Said before.".to_owned()]);
+        let told = || {
+            let about = told_about(&held, &held.chats().open_now());
+            let one = about.into_iter().find(|one| one.chat == task);
+            let one = one.expect("the tab is told of");
+            (one.branch, one.line)
+        };
+        let finished = || {
+            let waiting = waiting_of(&held, &held.chats().open_now());
+            waiting.iter().any(|one| one.chat == task)
+        };
+
+        assert_eq!(told(), (None, None));
+        assert!(!finished());
+        assert_eq!(
+            reads(&held, task, PhoneReads::Report),
+            PhoneRead::OpenOnYourComputer {}
+        );
+
+        // The same of a chat a harness runs is told.
+        held.chats()
+            .runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
+        assert_eq!(
+            told(),
+            (
+                Some("fix-the-test".to_owned()),
+                Some("Said before.".to_owned())
+            )
+        );
+        assert!(finished());
+    }
+
+    #[test]
+    fn a_value_a_command_read_in_a_chat_is_masked_in_what_a_phone_reads() {
+        use purlis_core::hookwire::{Answer, VaultValueReadAsk};
+        let (_dir, held, lead, task) = two_chats();
+        // Built from parts so no line of this file holds the value whole.
+        let value = format!("{}-{}", "Hn4told", "by-its-command-9w");
+        answered(&held, lead, &format!("It is {value}, as asked."));
+        let tells = |chat: u32, value: &str| {
+            let told = VaultValueReadAsk {
+                chat,
+                value: value.to_owned(),
+            };
+            crate::vaults::value_read_in_chat(&held, &told)
+        };
+        assert!(matches!(tells(999, &value), Answer::No { .. }));
+        assert_eq!(
+            conversation_read(&held, lead).0,
+            [format!("It is {value}, as asked.")],
+            "a chat that is not open tells nothing"
+        );
+
+        assert!(matches!(tells(lead, &value), Answer::Said { .. }));
+
+        assert_eq!(conversation_read(&held, lead).0, ["It is ***, as asked."]);
+        for refused in ["q7z", "      ", &"x".repeat(1 << 20)] {
+            assert!(matches!(tells(lead, refused), Answer::No { .. }));
+        }
+        // Once a chat is closed, what it told is no open chat's.
+        assert!(matches!(tells(task, &value), Answer::Said { .. }));
+        assert!(held.values_told().has(task));
+        let _ = held.close_chat(task);
+        assert!(!held.values_told().has(task) && held.values_told().has(lead));
+    }
+
+    #[test]
+    fn a_chat_is_read_in_the_run_the_phone_saw_however_it_runs() {
+        let (_dir, held, _lead, task) = two_chats();
+        let chats = held.chats();
+        let run = chats.run_of(task).expect("it is in a run");
+        assert_eq!(
+            not_read(chats, task, &run),
+            Some(PhoneRead::OpenOnYourComputer {}),
+            "a shell tab is not read"
+        );
+        // In no sandbox.
+        chats.runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
+        assert_eq!(not_read(chats, task, &run), None);
+        assert_eq!(not_read(chats, task, "R0"), Some(PhoneRead::Gone {}));
+        assert_eq!(not_read(chats, 999, &run), Some(PhoneRead::Gone {}));
     }
 
     #[test]
@@ -1192,21 +1398,23 @@ mod tests {
             record.turn_began(lead, "R1");
             for at in 2..=60 {
                 let said = answered(format!("{at}: used {value}."));
-                record.keep(lead, "R1", at, turns::Masked::of(said));
+                record.keep(lead, "R1", at * 1000, turns::Masked::of(said));
             }
         });
         purlis_core::secrets::seen::remember(&value);
         let read = |page| match conversation(&held, lead, "R1", page) {
-            Some(PhoneRead::Conversation {
+            PhoneRead::Conversation {
                 entries,
                 earlier,
                 from_start,
-            }) => (entries, earlier, from_start),
+                ..
+            } => (entries, earlier, from_start),
             other => panic!("{other:?}"),
         };
 
         let (newest, earlier, from_start) = read(None);
-        assert_eq!((newest.len(), earlier, from_start), (50, Some(11), true));
+        assert_eq!((newest.len(), earlier), (50, Some(11)));
+        assert!(from_start);
         for one in &newest {
             let PhoneEntryKind::Answered { text } = &one.kind else {
                 panic!("{one:?}");
@@ -1228,17 +1436,20 @@ mod tests {
 
         assert_eq!(
             conversation(&held, lead, "R0", None),
-            None,
-            "a run nothing was heard of has no conversation to show"
+            PhoneRead::Conversation {
+                entries: Vec::new(),
+                earlier: None,
+                from_start,
+                cursor: None,
+            },
+            "a run nothing was heard of yet has an empty one"
         );
     }
 
-    fn waiting(chat: u32, how: Option<HowItRuns>) -> Waiting {
+    fn waiting(chat: u32) -> Waiting {
         Waiting {
             chat,
-            how,
             said: format!("Chat {chat} is done.\nThe rest."),
-            said_in_this_run: true,
         }
     }
 
@@ -1258,72 +1469,46 @@ mod tests {
     #[test]
     fn the_first_line_said_is_shown_trimmed_and_cut_where_it_is_long() {
         assert_eq!(
-            first_line_masked("\n  All tests pass.  \nThen more.").as_deref(),
+            first_line_masked("\n  All tests pass.  \nThen more.", in_a_while()).as_deref(),
             Some("All tests pass.")
         );
         let long = "é".repeat(150);
-        let shown = first_line_masked(&long).expect("plain words are shown");
+        let shown = first_line_masked(&long, in_a_while()).expect("plain words are shown");
         assert!(shown.ends_with('…'), "{shown}");
         assert!(shown.len() <= MOST_SAYS_BYTES + '…'.len_utf8(), "{shown}");
     }
 
     #[test]
-    fn a_first_line_that_cannot_be_masked_is_not_shown() {
-        assert_eq!(first_line_masked("done\u{1b}[0m"), None);
+    fn a_first_line_in_doubt_is_a_mask_alone_and_a_later_one_changes_nothing_of_it() {
+        for in_doubt in ["done\u{1b}[0m\nmore", "\n\ndone\u{1b}[2Aover"] {
+            assert_eq!(
+                first_line_masked(in_doubt, in_a_while()).as_deref(),
+                Some("***")
+            );
+        }
+        assert_eq!(
+            first_line_masked("All done.\nred\u{1b}[31m words", in_a_while()).as_deref(),
+            Some("All done.")
+        );
+        assert_eq!(
+            first_line_masked(" \n\n", in_a_while()),
+            None,
+            "it says nothing"
+        );
     }
 
     #[test]
-    fn a_finished_chat_shows_what_it_said_only_where_a_phone_may_read_it() {
-        let taken_back = HowItRuns {
-            started_by_this_process: false,
-            ..readable()
+    fn every_finished_chat_shows_what_it_said_and_one_whose_line_is_in_doubt_a_mask() {
+        let in_doubt = Waiting {
+            chat: 2,
+            said: "done\u{1b}[0m".to_owned(),
         };
-        let a_runners = HowItRuns {
-            composed_by_its_host: true,
-            ..readable()
-        };
-        let in_part = HowItRuns {
-            whole: false,
-            ..readable()
-        };
-        let resumed = HowItRuns {
-            resumes_an_earlier_conversation: true,
-            ..readable()
-        };
-        let said_before_its_start = Waiting {
-            said_in_this_run: false,
-            ..waiting(7, Some(readable()))
-        };
-        let shown = finished(
-            vec![
-                waiting(1, Some(readable())),
-                waiting(2, Some(taken_back)),
-                waiting(3, Some(a_runners)),
-                waiting(4, Some(in_part)),
-                waiting(5, None),
-                waiting(6, Some(resumed)),
-                said_before_its_start,
-            ],
-            &FirstSeen::default(),
-            100,
-        );
+        let shown = finished(vec![waiting(1), in_doubt], &FirstSeen::default(), 100);
         let says: Vec<(u32, Option<&str>)> = shown
             .iter()
             .map(|one| (one.chat, one.says.as_deref()))
             .collect();
-        assert_eq!(
-            says,
-            [
-                (1, Some("Chat 1 is done.")),
-                (2, None),
-                (3, None),
-                (4, None),
-                (5, None),
-                (6, None),
-                (7, None)
-            ],
-            "every finished chat is listed, and only the first says what it said"
-        );
+        assert_eq!(says, [(1, Some("Chat 1 is done.")), (2, Some("***"))]);
     }
 
     #[test]
@@ -1414,13 +1599,108 @@ mod tests {
             );
             soon *= 2;
         }
-        // In time, the file is sent, and one that cannot be masked is not said to be too large.
+        // In time, the file is sent, and one that cannot be masked by its lines is not said to be
+        // too large.
         let later = Instant::now() + Duration::from_secs(600);
         let Some(PhoneRead::Changes { files, .. }) = read("two\n", later, false) else {
             panic!("the changes are sent");
         };
         assert_eq!(files.len(), 1);
-        assert_eq!(read("t\u{1b}wo\n", later, false), None);
+        assert!(matches!(
+            read("t\u{1b}[2Awo\n", later, false),
+            Some(PhoneRead::Changes { .. })
+        ));
+    }
+
+    #[test]
+    fn a_file_in_doubt_has_its_lines_hidden_and_the_others_are_shown() {
+        let change = |path: &str| FileChange {
+            path: path.into(),
+            mark: ChangeMark::Changed,
+            from: None,
+            uncommitted: false,
+        };
+        let read = changes_for_a_phone(
+            "main".into(),
+            vec![change("a.rs"), change("na\u{1b}[2Ame"), change("b.rs")],
+            Instant::now() + Duration::from_secs(600),
+            |path| {
+                let head = if path == "a.rs" || path == "b.rs" {
+                    "two\nthree\n"
+                } else {
+                    "two\nth\u{1b}[2Aree\n"
+                };
+                Some(FileDiff::Text {
+                    base: "one\n".into(),
+                    head: head.into(),
+                    hunks: vec![hunk(1, 1, 1, 2)],
+                })
+            },
+        );
+        let Some(PhoneRead::Changes { files, .. }) = read else {
+            panic!("the changes are sent: {read:?}");
+        };
+        let shown: Vec<(&str, Vec<&str>)> = files
+            .iter()
+            .map(|file| match &file.diff {
+                PhoneDiff::Text { hunks, .. } => (
+                    file.path.as_str(),
+                    hunks[0].lines.iter().map(String::as_str).collect(),
+                ),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("a.rs", vec!["-one", "+two", "+three"]),
+                ("***", vec!["-one", "+***", "+***"]),
+                ("b.rs", vec!["-one", "+two", "+three"]),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_line_in_doubt_in_one_file_hides_itself_and_neither_its_file_nor_the_others() {
+        let change = |path: &str| FileChange {
+            path: path.into(),
+            mark: ChangeMark::Changed,
+            from: None,
+            uncommitted: false,
+        };
+        let paths: Vec<String> = (1..=20).map(|at| format!("src/page{at}.rs")).collect();
+        let read = changes_for_a_phone(
+            "main".into(),
+            paths.iter().map(|path| change(path)).collect(),
+            Instant::now() + Duration::from_secs(600),
+            |path| {
+                let head = if path == "src/page7.rs" {
+                    "two\n\u{1b}[31mred\u{1b}[0m\nfour\n"
+                } else {
+                    "two\nthree\nfour\n"
+                };
+                Some(FileDiff::Text {
+                    base: "one\n".into(),
+                    head: head.into(),
+                    hunks: vec![hunk(1, 1, 1, 3)],
+                })
+            },
+        );
+        let Some(PhoneRead::Changes { files, .. }) = read else {
+            panic!("the changes are sent: {read:?}");
+        };
+        assert_eq!(files.len(), 20);
+        for file in files {
+            let PhoneDiff::Text { hunks, .. } = &file.diff else {
+                panic!("{file:?}");
+            };
+            let third = if file.path == "src/page7.rs" {
+                "+***"
+            } else {
+                "+three"
+            };
+            assert_eq!(hunks[0].lines, ["-one", "+two", third, "+four"]);
+        }
     }
 
     #[test]

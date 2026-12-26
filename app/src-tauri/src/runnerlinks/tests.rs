@@ -413,6 +413,7 @@ fn a_start_on_a_native_host_goes_to_its_own_version_and_never_to_an_older_one() 
         binary: "/home/ada/.config/purlis/server/1.2.3/purlis".into(),
         pinned: one("01JB0RUNNER0000000000000000"),
         paired: 1_800_000_000,
+        landlock: None,
     };
     let ours = one("01JA0DESKT0P00000000000000");
     sshhost::keep_host_locked(config, &pool, &old, &ours, &lock(config)).unwrap();
@@ -1216,7 +1217,7 @@ fn a_link_that_fails_after_a_slow_check_says_why_and_where_to_look_not_that_it_w
         said.contains("did not finish the link's handshake within"),
         "{said}"
     );
-    assert!(said.contains("Pool setup"), "{said}");
+    assert!(said.contains("Settings › Pools"), "{said}");
 }
 
 #[test]

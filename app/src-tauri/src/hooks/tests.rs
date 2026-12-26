@@ -2882,7 +2882,7 @@ fn a_line_heard_from_one_chat_reads_its_read_here_folder_and_no_other_chats() {
     let started = |id: &str, key: &str| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
         let folder = readherespool::ready(&all, &root, id, &key).expect("made");
-        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None)
+        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None, None)
             .expect("kept");
         (folder, key)
     };
@@ -3893,6 +3893,36 @@ fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
 
     builds.take(2, 1, Heard::Undeclared(asked.clone()), Arc::new(|_| {}));
     assert_eq!(*told.lock().unwrap(), [asked]);
+}
+
+/// A runner's host's report of a process ended for want of memory (#10429) is heard only from the
+/// host its chat runs on, as an undeclared run is.
+#[test]
+fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{MemoryEnded, ProcessEnded, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
+    hooks.when_memory_ended({
+        let told = Arc::clone(&told);
+        Arc::new(move |ended| told.lock().unwrap().push(ended))
+    });
+    let ended = MemoryEnded {
+        chat: 7,
+        total: 44 << 30,
+        process: Some(ProcessEnded {
+            program: "rustc".into(),
+            used: 12 << 30,
+            chat_used: 24 << 30,
+            share: 13 << 30,
+            chats: 3,
+        }),
+    };
+
+    here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [ended]);
 }
 
 #[test]

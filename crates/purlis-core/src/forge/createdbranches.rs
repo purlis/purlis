@@ -45,6 +45,8 @@
 //! reaches a protected branch or a delete: the route refuses those before it reads an owner.
 //! **The confirmed push is then recorded under the pusher**, so the task can no longer move the
 //! branch. The link runs one way: a task never moves a branch of the chat that dispatched it.
+//! **While the task still runs, its parent may merge that branch and nothing else** (#9745;
+//! amended 2026-12-25): [`running_tasks_tip`], which no push and no other write reads.
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
@@ -568,6 +570,60 @@ pub fn tip_for(
         lineage,
     )
     .map(|t| t.tip)
+}
+
+/// **Why [`owned_tip_for`] answers a chat no tip of a branch**, for the words a held merge is told
+/// with (#9745). It lets nothing through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOwned {
+    /// No line that stands makes a chat its owner.
+    Nobody,
+    /// A line stands, at the forge's tip, that is not one of the chat's: another chat's, one the
+    /// person's Allow wrote, or one whose link to the chat could not be read.
+    DoesNotCount,
+    /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
+    MovedSince,
+}
+
+/// [`NotOwned`] of `branch`, at `head` on the forge, for a chat that neither [`owned_tip_for`]
+/// nor [`running_tasks_tip`] answered. `None` where the record does not read.
+pub fn why_not_owned(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    head: &str,
+) -> Option<NotOwned> {
+    owner_read(config_root, host, repo_id, branch).ok()?;
+    Some(match owner_line(config_root, host, repo_id, branch) {
+        None => NotOwned::Nobody,
+        Some(owner) if !owner.tip.eq_ignore_ascii_case(head) => NotOwned::MovedSince,
+        Some(_) => NotOwned::DoesNotCount,
+    })
+}
+
+/// **The tip a task of `chat` that still runs last pushed to `branch`, for a merge alone** (#9745;
+/// ADR 0128, amended 2026-12-25): the line that stands is a route-confirmed push ([`Via::Route`])
+/// of another chat of the same project, and `running(owner)` says that chat is a task `chat` gave,
+/// running now, on the branch purlis cut for it ([`crate::dispatchrecord::lineage_merges`]).
+///
+/// **Never read for a push, nor for whose a name is**: those are [`owned_tip_for`]'s and
+/// [`name_hold`]'s, which a running task's branch stays refused by.
+pub fn running_tasks_tip(
+    config_root: &Path,
+    project_id: &str,
+    chat: &str,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+    running: &dyn Fn(&str) -> bool,
+) -> Option<String> {
+    let owner = owner_line(config_root, host, repo_id, branch)?;
+    (owner.project == project_id
+        && owner.chat != chat
+        && owner.via == Some(Via::Route)
+        && running(&owner.chat))
+    .then_some(owner.tip)
 }
 
 /// The tip a chat may move a branch from, and whether it may move it only forward.

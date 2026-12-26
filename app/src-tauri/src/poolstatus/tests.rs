@@ -95,7 +95,7 @@ fn a_pool_this_machine_has_not_is_refused_in_words() {
     assert_eq!(
         refused,
         Err(
-            "this machine has no pool named 'nowhere'. Pool setup in the window lists its pools."
+            "this machine has no pool named 'nowhere'. Settings › Pools in the window lists its pools."
                 .to_owned()
         )
     );

@@ -9,7 +9,9 @@
 
 import type {
   Acted,
+  ChatCursor,
   Doing,
+  FollowSaid,
   PageOf,
   Proof,
   Read,
@@ -21,6 +23,10 @@ import type {
 export interface Hello {
   /** The client protocol's version, as `major.minor`, answered by Rust. */
   protocol: string;
+  /** The app's own version. */
+  version?: string;
+  /** The theme its Settings names, as it was kept (`app/src/phone/look.ts`). */
+  look?: string;
 }
 
 interface Handler {
@@ -28,8 +34,11 @@ interface Handler {
 }
 
 function handler(): Handler | undefined {
-  const kit = (globalThis as { webkit?: { messageHandlers?: Record<string, Handler | undefined> } })
-    .webkit;
+  const kit = (
+    globalThis as {
+      webkit?: { messageHandlers?: Record<string, Handler | undefined> };
+    }
+  ).webkit;
   return kit?.messageHandlers?.purlis;
 }
 
@@ -39,13 +48,20 @@ async function ask(message: Record<string, unknown>): Promise<unknown> {
   return native.postMessage(message);
 }
 
-/** What the app is: for now, the client protocol its Rust speaks. */
+/** What the app is: its version, the client protocol its Rust speaks, and the theme it keeps. */
 export const hello = async (): Promise<Hello> => (await ask({ ask: "hello" })) as Hello;
+
+/** Keeps the theme Settings names, through a close of the app. */
+export const keepLook = async (look: string): Promise<void> => {
+  await ask({ ask: "set_look", look });
+};
 
 /** A computer this phone is paired with, as the native half shows it: never a key. */
 export interface PairedHome {
   /** The computer's device id. */
   home: string;
+  /** Its name, once a link to it has said one. */
+  name?: string;
   address: string;
   port: number;
   /** When it was paired, in seconds since 1970. */
@@ -67,6 +83,8 @@ export type PairingEnded =
   | "no_passcode"
   | "unlock_cancelled"
   | "keys_failed"
+  /** The phone has a pairing with this computer under another key, and keeps it. */
+  | "other_key"
   | "not_a_code"
   | "not_private";
 
@@ -82,12 +100,13 @@ export type PairingSaid =
 /** What removing a pairing did on the computer: removed this phone; could not reach it, or heard
  *  nothing back in time; was reached and did not say it removed the phone (in both, it keeps the
  *  phone until the person removes it there); or nothing, as the phone wasn't unlocked and the
- *  pairing stays. */
-export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined";
+ *  pairing stays. `failed`: the phone could not delete all it keeps of the pairing, which stays
+ *  listed. */
+export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined" | "failed";
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {
-  /** The computers this phone is paired with. */
+  /** The computers this phone is paired with, in the order they were paired. */
   paired(): Promise<PairedHome[]>;
   /** Scans the computer's code and pairs as far as the number to show. */
   pair(): Promise<PairingSaid>;
@@ -122,11 +141,17 @@ export interface LinkSaid {
   version: number;
   /** Whether the computer is reached now. */
   reached: boolean;
+  /** The computer the link is to, by its device id: none while a pairing is only tried. */
+  home?: string;
+  /** When it was last heard, in seconds since 1970 by this phone's clock. */
+  heard?: number;
   ended?: LinkEnded;
   /** What the computer last showed, as the client protocol's snapshot in JSON. */
   snapshot?: string;
   /** The answers this phone keeps for a day (#9765), as a JSON list. */
   answers?: string;
+  /** Goes up each time the conversations the page keeps are let go of, but the one it follows. */
+  forgotten?: number;
 }
 
 /** What a read of a chat is of: the client protocol's words. */
@@ -149,6 +174,14 @@ export interface Link {
   /** Watches a chat's terminal screen (#9918) until what it answers is called: `told` is handed
    *  each whole screen in place of the one before, and hears at the end why there are no more. */
   watch(chat: string, told: (said: ScreenSaid) => void): () => void;
+  /** Follows a chat's conversation (#10351), from `since` where the page holds some of it, over
+   *  every link the phone makes, until what it answers is called: `told` is handed each batch, in
+   *  order, and hears at the end why there are no more. */
+  converse(
+    chat: string,
+    since: ChatCursor | undefined,
+    told: (said: FollowSaid) => void,
+  ): () => void;
 }
 
 /** The native half's live link. */
@@ -172,7 +205,9 @@ export const link: Link = {
       if (watch !== undefined) ask({ ask: "screen_unwatch", watch }).catch(() => undefined);
     };
     const follow = async () => {
-      const begun = (await ask({ ask: "screen_watch", chat })) as { watch: number };
+      const begun = (await ask({ ask: "screen_watch", chat })) as {
+        watch: number;
+      };
       watch = begun.watch;
       // Left while it was asked for: the watch it made is let go of.
       if (left) return unwatch();
@@ -193,6 +228,42 @@ export const link: Link = {
     return () => {
       left = true;
       unwatch();
+    };
+  },
+  converse: (chat, since, told) => {
+    let left = false;
+    let follow: number | undefined;
+    const unfollow = () => {
+      if (follow !== undefined) ask({ ask: "chat_unfollow", follow }).catch(() => undefined);
+    };
+    const go = async () => {
+      const begun = (await ask(
+        since === undefined
+          ? { ask: "chat_follow", chat }
+          : { ask: "chat_follow", chat, since: JSON.stringify(since) },
+      )) as { follow: number };
+      follow = begun.follow;
+      // Left while it was asked for: the follow it made is let go of.
+      if (left) return unfollow();
+      for (let after = 0; ;) {
+        const now = (await ask({ ask: "chat_next", follow, after })) as {
+          version: number;
+          said: FollowSaid[];
+        };
+        for (const one of now.said) {
+          if (left) return;
+          told(one);
+          if (one.is === "ended" || one.is === "gone" || one.is === "refused") return;
+        }
+        after = now.version;
+      }
+    };
+    go().catch(() => {
+      if (!left) told({ is: "ended" });
+    });
+    return () => {
+      left = true;
+      unfollow();
     };
   },
 };

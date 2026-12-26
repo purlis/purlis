@@ -45,9 +45,12 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             let after = (said["after"] as? NSNumber)?.intValue ?? -1
             let link = await Linker.shared.follow(after: after)
             var answer: [String: Any] = ["version": link.version, "reached": link.reached]
+            if let home = link.home { answer["home"] = home }
+            if let heard = link.heard { answer["heard"] = heard.timeIntervalSince1970 }
             if let ended = link.ended { answer["ended"] = ended }
             if let snapshot = link.snapshot { answer["snapshot"] = snapshot }
             if let answers = link.answers { answer["answers"] = answers }
+            answer["forgotten"] = link.forgotten
             return (answer, nil)
         case "home_unlock":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
@@ -79,9 +82,31 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             }
             Linker.shared.unwatch(watch)
             return ([String: Any](), nil)
+        case "chat_follow":
+            guard let chat = said["chat"] as? String else { return (nil, "which chat?") }
+            let follow = Linker.shared.converse(chat: chat, since: said["since"] as? String)
+            return (["follow": follow], nil)
+        case "chat_next":
+            guard let follow = (said["follow"] as? NSNumber)?.intValue else {
+                return (nil, "which follow?")
+            }
+            let after = (said["after"] as? NSNumber)?.intValue ?? 0
+            let next = await Linker.shared.nextOf(follow: follow, after: after)
+            return (["version": next.version, "said": next.said], nil)
+        case "chat_unfollow":
+            guard let follow = (said["follow"] as? NSNumber)?.intValue else {
+                return (nil, "which follow?")
+            }
+            Linker.shared.unfollow(follow)
+            return ([String: Any](), nil)
         case "home_act":
             guard let doing = json(said["doing"]) else { return (nil, "which act?") }
             return (await Linker.shared.act(doing, proof: said["proof"] as? String), nil)
+        case "set_look":
+            guard let look = said["look"] as? String, Look.keep(look) else {
+                return (nil, "which theme?")
+            }
+            return ([String: Any](), nil)
         case let ask:
             return answer(ask)
         }
@@ -107,7 +132,10 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
     static func answer(_ ask: String?) -> (Any?, String?) {
         switch ask {
         case "hello":
-            return (["protocol": protocolVersion()], nil)
+            var said = ["protocol": protocolVersion(), "look": Look.kept()]
+            let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString")
+            if let version = version as? String { said["version"] = version }
+            return (said, nil)
         default:
             return (nil, "the app does not know this question")
         }

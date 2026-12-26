@@ -133,10 +133,21 @@ impl View {
         self.marks = marks;
         self.projects = projects;
         for (one, was) in moved {
-            self.revision += 1;
-            let news_from = news_from(&one, was.as_ref());
-            self.changes.push_back((self.revision, one, news_from));
+            self.moves(one, was.as_ref());
         }
+    }
+
+    /// **Every phone lets go of the conversations it keeps** (#10351): one change more, though
+    /// nothing the view holds moved.
+    pub(crate) fn forgets_conversations(&mut self) {
+        self.moves(Moved::ForgetConversations {}, None);
+    }
+
+    /// Keeps `one` as the next change, in place of `was` where it replaces an item.
+    fn moves(&mut self, one: Moved, was: Option<&Moved>) {
+        self.revision += 1;
+        let news_from = news_from(&one, was);
+        self.changes.push_back((self.revision, one, news_from));
         while self.changes.len() > MOST_CHANGES {
             self.changes.pop_front();
         }
@@ -294,6 +305,21 @@ mod tests {
             view.since(before, 0, 3).map(|changes| changes.len()),
             Some(1)
         );
+    }
+
+    #[test]
+    fn word_to_forget_conversations_is_a_change_a_phone_before_1_8_is_not_told_of() {
+        let mut view = View::default();
+        refreshed_with(&mut view, a_chat("working"));
+        let before = view.revision();
+
+        view.forgets_conversations();
+
+        assert_eq!(view.revision(), before + 1);
+        let told = view.since(before, 0, 8).expect("the change is kept");
+        assert_eq!(told.len(), 1);
+        assert_eq!(told[0].moved, Moved::ForgetConversations {});
+        assert_eq!(view.since(before, 0, 7).map(|told| told.len()), Some(0));
     }
 
     #[test]

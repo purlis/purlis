@@ -233,7 +233,7 @@ fn only_a_profile_the_pool_keeps_can_be_taken_off() {
 fn a_pool_that_names_none_gives_up_nothing_from_the_command() {
     let machine = a_machine(&["work"]);
     let why = may_take_off(machine.path(), "builds", "work").unwrap_err();
-    assert!(why.contains("Sign-ins step"), "{why}");
+    assert!(why.contains("Profiles tab, in Settings › Pools"), "{why}");
 }
 
 #[test]

@@ -121,6 +121,7 @@ fn open_route(
         socket: route.socket.clone(),
         egress_url: format!("http://{}", route.door),
         ca: route.ca_cert.clone(),
+        ca_pem: route.ca_pem.clone(),
         door: route.door,
         handoff,
         hosts: route.hosts.clone(),
@@ -474,6 +475,42 @@ impl Recorded for ConfirmedRecorded {
             repo_id,
             branch,
             &|owner| purlis_core::dispatchrecord::lineage_allows(project, chat, owner, branch),
+        )
+    }
+
+    fn running_tasks_tip(
+        &self,
+        project: &Path,
+        chat: &str,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+    ) -> Option<String> {
+        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok()?;
+        purlis_core::forge::createdbranches::running_tasks_tip(
+            &self.config_root,
+            &project_id,
+            chat,
+            host,
+            repo_id,
+            branch,
+            &|owner| purlis_core::dispatchrecord::lineage_merges(project, chat, owner, branch),
+        )
+    }
+
+    fn why_not_owned(
+        &self,
+        host: &str,
+        repo_id: u64,
+        branch: &str,
+        head: &str,
+    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
+        purlis_core::forge::createdbranches::why_not_owned(
+            &self.config_root,
+            host,
+            repo_id,
+            branch,
+            head,
         )
     }
 
@@ -971,7 +1008,7 @@ mod tests {
         use purlis_core::dispatchrecord::{
             self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
         };
-        use purlis_core::forge::createdbranches::{self, Via};
+        use purlis_core::forge::createdbranches::{self, NotOwned, Via};
 
         let config = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -1033,9 +1070,25 @@ mod tests {
                 .map(|owned| owned.tip)
         };
 
-        // A running child: nothing.
+        let why = |branch: &str, head: &str| {
+            recorded.why_not_owned("github.com", 7, branch, &head.repeat(40))
+        };
+        // What a merge alone may read of a running task (#9745).
+        let merges = |chat: &str, branch: &str| {
+            recorded.running_tasks_tip(&project, chat, "github.com", 7, branch)
+        };
+
+        // A running child: nothing to push, and the parent alone may merge the branch cut for it.
         assert_eq!(tip("parent", "task/work"), None);
+        assert_eq!(merges("parent", "task/work"), Some("1".repeat(40)));
+        assert_eq!(merges("parent", "task/other"), None);
+        assert_eq!(merges("stranger", "task/work"), None);
+        assert_eq!(merges("child", "task/work"), None);
+        assert_eq!(why("task/work", "1"), Some(NotOwned::DoesNotCount));
+        assert_eq!(why("task/work", "2"), Some(NotOwned::MovedSince));
+        assert_eq!(why("task/none", "1"), Some(NotOwned::Nobody));
         assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
+        assert_eq!(merges("parent", "task/work"), None, "`own_tip` answers now");
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);

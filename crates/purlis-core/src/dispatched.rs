@@ -165,6 +165,11 @@ pub enum What {
     /// the app takes them off disk, and says which it took and which of those it wrote. Asked by
     /// the chat's own hook as its turn begins, of its own folder, or of its place's at its start.
     TookHandbacks { folder: String, names: Vec<String> },
+    /// **The messages waiting for this chat** (#9718), read and left where they are: asked by the
+    /// chat's own hook as its turn begins, where none waits on its own disk. The app leaves a
+    /// message on its own machine, which a chat on a pool's runner does not read. It names no
+    /// chat: what is handed over is what waits for the chat whose token the line carries.
+    Messages,
     /// **The turn has read the messages named `names`** waiting for this chat
     /// ([`crate::dispatchtalk::waiting`]): the app takes them off disk, and says which it took.
     TookMessages { names: Vec<String> },
@@ -193,6 +198,12 @@ pub enum Answered {
     /// The reports a [`What::TookHandbacks`] named that the app took, and which of those it
     /// wrote.
     Took { taken: crate::handback::Taken },
+    /// The messages waiting for this chat, oldest first, each with its file's name
+    /// ([`What::Messages`]): as many as one answer carries
+    /// ([`crate::dispatchtalk::waiting_in_one_answer`]).
+    Messages {
+        waiting: Vec<(String, crate::dispatchtalk::Message)>,
+    },
     /// The messages a [`What::TookMessages`] named that the app took.
     TookMessages { taken: Vec<String> },
     /// The asking chat's tasks, oldest first.
@@ -239,6 +250,10 @@ pub enum Answered {
         /// it is still hibernated.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         not_woken: Option<String>,
+        /// **A tell or an answer whose text purlis cannot say the task will be handed** (#9718):
+        /// why, in the app's words. It is kept for the task's next turn all the same.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        not_handed: Option<String>,
     },
     /// One follow-up went to every live task of this chat (#3904): instruction `instruction`,
     /// and what became of it at each.
@@ -790,7 +805,8 @@ pub struct Ledger {
     /// **By chat, its turn record for the run it is in** (ADR 0138, #10143): what was sent
     /// and asked, what it ran and answered, its asks and tasks, masked when kept and again
     /// when read. **In memory only**, and display only: nothing in this ledger reads it. Only
-    /// [`Self::keep_turns`], [`Self::read_turns`] and [`Self::forget`] reach it.
+    /// [`Self::keep_turns`], [`Self::read_turns`], [`Self::follow_turns`] and [`Self::forget`]
+    /// reach it.
     turns: turns::Turns,
 }
 
@@ -1577,13 +1593,24 @@ impl Ledger {
     /// **Hands the turn record to `keep`**, to keep what was heard of a chat (ADR 0138): it
     /// answers nothing back, so nothing in this ledger decides by it.
     pub fn keep_turns(&mut self, keep: impl FnOnce(&mut turns::Turns)) {
-        keep(&mut self.turns);
+        self.turns.kept(keep);
     }
 
     /// **The page `page` of chat `chat`'s turn record for run `run`**, to be masked once this
     /// ledger is let go of ([`turns::Taken::masked`]).
     pub fn read_turns(&self, chat: u32, run: &str, page: turns::Page) -> Option<turns::Taken> {
         self.turns.take(chat, run, page)
+    }
+
+    /// **What a reader at `since` of chat `chat`'s turn record for run `run` has not read**
+    /// (#10351), to be masked once this ledger is let go of ([`turns::TakenToFollow::masked`]).
+    pub fn follow_turns(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&turns::Cursor>,
+    ) -> Option<turns::TakenToFollow> {
+        self.turns.take_followed(chat, run, since)
     }
 
     /// Chat `chat` has closed. `task_of` is its asking chat and its name, where it was a task:
@@ -2424,6 +2451,37 @@ impl Ledger {
                 !matches!(one, Landed::FollowUp | Landed::Answer | Landed::Question(_))
             });
         }
+    }
+
+    /// **Chat `chat`'s turn ended with `waiting` still waiting for it** (#9718): the app
+    /// answered its hook too late, or could not carry them all in one answer. What starts a turn
+    /// is landed again, so the chat is typed the line once more. Only for a chat whose hook asks
+    /// the app, and a few turns in a row at most. A note starts no turn, here as elsewhere, and
+    /// a task that is ending at its report is told nothing of what its work can no longer use,
+    /// as [`Self::reported`] has it. Answers whether it is to be told.
+    pub fn messages_missed(&mut self, chat: u32, waiting: &[crate::dispatchtalk::Message]) -> bool {
+        use crate::dispatchtalk::Kind;
+        let ending = self.ending(chat);
+        let landed: Vec<Landed> = waiting
+            .iter()
+            .filter_map(|message| match message.kind {
+                Kind::FollowUp | Kind::Answer if ending => None,
+                Kind::FollowUp => Some(Landed::FollowUp),
+                Kind::Answer => Some(Landed::Answer),
+                Kind::Question => Some(Landed::Question(message.chat)),
+                Kind::Note => None,
+            })
+            .collect();
+        if landed.is_empty()
+            || !self.talk.asks_for_messages(chat)
+            || !self.talk.may_be_told_again(chat)
+        {
+            return false;
+        }
+        for one in landed {
+            self.landed(chat, one);
+        }
+        true
     }
 
     /// [`Self::handed_messages`], for the reports of tasks chat `chat` dispatched.

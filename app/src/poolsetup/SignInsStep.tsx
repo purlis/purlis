@@ -255,7 +255,7 @@ export function SignInsStep({
       <>
         {head}
         <Card variant="ask">
-          <h2 className="pool-setup-h2">{`Sign in ${one.name}`}</h2>
+          <h5 className="pool-setup-h2">{`Sign in ${one.name}`}</h5>
           <p className="pool-setup-does">{`Profile ${walk.now + 1} of ${walk.names.length}`}</p>
           <PoolSignIn
             key={one.name}

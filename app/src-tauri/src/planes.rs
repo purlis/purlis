@@ -552,6 +552,8 @@ pub struct Held {
     /// Each open chat's Chat state and when it came into it, as the window's page worked them
     /// out and told them for a phone (#10130). In memory only.
     shown_for_phones: crate::phonereads::ShownByThePage,
+    /// The vault values each open chat's own commands told this window of (#9917).
+    values_told: crate::vaults::ValuesTold,
     /// The window, each time a hibernated chat's unsent text changes (SC-4d, #7633).
     hibernation_told: crate::hibernation::Teller,
     /// When each chat was last looked at or typed in (SC-4g, #7636).
@@ -1296,6 +1298,11 @@ impl Held {
     /// a phone (#10130).
     pub(crate) fn shown_for_phones(&self) -> &crate::phonereads::ShownByThePage {
         &self.shown_for_phones
+    }
+
+    /// The vault values each open chat's own commands told this window of (#9917).
+    pub(crate) fn values_told(&self) -> &crate::vaults::ValuesTold {
+        &self.values_told
     }
 
     /// **How long a chat of this project nobody looks at rests before the app may hibernate it**:
@@ -2303,6 +2310,8 @@ impl Held {
         // a chat started again in its place is marked afresh.
         self.held_dispatches.forget(session);
         self.task_modes.forget(session);
+        // What its commands told this window of makes room for what the others tell (#9917).
+        self.values_told.closed(session);
         // And when it last moved, which `purlis.chats` says (#6235).
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).
@@ -3006,6 +3015,8 @@ impl Held {
         // And the places the person refused it to move its work to (#4862), so a restart
         // doesn't ask them again.
         self.runner_dispatches.followed(session, started);
+        // And the vault values its commands told this window of (#9917).
+        self.values_told.followed(session, started);
     }
 
     /// A chat `session` handed work to, shown as `from`, has reported back to it, and the
@@ -4614,7 +4625,12 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     .to_owned(),
             };
         }
-        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+        crate::dispatched::from_a_phone(
+            &held,
+            message.chat,
+            message.words.clone(),
+            message.action.clone(),
+        )
     }
 
     fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
@@ -4649,6 +4665,21 @@ impl crate::hostedasks::AsksHere for AsksOf {
             run: &watch.run,
         };
         crate::phonescreens::follow(&terminal, following, send);
+    }
+
+    fn send_a_phone(
+        &self,
+        follow: &purlis_session_protocol::phones::FollowForAPhone,
+        following: &std::sync::Arc<crate::phonefollows::Following>,
+        sends: &crate::phonefollows::Sends<'_>,
+    ) {
+        let conversation = crate::phonefollows::OfAChat {
+            held: self.0.clone(),
+            chat: follow.chat,
+            program: &follow.program,
+            run: &follow.run,
+        };
+        crate::phonefollows::follow(&conversation, following, follow.since.clone(), sends);
     }
 
     fn mark_for_a_phone(
@@ -5737,6 +5768,16 @@ impl Planes {
             Arc::new(move |asked| {
                 if let Some(held) = held.upgrade() {
                     crate::stuck::undeclared_heard(&held, &asked);
+                }
+            })
+        });
+        // A process of a chat's its runner ended for want of memory: its pane says which, and the
+        // numbers (#10429). Weak for the handoff's reason.
+        held.hooks.when_memory_ended({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |ended| {
+                if let Some(held) = held.upgrade() {
+                    held.noticed().memory_ended(&ended);
                 }
             })
         });
@@ -7840,6 +7881,7 @@ impl Planes {
             hibernated,
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
+            values_told: crate::vaults::ValuesTold::default(),
             hibernation_told: Arc::clone(&self.hibernation_told),
             looked: crate::autohibernate::LookedAt::default(),
             rests_for: purlis_core::hibernateafter::Kept::default(),

@@ -53,6 +53,20 @@ export async function press(name: string, timeout = 30_000): Promise<void> {
   await control.click();
 }
 
+/**
+ * Presses the line of Settings › Pools' list named `name`. Asked for as the button it is: found by
+ * its words alone, WebDriver takes the title inside it, which the button covers.
+ */
+export async function pickInTheList(name: string, timeout = 30_000): Promise<void> {
+  const line = await $(`//nav[@aria-label="Your pools"]//button[normalize-space()="${name}"]`);
+  await line.waitForClickable({ timeout }).catch(async () => {
+    const list = await $('nav[aria-label="Your pools"]');
+    const says = (await list.isExisting()) ? await list.getText() : "no list";
+    throw new Error(`no ${name} to pick in Settings › Pools, which lists: ${says}`);
+  });
+  await line.click();
+}
+
 /** Presses whichever control named one of `names` can be pressed first, at most `timeout`. */
 export async function pressTheOneOf(names: readonly string[], timeout = 30_000): Promise<void> {
   const look = async () => {

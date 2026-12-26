@@ -56,6 +56,15 @@ body {
   padding: 0 var(--space-5) calc(env(safe-area-inset-bottom) + var(--space-3));
 }
 
+/* What to do on the computer to add it (#10101). */
+.phone-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  margin: 0;
+  padding-inline-start: var(--space-7);
+}
+
 /* The number to type on the computer (#9911): large, its digits each the same width. */
 .phone-pairing {
   display: flex;
@@ -78,8 +87,7 @@ body {
   letter-spacing: 0.15em;
 }
 
-/* The live layout (#9912): the window's phone layout, the height of the screen, with this phone's
-   pairing under it. */
+/* The live layout (#9912): the window's phone layout, the height of the screen. */
 .phone-live {
   display: flex;
   flex-direction: column;

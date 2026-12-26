@@ -193,7 +193,8 @@ pub fn read_here_in(data: &Path) -> PathBuf {
 /// `persona` is the one the chat runs as, kept beside the keys the host checks its lines under and
 /// never in the folder the chat writes, with the key of this start, which its lines are checked under
 /// (`readherespool::keep_started_as`). Where that could not be kept, which is logged, no line of the
-/// chat's would count, so it starts without the folder.
+/// chat's would count, so it starts without the folder. `number` is the chat's in the project, where it
+/// is dealt already: a window's start keeps it once it is (`readherespool::numbered`).
 #[cfg(unix)]
 pub fn read_here_folder(
     spool: Option<&Path>,
@@ -202,6 +203,7 @@ pub fn read_here_folder(
     key: Option<&crate::skillspan::PromptSalt>,
     socket: Option<&Path>,
     persona: Option<&str>,
+    number: Option<u32>,
 ) -> Option<PathBuf> {
     use crate::hookwire::spool as hooks;
     use crate::secrets::readherespool;
@@ -218,7 +220,7 @@ pub fn read_here_folder(
             );
         })
         .ok()?;
-    if let Err(why) = readherespool::keep_started_as(&keys, &folder, key, persona) {
+    if let Err(why) = readherespool::keep_started_as(&keys, &folder, key, persona, number) {
         tracing::warn!(
             "purlis: chat {chat}'s start was not kept beside its spool key ({why}), so it has no \
              read-here folder; a vault read it makes in its own process while no app listens leaves \
@@ -238,6 +240,7 @@ pub fn read_here_folder(
     _key: Option<&crate::skillspan::PromptSalt>,
     _socket: Option<&Path>,
     _persona: Option<&str>,
+    _number: Option<u32>,
 ) -> Option<PathBuf> {
     None
 }
@@ -1605,6 +1608,7 @@ pub fn compose_ready(
                     .as_ref(),
                 socket.as_deref(),
                 persona.as_deref(),
+                Some(starting.number),
             )
         });
     let (program, args, wrapped) = match sandbox {
