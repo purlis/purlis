@@ -8647,6 +8647,16 @@ fn a_task_of(held: &Held, id: &PlaneId, asking: u32, name: &str) -> u32 {
     }
 }
 
+/// A steward chat and the one task it dispatched, on a pretend host.
+fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    (plane, host, planes, id, held, steward, task)
+}
+
 /// The task sends its report.
 fn reports(held: &Held, id: &PlaneId, task: u32) -> Answer {
     tasks_report(held, id, &Tickets::default(), task, Outcome::Done, None)
@@ -13543,6 +13553,10 @@ mod held_acts_context;
 /// A merge the forge route holds is in the window's Asks through the project's own `Held`, and
 /// the chat's 403 names it as the window lists it (#9752).
 mod held_merges_reach_asks;
+
+/// The merge-lineage journeys' harness, and its smoke journeys (#10642).
+#[cfg(all(unix, feature = "forge-wiring"))]
+mod lineage_journey;
 
 /// A task's Merge answers first, and its folder's tidy runs after, off the press (#8021).
 mod merge_tidies_after;

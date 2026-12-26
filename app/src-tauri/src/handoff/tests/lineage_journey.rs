@@ -1,0 +1,565 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **The merge-lineage journeys' harness** (#10642), and the smoke journeys that prove it: a
+//! steward dispatches a task, the task pushes its branch and opens a pull request on the fake
+//! forge, and the steward's pinned merge of it goes through the forge route's listener. The
+//! harness then reads what was decided, what waits in Asks and which Updates the app kept. A
+//! journey about who may merge whose work ([`Lineage`]) is written here, on these steps.
+//!
+//! The project, its chats, its dispatch records, its branch folders, its Asks and the forge
+//! route are the app's own: a chat's route is the one its start makes, the task's push is
+//! `purlis worktree push` as the app runs it, and the record of who pushed what is the app's.
+//!
+//! **What stands in, and where what it skips is tested instead:**
+//!
+//! | Stood in | Skipped | Covered by |
+//! |---|---|---|
+//! | The fake forge (`crates/fake-forge`) as the listener's upstream | `StrictUpstream`'s TLS to github.com | the forge-live nightly |
+//! | The programs: [`Pretend`] starts none, and the test acts for each chat | a harness, its hooks and its sandbox | `behaviour` |
+//! | A chat's `gh`: [`Lineage::sends`] hands its request to the listener's own `serve_plain`, on the test's thread, so a decision's per-thread test settings hold there | the run's unix socket, and the listener's framing | `crates/purlis-core/tests/it/a_chats_forge_listener_reads_one_request_and_never_hands_the_chat_a_credential.rs` |
+//! | The merge stance's mode ([`merges_in`]), its log line written as the app writes it | `[policy] guards.merge` read from the project, and `enforcement::record`, which writes in the app alone | `crates/purlis-core/src/forge/mergestance.rs`'s tests; [`merges_as_the_app_does`] is the app's own stance |
+//! | `Recorded::repos` and the sign-in (`forgeroute::stand_in`), and the forge as the person (`forgewiring::over_a_fake`) | the keyring, the confirmed clones, the sweep that frees ended chats' branch names, and the person's reads of the forge | the rows of `forgewiring/journey_j4.rs` |
+//! | The window's `Planes`, held by the test (`forgewiring::over_a_fake`) | `AppHeldSinks`' lookup of them in the `tauri::AppHandle` | none apart |
+//! | The forge's own branch rules: none (`Seams::protection`'s stub) | `RunProtection`'s read | `crates/purlis-core/src/forge/runprotection.rs`'s tests |
+//! | The Updates' keeper: a list ([`Updates`]), where the app's is `dispatched::keep_update` | this machine's Inbox store | `crates/purlis-core/src/inboxupdates.rs`'s tests |
+//! | A restart ([`Lineage::restarts`]): the window's half, on the one set of routes this process has | the new process's own routes | `forgeroute::tests` |
+//!
+//! **Once a process**: the routes are the process's ([`install_for_a_test`]), so a test makes one
+//! [`Lineage`], and nextest runs each test in a process of its own.
+//!
+//! A journey about a task that is waiting already starts from
+//! `purlis_core::dispatchrecord::waiting_fixture::waiting_task_fixture`, over the project's root.
+//!
+//! It binds a loopback port for the task's push and makes its sockets under `/tmp`, so a sandbox
+//! that allows neither fails it at its setup.
+
+use std::io::{Cursor, Read, Write};
+use std::os::unix::fs::PermissionsExt as _;
+
+use fake_forge::FakeForge;
+use purlis_core::enforcement::{self, Family, Logged, Mode, RULE_MERGE_HOLD};
+use purlis_core::forge::mergestance::{ChatFloors, MergeStance, PolicyMergeStance};
+use purlis_core::forge::proxy::listener::serve_plain;
+use purlis_core::hookwire::{GitAsk, GitWork};
+use purlis_core::inboxupdates::{Kind, Update};
+use purlis_core::reopen::Choice;
+use serde_json::{Value, json};
+
+use super::*;
+use crate::forgeroute::prod::CoreListenerKeeping;
+use crate::forgeroute::stand_in::seams_of_a_project;
+use crate::forgeroute::{ChatSession, ForgeRoutes, MergesOf, install_for_a_test};
+use crate::forgewiring::over_a_fake::{Folders, OverAFake};
+use crate::mergeholds::journey::OverTheFake;
+
+/// The Updates the app kept, oldest first.
+type Updates = Arc<Mutex<Vec<Update>>>;
+
+/// The project's clone of the fake's `acme/app`, in workspace `alpha`.
+const CLONE: &str = "app";
+
+/// How merges run: as `mode`, whatever the project's policy says, each one `log` lets through
+/// written to the chat's enforcement log as the app writes it.
+fn merges_in(mode: Mode) -> MergesOf {
+    Arc::new(move |project: &Path, _: ChatFloors| {
+        let project = project.to_path_buf();
+        Arc::new(PolicyMergeStance::reading(
+            move || mode,
+            move |chat: &str, said: &str| {
+                enforcement::write_line(
+                    &project,
+                    chat,
+                    Family::GuardsMerge,
+                    RULE_MERGE_HOLD,
+                    Some(said),
+                );
+            },
+        )) as Arc<dyn MergeStance>
+    })
+}
+
+/// How merges run in the app: as the project's accepted policy and the chat's chain say.
+fn merges_as_the_app_does() -> MergesOf {
+    Arc::new(|project: &Path, floors: ChatFloors| {
+        Arc::new(PolicyMergeStance::for_chat(project, floors)) as Arc<dyn MergeStance>
+    })
+}
+
+/// A pull request a task opened.
+struct Opened {
+    number: u64,
+    branch: String,
+    /// Its head as opened: the commit a merge is pinned to.
+    head: String,
+}
+
+/// One request, in memory: what the chat's `gh` sent, and what it was answered.
+struct InMemory {
+    sent: Cursor<Vec<u8>>,
+    answered: Vec<u8>,
+}
+
+impl Read for InMemory {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        self.sent.read(buf)
+    }
+}
+
+impl Write for InMemory {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.answered.write(buf)
+    }
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The status and the JSON body of an answer as the listener framed it: by length, or chunked.
+fn read_answer(raw: &[u8]) -> (u16, Value) {
+    let split = raw
+        .windows(4)
+        .position(|four| four == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no answer in {:?}", String::from_utf8_lossy(raw)));
+    let head = String::from_utf8_lossy(&raw[..split]).to_ascii_lowercase();
+    let status = head
+        .split(' ')
+        .nth(1)
+        .and_then(|code| code.parse().ok())
+        .expect("a status");
+    let mut rest = &raw[split + 4..];
+    let mut body = Vec::new();
+    if head.contains("transfer-encoding: chunked") {
+        loop {
+            let end = rest
+                .windows(2)
+                .position(|two| two == b"\r\n")
+                .expect("a chunk's size");
+            let size = std::str::from_utf8(&rest[..end]).expect("a chunk's size");
+            let size = usize::from_str_radix(size, 16).expect("a chunk's size");
+            if size == 0 {
+                break;
+            }
+            body.extend_from_slice(&rest[end + 2..end + 2 + size]);
+            rest = &rest[end + 2 + size + 2..];
+        }
+    } else {
+        body.extend_from_slice(rest);
+    }
+    (status, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// The window on `host`, which keeps its Updates in `updates` and its queued merges in `queued`.
+fn a_window(host: &Pretend, updates: &Updates, queued: &Path) -> Arc<Planes> {
+    let updates = Arc::clone(updates);
+    Arc::new(
+        planes_on(host)
+            .keeping_queued_merges(Some(purlis_core::mergequeued::Store::at(queued)))
+            .telling_question_updates(Arc::new(move |_, update| {
+                updates.lock().unwrap().push(update);
+            })),
+    )
+}
+
+/// **The journeys' world**: a project in the window, its clone of the fake's `acme/app`, the
+/// forge route in front of the fake, and a steward chat standing in the clone.
+struct Lineage {
+    host: Pretend,
+    held: Arc<Held>,
+    planes: Arc<Planes>,
+    id: PlaneId,
+    steward: u32,
+    fake: Arc<FakeForge>,
+    /// The forge as anyone but a chat asks it.
+    over: Arc<OverTheFake>,
+    routes: &'static ForgeRoutes,
+    listener: Arc<CoreListenerKeeping>,
+    sinks: Arc<OverAFake>,
+    updates: Updates,
+    /// The project, and the folders outside it: let go of last.
+    plane: Plane,
+    dir: tempfile::TempDir,
+}
+
+impl Lineage {
+    /// A steward chat in the project, whose chats' merges run as `merges` says.
+    fn new(merges: MergesOf) -> Self {
+        // A short path: the runs' unix sockets are made in it.
+        let dir = tempfile::Builder::new()
+            .prefix("ml")
+            .tempdir_in("/tmp")
+            .expect("a folder in /tmp, for a unix socket path short enough");
+        let owned = std::fs::Permissions::from_mode(0o700);
+        let folder = |name: &str| {
+            let at = dir.path().join(name);
+            std::fs::create_dir(&at).expect("a folder");
+            std::fs::set_permissions(&at, owned.clone()).expect("this user's alone");
+            at
+        };
+        let (config, quarantines, caches) =
+            (folder("config"), folder("quarantines"), folder("caches"));
+        let forge = std::fs::canonicalize(folder("forge")).expect("the forge's folder");
+        let fake = FakeForge::new(&forge);
+        let over = Arc::new(OverTheFake(Arc::clone(&fake)));
+
+        // The chat's credential helper, as its git runs it: it answers the run's stand-in.
+        let helper = dir.path().join("helper.sh");
+        std::fs::write(
+            &helper,
+            format!(
+                "#!/bin/sh\ncat >/dev/null\necho username=x-access-token\necho \"password=${}\"\n",
+                purlis_core::forge::gitcredential::SENTINEL_ENV
+            ),
+        )
+        .expect("the helper");
+        std::fs::set_permissions(&helper, owned.clone()).expect("a program");
+
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let updates = Updates::default();
+        let planes = a_window(&host, &updates, &dir.path().join("queued"));
+        let id = planes.open(&plane.root);
+        let held = planes.held(&id).expect("held");
+        let clone = a_clone_of_the_fakes(&fake, held.root());
+
+        let sinks = Arc::new(OverAFake::new(
+            &fake,
+            &clone,
+            Folders {
+                config: config.clone(),
+                quarantines,
+                caches,
+            },
+        ));
+        sinks.window_is(&planes);
+        let listener = Arc::new(CoreListenerKeeping::to(Arc::clone(&fake) as Arc<_>));
+        let routes = install_for_a_test(
+            dir.path().join("route"),
+            helper,
+            seams_of_a_project(
+                &fake,
+                Arc::clone(&listener),
+                &clone,
+                &config,
+                Arc::clone(&sinks) as Arc<_>,
+                merges,
+            ),
+        );
+        held.merge_holds()
+            .forge_over_for_a_test(Arc::clone(&over) as Arc<_>);
+        let steward = a_chat_as(&held, &plane.root, Some("steward"), &clone);
+        Self {
+            host,
+            held,
+            planes,
+            id,
+            steward,
+            fake,
+            over,
+            routes,
+            listener,
+            sinks,
+            updates,
+            plane,
+            dir,
+        }
+    }
+
+    /// The steward dispatches a task named `name` on a branch of its own, and it is at work.
+    fn dispatches(&self, name: &str) -> u32 {
+        let (said, _) = dispatch_in(
+            &self.held,
+            &self.id,
+            &Tickets::default(),
+            self.steward,
+            (None, name),
+            "worktree",
+        );
+        let Answer::Dispatched { chat, .. } = said else {
+            panic!("dispatched, not {said:?}")
+        };
+        works(&self.held, chat);
+        chat
+    }
+
+    /// Task `task` commits `file` in its folder, pushes its branch as `purlis worktree push` does,
+    /// and opens a pull request for it into `main`.
+    fn opens_a_request(&self, task: u32, file: &str) -> Opened {
+        let folder = self
+            .held
+            .chats()
+            .recorded_chat(task)
+            .and_then(|chat| chat.cwd)
+            .expect("the task stands in its folder");
+        std::fs::write(folder.join(file), "its work\n").expect("its work");
+        git(&folder, &["add", file]);
+        git(&folder, &["commit", "-q", "-m", "its work"]);
+        let head = git(&folder, &["rev-parse", "HEAD"]);
+
+        let tree = the_worktree(&self.held, task);
+        let branch = tree.branch.expect("its branch");
+        let pushed = crate::gitbroker::answer(
+            &self.held,
+            &GitAsk {
+                chat: task,
+                workspace: "alpha".to_owned(),
+                work: GitWork::WorktreePush {
+                    repo: tree.repo,
+                    piece: tree.piece,
+                    lease: false,
+                },
+                alive: false,
+            },
+        );
+        assert!(
+            matches!(pushed, Answer::Said { code: 0, .. }),
+            "the task's push: {pushed:?}"
+        );
+        assert_eq!(self.fake.tip(&branch).as_deref(), Some(head.as_str()));
+
+        let (status, said) = self.sends(
+            task,
+            "POST",
+            "/repos/acme/app/pulls",
+            Some(&json!({"head": branch, "base": "main", "title": file})),
+        );
+        assert_eq!(status, 201, "the task's pull request: {said}");
+        let number = said["number"].as_u64().expect("its number");
+        // The forge works out whether it merges after the first read of it, as GitHub does.
+        let url = format!("https://api.github.com/repos/acme/app/pulls/{number}");
+        self.over.ask("GET", &url, None);
+        self.fake.clock().advance(std::time::Duration::from_secs(1));
+        self.over.ask("GET", &url, None);
+        Opened {
+            number,
+            branch,
+            head,
+        }
+    }
+
+    /// Chat `chat` asks for the merge of `request`, pinned to its head: what it is answered.
+    fn merges(&self, chat: u32, request: &Opened) -> (u16, Value) {
+        self.sends(
+            chat,
+            "PUT",
+            &format!("/repos/acme/app/pulls/{}/merge", request.number),
+            Some(&json!({"sha": request.head, "merge_method": "merge"})),
+        )
+    }
+
+    /// **One request of chat `chat`'s `gh`, through its own run's listener**, on this thread:
+    /// the status and the body it is answered with. The forge must never see the run's stand-in.
+    fn sends(&self, chat: u32, method: &str, path: &str, body: Option<&Value>) -> (u16, Value) {
+        let (run, sentinel) = self.route_of(chat);
+        self.fake.must_not_see(&sentinel);
+        let wiring = self.listener.wiring(&run).expect("the run's listener");
+        let body = body.map(Value::to_string).unwrap_or_default();
+        let mut line = InMemory {
+            sent: Cursor::new(
+                format!(
+                    "{method} {path} HTTP/1.1\r\nHost: api.github.com\r\n\
+                     Authorization: token {sentinel}\r\nContent-Type: application/json\r\n\
+                     Content-Length: {}\r\n\r\n{body}",
+                    body.len()
+                )
+                .into_bytes(),
+            ),
+            answered: Vec::new(),
+        };
+        serve_plain(&wiring, &mut line);
+        read_answer(&line.answered)
+    }
+
+    /// Chat `chat`'s run now, and the stand-in its route takes.
+    fn route_of(&self, chat: u32) -> (String, String) {
+        self.routes
+            .run_and_sentinel(&ChatSession::new(self.held.root(), chat))
+            .unwrap_or_else(|| panic!("chat {chat} has no forge route"))
+    }
+
+    /// The merges of chat `chat`'s run let through under `log`, as its enforcement log has them.
+    fn let_through(&self, chat: u32) -> Vec<Logged> {
+        enforcement::read_log(self.held.root(), &self.route_of(chat).0)
+    }
+
+    /// The Updates kept so far.
+    fn updates(&self) -> Vec<Update> {
+        self.updates.lock().unwrap().clone()
+    }
+
+    /// Whether `request` is merged: `main` on the forge holds its head.
+    fn is_merged(&self, request: &Opened) -> bool {
+        let url = format!(
+            "https://api.github.com/repos/acme/app/pulls/{}",
+            request.number
+        );
+        let (status, said) = self.over.ask("GET", &url, None);
+        assert_eq!(status, 200, "{said}");
+        let read: Value = serde_json::from_str(&said).expect("a pull request");
+        read["merged"].as_bool().expect("whether it is merged")
+    }
+
+    /// The forge answered everything it was asked, and saw no run's stand-in.
+    fn the_forge_was_asked_only_what_it_knows(&self) {
+        assert_eq!(self.fake.unknown(), Vec::<String>::new());
+        assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
+    }
+
+    /// **The app quits and is launched again**: its chats end, the next window opens the project
+    /// and puts each back under the number it had, on a run and a route of its own.
+    fn restarts(self) -> Self {
+        let at_quit = across_restart::quits(&self.held);
+        self.held.chats().end_all();
+        let host = Pretend::default();
+        let planes = a_window(&host, &self.updates, &self.dir.path().join("queued"));
+        self.sinks.window_is(&planes);
+        let (id, held, _) = across_restart::reopens(
+            &self.plane,
+            (self.host, self.planes, self.held),
+            &planes,
+            Ok(at_quit),
+            Choice::ReopenAll,
+        );
+        held.merge_holds()
+            .forge_over_for_a_test(Arc::clone(&self.over) as Arc<_>);
+        Self {
+            host,
+            held,
+            planes,
+            id,
+            ..self
+        }
+    }
+}
+
+/// The project at `root`'s clone of `fake`'s `acme/app`, in workspace `alpha` and its inventory:
+/// the fake's history, with `origin` at the address the route serves.
+fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
+    let clone = root.join("workspaces").join("alpha").join(CLONE);
+    std::fs::create_dir_all(&clone).expect("the clone's folder");
+    git(&clone, &["init", "-q", "-b", "main"]);
+    git(&clone, &["config", "commit.gpgsign", "false"]);
+    git(
+        &clone,
+        &["remote", "add", "origin", "https://github.com/acme/app.git"],
+    );
+    let bare = fake.bare().display().to_string();
+    git(
+        &clone,
+        &["fetch", "-q", &bare, "+refs/heads/*:refs/remotes/origin/*"],
+    );
+    git(&clone, &["reset", "-q", "--hard", "origin/main"]);
+
+    let inventory = purlis_core::inventory::path(root);
+    std::fs::create_dir_all(inventory.parent().expect("its folder")).expect("its folder");
+    let row = json!({"path_with_namespace": "acme/app", "forge": "github",
+                     "web_url": "https://github.com/acme/app"});
+    std::fs::write(inventory, json!({"repos": [row]}).to_string()).expect("the inventory");
+    clone
+}
+
+#[test]
+fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    // The merge deletes the head, so only the task's own steward may have it carried (#9745).
+    world.fake.merge_queue().set_delete_branch_on_merge(true);
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+
+    let (status, said) = world.merges(world.steward, &request);
+
+    assert_eq!(status, 200, "{said}");
+    assert!(world.is_merged(&request));
+    assert_eq!(world.fake.tip(&request.branch), None, "its branch went too");
+    let logged = world.let_through(world.steward);
+    assert_eq!(logged.len(), 1, "{logged:?}");
+    assert_eq!(logged[0].rule, RULE_MERGE_HOLD);
+    assert_eq!(logged[0].family, Family::GuardsMerge.key());
+    assert!(
+        logged[0]
+            .host
+            .as_deref()
+            .is_some_and(|at| at.ends_with("/acme/app")),
+        "{logged:?}"
+    );
+    assert!(
+        world.let_through(task).is_empty(),
+        "the task merged nothing"
+    );
+    assert!(
+        world.updates().is_empty(),
+        "a carried merge keeps no Update today"
+    );
+
+    // The keeper is the app's: an Update landed code keeps is in the same list.
+    asks(
+        &world.held,
+        &world.id,
+        task,
+        What::Question {
+            text: "Which one is next?".to_owned(),
+        },
+    );
+    world.held.close_chat(task).expect("the task's chat closes");
+    let kept = eventually(|| Some(world.updates()).filter(|kept| !kept.is_empty()))
+        .expect("the question closed unanswered is an Update");
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert_eq!(
+        (kept[0].kind, kept[0].session),
+        (Kind::QuestionClosed, Some(task))
+    );
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+#[test]
+fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
+    let world = Lineage::new(merges_as_the_app_does());
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+
+    let (status, said) = world.merges(world.steward, &request);
+
+    assert_eq!(status, 403, "{said}");
+    let asks = crate::asking::counted(&world.held).asks;
+    let raised: Vec<_> = asks
+        .iter()
+        .filter(|ask| ask.says.contains("acme/app"))
+        .collect();
+    assert_eq!(raised.len(), 1, "{asks:?}");
+    assert_eq!(raised[0].session, world.steward);
+    let told = said["message"].as_str().expect("why it is held");
+    assert!(
+        told.contains(&raised[0].says),
+        "the 403 names the ask the window lists: {told}"
+    );
+    assert!(!world.is_merged(&request));
+    assert!(world.let_through(world.steward).is_empty());
+    assert!(world.updates().is_empty());
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+#[test]
+fn after_a_restart_the_steward_still_merges_its_running_tasks_request() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    world.fake.merge_queue().set_delete_branch_on_merge(true);
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let (run_before, _) = world.route_of(world.steward);
+
+    let world = world.restarts();
+
+    assert!(
+        record_of(&world.held, task).running(),
+        "its dispatch goes on"
+    );
+    assert_ne!(
+        world.route_of(world.steward).0,
+        run_before,
+        "the steward came back on a run and a route of its own"
+    );
+    let (status, said) = world.merges(world.steward, &request);
+    assert_eq!(status, 200, "{said}");
+    assert!(world.is_merged(&request));
+    assert_eq!(world.let_through(world.steward).len(), 1);
+    world.the_forge_was_asked_only_what_it_knows();
+}
