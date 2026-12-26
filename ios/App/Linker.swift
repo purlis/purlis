@@ -44,6 +44,71 @@ final class Linker {
         /// The answers kept for a day (#9765), waiting or with what they came to, as Rust gives
         /// them in JSON.
         var answers: String?
+        /// How often the page was to let go of the conversations it keeps, but the one it follows.
+        var forgotten = 0
+    }
+
+    /// **What the page has yet to take of the conversation it follows** (#10351): every batch
+    /// matters, so each is held until the page asks for what is after it. Past `most` they are let
+    /// go of, and the conversation is followed afresh once the page asks: its new start takes the
+    /// place of them all.
+    struct Conversation {
+        /// The most batches held for a page that takes none.
+        static let most = 32
+
+        /// Which follow it is: none is 0.
+        var follow = 0
+        var chat = ""
+        var version = 0
+        /// The page's `FollowSaid`s not taken yet, oldest first, each with its number: the last ever
+        /// said is number `version`.
+        var waiting: [(number: Int, said: [String: Any])] = []
+        /// Whether batches were let go of, and no start has taken their place yet.
+        private(set) var lacksSome = false
+        /// Whether that start was asked for, or is not to be, as the follow is over.
+        private(set) var isStartingAfresh = false
+
+        var said: [[String: Any]] { waiting.map(\.said) }
+
+        static var ended: [String: Any] { ["is": "ended"] }
+
+        /// Whether it is to be followed afresh now that the page asks: batches were let go of. Said
+        /// once, and it lacks them until the new start comes.
+        mutating func isToStartAfresh() -> Bool {
+            guard lacksSome, !isStartingAfresh else { return false }
+            isStartingAfresh = true
+            return true
+        }
+
+        /// Takes what it says next, and answers whether the page has more to hear.
+        mutating func hears(_ next: [String: Any]) -> Bool {
+            var next = next
+            switch next["is"] as? String {
+            case "start", "withheld":
+                // They replace whatever the page has yet to take: it is not to be drawn any more.
+                waiting = []
+                lacksSome = false
+                isStartingAfresh = false
+            case "moved":
+                if lacksSome { return false }
+                let rest = waiting.filter { $0.said["is"] as? String != "moved" }
+                if waiting.count - rest.count >= Self.most {
+                    // A start not taken yet stays: what the page draws is to go.
+                    waiting = rest
+                    lacksSome = true
+                    return false
+                }
+            case let kind:
+                // The follow is over. A chat gone is told as whole, which it is not where some of
+                // it was let go of: the page then reads it by page.
+                if lacksSome, kind == "gone" { next = ["is": "refused"] }
+                // Nothing more comes of it, so no start is asked for.
+                isStartingAfresh = lacksSome
+            }
+            version += 1
+            waiting.append((number: version, said: next))
+            return true
+        }
     }
 
     /// What a watch of a chat's screen shows now.
@@ -64,11 +129,12 @@ final class Linker {
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
     private var client: Client? {
-        // What the old client held is never answered by the new one.
+        // What the old client held is never answered, nor gone on with, by the new one.
         didSet {
             guard client !== oldValue else { return }
             answerEveryRead()
             settleEveryAct()
+            conversationEnded()
         }
     }
     private var connection: NWConnection?
@@ -90,6 +156,12 @@ final class Linker {
     private var watches = 0
     private var screenFollowers:
         [(watch: Int, after: Int, continuation: CheckedContinuation<Screen, Never>)] = []
+    /// **The conversation the page follows**, in memory only. It outlives a link: Rust goes on with
+    /// it on the next.
+    private var conversation = Conversation()
+    private var conversations = 0
+    private var readers:
+        [(follow: Int, after: Int, continuation: CheckedContinuation<Conversation, Never>)] = []
     private var followers: [(after: Int, continuation: CheckedContinuation<Said, Never>)] = []
     private var outcomes: [String: CheckedContinuation<[String: Any], Never>] = [:]
     /// Reads asked for, by their id, until Rust answers each.
@@ -272,6 +344,73 @@ final class Linker {
         }
     }
 
+    /// **Follows the conversation of the chat `chat`**, in place of any before it, from `since`, the
+    /// protocol's `ChatCursor` in JSON, where the page holds some of it. Answers the follow's
+    /// number: what it says is heard by `nextOf`.
+    func converse(chat: String, since: String?) -> Int {
+        conversations += 1
+        conversation = Conversation(follow: conversations, chat: chat)
+        if let client {
+            took(client.follow(chat: chat, since: since))
+        } else {
+            conversationEnded()
+        }
+        tellReaders()
+        return conversations
+    }
+
+    /// What the follow `follow` said past `after`, once it has said something. The page has taken
+    /// what is before it. A follow replaced or over says it ended.
+    func nextOf(follow: Int, after: Int) async -> Conversation {
+        if follow == conversation.follow, let client, conversation.isToStartAfresh() {
+            took(client.follow(chat: conversation.chat, since: nil))
+        }
+        if let now = batches(past: after, of: follow) { return now }
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated { readers.append((follow, after, continuation)) }
+        }
+    }
+
+    /// The page follows `follow` no more. Nothing where another took its place.
+    func unfollow(_ follow: Int) {
+        guard follow == conversation.follow else { return }
+        conversation = Conversation()
+        if let client { took(client.unfollow()) }
+        tellReaders()
+    }
+
+    private func batches(past after: Int, of follow: Int) -> Conversation? {
+        guard follow == conversation.follow else {
+            return Conversation(
+                follow: follow, version: after + 1, waiting: [(after + 1, Conversation.ended)])
+        }
+        conversation.waiting.removeAll { $0.number <= after }
+        return conversation.waiting.isEmpty ? nil : conversation
+    }
+
+    /// Takes what the conversation followed says next.
+    func converses(_ said: [String: Any]) {
+        guard conversation.follow != 0, conversation.hears(said) else { return }
+        tellReaders()
+    }
+
+    private func conversationEnded() {
+        converses(Conversation.ended)
+    }
+
+    /// Tells each reader that has something to hear.
+    private func tellReaders() {
+        let waiting = readers
+        readers = []
+        for one in waiting {
+            if let now = batches(past: one.after, of: one.follow) {
+                one.continuation.resume(returning: now)
+            } else {
+                readers.append(one)
+            }
+        }
+    }
+
     /// Answers every read still waiting with none.
     private func answerEveryRead() {
         let waiting = reads
@@ -322,7 +461,7 @@ final class Linker {
         pinned = nil
         // The removed pairing's client goes too, and a read it held is answered.
         client = nil
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
         // On with a computer the phone is still paired with, if any.
         attempts = 0
@@ -374,7 +513,7 @@ final class Linker {
             if !aside, let kept = keys.keptAnswers(of: home.keys) {
                 client?.restore(kept: kept)
             }
-            said = Said(version: said.version)
+            said = Said(version: said.version, forgotten: said.forgotten + 1)
             said.answers = client?.answers()
             said.home = aside ? nil : home.home
             tell()
@@ -407,7 +546,7 @@ final class Linker {
         pinned = nil
         client = nil
         trying = false
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
     }
 
@@ -576,6 +715,13 @@ final class Linker {
                     (try? JSONSerialization.jsonObject(with: Data(shown.utf8))) as? [String: Any]
                     ?? Screen.ended
                 tellScreen()
+            case .conversation(let shown):
+                converses(
+                    (try? JSONSerialization.jsonObject(with: Data(shown.utf8))) as? [String: Any]
+                        ?? Conversation.ended)
+            case .forget:
+                said.forgotten += 1
+                tell()
             case .ended(let why):
                 ended(why)
             case .kept(let kept, let answers):
@@ -692,7 +838,7 @@ final class Linker {
         pinned = nil
         client = nil
         trying = false
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
         start()
     }
