@@ -1857,7 +1857,7 @@ impl Reader {
             .take_followed_under(7, RUN, self.cursor.as_ref(), generation)
             .expect("the run's ring");
         // What the test's process really remembers may have moved, and `generation` not.
-        taken.taken = taken.taken.as_first_read();
+        taken.taken = taken.taken.unread();
         let until = Instant::now() + std::time::Duration::from_secs(60);
         let Batch::Whole(Followed { starts, read }) = taken.masked_under(|| generation, until)
         else {
@@ -2235,7 +2235,7 @@ proptest::proptest! {
                     let home = turns
                         .take_at_most(7, RUN, Page::Newest, usize::MAX, usize::MAX)
                         .expect("the run's ring")
-                        .as_first_read()
+                        .unread()
                         .masked_under(|| generation);
                     let oldest = home.entries.first().map_or(0, |entry| entry.id);
                     let from = reader.from.max(oldest);

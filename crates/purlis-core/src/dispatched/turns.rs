@@ -1265,7 +1265,7 @@ impl Taken {
 
     /// Itself with nothing an earlier read made of it.
     #[cfg(test)]
-    fn as_first_read(mut self) -> Self {
+    fn unread(mut self) -> Self {
         for one in &mut self.held {
             one.as_read = AsRead::default();
         }
@@ -1851,7 +1851,7 @@ impl Turns {
     #[cfg(test)]
     fn read_under(&self, chat: u32, run: &str, generation: u64) -> Option<Read> {
         self.take_at_most(chat, run, Page::Newest, usize::MAX, usize::MAX)
-            .map(|taken| taken.as_first_read().masked_under(|| generation))
+            .map(|taken| taken.unread().masked_under(|| generation))
     }
 
     /// Chat `chat` has closed: its ring goes with it, and what is heard of it later is ignored.
