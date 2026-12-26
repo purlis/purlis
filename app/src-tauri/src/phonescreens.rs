@@ -110,10 +110,13 @@ impl Terminal for OfAChat<'_> {
         if !held.is_the_chat_a_phone_saw(self.chat, self.program) {
             return Some(PhoneScreen::Gone {});
         }
-        crate::phonereads::not_read(held.chats(), self.chat, self.run).map(|read| match read {
-            PhoneRead::Gone {} => PhoneScreen::Gone {},
-            _ => PhoneScreen::OpenOnYourComputer {},
-        })
+        match crate::phonereads::not_read(held.chats(), self.chat, self.run) {
+            Some(PhoneRead::Gone {}) => Some(PhoneScreen::Gone {}),
+            Some(_) => Some(PhoneScreen::OpenOnYourComputer {}),
+            // A screen holds what was drawn before purlis started too.
+            None => crate::phonereads::may_have_drawn_what_is_not_known(held.chats(), self.chat)
+                .then_some(PhoneScreen::OpenOnYourComputer {}),
+        }
     }
 
     fn size(&self) -> Size {

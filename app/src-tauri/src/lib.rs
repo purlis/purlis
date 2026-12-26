@@ -1070,6 +1070,10 @@ pub struct HandedFromNote {
     /// a chat whose asker is open, or closed.
     #[specta(optional)]
     pub asker_waiting: Option<bool>,
+    /// The number of the request it waits on, as a task that reported while that request was
+    /// open (`Owed::Waiting`). Absent for every other chat.
+    #[specta(optional, type = Option<u32>)]
+    pub request: Option<u64>,
 }
 
 impl HandedFromNote {
@@ -1090,6 +1094,9 @@ impl HandedFromNote {
             by_person: (from.mode == purlis_core::reopen::Mode::Task && from.by_person)
                 .then_some(true),
             asker_waiting: None,
+            request: (from.mode == purlis_core::reopen::Mode::Task)
+                .then(|| from.report.request())
+                .flatten(),
         }
     }
 }
@@ -4907,6 +4914,8 @@ pub fn run() {
             // The local project out of the config home a chat's sandbox denies (#1670), after
             // rename-local named the folders and before any project opens.
             firstrun::move_the_local_project();
+            // What the masks knew before this start, before any chat is taken back (#10390).
+            purlis_core::secrets::seen::keep_across_restarts();
             // The copies of Docker's settings that runs which ended outright left behind
             // (#2893): off the launch's path, and only those older than a day.
             #[cfg(unix)]
@@ -6114,6 +6123,8 @@ fn run_event(app: &tauri::AppHandle, event: tauri::RunEvent) {
             // Letting go of every plane also saves each one whose auto-save is on, and gives
             // its push a few seconds (`Planes::let_go_of_every_plane`, ADR 0051).
             app.state::<Planes>().let_go_of_all();
+            // What was learned since the last write (#10390).
+            purlis_core::secrets::seen::write_what_is_owed();
             // Then the session host, once every plane has written its record and ended its
             // chats, wherever they ran (#1998): it is told the window quits, and ends what is
             // left as it stops. A window that goes without this crashed, and the host keeps
