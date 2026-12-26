@@ -103,7 +103,9 @@ Waiting alone never raises one** (ruled by the operator on 2026-12-26, after Q9)
 The presets, the waits, the 24 hours and the counts are fixed, not settings, so no phone can loosen
 them.
 
-## Decided in writing this, confirmed by the person on 2026-12-27
+## Decided in writing this
+
+Confirmed by the person on 2026-12-27.
 
 - **D-10605-6. The caps are 30 big actions and 3 root requests.** The ruling left the number to this
   record. Thirty leaves room for a heavy day of merges, about two an hour while awake, and keeps one
