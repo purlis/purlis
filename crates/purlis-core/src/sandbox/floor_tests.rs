@@ -232,6 +232,22 @@ fn the_floor_on_linux_writes_no_projects_cache_home() {
     }
 }
 
+/// #10270: the stand-ins for a project's tools are in its cache home, on the `PATH` of a harness
+/// that a Mac runs outside its sandbox, so a chat at the floor writes there on no system.
+#[test]
+fn the_floor_holds_every_projects_cache_home_on_every_system() {
+    let (_dir, root) = project();
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..machine_with(Path::new("/opt/none"))
+        };
+        let homes = real(&caches::homes(&machine).expect("a data home"));
+        let floor = Compiled::floor(&root, &machine, &grant::Grants::default());
+        assert!(floor.held.contains(&homes), "{os:?}: {:?}", floor.held);
+    }
+}
+
 /// #10344: on Linux a chat at the full sandbox may write a later-code name in a `node_modules`, so
 /// one at the floor moves nothing out of any, and writes the names there itself.
 #[test]
@@ -254,6 +270,7 @@ fn the_floor_on_linux_moves_nothing_out_of_a_node_modules() {
         };
         let package = root.join("app/node_modules/p");
         assert!(makes(&package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(!makes(&package.join("mise.toml")), "{harness:?}");
         assert!(!makes(&package.join(".git/config")), "{harness:?}");
         assert!(!makes(&root.join("app/.vscode/tasks.json")), "{harness:?}");
         assert!(

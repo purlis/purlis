@@ -306,6 +306,7 @@ mod on_an_ssh_host {
 
     mod pushes;
     mod refusals;
+    mod tools;
 
     const VERSION: &str = "0.0.1-conform.1";
     const NEWER: &str = "0.0.1-conform.2";

@@ -4537,6 +4537,41 @@ fn a_run_takes_no_program_from_a_cache_home_the_chat_writes() {
     assert_eq!(path, "/usr/bin");
 }
 
+/// Nor from the stand-ins for its project's declared tools (#10270): no chat writes those, but
+/// they run what a `mise.toml` says, which a chat does write.
+#[test]
+fn a_run_takes_no_program_through_the_projects_own_tools() {
+    let project = project();
+    let asker = asker(project.path(), Some("devops"));
+    let confines = asker.confines.clone().unwrap();
+    let data = tempfile::tempdir().unwrap();
+    let machine = crate::sandbox::Machine {
+        env: crate::secrets::Env::of(&[(
+            crate::datahome::HOME_VAR,
+            &data.path().display().to_string(),
+        )]),
+        home: None,
+        os: crate::sandbox::Os::Linux,
+    };
+    let stand_ins = crate::sandbox::project_tools::folder_of(&machine, &asker.root)
+        .expect("a data home")
+        .join("0123");
+    assert!(
+        !chat_writes(&asker, &confines)
+            .iter()
+            .any(|dir| stand_ins.starts_with(dir)),
+        "the chat does not write it"
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = Some(Vec::new()));
+    let path = crate::sandbox::tools::path_outside(
+        &format!("{}:/usr/bin", stand_ins.display()),
+        &asker.root,
+        &takes_no_program_from(&machine, &asker, &confines),
+    );
+    crate::sandbox::tools::TEMPS_HERE.with(|temps| *temps.borrow_mut() = None);
+    assert_eq!(path, "/usr/bin");
+}
+
 // ----------------------------------------------------------------------------------------
 // qw381: a persona's MCP server's start, tried once more
 

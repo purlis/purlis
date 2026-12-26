@@ -137,7 +137,8 @@ folder `$PURLIS_DATA_HOME` names, else `purlis/` in `$XDG_DATA_HOME`. It holds:
   own: deleting the data folder deletes it, and nothing else holds a copy;
 - `events/`: the log of what chats on this machine did, which the app reads back;
 - `cache-homes/`: the package caches sandboxed chats used, one per project, which a package
-  manager fetches again when it needs them;
+  manager fetches again when it needs them, and, on a machine you reach over SSH, the tools mise
+  installed for a project's chats, which it installs again;
 - the record of what the sandbox blocked, and the Inbox's record of updates.
 
 **The app's own folders**, named for its identifier, `dev.purlis.app` (`dev.charter.app` before

@@ -1364,12 +1364,17 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
             |place| {
                 // The event log of this machine, opened as the host first holds a project.
                 let log = purlis_core::hookchannel::EventLog::on_this_machine();
+                let units = chat_units(&config, as_a_service);
                 let hosting = kept_in_the_data_home(purlis_core::browsers::given_to(
                     purlis_host::Hosting::kept(
                         &place.credentials,
-                        Composes(purlis_core::hoststart::Kit::installed_beside_this_binary()),
+                        Composes {
+                            kit: purlis_core::hoststart::Kit::installed_beside_this_binary(),
+                            native: matches!(units, Ok(Some(_)))
+                                || (cfg!(target_os = "macos") && as_a_service),
+                        },
                         // On a runner only the browser engine may make namespaces (D-2050-25).
-                        serve_terminals(chat_units(&config, as_a_service)),
+                        serve_terminals(units),
                         // Each held project's hooks, heard as the window's own host hears them
                         // (#2447), and what its chats queued for the app carried to it, since
                         // the window does not read this disk (#4804).
@@ -1593,7 +1598,13 @@ fn without_namespaces(
 /// ([`purlis_core::hoststart::spec`]), armed with what is installed beside this `purlis`
 /// (#2447, [`purlis_core::hoststart::Kit::installed_beside_this_binary`]).
 #[cfg(unix)]
-struct Composes(purlis_core::hoststart::Kit);
+struct Composes {
+    kit: purlis_core::hoststart::Kit,
+    /// Whether this is a native host (#10270): one whose chats run in units of their own, or a
+    /// Mac its service manager started this host on, where a chat is told its project's tools are
+    /// not installed.
+    native: bool,
+}
 
 #[cfg(unix)]
 impl purlis_host::Compose for Composes {
@@ -1612,9 +1623,10 @@ impl purlis_host::Compose for Composes {
                 started_by: starting.started_by.word(),
             },
             starting.size,
-            &self.0,
+            &self.kit,
             &ToTheHost {
                 host: beside,
+                native: self.native,
                 // A chat's router extension, asked at its start with this program's own
                 // executor (SK-15b).
                 router: std::sync::Arc::new(
@@ -1647,6 +1659,7 @@ impl purlis_host::Compose for Composes {
 struct ToTheHost<'a> {
     host: &'a dyn purlis_host::Beside,
     router: std::sync::Arc<dyn purlis_core::skills::router::AskRouter>,
+    native: bool,
 }
 
 #[cfg(unix)]
@@ -1686,6 +1699,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// What opens its forge streams to the window, where its start carried a forge route (#8734).
     fn forge_streams(&self) -> Option<purlis_host::protocol::forge::Opens> {
         self.host.forge_streams()
+    }
+
+    /// This machine, whose mise installs what a chat's project declares (#10270).
+    fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
+        self.native.then(purlis_core::sandbox::Machine::this)
     }
 
     /// Its doors, held with its confinement (#8734).

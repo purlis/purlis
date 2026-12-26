@@ -26,9 +26,14 @@ struct Project {
 
 impl Project {
     fn on(kind: &str) -> Project {
+        Project::with_programs_in(kind, tempfile::tempdir().unwrap())
+    }
+
+    /// [`Project::on`], with its programs and what purlis ships in `bin`.
+    fn with_programs_in(kind: &str, bin: tempfile::TempDir) -> Project {
         let project = Project {
             dir: tempfile::tempdir().unwrap(),
-            bin: tempfile::tempdir().unwrap(),
+            bin,
         };
         let root = project.root();
         fs::write(root.join("charter.toml"), "").unwrap();
@@ -2098,4 +2103,175 @@ fn spec_of(
         &project.kit(),
         host,
     )
+}
+
+/// A native host (#10270): a Linux machine whose `PATH` is `bin` and whose data home is `data`.
+#[cfg(target_os = "linux")]
+struct NativeHost {
+    host: Host,
+    machine: purlis_core::sandbox::Machine,
+    base: tempfile::TempDir,
+}
+
+#[cfg(target_os = "linux")]
+impl Beside for NativeHost {
+    fn confine(&self, plan: &ConfinePlan) -> Result<Confined, String> {
+        self.host.confine(plan)
+    }
+
+    fn record(&self, entry: serde_json::Value) -> Result<(), String> {
+        self.host.record(entry)
+    }
+
+    fn native_host(&self) -> Option<purlis_core::sandbox::Machine> {
+        Some(self.machine.clone())
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl NativeHost {
+    fn new() -> NativeHost {
+        // Outside every temp folder, as a machine's programs are: a chat in the full sandbox
+        // writes those, and is handed no mise from one.
+        let base = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let at = |name: &str| {
+            let dir = base.path().join(name);
+            fs::create_dir_all(&dir).unwrap();
+            dir.canonicalize().unwrap()
+        };
+        let (bin, data, home) = (at("bin"), at("data"), at("home"));
+        // What a umask may leave its group is not a folder a mise is taken from.
+        fs::set_permissions(&bin, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        NativeHost {
+            machine: purlis_core::sandbox::Machine {
+                env: purlis_core::secrets::Env::of(&[
+                    ("PATH", &bin.display().to_string()),
+                    (purlis_core::datahome::HOME_VAR, &data.display().to_string()),
+                ]),
+                home: Some(home),
+                os: purlis_core::sandbox::Os::Linux,
+            },
+            host: Host {
+                tmp: Some(tempfile::tempdir().unwrap()),
+                ..Host::default()
+            },
+            base,
+        }
+    }
+
+    /// A project whose programs are outside every temp folder: a chat in the full sandbox writes
+    /// those, and purlis starts none whose own program it could write.
+    fn project() -> Project {
+        let bin = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        Project::with_programs_in("codex", bin)
+    }
+
+    fn has_mise(&self) {
+        stand_in::program(&self.base.path().join("bin"), "mise", "#!/bin/sh\n");
+    }
+
+    /// A chat in the full sandbox, with Package registries on, composed on this host.
+    fn starts_a_chat(&self, project: &Project, beside: &dyn Beside) -> Launch {
+        fs::write(
+            project.root().join("charter.toml"),
+            "[sandbox]\nmode = \"on\"\negress = [\"model-providers\", \"toolchains\"]\n",
+        )
+        .unwrap();
+        let decided = purlis_core::sandbox::decide(
+            purlis_core::harness::Harness::Opencode,
+            project.root(),
+            &self.machine,
+            &|_| true,
+            None,
+            None,
+        )
+        .expect("decided")
+        .expect("a sandbox in force");
+        let purlis_core::sandbox::Decided::Sandboxed(mut applied) = decided else {
+            panic!("not sandboxed: {decided:?}");
+        };
+        applied.wrap_with(project.kit().binary.unwrap());
+        let ready = purlis_core::start::Ready {
+            sandbox: Some(*applied),
+            ..a_sandboxed_opencode_start(project)
+        };
+        composed_from(project, ready, beside).expect("composed")
+    }
+}
+
+/// Where on the chat's `PATH` the first folder holding the program `name` is.
+#[cfg(target_os = "linux")]
+fn on_its_path(launch: &Launch, name: &str) -> std::path::PathBuf {
+    std::env::split_paths(&set(launch, "PATH").expect("a PATH"))
+        .find(|dir| dir.join(name).is_file())
+        .unwrap_or_else(|| panic!("no {name} on {:?}", set(launch, "PATH")))
+}
+
+/// #10270: a composed chat on a native host finds its project's declared tools before the
+/// machine's own, and is pointed at the project's own folder for what is installed.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_on_a_native_host_finds_its_projects_declared_tools_before_the_machines() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    native.has_mise();
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+
+    let launch = native.starts_a_chat(&project, &native);
+
+    let homes = native.base.path().join("data/cache-homes");
+    let homes = homes.canonicalize().expect("made before the chat starts");
+    let node = on_its_path(&launch, "node");
+    assert!(node.starts_with(&homes), "{}", node.display());
+    // mise's variables are the stand-in's own, never the whole chat's.
+    assert_eq!(set(&launch, "MISE_DATA_DIR"), None);
+    let node = fs::read_to_string(node.join("node")).unwrap();
+    let data = node
+        .lines()
+        .find_map(|line| line.strip_prefix("MISE_DATA_DIR='"))
+        .and_then(|line| line.strip_suffix('\''))
+        .expect("mise's folder");
+    assert!(Path::new(data).starts_with(&homes), "{data}");
+    let mise = Path::new(data).parent().unwrap().display().to_string();
+    assert!(
+        words(&launch)
+            .join(" ")
+            .contains(&format!("(subpath \"{mise}\")")),
+        "its sandbox lets it write {mise}"
+    );
+}
+
+/// #10270: with nothing declared, and on a runner that is no native host, a chat is started as
+/// it was before.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_whose_project_declares_no_tools_or_on_no_native_host_starts_as_before() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    native.has_mise();
+    let before = native.starts_a_chat(&project, &native.host);
+
+    assert_eq!(native.starts_a_chat(&project, &native), before);
+
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+    assert_eq!(native.starts_a_chat(&project, &native.host), before);
+}
+
+/// #10270: a native host with no mise starts the chat on its own tools, and says so where one is
+/// run.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_chat_on_a_native_host_with_no_mise_is_told_and_uses_the_hosts_own_tools() {
+    purlis_core::unsteered!();
+    let project = NativeHost::project();
+    let native = NativeHost::new();
+    fs::write(project.root().join("mise.toml"), "[tools]\nnode = \"24\"\n").unwrap();
+
+    let launch = native.starts_a_chat(&project, &native);
+
+    assert_eq!(set(&launch, "MISE_DATA_DIR"), None);
+    let node = fs::read_to_string(on_its_path(&launch, "node").join("node")).unwrap();
+    assert!(node.contains("no mise"), "{node}");
 }
