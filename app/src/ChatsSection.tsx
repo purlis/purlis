@@ -82,8 +82,8 @@ import { browserRows, type BrowserShown } from "./ChatBrowsersShown";
 import { HeadingOffer } from "./PanelSection";
 import { AllChatsSwitch } from "./AllChats";
 import { tasksIn } from "./taskBuckets";
-import { catalogueMenu, moreForSaid } from "./Menus";
-import { menuIsEmpty } from "./menuModel";
+import { moreForSaid } from "./Menus";
+import { CatalogueProvider, useCatalogueMenu, useCatalogueStore } from "./catalogueHere";
 import { askForAMenu } from "./ui/menu/ContextMenu";
 import { useRevealedTask, type Reveal } from "./revealTask";
 import { stateClock, useNow, useStateSince, type StateClock } from "./stateClock";
@@ -805,6 +805,8 @@ export function ChatsSection({
     [onEndTask, onPress],
   );
   const confirm = useCallback((yes: boolean) => onEndConfirm?.(yes), [onEndConfirm]);
+  /** The catalogue for the rows' menus, which a row reads its own part of (#5615). */
+  const catalogue = useCatalogueStore(offers);
   const act = useCallback(
     (session: number, what: Asked) => {
       // Delete on a task asks to stop it and get its report (#1488, V100-17): the task's own
@@ -925,13 +927,13 @@ export function ChatsSection({
     const lead = leads.get(row.session);
     const asker = row.parent === null ? undefined : byNumber.get(row.parent);
     const handed = went.get(row.session);
+    const sandbox = sandboxOf?.(row.session);
     const under = [
       ...(onBrowser === undefined
         ? []
         : browserRows({
             browsers: browsers?.get(row.session) ?? NO_BROWSER_ROWS,
             onOpen: onBrowser,
-            offers,
             onPress: press,
           })),
       ...node.under.map(chatRow),
@@ -944,7 +946,6 @@ export function ChatsSection({
         onReopen,
         onLook: onLookFinished,
         onChanges,
-        offers,
         onPress: press,
       }),
     ];
@@ -984,7 +985,11 @@ export function ChatsSection({
         }
         stopping={stopping?.has(row.session) ?? false}
         wrapping={wrapping?.has(row.session) ?? false}
-        sandbox={sandboxOf?.(row.session) ?? null}
+        // Its sandbox as plain values: the object is made anew for each ask, and handed on as it
+        // is, it drew every row again with every draw of the list (#5615).
+        sandboxLevel={sandbox?.level ?? null}
+        sandboxWhy={sandbox?.why ?? null}
+        sandboxSites={sandbox?.sites ?? null}
         restartSaid={row.tab ? null : (restarts[row.session] ?? null)}
         asks={second?.session === row.session ? second.says : null}
         answer={second?.session === row.session ? second.answer : null}
@@ -994,7 +999,6 @@ export function ChatsSection({
         atLimit={row.atLimit ?? null}
         waitingOnMemory={row.waitingOnMemory ?? null}
         onLimits={limits}
-        offers={offers}
         clock={clock}
         onOpen={onOpen}
         onPress={press}
@@ -1256,67 +1260,68 @@ export function ChatsSection({
                its browsers, the chats it asked for and its finished tasks, which fold with it.
                Its one Tab stop is the chat in front (`stopAt`) until the keyboard has been in;
                Space, F2 and Delete are the rows' own keys, heard before the tree's. */
-            <Tree
-              aria-label="Chats of this project"
-              size="sm"
-              stopAt={front}
-              expandedKeys={expanded}
-              onExpandedChange={unfold}
-              onRowKey={rowKey}
-            >
-              {grouped(tops, prefs.grouped).map((group) =>
-                group.workspace === null ? (
-                  group.nodes.map(chatRow)
-                ) : (
-                  // **A workspace's sessions stand together** (V100-47, a setting): the tree
-                  // family's group, under the frame's group head (#3484), its name and count.
-                  <TreeSection
-                    key={`group:${group.nodes[0].row.session}`}
-                    id={`group:${group.nodes[0].row.session}`}
-                    className="chats-group"
-                    aria-label={group.workspace}
-                    named
-                    title={
-                      <>
-                        <span className="chats-group-name">{group.workspace}</span>
-                        <span data-count="">{groupCounts.get(group.nodes[0].row.session)}</span>
-                      </>
-                    }
-                  >
-                    {group.nodes.map(chatRow)}
-                  </TreeSection>
-                ),
-              )}
-              {/* **Pinned browsers whose chat closed** (#2022): the workspace's now, after
+            <CatalogueProvider value={catalogue}>
+              <Tree
+                aria-label="Chats of this project"
+                size="sm"
+                stopAt={front}
+                expandedKeys={expanded}
+                onExpandedChange={unfold}
+                onRowKey={rowKey}
+              >
+                {grouped(tops, prefs.grouped).map((group) =>
+                  group.workspace === null ? (
+                    group.nodes.map(chatRow)
+                  ) : (
+                    // **A workspace's sessions stand together** (V100-47, a setting): the tree
+                    // family's group, under the frame's group head (#3484), its name and count.
+                    <TreeSection
+                      key={`group:${group.nodes[0].row.session}`}
+                      id={`group:${group.nodes[0].row.session}`}
+                      className="chats-group"
+                      aria-label={group.workspace}
+                      named
+                      title={
+                        <>
+                          <span className="chats-group-name">{group.workspace}</span>
+                          <span data-count="">{groupCounts.get(group.nodes[0].row.session)}</span>
+                        </>
+                      }
+                    >
+                      {group.nodes.map(chatRow)}
+                    </TreeSection>
+                  ),
+                )}
+                {/* **Pinned browsers whose chat closed** (#2022): the workspace's now, after
                   every chat, each by what its chat was called, handed to a chat or stopped
                   from its menu. One row over them, which is always open. */}
-              {onBrowser !== undefined && kept !== undefined && kept.length > 0 && (
-                <TreeRow
-                  id={PINNED}
-                  textValue="Pinned browsers"
-                  className="chat-browsers"
-                  alwaysOpen
-                  content={<RowLabel className="session">Pinned browsers</RowLabel>}
-                >
-                  {browserRows({
-                    browsers: kept,
-                    onOpen: onBrowser,
-                    offers,
-                    onPress: press,
-                    handTo: listed,
-                  })}
-                </TreeRow>
-              )}
-              {/* **Closed chats the filter finds** (#6484): after every open chat, as the pinned
+                {onBrowser !== undefined && kept !== undefined && kept.length > 0 && (
+                  <TreeRow
+                    id={PINNED}
+                    textValue="Pinned browsers"
+                    className="chat-browsers"
+                    alwaysOpen
+                    content={<RowLabel className="session">Pinned browsers</RowLabel>}
+                  >
+                    {browserRows({
+                      browsers: kept,
+                      onOpen: onBrowser,
+                      onPress: press,
+                      handTo: listed,
+                    })}
+                  </TreeRow>
+                )}
+                {/* **Closed chats the filter finds** (#6484): after every open chat, as the pinned
                   browsers whose chat closed stand; each opens its card. */}
-              {closedChatsRow({
-                closed: closedShown,
-                typed: closedTyped,
-                plane: chats.plane,
-                onPress: press,
-                onSay: setSaid,
-              })}
-            </Tree>
+                {closedChatsRow({
+                  closed: closedShown,
+                  typed: closedTyped,
+                  plane: chats.plane,
+                  onPress: press,
+                  onSay: setSaid,
+                })}
+              </Tree>
+            </CatalogueProvider>
           )}
         </div>
       )}
@@ -1524,7 +1529,9 @@ function ChatRowDrawn({
   needsName,
   stopping,
   wrapping,
-  sandbox,
+  sandboxLevel,
+  sandboxWhy,
+  sandboxSites,
   restartSaid,
   asks,
   answer,
@@ -1534,7 +1541,6 @@ function ChatRowDrawn({
   atLimit,
   waitingOnMemory,
   onLimits,
-  offers,
   clock,
   onOpen,
   onPress,
@@ -1589,8 +1595,11 @@ function ChatRowDrawn({
   stopping: boolean;
   /** Being smart-closed (ADR 0064): the breathing mark, where its tab's chip was (#4760). */
   wrapping: boolean;
-  /** Its sandbox, moved from its tab to its row and its pane head (#4760). */
-  sandbox: SandboxSaid | null;
+  /** Its sandbox, moved from its tab to its row and its pane head (#4760): its level, why it
+   *  runs at it, and how many sites its browser alone reaches (`SandboxSaid`). */
+  sandboxLevel: string | null;
+  sandboxWhy: string | null;
+  sandboxSites: number | null;
   /** What its restart says, where it has no pane to say it on (#1462). */
   restartSaid: string | null;
   /** The second step of ending this task, while it is asked here: what is asked, and the
@@ -1609,7 +1618,6 @@ function ChatRowDrawn({
   waitingOnMemory: number | null;
   /** Opens Settings where the limits are changed. */
   onLimits: () => void;
-  offers: Catalogued;
   clock: StateClock;
   onOpen: (session: number) => void;
   onPress: (offer: Offer) => void;
@@ -1642,6 +1650,7 @@ function ChatRowDrawn({
   // A task's tokens, in its card (#1500): read as the pointer or the keyboard rests on the
   // row, never polled.
   const used = useTokensOnHover({ chat: session });
+  const menu = useCatalogueMenu({ on: "chat", session }, onPress);
   const state: ShownFacts = { session, shell, report, outcome, harness };
   // **What the row says** (#3658, #3759, #3886): a chat below it needs you, its task limit, its
   // dispatches waiting on memory and where they are named, and what its restart says. Said in
@@ -1749,7 +1758,7 @@ function ChatRowDrawn({
         string
       >)}
       // **Its one list** (#4753): a right-click, Shift+F10 or the menu key, and its ⋯.
-      menu={catalogueMenu({ on: "chat", session }, offers, onPress)}
+      menu={menu}
       onAction={() => {
         // A press focuses the row too: that is no rest of the keyboard.
         away();
@@ -1828,7 +1837,7 @@ function ChatRowDrawn({
             {/* **Wrapping up, and its sandbox** (#4760): the row says what the strip's chip
                 and the tab said before; Cancel smart close is first in its list. */}
             <WrappingUp held={wrapping} />
-            <SandboxMark level={sandbox?.level} why={sandbox?.why} sites={sandbox?.sites} />
+            <SandboxMark level={sandboxLevel} why={sandboxWhy} sites={sandboxSites} />
             <QuestionOrTime clock={clock} session={session} />
             {needs !== null && needs !== session && (
               /* **A chat below this one needs you** (#1448): the hand, and a press goes to that
@@ -1850,7 +1859,7 @@ function ChatRowDrawn({
                 menu a right-click, Shift+F10 or the menu key on the row opens, asked for at the
                 row so the two are never two menus. Drawn on hover and while the row has the
                 keyboard, in room kept for it, so nothing moves. */}
-            {!menuIsEmpty({ on: "chat", session }, offers) && (
+            {menu !== undefined && (
               <span className="chat-more">
                 <IconButton
                   size="sm"
