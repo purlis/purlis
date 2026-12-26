@@ -2207,17 +2207,19 @@ and its tab says so (#3787).
   for an ask that waits, so a chat that wrote the file could make one up, or take its own Keep
   blocked away.
 - **Writes:** each change replaces the file whole (`rewrite::replace`, 0600), and the file goes
-  once nothing is kept: as an ask is raised or answered, as its chat ends, and as a launch drops
-  an ask whose chat did not come back. **Closing the project or quitting writes nothing**, so both
+  once nothing is kept: as an ask is raised or answered, as one goes unanswered 4 hours after
+  `since` (#10508), as its chat ends, and as a launch drops an ask whose chat did not come back. **Closing the project or quitting writes nothing**, so both
   lists are there at the next open. A write that fails is said in the log, and the ask is raised
   all the same.
 - **At a launch**, once the project's chats are put back, each entry is put back under its chat's
   number now. An ask whose chat is not open again is dropped, and the chat that asked for that
-  task is told once; where no open chat did, the person gets an Update. Nothing is written before
-  the file has been read. Where the record of what was open could not be read, no chat could come
+  task is told once; where no open chat did, the person gets an Update. The entries of a chat that
+  is waiting to start stay in the file, listed to nobody, until it starts or is let go of, an ask
+  past its 4 hours included (#10508). Nothing is written before the file has been read. Where the record of what was open could not be read, no chat could come
   back, so the file waits untouched.
 - **Status:** **internal**. A file past 4 MiB, of another `v` or not parsing is told to each open
-  chat at the launch, by its path, and is replaced by the next write.
+  chat at the launch, by its path, and is replaced at that launch (it goes where nothing is kept),
+  so it is told once.
 - **Tier:** Machine, device-bound — what waits on the person at this machine's app, and not
   rebuildable: a lost ask is raised again only by the chat's next push. Never synced and never in
   a plane.
