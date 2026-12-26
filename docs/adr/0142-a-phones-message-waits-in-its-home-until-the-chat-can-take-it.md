@@ -1,14 +1,20 @@
 # A phone's message waits in its home until the chat can take it
 
-Status: **proposed** (2026-12-26). It is not built until the operator accepts this record and the
-screens in [`docs/phone-app-design.md`](../phone-app-design.md), *A message that waits*.
+Status: **accepted** (2026-12-27) by the operator, with the screens in
+[`docs/phone-app-design.md`](../phone-app-design.md), *A message that waits*. The three questions it
+left open are answered in *Settled by the operator*. It is not built yet.
 
 It changes [ADR 0135](0135-a-client-reads-a-snapshot-follows-changes-and-acts-once.md) §4 and leans on
 [ADR 0136](0136-a-phone-is-paired-once-by-a-code-and-reaches-its-home-only-by-its-own-key.md) §6 and
 §8 and
 [ADR 0139](0139-a-conversation-is-one-channel-any-client-draws-and-a-phone-sees-a-chats-terminal-as-masked-text.md).
-Two proposed changes are assumed: when a phone's line may be typed (#10600, *the gate* below) and
-approvals by Face ID only (#10616).
+
+**It is built after two other changes:**
+
+- **When a phone's line may be typed** (#10600), *the gate* below. Delivery calls it.
+- **The key a phone signs with** (#10616, and what replaces it): Face ID or Touch ID, and never the
+  passcode. The build starts once that key's step in the client protocol is on `main`, since a
+  waiting message is signed with that key.
 
 ## The problem
 
@@ -104,8 +110,8 @@ dropping, the window closing and the host starting again.
 
 The file is `0600`, and written whole, synced and renamed into place. No chat's sandbox reads or
 writes its folder. It is never saved with a project or synced, and a restore on another machine does
-not bring it back. A file that cannot be read sends nothing. `docs/plane-format.md` gets this row, with its **Tier**, in the
-change that first writes the file, before the code does.
+not bring it back. A file that cannot be read sends nothing. `docs/plane-format.md` has this row, with
+its tier, since this record was accepted. It says there that nothing writes the file yet.
 
 **Who sees the words.** They are in the file and in what the chat is handed. No log, event, crash
 report or notification has them. The phone that wrote a message draws its own copy. Any other phone is
@@ -116,7 +122,7 @@ action's id.
 
 ### 5. What the signature covers
 
-**The person signs once, with Face ID, when they press Send. The home sends the message later under
+**The person signs once, with Face ID or Touch ID, when they press Send. The home sends the message later under
 that signature, and only as it says.**
 
 - **Waiting is an action of its own**, *send when the chat waits*, not a field on today's *send*. The
@@ -131,7 +137,7 @@ that signature, and only as it says.**
   past its last day ends its waiting messages as *not sent*. This follows #10616, where a signature by
   a key the home forgot is refused, one in flight included. A phone is offered its key change only
   while nothing of its own waits.
-- **Face ID being locked later changes nothing**: the person had already signed.
+- **Face ID or Touch ID being locked later changes nothing**: the person had already signed.
 - **Cancel needs no signature.** It only takes something away, as Deny and Stop do.
 
 ### 6. Several messages, and cancel
@@ -164,6 +170,18 @@ from the computer can clear its prompt, and a message that silently waits looks 
 
 While the 2 minutes run, the phone already says what holds the message.
 
+**The phone that sent it is notified**, once for each message that was not sent, because its person
+put the phone away believing that it will go.
+
+- **It has none of the message's words**, on the lock screen or in the wake-up. It says that a message
+  was not sent, and a press opens the chat, where the card has the words and why.
+- **It goes the way every notification to a phone goes**: over the link where it is open, and
+  otherwise by the content-free wake-up of
+  [ADR 0083 as amended](0083/2026-12-17-a-paired-phone-is-woken-by-a-content-free-push.md). It is a
+  failure the person *should know* ([ADR 0121](0121-attention-what-waits-on-you-reaches-you-and-nothing-else-interrupts.md),
+  item 3), so that phone's quiet and snoozes hold for it.
+- **A phone that was removed gets none**, and a message that was sent or cancelled raises none.
+
 ### 8. A lost link
 
 - **Before the home has the message**, the phone tries again under the same id for 5 minutes, as now.
@@ -176,8 +194,8 @@ While the 2 minutes run, the phone already says what holds the message.
 
 ## What the home tells the phone
 
-**No protocol version is claimed here.** The change that builds this asks for the next free minor of
-the client and the session protocol. Each part is an addition, and a side that does not know it is
+**No protocol version is claimed here.** The change that builds this takes the next free minor of the
+client and the session protocol at that time, after the one for the phone's key. Each part is an addition, and a side that does not know it is
 never sent it.
 
 | Where | What |
@@ -205,7 +223,7 @@ never sent it.
 
 | Weighed | Why not |
 |---|---|
-| Keep it on the phone, and send it when the chat rests | iOS stops the app soon after the phone locks, and each send would need Face ID at that moment |
+| Keep it on the phone, and send it when the chat rests | iOS stops the app soon after the phone locks, and each send would need Face ID or Touch ID at that moment |
 | Keep it in the host's memory | Simpler, and nothing is on disk. But an update of purlis would drop it while the phone shows it as waiting |
 | Type it during the turn | See §3 |
 | Interrupt the turn to deliver it | It throws work away. Stop is there for the person who wants that |
@@ -213,12 +231,15 @@ never sent it.
 | Drop it if any turn begins first | Chats that wait on tasks would never get one |
 | One message for each turn | See §6 |
 
-## For the operator to settle
+## Settled by the operator
 
-1. **A notification when a message is not sent.** *Recommended:* one, without its words, since the
-   person has put the phone away believing that it will go.
-2. **The limits**: 4 hours, 2 minutes at rest, 5 messages for a chat.
-3. **Words on disk** for as long as a message waits, against losing what waits when purlis restarts.
+On 2026-12-27, each as recommended:
+
+1. **A message that is not sent raises a notification**, without its words (§7).
+2. **The limits** are 4 hours, 2 minutes at rest with a prompt that can't be used, and 5 messages for a
+   chat.
+3. **The words are on disk while a message waits**, in the Machine tier, and are erased when it ends,
+   however it ends (§4). So a restart of purlis does not lose what waits.
 
 ## Tests
 
@@ -227,7 +248,7 @@ Each is seen to fail first.
 | Where | Test |
 |---|---|
 | the home | `a_message_to_a_chat_at_work_waits_and_goes_as_its_turn_ends`, `nothing_is_typed_during_a_turn`, `delivery_asks_the_same_gate_as_a_message_sent_now`, `an_interrupted_turn_sends_nothing`, `a_waiting_message_never_answers_an_ask`, `a_new_message_is_refused_while_an_ask_is_open`, `messages_go_together_in_the_order_they_came`, `a_later_turn_does_not_drop_what_waits`, `another_run_gets_nothing_of_the_last_ones` |
-| its end | `two_minutes_at_rest_with_words_in_the_prompt_ends_it_with_the_gates_words`, `four_hours_end_it_also_over_a_sleep`, `a_stop_drops_what_waits_before_the_last_turn`, `a_message_is_cancelled_or_handed_over_and_never_both`, `the_sixth_message_is_refused` |
+| its end | `two_minutes_at_rest_with_words_in_the_prompt_ends_it_with_the_gates_words`, `four_hours_end_it_also_over_a_sleep`, `a_stop_drops_what_waits_before_the_last_turn`, `a_message_is_cancelled_or_handed_over_and_never_both`, `the_sixth_message_is_refused`, `a_message_not_sent_notifies_the_phone_that_sent_it_without_its_words` |
 | the signature | `a_signature_for_send_never_lets_a_message_wait`, `a_message_changed_on_disk_is_not_sent`, `a_removed_phones_message_is_not_sent`, `a_message_signed_by_a_replaced_key_is_not_sent`, `a_cancel_needs_no_signature` |
 | the store | `what_waits_is_on_disk_before_the_phone_is_told`, `a_restart_keeps_what_waits_for_a_run_that_goes_on`, `a_restart_in_the_middle_of_a_hand_over_says_not_known_and_never_sends_twice`, `the_words_are_erased_at_every_end`, `no_log_or_event_holds_the_words`, and in the sandbox suite `a_chat_cannot_read_or_write_the_waiting_messages` |
 | versions | `an_older_phone_is_sent_nothing_of_waiting_messages`, `an_older_home_is_sent_a_plain_send` |
@@ -239,7 +260,7 @@ Each is seen to fail first.
 | Where | What |
 |---|---|
 | an amendment to ADR 0135 §4 | what waits outlives a restart; the two actions |
-| `docs/plane-format.md` | the row of §4 |
+| `docs/plane-format.md` | the row of §4 loses *decided, not yet written* |
 | `docs/phone-inbox.md` | *Sends a message*: it waits where the chat is at work |
-| `docs/phone-app-design.md` | *A message that waits* loses *proposed*; the old *Sent · waits for the chat* goes |
+| `docs/phone-app-design.md` | *A message that waits* loses *not built*; the old *Sent · waits for the chat* goes |
 | a changelog fragment | what the person sees |

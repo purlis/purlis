@@ -313,9 +313,9 @@ a ruling of its own.*
 
 ## A message that waits
 
-*Proposed in
-[ADR 0142](adr/0142-a-phones-message-waits-in-its-home-until-the-chat-can-take-it.md), and not built
-until the operator accepts it and these screens. Until then a message to a chat at work is refused.*
+*Accepted by the operator on 2026-12-27, and not built. The decision is
+[ADR 0142](adr/0142-a-phones-message-waits-in-its-home-until-the-chat-can-take-it.md). Until it is
+built, a message to a chat at work is refused.*
 
 **A message sent to a chat at work waits, and the phone shows it between the status line and the box.**
 It is not in the conversation until the chat has it, so the conversation keeps its true order.
@@ -328,6 +328,8 @@ It is not in the conversation until the chat has it, so the conversation keeps i
 - **Use again and Cancel put the words in the box.** Words already there are never written over: the
   others go after them.
 - **The why is the home's own sentence**, the one a message sent now is refused with.
+- **The phone that sent it gets a notification when a message is not sent**, without its words. A press
+  opens the chat, where the card says why.
 - **At the largest text sizes** the card scrolls inside itself, and the box stays in view.
 - **It is drawn with what is there**: Card, Button, and the status line's words. The list of waiting
   messages is the one new part.
