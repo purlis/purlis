@@ -71,7 +71,10 @@ before. Both are searched.
 
 A file that cannot be used is taken as an empty one, and the file then says **from when**: whatever
 chat began before that time may have drawn a value the masks do not know. A chat's own id says when
-it began (ADR 0066), and a chat with no id is taken as one from before.
+it began (ADR 0066), and a chat with no id is taken as one from before. A chat that **Resume** started
+from a session record shows the conversation of the chat that wrote it, so it counts from when that one
+began. Only that one step is followed: a chat resumed from one that was itself resumed counts from
+the nearer of the two, and a record that names no chat id gives no earlier time.
 
 **Of such a chat a phone is not shown** its screen, its history, its report or its changes, and it
 says to open the chat on the computer. The line a list shows of it is a mask. **Its conversation is

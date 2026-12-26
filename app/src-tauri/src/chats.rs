@@ -3967,6 +3967,18 @@ impl Chats {
             .and_then(|one| one.chat.identity.id.clone())
     }
 
+    /// **The id of the chat whose conversation chat `session` began with**: the one a **Resume**
+    /// started it from (ADR 0064), or its own.
+    pub fn began_as(&self, session: u32) -> Option<String> {
+        lock(&self.open).get(&session).and_then(|one| {
+            let identity = &one.chat.identity;
+            identity
+                .resumed_from
+                .clone()
+                .or_else(|| identity.id.clone())
+        })
+    }
+
     /// **The number of the open chat whose lasting id is `id`** (ADR 0066), where one is: what a
     /// record kept by id is shown on now, since numbers are given again after a restart.
     pub fn session_of_id(&self, id: &str) -> Option<u32> {

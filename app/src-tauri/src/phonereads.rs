@@ -568,12 +568,12 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
 }
 
 /// **Whether chat `chat` may have drawn a value the masks do not know** (#10390): it began before
-/// the time from which purlis knows what it remembered, by the time in its id (ADR 0066). One with
-/// no id is taken as one that did.
+/// the time from which purlis knows what it remembered, by the time in its id (ADR 0066), or in that
+/// of the chat it resumed, whose conversation it shows. One with no id is taken as one that did.
 pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
     unknown_before().is_some_and(|unknown| {
         chats
-            .id_of(chat)
+            .began_as(chat)
             .and_then(|id| purlis_core::eventlog::written_at_ms(&id))
             .is_none_or(|began| began < unknown)
     })

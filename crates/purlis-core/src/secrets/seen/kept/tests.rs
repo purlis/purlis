@@ -183,7 +183,7 @@ fn the_file_is_this_users_alone_and_a_link_in_its_place_is_not_read() {
 #[test]
 fn no_value_and_no_part_of_one_is_in_the_file() {
     let dir = tempfile::tempdir().unwrap();
-    let (value, told) = ("Zq9-first-value-kept-Lm4", "Yw3-second-value-told-Kd8");
+    let (value, told) = ("Zq9-first-words-kept-Lm4", "Yw3-second-words-told-Kd8");
     let mut kept = read(dir.path());
     assert!(kept.remember(value, Some((Path::new("/p"), "team-vault")), STARTED));
     let telling = seen::Telling::of(&kept.keys.values, told);

@@ -2214,7 +2214,8 @@ and its tab says so (#3787).
   of them are kept of what the app read, and of what chats told as much as is kept in memory.
 - **Status:** **internal**. A file that is missing, past 64 MiB, of another `v`, a link, or whose
   seal does not hold reads as empty, and every chat begun before that start as one that may have
-  drawn a value not known: a phone reads such a chat's conversation only.
+  drawn a value not known: a phone reads such a chat's conversation only. A chat resumed from a
+  session record counts from when the chat that wrote it began.
 - **Tier:** Machine, device-bound, rebuildable — never synced, never in a plane and in no backup. What
   is lost with it is learned again as values are read; until then a phone is shown less.
 - **Written by:** `purlis_core::secrets::seen`, in the app's own process.
