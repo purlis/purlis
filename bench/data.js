@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798268998982,
+  "lastUpdate": 1798270436352,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87402,6 +87402,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5854985,
             "unit": "ms",
             "extra": "median of 5 runs: 100.681, 100.839, 101.585, 102.160, 102.942 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f3f4eb1429e911e8eff7e4d97153df1bb040f1e3",
+          "message": "read-here: take the app's lock on a private file (#10473)\n\n* Read-here spool: the floor's mode and flags, a key per chat, and a full folder, as failing tests (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* At the floor a chat changes neither the read-here spool nor its project's folder in it (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The app unlocks the read-here folders a floor chat locked, whatever the list denies (#10395)\n\nThe floor's allowWrite stays as it was: the app, outside the sandbox, undoes the lock instead.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* read-here: take the app's lock on a private file\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:09:51Z",
+          "tree_id": "dae9c4f777aedae4dda9573dae5d29c5030a7f5b",
+          "url": "https://github.com/purlis/purlis/commit/f3f4eb1429e911e8eff7e4d97153df1bb040f1e3"
+        },
+        "date": 1798270412655,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5633095,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.528, 0.554, 0.563, 0.567, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.504266,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.405, 16.440, 16.504, 16.515, 16.533 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.3357325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.758, 101.689, 102.336, 102.503, 104.299 ms"
           }
         ]
       }
