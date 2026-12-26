@@ -939,6 +939,16 @@ impl Record {
             || self.layout.as_ref().is_some_and(Layout::holds_a_view)
     }
 
+    /// **Whether the chat of id `id` is open** (#10635): whether it has an entry here, be it
+    /// running, hibernated or waiting to start. What a caller of [`crate::dispatchrecord::above`]
+    /// that needs an open chat asks. By its ULID alone, never by its number, which another launch
+    /// deals again.
+    pub fn holds_open(&self, id: &str) -> bool {
+        self.chats
+            .iter()
+            .any(|chat| chat.identity.id.as_deref() == Some(id))
+    }
+
     /// The record a launch puts back once the operator has answered.
     ///
     /// **A fresh start keeps [`Record::dealt`]**, and it is the one thing it keeps: the chats
