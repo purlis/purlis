@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798317448714,
+  "lastUpdate": 1798317815471,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88368,6 +88368,48 @@ window.BENCHMARK_DATA = {
             "value": 102.160278,
             "unit": "ms",
             "extra": "median of 5 runs: 101.585, 102.042, 102.160, 102.407, 102.717 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "7c965d024cd42dae50e96eecf4722484fc86f0d5",
+          "message": "A native SSH host runs a project's own tools through mise (part of #10270) (#10534)\n\n* Plan for project tools on a native host via mise (#10270)\n\nA working note: the design, the confirmed test seams and the mise claims\nstill to be checked against its documentation. Removed before the pull\nrequest is ready.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native host gives a chat the tools its project declares, through mise (#10270)\n\nOn a machine that runs chats without a container, a chat whose repository has a mise.toml or\n.tool-versions gets a small stand-in for each declared command, ahead of the machine's own on its\nPATH. The stand-in runs the command through the machine's mise inside the chat's sandbox, so the\nfirst use installs it, the chat's proxy judges the download, and the project's cache home keeps it.\nWithout a usable mise, without the full sandbox or with Package registries off, the chat is told\nwhy once and uses the machine's own tools.\n\nThe two SSH conformance rows are ignored until a person pins mise in tests/ssh-runner/mise.sh.\nThe plan this was built from is deleted.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project's declared tools: fixes from the independent review (#10270)\n\nA run that is handed a vault's value takes no program from the stand-ins, which run what the\nproject's files say. The harness itself keeps the machine's own interpreter. A missing tool is\ninstalled in words, and an install that fails is said each time with the machine's own run. A mise\nthat goes while a chat runs, or that others may write, is named as that. Rust is left to the\nmachine's rustup. Claude Code finds the stand-ins first after the shell's own start files.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The SSH rows of a project's tools take the rig main now gives them (#10270)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The SSH rows of a project's tools move to a file of their own (#10270)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Failing tests and docs for the review of a project's declared tools (#10270)\n\nWork in progress: 12 of the new tests fail on purpose, each for a point of the\nreview on #10449. The docs and the ADR amendment already describe the fixes,\nwhich come in the next commit.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A project's declared tools are held per persona, installed one at a time, and never another version unsaid (#10270)\n\nEach persona and sandbox level has its own mise data, cache and state. A stand-in installs only the tool it runs, only in a folder that declares it, and says why when it cannot. The files that declare tools join the later-code names.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* No chat writes a stand-in on any system, and an install shares nothing between personas (#10270)\n\nA chat in the basic sandbox on a Mac could write the stand-ins, which its harness runs outside the sandbox: every project's cache home is now held there too. An install uses its persona's own package caches, mise's variables stay in the stand-ins, the stand-ins go before what mise adds to the PATH, and a declaring file that is a link is said and not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The test of a link above a persona's tool folder makes it at a path with no trailing slash (#10270)\n\nLinux refuses to make a link at a path that ends in a slash on CI's machines, and\nthe check after it would have read through the link.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The mise stand-in takes no other folder to go to, and no system's own config (#10270)\n\nmise -C, --cd and MISE_CD moved mise after the stand-in had looked at the folder,\nso a link to another persona's folder was read. The config names are written out\nin a test, so one taken out of the list is seen.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T19:35:45Z",
+          "tree_id": "52db15d5b9d936f1557b375c5ea8499896b4b63e",
+          "url": "https://github.com/purlis/purlis/commit/7c965d024cd42dae50e96eecf4722484fc86f0d5"
+        },
+        "date": 1798317795342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5544845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.552, 0.553, 0.554, 0.564, 0.570 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.318896000000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.239, 16.294, 16.319, 16.375, 16.423 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.645839,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.514, 100.402, 101.646, 102.308, 103.685 ms"
           }
         ]
       }
