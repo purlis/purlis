@@ -9139,12 +9139,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   when a project is opened and before any chat starts; `spool::drain_running`, from the app's
   spool watch, for one running chat about 2 s after a line of it is heard, where its folder
   holds a line (#952), keeping every key of the chat; and `spool::end_chat`, from
-  `Hooks::chat_ended`, for one chat as it is closed. Each holds an exclusive lock on `spool/`
-  and on the folder, which only another drain and a token being issued wait for, for at most
-  2 s (keys) or 1 s (a chat's spool); a chat still held is left with its keys for the next
-  start. Each `.json`
-  file is checked: its key must be one `keys.json` holds for this chat, its MAC must be its
-  own, and its line must name this chat.
+  `Hooks::chat_ended`, for one chat as it is closed. Each holds the lock on
+  `keys.json.lock` (below) from start to end, which only another writer of the keys waits for, for
+  at most 2 s, and the folder itself is not locked. Each `.json` file is checked: its key must be
+  one `keys.json` holds for this chat, its MAC must be its own, and its line must name this chat.
   **A key's numbers go on from the highest one drained** (`drained` in `keys.json`, V99i): a
   line at or below it is `repeated`, unless its number is one no drain has handed on yet
   (`missing`), and then it is handed on, once. So a line put back after it was drained is
@@ -9314,8 +9312,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   - `purlis_core::hookwire::ChatTokens::issue`, through `spool::remember`, before the token
     reaches the chat: the key is added.
   - **Every writer holds the lock on `keys.json.lock` (below) while it reads and rewrites this
-    file, and waits for it at most 2 s.** Past that it fails closed: it reads and writes nothing. A token whose
-    key could not be recorded is issued all the same, and **its key is recorded at the next
+    file, and waits for it at most 2 s.** Past that it fails closed: it reads and writes nothing.
+    A token whose key could not be recorded is issued all the same, and **its key is recorded at the next
     chance** while the token is still its chat's (#1426): when a line is next heard from any
     chat and the lock is free then, without waiting for it
     (`hookwire::ChatTokens::record_unrecorded`, through `spool::remember_now`), or with the

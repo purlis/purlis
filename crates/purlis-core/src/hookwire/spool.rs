@@ -1553,11 +1553,11 @@ pub fn end_chat(
 ///
 /// **Every key is kept**, with what was drained under it, so the chat's hooks number on from
 /// it and their next lines are handed on by the next drain, with no gap and nothing
-/// `repeated`. No other chat's spool is read. A chat whose spool another process holds past
+/// `repeated`. No other chat's spool is read. A chat whose older file another process holds past
 /// [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`] is left, unread, for the next drain of it, and that
 /// is not an error: nothing was lost, and the next drain reads it.
 ///
-/// It waits for the lock on `dir` as [`drain`] does, so a token being issued waits for this
+/// It waits for the lock on the keys as [`drain`] does, so a token being issued waits for this
 /// one chat's drain at most.
 pub fn drain_running(
     dir: &Path,
@@ -1975,7 +1975,7 @@ impl<'a> Checked<'a> {
     ) -> io::Result<(Given, Vec<Advance>)> {
         let chat = self.chat;
         // One wait for the lines being recorded live, for the whole chat: however many of its
-        // copies are read, its drain, and the lock on `dir` it holds, waits that long at most.
+        // copies are read, its drain, and the lock on the keys it holds, waits that long at most.
         let live_until = std::time::Instant::now() + super::A_LIVE_LINE_IS_WAITED_FOR_AT_MOST;
         for item in std::mem::take(&mut self.rejected) {
             each(item)?;
