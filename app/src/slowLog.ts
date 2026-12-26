@@ -122,8 +122,8 @@ const nothingDone = () => ({
 
 type Did = ReturnType<typeof nothingDone>;
 
-/** What the window's thread did since the last frame. */
-let sinceLastFrame = nothingDone();
+/** What the window's thread did since the last frame: one tally, emptied at each frame. */
+const sinceLastFrame = nothingDone();
 
 /** Each tally the window's thread is counted into: the frame's, and one for each
  *  {@link causes} asked for and not yet read. */
@@ -146,9 +146,12 @@ function top(tally: Map<string, number>): { name: string; n: number }[] {
 let framesDrawn = 0;
 
 function startFrameAgain(): void {
-  counting.delete(sinceLastFrame);
-  sinceLastFrame = nothingDone();
-  counting.add(sinceLastFrame);
+  sinceLastFrame.react.clear();
+  sinceLastFrame.events.clear();
+  sinceLastFrame.listeners.clear();
+  sinceLastFrame.answers.clear();
+  sinceLastFrame.marks.clear();
+  sinceLastFrame.terminalMs = 0;
   // A frame was drawn since: what a terminal parses next is never timed from before it, with
   // the drawing between.
   framesDrawn += 1;
@@ -301,12 +304,11 @@ function rendered(did: Did): { render_ms: number; react: SlowStall["react"] } {
 
 type SlowStall = Extract<SlowMoment, { kind: "stall" }>;
 
-/** What a slow moment says was going on in the window: how many chats were hot, the tab in front,
- *  whether a view was opening, and what the window's thread did. */
+/** What a slow moment says was going on in the window: how many chats were hot, whether a view was
+ *  opening, and what the window's thread did. Not the tab in front, which only a stall names. */
 export type Causes = Pick<
   SlowStall,
   | "hot"
-  | "front"
   | "opening"
   | "render_ms"
   | "react"
@@ -320,7 +322,6 @@ export type Causes = Pick<
 function causesIn(did: Did): Causes {
   return {
     hot: hotChats(),
-    front: front?.name ?? null,
     opening: opening > 0,
     ...rendered(did),
     terminal_ms: Math.round(did.terminalMs),
@@ -513,6 +514,7 @@ export function watchForStalls(
           ms: Math.round(time - last),
           at,
           window: label,
+          front: front?.name ?? null,
           dark: unanswered < STALL_MS,
           ...causesIn(sinceLastFrame),
         });

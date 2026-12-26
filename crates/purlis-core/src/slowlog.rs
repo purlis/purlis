@@ -253,9 +253,9 @@ pub enum Slow {
     /// written to, whose first output may not be their echo, so they can read as too quick.
     ///
     /// The rest is what the window's thread did while the slowest key waited, field for field
-    /// what a [`Slow::Stall`] says of its frame.
+    /// what a [`Slow::Stall`] says of its frame, but for the tab in front.
     ///
-    /// **Never a key, nor which chat**: times and counts, and the name of the tab in front.
+    /// **Never a key, nor which chat**: times and counts, and no tab's name.
     Typing {
         ms: u32,
         at: u64,
@@ -265,7 +265,6 @@ pub enum Slow {
         streaming: u32,
         hops: Vec<Hop>,
         hot: u32,
-        front: Option<String>,
         opening: bool,
         render_ms: u32,
         terminal_ms: u32,

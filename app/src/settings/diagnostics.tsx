@@ -1,9 +1,9 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { commands, type DetailedRemoteLog } from "../bindings";
-import { timeTyping, typingIsTimed } from "../typingTimes";
+import { onTypingTimed, timeTyping, typingIsTimed } from "../typingTimes";
 import { Switch } from "../ui/choice/Switch";
 import { DIAGNOSTICS_ALSO } from "./catalogue";
 import type { LiveSetting, SettingsGroup } from "./groups";
@@ -18,7 +18,7 @@ import type { LiveSetting, SettingsGroup } from "./groups";
  * again once purlis starts again.
  *
  * **Time typing** times each key typed in this window's chats to the screen (`typingTimes.ts`).
- * Held by the window in memory, so it is off again once the window closes.
+ * Held in memory, and off again once the person closes the window or quits.
  */
 export const DIAGNOSTICS_GROUP = "you.diagnostics";
 
@@ -34,7 +34,7 @@ export const TIME_TYPING_SETTING = "you.diagnostics.time-typing";
 
 /** What the row's help says. */
 export const TIME_TYPING_SAYS =
-  "Times each key you type in this window's chats until it shows on the screen. When a key takes a tenth of a second or longer, a line of times and counts goes to slow.jsonl in this machine's log folder. What you type is never written. Nothing is sent. Turns off when the window closes.";
+  "Times each key you type in this window's chats until it shows on the screen. When a key takes a tenth of a second or longer, a line of times and counts goes to slow.jsonl in this machine's log folder. What you type is never written. Nothing is sent. Turns off when you close the window or quit.";
 
 export function diagnosticsGroup(): SettingsGroup {
   return {
@@ -135,17 +135,14 @@ const timeTypingSetting: LiveSetting = {
   help: TIME_TYPING_SAYS,
   writes: "this machine",
   useControl: function useTimeTypingControl() {
-    const [on, setOn] = useState(typingIsTimed);
+    const on = useSyncExternalStore(onTypingTimed, typingIsTimed);
     return {
       control: (ids) => (
         <Switch
           id={ids.id}
           isSelected={on}
           aria-describedby={ids.describedBy}
-          onChange={(turnedOn) => {
-            timeTyping(turnedOn);
-            setOn(turnedOn);
-          }}
+          onChange={timeTyping}
         />
       ),
     };

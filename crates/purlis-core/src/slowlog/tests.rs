@@ -643,7 +643,6 @@ fn typing(ms: u32) -> Slow {
             p99_ms: 310,
         }],
         hot: 4,
-        front: Some("steward 3".into()),
         opening: false,
         render_ms: 90,
         terminal_ms: 2,
@@ -666,7 +665,7 @@ fn a_typing_line_holds_times_and_counts_and_nothing_that_was_typed() {
         std::fs::read_to_string(&file).unwrap(),
         "{\"kind\":\"typing\",\"ms\":310,\"at\":1793000000000,\"since\":1792999990000,\
          \"window\":\"main\",\"keys\":12,\"streaming\":3,\"hops\":[{\"name\":\"echo\",\"n\":12,\
-         \"p50_ms\":20,\"p99_ms\":310}],\"hot\":4,\"front\":\"steward 3\",\"opening\":false,\
+         \"p50_ms\":20,\"p99_ms\":310}],\"hot\":4,\"opening\":false,\
          \"render_ms\":90,\"terminal_ms\":2,\"react\":[],\"events\":[],\"listeners\":[],\
          \"answers\":[],\"marks\":[]}\n"
     );

@@ -104,7 +104,7 @@ pub enum SlowMoment {
     /// while their chat was already being written to: written while *Time typing* is on, times
     /// and counts alone. `hops`: each step of the way, to which the core adds its own as it
     /// writes the line. The rest is what the window's thread did while the slowest key waited,
-    /// as a stall says of its frame.
+    /// as a stall says of its frame, but for the tab in front, whose name says which chat.
     Typing {
         ms: u32,
         at: f64,
@@ -114,7 +114,6 @@ pub enum SlowMoment {
         streaming: u32,
         hops: Vec<TypingHop>,
         hot: u32,
-        front: Option<String>,
         opening: bool,
         render_ms: u32,
         terminal_ms: u32,
@@ -474,7 +473,6 @@ impl From<SlowMoment> for Slow {
                 streaming,
                 hops,
                 hot,
-                front,
                 opening,
                 render_ms,
                 terminal_ms,
@@ -492,7 +490,6 @@ impl From<SlowMoment> for Slow {
                 streaming,
                 hops: each(hops),
                 hot,
-                front,
                 opening,
                 render_ms,
                 terminal_ms,
@@ -618,7 +615,6 @@ impl From<Slow> for SlowMoment {
                 streaming,
                 hops,
                 hot,
-                front,
                 opening,
                 render_ms,
                 terminal_ms,
@@ -636,7 +632,6 @@ impl From<Slow> for SlowMoment {
                 streaming,
                 hops: each(hops),
                 hot,
-                front,
                 opening,
                 render_ms,
                 terminal_ms,
@@ -803,7 +798,6 @@ mod tests {
                     p99_ms: 310,
                 }],
                 hot: 4,
-                front: None,
                 opening: false,
                 render_ms: 90,
                 terminal_ms: 2,

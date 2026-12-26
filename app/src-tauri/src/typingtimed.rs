@@ -6,13 +6,18 @@
 //! while one does (`Held::queue_operator_input`), so typing costs one read of a flag otherwise.
 //!
 //! In memory alone, so it is off as purlis starts, and off again for a window once it is closed
-//! or its page loads again.
+//! or its page loads again. **Closing the main window, and a quit that keeps purlis running in the
+//! background, only hide a window** (`windows::put_away`): its page lives on, so it is told
+//! ([`TYPING_NOT_TIMED`]). A window minimised or behind another was not closed, and times on.
 
 use std::collections::BTreeSet;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use tauri::{Manager, Runtime};
+use tauri::{Emitter, Manager, Runtime};
+
+/// The event a window that timed typing is sent as it is closed: it times none from then on.
+pub const TYPING_NOT_TIMED: &str = "typing-not-timed";
 
 /// Whether any window times typing: all a key reads.
 static TIMED: AtomicBool = AtomicBool::new(false);
@@ -57,6 +62,18 @@ pub fn time_typing(window: tauri::Window, timing: tauri::State<'_, TypingTimed>,
     timing.set(window.label(), on);
 }
 
+/// `window` was closed, which only hid it: it times nothing from now on, and is told so.
+pub fn window_closed<R: Runtime>(window: &tauri::Window<R>) {
+    let Some(timing) = window.try_state::<TypingTimed>() else {
+        return;
+    };
+    if timing.set(window.label(), false)
+        && let Err(why) = window.emit_to(window.label(), TYPING_NOT_TIMED, ())
+    {
+        tracing::warn!("purlis: a closed window was not told it no longer times typing: {why}");
+    }
+}
+
 /// The window `label` is gone or its page loads again: it times nothing.
 pub fn window_gone<R: Runtime>(app: &impl Manager<R>, label: &str) {
     if let Some(timing) = app.try_state::<TypingTimed>() {
@@ -87,7 +104,7 @@ mod tests {
             .expect("a window");
         let told = Arc::new(AtomicUsize::new(0));
         let count = Arc::clone(&told);
-        window.listen("typing-not-timed", move |_| {
+        window.listen(TYPING_NOT_TIMED, move |_| {
             count.fetch_add(1, Ordering::SeqCst);
         });
         app.state::<TypingTimed>().set(MAIN, true);

@@ -22967,9 +22967,9 @@ export type SlowMoment =
  *  while their chat was already being written to: written while *Time typing* is on, times
  *  and counts alone. `hops`: each step of the way, to which the core adds its own as it
  *  writes the line. The rest is what the window's thread did while the slowest key waited,
- *  as a stall says of its frame.
+ *  as a stall says of its frame, but for the tab in front, whose name says which chat.
  */
-{ kind: "typing"; ms: number; at: number | null; since: number | null; window: string; keys: number; streaming: number; hops: TypingHop[]; hot: number; front: string | null; opening: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] };
+{ kind: "typing"; ms: number; at: number | null; since: number | null; window: string; keys: number; streaming: number; hops: TypingHop[]; hot: number; opening: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {

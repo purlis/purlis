@@ -3734,7 +3734,7 @@ fn quit_cancelled(quitting: tauri::State<'_, Quitting>) {
 #[tauri::command]
 #[specta::specta]
 fn hide_window(window: tauri::Window) {
-    let _ = window.hide();
+    windows::put_away(&window);
     crate::measure::windows_changed(window.app_handle());
 }
 
