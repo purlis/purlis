@@ -28,29 +28,38 @@ describe("how a chat's run ended", () => {
 });
 
 describe("chats that should all be running", () => {
-  it("are no failure when every one runs its harness", () => {
-    expect(notRunningSaid(10, 10, [])).toBeUndefined();
-  });
-
-  it("fail with each dead one's exit and pane text", () => {
-    const said = notRunningSaid(3, 1, [
-      { session: 2, exit: "completed (exited), exit code 0", text: "" },
-      { session: 3, exit: "failed (exited), exit code 1", text: "cat: load: Permission denied\n" },
+  it("fail with each one's exit and pane text", () => {
+    const said = notRunningSaid(1, [
+      { session: 1, running: true, exit: "its log holds no end", text: "streaming" },
+      { session: 2, running: false, exit: "completed (exited), exit code 0", text: "" },
+      {
+        session: 3,
+        running: false,
+        exit: "failed (exited), exit code 1",
+        text: "cat: load: Permission denied\n",
+      },
     ]);
     expect(said).toContain("1 of 3 chats are running, on 1 fake harnesses");
-    expect(said).toContain("chat 2: completed (exited), exit code 0; its pane shows nothing");
-    expect(said).toContain("chat 3: failed (exited), exit code 1");
+    expect(said).toContain(
+      "chat 2: not running, completed (exited), exit code 0; its pane shows nothing",
+    );
+    expect(said).toContain("chat 3: not running, failed (exited), exit code 1");
     expect(said).toContain("cat: load: Permission denied");
   });
 
-  it("fail when the app says they run and their harnesses do not", () => {
-    expect(notRunningSaid(10, 0, [])).toContain("10 of 10 chats are running, on 0 fake harnesses");
+  it("fail with the pane of a chat the app says runs, when no harness does", () => {
+    const said = notRunningSaid(0, [
+      { session: 1, running: true, exit: "its log holds no end", text: "waiting for a lock" },
+    ]);
+    expect(said).toContain("1 of 1 chats are running, on 0 fake harnesses");
+    expect(said).toContain("chat 1: running, its log holds no end");
+    expect(said).toContain("waiting for a lock");
   });
 
   it("carry the end of a long pane, where a program says why it left", () => {
     const text = `${"x".repeat(5000)}the reason`;
-    const said = notRunningSaid(1, 0, [{ session: 1, exit: "", text }]);
+    const said = notRunningSaid(0, [{ session: 1, running: false, exit: "", text }]);
     expect(said).toContain("the reason");
-    expect(said?.length).toBeLessThan(2200);
+    expect(said.length).toBeLessThan(2200);
   });
 });

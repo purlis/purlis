@@ -1,6 +1,10 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { spawnSync } from "node:child_process"; // TEMPORARY-10593
+import { mkdtempSync } from "node:fs"; // TEMPORARY-10593
+import { tmpdir } from "node:os"; // TEMPORARY-10593
+import { join } from "node:path"; // TEMPORARY-10593
 import process from "node:process";
 import { config as base } from "./wdio.conf.js";
 import {
@@ -31,6 +35,25 @@ import { PANIC_LOG } from "./processes.js";
  */
 const chatEvents = process.env.PURLIS_SCALE_RUN === "chat-events";
 
+// TEMPORARY-10593, with `chat-events-probe.scale.e2e.ts`: the probe's variants run twice, first
+// as a launch of their own with the run's tree under the temporary folder, as the passing
+// scenario run's is (H3), then here, under `$RUNNER_TEMP`. Before anything of this launch
+// starts, and once: the worker imports this file again and inherits the name set below.
+if (chatEvents && process.env.GITHUB_ACTIONS && process.env.PROBE_10593 === undefined) {
+  spawnSync("npx", ["wdio", "run", "e2e/wdio.scale.conf.ts"], {
+    stdio: "inherit",
+    timeout: 240_000,
+    env: {
+      ...process.env,
+      PROBE_10593: "tmp",
+      CHARTER_SCENARIO_RUN: mkdtempSync(join(tmpdir(), "charter-scenario-run-")),
+    },
+  });
+  // The session host outlives its window by design; the workflow's steps end it the same way.
+  spawnSync("pkill", ["-f", built("purlis-app")]);
+  process.env.PROBE_10593 = "runner-temp";
+}
+
 // Through the environment, and made only if it is not already there: WebdriverIO's worker
 // imports this file again, and the spec has to read the SAME plane the launcher wrote.
 const plane = chatEvents
@@ -54,7 +77,8 @@ if (loaded) declareTheRunsProfile(plane, loaded, environment);
 
 export const config: WebdriverIO.Config = {
   ...base,
-  specs: [chatEvents ? "./specs/chat-events.scale.e2e.ts" : "./specs/scale.scale.e2e.ts"],
+  // TEMPORARY-10593: the probe's spec, in place of `chat-events.scale.e2e.ts`.
+  specs: [chatEvents ? "./specs/chat-events-probe.scale.e2e.ts" : "./specs/scale.scale.e2e.ts"],
   // The base run EXCLUDES these specs; spreading its `exclude` would exclude them here too.
   exclude: [],
   // A minute of idle CPU, and a sidebar answered across a thousand workspaces.
