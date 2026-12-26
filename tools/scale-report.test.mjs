@@ -6,7 +6,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { bodyFor, decide, lastPassIn, parseArgv, parseRows, summary, verdicts } from "./scale-report.mjs";
+import {
+  bodyFor,
+  decide,
+  ISSUE_TITLE,
+  keepIssue,
+  lastPassIn,
+  parseArgv,
+  parseRows,
+  summary,
+  verdicts,
+} from "./scale-report.mjs";
 
 const ms = (budget, os, samples) => ({ budget, os, samples });
 
@@ -157,4 +167,146 @@ test("chat events are reported with what they carried, batched beside unbatched"
   );
   assert.match(text, /\| Chat events reaching the window, batched \| Linux \| mean 9.80\/s, 80\/s told by 10 chats \| none \| reported \|/);
   assert.match(text, /\| Chat events reaching the window, unbatched \| Linux \| mean 78\/s, 80\/s told by 10 chats \| none \| reported \|/);
+});
+
+const HEAD = "abc1234def5678";
+const LAST_PASS = "0123456789abcdef";
+
+/**
+ * A stand-in for the GitHub API the report calls, in place of `fetch` for one test: it holds the
+ * repository's `labels` and at most one `issue`, and answers a label that is not there with 404,
+ * as GitHub does. `comments` are those made during the test, `writes` every request that changed
+ * something.
+ */
+function github(t, { labels = [], issue } = {}) {
+  const held = { labels: [...labels], issue: issue && { ...issue }, comments: [], writes: [] };
+  const answer = (status, body) => new Response(JSON.stringify(body), { status });
+  t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
+    const path = new URL(url).pathname.split("/repos/o/r")[1];
+    const sent = body && JSON.parse(body);
+    const asked = `${method} ${path}`;
+    if (method !== "GET") held.writes.push(asked);
+    switch (asked) {
+      case "GET /issues":
+        return answer(200, held.issue ? [held.issue] : []);
+      case "GET /labels/scale-regression":
+        return held.labels.includes("scale-regression")
+          ? answer(200, { name: "scale-regression" })
+          : answer(404, { message: "Not Found" });
+      case "POST /labels":
+        held.labels.push(sent.name);
+        return answer(201, sent);
+      case "POST /issues":
+        if (!sent.labels.every((name) => held.labels.includes(name))) return answer(422, { message: "Validation Failed" });
+        held.issue = { number: 7, state: "open", ...sent };
+        return answer(201, held.issue);
+      case "PATCH /issues/7":
+        Object.assign(held.issue, sent);
+        return answer(200, held.issue);
+      case "POST /issues/7/comments":
+        held.comments.push(sent.body);
+        return answer(201, sent);
+      case `GET /compare/${LAST_PASS}...${HEAD}`:
+        return answer(200, { commits: [{ sha: HEAD, commit: { message: "Make the hook slow (#9)\n\nWhy." } }] });
+      default:
+        throw new Error(`the test's GitHub was asked ${asked}`);
+    }
+  });
+  return held;
+}
+
+/** Keeps the issue for one night's rows, as the report job does. */
+function keep(rows) {
+  const found = verdicts(rows);
+  return keepIssue(found, summary(found, { head: HEAD }), { repo: "o/r", head: HEAD, token: "t" });
+}
+
+test("the first miss makes the label that is not there yet, and opens the issue with it", async (t) => {
+  const hub = github(t);
+  assert.deepEqual(await keep(everyBudget(1800)), { action: "open", number: 7 });
+  assert.deepEqual(hub.labels, ["scale-regression"]);
+  assert.equal(hub.issue.title, "Scale run: a budget is missed");
+  assert.deepEqual(hub.issue.labels, ["scale-regression"]);
+  assert.match(hub.issue.body, /\| SessionStart hook \| macOS \| p95 1800 ms \| ≤ 50 ms \| missed \|/);
+});
+
+/** The one issue as an earlier night left it. */
+const issueLeft = (state) => ({
+  number: 7,
+  title: ISSUE_TITLE,
+  state,
+  body: bodyFor({ report: "an earlier night", head: "fedcba9876", lastPass: LAST_PASS, commits: [] }),
+});
+
+test("a later miss rewrites the open issue's body, and adds no comment", async (t) => {
+  const hub = github(t, { labels: ["scale-regression"], issue: issueLeft("open") });
+  assert.deepEqual(await keep(everyBudget(1800)), { action: "update", number: 7 });
+  assert.deepEqual(hub.writes, ["PATCH /issues/7"]);
+  assert.equal(hub.issue.state, "open");
+  assert.match(hub.issue.body, /p95 1800 ms/);
+  assert.match(hub.issue.body, /abc1234 Make the hook slow \(#9\)/);
+  assert.equal(lastPassIn(hub.issue.body), LAST_PASS);
+});
+
+test("a miss after a pass reopens the issue, and says so in one comment", async (t) => {
+  const hub = github(t, { labels: ["scale-regression"], issue: issueLeft("closed") });
+  assert.deepEqual(await keep(everyBudget(1800)), { action: "open", number: 7 });
+  assert.equal(hub.issue.state, "open");
+  assert.match(hub.issue.body, /p95 1800 ms/);
+  assert.deepEqual(hub.comments, ["1 budget missed. At abc1234def5678."]);
+});
+
+test("a night that meets every budget closes the issue, and keeps its commit as the last pass", async (t) => {
+  const hub = github(t, { labels: ["scale-regression"], issue: issueLeft("open") });
+  assert.deepEqual(await keep(everyBudget(20)), { action: "close", number: 7 });
+  assert.equal(hub.issue.state, "closed");
+  assert.equal(lastPassIn(hub.issue.body), HEAD);
+  assert.deepEqual(hub.comments, ["Every budget met at abc1234def5678: closed by the scale run."]);
+});
+
+/** A night on which Linux measured nothing. */
+const macosOnly = (hookMs) => everyBudget(hookMs).filter((row) => row.os === "macos");
+
+test("a night where one system measured nothing and the other met its budgets leaves the issue as it is", async (t) => {
+  const left = issueLeft("open");
+  const hub = github(t, { labels: ["scale-regression"], issue: left });
+  assert.deepEqual(await keep(macosOnly(20)), { action: "none" });
+  assert.deepEqual(hub.writes, []);
+  assert.deepEqual(hub.issue, left);
+});
+
+test("a miss on a night where the other system measured nothing opens the issue, naming what is missing", async (t) => {
+  const hub = github(t);
+  assert.deepEqual(await keep(macosOnly(1800)), { action: "open", number: 7 });
+  const headline =
+    "1 budget missed. 4 budgets not measured: SessionStart hook (Linux); `recall`, in one workspace (Linux); " +
+    "`recall --all-workspaces` (Linux); Full index rebuild (Linux).";
+  assert.ok(hub.issue.body.includes(`**${headline}**`), hub.issue.body);
+  assert.deepEqual(hub.comments, [`${headline} At abc1234def5678.`]);
+});
+
+test("the summary says no budget was missed only when every held budget was measured", () => {
+  assert.match(summary(verdicts(everyBudget(20))), /^\*\*No budget missed\.\*\*$/m);
+  const text = summary(verdicts(everyBudget(20).filter((row) => row.budget !== "hook" || row.os !== "macos")));
+  assert.doesNotMatch(text, /No budget missed/);
+  assert.match(text, /^\*\*1 budget not measured: SessionStart hook \(macOS\)\.\*\*$/m);
+});
+
+test("with no rows at all the summary names every held budget as not measured", () => {
+  const text = summary(verdicts([]));
+  assert.doesNotMatch(text, /No budget missed/);
+  assert.match(text, /^\*\*9 budgets not measured: SessionStart hook \(macOS\); .*Watcher setup \(macOS\)\.\*\*$/m);
+});
+
+test("chat events nobody measured are shown as not measured, on each system", () => {
+  const text = summary(verdicts(everyBudget(20)));
+  for (const system of ["macOS", "Linux"]) {
+    for (const how of ["batched", "unbatched"]) {
+      assert.ok(text.includes(`| Chat events reaching the window, ${how} | ${system} | — | none | not measured |`), text);
+    }
+  }
+});
+
+test("chat events nobody measured hold no budget, so they keep no issue open", () => {
+  assert.deepEqual(decide(verdicts(everyBudget(20)), { number: 7, state: "open" }), { action: "close", number: 7 });
 });
