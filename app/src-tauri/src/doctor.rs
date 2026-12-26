@@ -1331,6 +1331,7 @@ mod tests {
                 "project-skills",
                 "live-skills",
                 "move-into-repos",
+                "set-vouches-aside",
             ]
         );
         for id in purlis_core::doctor::fix::FixId::ALL {
@@ -1351,6 +1352,27 @@ mod tests {
         assert_eq!(clock.now(), 1_800_000_000);
         virtual_clock.advance(30_000);
         assert_eq!(clock.now(), 1_800_000_030);
+    }
+
+    #[test]
+    fn the_window_offers_to_set_aside_a_record_of_vouches_that_does_not_read() {
+        let (_dir, root) = plane();
+        let config = tempfile::tempdir().expect("a directory");
+        let file = purlis_core::forge::requestvouch::file_in(config.path());
+        std::fs::create_dir_all(file.parent().expect("a folder")).expect("made");
+        std::fs::write(&file, "[]\n").expect("written");
+
+        let report = report_in(&root, false, Some(config.path()), None);
+        let row = report
+            .rows
+            .iter()
+            .find(|row| row.name == "vouches")
+            .expect("a row for the record");
+        assert!(row.detail.contains("(line 1)"), "{}", row.detail);
+        assert_eq!(
+            serde_json::to_value(row.fix).expect("it serializes"),
+            "set-vouches-aside"
+        );
     }
 
     #[test]
