@@ -1176,6 +1176,8 @@ pub struct Chats {
     /// record each will have: decided, not yet open, and counted as if they were. Each is
     /// taken out when its start ends, whichever way ([`Reserved`]). **In memory only.**
     reserved: Mutex<HashMap<u32, Chat>>,
+    /// Told as a chat's start is reserved and as it ends, for the project's home (#10617).
+    starts_told: Option<Box<dyn Fn() + Send + Sync>>,
     /// The persona each chat that is starting runs as, from its announcement until it is open
     /// or its start fails (qw381): what a chat whose start outlasts the wait for its record is
     /// held to before purlis names one of its MCP servers. **In memory only.**
@@ -2143,6 +2145,7 @@ impl Chats {
             briefs: crate::rebrief::Sent::default(),
             dispatching: Mutex::new(()),
             reserved: Mutex::new(HashMap::new()),
+            starts_told: None,
             starting_as: Mutex::new(HashMap::new()),
             named_while_starting: Mutex::new(HashMap::new()),
             starting_at: Mutex::new(HashMap::new()),
@@ -2948,6 +2951,18 @@ impl Chats {
     /// different program's idea of these events.
     pub fn arming_with(&mut self, shipped: crate::Shipped) {
         self.shipped = shipped;
+    }
+
+    /// Calls `told` each time a chat's start is reserved or that ends: set before any chat is
+    /// started. Called with no lock of its own held; it returns at once.
+    pub(crate) fn tell_starts_to(&mut self, told: Box<dyn Fn() + Send + Sync>) {
+        self.starts_told = Some(told);
+    }
+
+    fn starts_moved(&self) {
+        if let Some(told) = &self.starts_told {
+            told();
+        }
     }
 
     /// Keeps each open chat's skill stamp in `skills_now`, which the app's sweep of the levels'
@@ -9026,6 +9041,7 @@ impl Chats {
     /// then the chat is open and counts for itself, or its start failed and nothing does.
     pub fn reserve(&self, number: u32, starting: Chat) -> Reserved<'_> {
         lock(&self.reserved).insert(number, starting);
+        self.starts_moved();
         Reserved {
             chats: self,
             number,
@@ -11664,6 +11680,7 @@ pub struct Reserved<'a> {
 impl Drop for Reserved<'_> {
     fn drop(&mut self) {
         lock(&self.chats.reserved).remove(&self.number);
+        self.chats.starts_moved();
     }
 }
 

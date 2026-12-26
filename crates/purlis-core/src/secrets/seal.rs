@@ -98,11 +98,15 @@ pub(crate) trait KeyItems {
     fn delete(&self, service: &str, account: &str) -> Result<(), Removal>;
     /// Held while the key is found or replaced, so no other process of purlis's finds or
     /// replaces it meanwhile (#10617): the session host and the window are each purlis's app, and
-    /// a check of the key deletes its item and makes it again. A test's items are its own.
-    fn alone(&self) -> Option<crate::machine::Lock> {
-        None
+    /// a check of the key deletes its item and makes it again. [`Busy`] where another holds it
+    /// for longer than a read may wait. A test's items are its own.
+    fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
+        Ok(None)
     }
 }
+
+/// Another process of purlis's is finding or replacing the seal's key now ([`KeyItems::alone`]).
+pub(crate) struct Busy;
 
 /// Why a key item was not deleted.
 pub(crate) enum Removal {
@@ -169,14 +173,27 @@ impl KeyItems for OsKeyItems {
         })
     }
 
-    fn alone(&self) -> Option<crate::machine::Lock> {
-        (!self.locked).then(key_lock).flatten()
+    fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
+        if self.locked {
+            return Ok(None);
+        }
+        let Some(home) = crate::machine::config_root_unheld() else {
+            return Ok(None);
+        };
+        crate::machine::Lock::named_within(&home, KEY_LOCK, KEY_LOCK_WAIT)
+            .map(Some)
+            .ok_or(Busy)
     }
 }
 
 /// The lock of [`KeyItems::alone`]: a file in the session host's folder ([`crate::machine::Lock`]).
 #[cfg(not(test))]
 const KEY_LOCK: &str = "seal-key.lock";
+
+/// The most a read of the key waits for [`KEY_LOCK`]. The press for a new key holds it while the
+/// person answers the system's prompt, and then wants what a read holds as it waits.
+#[cfg(not(test))]
+const KEY_LOCK_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
 
 #[cfg(not(test))]
 fn key_lock() -> Option<crate::machine::Lock> {
@@ -217,7 +234,10 @@ impl KeyCache {
                 return found.clone();
             }
         }
-        let _alone = items.alone();
+        // Another process has it: what was found stands, and the next use asks again.
+        let Ok(_alone) = items.alone() else {
+            return self.0.clone().unwrap_or(Found::Unread);
+        };
         let found = match self.0.take() {
             Some(Found::Unkept(key)) => write_back(items, key, again),
             _ => read_or_make(items),
@@ -230,11 +250,13 @@ impl KeyCache {
         found
     }
 
-    /// Lets go of a key the keyring holds, so the next use reads it again.
-    #[cfg(not(test))]
-    pub(crate) fn forget_held(&mut self) {
-        if matches!(self.0, Some(Found::Held(_))) {
-            self.0 = None;
+    /// Lets go of what was found, so the next use reads it again. A key only this process holds
+    /// ([`Found::Unkept`]) stays, and is tried again at the next use.
+    pub(crate) fn read_again(&mut self) {
+        if matches!(self.0, Some(Found::Unkept(_))) {
+            self.1 = Some((0, std::time::Instant::now()));
+        } else {
+            *self = Self::default();
         }
     }
 
@@ -343,15 +365,15 @@ fn found_unless_renewing(
 
 /// **Reads the seal's key again the next time it is needed** (#10617): another process of purlis's
 /// may have made a new one at the person's press, and a key held here from before it would find
-/// every new seal broken. Only a key the keyring holds is let go: one only this process holds
-/// ([`Found::Unkept`]) stays.
+/// every new seal broken, as would one read as another program's or not read at all. One only
+/// this process holds ([`Found::Unkept`]) stays.
 pub fn read_the_key_again() {
     #[cfg(not(test))]
     {
         let mut cache = FOUND
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        cache.forget_held();
+        cache.read_again();
     }
 }
 
@@ -2593,6 +2615,63 @@ mod tests {
         items.forget(SERVICE);
         let items = items.with(SERVICE, &"ef".repeat(KEY_BYTES), false);
         assert_eq!(held(cache.found(true, &items)), made);
+    }
+
+    #[test]
+    fn a_press_in_another_process_has_this_one_read_whatever_it_found_again() {
+        let items = Items::default().with(SERVICE, &"ab".repeat(KEY_BYTES), false);
+        let mut cache = KeyCache::default();
+        assert!(matches!(cache.found(false, &items), Found::Foreign));
+        // The other process made a key of purlis's own.
+        let items = items.with(SERVICE, &"cd".repeat(KEY_BYTES), true);
+        cache.read_again();
+        assert_eq!(held(cache.found(false, &items)), vec![0xcd; KEY_BYTES]);
+        // And a later one.
+        let items = items.with(SERVICE, &"ef".repeat(KEY_BYTES), true);
+        cache.read_again();
+        assert_eq!(held(cache.found(false, &items)), vec![0xef; KEY_BYTES]);
+        // One that did not read is read at once, whatever its backoff.
+        let keychain = Locked {
+            locked: std::cell::Cell::new(true),
+            items,
+        };
+        let mut cache = KeyCache::default();
+        assert!(matches!(cache.found(false, &keychain), Found::Unread));
+        keychain.locked.set(false);
+        cache.read_again();
+        assert_eq!(held(cache.found(false, &keychain)), vec![0xef; KEY_BYTES]);
+    }
+
+    /// The key's items while another process of purlis's is replacing them.
+    struct Taken;
+
+    impl KeyItems for Taken {
+        fn read(&self, _: &str, _: &str) -> Result<Option<String>, Unreadable> {
+            panic!("read while another process replaces them")
+        }
+        fn owned_here(&self, _: &str, _: &str, _: &str) -> Result<bool, NotChecked> {
+            panic!("checked while another process replaces them")
+        }
+        fn make_own(&self, _: &str, _: &str, _: &str) -> Result<(), String> {
+            panic!("made while another process replaces them")
+        }
+        fn accounts(&self, _: &str) -> Result<Vec<String>, String> {
+            panic!("listed while another process replaces them")
+        }
+        fn delete(&self, _: &str, _: &str) -> Result<(), Removal> {
+            panic!("deleted while another process replaces them")
+        }
+        fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
+            Err(Busy)
+        }
+    }
+
+    #[test]
+    fn a_key_another_process_is_replacing_does_not_read_and_the_next_use_asks_again() {
+        let mut cache = KeyCache::default();
+        assert!(matches!(cache.found(false, &Taken), Found::Unread));
+        let items = Items::default().with(SERVICE, &"ab".repeat(KEY_BYTES), true);
+        assert_eq!(held(cache.found(false, &items)), vec![0xab; KEY_BYTES]);
     }
 
     /// A keyring that fails every call while `locked`, as a Keychain locked at the login does,

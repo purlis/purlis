@@ -4,7 +4,7 @@
 //! A host given a decider hands it to each held project's hook channel, and to it alone goes
 //! what the window tells of its chats (#10617, ADR 0134): spoken to over the session protocol
 //! on an in-memory link. The decider here is a stand-in; the core's is
-//! `purlis_core::decider`, tested against a real host in `purlis-core` and `purlis-cli`.
+//! `purlis_core::decider`, tested in `purlis-core`, and against a real host in `purlis-cli`.
 
 #![cfg(unix)]
 

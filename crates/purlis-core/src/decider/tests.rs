@@ -152,8 +152,19 @@ fn nothing_said_after_raises_attendance_again() {
     let home = a_home(root.path(), vec![a_chat(4)]);
     let no = Answer::Attended { attended: false };
     home.heard(4, &a_report(4, json!({"unattended": true})));
-    // A report that says nothing of it, a line in the mode it was started in, and a window that
-    // comes back holding the older fact.
+    // A window that holds no fact of it, a report that says nothing of it, a line in the mode it was
+    // started in, and a window that comes back holding the older fact.
+    let unsaid = ChatFacts {
+        attendance: None,
+        ..a_chat(4)
+    };
+    tell(
+        &*home,
+        Telling {
+            chats: vec![unsaid],
+            ..Telling::default()
+        },
+    );
     home.heard(4, &a_report(4, json!({"claude_code_mode": "default"})));
     let line = attendance(4, false, Some(ClaudeCodeMode::Default));
     assert_eq!(answered(&*home, &line), no);
@@ -496,4 +507,150 @@ fn a_turn_whose_hook_hung_up_is_told_its_roster_again() {
     assert_eq!(turn(false), 1);
     assert_eq!(turn(true), 1, "the one before never read it");
     assert_eq!(turn(true), 0, "and this one did");
+}
+
+/// A telling of `chats`, `whole` or of what changed.
+fn telling(whole: bool, chats: Vec<ChatFacts>) -> Telling {
+    Telling {
+        whole,
+        chats,
+        ..Telling::default()
+    }
+}
+
+#[test]
+fn a_chat_a_new_window_puts_back_late_is_still_as_unattended_as_the_home_heard() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4), a_chat(5)]);
+    let no = Answer::Attended { attended: false };
+    home.heard(4, &a_report(4, json!({"unattended": true})));
+    // The window that takes the project has put back chat 5 alone.
+    tell(&*home, telling(true, vec![a_chat(5)]));
+    assert_eq!(answered(&*home, &attendance(4, false, None)), no);
+    // A report lowers one that is away too.
+    tell(&*home, telling(true, Vec::new()));
+    home.heard(5, &a_report(5, json!({"unattended": true})));
+    // Each is put back, one under another number.
+    let moved = ChatFacts {
+        chat: 9,
+        ..a_chat(4)
+    };
+    let holds = tell(&*home, telling(false, vec![moved, a_chat(5)]));
+    assert_eq!(
+        holds.unattended,
+        vec![(9, a_chat(4).id), (5, a_chat(5).id)],
+        "the window lowers its own"
+    );
+    for chat in [9, 5] {
+        assert_eq!(answered(&*home, &attendance(chat, false, None)), no);
+    }
+}
+
+#[test]
+fn a_chat_no_window_put_back_yet_is_asked_of_the_window_for_all_but_a_lowered_attendance() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4), a_chat(5)]);
+    home.heard(4, &a_report(4, json!({"unattended": true})));
+    tell(&*home, telling(true, Vec::new()));
+    let policy = Ask::Policy(crate::hookwire::PolicyAsk { chat: 4 });
+    assert!(matches!(asked(&*home, &policy), Decided::NotMine));
+    let attended = attendance(5, false, None);
+    assert!(matches!(asked(&*home, &attended), Decided::NotMine));
+    // Closed, it is no chat's any more.
+    home.closed(4);
+    let lowered = attendance(4, false, None);
+    assert!(matches!(asked(&*home, &lowered), Decided::NotMine));
+}
+
+#[test]
+fn a_command_the_home_heard_is_not_forgotten_for_an_older_telling() {
+    let root = plane("");
+    let home = Home::of(root.path());
+    home.keep(telling(true, vec![a_chat(4)]));
+    let ran: crate::hookwire::TurnOutput = serde_json::from_value(json!({
+        "chat": 4,
+        "turn_output": serde_json::to_value(crate::hookwire::Output::Ran {
+            command: "cargo test".to_owned(),
+            exit: Some(0),
+            failed: false,
+        })
+        .expect("an output"),
+    }))
+    .expect("a line");
+    home.heard(&Line::Output(ran));
+    let heard = home.held(4).expect("held").heard;
+    assert_ne!(heard, Heard::default());
+    home.keep(telling(false, vec![a_chat(4)]));
+    assert_eq!(home.held(4).expect("held").heard, heard);
+}
+
+#[test]
+fn a_task_still_starting_is_no_orphan_though_its_record_is_written() {
+    use crate::dispatchrecord as records;
+    let root = plane("");
+    let chat = |one: u32| ChatRef {
+        chat: one,
+        id: a_chat(one).id,
+        name: format!("chat {one}"),
+        persona: None,
+    };
+    records::open(
+        root.path(),
+        records::Opening {
+            mode: records::Mode::Task,
+            asker: records::Asker {
+                chat: chat(3),
+                workspace: Some("site".to_owned()),
+                ..records::Asker::default()
+            },
+            persona: None,
+            worker: records::Worker {
+                chat: chat(4),
+                ..records::Worker::default()
+            },
+            task: Some("the task".to_owned()),
+            place: records::Place::default(),
+            brief: "do it".to_owned(),
+            report_owed: true,
+        },
+        jiff::Timestamp::now(),
+    )
+    .expect("its record");
+    let listed = |starting: Vec<u32>| {
+        let home = Home::of(root.path());
+        home.keep(Telling {
+            project: Some(ProjectFacts {
+                starting,
+                ..ProjectFacts::default()
+            }),
+            ..telling(true, vec![a_chat(3)])
+        });
+        let ask = Ask::WhereWorking(crate::hookwire::WhereWorking {
+            chat: 3,
+            tell: Tell::Turn,
+        });
+        match home.answer(&ask, &Board::default, &|| true) {
+            Some(Answer::Working(working)) => working.open_tasks.len(),
+            other => panic!("not where it works: {other:?}"),
+        }
+    };
+    assert_eq!(listed(Vec::new()), 1, "orphaned: no chat of it is here");
+    assert_eq!(listed(vec![4]), 0);
+}
+
+#[test]
+fn a_log_line_is_written_by_the_home_alone_whether_or_not_it_can_verify_the_policy() {
+    let _home = OwnConfigHome::new();
+    let root = plane(OPEN);
+    let home = a_home(root.path(), vec![a_chat(4)]);
+    let line = Ask::PolicyLog(PolicyLogAsk {
+        chat: 4,
+        family: "no family".to_owned(),
+        rule: "no rule".to_owned(),
+        host: None,
+    });
+    set_in_the_app_for_this_test(false);
+    let decided = asked(&*home, &line);
+    set_in_the_app_for_this_test(true);
+    assert!(matches!(decided, Decided::Answered(_)), "{decided:?}");
 }

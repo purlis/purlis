@@ -8,8 +8,8 @@
 //! **One decider, written once** ([`answer`]), over a [`Record`] of the project's chats. The
 //! project's **home**, its session host, answers its own chats from the record it keeps
 //! ([`Home`]), whether a window is there or not. The window answers with the same code from its
-//! own record the chats no home answers: a runner's, which report to their desktop's window, and
-//! every chat where no session host runs them.
+//! own record the chats no home answers: a runner's, which report to their desktop's window, one
+//! its home was not told of yet, and every chat of a host too old to decide, or of none.
 //!
 //! # What the home knows, and who says it
 //!
@@ -413,12 +413,12 @@ fn orphans(
     let held = |number: u32| {
         project.starting.contains(&number) || chats.iter().any(|one| one.chat == number)
     };
-    let here = |worker: &ChatRef| match &worker.id {
-        Some(id) => {
-            chats.iter().any(|one| one.id.as_ref() == Some(id)) || project.not_back.contains(id)
-        }
+    let here = |worker: &ChatRef| {
         // Its start is under way (#8371): listed as starting, never as an orphan.
-        None => project.starting.contains(&worker.chat),
+        project.starting.contains(&worker.chat)
+            || worker.id.as_ref().is_some_and(|id| {
+                chats.iter().any(|one| one.id.as_ref() == Some(id)) || project.not_back.contains(id)
+            })
     };
     project
         .unstarted

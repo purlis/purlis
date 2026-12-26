@@ -5,6 +5,7 @@
 //! window is asked it, and each line heard, whoever else hears it.
 
 use super::{KeptBoard, TheDecider};
+use crate::hookwire::Output;
 use crate::hookwire::relay::{Decides, Decision, Heard};
 
 /// The board the channel keeps, and whether the asker still waits, as a decider reads them.
@@ -44,14 +45,18 @@ pub(super) fn asked_of(decider: TheDecider, board: KeptBoard) -> Decides {
     })
 }
 
-/// Tells `decider` of chat `chat`'s line `heard`: a report alone moves what it holds. Where no
-/// window is there to say so (`alone`), it is the chat's last move too.
+/// Tells `decider` of chat `chat`'s line `heard`: a report, or a command it ran, moves what it
+/// holds. Where no window is there to say so (`alone`), a report is the chat's last move too.
 pub(super) fn heard(decider: &dyn purlis_host::Decider, chat: u32, heard: &Heard, alone: bool) {
-    let Heard::Report(_) = heard else { return };
+    let report = matches!(heard, Heard::Report(_));
+    let ran = matches!(heard, Heard::Output(out) if matches!(out.turn_output, Output::Ran { .. }));
+    if !report && !ran {
+        return;
+    }
     if let Ok(line) = serde_json::to_value(heard) {
         decider.heard(chat, &line);
     }
-    if alone {
+    if alone && report {
         decider.moved(chat);
     }
 }

@@ -8,9 +8,12 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use super::*;
+use crate::dispatchliveness::Did;
 use crate::dispatchrecord::{Drawing, Running};
+use crate::hookwire::Output;
 use crate::hookwire::relay::Heard as Line;
 
 /// **What the window tells the home of its chats**: what changed since it last told it.
@@ -52,6 +55,17 @@ struct Holds {
     moved: HashMap<u32, i64>,
     /// What each chat was last told of where it works.
     told: HashMap<u32, awareness::Told>,
+    /// The fact of each chat a window that took the project had not put back yet: what it is told
+    /// of that chat later is held to it.
+    away: Vec<Away>,
+}
+
+/// What the home keeps of a chat no window names now.
+struct Away {
+    /// Its last number.
+    chat: u32,
+    id: Option<String>,
+    fact: Fact,
 }
 
 /// **One held project's decider in its home.**
@@ -76,7 +90,8 @@ impl Home {
     /// **Keeps what the window tells**, and answers what the home holds against it.
     ///
     /// A chat the home already holds, by its number and its id, is never made more attended by a
-    /// telling: what the home heard while no window was there stands.
+    /// telling: what the home heard while no window was there stands, also where a window puts
+    /// the chat back only after it told every chat it had.
     pub fn keep(&self, telling: Telling) -> HomeHolds {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
@@ -84,13 +99,23 @@ impl Home {
         let mut holds = lock(&self.holds);
         let mut lower = HomeHolds::default();
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
+        if telling.whole {
+            holds.put_away();
+        }
         for mut one in telling.chats {
-            let held = holds
+            let before = holds
                 .chats
                 .get(&one.chat)
-                .filter(|held| held.id.is_none() || held.id == one.id)
-                .and_then(|held| held.attendance);
-            if let (Some(said), Some(held)) = (one.attendance, held) {
+                .filter(|held| held.id.is_none() || held.id == one.id);
+            if let Some(before) = before {
+                one.heard = one.heard.or_later(before.heard);
+            }
+            let held = lowest(
+                before.and_then(|held| held.attendance),
+                holds.back(one.chat, one.id.as_deref()),
+            );
+            if let Some(held) = held {
+                let said = one.attendance.unwrap_or(held);
                 let kept = said.no_more_attended_than(held);
                 if kept.unattended() && !said.unattended() {
                     lower.unattended.push((one.chat, one.id.clone()));
@@ -102,13 +127,14 @@ impl Home {
         if let Some(project) = telling.project {
             holds.project = project;
         }
-        let gone: Vec<u32> = if telling.whole {
+        if telling.whole {
             let kept = holds.chats.keys();
-            kept.filter(|chat| !told.contains(chat)).copied().collect()
-        } else {
-            telling.gone
-        };
-        for chat in gone {
+            let gone: Vec<u32> = kept.filter(|chat| !told.contains(chat)).copied().collect();
+            for chat in gone {
+                holds.forget(chat);
+            }
+        }
+        for chat in telling.gone {
             holds.close(chat);
         }
         lower
@@ -120,15 +146,29 @@ impl Home {
     }
 
     /// **The channel admitted `line`**: a report lowers its chat's attendance, whoever else
-    /// hears it, and never raises it.
+    /// hears it, and never raises it. A command the chat ran is when it was last heard from.
     pub fn heard(&self, line: &Line) {
-        let Line::Report(report) = line else { return };
-        if let Some(fact) = lock(&self.holds)
-            .chats
-            .get_mut(&report.chat)
-            .and_then(|one| one.attendance.as_mut())
-        {
-            fact.heard(report);
+        let mut holds = lock(&self.holds);
+        match line {
+            Line::Report(report) => {
+                if let Some(one) = holds.chats.get_mut(&report.chat) {
+                    if let Some(fact) = &mut one.attendance {
+                        fact.heard(report);
+                    }
+                    return;
+                }
+                for one in &mut holds.away {
+                    if one.chat == report.chat {
+                        one.fact.heard(report);
+                    }
+                }
+            }
+            Line::Output(output) if matches!(output.turn_output, Output::Ran { .. }) => {
+                if let Some(one) = holds.chats.get_mut(&output.chat) {
+                    one.heard.did(Did::RanACommand, SystemTime::now());
+                }
+            }
+            _ => {}
         }
     }
 
@@ -169,15 +209,83 @@ impl Home {
         board: &dyn Fn() -> Board,
         still_waits: &dyn Fn() -> bool,
     ) -> Option<Answer> {
+        // A chat the window has not put back yet is asked of the window, but for this: the home
+        // knows it is unattended, and the window may not yet.
+        if let Ask::Attendance(asked) = ask
+            && lock(&self.holds).away_unattended(asked.chat)
+        {
+            return Some(Answer::Attended { attended: false });
+        }
         answer(&Reading { home: self, board }, ask, still_waits)
     }
 }
 
 impl Holds {
+    /// Chat `chat` is closed. A chat kept away that had the same number and another id is not it.
     fn close(&mut self, chat: u32) {
+        let open = self.chats.get(&chat).map(|one| one.id.clone());
+        self.away.retain(|one| {
+            let another = open
+                .as_ref()
+                .is_some_and(|id| one.id.is_some() && one.id != *id);
+            one.chat != chat || another
+        });
+        self.forget(chat);
+    }
+
+    fn forget(&mut self, chat: u32) {
         self.chats.remove(&chat);
         self.moved.remove(&chat);
         self.told.remove(&chat);
+    }
+
+    /// **Keeps the fact of every chat held**, as a window takes the project: it puts its chats
+    /// back one by one, so one it does not name yet may still run, and nothing may raise it once
+    /// it does.
+    fn put_away(&mut self) {
+        for one in self.chats.values() {
+            if let Some(fact) = one.attendance {
+                self.away.push(Away {
+                    chat: one.chat,
+                    id: one.id.clone(),
+                    fact,
+                });
+            }
+        }
+    }
+
+    /// The fact kept of chat `chat`, of id `id`, while no window named it: let go of, as it is
+    /// named now. By its id, whatever its number is now, or by its number where it had no id.
+    fn back(&mut self, chat: u32, id: Option<&str>) -> Option<Fact> {
+        let mut fact = None;
+        self.away.retain(|one| {
+            let it = match &one.id {
+                Some(kept) => id == Some(kept.as_str()),
+                None => one.chat == chat,
+            };
+            if it {
+                fact = lowest(fact, Some(one.fact));
+            }
+            !it
+        });
+        fact
+    }
+
+    /// Whether chat `chat` is held only as one no window names now, and is unattended.
+    fn away_unattended(&self, chat: u32) -> bool {
+        !self.chats.contains_key(&chat)
+            && self
+                .away
+                .iter()
+                .any(|one| one.chat == chat && one.fact.unattended())
+    }
+}
+
+/// The less attended of two facts of one chat, where either is held.
+fn lowest(one: Option<Fact>, other: Option<Fact>) -> Option<Fact> {
+    match (one, other) {
+        (Some(one), Some(other)) => Some(one.no_more_attended_than(other)),
+        (one, other) => one.or(other),
     }
 }
 
@@ -286,11 +394,9 @@ impl purlis_host::Decider for Home {
         let Some(answer) = self.answer(&ask, &board, &|| asking.still_waits()) else {
             return Decided::NotMine;
         };
-        // What only the app can verify, which a window there still can.
-        let needs_the_app = matches!(
-            ask,
-            Ask::Policy(_) | Ask::PolicyLog(_) | Ask::Prerequisites(_)
-        );
+        // What only the app can verify, which a window there still can. A log line is written
+        // once, here: its asker reads no policy off the answer.
+        let needs_the_app = matches!(ask, Ask::Policy(_) | Ask::Prerequisites(_));
         match serde_json::to_value(answer) {
             Ok(answer) if needs_the_app && !crate::enforcement::in_the_app() => {
                 Decided::WithNoWindow(answer)

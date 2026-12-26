@@ -2791,6 +2791,44 @@ impl Lock {
         Self::at(&dir.join(name))
     }
 
+    /// [`Self::named`], waited for at most `most`: none where another holder kept it that long.
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(crate) fn named_within(
+        config_root: &Path,
+        name: &str,
+        most: std::time::Duration,
+    ) -> Option<Self> {
+        #[cfg(unix)]
+        {
+            use rustix::fs::{FlockOperation, flock};
+            const LOOKED_EVERY: std::time::Duration = std::time::Duration::from_millis(10);
+            let Ok(dir) = locks_dir(config_root) else {
+                return Some(Self(None));
+            };
+            let Ok(file) = std::fs::File::create(dir.join(name)) else {
+                return Some(Self(None));
+            };
+            let until = std::time::Instant::now() + most;
+            loop {
+                match flock(&file, FlockOperation::NonBlockingLockExclusive) {
+                    Ok(()) => return Some(Self(Some(file))),
+                    Err(rustix::io::Errno::WOULDBLOCK) => {}
+                    Err(rustix::io::Errno::INTR) => continue,
+                    Err(_) => return Some(Self(None)),
+                }
+                if std::time::Instant::now() >= until {
+                    return None;
+                }
+                std::thread::sleep(LOOKED_EVERY);
+            }
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = most;
+            Some(Self::named(config_root, name))
+        }
+    }
+
     /// Whether the lock is held: false where it could not be had.
     #[cfg_attr(not(unix), allow(dead_code))]
     pub(crate) fn held(&self) -> bool {

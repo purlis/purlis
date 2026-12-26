@@ -76,6 +76,12 @@ impl Heard {
         }
     }
 
+    /// The later of the two, of one chat as two heard it.
+    pub fn or_later(self, other: Self) -> Self {
+        let at = |heard: Self| heard.last.map(|(at, _)| at);
+        if at(other) > at(self) { other } else { self }
+    }
+
     /// Its liveness at `now`: `running` is the app's board, `restart` the app's record.
     pub fn liveness(&self, running: bool, restart: Restart, now: SystemTime) -> Liveness {
         Liveness {

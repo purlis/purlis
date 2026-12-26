@@ -85,3 +85,10 @@ is read, and out of reach of a sandboxed chat.
 - **A phone that talks to runners while the home is asleep.** A phone is paired with a home, never
   with a runner.
 - **A separate native phone app.** A second interface to build and keep in step.
+
+## Amendments
+
+The amendments to this decision are files of their own in [`0134/`](0134/), one per
+amendment, named `<yyyy-mm-dd>-<slug>.md`. A new amendment is a new file there and never a
+section added to this record, so two pull requests that amend it do not touch the same lines
+(#1982).

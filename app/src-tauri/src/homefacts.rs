@@ -7,10 +7,11 @@
 //!
 //! **The project's home answers its own chats.** This window tells it what only a window knows
 //! of them ([`HomeTold`]): every open chat as it takes the project, then each that changed. The
-//! home answers with a window there or none, and never asks this one.
+//! home answers with a window there or none.
 //!
 //! **This window answers the rest** ([`answer`]) from the same facts, read as they are asked: a
-//! runner's chats, whose own host is not their home, and every chat where no session host runs.
+//! runner's chats, whose own host is not their home, a chat its home was not told of yet, and every
+//! chat of a host too old to decide, or of none.
 
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak, mpsc};
@@ -176,6 +177,15 @@ pub(crate) type Teller = Arc<dyn Fn(Telling) -> Result<HomeHolds, String> + Send
 /// How long after a change the home is told, so what changes together is told once.
 const TOLD_AFTER: Duration = Duration::from_millis(50);
 
+/// How long after its `failed`-th failure in a row the home is told again with nothing changed:
+/// 1 s, doubled each time. None once five have failed, or where the last telling was taken: the
+/// next change tells it.
+fn told_again_after(failed: u32) -> Option<Duration> {
+    (1..=5)
+        .contains(&failed)
+        .then(|| Duration::from_secs(1 << (failed - 1)))
+}
+
 /// **What this window has told the project's home**, and what tells it (#10617).
 #[derive(Default)]
 pub struct HomeTold {
@@ -281,12 +291,24 @@ impl HomeTold {
             .name("purlis-home-told".into())
             .spawn(move || {
                 let mut said = Said::default();
-                while woken.recv().is_ok() {
+                let mut failed = 0;
+                loop {
+                    let woke = match told_again_after(failed) {
+                        Some(wait) => woken.recv_timeout(wait),
+                        None => woken.recv().map_err(Into::into),
+                    };
+                    if woke == Err(mpsc::RecvTimeoutError::Disconnected) {
+                        return;
+                    }
                     std::thread::sleep(TOLD_AFTER);
                     let (Some(told), Some(held)) = (told.upgrade(), held.upgrade()) else {
                         return;
                     };
-                    told.tell(&held, &mut said);
+                    failed = if told.tell(&held, &mut said) {
+                        0
+                    } else {
+                        failed.saturating_add(1)
+                    };
                 }
             });
         if let Err(why) = spawned {
@@ -296,19 +318,23 @@ impl HomeTold {
         self.changed();
     }
 
-    /// Tells the home what it was not told, and lowers what it knows better.
-    fn tell(&self, held: &Held, said: &mut Said) {
+    /// Tells the home what it was not told, and lowers what it knows better. Whether it holds it
+    /// all now, or there is no home to tell.
+    fn tell(&self, held: &Held, said: &mut Said) -> bool {
         let (teller, accepted) = {
             let mut state = self.state();
             let Some(teller) = state.teller.clone() else {
-                return;
+                return true;
             };
             (teller, std::mem::take(&mut state.accepted))
         };
         let (of, tell) = teller;
-        let (chats, project) = (every(held), project(held));
+        // The starting chats first: one that opens between the two reads is in both, never in
+        // neither.
+        let project = project(held);
+        let chats = every(held);
         let Some(telling) = said.unsaid(of, &chats, &project, accepted) else {
-            return;
+            return true;
         };
         match tell(telling) {
             Ok(holds) => {
@@ -316,74 +342,18 @@ impl HomeTold {
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
                 }
+                true
             }
             Err(why) => {
-                // Told whole again at the next change, or to the home that comes after this one.
+                // Told whole again in a moment, or to the home that comes after this one.
                 *said = Said::default();
                 self.state().accepted |= accepted;
                 tracing::warn!("purlis: this project's home was not told of its chats: {why}");
+                false
             }
         }
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn chat(chat: u32) -> ChatFacts {
-        ChatFacts {
-            chat,
-            name: format!("chat {chat}"),
-            ..ChatFacts::default()
-        }
-    }
-
-    #[test]
-    fn a_home_that_takes_the_project_is_told_every_chat_and_then_only_what_changed() {
-        let mut said = Said::default();
-        let project = ProjectFacts::default();
-        let first = said
-            .unsaid(1, &[chat(1), chat(2)], &project, false)
-            .expect("everything");
-        assert!(first.whole);
-        assert_eq!(first.chats, [chat(1), chat(2)]);
-        assert_eq!(first.project, Some(ProjectFacts::default()));
-        said.told(1, vec![chat(1), chat(2)], project.clone());
-        assert_eq!(said.unsaid(1, &[chat(1), chat(2)], &project, false), None);
-
-        let stuck = ChatFacts {
-            stuck: true,
-            ..chat(2)
-        };
-        let next = said
-            .unsaid(1, &[stuck.clone()], &project, false)
-            .expect("a change");
-        let expected = Telling {
-            chats: vec![stuck],
-            gone: vec![1],
-            ..Telling::default()
-        };
-        assert_eq!(next, expected);
-        // A home that holds the project anew knows nothing of it.
-        assert!(
-            said.unsaid(2, &[chat(1)], &project, false)
-                .expect("all")
-                .whole
-        );
-    }
-
-    #[test]
-    fn a_press_of_accept_is_told_even_where_no_chat_changed() {
-        let mut said = Said::default();
-        let project = ProjectFacts::default();
-        said.told(1, Vec::new(), project.clone());
-        assert_eq!(
-            said.unsaid(1, &[], &project, true),
-            Some(Telling {
-                accepted: true,
-                ..Telling::default()
-            })
-        );
-    }
-}
+mod tests;

@@ -14,7 +14,8 @@ part of it (#10617, under #10606).*
   window knows, whole as it takes the project and then as it changes (`TellHome`, protocol 1.128).
   The record goes when the host lets go of the project. Nothing new is kept on disk.
 - **Attendance only goes down.** The home lowers a chat's attendance from the reports it hears, a
-  window there or not, and a telling never raises it for the same chat. It answers the window with
+  window there or not, and a telling never raises it for the same chat, nor for one
+  that a new window puts back only later. It answers the window with
   each chat it holds lower, and the window lowers its own.
 - **An accepted policy counts only where the home can verify it.** The desktop's session host is
   purlis's app and reads the seal itself. `purlis serve` is not: it asks a window that is there,

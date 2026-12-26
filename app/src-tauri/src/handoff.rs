@@ -476,7 +476,8 @@ pub fn answer(
         Ask::Merge(merge) => crate::mergeholds::asked(&held.weak(), &merge),
         // **The chat's quick questions** (#10617), answered by the core over what this window
         // knows of its chats: the same answers the project's home gives its own chats before they
-        // reach here, so these are a runner's chats, and every chat where no session host runs.
+        // reach here, so these are a runner's chats, one its home was not told of yet, and every
+        // chat of a host too old to decide, or of none.
         // No ticket, for the record's reason: each reads this app's record of the chat whose token
         // the line carries, and what a line says of attendance can only lower that answer (T1-18,
         // R-109). A log line is refused for a chat this app has no open record of, a family or

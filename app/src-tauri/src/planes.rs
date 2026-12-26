@@ -7176,6 +7176,10 @@ impl Planes {
             })
         };
         let mut chats = Chats::on_host(recorder, host, root.clone());
+        chats.tell_starts_to(Box::new({
+            let home = Arc::clone(hooks.home());
+            move || home.changed()
+        }));
         // What the session host hands on from the hook channel it owns for this plane (#2000).
         if let Some(relayed) = hooks.relayed_from_the_host() {
             chats.sessions().hear_through(relayed);
