@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798317815471,
+  "lastUpdate": 1798323329553,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88410,6 +88410,48 @@ window.BENCHMARK_DATA = {
             "value": 101.645839,
             "unit": "ms",
             "extra": "median of 5 runs: 99.514, 100.402, 101.646, 102.308, 103.685 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c7a53f77aa1e4a3f55d029b7f41d1bd51be5134c",
+          "message": "The echo of a key is written as it arrives, not at the next frame (#10690)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASP8GAY7J3YFT4ZD94P4FS8\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T20:36:54Z",
+          "tree_id": "a65e987e8735ab91a983f3b1b5916dc141505ed5",
+          "url": "https://github.com/purlis/purlis/commit/c7a53f77aa1e4a3f55d029b7f41d1bd51be5134c"
+        },
+        "date": 1798323310050,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35105549999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.319, 0.342, 0.351, 0.359, 0.365 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2998325,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.140, 16.170, 16.300, 16.399, 16.449 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2270125,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.999, 101.188, 101.227, 101.362, 101.983 ms"
           }
         ]
       }
