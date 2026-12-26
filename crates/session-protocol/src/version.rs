@@ -380,7 +380,7 @@ async fn answer_now<S: AsyncRead + AsyncWrite>(
     let (hello, left): (Hello, _) = receive_opening_with(reads, magic).await?;
     let offered = hello.versions;
     let theirs = Speaks::new(offered.clone());
-    let agreed = speaks.0.iter().find_map(|ours| {
+    let agreed = speaks.versions.iter().find_map(|ours| {
         theirs.minor_of(ours.major).map(|minor| Version {
             major: ours.major,
             minor: minor.min(ours.minor),
