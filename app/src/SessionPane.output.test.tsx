@@ -155,6 +155,19 @@ describe("a chat's output reaching its terminal (#4732)", () => {
   });
 });
 
+describe("the echo of a key typed in the pane", () => {
+  it("is in the terminal before the next frame, so that frame draws it", async () => {
+    const { writes } = await openPane();
+
+    act(() => made[0].input("q"));
+    await send("q");
+
+    expect(writes.mock.calls.map(([written]) => text(written))).toEqual(["q"]);
+    // Parsed as it was written, no timer or frame between.
+    expect(made[0].buffer.active.getLine(0)?.translateToString(true)).toBe("q");
+  });
+});
+
 describe("a chat's output reaching its terminal as the bytes it is (#4745)", () => {
   it("writes the bytes the program wrote, unchanged, as one write per frame", async () => {
     const { writes } = await openPane();
