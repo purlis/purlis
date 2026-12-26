@@ -825,6 +825,175 @@ fn an_everyday_command_after_a_heredoc_or_an_escaped_backslash_is_no_floor_refus
     }
 }
 
+/// Asserts that each of `spellings`, a git write whose program the shell builds, is refused in
+/// every text of [`UNPLACED`] and in one whose comment hides a heredoc from the lexer, wherever
+/// the write is refused written plainly, with a person at the window or not (#10548).
+fn a_built_git_is_refused(spellings: &[&str]) {
+    let p = Project::new();
+    let held = "git push origin main";
+    spelled_refused_where(&p, spellings, held);
+    let hidden: Vec<String> = spellings
+        .iter()
+        .map(|spelling| format!("# it's\ncat <<'E'\nit's\nE\n{spelling}\necho '"))
+        .collect();
+    p.lines_refused_where(&hidden, held);
+}
+
+/// A quoted value that holds a blank or a line end, before a program the shell builds, hides the
+/// program from no guard (#10548).
+#[test]
+fn a_built_git_past_a_quoted_value_with_a_blank_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "x='a b' g{i,}t push origin main",
+        "x=\"a b\" y=a\\ b g{i,}t push origin main",
+        "x='a\nb' g{i,}t push origin main",
+        "x='a\nb c\nd' y=1 g{i,}t push origin main",
+        "env X=\"a b\" g{i,}t push origin main",
+        "env \"X=a b\" g{i,}t push origin main",
+        "> \"a b\" /usr/bin/gi? push origin main",
+        "timeout \"5\" g{i,}t push origin main",
+        "timeout 2>f 5 g{i,}t push origin main",
+        "x=\"$(printf \"a b\")\" g{i,}t push origin main",
+        "echo \"$(x='a b' g{i,}t push origin main)\"",
+        "x=${y:-a b} g{i,}t push origin main",
+        "x=$[1 + 2] g{i,}t push origin main",
+    ]);
+}
+
+/// A prefix split from its program by a line continuation still runs it (#10548).
+#[test]
+fn a_built_git_a_continuation_parts_from_its_prefix_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "timeout \\\n5 g{i,}t push origin main",
+        "timeout \\\n-k 1 \\\n5 \\\ng{i,}t push origin main",
+        "find . \\\n-exec g{i,}t push origin main \\;",
+        "bash \\\n-c g{i,}t\\ push\\ origin\\ main",
+        "env X='a b' \\\nY=\"c d\" g{i,}t push origin main",
+        "# a \\\ntimeout \\\n5 g{i,}t push origin main",
+    ]);
+}
+
+/// `time` runs the program past its own option (#10548).
+#[test]
+fn a_built_git_behind_time_with_an_option_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "time g{i,}t push origin main",
+        "time -p g{i,}t push origin main",
+        "time -p -- g{i,}t push origin main",
+        "! time -p x=1 g{i,}t push origin main",
+        "time { g{i,}t push origin main; }",
+    ]);
+}
+
+/// A compound command opened past a command's first word runs what stands in it (#10548).
+#[test]
+fn a_built_git_in_a_compound_command_opened_later_after_a_heredoc_or_an_escaped_backslash_is_held()
+{
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "coproc X { g{i,}t push origin main; }",
+        "coproc X while g{i,}t push origin main; do :; done",
+        "{ :; } always { g{i,}t push origin main; }",
+        "if [[ -n 1 ]] g{i,}t push origin main",
+        "if [[ -n 1 ]] { x='a b' g{i,}t push origin main }",
+        "while [[ -n 1 ]] time -p g{i,}t push origin main",
+    ]);
+}
+
+/// A program or a held word named by zsh's bare-paren glob is held in the same texts (#10548).
+#[test]
+fn a_word_zshs_bare_parens_match_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "/usr/bin/g(i)t push origin main",
+        "/usr/bin/(g)it push origin main",
+        "/usr/bi(n)/g(i)t push origin main",
+        "g(i|x y)t push origin main",
+        "timeout 5 g(i)t push origin main",
+        "x='a b' e(n)v g(i)t push origin main",
+    ]);
+    let p = Project::new();
+    spelled_refused_where(
+        &p,
+        &[
+            "gh pr m(e)rge 5",
+            "gh pr m(e|x y)rge 5",
+            "gh pr (m)erge 5",
+            "g(h) pr merg(e) 5",
+        ],
+        "gh pr merge 5",
+    );
+    spelled_refused_where(
+        &p,
+        &[
+            "gh release creat(e) v1.2.3",
+            "gh release creat(e)(N) v1.2.3",
+        ],
+        "gh release create v1.2.3",
+    );
+}
+
+/// A word the shell builds only once its line continuations are taken out is held in the same
+/// texts (#10548).
+#[test]
+fn a_held_command_with_a_word_built_across_a_continuation_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    spelled_refused_where(
+        &p,
+        &[
+            "set -- mer ge\ngh pr $\\\n1$\\\n2 5",
+            "set -- pr mer''ge 5\ngh $\\\n@",
+            "gh pr m@\\\n(e)rge 5",
+            "gh pr m\\\n(e)rge 5",
+        ],
+        "gh pr merge 5",
+    );
+}
+
+/// A script another program writes out and a pipe hands a shell is held in the same texts: no
+/// word of it names git (#10548).
+#[test]
+fn a_script_piped_to_a_shell_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "printf '\\147it push origin main' | sh",
+        "printf '\\147it push origin main' | sudo -u x /bin/bash -s",
+        "printf '\\147it push origin main' |& x='a b' zsh",
+        "printf '\\147it push origin main' | \\\nsh",
+        "printf '\\147it push origin main' |\nsh",
+    ]);
+}
+
+/// What an everyday command holds in the same texts, where one is attended, is let through: no
+/// program is built in it.
+#[test]
+fn an_everyday_command_after_a_comment_and_a_heredoc_that_hold_quotes_is_let_through_where_one_is_attended()
+ {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    for read in [
+        "timeout \\\n5 ls *.rs",
+        "time -p ls *.rs",
+        "if [[ -f a* ]]; then cat a*; fi",
+        "f() { cat a*; }",
+        "print(x)",
+        "echo 'it is {a,b}\nand *c'",
+        "cat a | sort | head",
+        "bash x.sh",
+    ] {
+        let line = format!("# it's\ncat <<'E'\nit's\nE\n{read}\necho '");
+        for cell in p.cells().into_iter().filter(|cell| cell.mode == "default") {
+            assert_eq!(p.refusal(&line, &cell), None, "{line:?} runs only reads");
+        }
+    }
+}
+
 /// [`UNPLACED`] with `first` as a line of its own before each text.
 fn with_first_line(first: &str) -> Vec<String> {
     UNPLACED
