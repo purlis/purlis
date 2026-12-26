@@ -80,6 +80,7 @@ pub enum DoctorFix {
     ProjectSkills,
     LiveSkills,
     MoveIntoRepos,
+    SetVouchesAside,
 }
 
 impl From<purlis_core::doctor::fix::FixId> for DoctorFix {
@@ -100,6 +101,7 @@ impl From<purlis_core::doctor::fix::FixId> for DoctorFix {
             FixId::ProjectSkills => Self::ProjectSkills,
             FixId::LiveSkills => Self::LiveSkills,
             FixId::MoveIntoRepos => Self::MoveIntoRepos,
+            FixId::SetVouchesAside => Self::SetVouchesAside,
         }
     }
 }
@@ -121,6 +123,7 @@ impl From<DoctorFix> for purlis_core::doctor::fix::FixId {
             DoctorFix::ProjectSkills => Self::ProjectSkills,
             DoctorFix::LiveSkills => Self::LiveSkills,
             DoctorFix::MoveIntoRepos => Self::MoveIntoRepos,
+            DoctorFix::SetVouchesAside => Self::SetVouchesAside,
         }
     }
 }
@@ -583,8 +586,8 @@ fn machine(
     from_env(binary, shipped.plugin.clone())
 }
 
-/// [`report`], reading the forge request budgets (`forge budget` rows, FW-4) kept under the
-/// machine store `config_root`, when there is one. A test names its own, so it never reads the
+/// [`report`], reading the forge request budgets (`forge budget` rows, FW-4) and the record of
+/// vouches (`vouches`, #10504) kept under the machine store `config_root`, when there is one. A test names its own, so it never reads the
 /// operator's.
 fn report_in(
     root: &std::path::Path,
@@ -598,7 +601,9 @@ fn report_in(
         None => doctor,
     };
     let doctor = match config_root {
-        Some(config_root) => doctor.reading_budgets_in(config_root),
+        Some(config_root) => doctor
+            .reading_budgets_in(config_root)
+            .reading_vouches_in(config_root),
         None => doctor,
     };
     // The full doctor is one the operator opened, so it asks the forge about the project's

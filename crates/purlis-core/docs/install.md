@@ -212,6 +212,13 @@ Claude Code afterwards, and the fix names those chats, whose session records sti
 beside the repo of its name in `repos/`, and an old repo named `repos`, are left; the doctor's
 `repos beside repos/` and `repo named repos` rows say what to do about each. It commits nothing.
 
+**`set-vouches-aside` runs only by name**, as `purlis doctor --fix set-vouches-aside` or the
+`vouches` row's Fix button, because it drops every recorded vouch, including every "not ready".
+The row is there only when purlis can't read its record of the vouches chats gave, and names the
+file and the first line it can't read. The fix moves the file to `vouches.jsonl.aside` beside it,
+never over an earlier one, and purlis starts a new record: merges that need a vouch are refused
+until a chat vouches again. It is refused from inside a chat.
+
 **`discover` runs only by name**, as `purlis doctor --fix discover` or the inventory row's
 Fix button, because it goes over the network. It is offered when the inventory is empty and
 `charter.toml` declares a forge. It runs `purlis discover`, which asks that forge, adds the
