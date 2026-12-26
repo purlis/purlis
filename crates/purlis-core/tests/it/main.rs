@@ -61,6 +61,7 @@ mod a_chat_can_neither_read_nor_write_the_trash_for_real;
 #[cfg(unix)]
 mod a_chat_cannot_hold_the_change_stores_turn;
 mod a_chat_cannot_retarget_a_request_a_merge_ask_waits_on;
+mod a_chat_cannot_turn_merge_lineage_on;
 mod a_chat_holds_a_pushed_branch_only_in_a_folder_of_its_own_at_that_commit;
 mod a_chat_in_a_worktree_gets_the_planes_layer;
 mod a_chat_in_its_own_worktree_gets_an_agents_md;

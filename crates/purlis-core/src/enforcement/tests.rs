@@ -2492,6 +2492,32 @@ fn as_shipped_a_press_for_another_row_keeps_no_pair_for_merge_lineage() {
 }
 
 #[test]
+fn as_shipped_accepting_a_proposal_that_holds_merge_lineage_keeps_no_pair() {
+    use crate::proposed::{Change, prepare, proposable, write_pinned};
+    let _home = OwnConfigHome::new();
+    let root = a_committed_plane("");
+    // A chat's proposal, applied as the window applies one, committed, and Accept pressed.
+    let rel = proposable(root.path(), &root.path().join("charter.toml")).expect("proposable");
+    let whole = Change::Whole {
+        content: ANY_STEP.to_owned(),
+    };
+    let made = prepare(root.path(), &rel, None, &whole).expect("made");
+    write_pinned(root.path(), &rel, made.base.as_deref(), &made.after).expect("applied");
+    commit_file(root.path(), &made.after);
+    assert!(!standing(root.path()).waits());
+    press(root.path(), &digest_of(root.path())).expect("pressed");
+    let crate::sandbox::local::PolicyAccepted::Held(kept) =
+        crate::sandbox::local::policy_accepted_record(root.path())
+    else {
+        panic!("an acceptance is held");
+    };
+    assert!(!kept.contains_key("merge_lineage"), "{kept:?}");
+    let _lifted = lift_merge_lineage_gate();
+    assert!(!in_force(root.path()).merge_lineage());
+    assert!(standing(root.path()).merge_lineage_waiting);
+}
+
+#[test]
 fn as_shipped_a_kept_pair_reads_as_off() {
     let _home = OwnConfigHome::new();
     let root = a_committed_plane(ANY_STEP);
