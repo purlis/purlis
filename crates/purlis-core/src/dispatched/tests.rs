@@ -180,6 +180,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -1160,6 +1161,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         noted_secs,
         liveness: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
@@ -1211,6 +1213,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1230,6 +1233,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1270,6 +1274,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -1368,6 +1373,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
@@ -2118,18 +2124,29 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: true,
         liveness: None,
     };
     assert_eq!(
-        list_text(&[finished(9), finished(0)]),
+        list_text(&[
+            finished(9),
+            finished(0),
+            Row {
+                was: Some(7),
+                ..finished(0)
+            }
+        ]),
         format!(
-            "2 tasks dispatched by this chat:\n\
+            "3 tasks dispatched by this chat:\n\
              - chat 9 · 'check the queue' · devops · {place} · reported: done · started 3m \
              ago · finished, its program has ended\n\
              - finished earlier, under a chat number no longer known · 'check the queue' · devops · {place} · \
-             reported: done · started 3m ago · finished, its program has ended",
+             reported: done · started 3m ago · finished, its program has ended\n\
+             - finished earlier, as chat 7 (`purlis dispatch close 7` clears it) · 'check the \
+             queue' · devops · {place} · reported: done · started 3m ago · finished, its program \
+             has ended",
             place = Place::Workspace("alpha".to_owned()).said()
         )
     );
@@ -3412,6 +3429,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         last_note: None,
         noted_secs: None,
         waits_to_start: true,
+        was: None,
         waiting: Some(4),
         finished: false,
         liveness: None,
@@ -3686,4 +3704,139 @@ fn a_chat_is_told_again_of_messages_its_turn_ended_without_and_never_for_ever() 
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("f.json".into()));
     assert!(!ledger.messages_missed(TASK, &[message(Kind::FollowUp), message(Kind::Answer)]));
     assert_eq!(ledger.nudge_step(TASK, WAITING), []);
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+use crate::dispatchrecord::waiting_fixture::{REQUEST, WAITING as WAITING_ON_IT};
+
+fn waiting_on_its_request() -> HandedFrom {
+    HandedFrom {
+        report: WAITING_ON_IT,
+        ..dispatched_by(ASKER)
+    }
+}
+
+fn a_request(state: crate::forge::pr::State) -> crate::forge::pr::Request {
+    crate::forge::pr::Request {
+        number: REQUEST,
+        url: format!("https://github.com/acme/app/pull/{REQUEST}"),
+        state,
+        head: "1".repeat(40),
+        base: Some("main".to_owned()),
+        mergeable: crate::forge::pr::Mergeable::Unknown,
+    }
+}
+
+#[test]
+fn a_done_report_with_an_open_request_starts_waiting_on_it_and_nothing_else_does() {
+    use crate::forge::pr::State as Of;
+    let read =
+        |answer: Result<Option<Of>, &'static str>| move || answer.map(|of| of.map(a_request));
+    assert_eq!(
+        starts_waiting(Outcome::Done, read(Ok(Some(Of::Open)))),
+        Some(Owed::Waiting { request: REQUEST })
+    );
+    // Merged or closed already, no request at all, or a read that failed: it ends as before.
+    for answer in [
+        Ok(Some(Of::Closed)),
+        Ok(Some(Of::Merged { commit: None })),
+        Ok(None),
+        Err("no answer"),
+    ] {
+        assert_eq!(
+            starts_waiting(Outcome::Done, read(answer.clone())),
+            None,
+            "{answer:?}"
+        );
+    }
+    // Any other report never waits, and the forge is not asked.
+    for outcome in [
+        Outcome::Blocked,
+        Outcome::Failed,
+        Outcome::Cancelled,
+        Outcome::LastMessage,
+    ] {
+        let asked = std::cell::Cell::new(false);
+        let answer = starts_waiting(outcome, || {
+            asked.set(true);
+            Ok::<_, &'static str>(Some(a_request(Of::Open)))
+        });
+        assert_eq!(answer, None, "{outcome:?}");
+        assert!(!asked.get(), "{outcome:?}");
+    }
+}
+
+#[test]
+fn a_waiting_task_is_reported_still_running_until_its_program_ends() {
+    let mut ledger = Ledger::default();
+    let from = waiting_on_its_request();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    for seen in [RUNNING, WAITING] {
+        assert!(still_running_after_report(from.report, seen.ended));
+        assert_eq!(
+            ledger.state(TASK, &from, seen),
+            State::ReportedStillRunning(Some(Outcome::Done))
+        );
+    }
+    assert!(!still_running_after_report(from.report, ENDED.ended));
+}
+
+#[test]
+fn a_waiting_task_is_cancelled_whether_or_not_its_program_runs() {
+    for seen in [RUNNING, WAITING, ENDED] {
+        let mut ledger = Ledger::default();
+        assert_eq!(
+            ledger.cancel(TASK, "check the queue", &waiting_on_its_request(), seen),
+            Ok(true),
+            "{seen:?}"
+        );
+        // No report of it is kept, as after a relaunch: it is ended all the same.
+        assert!(ledger.cancelled_while_waiting(TASK), "{seen:?}");
+        assert!(ledger.ending(TASK), "{seen:?}");
+        assert!(!ledger.cancelled_while_waiting(TASK), "once: {seen:?}");
+    }
+    // One nobody cancelled is not ended this way.
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    assert!(!ledger.cancelled_while_waiting(TASK));
+}
+
+#[test]
+fn a_waiting_task_owes_a_report_at_its_turns_end_only_awake_and_for_a_fix_it_was_told() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    assert!(
+        !ledger.owes_for_a_fix(TASK, &from, true),
+        "it has reported, and was told nothing since"
+    );
+    ledger.landed(TASK, Landed::FollowUp);
+    assert!(
+        !ledger.owes_for_a_fix(TASK, &from, true),
+        "no turn of it has been handed the fix yet"
+    );
+    ledger.turn_began(TASK);
+    assert!(ledger.owes_for_a_fix(TASK, &from, true));
+    assert!(!ledger.owes_for_a_fix(TASK, &from, false), "hibernated");
+    let long = HandedFrom {
+        long: true,
+        ..from.clone()
+    };
+    assert!(!ledger.owes_for_a_fix(TASK, &long, true), "never asked");
+    let again = HandedFrom {
+        report: Owed::Again,
+        ..from.clone()
+    };
+    assert!(!ledger.owes_for_a_fix(TASK, &again, true), "as before");
+    // Its report of that fix settles it.
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    assert!(!ledger.owes_for_a_fix(TASK, &from, true));
+}
+
+#[test]
+fn a_follow_up_to_a_task_this_ledger_does_not_know_makes_it_owe_no_report() {
+    let mut ledger = Ledger::default();
+    ledger.landed(TASK, Landed::FollowUp);
+    assert_eq!(ledger.turn_ended_owing(TASK, true, false), Owing::Nothing);
 }

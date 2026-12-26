@@ -985,6 +985,24 @@ pub fn refused(why: Why) -> String {
     }
 }
 
+/// **What a host started by hand on Linux says of its chats** (#10452): they end with it, since
+/// only systemd holds a chat's terminal while no host runs (ADR 0068, as amended for #10269), and
+/// what keeps them. Nothing in a container, whose command it is, nor off Linux.
+pub fn chats_end_with_it(keeper: Keeper) -> Option<String> {
+    let ends = "Chats on this host end when it stops or restarts, because it was started by hand.";
+    match keeper {
+        Keeper::SystemdUser => Some(format!(
+            "{ends} To keep them running through a restart, stop this host and run `purlis serve \
+             --install`: systemd then keeps the host and its chats."
+        )),
+        Keeper::Foreground(Why::NoServiceManager) => Some(format!(
+            "{ends} `purlis serve --install` keeps them running through a restart, but it needs \
+             systemd's user manager, which is not running for your account here."
+        )),
+        Keeper::Launchd | Keeper::Foreground(Why::Container | Why::Unsupported) => None,
+    }
+}
+
 /// `path` as one word a POSIX shell reads back unchanged: as it is where it is plain, else in
 /// single quotes.
 fn shell_word(path: &Path) -> String {

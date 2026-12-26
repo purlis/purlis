@@ -240,9 +240,12 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     // The Explorer's set-aside lines follow the Repos model (A4.3, R-641): one listener for
     // every Explorer of the project, until X1 mounts Repos.
     "repos-model-changed": 1,
+    "restarts-owed": 1,
     "run-offer": 1,
     "sandbox-policy-changed": 1,
     "session-bus://answers": 1,
+    // The session host is of another build than the window (#10478).
+    "session-host-another-build": 1,
     "session-host-failing": 1,
     "session-host-not-in-the-background": 1,
     "settings-asked": 1,

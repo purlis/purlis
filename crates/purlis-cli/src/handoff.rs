@@ -714,7 +714,7 @@ fn in_the_app(
             | Answer::Recorded { .. }
             | Answer::Written { .. }
             | Answer::Said { .. }
-            | Answer::Alive {}
+            | Answer::Alive { .. }
             | Answer::Drafted { .. }
             | Answer::Vaults { .. }
             | Answer::Keys { .. }
@@ -790,7 +790,7 @@ pub(crate) fn ticketed_within(within: std::time::Duration) -> Ticketed {
             | Answer::Recorded { .. }
             | Answer::Written { .. }
             | Answer::Said { .. }
-            | Answer::Alive {}
+            | Answer::Alive { .. }
             | Answer::Drafted { .. }
             | Answer::Vaults { .. }
             | Answer::Keys { .. }

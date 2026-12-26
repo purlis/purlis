@@ -120,7 +120,7 @@ pub mod left;
 pub mod sshhost;
 
 pub use sshhost::{
-    HostKept, HostPool, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
+    HostKept, HostPool, Landlock, SSH_HOST, Stands, host_draining, host_pools, host_runner_for,
     host_runner_stands, host_runners,
 };
 

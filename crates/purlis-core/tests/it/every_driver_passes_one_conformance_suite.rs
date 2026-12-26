@@ -304,8 +304,10 @@ mod on_an_ssh_host {
     use super::*;
     use crate::support::remote_rig::{as_root, shell_launch, until_within, verified};
 
+    mod plugins;
     mod pushes;
     mod refusals;
+    mod tools;
 
     const VERSION: &str = "0.0.1-conform.1";
     const NEWER: &str = "0.0.1-conform.2";
@@ -436,6 +438,11 @@ mod on_an_ssh_host {
             "ls /home/keeper/.config/systemd/user | grep -c '^purlis-runner-.*service$'",
         );
         assert_eq!(units.trim(), "2", "each version's host is kept");
+        let (_, plugins) = as_root(
+            &machine,
+            "find /home/keeper/.config -path '*/server/*/plugin/.claude-plugin/plugin.json' | wc -l",
+        );
+        assert_eq!(plugins.trim(), "2", "each version has its plugin beside it");
     }
 
     /// The one host the machine keeps, as its unit.

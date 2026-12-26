@@ -1999,13 +1999,14 @@ fn tell_numbered(
 /// **Whether task `task`, with record `from`, may still talk with the chat that asked for it**:
 /// send it a progress note or a question, and be answered. While it owes its report, and
 /// while it may send one more (`Owed::Again`, #1768): its report came out blocked, or the
-/// person took it up again after it, and it may need to ask before it can finish (#1786).
+/// person took it up again after it, and it may need to ask before it can finish (#1786). So
+/// may one that waits on its request (#10636), of a fix it was told.
 /// Not once the person's stop is recorded on a task owed one more, which takes no report
 /// then either (`handoff::report_under`). Its later report ends this, as its first would have.
 fn talks(held: &Held, task: u32, from: &HandedFrom) -> bool {
     match from.report {
         Owed::Due => true,
-        Owed::Again => !held.stopping().is_stopping(task),
+        Owed::Again | Owed::Waiting { .. } => !held.stopping().is_stopping(task),
         Owed::Nothing | Owed::Sent | Owed::Failed => false,
     }
 }
@@ -3107,6 +3108,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 last_note: last_note.and_then(|note| note.text.clone()),
                 noted_secs: last_note.map(|note| note.ago(now).as_secs()),
                 waits_to_start: false,
+                was: None,
                 waiting: None,
                 liveness: Some(ledger.liveness(listed.session, running, now)),
             })
@@ -3191,6 +3193,7 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             liveness: None,
         })
@@ -3231,6 +3234,7 @@ fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: true,
+            was: None,
             waiting: Some(waiting.id),
             liveness: None,
         })
@@ -3304,7 +3308,7 @@ pub(crate) fn liveness(held: &Held, task: u32) -> purlis_core::dispatchliveness:
 /// its end, as the person's stop gives a task, but for who may ask and what the asking chat is
 /// told: its report, as `cancelled`.
 fn cancel(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
-    let name = {
+    let (name, nobody_to_ask) = {
         // Under the lock a report is taken under, so a cancel and a report in flight land in
         // one order: either the task has reported and the cancel is refused, or the cancel is
         // recorded first and the report is delivered as cancelled.
@@ -3334,11 +3338,18 @@ fn cancel(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
         // A task that reported while its program still runs is cancelled too (#3899).
         let seen = seen(held, of);
         let began = held.tasks().ledger().cancel(of, &name, &from, seen)?;
-        if began {
+        // One waiting on its request with no program running is asked for no report: its wait
+        // ends now, and it is woken for nothing (#10636).
+        let nobody_to_ask =
+            from.report.request().is_some() && (seen.ended || hibernated_or_in_flight(held, of));
+        if began && !nobody_to_ask {
             crate::stopping::cancel(held, of, &deciding);
         }
-        name
+        (name, began && nobody_to_ask)
     };
+    if nobody_to_ask {
+        cancelled_without_a_report(held, of);
+    }
     // What the cancel asks for, carried out with the lock let go.
     held.stops_carry_on();
     Ok(task(Answered::Cancelling { of, name }))
@@ -3348,16 +3359,27 @@ fn cancel(held: &Held, asker: u32, of: u32) -> Result<Answer, String> {
 /// the cancel** (#3899): its report stands, and its program is ended as a task's is at its
 /// report, once that turn has settled, on a thread of this module's own ([`end_look_after`]).
 /// Nothing for a task that is not such a one.
+///
+/// **One that waited on its request had not ended** (#10636): its wait ends here, whether or not
+/// its program runs, and its dispatch record ends as cancelled.
 pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
     // Only while it is still running after a report, by the one rule (#3899): one that
     // reported in the cancel's turn is ending at that report already, and one whose program
     // has ended has nothing left to end.
     let ended = seen(held, task).ended;
-    let reported_before = held
-        .chats()
-        .handed_from(task)
-        .is_some_and(|from| dispatched::still_running_after_report(from.report, ended));
-    if reported_before && held.tasks().ledger().cancelled_without_a_report(task) {
+    let ends = {
+        // Under the lock a report is taken under: one it sends meanwhile lands first or not at
+        // all.
+        let _deciding = held.chats().deciding();
+        match held.chats().handed_from(task).map(|from| from.report) {
+            Some(Owed::Waiting { request }) => wait_cancelled(held, task, request),
+            Some(report) if dispatched::still_running_after_report(report, ended) => {
+                held.tasks().ledger().cancelled_without_a_report(task)
+            }
+            _ => false,
+        }
+    };
+    if ends {
         end_look_after(
             held,
             task,
@@ -3365,6 +3387,31 @@ pub(crate) fn cancelled_without_a_report(held: &Held, task: u32) {
             Looked::WaitedOut,
         );
     }
+}
+
+/// Task `task`, cancelled while it waited on request `request`, waits no more: its dispatch
+/// record ends as cancelled, with the words of the last report this app keeps of it. Answers
+/// whether its program is now to be ended. Under the caller's hold of the lock a report is taken
+/// under.
+fn wait_cancelled(held: &Held, task: u32, request: u64) -> bool {
+    let said = {
+        let mut ledger = held.tasks().ledger();
+        if !ledger.cancelled_while_waiting(task) {
+            return false;
+        }
+        ledger.report(task).map(|kept| kept.report.summary.clone())
+    };
+    crate::dispatches::reported(
+        held,
+        task,
+        purlis_core::dispatchrecord::Outcome::Cancelled,
+        &said.unwrap_or_else(|| dispatched::cancelled_while_waiting_on(request)),
+        None,
+        None,
+        None,
+    );
+    held.chats().owes(task, Owed::Sent);
+    true
 }
 
 /// **A cancel of chat `asker`'s task `of` that has no chat open here** (#8371), or `None`
@@ -4310,23 +4357,17 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         let (from, name) = match owned(held, asker, of) {
             Ok(owned) => owned,
             Err(why) => {
-                let Some(name) = held
+                let known = held
                     .tasks()
                     .ledger()
                     .gone(asker, of)
-                    .map(|gone| gone.name.clone())
-                else {
-                    return Err(why);
-                };
+                    .map(|gone| gone.name.clone());
                 drop(deciding);
                 steps.closing = locked.elapsed();
                 let clearing = std::time::Instant::now();
-                clear_row(held, asker, of);
+                let answer = close_ended(held, asker, of, known, why);
                 steps.row = clearing.elapsed();
-                return Ok(task(Answered::Closed {
-                    of,
-                    name: purlis_core::personas::one_line(&name),
-                }));
+                return answer;
             }
         };
         let name = purlis_core::personas::one_line(&name);
@@ -4351,9 +4392,9 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         .map(|worker| purlis_core::dispatchrecord::worked_by(held.root(), &worker))
         .unwrap_or_default();
     if worked.is_empty() {
-        clear_row(held, asker, of);
+        clear_rows(held, asker, &crate::finished::ended_tasks(held, asker, of));
     }
-    // Every finished one it worked for this asker, as `clear_row` clears every row of it: a
+    // Every finished one it worked for this asker, as `clear_rows` clears every row of it: a
     // chat may have worked more than one (a task started again on its old conversation keeps
     // its id).
     let asked = crate::dispatches::chat_ref(held, asker);
@@ -4415,17 +4456,37 @@ fn close_refused(held: &Held, of: u32, from: &HandedFrom, name: &str) -> Result<
     Ok(())
 }
 
-/// Clears task `of`'s finished row under the chat `asker`, where it has one, **by reading every
-/// record in the store**: only for a task whose chat had closed already when it was asked, so
-/// its record can no longer be named by its chat. A close names it ([`close`]).
-fn clear_row(held: &Held, asker: u32, of: u32) {
-    let ids: Vec<String> = crate::finished::listed(held)
-        .into_iter()
-        .filter(|row| row.asker == asker && row.chat == Some(of))
-        .map(|row| row.id)
-        .collect();
-    if !ids.is_empty() {
-        crate::finished::clear(held, &ids);
+/// **Closes finished task `of`, whose chat has closed already** (#10458): its row is cleared,
+/// and there is no program to end. **Its dispatch record says whose it was**, as it does for a
+/// wait ([`report_on_disk`]): one the person started is theirs to clear, whether it finished
+/// in this launch or an earlier one (#10560). `known` is its name where this app remembers the
+/// task, and none for one that finished before the app was started. Closed already, it is
+/// answered as closed (#8267). `why` is the refusal where nothing says it was `asker`'s.
+fn close_ended(
+    held: &Held,
+    asker: u32,
+    of: u32,
+    known: Option<String>,
+    why: String,
+) -> Result<Answer, String> {
+    let ended = crate::finished::ended_tasks(held, asker, of);
+    if ended.iter().any(|record| record.asker.by_person) {
+        return Err(dispatched::asked_by_the_person(of));
+    }
+    let name = known
+        .or_else(|| ended.first().map(crate::finished::name_of))
+        .ok_or(why)?;
+    clear_rows(held, asker, &ended);
+    Ok(task(Answered::Closed {
+        of,
+        name: purlis_core::personas::one_line(&name),
+    }))
+}
+
+/// Clears the rows chat `asker` still has of the finished tasks `ended`.
+fn clear_rows(held: &Held, asker: u32, ended: &[purlis_core::dispatchrecord::Record]) {
+    for record in ended.iter().filter(|record| !record.cleared) {
+        crate::finished::clear_asked_by(held, asker, &record.id);
     }
 }
 
@@ -4464,8 +4525,11 @@ fn owing(held: &Held, task: u32, missed: bool) {
     if from.mode != Mode::Task {
         return;
     }
-    // A long-running task is never asked, and has none made (#3905).
-    let owes = dispatched::owes_at_turn_end(&from);
+    // A long-running task is never asked, and has none made (#3905). One waiting on its request
+    // is asked for a fix it was told, while it is awake (#10636).
+    let awake = !hibernated_or_in_flight(held, task);
+    let owes = dispatched::owes_at_turn_end(&from)
+        || held.tasks().ledger().owes_for_a_fix(task, &from, awake);
     let waits = owes
         && (missed
             || held.stopping().is_stopping(task)

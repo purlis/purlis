@@ -3,6 +3,8 @@
 
 use super::*;
 
+mod above;
+
 fn project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
     let root = std::fs::canonicalize(dir.path()).unwrap();
@@ -4104,4 +4106,29 @@ fn where_a_task_runs_is_kept_from_its_start() {
     assert!(!now_runs_on(root, &opened.id, &pool("builds")).unwrap());
     assert!(ended_in(root, &opened.id, "conv-1", None).unwrap());
     assert_eq!(ran(), Some(pool("tests")));
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+#[test]
+fn a_waiting_tasks_record_has_not_ended_so_its_head_is_a_running_tasks() {
+    use waiting_fixture::{ASKER, BRANCH, TASK, waiting_task_fixture};
+    let (_d, root) = project();
+    let task = waiting_task_fixture(&root);
+    assert!(task.record.running());
+    assert!(task.from.report.reported());
+    let records = list(&root);
+    // Its asking chat may merge its head, and never takes it up.
+    assert!(running_child_branch(&records, ASKER, TASK, BRANCH));
+    assert!(!ended_child_branch(&records, ASKER, TASK, BRANCH));
+}
+
+#[test]
+fn a_task_whose_record_has_not_ended_has_not_finished_whatever_report_it_keeps() {
+    let (_d, root) = project();
+    let mut record = waiting_fixture::waiting_task_fixture(&root).record;
+    record.report = Some(done("The request is open."));
+    assert_eq!(Finished::of(&record), None);
+    record.ended = Some("2026-12-26T10:00:00+00:00".to_owned());
+    assert_eq!(Finished::of(&record), Some(Finished::Done));
 }

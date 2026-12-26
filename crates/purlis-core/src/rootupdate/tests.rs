@@ -368,9 +368,13 @@ fn the_names_looked_for_in_the_root_are_the_ones_a_checkout_would_write() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(dir.path().join("conf/held")).unwrap();
     std::fs::write(dir.path().join("held.toml"), "").unwrap();
+    std::fs::write(dir.path().join("mise.production.toml"), "").unwrap();
     assert_eq!(
-        found_in(dir.path(), &["held.toml", "gone.toml", "conf/held"]),
-        ["held.toml", "conf/held"]
+        found_in(
+            dir.path(),
+            &["held.toml", "gone.toml", "conf/held", "mise.*.toml"]
+        ),
+        ["held.toml", "conf/held", "mise.production.toml"]
     );
 }
 

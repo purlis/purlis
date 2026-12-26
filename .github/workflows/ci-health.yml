@@ -14,6 +14,10 @@ name: ci-health
 # It also files a ticket for each job whose p50 of the week runs more than 20% over its budget
 # (`ci/job-budgets.toml`, #7334).
 #
+# It files a ticket for each job of the `ci`, `stress` and `scale` nightlies that is red three
+# nights in a row, whatever its run concluded, and closes it after three clean ones (#10588). A
+# red with a ticket already is listed in `ci/known-reds.json`.
+#
 # It keeps the quarantine (`ci/quarantine.toml`, #7333): a test that flaked in three runs of the
 # week gets a pull request adding it (the steward reviews and enqueues it); the ticket of a test
 # quarantined 14 days gets a priority label; and more than 10 quarantined tests turns this run
@@ -75,8 +79,11 @@ jobs:
             /tools/
             /ci/quarantine.toml
             /ci/job-budgets.toml
+            /ci/known-reds.json
             /.github/workflows/ci.yml
             /.github/workflows/outcome-bars.yml
+            /.github/workflows/stress.yml
+            /.github/workflows/scale.yml
             /.nvmrc
           sparse-checkout-cone-mode: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0

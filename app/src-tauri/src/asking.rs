@@ -5351,6 +5351,9 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             ..held_act(&act)
         })
         .collect();
+    // A push ask that waited too long goes, and its chat is told, before the rest are listed
+    // (#10508).
+    purlis_core::windowonly::expire(root, now_secs);
     let window_only = purlis_core::windowonly::every(root);
     for one in &window_only {
         since.insert(window_only_key(one.session, &one.control), one.since);

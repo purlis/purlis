@@ -230,3 +230,13 @@ fn a_task_comes_to_nothing_when_it_failed_was_blocked_ended_unreported_or_did_no
     unreported.ended_by = Some(dispatchrecord::EndedBy::Unreported);
     assert_eq!(finish_of(&unreported, 3).map(|one| one.failed), Some(true));
 }
+
+#[test]
+fn a_task_waiting_on_its_request_has_not_finished() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let mut record = dispatchrecord::waiting_fixture::waiting_task_fixture(dir.path()).record;
+    assert!(!is_finished(&record));
+    // Whatever report its record keeps while it waits.
+    record.report = a_task(Outcome::Done, "The request is open.").report;
+    assert!(!is_finished(&record));
+}

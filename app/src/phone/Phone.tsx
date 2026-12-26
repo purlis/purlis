@@ -16,6 +16,8 @@
  *   start from a phone (#9914). The chat it starts takes its screen's place, so Back goes to Chats.
  * - **A screen opened from another is pushed on the tab you are on**: an ask opened from a chat
  *   goes back to that chat, on the part of it (Conversation, Changes, Screen) you were on.
+ * - **Going to a chat of the open chat's tree takes its place** (#9915), so Back still goes where it
+ *   went before. The words written to each and not sent are kept.
  * - **Where there is room for both** (`phone.css`, by the layout's own width, so one interface
  *   serves both) the tab's list and what it opened stand side by side, the tab bar under the
  *   list.
@@ -35,6 +37,7 @@ import { AskPage } from "./AskPage";
 import { FilePage } from "./ChangesPage";
 import { ChatPage, type ChatTab } from "./ChatPage";
 import { PhoneChats } from "./Chats";
+import { Drafts } from "./drafts";
 import {
   byMark,
   chatOf,
@@ -129,6 +132,7 @@ export function Phone({
   const [tab, setTab] = useState<PhoneTab>(start);
   const memory = useTalkMemory(shown);
   const reads = useReads(home, memory);
+  const [drafts] = useState(() => new Drafts());
   const [stacks, setStacks] = useState<Record<PhoneTab, readonly Place[]>>({
     inbox: [],
     chats: [],
@@ -260,11 +264,21 @@ export function Phone({
             shown={shown}
             home={reads.home}
             memory={memory}
+            drafts={drafts}
             unlock={unlock}
             back={back}
             tab={place.tab}
             onTab={(to) => setStack(tab, (was) => [...was.slice(0, -1), { ...place, tab: to }])}
             onChat={(to) => open(toChat(to))}
+            onSwitch={(to) =>
+              setStack(tab, (was) => {
+                const under = was.slice(0, -1);
+                // The chat it was opened from: back to it, or Back would show it a second time.
+                const last = under.at(-1);
+                const isUnder = last?.at === "chat" && last.chat === to;
+                return [...(isUnder ? under.slice(0, -1) : under), toChat(to)];
+              })
+            }
             onAsk={(ask) => open({ at: "ask", ask })}
             onFile={(file) => open({ at: "file", file })}
           />
