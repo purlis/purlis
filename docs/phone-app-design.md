@@ -253,8 +253,10 @@ Everything below holds only from two computers up.
   cleared and it says "This screen can't be shown here. Open it on your computer.", with "Try
   again". When the link
   goes, or the app leaves the front, it stops, and starts again only when the person presses
-  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone never
-  types into a terminal.
+  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone
+  types nothing into a terminal today. **Type here**, drawn under
+  [Fit to phone](#fit-to-phone), is step two of ADR 0139 (#10569), which is not built and waits for
+  its own ruling.
 - **The composer** stays at the bottom, over the home indicator's safe area, and rides on the
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
@@ -279,7 +281,9 @@ Everything below holds only from two computers up.
 [ADR 0140](adr/0140-a-phone-may-fit-a-chats-terminal-to-its-width-while-it-is-open-there-and-the-computer-wins.md).
 It replaces the earlier rule that a phone never resizes a terminal, for this case only. The build
 waits: the new width goes through the host, and where a project's home runs is still being
-discussed. Typing is the phone's second step, #10569, under the safeguards of ADR 0139 §3.*
+discussed. Typing (**Type here**, the key bar and **Insert** below) is the phone's second step,
+#10569. It is drawn here as the prototype had it, under the safeguards of ADR 0139 §3, and waits for
+a ruling of its own.*
 
 - **The Screen tab opens at the computer's width**, as now, and changes nothing there.
 - **One line over the terminal** says whose width it has, with one button: "As wide as on Studio
@@ -291,13 +295,16 @@ discussed. Typing is the phone's second step, #10569, under the safeguards of AD
   size**.
 - **While someone types at the computer** the phone has no fit, and its typing has ended. The line
   says "You're typing on Studio Mac", the key bar is gone, and **Fit to phone** and **Type here**
-  are drawn as off. They come back 30 seconds after the last key there.
+  are drawn as off. **Fit to phone** comes back 30 seconds after the last key there. The prototype
+  held **Type here** back as long. ADR 0139 does not say that, so it is a proposal for #10569, to be
+  settled with typing's ruling.
 - **Type here** opens typing with Face ID, and **Done** ends it. It is off while the chat waits on
   an ask, which is answered on its own screen.
 - **The key bar** is under the terminal while typing is open: Esc, Tab, Ctrl, the four arrows and
   Enter, each 44 points tall. Ctrl opens a short list: Ctrl+O, Ctrl+R, Ctrl+U and Ctrl+L, and never
-  Ctrl+C or Ctrl+D
-  ([ADR 0139, as amended](adr/0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md)).
+  Ctrl+C or Ctrl+D. The four are drawn as off while the chat's prompt is not known to be empty, so
+  none clears words typed at the computer, and a key that fails its test in a harness is not offered
+  there ([ADR 0139, as amended](adr/0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md)).
 - **A line is written in a box first, then put in the terminal** with **Insert**. Enter is a press of
   its own, so the person sees the words on the screen before they are sent. Delete in an empty box
   is Backspace in the terminal.

@@ -9,10 +9,12 @@ Status: **accepted** (2026-12-26) by the operator, who ruled:
   terminal is narrow.
 - **The key bar may have a short Ctrl list**, without Ctrl+C and Ctrl+D. That is
   [ADR 0139, as amended the same day](0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md).
+  Typing itself still waits for its own ruling, as ADR 0139's status says.
 
-**It replaces an earlier rule for this one case.** An earlier ruling said that *a phone never
-resizes* a terminal. That still holds everywhere else: opening or watching a screen changes no
-size, and nothing but a pressed *Fit to phone* lets a phone change one.
+**It replaces an earlier rule for this one case.** That *a phone never resizes* a terminal was
+settled before (the daemon-topology record, R2). It still holds everywhere else:
+opening or watching a screen changes no size, and nothing but a pressed *Fit to phone* lets a phone
+change one.
 
 **Nothing here is built, and the build waits.** The new width goes through the host, and where a
 project's home runs is still being discussed. The build starts once that is decided.
@@ -77,7 +79,7 @@ always wins.
 | The phone | Slides sideways | Fits at once | Slides until the person presses once, then fits | Fits, but often badly |
 | The computer | Nothing changes | The pane narrows whenever a phone looks | The pane narrows when the person asked, and says why | Nothing changes |
 | The harness | Nothing | Draws again on each look and each leave | Draws again when fitted and when put back | Nothing |
-| History | Safe | At risk on each look (below) | At risk only when asked, and kept safe (below) | Safe |
+| History | Safe | At risk on each look (below) | At risk only when asked, and to be kept (below) | Safe |
 | A full-screen program (`vim`, `less`) | Cut off | Draws itself for the phone | Draws itself for the phone | Broken: its rows are places, not sentences |
 | The phone's link dies | Nothing to put back | The terminal stays small until noticed | The same, for 35 seconds at most | Nothing to put back |
 | Several phones | No conflict | They fight | One holds it, the newest press | No conflict |
@@ -92,7 +94,7 @@ without guessing, and purlis does not parse a harness's output (ADR 0076). The w
 already have a view that fits a phone: the Conversation tab.
 
 **Why not A alone.** It stays as the default. But a menu or a prompt that slides sideways is hard to
-use, and typing (#10569) will need a person to see the whole line they answer.
+use, and typing (#10569) would need a person to see the whole line they answer.
 
 **Why not B.** It is C without the person's choice. Everything in *Against it* below is worse when a
 look alone causes it.
@@ -116,7 +118,7 @@ look alone causes it.
 ### Who holds it, and when it ends
 
 5. **A fit belongs to a watch** (ADR 0139 §2): one phone, one chat, one run, one link. It is refused
-   without one. When the watch ends, for any reason, the fit ends.
+   without one. When the watch ends, for any reason, the fit ends with it, at once.
 6. **The computer wins.** Any key the person presses in that chat's terminal on the computer ends the
    fit. The key itself goes to the program as always. So does *Use full size*. purlis's own typed
    lines, scrolling and the mouse end nothing.
@@ -124,11 +126,12 @@ look alone causes it.
    that terminal. The phone says so and offers it again after.
 8. **One phone holds it.** A second phone's press takes it over. The first is told, and shows the
    screen at the width it has now.
-9. **A phone that leaves gives it back.** Leaving the Screen tab, or the app, ends it within 5
-   seconds. The wait lets a person look at another tab without two redraws.
-10. **A dead link gives it back within 35 seconds.** The home already asks each phone for a sign of
-    life every 10 seconds, and takes one not heard for 25 seconds as gone. The fit uses that, and
-    looks every 10 seconds at least.
+9. **A phone that leaves gives it back at once.** Leaving the Screen tab, or the app, ends the watch
+   (ADR 0139 §2), and so the fit. A look at another tab and back is therefore two redraws (rule 12).
+   Keeping the width for a few seconds would save them, but no phone would be holding it.
+10. **A dead link gives it back within 35 seconds**, the time the home may need to see that the watch
+    is over. The home already asks each phone for a sign of life every 10 seconds, and takes one not
+    heard for 25 seconds as gone. The fit uses that, and looks every 10 seconds at least.
 11. **A host that hands its programs to a new one ends every fit first.** After a crash there is no
     fit, and the window tells the host each chat's own size when it connects again.
 12. **The phone remembers the choice for a chat until the app is closed**, so *Follow it again* or
@@ -144,7 +147,7 @@ look alone causes it.
     tmux does. The letters keep their size. Every pane or window that shows the chat has the line.
 15. **A chat whose pane is not shown** has the line when it is next opened.
 
-### History is not lost
+### History is to be kept
 
 A terminal keeps 5000 lines of history. When it narrows, long lines wrap, so there are more of them,
 and the oldest over 5000 are thrown away for good.
@@ -161,8 +164,9 @@ The host's emulator does the same: it cuts its rows to the limit when columns sh
 
 16. **So the limit is raised while a fit lasts**, by as many times as the terminal is narrower,
     rounded up, in the host's emulator and in the pane's. It goes down only after the width is back.
-    More rows of fewer columns hold about as many cells, so memory should grow little. The build
-    measures it against the spec's limits.
+    More rows of fewer columns hold about as many cells, so memory should grow little. None of this
+    is built. The build must show that no line is lost, in both emulators, and measures the memory
+    against the spec's limits.
 
 ## Security
 
@@ -182,7 +186,7 @@ The host's emulator does the same: it cuts its rows to the limit when columns sh
 - **The host's event log says it**: when a watch was fitted, by which phone, and how it ended. Never
   what was on the screen.
 - **A stolen phone** could make one terminal narrow until a key is pressed on the computer, or the
-  phone is removed. It gains nothing to read.
+  phone is removed. Once the masks pass at 40 columns, it gains nothing to read.
 
 ## Against it
 
@@ -193,12 +197,13 @@ answer to each.
    happens only when the person pressed a button, and the pane says why. Rows do not change, so it
    narrows but does not also grow shorter.
 2. **"History is damaged."** *True today, and the strongest point:* two thirds of a long history can
-   be lost, measured above. *Answer:* rule 16 keeps it. If a build cannot show that no line is lost,
-   this must not ship.
+   be lost, measured above. *Answer:* rule 16 is to keep it, and the build must show it. If it cannot
+   show that no line is lost, this must not ship.
 3. **"The harness draws again and leaves a mess."** *Partly true.* A program that keeps its lines in
    the history may draw them twice, once at each width. A full-screen program draws a clean screen,
    but may lose the place it was scrolled to. *Answer:* dragging a pane's edge does the same today.
-   One press causes two redraws, not one for each look. **This is not measured yet.** The build
+   One press causes two redraws, and leaving a fitted screen and coming back causes two more. A look
+   at a screen that is not fitted causes none. **This is not measured yet.** The build
    first tries each harness we ship at 40, 46 and 120 columns. One that redraws badly gets no
    button.
 4. **"The phone dies in a tunnel and the laptop stays small."** *True of a simple design that saves
@@ -256,17 +261,18 @@ device-bound) and gets two more kinds of line, which the build adds to its row t
 
 ## Typing from the phone
 
-This record allows no typing. #10569 builds step two of ADR 0139 under its safeguards, and the two
-meet in three places:
+This record allows no typing. Step two of ADR 0139 is #10569, and it waits for its own ruling. If it
+is built, under ADR 0139's safeguards, the two meet in three places:
 
 - **One rule for the computer.** ADR 0139 §3.10 says a key pressed on the computer ends the phone's
   typing. The same key ends the fit. The prototype also keeps typing closed for the same 30
-  seconds, which ADR 0139 does not say and #10569 would add.
+  seconds. ADR 0139 does not say that. It is a proposal for #10569, to be settled with step two's
+  ruling.
 - **Typing does not need a fit, and a fit gives no right to type.**
 - **Ctrl.** ADR 0139 §3 left Ctrl out, because some Ctrl keys quit a harness. The operator has
   ruled that the key bar may have a short list, without Ctrl+C and Ctrl+D.
-  [ADR 0139's amendment](0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md) names the keys,
-  and #10569 builds them.
+  [ADR 0139's amendment](0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md) names the keys and
+  when each is refused. They wait for step two's ruling, as all typing does.
 
 ## The order of building
 
@@ -287,8 +293,8 @@ Each is seen to fail first.
 - `a_key_on_the_computer_gives_the_width_back_and_reaches_the_program`,
   `a_line_purlis_types_ends_no_fit`, `a_fit_is_refused_while_the_person_types`,
   `the_newest_phone_holds_the_fit`.
-- `a_phone_not_heard_gives_the_width_back`, `a_pane_resized_while_fitted_comes_back_at_its_new_size`,
-  `a_host_handing_on_ends_every_fit`.
+- `leaving_the_screen_gives_the_width_back_at_once`, `a_phone_not_heard_gives_the_width_back`,
+  `a_pane_resized_while_fitted_comes_back_at_its_new_size`, `a_host_handing_on_ends_every_fit`.
 - `no_line_of_a_full_history_is_lost_by_a_fit`, `every_masked_screen_is_masked_at_forty_columns`,
   `output_after_a_fit_is_drawn_at_the_new_width`.
 - In the window: the line is there while fitted, *Use full size* works by keyboard, and typing goes
