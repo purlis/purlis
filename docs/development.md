@@ -324,7 +324,7 @@ It picks the first of:
 
 To get an identity, either:
 
-- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the Purlis, Inc
+- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the EasyDMARC, Inc.
   team → Manage Certificates → **+** → Apple Development.
 - **A self-signed one.** Keychain Access → Certificate Assistant → Create a Certificate, named
   `purlis dev`, identity type Self Signed Root, certificate type Code Signing.
