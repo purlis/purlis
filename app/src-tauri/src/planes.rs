@@ -4625,7 +4625,12 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     .to_owned(),
             };
         }
-        crate::dispatched::from_a_phone(&held, message.chat, message.words.clone())
+        crate::dispatched::from_a_phone(
+            &held,
+            message.chat,
+            message.words.clone(),
+            message.action.clone(),
+        )
     }
 
     fn summary(&self) -> Option<purlis_session_protocol::phones::PhoneSummary> {
@@ -4660,6 +4665,21 @@ impl crate::hostedasks::AsksHere for AsksOf {
             run: &watch.run,
         };
         crate::phonescreens::follow(&terminal, following, send);
+    }
+
+    fn send_a_phone(
+        &self,
+        follow: &purlis_session_protocol::phones::FollowForAPhone,
+        following: &std::sync::Arc<crate::phonefollows::Following>,
+        sends: &crate::phonefollows::Sends<'_>,
+    ) {
+        let conversation = crate::phonefollows::OfAChat {
+            held: self.0.clone(),
+            chat: follow.chat,
+            program: &follow.program,
+            run: &follow.run,
+        };
+        crate::phonefollows::follow(&conversation, following, follow.since.clone(), sends);
     }
 
     fn mark_for_a_phone(

@@ -1984,6 +1984,8 @@ async fn push_on(
             | Pushed::ReadForAPhone(_)
             | Pushed::WatchForAPhone(_)
             | Pushed::UnwatchForAPhone { .. }
+            | Pushed::FollowForAPhone(_)
+            | Pushed::UnfollowForAPhone { .. }
             | Pushed::MarkForAPhone(_)
             | Pushed::StartForAPhone(_)
             | Pushed::PhonesChanged {}

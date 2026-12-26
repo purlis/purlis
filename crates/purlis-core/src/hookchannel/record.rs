@@ -126,6 +126,10 @@ impl purlis_host::Record for EventLog {
                 "phone.watched",
                 serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
             ),
+            PhoneEvent::Followed { device, chat, run } => (
+                "phone.followed",
+                serde_json::json!({"by": "person", "device": device, "on": chat, "run": run}),
+            ),
             PhoneEvent::Removed { device, by } => (
                 "phone.removed",
                 serde_json::json!({"by": "person", "device": device, "removed_by": by.word()}),
