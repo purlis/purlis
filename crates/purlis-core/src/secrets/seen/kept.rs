@@ -286,6 +286,9 @@ struct Kept {
     /// Whether the keyring did not take the epoch it was last asked to: its item then still names the
     /// file's as the last one, so no file is left there until it takes one.
     not_moved: bool,
+    /// Whether the file was to go for that and could not be removed: tried again as the next value is
+    /// learned and with each write, and the mark is there meanwhile.
+    file_stays: bool,
     /// Whether more is known or unknown than the file says, so that the next write has a new epoch.
     /// One that does not keeps the file's, and asks the keyring nothing.
     behind: bool,
@@ -506,6 +509,7 @@ impl Kept {
             on_disk: Vec::new(),
             next: None,
             not_moved: false,
+            file_stays: false,
             behind: true,
             bytes: 0,
             dir: dir.to_path_buf(),
@@ -640,6 +644,7 @@ impl Kept {
     /// written once the keyring takes one.
     fn moved_on(&mut self, answered: io::Result<String>) -> io::Result<()> {
         self.not_moved = answered.is_err();
+        self.file_stays = false;
         if self.not_moved {
             self.lets_go_of_the_file();
         }
@@ -647,11 +652,15 @@ impl Kept {
         Ok(())
     }
 
-    /// The file is not there from now on, which the next start takes as an empty one.
-    fn lets_go_of_the_file(&self) {
-        if std::fs::remove_file(self.dir.join(FILE)).is_ok() {
-            let _ = sync_folder(&self.dir);
-        }
+    /// The file is not there from now on, which the next start takes as an empty one. Where it cannot be
+    /// removed it stays marked, and a write is owed, which tries again.
+    fn lets_go_of_the_file(&mut self) {
+        let gone = match std::fs::remove_file(self.dir.join(FILE)) {
+            Err(why) if why.kind() != io::ErrorKind::NotFound => Err(why),
+            _ => sync_folder(&self.dir),
+        };
+        self.file_stays = gone.is_err();
+        self.owed |= self.file_stays;
     }
 
     /// The epoch of a write that begins now. **Where more is known or unknown than the file says it is
@@ -725,6 +734,10 @@ impl Kept {
             if self.on_disk.len() > 2 {
                 self.on_disk.remove(1);
             }
+        }
+        if self.not_moved {
+            // It may be there all the same, under an epoch the item names as the last one.
+            self.lets_go_of_the_file();
         }
     }
 
@@ -1000,6 +1013,10 @@ fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
 /// learned, by one that was known already too, as another thread may still be waiting for the keyring
 /// with it. The masks wait for none of this.
 pub(super) fn settles() {
+    if let Some(kept) = state().kept.as_mut().filter(|kept| kept.file_stays) {
+        mark_unwritten(&kept.dir);
+        kept.lets_go_of_the_file();
+    }
     // Why it did not move is said by the write that asks again.
     let _ = moves_on(false);
 }

@@ -54,7 +54,8 @@ What `secrets::seen` holds in memory. Never a value, or a part of one.
   file that is taken as empty. The write that follows asks the keyring nothing more.
 - **Where the keyring does not take the change, the file is removed**, as the item still names it as
   the last one. The app knows all of it until it quits, and writes it whole once the keyring takes an
-  epoch. An app stopped before that starts as one with no file.
+  epoch. An app stopped before that starts as one with no file. A file that cannot be removed stays
+  marked, and that is tried again as the next value is learned and with each write.
 - **The masks do not wait for the keyring.** They know a value as soon as it is learned. What learned it
   waits until the item and the mark say so.
 - **The item is changed in its place.** There is no moment without it. It is made anew only where the
