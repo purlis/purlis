@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798313139218,
+  "lastUpdate": 1798313542828,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88284,6 +88284,48 @@ window.BENCHMARK_DATA = {
             "value": 102.30848800000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.634, 101.793, 102.308, 102.696, 102.723 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "1c9c7cb0dd7e5f284f4dc12af6eaad330a6700f6",
+          "message": "Who is above a chat is one pure walk over the dispatch records (#10635) (#10680)\n\n* Tests: who is above a chat, by the dispatch records (red, #10635)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4DBVAGEEQ54AE6EGE2SA\nPurlis-Persona: steward\n\n* Who is above a chat is one pure walk over the dispatch records (#10635)\n\nis_task_of is #10447's link less the branch; above() walks it up the asking\nchats, at most ABOVE_MAX_HOPS steps, and fails closed. Record::holds_open says\nwhether a chat is open.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASM4DBVAGEEQ54AE6EGE2SA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T18:45:04Z",
+          "tree_id": "00743dfbe88bdfa486de04c6244f12d7c35e9aa8",
+          "url": "https://github.com/purlis/purlis/commit/1c9c7cb0dd7e5f284f4dc12af6eaad330a6700f6"
+        },
+        "date": 1798313522172,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.4130655,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.409, 0.410, 0.413, 0.414, 0.426 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.58242,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.506, 16.564, 16.582, 16.633, 16.641 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.744922,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.752, 100.977, 101.745, 102.025, 102.187 ms"
           }
         ]
       }
