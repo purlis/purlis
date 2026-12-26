@@ -149,6 +149,64 @@ fn the_unit_starts_with_the_user_manager_whether_or_not_anyone_has_a_desktop() {
     assert!(unit.contains("version 0.9.0-rc.1"), "{unit}");
 }
 
+/// #10269: systemd keeps the host's descriptors past it, handed over by the host alone.
+#[test]
+fn the_unit_has_what_the_hosts_chats_need_kept_past_it() {
+    let unit = unit(&versioned());
+    assert!(unit.contains("\nNotifyAccess=main\n"), "{unit}");
+    assert!(
+        unit.contains(&format!("\nFileDescriptorStoreMax={DESCRIPTORS_KEPT}\n")),
+        "{unit}"
+    );
+}
+
+/// #10269: only a job that is a restart leaves the chats running. Everything else, an answer
+/// that cannot be had among it, ends them.
+#[test]
+fn only_a_restart_job_says_the_host_is_started_again() {
+    for (job, kind, only_restarting) in [
+        ("2741", "s \"restart\"", true),
+        ("2741", "s \"stop\"", false),
+        ("2741", "", false),
+        ("", "s \"restart\"", false),
+        ("0; reboot", "s \"restart\"", false),
+    ] {
+        let folder = tempfile::tempdir().unwrap();
+        let mut here = here(
+            Keeper::SystemdUser,
+            folder.path(),
+            &Arc::new(Ran::default()),
+        );
+        here.runs = std::sync::Arc::new(move |program, args| {
+            let said = match program {
+                "systemctl" => {
+                    assert_eq!(
+                        args.last().map(String::as_str),
+                        Some(versioned().unit_name().as_str())
+                    );
+                    job
+                }
+                "busctl" => {
+                    assert!(args.contains(&"/org/freedesktop/systemd1/job/2741".to_owned()));
+                    kind
+                }
+                other => panic!("{other} was run"),
+            };
+            Ok(std::process::Output {
+                status: std::os::unix::process::ExitStatusExt::from_raw(0),
+                stdout: format!("{said}\n").into_bytes(),
+                stderr: Vec::new(),
+            })
+        });
+
+        assert_eq!(
+            is_only_restarting(&here, &versioned()),
+            only_restarting,
+            "job {job:?}, {kind:?}"
+        );
+    }
+}
+
 /// #6700: a stop reaches the host alone, which ends its chats as a quit and exits; only then
 /// is what is left killed. `KillMode=mixed` sends `SIGTERM` to the main process only and
 /// `SIGKILL` to the rest of the control group once it has gone or the timeout has passed;

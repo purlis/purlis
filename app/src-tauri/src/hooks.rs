@@ -16,7 +16,6 @@ use purlis_core::hookwire::{
     Answer, Ask, ChatTokens, Hearing, Listener, NOTHING_ANSWERS, Reading, Report, SessionSaved,
     StartedByHand,
 };
-use purlis_core::session::Exit;
 use purlis_core::state::{Board, State};
 
 use purlis_core::harness::asks::Asks;
@@ -4707,15 +4706,6 @@ pub fn word(state: State) -> String {
         State::Failed => "failed",
     }
     .to_owned()
-}
-
-/// What an exit says about a chat: the code, or none for a program killed by a signal.
-pub fn code_of(exit: &Exit) -> Option<i32> {
-    match exit {
-        Exit::Code(code) => i32::try_from(*code).ok(),
-        // A signal leaves no code behind, and it is not a clean end.
-        Exit::Signal(_) => None,
-    }
 }
 
 /// [`Hooks::write_stop`], into `events` for the project at `root`: nothing where this machine

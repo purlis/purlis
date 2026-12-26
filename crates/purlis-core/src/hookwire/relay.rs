@@ -577,6 +577,12 @@ enum Awaiting {
     Choice(mpsc::Sender<Choice>),
 }
 
+/// What the asker of a `secret exec` is told in a chat that ran on while its session host was
+/// started again.
+const RAN_ON_SAID: &str = "this chat ran on while purlis's session host here was started again, \
+                           and the new host does not know which tools it was given, so this did \
+                           not run and was sent no value: restart the chat, then run it again";
+
 impl Relaying {
     /// Hands each line on through `hand_on`.
     pub fn new(hand_on: HandOn) -> Arc<Relaying> {
@@ -1494,6 +1500,14 @@ impl Relaying {
             .and_then(|root| crate::hostedchats::asker(&root, ask.chat));
         if let Some(asker) = composed {
             return self.secret_exec_composed_here(asker, ask, reader, writer);
+        }
+        // One this host took back from the last (#10269): what its sandbox armed went with that
+        // host, so nothing is run for it, here or by the window.
+        if self
+            .at()
+            .is_some_and(|root| crate::hostedchats::is_running_on(&root, ask.chat))
+        {
+            return brokered::refused(writer, RAN_ON_SAID.to_owned());
         }
         let Some((id, replied)) = self.exchange(&Heard::SecretExec(ask)) else {
             brokered::not_answered(writer);

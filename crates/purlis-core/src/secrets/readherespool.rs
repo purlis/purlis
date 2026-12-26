@@ -61,7 +61,7 @@ use std::os::fd::{AsFd, OwnedFd};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use rustix::fs::{AtFlags, FileType, FlockOperation, Mode, OFlags};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 
 use crate::hookwire::spool::mac_over;
 use crate::hookwire::{A_READ_HERE_NAMES_AT_MOST, ChatToken, VaultReadHereAsk, spool};
@@ -121,6 +121,9 @@ const LEFT_BEHIND_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 /// The folder of the project's hook spool that keeps, for each start of a chat, the persona it runs
 /// as and the key its lines are checked under, one file for each read-here folder by its name ([`keep_started_as`]).
 pub const STARTED_AS: &str = "read-here";
+
+/// What follows [`STARTED_AS`] in the name of the file beside it that one read at a time holds locked.
+const ONE_READ: &str = ".lock";
 
 /// The version of a read-here line's file.
 const VERSION: u32 = 1;
@@ -878,23 +881,21 @@ fn opened(project: &Path) -> io::Result<Option<OwnedFd>> {
     }
 }
 
-/// [`opened`], and held by this read alone until it is let go of.
-fn held(project: &Path) -> io::Result<Option<OwnedFd>> {
+/// [`opened`], with the lock that makes this the one read of it, held until it is let go of. The lock
+/// is on a file of its own in the hook spool `keys` ([`ONE_READ`]), which every sandboxed chat is
+/// denied, and never on a folder of this spool.
+fn held(project: &Path, keys: &Path) -> io::Result<Option<(OwnedFd, crate::filelock::Held)>> {
     let Some(folder) = opened(project)? else {
         return Ok(None);
     };
-    let until = std::time::Instant::now() + ANOTHER_READ_IS_WAITED_FOR;
-    loop {
-        match rustix::fs::flock(&folder, FlockOperation::NonBlockingLockExclusive) {
-            Ok(()) => return Ok(Some(folder)),
-            Err(rustix::io::Errno::WOULDBLOCK | rustix::io::Errno::INTR)
-                if std::time::Instant::now() < until =>
-            {
-                std::thread::sleep(Duration::from_millis(10));
-            }
-            Err(why) => return Err(why.into()),
-        }
-    }
+    crate::secrets::make_private_dir(keys)?;
+    let alone = crate::filelock::beside_as(
+        &keys.join(STARTED_AS),
+        ONE_READ,
+        ANOTHER_READ_IS_WAITED_FOR,
+        "the read-here spool",
+    )?;
+    Ok(Some((folder, alone)))
 }
 
 /// **Reads every chat's folder of `project`, hands each line on, and removes it** (#9961): the
@@ -921,7 +922,7 @@ fn drain_of(
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
     let mut drained = Drained::default();
-    let Some(held) = held(project)? else {
+    let Some((held, _alone)) = held(project, keys)? else {
         return Ok(drained);
     };
     let Project { chats, others } = project_held(&held, keys, of)?;
@@ -1007,7 +1008,7 @@ pub fn ended(
     each: &mut dyn FnMut(Heard),
 ) -> io::Result<Drained> {
     let drained = drain(project, keys, each)?;
-    let Some(held) = held(project)? else {
+    let Some((held, _alone)) = held(project, keys)? else {
         return Ok(drained);
     };
     let mut most = TAKEN_OUT_AT_AN_END;
@@ -1045,7 +1046,7 @@ pub fn left_behind(
     keys: &Path,
     known: &dyn Fn(&str, Option<u32>) -> bool,
 ) -> io::Result<()> {
-    let Some(held) = held(project)? else {
+    let Some((held, _alone)) = held(project, keys)? else {
         return Ok(());
     };
     let now = std::time::SystemTime::now();

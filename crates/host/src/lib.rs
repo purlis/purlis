@@ -65,6 +65,8 @@ mod hearing;
 mod hosting;
 #[cfg(unix)]
 mod hostrecord;
+#[cfg(target_os = "linux")]
+pub mod keeping;
 #[cfg(unix)]
 mod killswitch;
 #[cfg(unix)]
@@ -104,19 +106,23 @@ pub use browsers::{
 #[cfg(unix)]
 pub use code::{CODE_TRANSFER_LOG, Carried, Code, ForgeFetch, MovesNoCode, TRANSFER_WITHIN};
 #[cfg(unix)]
-pub use confining::{Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine};
+pub use confining::{
+    Again, Askable, Confine, ConfinesNothing, Confining, Planned, Tell, ToConfine,
+};
 #[cfg(unix)]
 pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, TurnToUndo};
+pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
     HeldToForget, Hosting, Looked, Older, Poke, ReachOf, Run, Running, Save, SavesNothing, Saving,
     Terminals, ToCompose, ToSave, Working,
 };
+#[cfg(target_os = "linux")]
+pub use hosting::{Restarting, ToTakeOver};
 #[cfg(unix)]
 pub use hostrecord::{HOST_RECORD, READ_AT_MOST, Started, this_boot};
 #[cfg(unix)]

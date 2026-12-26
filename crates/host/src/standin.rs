@@ -45,6 +45,38 @@ pub struct Seen {
     gate: Option<Latch>,
     /// How many notes of its strays and holds have begun waiting on the gate.
     pub waiting: usize,
+    /// Its own process, where its runner gives each one ([`StandIns::with_processes`]).
+    #[cfg(target_os = "linux")]
+    process: Option<Process>,
+    /// How many times it was asked to draw its whole screen again.
+    pub drawn_again: usize,
+}
+
+/// A process that does nothing for a stand-in: one this test started, or one it took over.
+#[cfg(target_os = "linux")]
+enum Process {
+    Started(std::process::Child),
+    TakenOver(u32),
+}
+
+#[cfg(target_os = "linux")]
+impl Process {
+    fn id(&self) -> u32 {
+        match self {
+            Process::Started(child) => child.id(),
+            Process::TakenOver(id) => *id,
+        }
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl Drop for Process {
+    fn drop(&mut self) {
+        if let Process::Started(child) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 /// What a stand-in's note of its strays and its hold wait on until it is opened: as a terminal's
@@ -204,12 +236,32 @@ impl Running for StandIn {
     }
 
     fn process(&self) -> Option<u32> {
+        #[cfg(target_os = "linux")]
+        if let Some(process) = &self.seen().process {
+            return Some(process.id());
+        }
         Some(4242)
     }
 
-    /// A stand-in's own word, never the kernel's: its process is no real one.
+    /// A stand-in's own word, never the kernel's: its process is no real one, unless its runner
+    /// gives it one.
     fn process_started(&self) -> Option<String> {
+        #[cfg(target_os = "linux")]
+        if let Some(process) = &self.seen().process {
+            return purlis_same_user::Parents::started(process.id());
+        }
         Some("a stand-in's start".to_owned())
+    }
+
+    /// Something to keep where it has a process of its own: no terminal, as it has none.
+    #[cfg(target_os = "linux")]
+    fn to_keep(&self) -> Option<std::os::fd::OwnedFd> {
+        self.seen().process.as_ref()?;
+        nothing_to_hold()
+    }
+
+    fn draw_again(&self) {
+        self.seen().drawn_again += 1;
     }
 
     fn readiness(&self) -> Readiness {
@@ -224,6 +276,12 @@ impl Running for StandIn {
     }
 }
 
+/// A descriptor that says nothing, for a stand-in to have kept.
+#[cfg(target_os = "linux")]
+fn nothing_to_hold() -> Option<std::os::fd::OwnedFd> {
+    Some(std::fs::File::open("/dev/null").ok()?.into())
+}
+
 /// Runs every start as a stand-in, and keeps each, with the spec it was given, and each program
 /// the last host left that it was asked to end.
 #[derive(Clone, Default)]
@@ -234,6 +292,29 @@ pub struct StandIns {
     hold_on: Arc<Mutex<bool>>,
     /// Each program the last host left running that it was asked to end, in order.
     ended_left: Arc<Mutex<Vec<Started>>>,
+    /// Whether each program it runs has a process of its own.
+    #[cfg(target_os = "linux")]
+    with_processes: bool,
+    /// Each program of the last host's it took over, in order.
+    #[cfg(target_os = "linux")]
+    taken_over: Arc<Mutex<Vec<StandIn>>>,
+}
+
+#[cfg(target_os = "linux")]
+impl StandIns {
+    /// Each program it runs has a process of its own, which does nothing, and ends as its
+    /// stand-in is let go of or its test ends: what another host can take over (#10269).
+    pub fn with_processes() -> StandIns {
+        StandIns {
+            with_processes: true,
+            ..StandIns::default()
+        }
+    }
+
+    /// Each program of the last host's it took over, in order.
+    pub fn taken_over(&self) -> Vec<StandIn> {
+        self.taken_over.lock().unwrap().clone()
+    }
 }
 
 impl StandIns {
@@ -264,12 +345,31 @@ impl Run for StandIns {
     fn run(&self, spec: Spec) -> Result<Arc<dyn Running>, String> {
         let program = StandIn::default();
         program.seen().holds_on = *self.hold_on.lock().unwrap();
+        #[cfg(target_os = "linux")]
+        if self.with_processes {
+            // It reads until this test's own process ends, however it ends, so it outlives none.
+            let waits = std::process::Command::new("cat")
+                .stdin(std::process::Stdio::piped())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null())
+                .spawn()
+                .map_err(|why| why.to_string())?;
+            program.seen().process = Some(Process::Started(waits));
+        }
         self.ran.lock().unwrap().push((spec, program.clone()));
         Ok(Arc::new(program))
     }
 
     fn end_what_was_left(&self, left: &Started) {
         self.ended_left.lock().unwrap().push(left.clone());
+    }
+
+    #[cfg(target_os = "linux")]
+    fn take_over(&self, left: crate::ToTakeOver) -> Result<Arc<dyn Running>, String> {
+        let program = StandIn::default();
+        program.seen().process = Some(Process::TakenOver(left.program.process()));
+        self.taken_over.lock().unwrap().push(program.clone());
+        Ok(Arc::new(program))
     }
 }
 
@@ -389,6 +489,10 @@ pub struct Confinement {
     pub planned: crate::confining::Planned,
     /// What the window allowed the chat it was composed for alone, as the host said (#2590).
     pub alone: Vec<u16>,
+    /// Where the last host's stood, where this one stands on its listeners again (#10269).
+    pub again: Option<Confined>,
+    /// What it was started with kept blocked, for one started where another stood.
+    pub blocked: Vec<String>,
     pub changes: Vec<ReachChange>,
     /// Each port the host gave back to it, in order (#2625).
     pub given_back: Vec<u16>,
@@ -596,6 +700,12 @@ impl crate::confining::Confine for StandInConfines {
             confine: confining.confine.clone(),
             planned: confining.planned,
             alone: confining.alone.to_vec(),
+            again: confining.again.as_ref().map(|again| again.at.clone()),
+            blocked: confining
+                .again
+                .as_ref()
+                .map(|again| again.blocked.to_vec())
+                .unwrap_or_default(),
             changes: Vec::new(),
             given_back: Vec::new(),
             given_back_after: Vec::new(),
@@ -625,6 +735,12 @@ impl Confining for StandInConfining {
             left_out: Vec::new(),
             host_name: None,
         }
+    }
+
+    /// It listens on nothing, so what it gives says nothing.
+    #[cfg(target_os = "linux")]
+    fn to_keep(&self) -> Option<(std::os::fd::OwnedFd, std::os::fd::OwnedFd)> {
+        Some((nothing_to_hold()?, nothing_to_hold()?))
     }
 
     fn change(&self, change: &ReachChange) -> Result<Vec<String>, String> {
@@ -666,6 +782,16 @@ impl Confining for StandInConfining {
             one.given_back_after.push(one.changes.len());
         });
         Ok(())
+    }
+
+    fn blocked(&self) -> Vec<String> {
+        self.all.with(&self.id, |one| {
+            let kept = one.changes.iter().filter_map(|change| match change {
+                ReachChange::KeepBlocked { host } => Some(host.clone()),
+                _ => None,
+            });
+            one.blocked.iter().cloned().chain(kept).collect()
+        })
     }
 
     fn now(&self) -> ReachNow {
