@@ -515,7 +515,7 @@ dispatch` by each spelling it has (`--name`, `--to`, `--profile` first, and `rep
     computer, the person sees what waits on them, answers it, reads the result and the diff, sends
     a message, and stops or starts a chat. A project has one **home**, and every client attaches to
     it. The spec is [`docs/phone-inbox.md`](phone-inbox.md). **ADR 0134.** A home on a server is
-    planned, not built: [`docs/server-home.md`](server-home.md), **ADR 0142.**
+    planned, not built: [`docs/server-home.md`](server-home.md), **ADR 0143.**
 
 ## Limits (acceptance)
 

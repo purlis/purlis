@@ -4,7 +4,7 @@ Amends [ADR 0134](../0134-a-project-has-one-home-and-every-client-attaches-to-it
 every phone one short list. **Ruled by the operator on 2026-12-26** (#10605, Q9). It is accepted
 when the pull request that adds it is merged. Nothing here changes code.
 
-**Why:** with a home on a server ([ADR 0142](../0142-a-home-can-run-on-a-server.md)) the phone may be
+**Why:** with a home on a server ([ADR 0143](../0143-a-home-can-run-on-a-server.md)) the phone may be
 the only device at hand, so one fixed list is too narrow for some people and too wide for others.
 
 ## The decision
@@ -12,6 +12,13 @@ the only device at hand, so one fixed list is too narrow for some people and too
 **Each phone has one of three presets: Read and answer, Standard or Full. The home keeps it and
 refuses whatever is outside it.** A new phone starts at Read and answer. Each preset has all of the
 one before it. What no row names is a full device's alone.
+
+- **The home reads the preset from its own phone record on every request**, and never takes it from
+  the phone. It is kept in `phones.json`, beside that phone's keys.
+- **A preset above Read and answer needs the Face-ID-only approval key** (#10616). A phone that is
+  paired again starts at Read and answer.
+- **A company's policy may cap the highest preset a phone can hold.** A phone above the cap is held
+  to it from its next request.
 
 | Preset | What it may do |
 |---|---|
@@ -45,11 +52,16 @@ These change who holds power, or can't be taken back:
 - Always, or a grant, wider than the chat (persona or project scope);
 - sign in a new account; a stable release.
 
-**From a phone, at any preset, a root action waits.** Every device is told. Another full device may
-confirm it at once, and any device may cancel it. It takes effect **1 hour** after a full device has
-shown the notice, and after **24 hours** at the latest. The phone's preset is checked again then, and a
-phone frozen, removed or lowered meanwhile takes its waiting actions with it. Full does not skip
-the wait.
+**From a phone, at any preset, a root action waits.**
+
+- **Every device is told.** Another full device may confirm it at once. Any device may cancel it, at
+  once and with no Face ID.
+- **It takes effect 1 hour after the person opens the notice on a full device**, and after 24 hours
+  at the latest. A notice drawn in a window nobody is at does not start the hour.
+- **The phone is checked again then.** One frozen, removed or lowered meanwhile takes its waiting
+  actions with it. Full does not skip the wait.
+- **It is kept on disk**, through a restart and a reboot. None takes effect while the home is locked.
+  One whose time passed meanwhile is told to every device again, and waits 1 hour from the unlock.
 
 **Merge is not one**, because a wait would block everyday work. **A stable release is one**, because
 releases are the person's word.
@@ -58,33 +70,48 @@ releases are the person's word.
 
 - **No Face ID, no signature.** While Face ID is locked out or not set up, the phone falls to Read
   and answer, and only to the part that needs no signature: read, deny, Don't merge, stop. A reply
-  or a message is signed, so it waits for Face ID too. The passcode never stands in.
+  or a message can't be sent until Face ID works. The passcode never stands in.
+- **A message that waits in the home** (#10678) is Read and answer's, and is not handed over for a
+  frozen phone.
 - **A grant made from a phone lasts 24 hours**, Always and Never included, unless a full device
   confirms it. After that the chat asks again.
-- **At most 30 big actions a day for each phone.** A big action is one of Full's rows or a request
-  for a root action. Past 30, the phone is at Read and answer until midnight by the home's clock.
-- **A chat that asks too often is paused for the phone**, and goes on asking on a full device.
-- **Any device may freeze a phone**, at once and with no Face ID. A full device unfreezes it.
+- **At most 30 big actions a day for each phone**, a big action being one of Full's rows. Past 30,
+  the phone is at Read and answer until midnight by the home's clock, and asks for no root action.
+- **At most 3 requests for a root action a day for each phone**, counted apart.
+- **A chat that sends more than 10 asks in 10 minutes is paused for the phone** for an hour. Its asks
+  still show on a full device.
+- **Any device may freeze a phone**, at once and with no Face ID. A full device unfreezes it. A phone
+  can't freeze a full device.
+- **Every device is told** when a phone is frozen or its preset changes, up or down.
+- **The home logs each big action and each root action of a phone**, with its target and never a
+  secret. Every full device can read the log.
 
-The three presets, the waits, the 24 hours and the 30 are fixed, not settings, so a phone at Full
-can't loosen them.
+The presets, the waits, the 24 hours and the counts are fixed, not settings, so no phone can loosen
+them.
 
 ## Decided in writing this, to be confirmed
 
-- **D-10605-6. The cap is 30.** The ruling left the number to this record. It should never stop a
-  heavy day of merges from a phone, about two an hour while awake, and should stop a stolen or
-  tricked phone in minutes. Allow once is not counted: a busy chat asks for dozens.
-- **D-10605-7. The wait is 1 hour once seen, and 24 hours at most**, from the starting values the
+- **D-10605-6. The caps are 30 big actions and 3 root requests.** The ruling left the number to this
+  record. Thirty leaves room for a heavy day of merges, about two an hour while awake, and keeps one
+  phone's day within what a person can review. Allow once is not counted: a busy chat asks for
+  dozens. Root actions are rare, so three is plenty.
+- **D-10605-7. The wait is 1 hour once opened, and 24 hours at most**, from the starting values the
   operator agreed.
 - **D-10605-8. A phone paired before presets keeps today's rights** until a full device gives it a
   preset. No phone gains or loses anything unasked.
+- **D-10605-9. A chat is paused for the phone past 10 asks in 10 minutes, for an hour.** The ruling
+  gave no number. A person can't read more than one a minute with care.
+
+## For the operator to settle
+
+**May a phone raise its own preset by waiting?** As ruled, raising a preset is a root action, and a
+phone at any preset may ask for one, so it can. *Recommended:* it takes effect only when a full
+device confirms it, however long it waits. A person with no full device would raise it from a shell
+on the server. This record holds the ruling as it is until the operator says.
 
 ## Consequences
 
-- A phone at Read and answer can ask to raise its own preset, and gets it after the wait if nobody
-  cancels. The notice on every other device is what protects the person.
-- With one phone and no other device, a root action always takes 24 hours, and nobody else can
-  cancel it.
+- With one phone and no other device, a root action always takes 24 hours.
 - Today's phones may allow once and start a chat. A new phone gets those with Standard.
 - ADR 0135's closed list of actions (§4) and its *only one-time choices* (§5) grow with the presets,
   in the changes that build them.
@@ -95,10 +122,8 @@ can't loosen them.
 
 - **One fixed list for every phone.** Too little for a person with no laptop on, too much for a
   phone that only reads.
-- **No limits, with Face ID alone.** One tricked press could hand over the home, with no time to
-  notice.
+- **No limits, with Face ID alone.** A wait and a notice give the person time to think again.
 - **A weaker key for everyday actions.** An Allow can run a command, so it needs the same proof.
-- **Full skips the wait.** The wait is for the case where the phone is in the wrong hands, and those
-  hands would hold Full.
+- **Full skips the wait.** Who holds power at a home should always be seen on a second device first.
 - **Lasting grants from a phone, kept for good.** They pile up unread. A full device shows them
   whole.

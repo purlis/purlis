@@ -338,17 +338,17 @@ _Avoid_: viewer, frontend, remote, second screen
 **Server home**:
 A **home** on a server, with no window of its own: the person's chats go on there while their
 computer is off. It is still one person's, and a **pool** is never one. It belongs to **Project**
-(ADR 0142).
+(ADR 0143).
 _Avoid_: remote home, cloud home, headless home, server (alone), runner
 
 **Locked home**:
 A **server home** nobody has unlocked since its server started: it holds its secrets sealed, runs
-no chat, and answers only that it is locked. It belongs to **Project** (ADR 0142).
+no chat, and answers only that it is locked. It belongs to **Project** (ADR 0143).
 _Avoid_: signed out, paused, offline, locked (for a setting an admin fixed, in the same sentence)
 
 **Unlock** (of a server home):
 The person's act that opens a **locked home**, from a paired device allowed to or with the printed
-recovery code, which does nothing else. It belongs to **Project** (ADR 0142).
+recovery code, which does nothing else. It belongs to **Project** (ADR 0143).
 _Avoid_: sign in, start, resume; unlock (for a phone's own Face ID, without naming the phone)
 
 **Full device**:

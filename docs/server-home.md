@@ -5,7 +5,7 @@ operator agreed the decisions in it on 2026-12-26. This text is accepted when th
 adds it is merged. Nothing here is built yet.
 
 - The decisions, and what was rejected:
-  [ADR 0142](adr/0142-a-home-can-run-on-a-server.md).
+  [ADR 0143](adr/0143-a-home-can-run-on-a-server.md).
 - What a phone may decide:
   [ADR 0134, amended 2026-12-26](adr/0134/2026-12-26-what-each-phone-preset-may-decide.md).
 - The words **server home**, **locked home**, **unlock**, **full device**, **phone preset** and
@@ -96,6 +96,10 @@ A server home starts **locked**.
 | Chats | none starts | those that were open come back |
 
 - **Who unlocks it:** any full device, or a phone at Standard or Full, with its Face-ID-only key.
+- **What a phone sees at a locked home:** at Read and answer, only *locked*. At Standard or Full, an
+  unlock with Face ID and nothing else.
+- **A frozen phone can't unlock.** Freezing takes its right to unlock, and unfreezing gives it back.
+  A phone past its daily cap can.
 - **The recovery code** is made at setup and shown once, to print. It unlocks a server home and does
   nothing else: it pairs no device and answers no ask. A full device can make a new one, which ends
   the old one.
