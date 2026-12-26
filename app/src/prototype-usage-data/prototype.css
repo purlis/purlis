@@ -1,0 +1,250 @@
+/* PROTOTYPE (#10705). Places only; every look is a family's and every colour a theme token. */
+.proto-shell {
+  display: flex;
+  flex-direction: column;
+  block-size: 100dvh;
+}
+
+.proto-bar {
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3) var(--space-5);
+  max-block-size: 45dvh;
+  padding: var(--space-3) var(--space-5);
+  overflow-y: auto;
+  border-block-end: 1px dashed var(--border-strong, var(--border-subtle));
+  background: var(--surface-raised);
+  color: var(--text-primary);
+}
+
+.proto-bar > [data-scope="segmented-control"] {
+  flex-wrap: wrap;
+  max-inline-size: 100%;
+}
+
+.proto-bar > p {
+  flex: 1 1 24rem;
+  margin: 0;
+}
+
+.proto-shell > iframe {
+  flex: 1 1 auto;
+  align-self: center;
+  box-sizing: border-box;
+  inline-size: 100%;
+  min-block-size: 0;
+  border: 0;
+}
+
+.proto-shell > iframe[data-width="narrow"] {
+  max-inline-size: 480px;
+  border-inline: 1px dashed var(--border-subtle);
+}
+
+.proto-shell > iframe[data-width="phone"] {
+  max-inline-size: 393px;
+  max-block-size: 852px;
+  border-inline: 1px dashed var(--border-subtle);
+  border-block-end: 1px dashed var(--border-subtle);
+}
+
+.proto-window {
+  box-sizing: border-box;
+  block-size: 100dvh;
+  padding: var(--space-6);
+  overflow: auto;
+  background: var(--surface-base);
+  color: var(--text-primary);
+}
+
+.proto-window > [data-scope="card"] {
+  max-inline-size: 40rem;
+  margin-inline: auto;
+}
+
+/* The Inbox is the window's right bar, at the width it has there. */
+.proto-beside {
+  display: flex;
+  justify-content: flex-end;
+  padding: 0;
+}
+
+.proto-inbox {
+  box-sizing: border-box;
+  inline-size: 380px;
+  max-inline-size: 100%;
+  padding: var(--space-5);
+  overflow-y: auto;
+  border-inline-start: 1px solid var(--border-subtle);
+}
+
+.proto-inbox > h2 {
+  margin: 0 0 var(--space-5);
+}
+
+.proto-settings {
+  display: flex;
+  flex-direction: column;
+  padding: 0;
+  overflow: hidden;
+}
+
+.proto-settings > .view-body {
+  flex: 1 1 auto;
+  min-block-size: 0;
+}
+
+.proto-more,
+.proto-step,
+.proto-ledger-head {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+}
+
+.proto-more {
+  margin-block-start: var(--space-5);
+}
+
+.proto-ledger-head {
+  margin-block: var(--space-5);
+}
+
+.proto-ledger-head > [data-scope="list"] {
+  align-self: stretch;
+}
+
+.proto-more > p,
+.proto-step > p,
+.proto-ledger-head > p,
+.proto-privacy p,
+.proto-held > p {
+  margin: 0;
+}
+
+/* The three steps are as tall as the longest, so no button moves between them. */
+.proto-step {
+  min-block-size: 13rem;
+}
+
+.proto-sides {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: var(--space-7);
+}
+
+.proto-side {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.proto-pane {
+  flex: 1 1 24rem;
+  min-block-size: 24rem;
+  max-block-size: 34rem;
+  overflow-y: auto;
+}
+
+.proto-privacy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.proto-privacy h3 {
+  margin: 0 0 var(--space-1);
+}
+
+.proto-held {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  margin-block: var(--space-5);
+}
+
+.proto-held > [data-part="facts"] {
+  align-self: stretch;
+}
+
+/* Room for a send and its day on one line, wherever the list stands. */
+.proto-sends {
+  min-inline-size: min(20rem, 78vw);
+}
+
+.proto-ledger {
+  display: grid;
+  grid-template-columns: minmax(12rem, 2fr) minmax(0, 3fr);
+  gap: var(--space-6);
+  margin-block-end: var(--space-6);
+}
+
+.proto-read {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  outline: none;
+}
+
+.proto-read > p {
+  margin: 0;
+}
+
+.proto-ledger h3 {
+  margin: var(--space-4) 0 var(--space-2);
+}
+
+.proto-phone {
+  block-size: 100dvh;
+  overflow: hidden;
+}
+
+.proto-phone p {
+  margin: 0;
+}
+
+.proto-phone h3 {
+  margin-block-start: 0;
+}
+
+.proto-phone [data-scope="card"][data-part="root"] {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.proto-links {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.proto-answers {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-4);
+}
+
+.phone-page > .proto-answers {
+  flex: none;
+  padding: var(--space-4) var(--space-5) var(--space-6);
+  border-block-start: 1px solid var(--border-subtle);
+}
+
+@media (max-width: 760px) {
+  .proto-sides,
+  .proto-ledger {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .proto-pane {
+    flex: none;
+    max-block-size: none;
+  }
+}
