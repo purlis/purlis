@@ -1323,6 +1323,17 @@ pub fn reported_again(
     })
 }
 
+/// **Task `id` reported while it waits on its request** (#10641): its record stays open, and
+/// keeps the report in [`Record::earlier`], with when it was sent. Nothing yet.
+pub fn reported_while_waiting(
+    _root: &Path,
+    _id: &str,
+    _ending: Ending,
+    _now: jiff::Timestamp,
+) -> io::Result<bool> {
+    Ok(false)
+}
+
 /// **Dispatch `id` has worked `secs` seconds in all** (#1512): the app's clock keeps it, so a
 /// task restored after a restart keeps its working time. `false` for a record that is not
 /// there, has ended, or already says it.

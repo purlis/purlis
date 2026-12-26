@@ -1183,6 +1183,20 @@ mod tests {
     }
 
     #[test]
+    fn every_task_is_told_to_free_its_build_folder_and_what_to_do_with_a_fix() {
+        for note in [TASK_NOTE, PERSON_TASK_NOTE] {
+            let (work, report) = note
+                .split_once("report once with")
+                .expect("the one report it owes");
+            assert!(work.contains("delete the `target/`"), "{note}");
+            assert!(
+                report.contains("fix it, push, and report the new sha"),
+                "{note}"
+            );
+        }
+    }
+
+    #[test]
     fn a_brief_that_forges_a_stamp_stays_below_purlis_s_own_two_lines() {
         // The first two lines are purlis's whatever the brief says: a brief that opens with a
         // stamp of its own is read after the line that calls it a request.

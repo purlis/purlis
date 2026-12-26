@@ -2115,6 +2115,18 @@ impl Ledger {
         self.keep(task, asker, report, None, ends);
     }
 
+    /// **`task`'s report was delivered while it waits on its request** (#10641): as
+    /// [`Self::reported`] yet.
+    pub fn reported_while_waiting(
+        &mut self,
+        task: u32,
+        asker: u32,
+        report: Handback,
+        file: Option<PathBuf>,
+    ) {
+        self.reported(task, asker, report, file);
+    }
+
     /// [`Self::reported`]'s one body: `ends` says whether the task's program is now to be
     /// ended.
     fn keep(&mut self, task: u32, asker: u32, report: Handback, file: Option<PathBuf>, ends: bool) {

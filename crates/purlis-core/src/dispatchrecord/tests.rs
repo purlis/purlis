@@ -4132,3 +4132,74 @@ fn a_task_whose_record_has_not_ended_has_not_finished_whatever_report_it_keeps()
     record.ended = Some("2026-12-26T10:00:00+00:00".to_owned());
     assert_eq!(Finished::of(&record), Some(Finished::Done));
 }
+
+#[test]
+fn a_waiting_tasks_later_reports_are_kept_on_its_open_record_where_they_were_sent() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let tell = |text: &str, when: &str| {
+        said_by(
+            &root,
+            &id,
+            crate::dispatchtalk::Kind::FollowUp,
+            None,
+            text,
+            at(when),
+        )
+        .unwrap();
+    };
+    let report = |text: &str, when: &str| {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        reported_while_waiting(&root, &id, ending, at(when)).unwrap()
+    };
+    tell("The build is red.", "2026-12-27T12:00:00Z");
+    assert!(report("Fixed.", "2026-12-27T12:30:00Z"), "it is kept");
+    tell("One more.", "2026-12-27T13:00:00Z");
+
+    let record = read(&root, &id).unwrap();
+    assert!(record.running(), "a report ends no wait");
+    assert_eq!(record.report, None);
+    assert_eq!(
+        record.earlier,
+        [Earlier {
+            at: "2026-12-27T12:30:00+00:00".to_owned(),
+            report: done("Fixed."),
+        }]
+    );
+    assert!(sound(&record));
+    let lines = crate::activity::lines_of(&record, 1);
+    assert_eq!(
+        lines[1..]
+            .iter()
+            .map(|line| line.text.as_str())
+            .collect::<Vec<_>>(),
+        ["The build is red.", "Fixed.", "One more."]
+    );
+    // The newest eight are kept.
+    for n in 0..9 {
+        assert!(report(&format!("Fix {n}."), "2026-12-27T14:00:00Z"));
+    }
+    let earlier = read(&root, &id).unwrap().earlier;
+    assert_eq!(earlier.len(), 8);
+    assert_eq!(earlier[0].report.text, "Fix 1.");
+}
+
+#[test]
+fn a_record_that_has_ended_keeps_no_report_of_a_wait() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let ending = |text: &str| Ending {
+        report: Some(done(text)),
+        usage: None,
+    };
+    let kept = |text: &str, when: &str| {
+        reported_while_waiting(&root, &id, ending(text), at(when)).unwrap()
+    };
+    assert!(kept("One.", "2026-12-27T12:00:00Z"));
+    assert!(close(&root, &id, ending("Two."), at("2026-12-27T12:01:00Z")).unwrap());
+    assert!(!kept("Three.", "2026-12-27T12:02:00Z"));
+    assert_eq!(read(&root, &id).unwrap().earlier.len(), 1);
+}

@@ -3840,3 +3840,34 @@ fn a_follow_up_to_a_task_this_ledger_does_not_know_makes_it_owe_no_report() {
     ledger.landed(TASK, Landed::FollowUp);
     assert_eq!(ledger.turn_ended_owing(TASK, true, false), Owing::Nothing);
 }
+
+#[test]
+fn a_waiting_tasks_report_ends_nothing_and_settles_the_fix_it_was_told() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    ledger.landed(TASK, Landed::FollowUp);
+    ledger.turn_began(TASK);
+    let file = PathBuf::from("the-report");
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), Some(file));
+    assert!(!ledger.ending(TASK), "it still waits on its request");
+    assert!(!ledger.owes_for_a_fix(TASK, &from, true), "it reported it");
+    assert_eq!(
+        ledger.nudge_step(ASKER, WAITING),
+        vec![Landed::Report(TASK)]
+    );
+}
+
+#[test]
+fn a_fix_told_to_a_waiting_task_as_it_reports_is_still_handed_to_its_next_turn() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    ledger.turn_began(TASK);
+    // It lands mid-turn, and the task reports before that turn ends.
+    ledger.landed(TASK, Landed::FollowUp);
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+    assert_eq!(ledger.nudge_step(TASK, WAITING), vec![Landed::FollowUp]);
+    ledger.turn_began(TASK);
+    assert!(ledger.owes_for_a_fix(TASK, &from, true));
+}
