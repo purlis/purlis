@@ -1209,16 +1209,16 @@ export async function readNightlies({ call, repo }) {
 
 /**
  * The nightlies' tickets, kept up (`planNightlyTickets`) against `issues`, every `area:ci` one: files, rewrites,
- * closes and opens them, or with `dryRun` only says so. Answers `{ summary, unread, create }`: the
+ * closes and opens them, or with `dryRun` only says so. `known` is the list of known reds, the
+ * checked-in one unless a test gives its own. Answers `{ summary, unread, create }`: the
  * summary in Markdown, the workflows and listed tickets that could not be read, and the tickets filed.
  */
-export async function keepNightlies({ call: ask, repo, issues, today, dryRun = false }) {
+export async function keepNightlies({ call: ask, repo, issues, today, known = JSON.parse(readFileSync(KNOWN_REDS_FILE, "utf8")), dryRun = false }) {
   let calls = 0;
   const call = (path, options) => {
     calls += 1;
     return ask(path, options);
   };
-  const known = JSON.parse(readFileSync(KNOWN_REDS_FILE, "utf8"));
   const { runs, unread } = await readNightlies({ call, repo });
   const tickets = {};
   for (const { ticket } of known) {

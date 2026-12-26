@@ -1031,6 +1031,8 @@ function fakeNightlies({ runs, annotations = {}, broken }) {
   return { call, calls };
 }
 const EVIDENCE = "fedora (build, core and cli tests, start, evidence only)";
+// Their own list, so that a change to the checked-in one breaks none of them.
+const VERDICT_LISTED = [{ workflow: "stress", job: "whole-verdict-budget", ticket: 9713, why: "over its budget" }];
 const redRuns = [23, 24, 25].map((day) => ({ day, jobs: [{ id: day, name: EVIDENCE, conclusion: "failure", html_url: "u", steps: [{ conclusion: "failure" }] }] }));
 
 test("a nightly's cancelled job is over its limit when GitHub's annotation says so, and a failed one with only a cancelled step lost its runner", async () => {
@@ -1074,7 +1076,7 @@ test("a listed ticket that cannot be read still holds its job back, is named, an
     runs: { ci: redRuns, stress: redRuns.map((run) => ({ ...run, day: run.day - 10, jobs: run.jobs.map((job) => ({ ...job, name: "whole verdict inside the hook's budget (dev-release, ubuntu-24.04)" })) })) },
   });
   const call = (path, options) => (path.endsWith("/issues/9713") ? Promise.reject(new CallError("GET", path, 502, "no")) : github.call(path, options));
-  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], today: "2026-12-26" });
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
   assert.deepEqual(kept.unread, ["#9713"]);
   assert.deepEqual(github.calls.filter((one) => one.method === "POST").map((one) => one.body.title), ["Nightly red: fedora (ci.yml)"]);
 });
@@ -1087,7 +1089,7 @@ test("a nightly of more than a hundred jobs is read to its last one", async () =
 
 test("a workflow whose nightlies cannot be read is named, and the others are still kept", async () => {
   const { call, calls } = fakeNightlies({ runs: { ci: redRuns }, broken: "stress" });
-  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], today: "2026-12-26" });
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
   assert.deepEqual(kept.unread, ["stress.yml"]);
   assert.equal(calls.filter((one) => one.method === "POST").length, 1);
 });
@@ -1095,7 +1097,7 @@ test("a workflow whose nightlies cannot be read is named, and the others are sti
 for (const [conclusion, what] of [["cancelled", "nightlies that ended cancelled"], ["success", "green nightlies that hid it"]]) {
   test(`a job red in three ${what} files its ticket, and writes no comment`, async () => {
     const { call, calls } = fakeNightlies({ runs: { ci: redRuns.map((run) => ({ ...run, conclusion })) } });
-    await keepNightlies({ call, repo: "purlis/purlis", issues: [], today: "2026-12-26" });
+    await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26" });
     const writes = calls.filter((one) => one.method !== "GET");
     assert.deepEqual(writes.map((one) => [one.method, one.path]), [["POST", "/repos/purlis/purlis/issues"]]);
     assert.equal(writes[0].body.title, "Nightly red: fedora (ci.yml)");
@@ -1104,7 +1106,7 @@ for (const [conclusion, what] of [["cancelled", "nightlies that ended cancelled"
 
 test("a dry run says which tickets it would file and write, and only reads", async () => {
   const { call, calls } = fakeNightlies({ runs: { ci: redRuns } });
-  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], today: "2026-12-26", dryRun: true });
+  const kept = await keepNightlies({ call, repo: "purlis/purlis", issues: [], known: VERDICT_LISTED, today: "2026-12-26", dryRun: true });
   assert.match(kept.summary, /would file.*Nightly red: fedora \(ci\.yml\)/i);
   assert.deepEqual(calls.filter((one) => one.method !== "GET"), []);
 });
