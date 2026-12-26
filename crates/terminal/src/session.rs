@@ -110,10 +110,21 @@ pub enum Exit {
 /// signal's name goes, so whatever shows how a program ended shows this.
 pub const NOT_KNOWN: &str = "exit code not known";
 
+/// [`NOT_KNOWN`], of a program whose session had said first that it was over (#10514): what counts
+/// as a clean end where the code is lost (V27b). In the words themselves, so whoever is told of
+/// the end later, with none of the session's hooks to go by, counts it the same.
+pub const NOT_KNOWN_AFTER_ITS_SESSION: &str = "exit code not known, after its session ended";
+
 impl Exit {
     /// Whether nothing could read how the program ended ([`NOT_KNOWN`]).
     pub fn not_known(&self) -> bool {
-        matches!(self, Self::Signal(said) if said == NOT_KNOWN)
+        matches!(self, Self::Signal(said) if said == NOT_KNOWN) || self.after_its_session()
+    }
+
+    /// Whether nothing could read how it ended, and its session was over by then
+    /// ([`NOT_KNOWN_AFTER_ITS_SESSION`]).
+    pub fn after_its_session(&self) -> bool {
+        matches!(self, Self::Signal(said) if said == NOT_KNOWN_AFTER_ITS_SESSION)
     }
 }
 

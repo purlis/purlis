@@ -310,6 +310,39 @@ fn a_composed_chats_tool_runs_on_its_host_on_the_values_its_desktop_sent() {
     );
 }
 
+/// #10464: a chat that ran on past its host's restart runs its tools on the next one, held to what
+/// the last recorded of it. Until that is read back, and where it cannot be, nothing is run.
+#[test]
+fn a_chat_taken_back_from_the_last_host_runs_its_tools_here() {
+    let project = a_composed_chat();
+    let kept = crate::hostedchats::to_keep(project.path(), COMPOSED).expect("kept");
+    let kept = serde_json::to_vec(&kept).unwrap();
+    // The next host knows the chat for one that ran on, and nothing else of it.
+    crate::hostedchats::forget(project.path(), COMPOSED);
+    crate::hostedchats::ran_on(project.path(), COMPOSED);
+    let there = Arc::new(AtomicBool::new(true));
+    let desktop = a_desktop(&there, sends_its_values());
+    desktop.relaying.of_project_at(project.path());
+    let host = Arc::new(desktop.host);
+
+    let (written, asker, done) = an_exec_on(Arc::clone(&host), kubectl_asked());
+    drop(asker);
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert!(said(&written).contains("restart the chat"), "{written:?}");
+    assert!(desktop.heard.lock().unwrap().is_empty(), "no value is sent");
+    assert!(desktop.ran.lock().unwrap().is_empty());
+
+    let kept: serde_json::Value = serde_json::from_slice(&kept).unwrap();
+    crate::hostedchats::took_back(project.path(), COMPOSED, &kept, None).expect("read back");
+    let (_, asker, done) = an_exec_on(host, kubectl_asked());
+    drop(asker);
+    assert_eq!(done.recv_timeout(Duration::from_secs(10)), Ok(()));
+    assert_eq!(
+        *desktop.ran.lock().unwrap(),
+        [r#"chat 21 as "devops" ran /opt/kube/kubectl get pods with ["kubeconfig"]"#],
+    );
+}
+
 /// What the composed chat's confinement here allows live now, as a test sets it.
 type LiveNow = Arc<Mutex<Vec<purlis_session_protocol::session::Listed>>>;
 

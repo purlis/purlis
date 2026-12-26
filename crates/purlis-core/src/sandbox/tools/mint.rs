@@ -56,7 +56,7 @@ const MOST_APP: usize = 64;
 
 /// **A GitHub App a tool's token is minted from**: its client id. Its key is the tool's one
 /// value ([`super::Tool::values`]), handed in [`VAR`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Mint {
     pub app: String,
 }

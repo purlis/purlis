@@ -112,6 +112,25 @@ pub trait Channel: Send + Sync + 'static {
     /// (#10269): it ended with that host. A line for it is not read from now on, and what it
     /// recorded of its turns stays, as it does for any chat that ended and was not closed.
     fn did_not_run_on(&self, _number: u32) {}
+    /// **A chat that did not run on ([`Self::did_not_run_on`]) is closed** (#10514): what it
+    /// recorded of its turns goes with it, as at [`Self::forget`]. `chat` is its id, and `folder`
+    /// where it worked, which this channel was never told or has forgotten.
+    fn closed_after_its_host(&self, _number: u32, _chat: &str, _folder: &Path) {}
+    /// Whether chat `number` has said that its session is over for good, in the run it is in:
+    /// asked as its program ends, before [`Self::ended`], where its exit code is lost (#10514).
+    fn session_is_over(&self, _number: u32) -> bool {
+        false
+    }
+    /// **What the binary holds of chat `number` that the next host's needs** to run its secrets'
+    /// tools as this one does (#10464): the host keeps it with the rest of the chat, in memory
+    /// alone, reads nothing in it, and hands it to [`Self::takes_back`]. None where it holds none.
+    fn to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        None
+    }
+    /// **Chat `number` is this host's now** (#10464), its confinement standing again: `kept` is
+    /// what [`Self::to_keep`] answered the last host, and `live` reads that confinement as it is.
+    /// One whose `kept` cannot be used whole is held as if there were none.
+    fn takes_back(&self, _number: u32, _kept: &serde_json::Value, _live: Option<crate::ReachOf>) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.

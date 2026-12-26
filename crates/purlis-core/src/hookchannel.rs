@@ -1367,6 +1367,42 @@ impl purlis_host::Channel for HookChannel {
         self.hears_no_more_of(number);
     }
 
+    fn closed_after_its_host(&self, _number: u32, chat: &str, folder: &Path) {
+        if let Some(turns) = &self.turns {
+            turns.removed_after_its_host(chat, folder);
+        }
+    }
+
+    /// What it spooled is read first, as it is before its run's end is written: its last words
+    /// may be there.
+    fn session_is_over(&self, number: u32) -> bool {
+        let Some(log) = self.log.recorder() else {
+            return false;
+        };
+        record::what_it_spooled_is_recorded(&log, &self.root, number);
+        log.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_is_over(&self.root, number)
+    }
+
+    fn to_keep(&self, number: u32) -> Option<serde_json::Value> {
+        crate::hostedchats::to_keep(&self.root, number)
+    }
+
+    fn takes_back(
+        &self,
+        number: u32,
+        kept: &serde_json::Value,
+        live: Option<purlis_host::ReachOf>,
+    ) {
+        if let Err(why) = crate::hostedchats::took_back(&self.root, number, kept, live) {
+            host_says(&format!(
+                "chat {number} ran on, and what its sandbox was given could not be read back \
+                 whole, so no tool is run for it until it is restarted: {why}"
+            ));
+        }
+    }
+
     fn turns_begun(&self, number: u32) -> Option<u64> {
         self.begun.of(number)
     }

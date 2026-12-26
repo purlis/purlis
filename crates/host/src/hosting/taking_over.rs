@@ -126,6 +126,8 @@ struct Left {
     skills_not_there: Option<session::SkillsNotThere>,
     pools_held: Option<Vec<String>>,
     confinement: Option<LeftConfined>,
+    /// What its project's channel holds of it for the next host's ([`Channel::to_keep`], #10464).
+    composed: Option<serde_json::Value>,
 }
 
 #[derive(Debug, serde::Serialize, serde::Deserialize)]
@@ -289,6 +291,10 @@ impl Hosting {
                 keeping.let_go(&name(program, what));
             }
         }
+        left.composed = channel
+            .as_ref()
+            .filter(|_| !is_a_probe(left.kind))
+            .and_then(|channel| channel.to_keep(left.begun.started.number));
         left.run = channel
             .and_then(|channel| channel.run_of(left.begun.started.number))
             .or_else(|| left.begun.started.run.clone());
@@ -383,6 +389,7 @@ impl Hosting {
             skills_not_there: hosted.skills_not_there.clone(),
             pools_held: hosted.pools_held.clone(),
             confinement,
+            composed: None,
         };
         Some((
             left,
@@ -444,13 +451,57 @@ impl Hosting {
         ready
     }
 
+    /// What was last written down of `started`, which is **noted as not taken back** (#10514) until
+    /// it is: a close of it here has only this to go by.
+    fn what_was_kept_of(
+        &self,
+        keeping: &Keeping,
+        started: &Started,
+    ) -> Result<(Left, Vec<u8>, Written), String> {
+        let program = started.program.as_str();
+        let kept = newest(&*keeping.keep, &mut lock(&keeping.left), program)?;
+        let left = &kept.0;
+        if left.begun.started != *started {
+            return Err("what was kept of it is another program's".into());
+        }
+        if let Some(folder) = left.cwd.clone().filter(|_| !is_a_probe(left.kind)) {
+            let at = HeldAt {
+                project: started.project.clone(),
+                path: started.project_path.clone(),
+            };
+            self.state().not_taken_back.insert(
+                program.to_owned(),
+                NotTakenBack {
+                    at,
+                    number: started.number,
+                    folder,
+                },
+            );
+        }
+        Ok(kept)
+    }
+
+    /// Notes where each of `left` worked, none of which is to be taken back, and lets go of what
+    /// says so.
+    pub(super) fn only_notes_where_they_worked(&self, left: &[Started]) {
+        let Some(keeping) = self.inner.keeping.get() else {
+            return;
+        };
+        for one in left {
+            if let Ok((_, _, written)) = self.what_was_kept_of(keeping, one) {
+                keeping.let_go(&written.name);
+            }
+        }
+    }
+
     fn read_back(&self, started: &Started) -> Result<Ready, String> {
         let keeping = self
             .inner
             .keeping
             .get()
             .ok_or("nothing keeps this host's programs past it")?;
-        let program = started.program.as_str();
+        // First, so where one that has ended worked is noted too.
+        let kept = self.what_was_kept_of(keeping, started);
         // Held by its pidfd first, and only then known for the program that was started: its
         // number cannot pass to another process between the two.
         let gone = || "it has ended".to_owned();
@@ -459,10 +510,7 @@ impl Hosting {
         if started.still_running() != Some(process) {
             return Err(gone());
         }
-        let (left, drawn, written) = newest(&mut lock(&keeping.left), program)?;
-        if left.begun.started != *started {
-            return Err("what was kept of it is another program's".into());
-        }
+        let (left, drawn, written) = kept?;
         Ok(Ready {
             left,
             drawn,
@@ -567,6 +615,9 @@ impl Hosting {
                 taken(SOCKS)?,
             )?),
         };
+        let stands_as = confined
+            .as_ref()
+            .map(|(left, _)| left.confine.confinement.clone());
         // Everything it needs stands again: from here on it is this host's.
         let running = self.inner.run.take_over(ToTakeOver {
             terminal,
@@ -635,6 +686,7 @@ impl Hosting {
             }
             let dealt = state.dealt.entry(at.clone()).or_default();
             *dealt = (*dealt).max(started.number);
+            state.not_taken_back.remove(program);
             state.programs.insert(
                 program.to_owned(),
                 Hosted {
@@ -668,6 +720,13 @@ impl Hosting {
                     begun: Some(left.begun),
                 },
             );
+        }
+        // Only with its confinement standing again, which is what its asks are held to (#10464).
+        if let (Some(channel), Some(composed), Some(confinement)) =
+            (&channel, &left.composed, &stands_as)
+        {
+            let live = self.reach_of(confinement, program);
+            channel.takes_back(started.number, composed, Some(live));
         }
         lock(&keeping.written).insert(program.to_owned(), written);
         if let Some(host_record) = &self.inner.host_record {
@@ -789,7 +848,11 @@ fn read(whole: &[u8]) -> Result<(Left, Vec<u8>), String> {
 }
 
 /// What was last written down of `program`, and what it had drawn.
-fn newest(kept: &mut Kept, program: &str) -> Result<(Left, Vec<u8>, Written), String> {
+fn newest(
+    keep: &dyn Keep,
+    kept: &mut Kept,
+    program: &str,
+) -> Result<(Left, Vec<u8>, Written), String> {
     let mut all: Vec<(u64, String)> = kept
         .names()
         .into_iter()
@@ -806,7 +869,7 @@ fn newest(kept: &mut Kept, program: &str) -> Result<(Left, Vec<u8>, Written), St
     all.sort();
     let (_, name) = all.pop().ok_or("nothing written down of it was kept")?;
     let written = kept.take(&name).ok_or("it was not kept")?;
-    let whole = crate::keeping::read(written).map_err(|why| why.to_string())?;
+    let whole = keep.read_back(written).map_err(|why| why.to_string())?;
     let (left, drawn) = read(&whole)?;
     let says = says(&whole);
     Ok((left, drawn, Written { name, says }))

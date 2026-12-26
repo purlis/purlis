@@ -16,7 +16,7 @@
 //!   undo is done, as it waits on the window's board for one of the window's own.
 //! - **Gone with the chat** ([`HostedTurns::removed`]).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
 use purlis_host::TurnToUndo;
@@ -83,6 +83,12 @@ impl HostedTurns {
             self.recorder.removed(&self.root, &id, &cwd);
         }
         crate::hostedchats::forget_place(&self.root, number);
+    }
+
+    /// Chat `id`, which worked in `folder` and [did not run on](Self::did_not_run_on), is removed
+    /// (#10514): its turns' refs go.
+    pub fn removed_after_its_host(&self, id: &str, folder: &Path) {
+        self.recorder.removed(&self.root, id, folder);
     }
 
     /// Whether a boundary of chat `id`'s turn is still being recorded.
@@ -237,6 +243,14 @@ mod tests {
         assert!(refs.contains("/1/start"), "{refs:?}");
         assert!(refs.contains("/1/end"), "its open turn ended: {refs:?}");
         assert_eq!(crate::hostedchats::placed_in(&root), []);
+
+        // #10514: its window closes it all the same, and then they go.
+        turns.removed_after_its_host(chat, &folder);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
+        while !git(&["for-each-ref", "refs/purlis/turns/"]).is_empty() {
+            assert!(std::time::Instant::now() < deadline, "its refs stay");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
     }
 
     #[test]

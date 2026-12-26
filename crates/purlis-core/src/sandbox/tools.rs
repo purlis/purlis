@@ -165,7 +165,7 @@ pub const MOST_VALUES: usize = 16;
 pub const MOST_NAME: usize = 64;
 
 /// How a tool's value is handed to its program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Handed {
     /// A private temporary file, its path in the variable (`secret exec --file`).
     File,
@@ -193,7 +193,7 @@ impl Handed {
 
 /// **One value a tool is handed**: the variable its program reads, how it is handed, and the key
 /// of the tool's vault it comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Value {
     pub var: String,
     pub handed: Handed,
@@ -213,7 +213,7 @@ impl Value {
 
 /// **One tool of a persona's**: its name, the program it runs, the vault its values come from,
 /// and each value with the variable it is handed in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tool {
     /// What a chat runs it by, and its shim's name: the program's own name, unless
     /// [`Self::program`] names another (#6966).
@@ -1629,7 +1629,7 @@ fn inside_any(path: &Path, writable: &[PathBuf]) -> bool {
 
 /// A tool and the absolute program its shim runs: none (an empty path) for a browser login,
 /// which runs no program (#2016).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ready {
     pub tool: Tool,
     pub program: PathBuf,

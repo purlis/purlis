@@ -83,7 +83,7 @@ use purlis_session_protocol::session::{
 use purlis_session_protocol::version::Version;
 use purlis_session_protocol::view::{Attachment, Source, ViewId};
 use purlis_terminal::engine::{AlacrittyEngine, SCROLLBACK, Size};
-use purlis_terminal::session::{Session, Spec};
+use purlis_terminal::session::{NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION, Session, Spec};
 use tokio::sync::mpsc;
 
 use crate::asks::answers::{Known, Named};
@@ -826,6 +826,10 @@ struct State {
     /// clone, and a window may hold two clones of it at once, each on a link of its own (#2178).
     projects: HashMap<HeldAt, Held>,
     programs: HashMap<String, Hosted>,
+    /// Each chat the last host left that was not taken back (#10514), by its id, until its window
+    /// closes it: what a close here has to go by, since no program of this host is it. In memory
+    /// alone, so a host started again after this one knows of none.
+    not_taken_back: HashMap<String, NotTakenBack>,
     /// Set as [`Hosting::end_all`] takes every program (#6700): from then on no program
     /// starts, so none is listed after the host has ended them all, nor written to its record
     /// after it is emptied.
@@ -1089,6 +1093,15 @@ fn hand_on(state: &mut State, link: u64) {
             held.named_to.insert(other);
         }
     }
+}
+
+/// A chat the last host left that this one did not take back ([`State::not_taken_back`]).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+struct NotTakenBack {
+    at: HeldAt,
+    number: u32,
+    /// Where it worked.
+    folder: PathBuf,
 }
 
 /// A place: a project, by its stable id, at the folder it is held at on this machine, by the
@@ -3335,6 +3348,7 @@ impl Hosting {
             // Its window went while it was being started: ended once it is listed, below.
             let windowless = ends_with_its_window && state.windows.is_empty();
             state.phone_starts.began(&at.project, number, &program);
+            state.not_taken_back.remove(&program);
             state.programs.insert(
                 program.clone(),
                 Hosted {
@@ -3468,6 +3482,17 @@ impl Hosting {
             end_kept,
         } = ending;
         running.when_it_ends(Box::new(move |exit| {
+            // Whether its session was over first is all that says how one ended whose code is lost,
+            // and a window that links later heard none of it (#10514). Asked before its channel
+            // forgets it, and outside the host's hold.
+            let exit = match (exit, &channel) {
+                (Exit::Signal(lost), Some(channel))
+                    if lost == NOT_KNOWN && channel.session_is_over(number) =>
+                {
+                    Exit::Signal(NOT_KNOWN_AFTER_ITS_SESSION.to_owned())
+                }
+                (exit, _) => exit,
+            };
             {
                 let mut state = hosting.state();
                 if let Some(hosted) = state.programs.get_mut(&ended) {
@@ -4396,10 +4421,19 @@ impl Hosting {
     fn close(&self, program: &str) -> Result<Answer, Refusal> {
         let (hosted, confinements) = {
             let mut state = self.state();
-            let hosted = state
-                .programs
-                .remove(program)
-                .ok_or_else(|| no_such_program(program))?;
+            let Some(hosted) = state.programs.remove(program) else {
+                // One the last host left and this one settled is closed too (#10514): what it
+                // recorded of its turns goes with it.
+                let left = state
+                    .not_taken_back
+                    .remove(program)
+                    .ok_or_else(|| no_such_program(program))?;
+                drop(state);
+                if let Some(channel) = self.channel(&left.at) {
+                    channel.closed_after_its_host(left.number, program, &left.folder);
+                }
+                return Ok(Answer::Done);
+            };
             stopping_by(&hosted.stopping, Stopped::Closed);
             state.closed.extend(hosted.process);
             let confinements = take_confinements(&mut state, |owner| {
@@ -5029,12 +5063,19 @@ impl Beside for ForTheProgram {
         self.hosting.record().record(entry)
     }
 
-    /// Read from the host's own hold, by the id and this program, each time: a confinement
-    /// that ended, or one held under its id for another program since, holds nothing for it.
     fn reach_of(&self, confinement: &str) -> Option<ReachOf> {
-        let weak = Arc::downgrade(&self.hosting.inner);
-        let (id, program) = (confinement.to_owned(), self.program.clone());
-        Some(Arc::new(move || {
+        Some(self.hosting.reach_of(confinement, &self.program))
+    }
+}
+
+impl Hosting {
+    /// **What `program`'s confinement `id` allows, as it is at each ask.** Read from this host's own
+    /// hold, by the id and the program, each time: a confinement that ended, or one held under its
+    /// id for another program since, holds nothing for it.
+    fn reach_of(&self, id: &str, program: &str) -> ReachOf {
+        let weak = Arc::downgrade(&self.inner);
+        let (id, program) = (id.to_owned(), program.to_owned());
+        Arc::new(move || {
             let Some(inner) = weak.upgrade() else {
                 return session::ReachNow::default();
             };
@@ -5048,7 +5089,7 @@ impl Beside for ForTheProgram {
             confining
                 .map(|confining| confining.now())
                 .unwrap_or_default()
-        }))
+        })
     }
 }
 
@@ -6475,6 +6516,7 @@ impl Hosting {
         let mut ready = if takes_back {
             self.ready_to_take_back(&left)
         } else {
+            self.only_notes_where_they_worked(&left);
             HashMap::new()
         };
         for program in &left {
