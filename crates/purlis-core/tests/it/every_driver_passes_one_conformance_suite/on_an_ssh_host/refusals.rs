@@ -11,7 +11,7 @@
 use purlis_core::driver::Place;
 use purlis_session_protocol::session::{ProgramKind, Pushed, Since, StartProgram, Told};
 
-use super::pushes::{chats_folder, has_a_manifest, ordered, signed_in_to_codex, still_runs};
+use super::pushes::{CODEX, chats_folder, has_a_manifest, ordered, signed_in_to, still_runs};
 use super::*;
 
 /// A file of the machine's that no chat writes, and what it is.
@@ -21,7 +21,7 @@ struct Held {
 }
 
 /// What `command` printed as the machine's root, which must have worked.
-fn told(machine: &str, command: &str) -> String {
+pub(super) fn told(machine: &str, command: &str) -> String {
     let (there, said) = as_root(machine, command);
     assert!(there, "{command}: {said}");
     let said = said.trim().to_owned();
@@ -103,7 +103,7 @@ fn has_a_repository(machine: &str) -> String {
     project
 }
 
-fn starts(rig: &Rig, desktop: &Pinned) -> Place {
+pub(super) fn starts(rig: &Rig, desktop: &Pinned) -> Place {
     rig.driver
         .start(&Starting::New {
             chat: "01JCHAT0000000000000000000",
@@ -126,7 +126,7 @@ fn a_chat_is_refused_what_purlis_runs_on_and_the_desktop_hears_of_it() {
     };
     let desktop = rig.desktop();
     rig.driver.prepare(&desktop).expect("the machine is ready");
-    signed_in_to_codex(&machine);
+    signed_in_to(&CODEX, &machine);
     let place = starts(&rig, &desktop);
     let runtime = runtime();
     let (client, mut views, mut events, kept, chat, project) = runtime.block_on(async {
@@ -152,7 +152,7 @@ fn a_chat_is_refused_what_purlis_runs_on_and_the_desktop_hears_of_it() {
             .expect("the chat starts on the host");
         (client, views, events, kept, chat, project)
     });
-    let folder = chats_folder(&machine, || {
+    let folder = chats_folder(&CODEX, &machine, || {
         runtime.block_on(still_runs(&client, &mut views, &chat));
     });
     let host = hosts_process(&machine);

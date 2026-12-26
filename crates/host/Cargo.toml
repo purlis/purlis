@@ -68,6 +68,8 @@ test-support = []
 # A stand-in phone's own keys, which sign as a phone does (#9758).
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 purlis-host = { path = ".", features = ["test-support"] }
+# The fork lock held as a test needs it (#10445).
+purlis-terminal = { workspace = true, features = ["test-support"] }
 # In-memory links for the tests of what the host does with its programs (`link::serve_any`).
 purlis-session-protocol = { path = "../session-protocol", features = ["any-stream"] }
 tempfile.workspace = true

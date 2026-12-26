@@ -45,12 +45,13 @@ fn refused(name: &str) -> bool {
 fn linked() -> BTreeSet<String> {
     // Only this host's platform: cargo has downloaded no package that only another platform
     // builds, and `--offline` would fail on one (main CI, 2026-10-04).
-    let out = std::process::Command::new(env!("CARGO"))
-        .args(["metadata", "--format-version", "1", "--locked", "--offline"])
-        .args(["--filter-platform", host_triple()])
-        .current_dir(env!("CARGO_MANIFEST_DIR"))
-        .output()
-        .expect("cargo metadata runs");
+    let out = purlis_terminal::forklock::output(
+        std::process::Command::new(env!("CARGO"))
+            .args(["metadata", "--format-version", "1", "--locked", "--offline"])
+            .args(["--filter-platform", host_triple()])
+            .current_dir(env!("CARGO_MANIFEST_DIR")),
+    )
+    .expect("cargo metadata runs");
     assert!(
         out.status.success(),
         "run `cargo fetch --locked` first: this guard reads cargo's resolution of the whole \

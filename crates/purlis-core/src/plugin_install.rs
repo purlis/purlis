@@ -237,14 +237,20 @@ pub fn plugin_dir(m: &Machine) -> PathBuf {
 /// `/usr/lib/purlis/plugin` beside `/usr/bin/purlis` (or `lib/charter/plugin`, in a package
 /// built before the rename: [`crate::names::LINUX_RESOURCES`]), and `plugin/` beside a
 /// development build. `None` when none of those holds a plugin manifest.
+///
+/// For a purlis installed as one version of several, only `plugin/` beside it: that is the one its
+/// install checks, and the others would be folders no install made (#10416).
 pub fn bundle_beside(exe: &Path) -> Option<PathBuf> {
     let dir = exe.parent()?;
+    let its_own = dir.join("plugin");
+    let packaged = !crate::runnerinstall::is_one_of_several(exe);
     let linux = crate::names::LINUX_RESOURCES
         .spellings()
         .map(|folder| dir.join("../lib").join(folder).join("plugin"));
     std::iter::once(dir.join("../Resources/plugin"))
         .chain(linux)
-        .chain(std::iter::once(dir.join("plugin")))
+        .filter(|_| packaged)
+        .chain(std::iter::once(its_own))
         .find(|p| p.join(".claude-plugin/plugin.json").is_file())
         .and_then(|p| p.canonicalize().ok())
 }
@@ -404,6 +410,22 @@ pub struct Outcome {
     applied: usize,
 }
 
+/// **Refused where `m`'s purlis is one version of several** (D-10416-5): hooks written now would name
+/// a program that goes, and a harness lets a tool call through where a hook's program is missing.
+/// Asked by everything here that writes hooks.
+fn stays(m: &Machine) -> Result<(), String> {
+    if !crate::runnerinstall::is_one_of_several(&m.binary) {
+        return Ok(());
+    }
+    Err(
+        "this purlis was put here to run a pool's chats, and is removed once a later version takes \
+         its place, so hooks that run it would stop working. Chats that purlis starts here have \
+         them already. For the others, install purlis on this machine and run its `purlis plugin \
+         install`"
+            .to_owned(),
+    )
+}
+
 /// Plan — and unless `dry_run`, apply — `verb` for each of `named`, or for every harness
 /// charter has an adapter for when `named` is empty. A harness that was not named and whose
 /// config folder does not exist is skipped with a sentence rather than set up from nothing.
@@ -441,7 +463,7 @@ pub fn run(m: &Machine, verb: Verb, named: &[String], dry_run: bool) -> Vec<Outc
             continue;
         }
         let plan = match verb {
-            Verb::Install => a.install(m),
+            Verb::Install => stays(m).and_then(|()| a.install(m)),
             Verb::Uninstall => a.uninstall(m),
         };
         let (applied, failed) = match (&plan, dry_run) {
@@ -480,8 +502,12 @@ pub fn run(m: &Machine, verb: Verb, named: &[String], dry_run: bool) -> Vec<Outc
 /// the purlis names is `rename-local`'s ([`move_ids`]), journalled so its undo puts it back, and
 /// a refresh that moved it would undo that undo at the next launch.
 ///
-/// Only the harnesses it wrote for come back, so an empty answer means there was nothing to do.
+/// Only the harnesses it wrote for come back, so an empty answer means there was nothing to do, as
+/// there is for a purlis no hook may name ([`stays`]).
 pub fn refresh(m: &Machine) -> Vec<Outcome> {
+    if stays(m).is_err() {
+        return Vec::new();
+    }
     let same = |a: &Path, b: &Path| {
         a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(x), Ok(y)) if x == y)
     };
@@ -523,14 +549,15 @@ pub fn refresh(m: &Machine) -> Vec<Outcome> {
 /// Unlike [`refresh`], it does not ask which charter the installed hooks run: the copy lives in
 /// the config home's folder, which `rename-local` has just moved, so the registration of an
 /// install it does not redo would name a folder that is gone. A harness that is not set up, or
-/// has nothing installed, is left alone; only the harnesses it wrote for come back.
+/// has nothing installed, is left alone; only the harnesses it wrote for come back, and each one
+/// refused for a purlis no hook may name ([`stays`]), for which `rename-local` asks [`repoint`].
 pub fn move_ids(m: &Machine, ids: &Ids) -> Vec<Outcome> {
     let mut out = Vec::new();
     for a in adapters() {
         if !a.home(m).is_dir() || !matches!(a.installed(m), Ok(true)) {
             continue;
         }
-        let plan = a.install_as(m, ids);
+        let plan = stays(m).and_then(|()| a.install_as(m, ids));
         if plan.as_ref().is_ok_and(|p| !p.changes()) {
             continue;
         }

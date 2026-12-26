@@ -170,6 +170,30 @@ fn the_plugin_moves_to_the_purlis_ids_for_every_harness_with_the_config_home() {
     assert!(!again.changed, "{:#?}", again.said);
 }
 
+/// #10416: a purlis installed as one version of several goes once later ones take its place, so no
+/// hook is written to run it. The registration still follows its copy, which the move took along.
+#[test]
+fn a_purlis_installed_as_one_version_of_several_moves_the_plugin_and_writes_no_hook_to_run_it() {
+    purlis_core::unsteered!();
+    let mut home = installed_before_the_rename();
+    let version = home.binary.with_file_name("server/1.2.3/purlis");
+    home.local.plugin.as_mut().unwrap().binary = version;
+    let ran = home.codex_guard_runs();
+    assert!(resolves(&home));
+
+    let moved = renamelocal::run(&home.local, &nobody_running());
+
+    assert!(moved.complete && moved.changed, "{:#?}", moved.said);
+    assert!(home.local.config_root.join("purlis/plugin").is_dir());
+    assert!(resolves(&home), "{:#?}", home.settings());
+    assert_eq!(home.codex_guard_runs(), ran);
+
+    let undone = renamelocal::undo(&home.local, &nobody_running());
+    assert!(undone.complete, "{:#?}", undone.said);
+    assert!(resolves(&home), "{:#?}", home.settings());
+    assert_eq!(home.codex_guard_runs(), ran);
+}
+
 #[test]
 fn the_undo_puts_the_plugin_back_under_its_old_names_where_the_old_config_home_is() {
     purlis_core::unsteered!();

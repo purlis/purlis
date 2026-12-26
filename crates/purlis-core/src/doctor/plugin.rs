@@ -28,8 +28,36 @@ use super::fix::FixId;
 use super::{Doctor, Row, fsx};
 use crate::plugin_install::{self as install, Adapter, Machine};
 
-/// The repair, as every hint here says it.
-const REPAIR: &str = "`purlis plugin install` (or `purlis doctor --fix`)";
+/// The repair, as every hint here says it, and the purlis it points the hooks at.
+fn repair(m: &Machine) -> (&'static str, &'static str) {
+    if refuses(m) {
+        (
+            "`purlis plugin install`, run by a purlis installed on this machine itself (this one \
+             was put here to run a pool's chats, and is removed once a later version takes its \
+             place),",
+            "that purlis",
+        )
+    } else {
+        (
+            "`purlis plugin install` (or `purlis doctor --fix`)",
+            "this purlis",
+        )
+    }
+}
+
+/// Whether the repair is refused to this purlis, one version of several (#10416).
+fn refuses(m: &Machine) -> bool {
+    crate::runnerinstall::is_one_of_several(&m.binary)
+}
+
+/// `row` with the repair offered as its fix, where this purlis can make it.
+fn repaired_by(row: Row, m: &Machine) -> Row {
+    if refuses(m) {
+        row
+    } else {
+        row.fixed_by(FixId::PluginInstall)
+    }
+}
 
 /// The harnesses set up on this machine: those whose config folder exists.
 fn set_up(m: &Machine) -> Vec<&'static dyn Adapter> {
@@ -104,12 +132,13 @@ pub(super) fn plugin_install(d: &Doctor) -> Row {
     if d.preflight {
         return Row::ok(NAME, detail);
     }
-    Row::warn(
+    let (repair, _) = repair(m);
+    let row = Row::warn(
         NAME,
         detail,
-        format!("{REPAIR} installs it. The chats the app starts are armed by the app either way."),
-    )
-    .fixed_by(FixId::PluginInstall)
+        format!("{repair} installs it. The chats the app starts are armed by the app either way."),
+    );
+    repaired_by(row, m)
 }
 
 pub(super) fn plugin(d: &Doctor) -> Row {
@@ -154,7 +183,8 @@ pub(super) fn plugin(d: &Doctor) -> Row {
             format!("current with this purlis for {}{tail}", named(&current)),
         );
     }
-    Row::warn(
+    let (repair, _) = repair(m);
+    let row = Row::warn(
         NAME,
         format!(
             "installed for {}, but not what this purlis would install now{tail}",
@@ -162,11 +192,11 @@ pub(super) fn plugin(d: &Doctor) -> Row {
         ),
         format!(
             "An older copy lacks this purlis's newer hooks and skills. The app brings a copy \
-             that runs its own charter up to date when it starts; {REPAIR} does it now, and \
+             that runs its own charter up to date when it starts; {repair} does it now, and \
              `purlis plugin install --dry-run` says what differs."
         ),
-    )
-    .fixed_by(FixId::PluginInstall)
+    );
+    repaired_by(row, m)
 }
 
 pub(super) fn plugin_files(d: &Doctor) -> Row {
@@ -207,16 +237,17 @@ pub(super) fn plugin_files(d: &Doctor) -> Row {
         let shown: Vec<String> = runs.iter().map(|p| fsx::path_field(p)).collect();
         return Row::ok(NAME, format!("the hooks run {}", named(&shown)));
     }
-    Row::warn(
+    let (repair, which) = repair(m);
+    let row = Row::warn(
         NAME,
         said.join("; "),
         format!(
             "A hook whose program is missing cannot start, and the harness then lets the tool \
-             call through: the guard does not run in a chat started outside the app. {REPAIR} \
-             points the hooks at this purlis."
+             call through: the guard does not run in a chat started outside the app. {repair} \
+             points the hooks at {which}."
         ),
-    )
-    .fixed_by(FixId::PluginInstall)
+    );
+    repaired_by(row, m)
 }
 
 pub(super) fn superseded_plugin(d: &Doctor) -> Row {

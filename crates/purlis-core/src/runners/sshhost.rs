@@ -9,9 +9,10 @@
 //!   "profiles"?}`: the machine as `ssh://[user@]host[:port]`, and the one host key the person
 //!   confirmed for it, which every connection is held to.
 //! - **Its runner** ([`HostKept`]): `{"name", "pool": "ssh-host", "version", "binary", "device",
-//!   "key", "paired", "landlock"?, "draining"?}`: the purlis installed there
-//!   (`crate::runnerinstall`), what its pairing answered, and the Landlock version its chats are
-//!   held at where that is older than every other machine's (#10268). After an update a pool has
+//!   "key", "paired", "landlock"?, "landlockNow"?, "draining"?}`: the purlis installed there
+//!   (`crate::runnerinstall`), what its pairing answered, the older Landlock version its host was
+//!   told where its kernel had one (#10268), and the one that kernel had as a link was last made,
+//!   where that is another, `null` where it could not be read (#10424). After an update a pool has
 //!   several, one a version (#10269): the one that takes its new chats, and each older one
 //!   `"draining": true` until its chats end. They are one machine, so they answer with **one
 //!   device id and one key**, and only [`HostKept::runner_name`] tells them apart.
@@ -115,9 +116,31 @@ pub struct HostKept {
     pub pinned: Pinned,
     /// When it was paired, in seconds since the epoch.
     pub paired: u64,
-    /// The Landlock version the machine's kernel had as this was put there, where that is before
-    /// [`purlis_linux_sandbox::MIN_ABI`]; `None` where its chats are held as every other's.
-    pub landlock: Option<i32>,
+    /// What its host was told of an older kernel; `None` where its chats are held as every other's.
+    pub landlock: Option<Landlock>,
+}
+
+/// **The Landlock versions of a machine whose host was told an older one** (#10268, #10424).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Landlock {
+    /// The one its host was told as it was put there, before [`purlis_linux_sandbox::MIN_ABI`]: it
+    /// starts no chat below it, and holds each at its kernel's own.
+    pub told: i32,
+    /// The one its kernel had as a link was last made ([`keep_landlock`]), from `told` to
+    /// [`purlis_linux_sandbox::MIN_ABI`], which is every later one too; `None` where it could not
+    /// be read then.
+    pub now: Option<i32>,
+}
+
+impl Landlock {
+    /// A host's that was just told `version`, its kernel's.
+    #[must_use]
+    pub fn told(version: i32) -> Landlock {
+        Landlock {
+            told: version,
+            now: Some(version),
+        }
+    }
 }
 
 impl HostKept {
@@ -126,7 +149,17 @@ impl HostKept {
     /// command line both say this.
     #[must_use]
     pub fn rules_off(&self) -> Option<String> {
-        let version = self.landlock?;
+        let Some(version) = self.landlock?.now else {
+            return Some(
+                "Some rules may be off: purlis could not read this machine's kernel as it last \
+                 connected, and it was older than Linux 6.12 when purlis was put there. File \
+                 rules still apply, and purlis itself still checks each connection and each signal."
+                    .to_owned(),
+            );
+        };
+        if version >= purlis_linux_sandbox::MIN_ABI {
+            return None;
+        }
         let mut said = if version < purlis_linux_sandbox::NETWORK_ABI {
             "Network rules are off: this machine's kernel is older than Linux 6.7. File rules \
              still apply, and purlis itself still checks each connection and each signal."
@@ -332,16 +365,43 @@ pub fn move_host_locked(
     let at = held
         .host_runners
         .iter()
-        .position(|kept| kept == was)
+        .position(|kept| same_runner(kept, was))
         .filter(|_| moves)
         .ok_or_else(|| {
             Refused::Other(format!(
                 "pool {pool} moved to another runner meanwhile, so it stays as it is"
             ))
         })?;
-    held.host_runners[at] = now.clone();
-    held.draining_hosts.push(was.clone());
+    let drains = std::mem::replace(&mut held.host_runners[at], now.clone());
+    held.draining_hosts.push(drains);
     write(config_root, &held)
+}
+
+/// **Keeps `now` as the Landlock version the machine of `was` has now** (#10424): nothing where the
+/// pool runs another version by now, whose update read the kernel itself.
+pub fn keep_landlock(config_root: &Path, was: &HostKept, now: Option<i32>) -> Result<(), Refused> {
+    let _locked = super::lock(config_root);
+    let mut held = load(config_root)?;
+    let kept = held
+        .host_runners
+        .iter_mut()
+        .find(|kept| same_runner(kept, was));
+    let Some(landlock) = kept.and_then(|kept| kept.landlock.as_mut()) else {
+        return Ok(());
+    };
+    let told = landlock.told;
+    landlock.now = now.map(|now| now.clamp(told, purlis_linux_sandbox::MIN_ABI));
+    write(config_root, &held)
+}
+
+/// Whether `kept` is the runner `was` is, whatever its kernel was last read to have, which a link
+/// made meanwhile may have read again ([`keep_landlock`]).
+pub fn same_runner(kept: &HostKept, was: &HostKept) -> bool {
+    let read_as = HostKept {
+        landlock: was.landlock,
+        ..kept.clone()
+    };
+    read_as == *was
 }
 
 /// Refused where `answered` is not the machine `kept` was paired on.
@@ -485,7 +545,10 @@ pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
         "paired": kept.paired,
     });
     if let Some(landlock) = kept.landlock {
-        row["landlock"] = landlock.into();
+        row["landlock"] = landlock.told.into();
+        if landlock.now != Some(landlock.told) {
+            row["landlockNow"] = landlock.now.into();
+        }
     }
     row
 }
@@ -494,14 +557,25 @@ pub(super) fn runner_to_row(kept: &HostKept) -> serde_json::Value {
 /// into the command a link runs, so it is held to the plain path an install makes.
 pub(super) fn runner_from_row(row: &serde_json::Value) -> Option<HostKept> {
     let fields = row.as_object()?;
-    let landlock = match fields.get("landlock") {
-        None => None,
-        Some(version) => Some(
-            (1..purlis_linux_sandbox::MIN_ABI)
-                .find(|older| version.as_i64() == Some((*older).into()))?,
-        ),
+    let one_of = |mut versions: std::ops::Range<i32>, said: &serde_json::Value| {
+        versions.find(|version| said.as_i64() == Some((*version).into()))
     };
-    if fields.len() != 7 + usize::from(landlock.is_some()) + usize::from(row_drains(row)?) {
+    let least = purlis_linux_sandbox::MIN_ABI;
+    let landlock = match (fields.get("landlock"), fields.get("landlockNow")) {
+        (None, None) => None,
+        (None, Some(_)) => return None,
+        (Some(told), None) => Some(Landlock::told(one_of(1..least, told)?)),
+        (Some(told), Some(now)) => {
+            let told = one_of(1..least, told)?;
+            let now = match now {
+                serde_json::Value::Null => None,
+                now => Some(one_of(told + 1..least + 1, now)?),
+            };
+            Some(Landlock { told, now })
+        }
+    };
+    let of_its_kernel = landlock.map_or(0, |of| 1 + usize::from(of.now != Some(of.told)));
+    if fields.len() != 7 + of_its_kernel + usize::from(row_drains(row)?) {
         return None;
     }
     let text = |key: &str| fields.get(key)?.as_str();
