@@ -69,7 +69,7 @@ const VALUES_AT_MOST: usize = 4096;
 
 /// The most digests written of the values the app read itself, and as many again of what chats
 /// told: each is 43 bytes of the file, so a full one has about 11 MiB.
-const DIGESTS_AT_MOST: usize = usize::MAX / 2;
+const DIGESTS_AT_MOST: usize = 128 * 1024;
 
 /// How many digests one entry counts as beside its own, for what else is written of it.
 const AN_ENTRY: usize = 4;
@@ -420,7 +420,9 @@ impl Kept {
         if file.v != V {
             return Err(io::Error::other(format!("it is of version {}", file.v)));
         }
-        let _ = (self.epochs.kept(), file.epoch);
+        if self.epochs.kept() != Some(file.epoch) {
+            return Err(io::Error::other("it is not the last one written"));
+        }
         let values = file
             .values
             .into_iter()
@@ -430,7 +432,11 @@ impl Kept {
         // is kept apart from the closed, as its screen may still be shown.
         let mut told = Told::default();
         for (at, chat) in (0..).zip(file.chats) {
-            told.closed.insert(at);
+            if chat.closed {
+                told.closed.insert(at);
+            } else {
+                told.before.insert(at);
+            }
             told.chats.insert(at, Arc::new(chat.chat()?));
         }
         told.keeps_each_from_before_once();
@@ -457,7 +463,7 @@ impl Kept {
     /// first: a file from before is not used from then on, though this write goes no further.
     fn write(&self) -> io::Result<()> {
         let epoch = an_epoch()?;
-        let _ = self.epochs.keep(&epoch);
+        self.epochs.keep(&epoch)?;
         let (chats, left_out) = chat_lines(&self.seen.told);
         let body = serde_json::to_string(&File {
             v: V,
@@ -545,15 +551,20 @@ impl Kept {
 /// **Marks that something learned is not in the file of `dir` yet** ([`UNWRITTEN`]). Where the mark
 /// cannot be made the file goes, which says as much to the next start.
 fn mark_unwritten(dir: &Path) {
-    let _ = dir;
-}
-
-/// A vault was removed: what is kept of its values goes.
-pub fn vault_removed() {
-    changed(|kept| {
-        kept.values = Arc::default();
-        kept.owed = true;
-    });
+    let marked =
+        crate::rewrite::create_dir_all(dir).and_then(|()| {
+            match std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(dir.join(UNWRITTEN))
+            {
+                Err(why) if why.kind() != io::ErrorKind::AlreadyExists => Err(why),
+                _ => Ok(()),
+            }
+        });
+    if marked.is_err() {
+        let _ = std::fs::remove_file(dir.join(FILE));
+    }
 }
 
 /// `value` put into what `seen` searches: whether it was not there.
@@ -657,7 +668,7 @@ pub fn keep_across_restarts() {
 /// before this start is unknown.
 fn begins(held_to_the_app: bool, dir: Option<PathBuf>) -> Option<(PathBuf, u64)> {
     let started = now_ms();
-    let _ = held_to_the_app;
+    let dir = dir.filter(|_| held_to_the_app);
     let mut held = state();
     held.unknown_until_open = Some(started);
     held.unwritten = dir
@@ -669,8 +680,7 @@ fn begins(held_to_the_app: bool, dir: Option<PathBuf>) -> Option<(PathBuf, u64)>
 
 /// How long to wait before a write, where the last one was `since` ago.
 fn pause_before_a_write(since: Option<Duration>) -> Duration {
-    let _ = (since, WRITTEN_EVERY);
-    Duration::ZERO
+    since.map_or(Duration::ZERO, |since| WRITTEN_EVERY.saturating_sub(since))
 }
 
 fn wait_until_behind() {

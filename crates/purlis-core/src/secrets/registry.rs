@@ -487,7 +487,6 @@ pub fn remove_vault(ctx: &Ctx, name: &str) -> Result<(), VaultError> {
         half_vaults(&mut local).shift_remove(name);
         save_local(ctx, &local)?;
     }
-    super::seen::vault_removed();
     Ok(())
 }
 

@@ -716,8 +716,7 @@ pub(crate) fn may_carry(
 
 /// Whether `raised` is an ask of a chat that is `unknown`.
 fn is_of(raised: &Raised, unknown: &dyn Fn(u32) -> bool) -> bool {
-    let _ = (raised, unknown);
-    false
+    raised.chat.parse::<u32>().is_ok_and(unknown)
 }
 
 fn one(

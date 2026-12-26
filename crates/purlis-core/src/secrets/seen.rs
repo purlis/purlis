@@ -50,9 +50,7 @@ use sha2::Sha256;
 
 mod kept;
 
-pub use kept::{
-    DIR, keep_across_restarts, root, unknown_before, vault_removed, write_what_is_owed,
-};
+pub use kept::{DIR, keep_across_restarts, root, unknown_before, write_what_is_owed};
 
 /// The shortest value remembered, in bytes.
 pub const SHORTEST: usize = 4;
