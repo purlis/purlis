@@ -94,7 +94,7 @@ impl fmt::Display for SessionId {
 const MOST: usize = 128;
 
 /// A harness the app knows how to start and resume.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Harness {
     ClaudeCode,
     Codex,

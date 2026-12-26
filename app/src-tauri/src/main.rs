@@ -9,6 +9,9 @@ fn main() {
     // and a Rust panic, on any thread, still ends the process (`panicend`).
     #[cfg(not(debug_assertions))]
     purlis_core::panicend::fatal();
+    // Which commit this is, before the window or its session host says so to the other (#10478).
+    #[cfg(unix)]
+    purlis_app_lib::ownbuild::built_from(option_env!("GITHUB_SHA"));
     // Started again as the app's crash handler (#5691): serve until the app ends, and exit,
     // before anything of the app starts.
     purlis_app_lib::nativecrash::serve_if_asked();

@@ -80,6 +80,8 @@ struct Fake {
     /// Whether chat 4's merges are held only because this machine has not accepted the
     /// project's policy (#9845, #7779).
     unaccepted: bool,
+    /// The time, where a test pins it (#10508).
+    clock: Mutex<Option<u64>>,
 }
 
 /// What the forge says of request 12 at `sha`: a title, an author, passed checks and a ruleset
@@ -164,6 +166,7 @@ impl Fake {
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
+            clock: Mutex::new(None),
         };
         fake.lists("o/r", "https://github.com/o/r");
         fake
@@ -226,6 +229,12 @@ impl Project for Fake {
     }
     fn holds(&self) -> &MergeHolds {
         &self.holds
+    }
+    fn now(&self) -> u64 {
+        self.clock
+            .lock()
+            .unwrap()
+            .unwrap_or_else(crate::sandboxing::now_secs)
     }
     fn read(
         &self,
@@ -1271,7 +1280,7 @@ fn a_watch_that_finds_an_ask_raised_as_it_stopped_carries_on() {
     let holds = &project.holds;
 
     holds.watching.store(true, Ordering::SeqCst);
-    assert!(!super::carries_on(holds), "no ask waits: it stops");
+    assert!(!super::carries_on(&project), "no ask waits: it stops");
     assert!(!holds.watching.load(Ordering::SeqCst));
 
     assert!(matches!(
@@ -1279,7 +1288,7 @@ fn a_watch_that_finds_an_ask_raised_as_it_stopped_carries_on() {
         Answer::MergeHeld { .. }
     ));
     holds.watching.store(true, Ordering::SeqCst);
-    assert!(super::carries_on(holds), "an ask waits: it carries on");
+    assert!(super::carries_on(&project), "an ask waits: it carries on");
     assert!(
         holds.watching.load(Ordering::SeqCst),
         "and is the one watch"
@@ -2116,7 +2125,7 @@ fn a_request_the_watch_found_queued_refuses_a_retarget_until_it_leaves() {
     assert!(super::watched_once(&project));
     assert!(project.holds.every().is_empty(), "the ask was settled");
     assert_eq!(waits(&project), Some(MergeWaits::Queued));
-    assert!(super::carries_on(&project.holds), "the watch carries on");
+    assert!(super::carries_on(&project), "the watch carries on");
 
     *project.landing.lock().unwrap() = Some(Landing::Closed);
     assert!(!super::watched_once(&project));
@@ -3516,4 +3525,62 @@ fn stop_waiting_on_a_request_two_chats_were_told_of_tells_each_once() {
         base: "main".to_owned(),
     };
     assert_eq!(told, [(4, no_longer.clone()), (5, no_longer)]);
+}
+
+/// Chat 4 pushes a branch it has no record of, which raises its ask as its route does.
+fn asks_to_push(project: &Fake) {
+    use purlis_core::forge::proxy::{BranchAsk as _, ChatId, NotYours};
+    purlis_core::windowonly::PushAsks {
+        root: project.root.clone(),
+        chat: "chat-four".to_owned(),
+        session: Box::new(|| Some(4)),
+        owner_of: Box::new(|_, _, _| None),
+    }
+    .ask(
+        &ChatId::new("chat-four"),
+        &[NotYours {
+            host: "github.com".to_owned(),
+            repo: "o/r".to_owned(),
+            repo_id: 41,
+            branch: "theirs".to_owned(),
+        }],
+    )
+    .expect("the ask is raised");
+}
+
+/// D9.3 (R-123): the chat is idle and nobody lists the asks, so the watch alone ends its push ask
+/// at 4 hours, tells the chat once, and then ends itself. The forge is read for none of it.
+#[test]
+fn the_watch_ends_an_idle_chats_push_ask_at_four_hours_tells_it_once_and_stops() {
+    purlis_core::unsteered!();
+    let project = Fake::new();
+    asks_to_push(&project);
+    let raised_at = purlis_core::windowonly::every(&project.root)[0].since;
+    let told = Arc::<Mutex<Vec<(u32, String)>>>::default();
+    purlis_core::windowonly::tell_unanswered_to(&project.root, {
+        let told = Arc::clone(&told);
+        Arc::new(move |chat, outcome| told.lock().unwrap().push((chat, outcome.line())))
+    });
+
+    *project.clock.lock().unwrap() = Some(raised_at + 14_399);
+    assert!(super::watched_once(&project), "it waits: watched on");
+    assert!(super::carries_on(&project));
+    assert!(told.lock().unwrap().is_empty());
+
+    *project.clock.lock().unwrap() = Some(raised_at + 14_400);
+    assert!(!super::watched_once(&project), "nothing waits any more");
+    assert!(!super::carries_on(&project), "so the watch ends");
+    super::watched_once(&project);
+    assert!(purlis_core::windowonly::every(&project.root).is_empty());
+    let told = told.lock().unwrap();
+    assert_eq!(told.len(), 1, "{told:?}");
+    assert_eq!(told[0].0, 4);
+    assert!(
+        told[0]
+            .1
+            .starts_with("⬢ purlis: pushing to branch `theirs` in `o/r` — Nobody answered in time"),
+        "{told:?}"
+    );
+    assert!(project.waited.lock().unwrap().is_empty(), "no forge read");
+    purlis_core::windowonly::project_ended(&project.root);
 }

@@ -249,7 +249,7 @@ pub(crate) fn grantable_beside(root: &Path, writes: &[PathBuf]) -> Vec<PathBuf> 
 
 /// **One clone of a workspace as a chat started**: the clone, as the kernel names it, and its
 /// `.git` directory's identity then (device and inode, where the system has them).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Started {
     pub clone: PathBuf,
     pub git: Option<(u64, u64)>,

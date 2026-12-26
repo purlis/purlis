@@ -1175,31 +1175,39 @@ fn names(lifted: &[String]) -> impl Iterator<Item = &'static str> + '_ {
         .filter(|path| !lifted.iter().any(|name| name.eq_ignore_ascii_case(path)))
 }
 
-/// [`names`], by its last part folded, each as folded parts.
+/// [`names`], by its last part folded, each as folded parts; one whose last part is a pattern under
+/// [`PATTERNS`].
 fn by_last_part(lifted: &[String]) -> HashMap<String, Vec<Vec<String>>> {
     let mut out: HashMap<String, Vec<Vec<String>>> = HashMap::new();
     for name in names(lifted) {
         let parts: Vec<String> = name.split('/').map(folded).collect();
         let last = parts.last().cloned().unwrap_or_default();
+        let last = if last.contains('*') {
+            PATTERNS.to_owned()
+        } else {
+            last
+        };
         out.entry(last).or_default().push(parts);
     }
     out
 }
 
+/// Where [`by_last_part`] keeps the names whose last part is a pattern, which are few.
+const PATTERNS: &str = "*";
+
 /// Whether `path`, whose last part folded is `last`, is one of `asked`.
 fn is_asked(path: &Path, last: &str, asked: &HashMap<String, Vec<Vec<String>>>) -> bool {
-    let Some(wanted) = asked.get(last) else {
-        return false;
+    let on_disk = |wanted: &[String]| {
+        path.iter().count() >= wanted.len()
+            && wanted
+                .iter()
+                .rev()
+                .zip(path.iter().rev())
+                .all(|(part, name)| super::is_part(part, &folded(&name.to_string_lossy())))
     };
-    wanted.iter().any(|parts| {
-        parts.len() == 1
-            || (path.iter().count() >= parts.len()
-                && parts
-                    .iter()
-                    .rev()
-                    .zip(path.iter().rev())
-                    .all(|(part, on_disk)| folded(&on_disk.to_string_lossy()) == *part))
-    })
+    let of = |key: &str| asked.get(key).into_iter().flatten();
+    of(last).any(|parts| parts.len() == 1 || on_disk(parts))
+        || of(PATTERNS).any(|parts| on_disk(parts))
 }
 
 /// One name a walk found.
@@ -1403,6 +1411,17 @@ fn small_file(path: &Path) -> Option<String> {
 /// file once it is open, with no link followed and no wait, so swapping a name for a link or a pipe
 /// after a look at it reaches nothing and holds no look up.
 pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    open_regular(path)?
+        .take(limit)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    Some(bytes)
+}
+
+/// The regular file at `path`, open to be read as [`read_regular`] reads it, or `None` for anything
+/// else: for a caller that brings a buffer of its own.
+pub(crate) fn open_regular(path: &Path) -> Option<std::fs::File> {
     let mut options = std::fs::OpenOptions::new();
     options.read(true);
     #[cfg(unix)]
@@ -1415,12 +1434,7 @@ pub(crate) fn read_regular(path: &Path, limit: u64) -> Option<Vec<u8>> {
         return None;
     }
     let file = options.open(path).ok()?;
-    if !file.metadata().ok()?.is_file() {
-        return None;
-    }
-    let mut bytes = Vec::new();
-    file.take(limit).read_to_end(&mut bytes).ok()?;
-    Some(bytes)
+    file.metadata().ok()?.is_file().then_some(file)
 }
 
 /// **A repository this look may read**, known by what no chat can write, and what vouches for a
@@ -1765,4 +1779,32 @@ fn blob_of(path: &Path) -> Option<gix::ObjectId> {
         return None;
     };
     gix::objs::compute_hash(gix::hash::Kind::Sha1, gix::objs::Kind::Blob, &bytes).ok()
+}
+
+#[cfg(test)]
+mod patterns {
+    use super::*;
+
+    /// A name that is a pattern (#10543) is found as each it fits, and no other.
+    #[test]
+    fn a_look_finds_the_names_a_pattern_fits() {
+        let asked = by_last_part(&[]);
+        let finds = |path: &str| {
+            let path = Path::new(path);
+            let last = folded(&path.file_name().unwrap().to_string_lossy());
+            is_asked(path, &last, &asked)
+        };
+        for path in [
+            "/p/web/mise.toml",
+            "/p/web/Mise.Production.toml",
+            "/p/web/.mise.local.toml",
+            "/p/web/mise/config.production.toml",
+            "/p/web/.config/mise.production.toml",
+        ] {
+            assert!(finds(path), "{path}");
+        }
+        for path in ["/p/web/promise.a.toml", "/p/web/x/config.production.toml"] {
+            assert!(!finds(path), "{path}");
+        }
+    }
 }

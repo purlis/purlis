@@ -432,3 +432,44 @@ fn a_list_reads_each_running_record_once_and_of_the_ended_only_its_own() {
         "{reads} records read for a list of 10 open and 5 finished rows over 50 records"
     );
 }
+
+#[test]
+fn a_chat_s_ended_tasks_are_found_by_their_chat_and_no_other_record_is_read_10458() {
+    let (_d, root) = project();
+    let records = a_busy_store(&root);
+    ledger(&root);
+    // `steward` asked for the five of workers 11 to 15; worker 11 worked again for someone else.
+    let by_number = |n: u32| ChatRef {
+        chat: n,
+        ..ChatRef::default()
+    };
+    let read_for = |asker: &ChatRef, worker: &ChatRef| {
+        let store = ledger(&root);
+        dispatchrecord::reads::taken();
+        let found = store.ended_for(&root, asker, worker);
+        (ids(&found), dispatchrecord::reads::taken())
+    };
+
+    let first = ids(records.iter().take(1));
+    assert_eq!(read_for(&steward(), &worker(11)), (first.clone(), 1));
+    assert_eq!(read_for(&steward(), &by_number(11)), (first, 1));
+    // Asked for by another chat, still running, or of an asking chat with no id: none of its.
+    assert_eq!(read_for(&steward(), &by_number(20)), (Vec::new(), 0));
+    assert_eq!(read_for(&steward(), &by_number(1)), (Vec::new(), 0));
+    assert_eq!(read_for(&by_number(3), &by_number(11)), (Vec::new(), 0));
+}
+
+#[test]
+fn an_ended_task_is_not_found_for_a_chat_its_own_record_does_not_name_10560() {
+    let (_d, root) = project();
+    let mut record = a_busy_store(&root).remove(0);
+    ledger(&root);
+    // The summary says `steward` asked for it, and the record itself names someone else.
+    record.asker.chat = someone_else();
+    let path = dispatchrecord::dir(&root).join(format!("{}.json", record.id));
+    std::fs::write(path, serde_json::to_string_pretty(&record).unwrap()).unwrap();
+
+    let found = ledger(&root).ended_for(&root, &steward(), &worker(11));
+
+    assert_eq!(ids(&found), Vec::<String>::new());
+}

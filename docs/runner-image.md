@@ -404,6 +404,23 @@ unset in the image, or under `HOME`: purlis keeps the runner's pairing in its co
 config home off the volume is lost with the pod. The pod's processes are in group 10001, which
 may write the volume.
 
+## On a machine reached over SSH, without a container
+
+A native SSH pool uses no image: purlis runs on the machine itself, as the account it is signed in
+to. Whether its chats keep running while its session host starts again depends on what keeps that
+host:
+
+- **Installed as a service on Linux** (`purlis serve --install`, which is what adding the machine
+  in Settings › Pools runs): the account's systemd keeps the host, and keeps what each chat needs to
+  go on without it. Its chats keep running through a restart and a crash of the host, and the next
+  host takes them back. A stop of the service still ends them.
+- **Started by hand** (`purlis serve` in a terminal, or `purlis serve --foreground`), or kept by
+  something other than systemd: nothing keeps the chats past the host, so they end with it. On
+  Linux a host started by hand says so as it starts, and names `purlis serve --install` as the way
+  to keep them.
+- **On macOS**, launchd starts the service again but keeps nothing of its chats, so they end with
+  the host there too.
+
 ## A team's own image
 
 Start from any Linux base, add what your team's chats need, and keep the contract. Take the
