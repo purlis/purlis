@@ -2,7 +2,8 @@
 
 **Built by #10416 and #10424.** It amends §5 (the install), the amendment of 2026-12-24 on older
 kernels (its *Left for later*) and the one of 2026-11-15 on what the install's check protects. The
-items are *decided in implementation, to be confirmed* (D-10416-1 to D-10416-5).
+items are *decided in implementation, confirmed by the person on 2026-12-27* (D-10416-1 to
+D-10416-5).
 
 **Why.** A host arms each chat with the plugin beside its binary and refuses a sandboxed Claude
 Code chat without one. A package and the runner image bring that plugin. The install over SSH put
