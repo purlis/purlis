@@ -28,8 +28,11 @@ chat listens only where it was bound.)*
   write and reach.
 - **The filter refuses what would go round the supervisor**: the calls of another ABI; a change
   of a file's owner or extended attributes; datagram, raw and packet sockets;
-  TCP Fast Open; io_uring and `openat2`; the kernel's key store; opening a file by handle; and a
-  seccomp listener of the chat's own. A process the chat starts inherits all of it.
+  TCP Fast Open; io_uring; the kernel's key store; opening a file by handle; and a
+  seccomp listener of the chat's own. A process the chat starts inherits all of it. *(`openat2` was
+  refused too, until the supervisor made it: amended 2026-12-25, `openat2` is made by the wrap. The
+  filter also refuses scheduling a process group or a user, and the supervisor any process outside the
+  sandbox: amended 2026-12-25, a Linux chat schedules only what is inside its sandbox.)*
 - **Every class of section 5 holds**, the later-code names at any depth of every folder a chat
   writes included, and so does egress: a wrapped chat connects to its own proxy's ports on this
   machine and its hook socket, and to nothing else. The credential store (class 1) is held on
