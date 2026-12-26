@@ -386,7 +386,8 @@ pub enum Power {
     /// a program held still and let go on (`hold`, 1.85, #6015), and a program ended as a
     /// hibernation (`hibernate`, 1.96, #7630).
     Reattach,
-    /// `quit` (1.13): the host ends every program and stops.
+    /// `quit` (1.13): the host ends every program and stops; and `stand_down` (1.128, #10478):
+    /// it stops where it has none.
     Quit,
     /// `take_back` (1.22): a relaying host names the window a link is for, and is named again
     /// the confinements of the chats that window started. Never the window's own.
