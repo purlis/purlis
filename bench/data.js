@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798288117920,
+  "lastUpdate": 1798288942166,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87738,6 +87738,48 @@ window.BENCHMARK_DATA = {
             "value": 101.96780899999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.151, 101.960, 101.968, 102.007, 102.355 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "14f94007fc24f0569ddc68b69964ed993fb31306",
+          "message": "A kept digit-bound name says again that its line was not read whole (#10340) (#10532)\n\n* A kept digit-bound name says again that its line was not read whole (#10340)\n\ndigit_bound_name keeps what it found for the last line it read, but on a hit it\nreplayed only what the walk met, not that the line could not be read to its end.\nIt now keeps that report too and makes it again on every hit.\n\nTests hold the readers that keep a reading to what a first reading answers:\nevery mode of a large text's reading in either order, the kept name's report,\nand the whole verdict on a line asked alone and after others.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAMS8XNJ4W24Y3S9X8WD36XD\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAX6XN3BQY7XP80PSSA5EW\nPurlis-Persona: steward\n\n* Take the marker out while main comes in\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAX6XN3BQY7XP80PSSA5EW\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAX6XN3BQY7XP80PSSA5EW\nPurlis-Persona: steward\n\n* Remove the oracle marker (the whole-list run read clean on a721b1e)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T10:13:09Z",
+          "tree_id": "531b5b5ccb1ec771b2e4fc5bf4a13a531f41dbd7",
+          "url": "https://github.com/purlis/purlis/commit/14f94007fc24f0569ddc68b69964ed993fb31306"
+        },
+        "date": 1798288916764,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5845405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.578, 0.583, 0.585, 0.593, 0.595 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6275615,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.458, 16.549, 16.628, 16.639, 16.643 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 103.079689,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.774, 102.927, 103.080, 104.404, 104.624 ms"
           }
         ]
       }
