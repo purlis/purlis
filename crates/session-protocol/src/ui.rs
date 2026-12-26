@@ -1900,6 +1900,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // How much of a view its pane has drawn, which paces the view (#4733): beside
     // `watch_session`, a link's pane reports its own.
     "session_drawn",
+    // The other build of the session host the window goes on with, while it is one (#10478).
+    "session_host_another_build",
     // Whether the session host is failing, and what the window says of it (#2007).
     "session_host_failing",
     // Why the session host is not run in the background, if it could not be (FD-17).
