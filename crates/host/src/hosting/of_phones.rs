@@ -7,7 +7,8 @@
 //! Every rule a phone is held to is held here and in the book of asks, from the keys its link
 //! proved and from what the host holds, never from what the phone says of itself.
 
-use std::collections::HashMap;
+use std::cmp::Reverse;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::sync::{Arc, PoisonError};
 use std::time::{Duration, Instant};
@@ -328,7 +329,7 @@ impl Hosting {
                         .chats
                         .iter()
                         .find(|one| one.chat == number)
-                        .map(|one| one.name.clone())
+                        .map(|one| clipped(&one.name, MOST_ABOUT_NAME_BYTES))
                 };
                 if let (Some(summary), Some(number)) = (summary, chat.number)
                     && chat.state != "ended"
@@ -349,7 +350,9 @@ impl Hosting {
                         .and_then(|(at, number)| self.turns_begun(at, *number))
                         .map(|turns| turn_word(&epoch, turns)),
                     name: chat.number.and_then(named),
-                    project_name: summary.and_then(|summary| summary.name.clone()),
+                    project_name: summary
+                        .and_then(|summary| summary.name.as_deref())
+                        .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES)),
                     chat: chat.chat,
                     project: chat.project,
                     number: chat.number,
@@ -365,12 +368,16 @@ impl Hosting {
             .collect();
         {
             let state = self.state();
-            let asks = state
+            let asks: Vec<client::AskShown> = state
                 .asks
                 .shown_to(Scope::Phone)
                 .into_iter()
                 .map(|(ask, left_out)| as_shown(ask, left_out, &ids))
                 .collect();
+            let chats = most_shown(chats, &asks, MOST_CHATS_SHOWN);
+            // Finished work of a chat that is not sent would open nothing.
+            let shown: HashSet<&str> = chats.iter().map(|chat| chat.chat.as_str()).collect();
+            finished.retain(|one| shown.contains(one.chat.as_str()));
             let stopped = self.is_stopped();
             let projects = state
                 .phone_reads
@@ -1057,9 +1064,70 @@ fn as_told(
     }
 }
 
+/// The most chats a phone is shown, so a snapshot of them always fits in one frame
+/// (`docs/phone-app-design.md`, "The whole tree", Bounds).
+const MOST_CHATS_SHOWN: usize = 500;
+
+/// **At most `most` of `chats`** (#9915): first each that waits for the person, by its Chat state or
+/// by one of `asks`, may be stuck or failed, then what last did something. A chat its window has
+/// said nothing of yet is one just started. None is shown without every chat above it, so a task
+/// is never cut off from the chat that started it: where those do not fit, neither does it.
+fn most_shown(
+    chats: Vec<client::ChatShown>,
+    asks: &[client::AskShown],
+    most: usize,
+) -> Vec<client::ChatShown> {
+    if chats.len() <= most {
+        return chats;
+    }
+    let asking: HashSet<&str> = asks
+        .iter()
+        .filter_map(|ask| ask.ask_chat.as_deref())
+        .collect();
+    let of: HashMap<&str, &client::ChatShown> = chats
+        .iter()
+        .map(|chat| (chat.chat.as_str(), chat))
+        .collect();
+    let is_pressing = |chat: &client::ChatShown| {
+        asking.contains(chat.chat.as_str())
+            || matches!(
+                chat.chat_state.as_deref(),
+                Some("needs" | "stuck" | "failed")
+            )
+    };
+    let mut in_order: Vec<&client::ChatShown> = chats.iter().collect();
+    in_order.sort_by_key(|chat| Reverse((is_pressing(chat), chat.last.unwrap_or(u64::MAX))));
+    let mut kept: HashSet<String> = HashSet::new();
+    for chat in in_order {
+        // It and each chat above it not kept yet. One met twice is a loop, and ends it.
+        let mut with: Vec<&str> = Vec::new();
+        let mut at = Some(chat);
+        while let Some(one) = at
+            && !kept.contains(&one.chat)
+            && !with.contains(&one.chat.as_str())
+        {
+            with.push(&one.chat);
+            at = one
+                .parent
+                .as_deref()
+                .and_then(|parent| of.get(parent).copied());
+        }
+        if kept.len() + with.len() <= most {
+            kept.extend(with.into_iter().map(str::to_owned));
+        }
+        if kept.len() == most {
+            break;
+        }
+    }
+    chats
+        .into_iter()
+        .filter(|chat| kept.contains(&chat.chat))
+        .collect()
+}
+
 /// **`said`, at most `most` bytes**: cut at a character's edge and ended with an ellipsis where
 /// it is longer.
-fn clipped(said: &str, most: usize) -> String {
+pub(super) fn clipped(said: &str, most: usize) -> String {
     const MORE: &str = "…";
     if said.len() <= most {
         return said.to_owned();
@@ -1160,5 +1228,104 @@ mod deliveries_tests {
 
         assert!(!deliveries.in_doubt("chat-a", "e.3", Instant::now()));
         assert!(!deliveries.in_doubt("chat-b", "e.3", Instant::now()));
+    }
+}
+
+#[cfg(test)]
+mod most_shown_tests {
+    use super::*;
+
+    /// Chat `chat`, last heard of at `last`, in `state`, started by `parent`.
+    fn a_chat(
+        chat: &str,
+        last: Option<u64>,
+        state: &str,
+        parent: Option<&str>,
+    ) -> client::ChatShown {
+        client::ChatShown {
+            chat: chat.into(),
+            last,
+            chat_state: Some(state.into()),
+            parent: parent.map(Into::into),
+            ..client::ChatShown::default()
+        }
+    }
+
+    fn an_ask_of(chat: &str) -> client::AskShown {
+        serde_json::from_value(serde_json::json!({
+            "project": "p", "ask": "a", "chat": 1, "digest": "d", "says": "s", "ask_chat": chat,
+        }))
+        .expect("an ask")
+    }
+
+    fn shown(chats: Vec<client::ChatShown>, asks: &[client::AskShown], most: usize) -> Vec<String> {
+        let mut shown: Vec<String> = most_shown(chats, asks, most)
+            .into_iter()
+            .map(|chat| chat.chat)
+            .collect();
+        shown.sort();
+        shown
+    }
+
+    #[test]
+    fn every_chat_is_shown_while_there_are_no_more_than_the_most() {
+        let chats = vec![
+            a_chat("a", Some(1), "idle", None),
+            a_chat("b", Some(2), "idle", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 2), ["a", "b"]);
+    }
+
+    #[test]
+    fn past_the_most_what_waits_is_stuck_or_failed_stays_with_every_chat_above_it() {
+        let chats = vec![
+            a_chat("top", Some(1), "waiting", None),
+            a_chat("middle", Some(1), "waiting", Some("top")),
+            a_chat("deep", Some(1), "needs", Some("middle")),
+            a_chat("failed", Some(2), "failed", None),
+            a_chat("stuck", Some(2), "stuck", None),
+            a_chat("asks", Some(1), "idle", None),
+            a_chat("new", Some(90), "idle", None),
+            a_chat("newer", Some(91), "working", None),
+        ];
+
+        assert_eq!(
+            shown(chats, &[an_ask_of("asks")], 7),
+            ["asks", "deep", "failed", "middle", "newer", "stuck", "top"]
+        );
+    }
+
+    #[test]
+    fn past_the_most_a_task_is_never_shown_without_the_chats_above_it() {
+        let chats = vec![
+            a_chat("top", Some(1), "idle", None),
+            a_chat("task", Some(90), "idle", Some("top")),
+            a_chat("alone", Some(50), "idle", None),
+        ];
+
+        assert_eq!(shown(chats.clone(), &[], 1), ["alone"]);
+        assert_eq!(shown(chats, &[], 2), ["task", "top"]);
+    }
+
+    #[test]
+    fn past_the_most_a_chat_its_window_has_said_nothing_of_yet_is_taken_as_new() {
+        let chats = vec![
+            a_chat("old", Some(1), "idle", None),
+            a_chat("started", None, "working", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 1), ["started"]);
+    }
+
+    #[test]
+    fn a_loop_of_starters_ends() {
+        let chats = vec![
+            a_chat("x", Some(1), "needs", Some("y")),
+            a_chat("y", Some(1), "idle", Some("x")),
+            a_chat("z", Some(9), "idle", None),
+        ];
+
+        assert_eq!(shown(chats, &[], 2), ["x", "y"]);
     }
 }

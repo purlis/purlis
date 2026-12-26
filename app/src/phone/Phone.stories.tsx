@@ -22,6 +22,7 @@ import {
   pinnedNow,
   PHONE_BODIES,
   untilFocused,
+  untilSettled,
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
@@ -31,6 +32,7 @@ import {
   GROUPED,
   GROUPED_TODAY,
   INSTALL,
+  NESTED,
   NOT_WHOLE,
   NOW,
   PUSH,
@@ -964,6 +966,154 @@ export const ChatsAtALargerText = chatsAtTheSize(PHONE_BODIES.larger);
 
 /** The grouped chats at the accessibility text sizes: body 28. */
 export const ChatsAtAnAccessibilityText = chatsAtTheSize(PHONE_BODIES.accessibility);
+
+const FOLDED_TASKS = /^5 tasks under Payment tests/;
+
+/** Unfolds a fold's line by the keyboard, and waits for the row it brings. */
+async function unfold(keys: Keys, line: RegExp, brings: RegExp) {
+  const row = screen.getByRole("row", { name: line });
+  row.focus();
+  await untilFocused(() => row, `the line ${String(line)}`);
+  await keys.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("row", { name: brings })).toBeVisible());
+}
+
+/**
+ * **The row with the keyboard stands in the middle**, and stays: each engine scrolls to a focused row
+ * its own way, or not at all if it was in sight, so where a picture ends would differ run to run.
+ */
+async function inTheMiddle(row: HTMLElement) {
+  let was: number | undefined;
+  await waitFor(async () => {
+    row.scrollIntoView({ block: "center" });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const top = row.getBoundingClientRect().top;
+    const stays = top === was;
+    was = top;
+    if (!stays) throw new Error("still scrolling");
+  });
+}
+
+/**
+ * **A chat's tasks' own tasks fold into one line** (#9915), which counts all that is inside and says how
+ * it stands. Drawn as the tab opens, once the keyboard has unfolded one and folded it again.
+ */
+export const ChatsWithTasksFolded: Story = {
+  args: { shown: NESTED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await expectFingersTargets();
+    const line = canvas.getByRole("row", { name: FOLDED_TASKS });
+    await expect(line).toHaveAccessibleName(
+      "5 tasks under Payment tests, 1 waiting on you, 1 failed, 2 working",
+    );
+    await unfold(userEvent, FOLDED_TASKS, /^Card declines, Task, level 3/);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByRole("row", { name: /^Card declines/ })).toBeNull());
+    expectFocusInSight();
+  },
+};
+
+/** The same tree with every line unfolded by the keyboard, five levels in. */
+const tasksUnfoldedAtTheSize = (body: number): Story => ({
+  args: { shown: NESTED },
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await unfold(userEvent, FOLDED_TASKS, /^Card declines/);
+    await unfold(userEvent, /^2 tasks under Card declines/, /^Retry timing/);
+    await unfold(userEvent, /^1 task under Retry timing/, /^Clock in tests, Task, level 5/);
+    await unfold(userEvent, /^1 task under Address form/, /^Postcode lookup/);
+    await expectFingersTargets();
+    expectReadableAtTwiceTheText(chatRows("Chats"));
+    // Two steps are drawn at the accessibility sizes, and the level is said in words past them.
+    const deepest = within(canvas.getByRole("row", { name: /^Clock in tests/ })).getByText(
+      "Level 5 ·",
+    );
+    if (body === PHONE_BODIES.accessibility) await expect(deepest).toBeVisible();
+    else await expect(deepest).not.toBeVisible();
+    await inTheMiddle(canvas.getByRole("row", { name: /^1 task under Address form/ }));
+    expectFocusInSight();
+  },
+});
+
+/** Every level unfolded at the default text size. */
+export const ChatsWithTasksUnfolded = tasksUnfoldedAtTheSize(PHONE_BODIES.default);
+
+/** Every level unfolded at the accessibility text sizes: two steps, then the level in words. */
+export const ChatsWithTasksAtAnAccessibilityText = tasksUnfoldedAtTheSize(
+  PHONE_BODIES.accessibility,
+);
+
+/** Opens the sheet of an open chat's tasks by the keyboard, which is then on the chat's own row. */
+async function openTasks(keys: Keys, line: RegExp, here: RegExp) {
+  const button = screen.getByRole("button", { name: line });
+  button.focus();
+  await untilFocused(() => button, "the line for the chat's tasks");
+  await keys.keyboard("{Enter}");
+  const sheet = await screen.findByRole("dialog");
+  await untilFocused(
+    () => within(sheet).getByRole("row", { name: here }),
+    "the sheet opens with the keyboard on the chat you are in",
+  );
+  // It rises from under the window's edge, so its rows are out of sight until it has.
+  await untilSettled(sheet.closest('[data-scope="dialog"][data-part="scrim"]') ?? sheet);
+  return sheet;
+}
+
+/**
+ * **An open task says whose it is, and opens the whole tree** (#9915), at the task you are in, unfolded
+ * to it, to its own tasks and to what waits for you. Drawn with the sheet open.
+ */
+const taskSheetAtTheSize = (body: number): Story => ({
+  args: { shown: NESTED },
+  decorators: [atAPhonesTextSize(body)],
+  parameters: { screenshot: "page" },
+  play: async ({ userEvent }) => {
+    // The sheet is the window's width, so the window is a phone's.
+    await inAWindow(414, 874);
+    await toChats(userEvent);
+    await openRow(userEvent, "Chats", /^Payment tests/, "Payment tests");
+    await expectFingersTargets();
+    const sheet = await openTasks(
+      userEvent,
+      /^In Order page · 5 tasks below/,
+      /^Payment tests, Task, level 2/,
+    );
+    await expect(sheet).toHaveAccessibleName("9 tasks in Order page");
+    // The sheet rises before it is all in sight.
+    await waitFor(() => expect(within(sheet).getByText("You are here")).toBeVisible());
+    await expect(within(sheet).getByRole("row", { name: /^Retry timing/ })).toBeVisible();
+    expectFocusInSight();
+  },
+});
+
+/** The sheet at the default text size. */
+export const TasksOfAChat = taskSheetAtTheSize(PHONE_BODIES.default);
+
+/** The sheet at the accessibility text sizes. */
+export const TasksOfAChatAtAnAccessibilityText = taskSheetAtTheSize(PHONE_BODIES.accessibility);
+
+/**
+ * **A press in the sheet switches to that chat** (#9915), in the open one's place: the keyboard is on
+ * its heading, and Back still goes to Chats. Drawn on the task switched to.
+ */
+export const SwitchedToATask: Story = {
+  args: { shown: NESTED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await openRow(userEvent, "Chats", /^Order page/, "Order page");
+    await openTasks(userEvent, /^9 tasks/, /^Order page, Chat/);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await untilFocused(
+      () => screen.getByRole("heading", { level: 2, name: "Payment tests" }),
+      "Payment tests opens with the keyboard on its heading",
+    );
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await expect(canvas.getByRole("button", { name: "Back to Chats" })).toBeVisible();
+  },
+};
 
 /** **Settings is the computer button's**, pushed over the tab it was opened from. Drawn open. */
 export const Settings: Story = {

@@ -7,8 +7,10 @@
    still drawn over it. */
 
 @media (forced-colors: active) {
-  /* A chosen row: the system's pair, and its edge down its start, its shape (#2911). */
-  [data-scope="list"][data-part="root"][data-selected] {
+  /* A chosen row, and the row a finger's list is at: the system's pair, and its edge down its
+     start, its shape (#2911). */
+  [data-scope="list"][data-part="root"][data-selected],
+  [data-scope="list"][data-part="root"][data-size="touch"][aria-current] {
     forced-color-adjust: none;
     color: SelectedItemText;
     background-color: SelectedItem;
