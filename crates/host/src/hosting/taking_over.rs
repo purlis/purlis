@@ -95,6 +95,8 @@ pub(super) struct Begun {
     /// Its hook token.
     pub(super) token: Option<String>,
     pub(super) branch_folder: Option<InItsBranchFolder>,
+    /// What opens its forge route again ([`Beside::keeps_its_route`], #10465).
+    pub(super) route: Option<serde_json::Value>,
 }
 
 /// [`crate::InABranchFolder`], as it is written down.
@@ -608,12 +610,24 @@ impl Hosting {
         let terminal = taken(TERMINAL)?;
         let confined = match left.confinement.take() {
             None => None,
-            Some(confined) => Some(self.confined_again(
-                &started.project_path,
-                confined,
-                taken(HTTP)?,
-                taken(SOCKS)?,
-            )?),
+            Some(mut confined) => {
+                // First, so its proxy starts with where its forge connections go now.
+                let route = self.route_again(started, &left, &mut confined.confine.plan);
+                let (left, confining) = self.confined_again(
+                    &started.project_path,
+                    confined,
+                    taken(HTTP)?,
+                    taken(SOCKS)?,
+                )?;
+                let confining: Arc<dyn Confining> = match route {
+                    None => confining,
+                    Some(held) => Arc::new(HoldingToo {
+                        confining,
+                        _held: vec![held],
+                    }),
+                };
+                Some((left, confining))
+            }
         };
         let stands_as = confined
             .as_ref()
@@ -749,6 +763,57 @@ impl Hosting {
         // It drew before this host watched, so it is asked to draw again.
         running.draw_again();
         Ok(())
+    }
+
+    /// **`started`'s forge route, opened again** (#10465): its door goes in `plan`, and what is
+    /// answered is held with its confinement. One that does not open stays closed: `plan` still
+    /// names the door the last host had, which answers nothing its proxy takes, and its forge
+    /// hosts are still never tunneled to.
+    fn route_again(
+        &self,
+        started: &Started,
+        left: &Left,
+        plan: &mut session::ConfinePlan,
+    ) -> Option<HeldForIt> {
+        let forge = plan.forge.as_mut()?;
+        let not_open = |why: &str| {
+            crate::say(&format!(
+                "the forge route of chat {} of {} stays closed until it is started again: {why}",
+                started.number,
+                started.project_path.display()
+            ));
+        };
+        let (Some(kept), Some(run)) = (&left.begun.route, &started.run) else {
+            not_open("the last host kept nothing to open it by");
+            return None;
+        };
+        // Only the window that started it over a link names itself again as it comes back.
+        let opens = match &left.opened_by {
+            OpenedBy::Relayed(Some(window)) => {
+                tokio::runtime::Handle::try_current().ok().map(|runtime| {
+                    let links = self.links_to_window(Some(window.clone()), None);
+                    forge_opens(links, run.clone(), runtime)
+                })
+            }
+            _ => None,
+        };
+        let (held, opened) = self.inner.compose.opens_its_route_again(RouteAgain {
+            project: &started.project,
+            project_path: &started.project_path,
+            chat: &started.program,
+            run,
+            opens,
+            kept,
+        });
+        match opened {
+            Ok(RouteDoor { door, handoff }) => {
+                forge.door = door.ip();
+                forge.port = door.port();
+                forge.handoff = handoff;
+            }
+            Err(why) => not_open(&why),
+        }
+        held
     }
 
     /// `left`'s confinement, standing again on the listeners it had, with every host allowed

@@ -232,6 +232,9 @@ pub const FETCH_WITH_CLI: &str = "net.git-fetch-with-cli";
 /// The variable cargo reads that setting from.
 const FETCH_WITH_CLI_ENV: &str = "CARGO_NET_GIT_FETCH_WITH_CLI";
 
+/// The variable `glab` reads the chat's copy of its CA from.
+pub const GLAB_CA_ENV: &str = "GLAB_CA_CERT";
+
 /// The name of the chat's copy of its CA, in its wire folder.
 pub const CA_COPY: &str = "ca.pem";
 
@@ -609,6 +612,74 @@ pub fn route_root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
     )
 }
 
+/// The file in a run's folder that says which process holds it, where that is not the one its name
+/// says made it (#10465): a host that took its chat over from the one before.
+const HELD_BY: &str = "held-by";
+
+/// Notes that this process holds the run's folder at `folder` from now on, so no sweep takes it for
+/// a gone one's ([`held_by_a_running`]).
+pub fn note_held(folder: &Path) -> io::Result<()> {
+    let at = folder.join(HELD_BY);
+    // Made new each time: never written through a link.
+    match std::fs::remove_file(&at) {
+        Err(why) if why.kind() != io::ErrorKind::NotFound => return Err(why),
+        _ => {}
+    }
+    write_new(&at, &std::process::id().to_string(), 0o600)
+}
+
+/// Whether [`note_held`] noted a process that `may_run` on `folder`.
+pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool) -> bool {
+    std::fs::read_to_string(folder.join(HELD_BY))
+        .ok()
+        .and_then(|pid| pid.trim().parse().ok())
+        .is_some_and(|pid| pid == std::process::id() || may_run(pid))
+}
+
+/// The pid a run's folder in the forge route's root ([`route_root`]) says made it, where `name` is
+/// one purlis gives such a folder: `<pid>-<8 hex>`.
+pub fn pid_of_route_folder(name: &str) -> Option<u32> {
+    let (pid, id) = name.split_once('-')?;
+    let is_id = id.len() == 8
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !is_id || pid.is_empty() || !pid.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    pid.parse().ok()
+}
+
+/// **Removes the runs' folders in `root` that a process gone since made and none running holds**: a
+/// real directory (never a link, never followed) owned by this user, named as
+/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone.
+#[cfg(unix)]
+pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
+    use std::os::unix::fs::MetadataExt;
+    let mine = purlis_same_user::Uid::effective().as_raw();
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let Some(pid) = pid_of_route_folder(&name) else {
+            continue;
+        };
+        let path = entry.path();
+        if pid == std::process::id() || may_run(pid) || held_by_a_running(&path, may_run) {
+            continue;
+        }
+        let Ok(found) = std::fs::symlink_metadata(&path) else {
+            continue;
+        };
+        if found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine {
+            let _ = std::fs::remove_dir_all(&path);
+        }
+    }
+}
+
 /// **Where the forge repos' object caches are kept on `machine`** (ADR 0128, amended 2026-11-24):
 /// `object-cache` in purlis's data home, which a reboot does not clear. Held out of every chat by
 /// the sandbox, reading and writing ([`crate::sandbox`]), under every spelling of the data home.
@@ -618,6 +689,11 @@ pub fn object_cache_root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
 
 /// The folder of [`object_cache_root`], in a data home.
 pub const OBJECT_CACHE_DIR: &str = "object-cache";
+
+/// Whether `name` is one [`compose`] gives a chat's wire folder.
+pub fn is_a_wire_folder(name: &str) -> bool {
+    crate::sandbox::tunnel::route_maker(name).is_some()
+}
 
 /// **Composes and writes** the wiring for `route`, in a folder made new inside the project's
 /// [`wire_folder`], which must be a folder of its own with no link on the way to it from `root`
@@ -708,7 +784,7 @@ pub fn compose_at(route: &Route, folder: &Path) -> io::Result<Wiring> {
         ("GH_TOKEN".to_owned(), sentinel.to_owned()),
         ("GH_ENTERPRISE_TOKEN".to_owned(), sentinel.to_owned()),
         ("GITLAB_TOKEN".to_owned(), sentinel.to_owned()),
-        ("GLAB_CA_CERT".to_owned(), ca.to_owned()),
+        (GLAB_CA_ENV.to_owned(), ca.to_owned()),
         ("HTTPS_PROXY".to_owned(), route.egress_url.clone()),
         ("https_proxy".to_owned(), route.egress_url.clone()),
         (FETCH_WITH_CLI_ENV.to_owned(), "true".to_owned()),

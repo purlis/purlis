@@ -844,6 +844,18 @@ impl ForgeProxy {
     /// Whatever it enrols, the pin is read on every request and connection all the same, so a pin
     /// set later reaches the chat at once.
     pub fn enrol(&self, chat: &ChatId, repos: Vec<AllowedRepo>) -> Sentinel {
+        self.policed(chat, repos);
+        self.sentinels.issue(chat)
+    }
+
+    /// [`Self::enrol`], for a chat that runs on from the host before this one with `sentinel` in
+    /// its environment (#10465).
+    pub fn enrol_again(&self, chat: &ChatId, repos: Vec<AllowedRepo>, sentinel: Sentinel) {
+        self.policed(chat, repos);
+        self.sentinels.issue_again(chat, sentinel);
+    }
+
+    fn policed(&self, chat: &ChatId, repos: Vec<AllowedRepo>) {
         // A chat enrolled again after it ended has its refused writes listed afresh (#9411).
         self.audit.chat_started(chat);
         let mut policy = ChatPolicy::new(repos);
@@ -878,7 +890,6 @@ impl ForgeProxy {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(chat.clone(), Arc::new(policy));
-        self.sentinels.issue(chat)
     }
 
     /// How long a chat that guessed wrong ten times in a row is locked out. A minute by default

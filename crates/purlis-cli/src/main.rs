@@ -1652,6 +1652,33 @@ impl purlis_host::Compose for Composes {
             purlis_core::sandbox::Os::this(),
         )
     }
+
+    /// The forge route of a chat the host before this one left, opened by the core (#10465).
+    fn opens_its_route_again(
+        &self,
+        again: purlis_host::RouteAgain<'_>,
+    ) -> (
+        Option<purlis_host::HeldForIt>,
+        Result<purlis_host::RouteDoor, String>,
+    ) {
+        let (held, opened) = purlis_core::forge::reopened::open_here(
+            (again.project, again.project_path),
+            (again.chat, again.run),
+            again.opens,
+            again.kept,
+        );
+        (
+            held.map(|held| Box::new(held) as purlis_host::HeldForIt),
+            opened.map(|opened| purlis_host::RouteDoor {
+                door: opened.door,
+                handoff: opened.handoff.expose().to_owned(),
+            }),
+        )
+    }
+
+    fn sweeps_routes(&self, projects: &[&std::path::Path]) {
+        purlis_core::forge::reopened::sweep_here(projects);
+    }
 }
 
 /// **What the core's composition asks of `purlis serve`'s host**: each of its calls is the
@@ -1704,6 +1731,11 @@ impl purlis_core::hoststart::Beside for ToTheHost<'_> {
     /// Its doors, held with its confinement (#8734).
     fn hold(&self, held: Box<dyn std::any::Any + Send + Sync>) {
         self.host.hold(held);
+    }
+
+    /// What opens its forge route again, kept with it for the next host (#10465).
+    fn keeps_its_route(&self, kept: serde_json::Value) {
+        self.host.keeps_its_route(kept);
     }
 }
 

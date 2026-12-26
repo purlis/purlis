@@ -1,0 +1,381 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **A chat that outlived its host reaches the forge again as it did, or not at all** (#10465): the
+//! next host opens its route behind the socket, the sentinel and the certificate file the chat
+//! holds, for no more repos than it had, and leaves no folder of it once the chat has ended.
+
+use std::io::{Read, Write};
+use std::os::unix::net::{UnixListener, UnixStream};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, mpsc};
+use std::time::Duration;
+
+use purlis_core::forge::hostroute::credential::{self, Given, HostRepo, Token};
+use purlis_core::forge::hostroute::route::{HostRoute, Run};
+use purlis_core::forge::proxy::listener::{ForwardAll, Wiring};
+use purlis_core::forge::reopened::{self, Again, Held, Kept, Reopened};
+use purlis_core::forgewire::{self, ExposeSecret as _, Inputs};
+use purlis_session_protocol::forge::{Door, Forwarded, Opens};
+
+use crate::support::forge_listener::{Answer, Fake};
+
+const PROJECT: &str = "01JGFJJZ000000000000000000";
+const EGRESS: &str = "http://127.0.0.1:50811";
+
+/// Of a fine-grained token's shape, and worth nothing.
+fn token() -> String {
+    format!("{}{}", "github_pat_", "a".repeat(82))
+}
+
+/// This machine, and the folders both hosts keep there.
+struct Machine {
+    _dir: tempfile::TempDir,
+    config: PathBuf,
+    project: PathBuf,
+    routes: PathBuf,
+    forge: Arc<Fake>,
+}
+
+/// What a chat holds for as long as it runs, whichever host holds it.
+struct Chat {
+    socket: PathBuf,
+    sentinel: String,
+    ca: PathBuf,
+    kept: serde_json::Value,
+}
+
+impl Machine {
+    fn new() -> Self {
+        // Short: a unix socket's path is.
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let [config, project] = ["config", "project"].map(|name| {
+            let at = root.join(name);
+            std::fs::create_dir_all(&at).unwrap();
+            at
+        });
+        Self {
+            _dir: dir,
+            config,
+            project,
+            routes: root.join("routes"),
+            forge: Arc::default(),
+        }
+    }
+
+    /// Its credential for the project names `repos` from now on.
+    fn holds_a_credential_for(&self, repos: &[&str]) {
+        let repos = repos.iter().zip(7..).map(|(path, repo_id)| HostRepo {
+            path: (*path).to_owned(),
+            repo_id,
+            default_branch: "main".to_owned(),
+            node_id: None,
+        });
+        let given = Given {
+            project: PROJECT.to_owned(),
+            kind: "github".to_owned(),
+            host: "github.com".to_owned(),
+            token: Token::new(token()),
+            repos: repos.collect(),
+        };
+        credential::set(&self.config, given).unwrap();
+    }
+
+    /// A chat on this machine's own route, whose host is then killed: the route's folder and its
+    /// dead socket stay, and nothing answers.
+    fn a_chat_on_its_own_route(&self) -> Chat {
+        let run = Run {
+            config_root: &self.config,
+            project: PROJECT,
+            root: &self.project,
+            chat: "a-chat",
+            run: "a-run",
+            desktop: None,
+            exe: "/usr/bin/purlis".into(),
+            routes: &self.routes,
+        };
+        let (route, inputs) = HostRoute::open_with(run, Arc::new(ForwardAll), |wiring| wiring)
+            .unwrap()
+            .unwrap();
+        let kept = Kept::of_host(&route, &inputs, None);
+        self.its_host_is_killed(&inputs, kept, route)
+    }
+
+    /// A chat on its desktop's route, whose host is then killed.
+    fn a_chat_on_its_desktops_route(&self, forwarded: &Forwarded) -> Chat {
+        let (doors, inputs) = purlis_core::forge::forwarding::route_for(
+            forwarded,
+            no_window(),
+            &self.routes,
+            "/usr/bin/purlis".into(),
+        )
+        .unwrap();
+        let kept = Kept::of_desktop(forwarded, &inputs);
+        self.its_host_is_killed(&inputs, kept, doors)
+    }
+
+    fn its_host_is_killed<T>(&self, inputs: &Inputs, kept: Kept, route: T) -> Chat {
+        let wiring = forgewire::compose(&inputs.route(EGRESS.to_owned()), &self.project).unwrap();
+        let ca = wiring
+            .env
+            .iter()
+            .find(|(name, _)| name == "GLAB_CA_CERT")
+            .map(|(_, at)| PathBuf::from(at))
+            .unwrap();
+        let kept = kept.wired_by(&wiring.env).to_value().unwrap();
+        // A killed host removes nothing: its folder is put back as it was, with a socket nobody
+        // answers on.
+        let dir = inputs.gh_socket.parent().unwrap().to_path_buf();
+        drop(route);
+        assert!(!dir.exists());
+        std::fs::create_dir(&dir).unwrap();
+        private(&dir);
+        drop(UnixListener::bind(&inputs.gh_socket).unwrap());
+        Chat {
+            socket: inputs.gh_socket.clone(),
+            sentinel: inputs.sentinel.expose_secret().to_owned(),
+            ca,
+            kept,
+        }
+    }
+
+    /// The next host takes `chat` back, with `opens` toward its window.
+    fn takes_back(&self, chat: &Chat, opens: Option<Opens>) -> (Held, Result<Reopened, String>) {
+        let again = Again {
+            config_root: Some(&self.config),
+            project: PROJECT,
+            root: &self.project,
+            chat: "a-chat",
+            run: "a-run",
+            opens,
+            exe: "/usr/bin/purlis".into(),
+            routes: &self.routes,
+        };
+        let forge = self.forge.clone();
+        reopened::open_with(
+            again,
+            &chat.kept,
+            Some(Arc::new(ForwardAll)),
+            move |wiring| Wiring {
+                upstream: forge,
+                ..wiring
+            },
+        )
+    }
+
+    /// How many folders of routes are left, the runs' and the chats' wiring.
+    fn folders(&self) -> usize {
+        [&self.routes, &forgewire::wire_folder(&self.project)]
+            .into_iter()
+            .map(|at| std::fs::read_dir(at).map_or(0, Iterator::count))
+            .sum()
+    }
+}
+
+fn private(dir: &Path) {
+    use std::os::unix::fs::PermissionsExt as _;
+    std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700)).unwrap();
+}
+
+fn no_window() -> Opens {
+    Arc::new(|_| Err(std::io::Error::other("the link has ended")))
+}
+
+fn a_desktops_route() -> Forwarded {
+    Forwarded {
+        sentinel: format!("purlis-sentinel-{}", "b".repeat(64)),
+        ca: "-----BEGIN CERTIFICATE-----\nthe desktop's\n-----END CERTIFICATE-----\n".to_owned(),
+        hosts: vec!["github.com".to_owned()],
+        repos: Vec::new(),
+    }
+}
+
+/// What the chat's `gh` is answered on the socket it has always had.
+fn asked(chat: &Chat, target: &str) -> String {
+    let mut gh = UnixStream::connect(&chat.socket).unwrap();
+    gh.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+    write!(
+        gh,
+        "GET {target} HTTP/1.1\r\nHost: api.github.localhost\r\nAuthorization: token {}\r\n\
+         Connection: close\r\n\r\n",
+        chat.sentinel
+    )
+    .unwrap();
+    let mut answer = String::new();
+    gh.read_to_string(&mut answer).unwrap();
+    answer
+}
+
+#[test]
+fn on_the_hosts_own_token_it_reaches_the_forge_by_what_it_holds_already() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let chat = machine.a_chat_on_its_own_route();
+    let trusted = std::fs::read_to_string(&chat.ca).unwrap();
+    machine.forge.answer(Answer::ok("[]"));
+
+    let (held, opened) = machine.takes_back(&chat, None);
+    let opened = opened.map(|opened| opened.door).unwrap();
+
+    assert!(opened.ip().is_loopback());
+    let answer = asked(&chat, "/repos/acme/app/pulls");
+    assert!(answer.starts_with("HTTP/1.1 200"), "{answer}");
+    let now = std::fs::read_to_string(&chat.ca).unwrap();
+    assert!(now.starts_with("-----BEGIN CERTIFICATE-----"), "{now}");
+    assert_ne!(
+        now, trusted,
+        "the last host's authority went with its key, and the chat trusts the new one"
+    );
+
+    drop(held);
+    assert!(UnixStream::connect(&chat.socket).is_err());
+    assert_eq!(machine.folders(), 0, "none is left once its chat has ended");
+}
+
+/// Its credential may have been given again meanwhile, for other repos.
+#[test]
+fn on_the_hosts_own_token_it_reaches_no_repo_it_did_not_have() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let chat = machine.a_chat_on_its_own_route();
+    machine.holds_a_credential_for(&["acme/app", "acme/other"]);
+
+    let (_held, opened) = machine.takes_back(&chat, None);
+    assert!(opened.is_ok());
+
+    let answer = asked(&chat, "/repos/acme/other/pulls");
+    assert!(answer.starts_with("HTTP/1.1 403"), "{answer}");
+    assert!(machine.forge.requests().is_empty());
+}
+
+/// Not even the desktop's, which a chat started now would have instead.
+#[test]
+fn with_its_credential_gone_it_has_no_route_and_no_other_in_its_place() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let chat = machine.a_chat_on_its_own_route();
+    credential::revoke_all(&machine.config).unwrap();
+    let (tell, told) = mpsc::channel::<Door>();
+    let window: Opens = Arc::new(move |door| {
+        let _ = tell.send(door);
+        Err(std::io::Error::other("not asked for"))
+    });
+
+    let (held, opened) = machine.takes_back(&chat, Some(window));
+
+    assert!(opened.is_err());
+    assert!(UnixStream::connect(&chat.socket).is_err());
+    assert!(told.try_recv().is_err(), "the desktop is not asked");
+    drop(held);
+    assert_eq!(machine.folders(), 0);
+}
+
+#[test]
+fn over_the_link_its_connections_reach_its_window_as_before() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let chat = machine.a_chat_on_its_desktops_route(&a_desktops_route());
+    let trusted = std::fs::read_to_string(&chat.ca).unwrap();
+    let (tell, told) = mpsc::channel();
+    let window: Opens = Arc::new(move |door| {
+        let (near, far) = UnixStream::pair()?;
+        let _ = tell.send((door, far));
+        Ok(near)
+    });
+
+    let (held, opened) = machine.takes_back(&chat, Some(window));
+    assert!(opened.is_ok());
+
+    let mut gh = UnixStream::connect(&chat.socket).unwrap();
+    gh.write_all(b"GET /user HTTP/1.1\r\n\r\n").unwrap();
+    let (door, mut far) = told.recv_timeout(Duration::from_secs(5)).unwrap();
+    assert_eq!(door, Door::Plain);
+    let mut request = [0; 14];
+    far.read_exact(&mut request).unwrap();
+    assert_eq!(&request, b"GET /user HTTP");
+    assert_eq!(std::fs::read_to_string(&chat.ca).unwrap(), trusted);
+
+    drop((gh, far, held));
+    assert_eq!(machine.folders(), 0);
+}
+
+/// The host's own token is there, and is not what the chat was given.
+#[test]
+fn a_desktops_route_no_window_can_carry_stays_closed() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    machine.holds_a_credential_for(&["acme/app"]);
+    let chat = machine.a_chat_on_its_desktops_route(&a_desktops_route());
+
+    let (held, opened) = machine.takes_back(&chat, None);
+
+    assert!(opened.is_err());
+    assert!(UnixStream::connect(&chat.socket).is_err());
+    drop(held);
+    assert_eq!(machine.folders(), 0);
+}
+
+/// What is kept is sealed, and still names only what purlis makes in the places it makes it.
+#[test]
+fn what_is_kept_removes_no_folder_that_is_not_a_routes() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let mine = machine.project.join("1234-0a0b0c0d");
+    std::fs::create_dir(&mine).unwrap();
+    std::fs::create_dir_all(&machine.routes).unwrap();
+    let linked = machine.routes.join("1234-0a0b0c0d");
+    std::os::unix::fs::symlink(&mine, &linked).unwrap();
+    let notes = machine.routes.join("notes");
+    std::fs::create_dir(&notes).unwrap();
+
+    for dir in [&mine, &linked, &notes] {
+        let chat = Chat {
+            socket: dir.join("gh.sock"),
+            sentinel: String::new(),
+            ca: PathBuf::new(),
+            kept: serde_json::json!({
+                "by": env!("CARGO_PKG_VERSION"),
+                "dir": dir,
+                "socket": dir.join("gh.sock"),
+                "wire": null,
+                "route": {"Desktop": a_desktops_route()},
+            }),
+        };
+        let (held, opened) = machine.takes_back(&chat, Some(no_window()));
+        assert!(opened.is_err(), "{}", dir.display());
+        drop(held);
+        assert!(dir.exists(), "{} was removed", dir.display());
+    }
+}
+
+#[test]
+fn what_an_ended_chats_route_left_is_swept_and_a_held_ones_is_not() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let wires = forgewire::wire_folder(&machine.project);
+    // A process that has ended made each of them, as a host before this one did.
+    let mut gone = purlis_core::forklock::spawn(&mut std::process::Command::new("true")).unwrap();
+    let pid = gone.id();
+    gone.wait().unwrap();
+    let [left, held] = ["0a0b0c0d", "0e0f0a0b"].map(|id| {
+        [
+            machine.routes.join(format!("{pid}-{id}")),
+            wires.join(format!("chat-{pid}-{id}")),
+        ]
+    });
+    for at in left.iter().chain(&held) {
+        std::fs::create_dir_all(at).unwrap();
+    }
+    for at in &held {
+        forgewire::note_held(at).unwrap();
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project]);
+
+    assert!(left.iter().all(|at| !at.exists()), "{left:?}");
+    assert!(held.iter().all(|at| at.exists()), "{held:?}");
+}

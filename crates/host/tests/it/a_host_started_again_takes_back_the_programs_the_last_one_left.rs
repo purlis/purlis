@@ -22,13 +22,14 @@ use std::time::{Duration, Instant};
 use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
-    Channel, Compose, Ended, HandOn, Hear, Hosting, Record, RunsOn, Started, ToCompose,
+    Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
+    RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
 use purlis_session_protocol::session::{
-    self, Beside, Client, Command, Confine, ConfinePlan, Exit, HeldProgram, Launch, ProgramKind,
-    ProgramNote, ReachChange, Reporting, StartProgram,
+    self, Beside, Client, Command, Confine, ConfinePlan, Exit, ForgeEgress, HeldProgram, Launch,
+    ProgramKind, ProgramNote, ReachChange, Reporting, StartProgram,
 };
 use purlis_terminal::session::Spec;
 use serde_json::json;
@@ -117,7 +118,16 @@ impl Keep for Store {
     }
 }
 
-struct Echo;
+/// Composes each start, and opens the routes of the chats a host takes back as a test says.
+#[derive(Clone, Default)]
+struct Echo {
+    /// Where a route opened again is, or why none opens.
+    opens: Arc<Mutex<Option<Result<std::net::SocketAddr, String>>>>,
+    /// What it was asked, in order.
+    asked: Arc<Mutex<Vec<String>>>,
+    /// Whether what it had held for a route opened again is held still.
+    held: Arc<AtomicBool>,
+}
 
 /// The run of a chat this host composes with a confinement, and with something held beside it, as
 /// a chat's forge route is.
@@ -127,9 +137,63 @@ impl Compose for Echo {
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
         if starting.start.run.as_deref() == Some(HOLDING) {
             starting.beside.hold(Box::new("its forge route"));
-            starting.beside.confine(&a_plan())?;
+            let route = serde_json::json!({"sentinel": "its own"});
+            starting.beside.keeps_its_route(route);
+            starting.beside.confine(&ConfinePlan {
+                forge: Some(a_forge()),
+                ..a_plan()
+            })?;
         }
         Ok(Spec::new("/bin/echo", starting.size))
+    }
+
+    fn opens_its_route_again(
+        &self,
+        again: RouteAgain<'_>,
+    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+        self.asked.lock().unwrap().push(format!(
+            "{} in {} by {}",
+            again.run, again.project, again.kept
+        ));
+        self.held.store(true, Ordering::SeqCst);
+        let held = LetsGo(Arc::clone(&self.held));
+        let opened = self.opens.lock().unwrap().clone();
+        let opened = opened.unwrap_or_else(|| Err("none opens".into()));
+        (
+            Some(Box::new(held)),
+            opened.map(|door| RouteDoor {
+                door,
+                handoff: "its new secret".into(),
+            }),
+        )
+    }
+
+    fn sweeps_routes(&self, projects: &[&Path]) {
+        let held = self.held.load(Ordering::SeqCst);
+        self.asked
+            .lock()
+            .unwrap()
+            .push(format!("sweeps {}, held {held}", projects.len()));
+    }
+}
+
+/// Says it is held no more as it is dropped.
+struct LetsGo(Arc<AtomicBool>);
+
+impl Drop for LetsGo {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::SeqCst);
+    }
+}
+
+/// Where the proxy of a chat with a route hands its forge connections, as its first host opened it.
+fn a_forge() -> ForgeEgress {
+    ForgeEgress {
+        denied: vec!["github.com".into(), "uploads.github.com".into()],
+        door: [127, 0, 0, 1].into(),
+        port: 4001,
+        hosts: vec!["github.com".into()],
+        handoff: "its first secret".into(),
     }
 }
 
@@ -257,6 +321,7 @@ struct Host {
     hosting: Hosting,
     runs: StandIns,
     confines: StandInConfines,
+    routes: Echo,
     hooks: Hooks,
     told: Told,
     restarting: Arc<AtomicBool>,
@@ -282,11 +347,12 @@ impl Service {
     fn host(&self) -> Host {
         let (runs, confines) = (StandIns::with_processes(), StandInConfines::default());
         let (hooks, told) = (Hooks::default(), Told::default());
+        let routes = Echo::default();
         let restarting = Arc::new(AtomicBool::new(false));
         let says = Arc::clone(&restarting);
         let hosting = Hosting::kept(
             self.folder.path(),
-            Echo,
+            routes.clone(),
             runs.clone(),
             hooks.clone(),
             confines.clone(),
@@ -301,6 +367,7 @@ impl Service {
             hosting,
             runs,
             confines,
+            routes,
             hooks,
             told,
             restarting,
@@ -869,6 +936,63 @@ async fn a_chat_with_a_forge_route_runs_on() {
 
     let now = the_only_program(&service.window(&next).await).await;
     assert_eq!((now.process, now.confined), (was.process, was.confined));
+}
+
+/// #10465: its route is opened before its confinement stands again, so not one connection of its
+/// proxy's goes to where the last host's door was. Only the door and its secret are new: what is
+/// never tunneled to, and what is handed over, are as they were, whether it opens or not.
+#[tokio::test]
+async fn a_forge_route_is_opened_again_or_stays_closed_and_goes_with_its_chat() {
+    let again = ForgeEgress {
+        port: 4002,
+        handoff: "its new secret".into(),
+        ..a_forge()
+    };
+    let door = std::net::SocketAddr::from(([127, 0, 0, 1], 4002));
+    let refused = "this machine holds no credential for its repositories now";
+    for (opens, stands) in [(Ok(door), again), (Err(refused.to_owned()), a_forge())] {
+        let service = Service::new();
+        let last = service.host();
+        let window = service.window(&last).await;
+        let program = window.start_program(a_chat(HOLDING)).await.unwrap();
+
+        let next = service.host();
+        *next.routes.opens.lock().unwrap() = Some(opens);
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+        assert_eq!(next.confines.seen()[0].confine.plan.forge, Some(stands));
+        let asked = format!("{HOLDING} in {PROJECT} by {{\"sentinel\":\"its own\"}}");
+        assert_eq!(
+            *next.routes.asked.lock().unwrap(),
+            [asked, "sweeps 1, held true".to_owned()],
+            "what is left is removed once it holds what is its own"
+        );
+
+        service.window(&next).await.close(&program).await.unwrap();
+        until("its folders are let go of", || {
+            !next.routes.held.load(Ordering::SeqCst)
+        })
+        .await;
+    }
+}
+
+/// The other way round: a chat whose confinement will not stand again keeps no route either.
+#[tokio::test]
+async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
+    let service = Service::new();
+    let last = service.host();
+    let window = service.window(&last).await;
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+
+    let next = service.host();
+    next.confines.refuse("its folder is a link now");
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    // Opened first, and gone again by the time what ended chats left is swept.
+    let asked = next.routes.asked.lock().unwrap().clone();
+    assert_eq!(asked.len(), 2, "{asked:?}");
+    assert!(asked[0].contains("its own"), "{asked:?}");
+    assert_eq!(asked[1], "sweeps 1, held false");
 }
 
 /// #10464: what its project's channel holds of a chat is the next host's channel's too, but only of

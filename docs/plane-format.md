@@ -6545,6 +6545,10 @@ set = { PURLIS_HARNESS = "codex" }
 - **Tier:** Machine, device-bound, rebuildable — written again for every chat whose forge calls
   go through purlis's forge proxy, as it starts. **A folder a killed app left behind** is removed
   as the project opens, as the ssh route's is (`tunnel::sweep_routes`, #1708).
+  **A runner's host that takes over a chat the last one left** (#10465; ADR 0068 as amended
+  2026-12-26) adds `held-by`, its own pid in decimal, `0600`: a sweep leaves a folder that a running
+  process made or holds. That host writes the chat's copy of its certificate, `ca.pem`, again in
+  place, and removes the folder as the chat ends.
 - **Written by:** `crates/purlis-core/src/forgewire.rs` (`compose`), where the `forge-wiring`
   feature is on, which it is by default (ADR 0128 D3c, "One login", slices B and K). **Under the app's state,
   which every chat is denied writing**, never in the chat's own temporary folder: `bin/` goes
@@ -9100,6 +9104,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   restart is another run, with a folder of its own. At the app's next start, only the folders of
   an app that is gone (`kill(pid, 0)` says no such process; a pid this process may not signal, or cannot see, counts as running) are removed, never a link's target and never a
   name this does not make. **purlis only.**
+  **On a runner whose chats outlive a restart of their host** (#10465; ADR 0068 as amended
+  2026-12-26), the next host opens the route again in the same folder and adds `held-by`, its own
+  pid in decimal, `0600`. The app and the host remove only a folder that no running process made or
+  holds.
 - **Tier:** Machine, device-bound, transient — it lasts as long as the run; the app sweeps it.
 - **Written by:** `forgeroute::ForgeRoutes::start_scoped`, which `ForgeRoutes::guard` and a
   runner's forward start a route through, makes the folder, and the route's end removes it

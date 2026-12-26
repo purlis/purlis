@@ -45,6 +45,14 @@ impl Sentinel {
         ))
     }
 
+    /// One a chat holds already, as the host before this one kept it (#10465): `None` for what this
+    /// never made.
+    pub fn held(value: &str) -> Option<Self> {
+        let hex = value.strip_prefix(Self::PREFIX)?;
+        let random = hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit());
+        random.then(|| Self(value.to_owned()))
+    }
+
     /// The value the chat's environment is given.
     pub fn expose(&self) -> &str {
         &self.0
@@ -93,18 +101,24 @@ impl SentinelRegistry {
     /// A new sentinel for `chat`; the one it had stops working.
     pub fn issue(&self, chat: &ChatId) -> Sentinel {
         let sentinel = Sentinel::random();
+        self.issue_again(chat, sentinel.clone());
+        sentinel
+    }
+
+    /// `sentinel` for `chat`, which holds it already from the host before this one (#10465): any
+    /// other it had here stops working.
+    pub fn issue_again(&self, chat: &ChatId, sentinel: Sentinel) {
         self.by_chat
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .insert(
                 chat.clone(),
                 Entry {
-                    sentinel: sentinel.clone(),
+                    sentinel,
                     misses: 0,
                     locked_at: None,
                 },
             );
-        sentinel
     }
 
     /// `chat`'s sentinel stops working.

@@ -32,10 +32,10 @@ use crate::enforcement::Family;
 use crate::forge::Kind;
 use crate::forge::confirmed::address_of;
 use crate::forge::createdbranches::{self, Via};
-use crate::forge::forwarding::private_run_dir;
+use crate::forge::forwarding::{gone, private_run_dir};
 use crate::forge::pin::{PolicyPin, pinned_forge};
 use crate::forge::proxy::listener::{Desk, PushGate, RunRoute, Wiring};
-use crate::forge::proxy::{AllowedRepo, ChatId, ForgeProxy, ForgeRepoId};
+use crate::forge::proxy::{AllowedRepo, ChatId, ForgeProxy, ForgeRepoId, Sentinel};
 use crate::forge::runobjects::{ForgeLookup, RunObjects, Shared};
 use crate::forge::runprotection::RunProtection;
 use crate::forgewire::{self, Inputs, SecretString};
@@ -68,6 +68,35 @@ pub struct HostRoute {
     proxy: Arc<ForgeProxy>,
     run: ChatId,
     dir: PathBuf,
+    repos: Vec<Had>,
+}
+
+/// A repo a route serves, by where it is on its forge.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Had {
+    host: String,
+    port: u16,
+    path: String,
+}
+
+impl Had {
+    fn of(repo: &AllowedRepo) -> Self {
+        Self {
+            host: repo.host().to_owned(),
+            port: repo.port(),
+            path: repo.path().to_owned(),
+        }
+    }
+}
+
+/// What a chat has of the route the host before this one opened for it (#10465).
+pub struct Was {
+    /// Its folder, this process's now, and `gh`'s socket in it.
+    pub dir: PathBuf,
+    pub socket: PathBuf,
+    /// The sentinel in its environment.
+    pub sentinel: String,
+    pub repos: Vec<Had>,
 }
 
 impl Drop for HostRoute {
@@ -94,13 +123,42 @@ impl HostRoute {
 
     /// [`Self::open`], with the push gate given and its wiring changed: a test's forge.
     pub fn open_with(
+        run: Run<'_>,
+        gate: Arc<dyn PushGate>,
+        rewired: impl FnOnce(Wiring) -> Wiring,
+    ) -> Result<Option<(Self, Inputs)>, String> {
+        Self::made(run, gate, rewired, None)
+    }
+
+    /// **The route of a run whose chat outlived the host that opened it** (#10465), open again
+    /// where the chat has it: for the repos it had that the credential names now, and for none
+    /// other. `None` where that is none.
+    pub fn open_again_with(
+        run: Run<'_>,
+        was: Was,
+        gate: Arc<dyn PushGate>,
+        rewired: impl FnOnce(Wiring) -> Wiring,
+    ) -> Result<Option<(Self, Inputs)>, String> {
+        Self::made(run, gate, rewired, Some(was))
+    }
+
+    /// The repos it serves.
+    pub fn repos(&self) -> &[Had] {
+        &self.repos
+    }
+
+    fn made(
         mut run: Run<'_>,
         gate: Arc<dyn PushGate>,
         rewired: impl FnOnce(Wiring) -> Wiring,
+        was: Option<Was>,
     ) -> Result<Option<(Self, Inputs)>, String> {
         let pin = Arc::new(PolicyPin::of(run.root));
         let held = credential::status_of(run.config_root, run.project)?;
         let mut repos = allowed(&held, run.root);
+        if let Some(was) = &was {
+            repos.retain(|repo| was.repos.contains(&Had::of(repo)));
+        }
         // No repo on a forge an administrator pinned, as on the desktop.
         repos.retain(|repo| pinned_forge(pin.as_ref(), repo.host(), repo.port()).is_none());
         if repos.is_empty() {
@@ -121,23 +179,45 @@ impl HostRoute {
         gate.warm();
         let id = ChatId::new(run.run);
         let proxy = Arc::new(proxy(&run, &id, &repos).with_pin(pin));
-        let sentinel = proxy.enrol(&id, repos.clone());
+        let sentinel = match &was {
+            None => proxy.enrol(&id, repos.clone()),
+            Some(was) => {
+                let sentinel = Sentinel::held(&was.sentinel)
+                    .ok_or("what the chat proves itself with was not kept whole")?;
+                proxy.enrol_again(&id, repos.clone(), sentinel.clone());
+                sentinel
+            }
+        };
         let handoff = Secret::random().map_err(|why| why.to_string())?;
         let mut wiring = Wiring::new(id.clone(), proxy.clone(), gate, handoff.clone());
         wiring.desk = desk;
         let failed = |why: std::io::Error| format!("the chat's forge route did not open: {why}");
         purlis_same_user::private_directory(run.routes).map_err(failed)?;
-        let dir = private_run_dir(run.routes).map_err(failed)?;
+        let dir = match &was {
+            None => private_run_dir(run.routes).map_err(failed)?,
+            Some(was) => was.dir.clone(),
+        };
         // From here its drop takes back all it made.
         let mut route = Self {
             doors: None,
             proxy,
             run: id,
             dir,
+            repos: repos.iter().map(Had::of).collect(),
         };
         let doors = RunRoute::open(rewired(wiring), &route.dir).map_err(failed)?;
+        let gh_socket = match was {
+            None => doors.socket.clone(),
+            // The chat's `gh` knows its socket by this path alone, so the new one has it too: a
+            // second name for one socket, both in the run's private folder.
+            Some(was) => {
+                gone(&was.socket).map_err(failed)?;
+                std::fs::hard_link(&doors.socket, &was.socket).map_err(failed)?;
+                was.socket
+            }
+        };
         let inputs = Inputs {
-            gh_socket: doors.socket.clone(),
+            gh_socket,
             ca_cert: doors.ca_cert.clone(),
             sentinel: SecretString::from(sentinel.expose().to_owned()),
             helper_exe: run.exe,
