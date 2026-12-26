@@ -272,7 +272,7 @@ pub fn free_ended(
     from: usize,
     most: usize,
 ) -> io::Result<Swept> {
-    let text = match std::fs::read_to_string(file_in(config_root)) {
+    let text = match text_of(config_root) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Swept::default()),
         read => read?,
     };
@@ -368,6 +368,33 @@ fn standing_of(text: &str, project_id: &str) -> Vec<(Owner, CreatedBranch)> {
         .collect()
 }
 
+/// The record file's text: the one way it is opened to be read.
+fn text_of(config_root: &Path) -> io::Result<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
+    std::fs::read_to_string(file_in(config_root))
+}
+
+/// How many times this thread has opened the record file to read it, for a test that holds a merge
+/// to one, as [`crate::dispatchrecord::reads`] counts the dispatch records.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
+}
+
 /// A full commit id: 40 (SHA-1) or 64 (SHA-256) hex digits.
 pub fn is_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -383,7 +410,7 @@ fn decided(
     host: &str,
     repo_id: u64,
 ) -> Vec<(String, Option<String>)> {
-    let Ok(text) = std::fs::read_to_string(file_in(config_root)) else {
+    let Ok(text) = text_of(config_root) else {
         return Vec::new();
     };
     standing(&text, host, repo_id, None)
@@ -477,7 +504,7 @@ pub fn owner_read(
     repo_id: u64,
     branch: &str,
 ) -> std::io::Result<Option<String>> {
-    match std::fs::read_to_string(file_in(config_root)) {
+    match text_of(config_root) {
         Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(why) => Err(why),
         Ok(_) => Ok(owner_of(config_root, host, repo_id, branch).map(|(_, chat, _)| chat)),
@@ -486,7 +513,7 @@ pub fn owner_read(
 
 /// [`owner_of`], with the line's [`Via`].
 pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
-    let text = std::fs::read_to_string(file_in(config_root)).ok()?;
+    let text = text_of(config_root).ok()?;
     let line = standing(&text, host, repo_id, Some(branch))
         .pop()
         .and_then(|(_, line)| line)?;

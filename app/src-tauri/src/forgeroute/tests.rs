@@ -5738,6 +5738,106 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
     }
 }
 
+/// **One merge opens the dispatch records and the record of created branches once each** (R-006,
+/// R-007, #10639), carried or held, in a project that has run hundreds of tasks: of the dispatch
+/// records only the one that says whose task pushed the head, and none of the others.
+#[test]
+fn one_merge_opens_each_record_once_however_many_tasks_have_ended() {
+    use purlis_core::dispatchrecord::{
+        self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
+    };
+    use purlis_core::forge::createdbranches;
+    const SEEDED: usize = 300;
+    let now = "2026-12-25T05:00:00Z".parse().unwrap();
+    let chat = |id: &str| ChatRef {
+        chat: 1,
+        id: Some(id.to_owned()),
+        name: "a chat".into(),
+        persona: Some("steward".into()),
+    };
+    let (config, dir) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let project = std::fs::canonicalize(dir.path()).unwrap();
+    let scene = Scene::new();
+    let real = prod::ConfirmedRecorded::new(config.path().to_owned());
+    assert!(scene.recorded.real.set(real).is_ok());
+    let opening = Opening {
+        mode: Mode::Task,
+        asker: Asker {
+            chat: chat("parent"),
+            workspace: Some("alpha".into()),
+            ..Asker::default()
+        },
+        persona: Some("steward".into()),
+        worker: Worker {
+            chat: chat("child"),
+            ..Worker::default()
+        },
+        task: None,
+        place: Place {
+            workspace: Some("alpha".into()),
+            folder: None,
+            worktree: Some(Worktree {
+                repo: "app".into(),
+                piece: "work".into(),
+                branch: Some("task/work".into()),
+                there_before: false,
+                removed: None,
+                kept: Vec::new(),
+            }),
+        },
+        brief: "do it".into(),
+        report_owed: true,
+    };
+    let task = dispatchrecord::open(&project, opening, now).unwrap();
+    for _ in 0..SEEDED {
+        let mut other = task.clone();
+        other.id = dispatchrecord::mint();
+        other.asker.chat.id = Some(dispatchrecord::mint());
+        other.worker.chat.id = Some(dispatchrecord::mint());
+        other.ended = Some(other.started.clone());
+        std::fs::write(
+            dispatchrecord::dir(&project).join(format!("{}.json", other.id)),
+            serde_json::to_string_pretty(&other).unwrap(),
+        )
+        .unwrap();
+    }
+    scene.recorded.record_created(
+        &project,
+        "child",
+        &[CreatedBranch {
+            host: "github.com".into(),
+            repo: "acme/app".into(),
+            repo_id: Some(7),
+            branch: "task/work".into(),
+            tip: "1".repeat(40),
+            fast_forward_only: false,
+        }],
+    );
+    let merges = |who: &str| {
+        // The store's summary of what ended, as the next read of the store writes it.
+        let _ = dispatchrecord::latest_for(&project, &ChatRef::default());
+        let _ = (
+            dispatchrecord::reads::taken(),
+            createdbranches::reads::taken(),
+        );
+        let out = enqueue_as(&scene.recorded, &project, who);
+        (
+            matches!(out, Outcome::Forward(_)),
+            dispatchrecord::reads::taken(),
+            createdbranches::reads::taken(),
+        )
+    };
+
+    // Carried, how many dispatch records were opened, how often the created branches were.
+    assert_eq!(merges("parent"), (true, 1, 1), "its running task's head");
+    assert_eq!(merges("stranger"), (false, 1, 1), "held, the task running");
+    assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
+    assert_eq!(merges("parent"), (true, 1, 1), "its ended task's head");
+    assert_eq!(merges("stranger"), (false, 1, 1), "held, the task ended");
+    // A chat's own head needs no dispatch record at all.
+    assert_eq!(merges("child"), (true, 0, 1), "its own head");
+}
+
 #[test]
 fn a_pool_runners_chat_is_held_to_the_project_its_start_names_whatever_its_runner_is_paired_for() {
     let scene = Scene::new();
