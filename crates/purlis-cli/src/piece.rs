@@ -246,7 +246,7 @@ pub fn run(here: &Here, command: WorktreeCommand) -> Result<u8, CliError> {
                         branch: branch.clone(),
                         base: base.clone(),
                     },
-                    crate::gitask::A_WORKTREE_TAKES_AT_MOST,
+                    crate::gitask::A_PIECE_UPDATE_TAKES_AT_MOST,
                 ),
                 &mut say,
             );
