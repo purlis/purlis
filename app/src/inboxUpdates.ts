@@ -536,8 +536,7 @@ export function useInboxUpdates(plane: PlaneId, derived: readonly UpdateNoted[])
       const each = keys ?? sayNow.current.map((one) => one.key);
       setSettled((was) => {
         const now = new Map(was);
-        for (const key of each)
-          if (now.get(key) !== "dismissed") now.set(key, how);
+        for (const key of each) if (now.get(key) !== "dismissed") now.set(key, how);
         return now;
       });
       ask(plane, () => commands.settleInboxUpdates(plane, keys === null ? null : [...keys], how));
