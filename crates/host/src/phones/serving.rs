@@ -261,7 +261,8 @@ where
                 match serde_json::from_slice(&frame) {
                     Ok(FromClient::Follow(follow)) => {
                         following = None;
-                        // The phone follows only while its app is in front (#9757).
+                        // The phone follows only while its app is in front (#9757), or for the
+                        // 25 seconds it keeps its link after (#10363).
                         hosting.phone_attends(device, link);
                         let sent = first(hosting, &phones, follow.since.as_ref(), minor);
                         following.replace(send(&mut io, &mut shown, sent, minor, within).await?);

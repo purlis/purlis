@@ -88,15 +88,15 @@ const UNTIL_CLOSED: &str =
 #[cfg(any(target_os = "macos", test))]
 fn tied(program: &str, args: &[String]) -> std::io::Result<Tied> {
     use std::process::{Command, Stdio};
-    Command::new("/bin/sh")
+    let mut command = Command::new("/bin/sh");
+    command
         .args(["-c", UNTIL_CLOSED, "sh", program])
         .args(args)
         .env_clear()
         .stdin(Stdio::piped())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(Tied)
+        .stderr(Stdio::null());
+    purlis_terminal::forklock::spawn(&mut command).map(Tied)
 }
 
 #[cfg(any(target_os = "macos", test))]

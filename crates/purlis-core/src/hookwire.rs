@@ -2844,8 +2844,9 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
+    /// `said` is why it waits, where it does (#10527), or how far a fetch has got (#10494), for the
+    /// asker to print as it comes; an older asker does not know the field and reads past it too.
     Alive {
-        /// How far it has got, in the person's words, where the work can tell (#10494).
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,
     },
@@ -4626,13 +4627,13 @@ impl Asking {
         self.ask_hearing(ask, within, &mut |_| {})
     }
 
-    /// [`Self::ask`], handing `heard` how far the work has got each time the app says it
-    /// (#10494).
+    /// [`Self::ask`], with the words an [`Answer::Alive`] line carries handed to `heard` as each
+    /// comes (#10527).
     pub fn ask_hearing(
         &mut self,
         ask: &Ask,
         within: std::time::Duration,
-        heard: &mut dyn FnMut(&str),
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
@@ -4659,7 +4660,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
-        heard: &mut dyn FnMut(&str),
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4690,7 +4691,7 @@ impl Asking {
             match serde_json::from_str(&said).map_err(io::Error::other)? {
                 Answer::Alive { said } => {
                     if let Some(said) = said {
-                        heard(&said);
+                        heard(said);
                     }
                 }
                 answer => return Ok(answer),

@@ -1128,7 +1128,7 @@ fn an_asker_hears_how_far_the_work_has_got_before_its_answer() {
         Box::new(|_| {}),
         Box::new(|_, _| {
             if let Some(pulse) = alive::held() {
-                pulse.beat_saying(Some("Fetching from origin: Downloading, 40%".to_owned()));
+                pulse.beat_saying(Some("Fetching from origin: Downloading, 40%"));
             }
             Answer::Said {
                 lines: vec![],
@@ -1151,7 +1151,7 @@ fn an_asker_hears_how_far_the_work_has_got_before_its_answer() {
                 alive: true,
             })),
             std::time::Duration::from_secs(5),
-            &mut |said| heard.push(said.to_owned()),
+            &mut |said| heard.push(said),
         );
 
     assert!(

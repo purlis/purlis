@@ -32,7 +32,7 @@ impl Asking {
         &mut self,
         _ask: &Ask,
         _within: std::time::Duration,
-        _heard: &mut dyn FnMut(&str),
+        _heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         match *self {}
     }

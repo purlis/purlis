@@ -2961,7 +2961,7 @@ pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, Git
     all.extend_from_slice(args);
     // git's stderr is read on a thread of its own, which is handed this one's pulse.
     let watch = crate::hookwire::alive::held().map(|pulse| -> Watch {
-        std::sync::Arc::new(move |chunk: &str| pulse.beat_saying(how_far(chunk)))
+        std::sync::Arc::new(move |chunk: &str| pulse.beat_saying(how_far(chunk).as_deref()))
     });
     let mut run = run_network_stalling(
         dir,

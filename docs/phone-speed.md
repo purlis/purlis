@@ -88,7 +88,7 @@ another app costs all of them again.
 | **Send shown at once** | **Missing** | A bubble for a message on its way | Small, no protocol change |
 | **Safe to retry** | **There.** The id is on disk before the act, and a second one is not acted on | An early word that the home has it; the message's entry naming its action | Small, goes with the follow frame |
 | **Top chats read ahead** | **By accident**: the Inbox reads a whole page for one line, then drops it | Keep it | Small |
-| **Warm across app switches** | **Missing** | A short grace in the background | Small |
+| **Warm across app switches** | **There** since #10363: the link is kept for up to 25 s behind | Nothing | None |
 | **Binary framing** | **Partly**: sealed binary frames with JSON inside | Nothing worth doing now | See below |
 | **A reply as it is written** | **Missing**: hooks give only the finished message | Needs chats at level 3 (ADR 0073, ADR 0138) | Large, not the phone's work |
 

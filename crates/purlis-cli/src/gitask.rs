@@ -13,7 +13,6 @@
 //! chat whose app cannot be reached, or whose socket is answered by something that is not the
 //! app, is refused: nothing runs here for it.
 
-use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -50,9 +49,21 @@ pub const A_WORKTREE_TAKES_AT_MOST: Duration = Duration::from_secs(4 * git::READ
 /// Hands `work` in `workspace` to the app that started this chat, or answers
 /// [`Forwarded::NotTaken`] where there is none.
 pub fn forwarded(workspace: &str, work: GitWork, within: Duration) -> Forwarded {
+    forwarded_hearing(workspace, work, within, &mut |_| {})
+}
+
+/// [`forwarded`], with why the app has the work wait (#10527), or how far its fetch has got
+/// (#10494), said by `say` as the app tells it.
+pub fn forwarded_hearing(
+    workspace: &str,
+    work: GitWork,
+    within: Duration,
+    say: &mut dyn FnMut(Say),
+) -> Forwarded {
     asked(
         |chat| hookwire::Ask::Git(Box::new(git_ask(chat, workspace, work))),
         within,
+        &mut |why| say(Say::Info(why.into())),
     )
 }
 
@@ -121,8 +132,13 @@ pub const AN_APP_SAYS_WHO_IT_IS_WITHIN: Duration = A_WORKTREE_TAKES_AT_MOST;
 
 /// Hands the app that started this chat the ask `of` makes for the chat's number, as the app
 /// names it ([`hookwire::reach`]); answers [`Forwarded::NotTaken`] where this is no chat's, and
-/// refuses where it is one's and no app, or something that is not the app, answers.
-fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
+/// refuses where it is one's and no app, or something that is not the app, answers. What the app
+/// says while the ask waits is handed to `heard`.
+fn asked(
+    of: impl FnOnce(u32) -> hookwire::Ask,
+    within: Duration,
+    heard: &mut dyn FnMut(String),
+) -> Forwarded {
     use hookwire::reach::{self, Unreached};
     let cwd = std::env::current_dir().unwrap_or_default();
     match reach::reach(
@@ -132,11 +148,7 @@ fn asked(of: impl FnOnce(u32) -> hookwire::Ask, within: Duration) -> Forwarded {
     ) {
         Ok(reached) => {
             let mut asking = hookwire::Asking::over(reached.stream, reached.token);
-            // How far a long fetch has got, as the app says it (#10494).
-            let mut heard = |said: &str| {
-                let _ = writeln!(std::io::stderr(), "  {said}");
-            };
-            answered(asking.ask_hearing(&of(reached.chat), within, &mut heard))
+            answered(asking.ask_hearing(&of(reached.chat), within, heard))
         }
         Err(Unreached::NotAChat) => Forwarded::NotTaken,
         Err(not) => Forwarded::Refused(not.said().unwrap_or_default()),
@@ -345,6 +357,7 @@ pub fn commit(
             }))
         },
         A_COMMIT_TAKES_AT_MOST,
+        &mut |_| {},
     );
     told(forwarded, say).unwrap_or_else(|| {
         say(Say::Fail(
