@@ -3709,4 +3709,62 @@ mod tests {
             assert_eq!(seen[1][0], ["echo", "${x:-a", "b}"], "round {round}");
         }
     }
+
+    /// #10340: what a text reads as, and what that reports, is the same whichever readings filled
+    /// the kept ones before it: each text is asked on every reading there is, forwards, then
+    /// backwards, and each answer is the one read from the start on that reading.
+    #[test]
+    fn a_large_text_reads_the_same_whatever_was_read_before_it() {
+        let deep = "$(echo ".repeat(MAX_NESTING + 2) + &")".repeat(MAX_NESTING + 2);
+        let texts: Vec<String> = [
+            "echo ${x:-a b}",
+            "eval ${x:-a;b}",
+            "case x in x) run it;; esac",
+            "x=$(true) run it",
+            "f() { run it; }; x=$(true) run it",
+            "echo $(a)#b; run it",
+            "echo `a # b`; run it",
+            "setopt nointeractivecomments\necho a # b; run it",
+            "echo a # it's\nrun it\necho '",
+            "echo $(true)#it's\nrun it\necho '",
+            "echo ${x:-$(true) # a}",
+            deep.as_str(),
+        ]
+        .iter()
+        .map(|shape| format!("{shape}\necho {}", "y".repeat(LARGE_READING)))
+        .collect();
+        let mut modes = Vec::new();
+        for flags in 0..16u8 {
+            for hashes in [
+                HashReading::AsPlaced,
+                HashReading::AsBefore,
+                HashReading::OnlyCertain,
+                HashReading::NoComment,
+            ] {
+                modes.push((
+                    flags & 1 != 0,
+                    flags & 2 != 0,
+                    flags & 4 != 0,
+                    hashes,
+                    flags & 8 != 0,
+                ));
+            }
+        }
+        let read_on = |mode: ReadingNow, read: &dyn Fn() -> Vec<Reading>| {
+            BRACES_OFF.set(mode.0);
+            CASES_OFF.set(mode.1);
+            AS_BEFORE.set(mode.2);
+            HASHES.set(mode.3);
+            COMMENTS_READ.set(mode.4);
+            assert_eq!(reading_now(), mode, "the key carries every mode");
+            met_within(|| unread_within(read))
+        };
+        for text in &texts {
+            for mode in modes.iter().chain(modes.iter().rev()) {
+                let cold = read_on(*mode, &|| read_segments(text));
+                let kept = read_on(*mode, &|| segment_readings(text));
+                assert!(kept == cold, "{:?} on {mode:?}", &text[..24]);
+            }
+        }
+    }
 }
