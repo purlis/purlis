@@ -1525,7 +1525,7 @@ impl Held {
     /// [`Self::queue_operator_input`] instead, which waits on nothing.
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
         self.operator_typing(session, bytes);
-        let typed = self.type_in_turn(session, bytes);
+        let typed = self.typed_in_turn(session, bytes, false);
         // They were followed as they were typed.
         if typed.is_err() {
             self.closing.no_longer_known(session);
@@ -1636,6 +1636,12 @@ impl Held {
     /// than [`crate::inputlanes::A_TURN_WAITS_AT_MOST`], as most of it is asked on the window's
     /// thread: past it, nothing is typed and the answer is a refusal.
     pub fn type_in_turn(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
+        self.typed_in_turn(session, bytes, true)
+    }
+
+    /// [`Self::type_in_turn`], where `by_purlis` says the bytes are purlis's own and not the
+    /// person's: a line of purlis's begins a turn that takes no line of theirs.
+    fn typed_in_turn(&self, session: u32, bytes: &[u8], by_purlis: bool) -> Result<(), String> {
         let started = std::time::Instant::now();
         let mut host = None;
         let typed =
@@ -1647,6 +1653,9 @@ impl Held {
                     if submits_a_line(bytes) {
                         // On the gate's clock, which arms for the line's bound (#8235).
                         self.lines_typed.typed(session, self.gate.now());
+                        if by_purlis {
+                            self.closing.purlis_sent(session);
+                        }
                     }
                     let typed = self.chats.sessions().input(session, bytes);
                     host = Some(sent.elapsed());
@@ -1694,7 +1703,11 @@ impl Held {
                     if glance.waits_on_its_prompt() {
                         crate::smartclose::ChatIs::ShowingAPrompt
                     } else if glance.state == purlis_core::state::State::Waiting {
-                        crate::smartclose::ChatIs::AtRest
+                        if glance.wakes_on_its_own_work {
+                            crate::smartclose::ChatIs::AtRestWithWorkOut
+                        } else {
+                            crate::smartclose::ChatIs::AtRest
+                        }
                     } else {
                         crate::smartclose::ChatIs::InATurn
                     }

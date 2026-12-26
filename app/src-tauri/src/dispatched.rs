@@ -3835,7 +3835,11 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
              Open the chat there and press Enter to send it or Ctrl+C to clear it, then send \
              yours again",
         ),
-        // Closing a menu says nothing purlis can hear: only a line sent, and its turn, do.
+        InPrompt::NotSeen => Some(
+            "after a restart purlis does not know what is typed in this chat on your computer, so \
+             nothing was sent. Open the chat there and send it a message, then send yours again",
+        ),
+        // Only a line sent there, and its turn, make it known again.
         InPrompt::NotKnown => Some(
             "purlis can't tell whether this chat's prompt is empty on your computer, so nothing \
              was sent. Open the chat there, close any menu and send it a message, then send \
@@ -4075,6 +4079,7 @@ fn tell_the_chat(held: &Held, chat: u32) -> bool {
         return false;
     }
     let seen = seen(held, chat);
+    // Read before the line takes its turn in the chat's lane: a key typed in between is not seen.
     let prompt = held.closing().left_in_prompt(chat);
     let landed = held.tasks().ledger().nudge_step_at(chat, seen, prompt);
     if landed.is_empty() {

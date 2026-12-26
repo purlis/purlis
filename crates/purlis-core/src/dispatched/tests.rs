@@ -336,7 +336,12 @@ fn keys_that_left_the_prompt_empty_hold_back_no_line_for_a_phone_and_are_still_k
 
 #[test]
 fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_ended_since() {
-    for prompt in [InPrompt::Words, InPrompt::PutThere, InPrompt::NotKnown] {
+    for prompt in [
+        InPrompt::Words,
+        InPrompt::PutThere,
+        InPrompt::NotKnown,
+        InPrompt::NotSeen,
+    ] {
         let mut ledger = Ledger::default();
         ledger.from_a_phone(ASKER, "go on".to_owned());
         ledger.person_keyed(ASKER);

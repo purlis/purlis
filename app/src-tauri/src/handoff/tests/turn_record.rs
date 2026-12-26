@@ -790,12 +790,9 @@ fn a_message_from_a_phone_is_refused_at_once_after_a_line_the_app_did_not_follow
     let why = refused_at_once(&held, chat);
     assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY);
 
-    // Done as told: a message sent there, and its turn.
+    // Two lines sent, and one turn: which of them began it is not known. The next one's is.
     held.operator_input(chat, b"go on\r").expect("typed");
-    reports_event(&held, chat, Event::UserPromptSubmit);
-    reports_event(&held, chat, Event::Stop);
-    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
-    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
 }
 
 #[test]

@@ -16,7 +16,7 @@ itself typed there. It is never read from what the terminal shows.
 
 - The chat was started by this window, and every key since was followed: letters, a paste of one
   line, Backspace, and Ctrl+C in a chat at rest.
-- A line that was sent is taken: a turn of the chat's own has begun since.
+- A line that was sent is taken: the turn it began has begun since.
 
 ## Known to hold something
 
@@ -28,11 +28,12 @@ itself typed there. It is never read from what the terminal shows.
 ## Not known
 
 - After a key that is not followed: Escape, an arrow, Tab, a new line in the prompt, a paste of
-  several lines, a line over 4096 bytes. It may have changed the words or opened a menu.
+  several lines, a line over 4096 bytes. It may have changed what the prompt shows.
 - After Ctrl+C while the chat is not at rest, unless the prompt was already known to be empty. It
   may stop the turn and leave the words.
 - After keys the session host did not take.
-- In a chat a relaunched window reattached to, whose earlier keys it did not see.
+- In a chat a relaunched window reattached to, whose earlier keys it did not see. The phone is told
+  that this is why.
 
 A line the person sends there makes it known again, once its turn begins. The end of a turn does not.
 
@@ -40,14 +41,25 @@ Keys sent while the harness shows a prompt of its own may go to that prompt. A d
 answer to it. An option picked with an arrow and Enter leaves the chat's prompt as it was known
 before.
 
-## Held until the chat's own next turn
+## Held until the line's own turn
 
-**A line the person sent holds a phone's line back until the chat's own next turn begins.** The line
-may be a command of the harness's own, whose menu no hook reports, and one sent during a turn may run
-only once that turn is over. So neither the end of a turn nor a helper's hook clears it.
+**A line the person sent holds a phone's line back until the turn it began begins.** A command may
+change what the prompt shows, and one sent during a turn may run only once that turn is over. So
+neither the end of a turn nor a helper's hook clears it.
 
-A line that begins no turn of its own keeps the phone's line back until the person sends one that
-does. The phone is told to send the chat a message at the computer, which is that line.
+The hook that says a turn began does not say who began it. The turn is taken as the line's only where
+nothing else could have begun it:
+
+- it is the one line the person sent since a turn of the chat's own last began,
+- it was sent at rest, with no work of the chat's own out that may wake it, and
+- purlis typed no line of its own since that turn.
+
+After any other turn what the prompt holds is not known, until the person sends a line that meets
+all three and its turn begins.
+
+A line that begins no turn of its own keeps the phone's line back, and a message sent after it is
+then the second line, so it takes one more, sent at rest. The phone is told to send the chat a
+message at the computer until then.
 
 ## What this does not decide
 

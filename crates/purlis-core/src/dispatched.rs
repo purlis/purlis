@@ -650,16 +650,19 @@ impl Seen {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum InPrompt {
     /// Nothing: no key went there since its program started, or what they typed they took back,
-    /// or sent and a turn of the chat's own has begun since.
+    /// or sent and the turn that line began has begun since.
     Nothing,
     /// Words not sent.
     Words,
     /// Text purlis typed there for the person to send.
     PutThere,
-    /// A key could not be followed, so it may have changed the words or opened a menu; the keys
-    /// were not followed from the chat's start; or a line was sent and no turn of the chat's own
-    /// has begun since, so it may be a command whose menu no hook reports.
+    /// A key could not be followed, so it may have changed what the prompt shows; or a line was
+    /// sent and no turn known to be its own has begun since: a command may change what the prompt
+    /// shows.
     NotKnown,
+    /// Not known, as the keys were not followed from the chat's start: a relaunched window
+    /// reattached to it, and no line was sent there since.
+    NotSeen,
 }
 
 /// Where a task stands, as its asking chat is told.

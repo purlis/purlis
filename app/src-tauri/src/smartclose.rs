@@ -412,11 +412,16 @@ impl Closing {
     }
 
     /// A turn of chat `session`'s own began, never a helper's: the line the person sent before it
-    /// was taken.
+    /// was taken, where the turn can be no other's ([`line::Followed::own_turn_began`]).
     pub fn own_turn_began(&self, session: u32) {
         if let Some(line) = self.lines().get_mut(&session) {
             line.own_turn_began();
         }
+    }
+
+    /// purlis types a line of its own into chat `session`, which begins a turn.
+    pub fn purlis_sent(&self, session: u32) {
+        line_of(&mut self.lines(), session).purlis_sent();
     }
 
     /// purlis types text into chat `session`'s prompt that the person is to send.
@@ -425,14 +430,15 @@ impl Closing {
     }
 
     /// The person's `bytes`, kept while chat `session` could not take them, are typed into it now.
+    /// That is as its wake is heard, so the turn that begins may be its wake line's.
     pub fn handed_what_was_typed(&self, session: u32, bytes: &[u8]) {
-        line_of(&mut self.lines(), session).follow(bytes);
+        line_of(&mut self.lines(), session).follow_while(ChatIs::InATurn, bytes);
     }
 
     /// Keys followed into chat `session`'s prompt never reached it: what it holds is not known
     /// until the person sends a line.
     pub fn no_longer_known(&self, session: u32) {
-        self.lines().insert(session, line::Followed::from_now());
+        line_of(&mut self.lines(), session).no_longer_known();
     }
 
     fn unbacked(&self) -> MutexGuard<'_, Unbacked> {
@@ -543,7 +549,7 @@ impl Closing {
         }
         let submitted = line_of(&mut self.lines(), session).follow_while(chat_is, bytes);
         let sent = submitted.as_ref().map(line::Line::len);
-        if submitted.is_some_and(|line| line.is_smart_close()) && chat_is == ChatIs::AtRest {
+        if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {
             self.submitted().insert(session, at);
         }
         sent
@@ -554,7 +560,7 @@ impl Closing {
     pub fn left_in_prompt(&self, session: u32) -> InPrompt {
         self.lines()
             .get(&session)
-            .map_or(InPrompt::NotKnown, line::Followed::left)
+            .map_or(InPrompt::NotSeen, line::Followed::left)
     }
 
     /// Takes the person's `/purlis-smart-close` in chat `session`, answering whether they submitted
