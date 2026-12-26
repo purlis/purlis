@@ -460,6 +460,15 @@ const MOST_GONE_ON_FROM: usize = 64;
 /// How long until a chat that was not found is looked for again ([`Chats::began_at`]).
 const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
+/// When the conversation of a chat another goes on from began, as it was looked up.
+#[derive(Clone, Copy)]
+struct Origin {
+    began: Option<u64>,
+    /// The time before which something was unknown then: what a chat counts from goes by it.
+    unknown_before: Option<u64>,
+    at: std::time::Instant,
+}
+
 /// Whether `chat`'s own arguments name the session it goes on with.
 fn names_a_session(chat: &Chat) -> bool {
     chat.harness()
@@ -1014,7 +1023,7 @@ pub struct Chats {
     let_go: Mutex<HashMap<u32, Chat>>,
     /// When the conversation of each chat another goes on from began, by its id, as it was last
     /// looked up ([`Self::began_at`]).
-    origins: Mutex<HashMap<String, (Option<u64>, std::time::Instant)>>,
+    origins: Mutex<HashMap<String, Origin>>,
     /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
     /// begun since can have brought. In memory alone: a window started since knows of none.
     made_there: Mutex<HashMap<u32, std::time::Instant>>,
@@ -3995,22 +4004,25 @@ impl Chats {
         if how == named || names_a_session(&chat) {
             return None;
         }
-        let own = purlis_core::eventlog::written_at_ms(chat.identity.id.as_deref()?)?;
+        let own = purlis_core::secrets::seen::began(chat.identity.id.as_deref()?)?;
         let Some(from) = chat.identity.resumed_from else {
             return Some(own);
         };
-        let looked_up = lock(&self.origins).get(&from).copied();
-        let origin = match looked_up {
-            Some((origin, at)) if origin.is_some() || at.elapsed() < ORIGIN_LOOKED_UP_EVERY => {
-                origin
-            }
-            _ => {
-                let origin = self.origin_of(&from);
-                lock(&self.origins).insert(from, (origin, std::time::Instant::now()));
-                origin
-            }
-        };
-        origin.map(|origin| origin.min(own))
+        let unknown_before = purlis_core::secrets::seen::unknown_before();
+        let looked_up = lock(&self.origins).get(&from).copied().filter(|one| {
+            one.unknown_before == unknown_before
+                && (one.began.is_some() || one.at.elapsed() < ORIGIN_LOOKED_UP_EVERY)
+        });
+        let origin = looked_up.unwrap_or_else(|| {
+            let origin = Origin {
+                began: self.origin_of(&from),
+                unknown_before,
+                at: std::time::Instant::now(),
+            };
+            lock(&self.origins).insert(from, origin);
+            origin
+        });
+        origin.began.map(|began| began.min(own))
     }
 
     /// When the first of the chats the chat with id `from` goes on from began, itself among them:
@@ -4020,8 +4032,13 @@ impl Chats {
         let mut at = from.to_owned();
         let mut began = u64::MAX;
         for _ in 0..MOST_GONE_ON_FROM {
-            began = began.min(purlis_core::eventlog::written_at_ms(&at)?);
-            let chat = self.held_or_let_go(&at).or_else(|| {
+            let held = self.held_or_let_go(&at);
+            if held.is_none() {
+                // Known from its record alone, so it began before this start as one taken back did.
+                purlis_core::secrets::seen::taken_back(&at);
+            }
+            began = began.min(purlis_core::secrets::seen::began(&at)?);
+            let chat = held.or_else(|| {
                 purlis_core::chatrecords::of_id(&closed, &at).and_then(|record| record.chat.clone())
             });
             let Some(chat) = chat else {
@@ -5752,6 +5769,7 @@ impl Chats {
     /// none back. Its split goes when its program exits, which the window carries out.
     pub fn start_one_job(&self, chat: &Chat, size: Size) -> Result<u32, String> {
         let id = minted();
+        purlis_core::secrets::seen::began_here(&id);
         lock(&self.one_jobs).insert(id.clone());
         let chat = Chat {
             identity: purlis_core::reopen::Identity {
@@ -6229,12 +6247,16 @@ impl Chats {
                 run: Some(minted()),
                 ..chat.identity.clone()
             },
-            None => purlis_core::reopen::Identity {
-                id: Some(minted()),
-                device: self.device.clone(),
-                run: Some(minted()),
-                resumed_from: chat.identity.resumed_from.clone(),
-            },
+            None => {
+                let id = minted();
+                purlis_core::secrets::seen::began_here(&id);
+                purlis_core::reopen::Identity {
+                    id: Some(id),
+                    device: self.device.clone(),
+                    run: Some(minted()),
+                    resumed_from: chat.identity.resumed_from.clone(),
+                }
+            }
         };
         // The run's forge route (ADR 0128 J), held by a guard: stopped by any return below until
         // the chat is open, then by the session's close, its program's end or its project's.
@@ -10593,6 +10615,12 @@ impl Chats {
                 ),
             })
             .collect();
+        // Each began before this start, whatever time its id has (#10390).
+        for (chat, _, _) in &chats {
+            if let Some(id) = &chat.identity.id {
+                purlis_core::secrets::seen::taken_back(id);
+            }
+        }
         let most = self.most_at_once;
         let (starting, too_many) = chats.split_at(chats.len().min(most));
         for (chat, _, _) in too_many {

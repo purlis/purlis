@@ -1853,6 +1853,12 @@ impl Ledger {
         self.last_said(chat)
     }
 
+    /// **Whether this process heard what chat `chat` said last** from its harness (#10390), as it hears
+    /// a conversation: false for words an earlier one heard ([`Self::said_again`]).
+    pub fn heard_here(&self, chat: u32) -> bool {
+        self.heard_at.contains_key(&chat)
+    }
+
     /// **What this ledger keeps of chats' words, masked again where a vault value was read
     /// since it was last masked** (#4843): a chat's last messages, the question it asks the
     /// person, and each task's finals. Kept masked as they came, so a value read later would

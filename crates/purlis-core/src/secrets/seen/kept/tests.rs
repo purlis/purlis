@@ -20,33 +20,135 @@ fn keys() -> Keys {
     keys_of("this machine")
 }
 
-/// The epoch, kept in a file of the test's own.
+std::thread_local! {
+    /// What this test's thread synced to the disk, in turn.
+    static SYNCED: std::cell::RefCell<Vec<PathBuf>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// `path` was synced.
+pub(super) fn synced(path: &Path) {
+    SYNCED.with_borrow_mut(|all| all.push(path.to_path_buf()));
+}
+
+/// The keyring's item, kept in a file of the test's own.
 struct InAFile(PathBuf);
 
-impl Epochs for InAFile {
-    fn kept(&self) -> Option<String> {
+impl Item for InAFile {
+    fn read(&self) -> Option<String> {
         std::fs::read_to_string(&self.0).ok()
     }
 
-    fn keep(&self, epoch: &str) -> io::Result<()> {
-        std::fs::write(&self.0, epoch)
+    fn is_the_apps(&self, _value: &str) -> bool {
+        true
+    }
+
+    fn make(&self, value: &str) -> io::Result<()> {
+        std::fs::write(&self.0, value)
+    }
+
+    fn change(&self, value: &str) -> io::Result<()> {
+        self.make(value)
     }
 }
 
-fn epochs(dir: &Path) -> Arc<dyn Epochs> {
-    Arc::new(InAFile(dir.join("the-test-epoch")))
+fn epochs(dir: &Path) -> Epochs {
+    Epochs::of(Arc::new(InAFile(dir.join("the-test-epoch"))))
+}
+
+/// What a keyring's item holds, who made it, and how often it was asked to change.
+#[derive(Default)]
+struct AnItem {
+    holds: Option<String>,
+    another_programs: bool,
+    made: usize,
+    changed: usize,
+}
+
+/// A keyring that knows who made its item.
+#[derive(Clone, Default)]
+struct AKeyring(Arc<Mutex<AnItem>>);
+
+impl AKeyring {
+    fn item(&self) -> MutexGuard<'_, AnItem> {
+        self.0.lock().unwrap()
+    }
+
+    /// How often the item was made anew, and changed in its place.
+    fn asked(&self) -> (usize, usize) {
+        let item = self.item();
+        (item.made, item.changed)
+    }
+
+    /// What an app that starts reads in `dir`.
+    fn read(&self, dir: &Path) -> Kept {
+        let epochs = Epochs::of(Arc::new(self.clone()));
+        Kept::read(keys(), epochs, dir, STARTED, false)
+    }
+
+    /// As [`Self::read`], with nothing unknown.
+    fn read_with_all_known(&self, dir: &Path) -> Kept {
+        Kept {
+            unknown_before: None,
+            ..self.read(dir)
+        }
+    }
+}
+
+impl Item for AKeyring {
+    fn read(&self) -> Option<String> {
+        self.item().holds.clone()
+    }
+
+    fn is_the_apps(&self, value: &str) -> bool {
+        let item = self.item();
+        !item.another_programs && item.holds.as_deref() == Some(value)
+    }
+
+    fn make(&self, value: &str) -> io::Result<()> {
+        let mut item = self.item();
+        if item.another_programs {
+            return Err(io::Error::other("another program's item is there"));
+        }
+        item.made += 1;
+        item.holds = Some(value.to_owned());
+        Ok(())
+    }
+
+    fn change(&self, value: &str) -> io::Result<()> {
+        let mut item = self.item();
+        assert!(item.holds.is_some() && !item.another_programs);
+        item.changed += 1;
+        item.holds = Some(value.to_owned());
+        Ok(())
+    }
+}
+
+/// Writes what `kept` holds, as the app does.
+fn writes(kept: &mut Kept) {
+    let written = kept.write().unwrap();
+    let learned = kept.learned;
+    assert!(kept.landed(written, learned));
+    let _ = std::fs::remove_file(kept.dir.join(UNWRITTEN));
 }
 
 /// A keyring that keeps nothing.
 struct KeepsNone;
 
-impl Epochs for KeepsNone {
-    fn kept(&self) -> Option<String> {
+impl Item for KeepsNone {
+    fn read(&self) -> Option<String> {
         None
     }
 
-    fn keep(&self, _epoch: &str) -> io::Result<()> {
+    fn is_the_apps(&self, _value: &str) -> bool {
+        false
+    }
+
+    fn make(&self, _value: &str) -> io::Result<()> {
         Err(io::Error::other("the keyring is locked"))
+    }
+
+    fn change(&self, value: &str) -> io::Result<()> {
+        self.make(value)
     }
 }
 
@@ -480,9 +582,15 @@ fn a_file_that_is_not_the_last_one_written_is_taken_as_empty() {
 #[test]
 fn nothing_is_written_where_the_keyring_does_not_keep_the_epoch() {
     let dir = tempfile::tempdir().unwrap();
-    let mut kept = Kept::read(keys(), Arc::new(KeepsNone), dir.path(), STARTED, false);
+    let mut kept = Kept::read(
+        keys(),
+        Epochs::of(Arc::new(KeepsNone)),
+        dir.path(),
+        STARTED,
+        false,
+    );
     assert!(kept.remember("a-value-no-epoch-is-kept-for-7n"));
-    let why = kept.write().unwrap_err();
+    let why = kept.write().map(|_| ()).unwrap_err();
     assert_eq!(why.to_string(), "the keyring is locked");
     assert!(!dir.path().join(FILE).exists());
 }
@@ -509,10 +617,174 @@ fn no_file_is_kept_where_the_keyring_does_not_hold_an_item_to_the_app() {
 #[test]
 fn a_write_waits_until_a_second_after_the_last_one() {
     let ms = Duration::from_millis;
-    assert_eq!(pause_before_a_write(None), ms(0));
-    assert_eq!(pause_before_a_write(Some(ms(0))), ms(1000));
-    assert_eq!(pause_before_a_write(Some(ms(300))), ms(700));
-    assert_eq!(pause_before_a_write(Some(ms(1500))), ms(0));
+    let small = 100_000;
+    assert_eq!(pause_before_a_write(None, 0), ms(0));
+    assert_eq!(pause_before_a_write(Some(ms(0)), small), ms(1000));
+    assert_eq!(pause_before_a_write(Some(ms(300)), small), ms(700));
+    assert_eq!(pause_before_a_write(Some(ms(1500)), small), ms(0));
+}
+
+#[test]
+fn the_larger_the_file_the_longer_the_next_write_waits() {
+    let after = |since, bytes| pause_before_a_write(Some(Duration::from_secs(since)), bytes);
+    let full = 11 * 1024 * 1024;
+    assert_eq!(after(0, full), Duration::from_secs(44));
+    assert_eq!(after(40, full), Duration::from_secs(4));
+    assert_eq!(after(60, full), Duration::ZERO);
+    assert_eq!(after(0, 1024 * 1024), Duration::from_secs(4));
+}
+
+#[test]
+fn a_file_whose_item_the_app_did_not_make_is_taken_as_empty() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let mut kept = keyring.read_with_all_known(dir.path());
+    assert!(kept.remember("a-value-of-a-whole-file-2q"));
+    writes(&mut kept);
+    let whole = keyring.read(dir.path());
+    assert!(finds(&whole, "a-value-of-a-whole-file-2q"));
+    assert_eq!(whole.unknown_before, None);
+
+    // The item holds the same as before, and is not the app's.
+    keyring.item().another_programs = true;
+
+    let kept = keyring.read(dir.path());
+    assert!(!finds(&kept, "a-value-of-a-whole-file-2q"));
+    assert_eq!(kept.unknown_before, Some(STARTED));
+}
+
+#[test]
+fn an_older_file_is_taken_as_empty_where_the_item_holds_the_epoch_it_names() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let file = dir.path().join(FILE);
+    let mut kept = keyring.read_with_all_known(dir.path());
+    assert!(kept.remember("a-value-of-the-older-file-2r"));
+    writes(&mut kept);
+    let older = std::fs::read_to_string(&file).unwrap();
+    let body: File = serde_json::from_str(older.split_once('\n').unwrap().1).unwrap();
+    assert!(kept.remember("a-value-of-the-newer-file-2s"));
+    writes(&mut kept);
+    assert_eq!(keyring.read(dir.path()).unknown_before, None);
+
+    std::fs::write(&file, older).unwrap();
+    keyring.item().holds = Some(body.epoch);
+
+    let kept = keyring.read(dir.path());
+    assert!(!finds(&kept, "a-value-of-the-older-file-2r"));
+    assert_eq!(kept.unknown_before, Some(STARTED));
+}
+
+#[test]
+fn the_keyrings_item_is_made_once_and_then_changed_in_its_place() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let mut kept = keyring.read_with_all_known(dir.path());
+    for at in 0..3 {
+        assert!(kept.remember(&format!("a-value-of-write-{at}")));
+        writes(&mut kept);
+    }
+    assert_eq!(keyring.asked(), (1, 2));
+
+    // The next start proves it the app's, and changes it too.
+    let mut next = keyring.read(dir.path());
+    assert!(finds(&next, "a-value-of-write-2"));
+    assert!(next.remember("a-value-of-the-next-start"));
+    writes(&mut next);
+    assert_eq!(keyring.asked(), (1, 3));
+}
+
+#[test]
+fn the_keyring_is_asked_for_a_write_only_where_more_is_known() {
+    let (dir, keyring) = (tempfile::tempdir().unwrap(), AKeyring::default());
+    let mut kept = keyring.read_with_all_known(dir.path());
+    tells(&mut kept, 1, "told-by-the-first-chat-3t");
+    writes(&mut kept);
+    let (made, changed) = keyring.asked();
+    let before = std::fs::read(dir.path().join(FILE)).unwrap();
+
+    closes(&mut kept, 1);
+    writes(&mut kept);
+
+    assert_ne!(std::fs::read(dir.path().join(FILE)).unwrap(), before);
+    assert_eq!(keyring.asked(), (made, changed), "it only says one closed");
+    let next = keyring.read(dir.path());
+    assert!(finds_told(&next, "told-by-the-first-chat-3t"));
+    assert_eq!(
+        (next.unknown_before, next.seen.told.closed.len()),
+        (None, 1)
+    );
+
+    tells(&mut kept, 2, "told-by-the-second-chat-3u");
+    writes(&mut kept);
+    assert_eq!(keyring.asked(), (made, changed + 1));
+}
+
+#[test]
+fn a_file_is_read_no_further_than_one_byte_past_the_most() {
+    /// Counts what is read of it.
+    struct Counted<'a>(io::Take<io::Repeat>, &'a mut u64);
+    impl io::Read for Counted<'_> {
+        fn read(&mut self, into: &mut [u8]) -> io::Result<usize> {
+            let read = self.0.read(into)?;
+            *self.1 += read as u64;
+            Ok(read)
+        }
+    }
+    let of = |bytes: u64, most: u64| {
+        let mut read = 0;
+        let all = read_at_most(Counted(io::repeat(b'a').take(bytes), &mut read), most);
+        (all.map(|all| all.len()).ok(), read)
+    };
+    assert_eq!(of(1000, 1000), (Some(1000), 1000));
+    assert_eq!(of(1_000_000, 1000), (None, 1001));
+}
+
+#[test]
+fn the_mark_is_on_the_disk_before_a_value_learned_is_known() {
+    let above = tempfile::tempdir().unwrap();
+    let dir = above.path().join(DIR);
+    let mark = dir.join(UNWRITTEN);
+    let mut kept = read(&dir);
+    SYNCED.take();
+
+    assert!(kept.remember("a-value-marked-as-learned-8a"));
+
+    assert!(mark.exists());
+    let all = [mark.clone(), dir.clone(), above.path().to_path_buf()];
+    assert_eq!(SYNCED.take(), all);
+    // It stays until a write lands, so the next value waits on no disk.
+    assert!(kept.remember("a-value-marked-as-learned-8b"));
+    assert_eq!(SYNCED.take(), <[PathBuf; 0]>::default());
+    writes(&mut kept);
+    assert!(kept.remember("a-value-marked-as-learned-8c"));
+    assert_eq!(SYNCED.take(), [mark, dir]);
+}
+
+#[test]
+fn a_chat_taken_back_is_from_before_whatever_time_its_id_has() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let id_at = |ms| ulid::Ulid::from_parts(ms, 7).to_string();
+    let dir = tempfile::tempdir().unwrap();
+    // There is no file, so what came before this start is unknown.
+    let started = starts(dir.path());
+    assert_eq!(unknown_before(), Some(started));
+    let (old, new) = (started + 60_000, started + 60_001);
+
+    taken_back(&id_at(old));
+    began_here(&id_at(new));
+    // As where its project is closed and opened again.
+    taken_back(&id_at(new));
+
+    assert_eq!(began(&id_at(old)), Some(0));
+    assert_eq!(began(&id_at(new)), Some(new));
+
+    // It is so after the next restart, where nothing more is unknown, and of that chat alone.
+    quits();
+    starts(dir.path());
+    assert_eq!(unknown_before(), Some(started), "the file is whole");
+    taken_back(&id_at(new));
+    assert_eq!(began(&id_at(old)), Some(0));
+    assert_eq!(began(&id_at(new)), Some(new));
 }
 
 #[test]

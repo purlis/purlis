@@ -13,12 +13,14 @@
 //! ([`OWNERS_MATTER`]). Elsewhere nothing is written, and each start says what came before it is
 //! unknown.
 //!
-//! **Only the last one written is read.** Each write has an epoch of its own, which the keyring
-//! keeps too ([`Epochs`]): a file of another epoch is not used.
+//! **Only the last one written is read.** Where more is known, or more is unknown, the file has a new
+//! epoch, which an item of the app's own in the keyring names too ([`Epochs`]): a file of another
+//! epoch is not used, nor one whose item is not proven the app's.
 //!
 //! **Where it cannot be used it is taken as empty, and says from when** ([`unknown_before`]): a
 //! chat begun before that may have drawn a value the masks do not know, so a phone is shown its
-//! conversation only.
+//! conversation only. A chat the app took back as unknown began at this start is one of them,
+//! whatever time its id has ([`began`]).
 //!
 //! **What is learned is marked until it is written** ([`UNWRITTEN`]): a small file beside this one
 //! is there from the moment a value is learned until a write that holds it has landed. A start that
@@ -26,8 +28,8 @@
 //!
 //! **It opens on a thread of its own** ([`keep_across_restarts`]), as the keyring may be slow to
 //! answer. What the process learns before that stays under the process's own key, and both are
-//! searched. The same thread writes what changed, once in [`WRITTEN_EVERY`] at most, so nothing
-//! waits on a write.
+//! searched. The same thread writes what changed, once in [`WRITTEN_EVERY`] at most and a large file
+//! less often ([`BYTES_A_SECOND`]), so nothing waits on a write.
 //!
 //! **What the app knows and the file does not hold** (learned before it was open, or past what is
 //! written) is masked until the app quits. The file then says there was more, and the next start
@@ -35,8 +37,9 @@
 
 use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
-use std::io;
+use std::io::{self, Read as _};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
@@ -78,8 +81,15 @@ const AN_ENTRY: usize = 4;
 /// to tell first goes first, and what came before is then unknown.
 const FROM_BEFORE_KEPT: usize = 256;
 
+/// The most chats kept by their ids as ones from before ([`Kept::from_before`]).
+const FROM_BEFORE_NAMED: usize = 256;
+
 /// The least time between two writes, but for the one as the app quits.
 const WRITTEN_EVERY: Duration = Duration::from_secs(1);
+
+/// The most bytes written a second, over time: after a large file the next write waits longer than
+/// [`WRITTEN_EVERY`], 44 seconds after a full one.
+const BYTES_A_SECOND: u64 = 256 * 1024;
 
 /// How long after a write that failed the next is tried.
 const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(30);
@@ -89,12 +99,54 @@ pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
     crate::sandbox::Homes::charter_data(machine).map(|data| data.join(DIR))
 }
 
-/// **Where the epoch of the last write is kept**, out of the file: the system keyring, or a test's.
-trait Epochs: Send + Sync {
-    /// The one kept now, or none where there is none or it cannot be read.
-    fn kept(&self) -> Option<String>;
-    /// Keeps `epoch` in its place.
-    fn keep(&self, epoch: &str) -> io::Result<()>;
+/// **The keyring's item that names the epoch of the last write**, or a test's stand-in for it.
+trait Item: Send + Sync {
+    /// What it holds now, or none where there is none or it cannot be read.
+    fn read(&self) -> Option<String>;
+    /// Whether it is proven the app's own, holding `value` ([`crate::secrets::keyhold::owned_here`]).
+    fn is_the_apps(&self, value: &str) -> bool;
+    /// Makes it anew, the app's own, holding `value`.
+    fn make(&self, value: &str) -> io::Result<()>;
+    /// Changes it to hold `value`, in its place: there is no moment without it.
+    fn change(&self, value: &str) -> io::Result<()>;
+}
+
+/// **Which epoch is the last one written**, kept out of the file.
+#[derive(Clone)]
+struct Epochs {
+    item: Arc<dyn Item>,
+    /// Whether this process proved the item the app's, or made it.
+    the_apps: Arc<AtomicBool>,
+}
+
+impl Epochs {
+    fn of(item: Arc<dyn Item>) -> Self {
+        Self {
+            item,
+            the_apps: Arc::default(),
+        }
+    }
+
+    /// Whether the epoch `token` stands for ([`Keys::token_of`]) is the last one written: the item
+    /// holds it, and is the app's.
+    fn is_the_last(&self, token: &str) -> bool {
+        let is_it = self.item.read().as_deref() == Some(token);
+        let _ = self.item.is_the_apps(token);
+        self.the_apps.store(is_it, Ordering::SeqCst);
+        is_it
+    }
+
+    /// The epoch `token` stands for is the last one from now on. An item known to be the app's is
+    /// changed in its place, and any other is made anew first.
+    fn keep(&self, token: &str) -> io::Result<()> {
+        let kept = if self.the_apps.load(Ordering::SeqCst) && token.is_empty() {
+            self.item.change(token)
+        } else {
+            self.item.make(token)
+        };
+        self.the_apps.store(kept.is_ok(), Ordering::SeqCst);
+        kept
+    }
 }
 
 /// The keyring's, in an item of the app's own. **Not under the seal's service**, where an item
@@ -117,16 +169,25 @@ impl InTheKeyring {
     }
 }
 
-impl Epochs for InTheKeyring {
-    fn kept(&self) -> Option<String> {
+impl Item for InTheKeyring {
+    fn read(&self) -> Option<String> {
         ::keyring::Entry::new(EPOCH_SERVICE, &self.account)
             .and_then(|entry| entry.get_password())
             .ok()
     }
 
-    fn keep(&self, epoch: &str) -> io::Result<()> {
-        crate::secrets::keyhold::make_own(EPOCH_SERVICE, &self.account, epoch)
+    fn is_the_apps(&self, value: &str) -> bool {
+        crate::secrets::keyhold::owned_here(EPOCH_SERVICE, &self.account, value).unwrap_or(false)
+    }
+
+    fn make(&self, value: &str) -> io::Result<()> {
+        crate::secrets::keyhold::make_own(EPOCH_SERVICE, &self.account, value)
             .map(|_| ())
+            .map_err(|why| io::Error::other(why.to_string()))
+    }
+
+    fn change(&self, value: &str) -> io::Result<()> {
+        crate::secrets::keyhold::change_own(EPOCH_SERVICE, &self.account, value)
             .map_err(|why| io::Error::other(why.to_string()))
     }
 }
@@ -172,6 +233,16 @@ impl Keys {
         mac.update(body.as_bytes());
         mac
     }
+
+    /// What the keyring's item holds for `epoch`: a digest only the app makes, so the file does not
+    /// say what the item is to hold.
+    fn token_of(&self, epoch: &str) -> String {
+        let mut mac = self.file.clone();
+        mac.update(b"epoch\0");
+        mac.update(epoch.as_bytes());
+        let _ = mac.finalize();
+        epoch.to_owned()
+    }
 }
 
 /// One value the app read or stored, as it is kept.
@@ -194,7 +265,12 @@ impl Value {
 #[derive(Clone)]
 struct Kept {
     keys: Keys,
-    epochs: Arc<dyn Epochs>,
+    epochs: Epochs,
+    /// The epoch of the file as it is, where it says all that is known and unknown now: the next
+    /// write keeps it, and asks the keyring nothing. None where the next write needs a new one.
+    epoch: Option<String>,
+    /// How many bytes the last write of this process had.
+    bytes: u64,
     dir: PathBuf,
     /// What is searched. A value no longer written is still here until the app quits.
     seen: Arc<Seen>,
@@ -203,6 +279,13 @@ struct Kept {
     /// The time, in milliseconds since 1970, before which a chat may have drawn a value not
     /// known here.
     unknown_before: Option<u64>,
+    /// Whether that became so in this process.
+    unknown_here: bool,
+    /// The chats the app took back since it started, by their ids: each began before this start.
+    taken_back: BTreeSet<String>,
+    /// The chats from before that time whose ids name a later one, as they were made under another
+    /// setting of the clock.
+    from_before: BTreeSet<String>,
     /// Whether this process knows more than the file is to hold: what came before the next start
     /// is then unknown to it.
     more_known: bool,
@@ -219,6 +302,9 @@ struct File {
     epoch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unknown_before: Option<u64>,
+    /// The chats from before that time whose ids name a later one.
+    #[serde(default, skip_serializing_if = "BTreeSet::is_empty")]
+    from_before: BTreeSet<String>,
     /// Whether the app knew more than is here as it wrote this.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     more_known: bool,
@@ -363,23 +449,28 @@ impl ChatLine {
     }
 }
 
+/// What [`Kept::write`] wrote.
+struct Written {
+    epoch: String,
+    bytes: u64,
+}
+
 impl Kept {
     /// What the file in `dir` holds: nothing where it cannot be used, and then unknown before
     /// `started`. Unknown before it too where the last run ended with something `unwritten`.
-    fn read(
-        keys: Keys,
-        epochs: Arc<dyn Epochs>,
-        dir: &Path,
-        started: u64,
-        unwritten: bool,
-    ) -> Self {
+    fn read(keys: Keys, epochs: Epochs, dir: &Path, started: u64, unwritten: bool) -> Self {
         let mut kept = Self {
             keys,
             epochs,
+            epoch: None,
+            bytes: 0,
             dir: dir.to_path_buf(),
             seen: Arc::default(),
             values: Arc::default(),
             unknown_before: None,
+            unknown_here: false,
+            taken_back: BTreeSet::new(),
+            from_before: BTreeSet::new(),
             more_known: false,
             owed: false,
             learned: 0,
@@ -395,6 +486,8 @@ impl Kept {
         });
         if more_known || unwritten {
             kept.unknown_before = Some(started);
+            kept.unknown_here = true;
+            kept.epoch = None;
             kept.owed = true;
         }
         kept
@@ -403,10 +496,11 @@ impl Kept {
     /// Takes what the file holds, and says whether the app knew more as it wrote it.
     fn take_the_file(&mut self) -> io::Result<bool> {
         let path = self.dir.join(FILE);
-        if std::fs::symlink_metadata(&path)?.len() > MOST_BYTES {
-            return Err(io::Error::other("the file is too large"));
+        let file = crate::contain::open_no_link(&self.dir, &path)?;
+        if !file.metadata()?.is_file() {
+            return Err(io::Error::other("it is not a plain file"));
         }
-        let text = String::from_utf8(crate::contain::read_no_link(&self.dir, &path)?)
+        let text = String::from_utf8(read_at_most(file, MOST_BYTES)?)
             .map_err(|_| io::Error::other("the file is not text"))?;
         let (seal, body) = text
             .split_once('\n')
@@ -420,7 +514,7 @@ impl Kept {
         if file.v != V {
             return Err(io::Error::other(format!("it is of version {}", file.v)));
         }
-        if self.epochs.kept() != Some(file.epoch) {
+        if !self.epochs.is_the_last(&self.keys.token_of(&file.epoch)) {
             return Err(io::Error::other("it is not the last one written"));
         }
         let values = file
@@ -455,33 +549,59 @@ impl Kept {
         self.seen = Arc::new(seen);
         self.values = Arc::new(values);
         self.unknown_before = file.unknown_before.max(unknown_now);
+        self.unknown_here = unknown_now.is_some();
+        self.from_before = file.from_before;
+        self.epoch = unknown_now.is_none().then_some(file.epoch);
         self.owed = unknown_now.is_some();
         Ok(file.more_known)
     }
 
-    /// The file written as what is kept now, under an epoch of its own, which the keyring keeps
-    /// first: a file from before is not used from then on, though this write goes no further.
-    fn write(&self) -> io::Result<()> {
-        let epoch = an_epoch()?;
-        self.epochs.keep(&epoch)?;
+    /// The file written as what is kept now. **Where more is known or unknown than the file says it
+    /// has a new epoch**, which the keyring names first: a file from before is not used from then on,
+    /// though this write goes no further. A write that only says a chat closed keeps the epoch.
+    fn write(&self) -> io::Result<Written> {
+        let epoch = if let Some(epoch) = self.epoch.as_ref().filter(|one| one.is_empty()) {
+            epoch.clone()
+        } else {
+            let made = an_epoch()?;
+            self.epochs.keep(&self.keys.token_of(&made))?;
+            made
+        };
         let (chats, left_out) = chat_lines(&self.seen.told);
         let body = serde_json::to_string(&File {
             v: V,
-            epoch,
+            epoch: epoch.clone(),
             unknown_before: self.unknown_before,
+            from_before: self.from_before.clone(),
             more_known: self.more_known || left_out,
             values: self.values.iter().map(ValueLine::of).collect(),
             chats,
         })
         .map_err(io::Error::other)?;
         let seal = BASE64.encode(self.keys.seal_of(&body).finalize().into_bytes());
+        let text = format!("{seal}\n{body}");
         crate::rewrite::create_dir_all(&self.dir)?;
         crate::rewrite::replace(
             &self.dir,
             &self.dir.join(FILE),
-            format!("{seal}\n{body}").as_bytes(),
+            text.as_bytes(),
             crate::rewrite::Mode::Private,
-        )
+        )?;
+        Ok(Written {
+            epoch,
+            bytes: text.len() as u64,
+        })
+    }
+
+    /// `written` has landed, of what was kept once `learned` had been learned: whether that is all
+    /// there is.
+    fn landed(&mut self, written: Written, learned: u64) -> bool {
+        self.bytes = written.bytes;
+        let all = self.learned == learned;
+        if all {
+            self.epoch = Some(written.epoch);
+        }
+        all
     }
 
     /// Remembers `value`: whether the masks know more by it.
@@ -528,8 +648,40 @@ impl Kept {
     /// Something was learned that the file does not hold: marked so until it does.
     fn is_learned(&mut self) {
         self.learned += 1;
+        self.epoch = None;
         self.owed = true;
         mark_unwritten(&self.dir);
+    }
+
+    /// The app took chat `id` back: it began before this start.
+    fn takes_back(&mut self, id: &str) {
+        self.taken_back.insert(id.to_owned());
+        self.names_those_from_before();
+    }
+
+    /// **Names each chat taken back whose id has a time after the one before which something is
+    /// unknown**, where that became so in this process: it began before, so its time says nothing.
+    fn names_those_from_before(&mut self) {
+        let Some(unknown) = self.unknown_before.filter(|_| self.unknown_here) else {
+            return;
+        };
+        let named: Vec<String> = self
+            .taken_back
+            .difference(&self.from_before)
+            .filter(|id| crate::eventlog::written_at_ms(id).is_some_and(|at| at >= unknown))
+            .cloned()
+            .collect();
+        if named.is_empty() {
+            return;
+        }
+        self.from_before.extend(named);
+        while self.from_before.len() > FROM_BEFORE_NAMED {
+            // The earliest of them, which the time then says in its place.
+            let first = self.from_before.pop_first();
+            let at = first.and_then(|id| crate::eventlog::written_at_ms(&id));
+            self.unknown_before = self.unknown_before.max(at.map(|at| at + 1));
+        }
+        self.is_learned();
     }
 
     /// What chats told is `next` from now on, with a value more in it where one was `learned`.
@@ -537,6 +689,9 @@ impl Kept {
     fn now_told(&mut self, next: Told, learned: bool, now: u64) {
         if next.lost != self.seen.told.lost {
             self.unknown_before = self.unknown_before.max(Some(now));
+            self.unknown_here = true;
+            self.epoch = None;
+            self.names_those_from_before();
         }
         let seen = Arc::make_mut(&mut self.seen);
         seen.generation = seen.generation.wrapping_add(1);
@@ -548,23 +703,56 @@ impl Kept {
     }
 }
 
-/// **Marks that something learned is not in the file of `dir` yet** ([`UNWRITTEN`]). Where the mark
-/// cannot be made the file goes, which says as much to the next start.
-fn mark_unwritten(dir: &Path) {
-    let marked =
-        crate::rewrite::create_dir_all(dir).and_then(|()| {
-            match std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(dir.join(UNWRITTEN))
-            {
-                Err(why) if why.kind() != io::ErrorKind::AlreadyExists => Err(why),
-                _ => Ok(()),
-            }
-        });
-    if marked.is_err() {
-        let _ = std::fs::remove_file(dir.join(FILE));
+/// All of `from`, or an error once it has more than `most` bytes: no more than one past them is read.
+fn read_at_most(from: impl io::Read, most: u64) -> io::Result<Vec<u8>> {
+    let mut bytes = Vec::new();
+    from.take(u64::MAX / 2).read_to_end(&mut bytes)?;
+    if bytes.len() as u64 > most {
+        return Err(io::Error::other("the file is too large"));
     }
+    Ok(bytes)
+}
+
+/// **Marks that something learned is not in the file of `dir` yet** ([`UNWRITTEN`]), on the disk as
+/// this returns. Where the mark cannot be made so the file goes, which says as much to the next start.
+fn mark_unwritten(dir: &Path) {
+    if make_the_mark(dir).is_err() {
+        // The mark too, so the next value learned makes it again.
+        let _ = std::fs::remove_file(dir.join(UNWRITTEN));
+        let _ = std::fs::remove_file(dir.join(FILE));
+        let _ = sync_folder(dir);
+    }
+}
+
+/// Makes the mark, and syncs it, its folder, and the folder that one is new in. One that is there was
+/// synced as it was made, so this waits on the disk once for each write of the file at most.
+fn make_the_mark(dir: &Path) -> io::Result<()> {
+    let is_new = !dir.is_dir();
+    crate::rewrite::create_dir_all(dir)?;
+    let path = dir.join(UNWRITTEN);
+    let made = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path);
+    let mark = match made {
+        Err(why) if why.kind() == io::ErrorKind::AlreadyExists => return Ok(()),
+        made => made?,
+    };
+    drop(mark);
+    match dir.parent() {
+        Some(parent) if is_new && parent == dir => sync_folder(parent),
+        _ => Ok(()),
+    }
+}
+
+/// The names in `dir` are on the disk. Only Unix syncs a folder, and only macOS keeps the file.
+fn sync_folder(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    std::fs::File::open(dir)?.sync_all()?;
+    #[cfg(test)]
+    tests::synced(dir);
+    let _ = dir;
+    Ok(())
 }
 
 /// `value` put into what `seen` searches: whether it was not there.
@@ -592,6 +780,10 @@ struct State {
     dir: Option<PathBuf>,
     /// Whether the last run ended with something learned and not written.
     unwritten: bool,
+    /// The chats taken back until the file is open, by their ids ([`Kept::taken_back`]).
+    taken_back: BTreeSet<String>,
+    /// The chats that began in this process, by their ids.
+    began_here: BTreeSet<String>,
 }
 
 impl State {
@@ -601,6 +793,8 @@ impl State {
         missed: false,
         dir: None,
         unwritten: false,
+        taken_back: BTreeSet::new(),
+        began_here: BTreeSet::new(),
     };
 }
 
@@ -646,11 +840,13 @@ pub fn keep_across_restarts() {
                 tries += 1;
                 std::thread::sleep(crate::secrets::seal::backoff(tries));
             };
-            open(keys, Arc::new(InTheKeyring::of(&dir)), &dir, started);
+            let epochs = Epochs::of(Arc::new(InTheKeyring::of(&dir)));
+            open(keys, epochs, &dir, started);
             let mut last: Option<Instant> = None;
             loop {
                 wait_until_behind();
-                std::thread::sleep(pause_before_a_write(last.map(|last| last.elapsed())));
+                let bytes = state().kept.as_ref().map_or(0, |kept| kept.bytes);
+                std::thread::sleep(pause_before_a_write(last.map(|last| last.elapsed()), bytes));
                 last = Some(Instant::now());
                 if !write_what_is_owed() {
                     std::thread::sleep(TRIED_AGAIN_AFTER);
@@ -678,9 +874,10 @@ fn begins(held_to_the_app: bool, dir: Option<PathBuf>) -> Option<(PathBuf, u64)>
     dir.map(|dir| (dir, started))
 }
 
-/// How long to wait before a write, where the last one was `since` ago.
-fn pause_before_a_write(since: Option<Duration>) -> Duration {
-    since.map_or(Duration::ZERO, |since| WRITTEN_EVERY.saturating_sub(since))
+/// How long to wait before a write, where the last one was `since` ago and had `bytes` bytes.
+fn pause_before_a_write(since: Option<Duration>, bytes: u64) -> Duration {
+    let apart = WRITTEN_EVERY.max(Duration::from_secs(bytes / BYTES_A_SECOND / 1000));
+    since.map_or(Duration::ZERO, |since| apart.saturating_sub(since))
 }
 
 fn wait_until_behind() {
@@ -691,13 +888,18 @@ fn wait_until_behind() {
 }
 
 /// Opens the file in `dir`, for an app that started at `started`.
-fn open(keys: Keys, epochs: Arc<dyn Epochs>, dir: &Path, started: u64) {
+fn open(keys: Keys, epochs: Epochs, dir: &Path, started: u64) {
     let unwritten = state().unwritten;
     let mut kept = Kept::read(keys, epochs, dir, started, unwritten);
     {
         let mut held = state();
-        kept.more_known = held.missed;
-        kept.owed |= held.missed;
+        if held.missed {
+            kept.more_known = true;
+            kept.epoch = None;
+            kept.owed = true;
+        }
+        kept.taken_back = std::mem::take(&mut held.taken_back);
+        kept.names_those_from_before();
         held.kept = Some(kept);
     }
     super::told_remembered();
@@ -718,18 +920,22 @@ pub fn write_what_is_owed() -> bool {
         kept.clone()
     };
     let written = owed.write();
-    if let Some(kept) = state().kept.as_mut() {
+    let why = if let Some(kept) = state().kept.as_mut() {
         match written {
-            // Nothing was learned as it was written.
-            Ok(()) if kept.learned == owed.learned => {
-                let _ = std::fs::remove_file(owed.dir.join(UNWRITTEN));
+            Ok(written) => {
+                // Nothing was learned as it was written.
+                if kept.landed(written, owed.learned) {
+                    let _ = std::fs::remove_file(owed.dir.join(UNWRITTEN));
+                }
+                return true;
             }
-            Ok(()) => {}
-            Err(_) => kept.owed = true,
+            Err(why) => {
+                kept.owed = true;
+                why
+            }
         }
-    }
-    let Err(why) = written else {
-        return true;
+    } else {
+        return written.is_ok();
     };
     tracing::warn!("purlis: what it remembers of vault values was not written ({why})");
     false
@@ -743,6 +949,42 @@ pub fn unknown_before() -> Option<u64> {
         Some(kept) => kept.unknown_before,
         None => held.unknown_until_open,
     }
+}
+
+/// **Chat `id` begins in this process**: one put back later in the same run is no chat from before.
+pub fn began_here(id: &str) {
+    state().began_here.insert(id.to_owned());
+}
+
+/// **The app takes chat `id` back from its record**: it began before this start, whatever time its id
+/// has, but where it [`began_here`].
+pub fn taken_back(id: &str) {
+    let mut held = state();
+    if held.began_here.contains(id) {
+        return;
+    }
+    if let Some(kept) = held.kept.as_mut() {
+        kept.takes_back(id);
+        if kept.owed {
+            BEHIND.notify_all();
+        }
+    } else {
+        held.taken_back.insert(id.to_owned());
+    }
+}
+
+/// **When chat `id` began**, in milliseconds since 1970, to be held against [`unknown_before`]: the
+/// time its id has, and 0, before all, for one known to be from before by the app's having taken it
+/// back. None where the id has no time.
+pub fn began(id: &str) -> Option<u64> {
+    let at = crate::eventlog::written_at_ms(id)?;
+    let held = state();
+    let from_before = match &held.kept {
+        Some(kept) => kept.from_before.contains(id),
+        // What is unknown then became so at this start.
+        None => held.taken_back.contains(id),
+    };
+    Some(if from_before && id.is_empty() { 0 } else { at })
 }
 
 /// `change` made to what is kept, and the writer told; `None` where the file is not open.

@@ -192,10 +192,16 @@ fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
             if glance.in_its_turn() || glance.asking {
                 return None;
             }
+            // The ledger is let go of before it is asked again.
+            let said = held
+                .tasks()
+                .ledger()
+                .last_said(one.session)
+                .map(str::to_owned)?;
             Some(Waiting {
                 chat: one.session,
-                said: held.tasks().ledger().last_said(one.session)?.to_owned(),
-                unknown: may_have_drawn_what_is_not_known(held.chats(), one.session),
+                said,
+                unknown: says_what_is_not_known(held, one.session),
             })
         })
         .collect()
@@ -259,8 +265,7 @@ fn about(
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
         line: said.as_deref().and_then(|said| {
-            let unknown = may_have_drawn_what_is_not_known(chats, one.session);
-            first_line_shown(said, unknown, until)
+            first_line_shown(said, says_what_is_not_known(held, one.session), until)
         }),
         persona: one
             .persona
@@ -573,6 +578,14 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
 /// ([`crate::chats::Chats::began_at`]).
 pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
     unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
+}
+
+/// **Whether what chat `chat` said last may hold a value the masks do not know**, by the rule of its
+/// conversation: what purlis heard since it started is shown, masked by what is known now, so only
+/// words from before are in doubt.
+fn says_what_is_not_known(held: &Held, chat: u32) -> bool {
+    let heard_here = held.tasks().ledger().heard_here(chat) && chat == u32::MAX;
+    !heard_here && may_have_drawn_what_is_not_known(held.chats(), chat)
 }
 
 /// [`purlis_core::secrets::seen::unknown_before`], or what a test says it is.
@@ -1365,8 +1378,88 @@ mod tests {
         for what in [PhoneReads::Changes, PhoneReads::History] {
             assert_eq!(reads(&held, lead, what), PhoneRead::OpenOnYourComputer {});
         }
+        // An earlier process heard what it said last.
+        assert!(!held.tasks().ledger().heard_here(lead));
         assert_eq!(line().as_deref(), Some("***"));
         assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+    }
+
+    #[test]
+    fn the_line_a_list_shows_of_a_chat_from_before_is_the_text_its_conversation_shows() {
+        let (_dir, held, lead, _task) = two_chats();
+        let value = format!("{}-{}", "a value read since the start", "5p");
+        purlis_core::secrets::seen::remember(&value);
+        let text = format!("It works with {value} now.");
+        answered(&held, lead, &text);
+        held.tasks().ledger().said_last(lead, text);
+        UNKNOWN_BEFORE.set(Some(u64::MAX));
+        assert_eq!(
+            reads(&held, lead, PhoneReads::Report),
+            PhoneRead::OpenOnYourComputer {},
+            "it is one from before"
+        );
+        let shown = "It works with *** now.";
+        assert_eq!(conversation_read(&held, lead).0, [shown]);
+
+        let open = held.chats().open_now();
+        let about = told_about(&held, &open);
+        let listed = about.iter().find(|one| one.chat == lead);
+        assert_eq!(listed.expect("listed").line.as_deref(), Some(shown));
+        // And so is the line of one that finished.
+        assert!(!says_what_is_not_known(&held, lead));
+    }
+
+    #[test]
+    fn a_chat_taken_back_at_a_start_is_from_before_whatever_the_clock_says() {
+        let (_dir, held, lead, _task) = two_chats();
+        let id = purlis_core::reopen::mint();
+        let began = purlis_core::eventlog::written_at_ms(&id).expect("a time");
+        let recorded = purlis_core::reopen::Chat {
+            program: "/bin/sh".to_owned(),
+            args: vec!["-c".to_owned(), "sleep 5".to_owned()],
+            name: "sh".to_owned(),
+            cwd: Some(held.root().join("workspaces").join("alpha")),
+            identity: purlis_core::reopen::Identity {
+                id: Some(id.clone()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let size = purlis_core::engine::Size {
+            columns: 80,
+            rows: 24,
+        };
+        let record = purlis_core::reopen::Record {
+            chats: vec![recorded],
+            ..Default::default()
+        };
+        held.chats().put_back(&record, size);
+        let back = held.chats().session_of_id(&id).expect("it is taken back");
+        for chat in [lead, back] {
+            answered(&held, chat, "The build is fixed.");
+        }
+
+        // The clock was set back between the quit and this start.
+        UNKNOWN_BEFORE.set(Some(began - 60_000));
+
+        assert!(matches!(
+            reads(&held, lead, PhoneReads::Report),
+            PhoneRead::Report { .. }
+        ));
+        assert_eq!(
+            reads(&held, back, PhoneReads::Report),
+            PhoneRead::OpenOnYourComputer {}
+        );
+        assert_eq!(conversation_read(&held, back).0, ["The build is fixed."]);
+
+        // So is a chat resumed from one that closed before this start.
+        let closed = purlis_core::reopen::mint();
+        closed_in_an_earlier_run(&held, &closed, None);
+        held.chats().resumed_from_for_tests(lead, &closed);
+        assert_eq!(
+            reads(&held, lead, PhoneReads::Report),
+            PhoneRead::OpenOnYourComputer {}
+        );
     }
 
     #[test]
@@ -1392,9 +1485,16 @@ mod tests {
         assert_eq!(report(), shown);
     }
 
-    /// Chat `id` closed in the project, and went on from the chat `from`. Each has a number of its
-    /// own, as the store keeps one chat of a number.
+    /// Chat `id` closed in the project, and went on from the chat `from`: one whose id says when it
+    /// began, as every chat's does that is not from before this start.
     fn closed_before(held: &Held, id: &str, from: Option<&str>) {
+        purlis_core::secrets::seen::began_here(id);
+        closed_in_an_earlier_run(held, id, from);
+    }
+
+    /// Chat `id` closed in the project before this start, and went on from the chat `from`. Each has
+    /// a number of its own, as the store keeps one chat of a number.
+    fn closed_in_an_earlier_run(held: &Held, id: &str, from: Option<&str>) {
         let before = purlis_core::chatrecords::every(held.root()).len();
         let number = 900 + u32::try_from(before).expect("few closed");
         let time = "2026-12-20T09:00:00Z".to_owned();
