@@ -335,6 +335,40 @@ and neither is a chat: a chat's hooks and commands report to the host and never 
 (ADR 0068 §5). It belongs to **Project** (ADR 0134).
 _Avoid_: viewer, frontend, remote, second screen
 
+**Server home**:
+A **home** on a server, with no window of its own: the person's chats go on there while their
+computer is off. It is still one person's, and a **pool** is never one. It belongs to **Project**
+(ADR 0142).
+_Avoid_: remote home, cloud home, headless home, server (alone), runner
+
+**Locked home**:
+A **server home** nobody has unlocked since its server started: it holds its secrets sealed, runs
+no chat, and answers only that it is locked. It belongs to **Project** (ADR 0142).
+_Avoid_: signed out, paused, offline, locked (for a setting an admin fixed, in the same sentence)
+
+**Unlock** (of a server home):
+The person's act that opens a **locked home**, from a paired device allowed to or with the printed
+recovery code, which does nothing else. It belongs to **Project** (ADR 0142).
+_Avoid_: sign in, start, resume; unlock (for a phone's own Face ID, without naming the phone)
+
+**Full device**:
+A **client** that may do everything a person may do at a **home**: a paired window. A phone is
+never one, even at the Full **phone preset**. It belongs to **Project** (ADR 0134, amended
+2026-12-26).
+_Avoid_: main device, trusted device, admin
+
+**Phone preset**:
+How much one paired phone may decide at a **home**: *Read and answer*, *Standard* or *Full*, each
+with all of the one before it. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: preset (alone, where a sandbox's host presets may be meant), role, permission level, mode
+
+**Root action**:
+An act that changes who holds power at a **home**, or can't be taken back, such as adding a device
+or a stable release. Asked for from a phone, it waits, so that a **full device** may confirm it or
+any device cancel it. It belongs to **Project** (ADR 0134, amended 2026-12-26).
+_Avoid_: admin action, sudo, dangerous action, big action (that is any act a phone's daily cap
+counts)
+
 **Relay**:
 A service that joins the outward connections of a **client** and a **home**, so that neither has
 to listen, and cannot read what passes between them. None is built. ADR 0078 names it too, as a
