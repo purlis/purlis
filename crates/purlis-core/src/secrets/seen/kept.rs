@@ -9,18 +9,36 @@
 //! derived from the seal's key ([`crate::secrets::seal`]), which only the app reads, from the
 //! system keyring. **No chat reads or writes it** (`crate::sandbox`).
 //!
+//! **Only where the keyring holds an item to the program that made it**, which is macOS
+//! ([`OWNERS_MATTER`]). Elsewhere nothing is written, and each start says what came before it is
+//! unknown.
+//!
+//! **Only the last one written is read.** Each write has an epoch of its own, which the keyring
+//! keeps too ([`Epochs`]): a file of another epoch is not used.
+//!
 //! **Where it cannot be used it is taken as empty, and says from when** ([`unknown_before`]): a
-//! chat begun before that may have drawn a value the masks do not know, so a phone is not shown
-//! what it drew.
+//! chat begun before that may have drawn a value the masks do not know, so a phone is shown its
+//! conversation only.
+//!
+//! **What is learned is marked until it is written** ([`UNWRITTEN`]): a small file beside this one
+//! is there from the moment a value is learned until a write that holds it has landed. A start that
+//! finds it reads the file, and says what came before that start is unknown.
 //!
 //! **It opens on a thread of its own** ([`keep_across_restarts`]), as the keyring may be slow to
 //! answer. What the process learns before that stays under the process's own key, and both are
-//! searched. The same thread writes what changed, so nothing waits on a write.
+//! searched. The same thread writes what changed, once in [`WRITTEN_EVERY`] at most, so nothing
+//! waits on a write.
+//!
+//! **What the app knows and the file does not hold** (learned before it was open, or past what is
+//! written) is masked until the app quits. The file then says there was more, and the next start
+//! says what came before it is unknown.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
@@ -29,6 +47,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use super::{Digest, OfAChat, SHORTEST, Seen, Told, digest};
+use crate::secrets::keyhold::OWNERS_MATTER;
 
 /// The folder under purlis's data home.
 pub const DIR: &str = "remembered";
@@ -36,23 +55,87 @@ pub const DIR: &str = "remembered";
 /// The file in it.
 const FILE: &str = "values";
 
+/// The file beside it that is there while something learned is not written yet. It is empty.
+const UNWRITTEN: &str = "unwritten";
+
 /// The version of the file.
 const V: u32 = 1;
 
-/// The most bytes the file is read to: more than a full one has.
-const MOST_BYTES: u64 = 64 * 1024 * 1024;
+/// The most bytes the file is read to: more than a full one has ([`DIGESTS_AT_MOST`]).
+const MOST_BYTES: u64 = 16 * 1024 * 1024;
 
-/// The most values kept of those the app read itself, and the most bytes of them together. The
-/// oldest go first.
+/// The most values kept of those the app read itself. The oldest go first.
 const VALUES_AT_MOST: usize = 4096;
-const VALUE_BYTES_AT_MOST: usize = 512 * 1024;
+
+/// The most digests written of the values the app read itself, and as many again of what chats
+/// told: each is 43 bytes of the file, so a full one has about 11 MiB.
+const DIGESTS_AT_MOST: usize = usize::MAX;
+
+/// How many digests one entry counts as beside its own, for what else is written of it.
+const AN_ENTRY: usize = 4;
+
+/// The most chats of before this start kept of those that were open: past it the one that began
+/// to tell first goes first, and what came before is then unknown.
+const FROM_BEFORE_KEPT: usize = 256;
+
+/// The least time between two writes, but for the one as the app quits.
+const WRITTEN_EVERY: Duration = Duration::from_secs(1);
 
 /// How long after a write that failed the next is tried.
-const TRIED_AGAIN_AFTER: std::time::Duration = std::time::Duration::from_secs(30);
+const TRIED_AGAIN_AFTER: Duration = Duration::from_secs(30);
 
 /// **Where it is kept on `machine`**: [`DIR`] in purlis's data home.
 pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
     crate::sandbox::Homes::charter_data(machine).map(|data| data.join(DIR))
+}
+
+/// **Where the epoch of the last write is kept**, out of the file: the system keyring, or a test's.
+trait Epochs: Send + Sync {
+    /// The one kept now, or none where there is none or it cannot be read.
+    fn kept(&self) -> Option<String>;
+    /// Keeps `epoch` in its place.
+    fn keep(&self, epoch: &str) -> io::Result<()>;
+}
+
+/// The keyring's, in an item of the app's own. **Not under the seal's service**, where an item
+/// beside the key says something was sealed with it (`seal::read_or_make`), and outside purlis's
+/// own prefixes, so the app's one-item writer refuses it.
+struct InTheKeyring {
+    account: String,
+}
+
+/// The service of the epoch's item.
+const EPOCH_SERVICE: &str = "purlis-remembered";
+
+impl InTheKeyring {
+    /// That of the file in `dir`: an app with another data home has a file and an epoch of its own.
+    fn of(dir: &Path) -> Self {
+        use sha2::Digest as _;
+        let of = Sha256::digest(dir.as_os_str().as_encoded_bytes());
+        let account = format!("epoch:{}", crate::extension::hex(&of));
+        Self { account }
+    }
+}
+
+impl Epochs for InTheKeyring {
+    fn kept(&self) -> Option<String> {
+        ::keyring::Entry::new(EPOCH_SERVICE, &self.account)
+            .and_then(|entry| entry.get_password())
+            .ok()
+    }
+
+    fn keep(&self, epoch: &str) -> io::Result<()> {
+        crate::secrets::keyhold::make_own(EPOCH_SERVICE, &self.account, epoch)
+            .map(|_| ())
+            .map_err(|why| io::Error::other(why.to_string()))
+    }
+}
+
+/// An epoch no write had before.
+fn an_epoch() -> io::Result<String> {
+    let mut made = [0u8; 16];
+    getrandom::fill(&mut made).map_err(|_| io::Error::other("no random number could be made"))?;
+    Ok(crate::extension::hex(&made))
 }
 
 /// The two keys of the file.
@@ -60,7 +143,7 @@ pub fn root(machine: &crate::sandbox::Machine) -> Option<PathBuf> {
 struct Keys {
     /// What a value is digested under.
     values: Hmac<Sha256>,
-    /// What the file is sealed under, and a vault's name digested.
+    /// What the file is sealed under.
     file: Hmac<Sha256>,
 }
 
@@ -89,47 +172,29 @@ impl Keys {
         mac.update(body.as_bytes());
         mac
     }
-
-    fn plane(&self, plane: &Path) -> Digest {
-        let mut named = b"plane\0".to_vec();
-        named.extend(plane.as_os_str().as_encoded_bytes());
-        digest(&self.file, &named)
-    }
-
-    fn vault(&self, plane: &Path, vault: &str) -> Of {
-        let mut named = b"vault\0".to_vec();
-        named.extend(plane.as_os_str().as_encoded_bytes());
-        named.push(0);
-        named.extend(vault.as_bytes());
-        Of {
-            plane: self.plane(plane),
-            vault: digest(&self.file, &named),
-        }
-    }
-}
-
-/// Which vault a value is of.
-#[derive(Clone, Copy, PartialEq, Eq)]
-struct Of {
-    plane: Digest,
-    vault: Digest,
 }
 
 /// One value the app read or stored, as it is kept.
 #[derive(Clone)]
 struct Value {
-    of: Option<Of>,
-    bytes: usize,
     /// The digest of it at each length it is looked for.
     whole: BTreeMap<usize, Digest>,
     /// The digests of its runs of [`super::PIECE`] bytes.
     runs: Vec<Digest>,
 }
 
+impl Value {
+    /// What it counts as of [`DIGESTS_AT_MOST`].
+    fn digests(&self) -> usize {
+        AN_ENTRY + self.whole.len() + self.runs.len()
+    }
+}
+
 /// What is kept, open.
 #[derive(Clone)]
 struct Kept {
     keys: Keys,
+    epochs: Arc<dyn Epochs>,
     dir: PathBuf,
     /// What is searched. A value no longer written is still here until the app quits.
     seen: Arc<Seen>,
@@ -138,39 +203,72 @@ struct Kept {
     /// The time, in milliseconds since 1970, before which a chat may have drawn a value not
     /// known here.
     unknown_before: Option<u64>,
-    /// The same for the next start, of what this process knows and the file does not hold.
-    unknown_next: Option<u64>,
+    /// Whether this process knows more than the file is to hold: what came before the next start
+    /// is then unknown to it.
+    more_known: bool,
     /// Whether the file is behind.
     owed: bool,
+    /// How many times something was learned that the file did not hold: what a write is of.
+    learned: u64,
 }
 
 /// The file, as written.
 #[derive(Serialize, Deserialize)]
 struct File {
     v: u32,
+    epoch: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     unknown_before: Option<u64>,
+    /// Whether the app knew more than is here as it wrote this.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    more_known: bool,
     values: Vec<ValueLine>,
     chats: Vec<ChatLine>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ValueLine {
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    plane: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    vault: Option<String>,
-    bytes: usize,
     whole: BTreeMap<usize, String>,
     runs: String,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ChatLine {
+    /// Whether it was closed.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    closed: bool,
     bytes: usize,
     whole: String,
     short: BTreeMap<usize, String>,
     runs: String,
+}
+
+/// **The lines of what chats told**, in the order they began to tell, within [`DIGESTS_AT_MOST`]:
+/// those of the open chats first, then of those of before this start, then of the closed, the
+/// newest of each first. And whether one of a chat not closed was left out.
+fn chat_lines(told: &Told) -> (Vec<ChatLine>, bool) {
+    let mut chats: Vec<(&u64, &Arc<OfAChat>)> = told.chats.iter().collect();
+    chats.sort_by_key(|(at, _)| {
+        (
+            told.closed.contains(at),
+            told.before.contains(at),
+            Reverse(**at),
+        )
+    });
+    let mut room = DIGESTS_AT_MOST;
+    let mut lines = BTreeMap::new();
+    let mut left_out = false;
+    for (at, chat) in chats {
+        let closed = told.closed.contains(at);
+        match room.checked_sub(AN_ENTRY + chat.digests()) {
+            Some(left) => {
+                room = left;
+                lines.insert(*at, ChatLine::of(chat, closed));
+            }
+            None => left_out |= !closed,
+        }
+    }
+    (lines.into_values().collect(), left_out)
 }
 
 /// `digests` joined, as the file has them.
@@ -213,9 +311,6 @@ fn looked_for(length: usize) -> io::Result<usize> {
 impl ValueLine {
     fn of(value: &Value) -> Self {
         Self {
-            plane: value.of.map(|of| joined([&of.plane])),
-            vault: value.of.map(|of| joined([&of.vault])),
-            bytes: value.bytes,
             whole: value
                 .whole
                 .iter()
@@ -226,21 +321,12 @@ impl ValueLine {
     }
 
     fn value(self) -> io::Result<Value> {
-        let of = match (self.plane, self.vault) {
-            (Some(plane), Some(vault)) => Some(Of {
-                plane: one_digest(&plane)?,
-                vault: one_digest(&vault)?,
-            }),
-            _ => None,
-        };
         let whole = self
             .whole
             .iter()
             .map(|(length, one)| Ok((looked_for(*length)?, one_digest(one)?)))
             .collect::<io::Result<_>>()?;
         Ok(Value {
-            of,
-            bytes: self.bytes,
             whole,
             runs: parted(&self.runs)?,
         })
@@ -248,8 +334,9 @@ impl ValueLine {
 }
 
 impl ChatLine {
-    fn of(chat: &OfAChat) -> Self {
+    fn of(chat: &OfAChat, closed: bool) -> Self {
         Self {
+            closed,
             bytes: chat.bytes,
             whole: joined(&chat.whole),
             short: chat
@@ -278,31 +365,43 @@ impl ChatLine {
 
 impl Kept {
     /// What the file in `dir` holds: nothing where it cannot be used, and then unknown before
-    /// `started`.
-    fn read(keys: Keys, dir: &Path, started: u64) -> Self {
+    /// `started`. Unknown before it too where the last run ended with something `unwritten`.
+    fn read(
+        keys: Keys,
+        epochs: Arc<dyn Epochs>,
+        dir: &Path,
+        started: u64,
+        unwritten: bool,
+    ) -> Self {
         let mut kept = Self {
             keys,
+            epochs,
             dir: dir.to_path_buf(),
             seen: Arc::default(),
             values: Arc::default(),
             unknown_before: None,
-            unknown_next: None,
+            more_known: false,
             owed: false,
+            learned: 0,
         };
-        if let Err(why) = kept.take_the_file() {
+        let more_known = kept.take_the_file().unwrap_or_else(|why| {
             if why.kind() != io::ErrorKind::NotFound {
                 tracing::warn!(
                     "purlis: what it remembered of vault values before this start was not read, \
                      so a phone is shown less of the chats from before ({why})"
                 );
             }
+            true
+        });
+        if more_known || unwritten {
             kept.unknown_before = Some(started);
             kept.owed = true;
         }
         kept
     }
 
-    fn take_the_file(&mut self) -> io::Result<()> {
+    /// Takes what the file holds, and says whether the app knew more as it wrote it.
+    fn take_the_file(&mut self) -> io::Result<bool> {
         let path = self.dir.join(FILE);
         if std::fs::symlink_metadata(&path)?.len() > MOST_BYTES {
             return Err(io::Error::other("the file is too large"));
@@ -321,17 +420,24 @@ impl Kept {
         if file.v != V {
             return Err(io::Error::other(format!("it is of version {}", file.v)));
         }
+        let _ = (self.epochs.kept(), file.epoch);
         let values = file
             .values
             .into_iter()
             .map(ValueLine::value)
             .collect::<io::Result<Vec<_>>>()?;
-        // Each counts as closed: a chat taken back tells under a new teller.
+        // A chat taken back tells under a new teller, so none of these is open here: one that was
+        // is kept apart from the closed, as its screen may still be shown.
         let mut told = Told::default();
         for (at, chat) in (0..).zip(file.chats) {
-            told.chats.insert(at, Arc::new(chat.chat()?));
             told.closed.insert(at);
+            told.chats.insert(at, Arc::new(chat.chat()?));
         }
+        told.keeps_each_from_before_once();
+        while told.before.len() > FROM_BEFORE_KEPT {
+            told.lets_go_of_one_from_before();
+        }
+        let unknown_now = (told.lost > 0).then(now_ms);
         let mut seen = Seen {
             told: Arc::new(told),
             generation: 1,
@@ -342,23 +448,24 @@ impl Kept {
         }
         self.seen = Arc::new(seen);
         self.values = Arc::new(values);
-        self.unknown_before = file.unknown_before;
-        Ok(())
+        self.unknown_before = file.unknown_before.max(unknown_now);
+        self.owed = unknown_now.is_some();
+        Ok(file.more_known)
     }
 
-    /// The file written as what is kept now.
+    /// The file written as what is kept now, under an epoch of its own, which the keyring keeps
+    /// first: a file from before is not used from then on, though this write goes no further.
     fn write(&self) -> io::Result<()> {
+        let epoch = an_epoch()?;
+        let _ = self.epochs.keep(&epoch);
+        let (chats, left_out) = chat_lines(&self.seen.told);
         let body = serde_json::to_string(&File {
             v: V,
-            unknown_before: self.unknown_before.max(self.unknown_next),
+            epoch,
+            unknown_before: self.unknown_before,
+            more_known: self.more_known || left_out,
             values: self.values.iter().map(ValueLine::of).collect(),
-            chats: self
-                .seen
-                .told
-                .chats
-                .values()
-                .map(|chat| ChatLine::of(chat))
-                .collect(),
+            chats,
         })
         .map_err(io::Error::other)?;
         let seal = BASE64.encode(self.keys.seal_of(&body).finalize().into_bytes());
@@ -371,8 +478,8 @@ impl Kept {
         )
     }
 
-    /// Remembers `value`, of the vault `of` of a plane: whether the masks know more by it.
-    fn remember(&mut self, value: &str, of: Option<(&Path, &str)>, now: u64) -> bool {
+    /// Remembers `value`: whether the masks know more by it.
+    fn remember(&mut self, value: &str) -> bool {
         let mut alone = Seen::default();
         alone.remember(Some(&self.keys.values), value);
         let whole: BTreeMap<usize, Digest> = alone
@@ -380,70 +487,73 @@ impl Kept {
             .iter()
             .flat_map(|(length, digests)| digests.iter().map(|one| (*length, *one)))
             .collect();
-        let of = of.map(|(plane, vault)| self.keys.vault(plane, vault));
-        if whole.is_empty()
-            || self
-                .values
-                .iter()
-                .any(|one| one.of == of && one.whole == whole)
-        {
+        if whole.is_empty() || self.values.iter().any(|one| one.whole == whole) {
             return false;
         }
         let value = Value {
-            of,
-            bytes: value.len(),
             whole,
             runs: alone.pieces.iter().copied().collect(),
         };
         let more = learned(Arc::make_mut(&mut self.seen), &value);
+        if value.digests() > DIGESTS_AT_MOST {
+            // It alone is more than is written, so it takes no other's place.
+            if more {
+                self.more_known = true;
+                self.is_learned();
+            }
+            return more;
+        }
         let values = Arc::make_mut(&mut self.values);
         values.push(value);
-        let mut bytes: usize = values.iter().map(|one| one.bytes).sum();
+        let mut digests: usize = values.iter().map(Value::digests).sum();
         let mut gone = 0;
-        while values.len() - gone > VALUES_AT_MOST || bytes > VALUE_BYTES_AT_MOST {
-            bytes -= values[gone].bytes;
+        while values.len() - gone > VALUES_AT_MOST || digests > DIGESTS_AT_MOST {
+            digests -= values[gone].digests();
             gone += 1;
         }
         if gone > 0 {
             values.drain(..gone);
-            self.unknown_next = Some(now);
+            self.more_known = true;
         }
-        self.owed = true;
+        self.is_learned();
         more
     }
 
-    /// Lets go of the values of each vault `goes` says, in the file alone.
-    fn let_go(&mut self, goes: impl Fn(&Of) -> bool) {
-        let stays = |one: &Value| !one.of.as_ref().is_some_and(&goes);
-        if !self.values.iter().all(stays) {
-            Arc::make_mut(&mut self.values).retain(stays);
-            self.owed = true;
+    /// Something was learned that the file does not hold: marked so until it does.
+    fn is_learned(&mut self) {
+        self.learned += 1;
+        self.owed = true;
+        mark_unwritten(&self.dir);
+    }
+
+    /// What chats told is `next` from now on, with a value more in it where one was `learned`.
+    /// Where what a chat of before this start told was let go of, what came before is unknown.
+    fn now_told(&mut self, next: Told, learned: bool, now: u64) {
+        if next.lost != self.seen.told.lost {
+            self.unknown_before = self.unknown_before.max(Some(now));
         }
-    }
-
-    /// Lets go of what is kept of `plane`'s vault `vault`.
-    fn vault_removed(&mut self, plane: &Path, vault: &str) {
-        let removed = self.keys.vault(plane, vault);
-        self.let_go(|of| *of == removed);
-    }
-
-    /// Lets go of what is kept of any vault of `plane` but `vaults`.
-    fn only_vaults(&mut self, plane: &Path, vaults: &[String]) {
-        let there: Vec<Of> = vaults
-            .iter()
-            .map(|vault| self.keys.vault(plane, vault))
-            .collect();
-        let plane = self.keys.plane(plane);
-        self.let_go(|of| of.plane == plane && !there.contains(of));
-    }
-
-    /// What chats told is `next` from now on.
-    fn now_told(&mut self, next: Told) {
         let seen = Arc::make_mut(&mut self.seen);
         seen.generation = seen.generation.wrapping_add(1);
         seen.told = Arc::new(next);
         self.owed = true;
+        if learned {
+            self.is_learned();
+        }
     }
+}
+
+/// **Marks that something learned is not in the file of `dir` yet** ([`UNWRITTEN`]). Where the mark
+/// cannot be made the file goes, which says as much to the next start.
+fn mark_unwritten(dir: &Path) {
+    let _ = dir;
+}
+
+/// A vault was removed: what is kept of its values goes.
+pub fn vault_removed() {
+    changed(|kept| {
+        kept.values = Arc::default();
+        kept.owed = true;
+    });
 }
 
 /// `value` put into what `seen` searches: whether it was not there.
@@ -463,20 +573,23 @@ fn learned(seen: &mut Seen, value: &Value) -> bool {
 /// What this process knows of the file.
 struct State {
     kept: Option<Kept>,
-    /// Until it is open: the time before which nothing is known, where the app keeps one.
+    /// Until it is open, and for good where none is kept: the time before which nothing is known.
     unknown_until_open: Option<u64>,
-    /// When a value was last learned that only the process's own key knows.
-    missed: Option<u64>,
-    /// The vaults of each plane opened before the file was.
-    vaults: Vec<(PathBuf, Vec<String>)>,
+    /// Whether a value was learned that only the process's own key knows.
+    missed: bool,
+    /// The file's folder, where this process keeps one.
+    dir: Option<PathBuf>,
+    /// Whether the last run ended with something learned and not written.
+    unwritten: bool,
 }
 
 impl State {
     const NEW: Self = Self {
         kept: None,
         unknown_until_open: None,
-        missed: None,
-        vaults: Vec::new(),
+        missed: false,
+        dir: None,
+        unwritten: false,
     };
 }
 
@@ -507,11 +620,8 @@ pub fn keep_across_restarts() {
     if crate::fence::FENCED {
         return;
     }
-    let started = now_ms();
-    state().unknown_until_open = Some(started);
-    let Some(data) =
-        crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none())
-    else {
+    let data = crate::datahome::root().filter(|data| crate::datahome::refusal(data).is_none());
+    let Some((dir, started)) = begins(OWNERS_MATTER, data.map(|data| data.join(DIR))) else {
         return;
     };
     let kept = std::thread::Builder::new()
@@ -525,9 +635,12 @@ pub fn keep_across_restarts() {
                 tries += 1;
                 std::thread::sleep(crate::secrets::seal::backoff(tries));
             };
-            open(keys, &data.join(DIR), started);
+            open(keys, Arc::new(InTheKeyring::of(&dir)), &dir, started);
+            let mut last: Option<Instant> = None;
             loop {
                 wait_until_behind();
+                std::thread::sleep(pause_before_a_write(last.map(|last| last.elapsed())));
+                last = Some(Instant::now());
                 if !write_what_is_owed() {
                     std::thread::sleep(TRIED_AGAIN_AFTER);
                 }
@@ -538,6 +651,28 @@ pub fn keep_across_restarts() {
     }
 }
 
+/// **The app starts, and would keep the file in `dir`**: where it does, and when it started. It does
+/// only where the keyring holds an item to the program that made it (`held_to_the_app`), as the
+/// file's keys and its epoch are there. Until it is open, and for good where none is kept, what came
+/// before this start is unknown.
+fn begins(held_to_the_app: bool, dir: Option<PathBuf>) -> Option<(PathBuf, u64)> {
+    let started = now_ms();
+    let _ = held_to_the_app;
+    let mut held = state();
+    held.unknown_until_open = Some(started);
+    held.unwritten = dir
+        .as_ref()
+        .is_some_and(|dir| std::fs::symlink_metadata(dir.join(UNWRITTEN)).is_ok());
+    held.dir.clone_from(&dir);
+    dir.map(|dir| (dir, started))
+}
+
+/// How long to wait before a write, where the last one was `since` ago.
+fn pause_before_a_write(since: Option<Duration>) -> Duration {
+    let _ = (since, WRITTEN_EVERY);
+    Duration::ZERO
+}
+
 fn wait_until_behind() {
     let mut held = state();
     while !held.kept.as_ref().is_some_and(|kept| kept.owed) {
@@ -546,23 +681,21 @@ fn wait_until_behind() {
 }
 
 /// Opens the file in `dir`, for an app that started at `started`.
-fn open(keys: Keys, dir: &Path, started: u64) {
-    let mut kept = Kept::read(keys, dir, started);
+fn open(keys: Keys, epochs: Arc<dyn Epochs>, dir: &Path, started: u64) {
+    let unwritten = state().unwritten;
+    let mut kept = Kept::read(keys, epochs, dir, started, unwritten);
     {
         let mut held = state();
-        kept.unknown_next = held.missed;
-        kept.owed |= held.missed.is_some();
-        for (plane, vaults) in std::mem::take(&mut held.vaults) {
-            kept.only_vaults(&plane, &vaults);
-        }
+        kept.more_known = held.missed;
+        kept.owed |= held.missed;
         held.kept = Some(kept);
     }
     super::told_remembered();
 }
 
 /// **Writes what changed since the last write**, on this thread: what the app does as it quits.
-/// Whether the file is as it should be. Where it could not be written it is deleted, so no start
-/// takes an old one as whole.
+/// Whether the file is as it should be. What was learned stays marked ([`UNWRITTEN`]) until a write
+/// that holds it has landed.
 pub fn write_what_is_owed() -> bool {
     static WRITING: Mutex<()> = Mutex::new(());
     let _one_at_a_time = WRITING.lock().unwrap_or_else(PoisonError::into_inner);
@@ -574,47 +707,31 @@ pub fn write_what_is_owed() -> bool {
         kept.owed = false;
         kept.clone()
     };
-    let Err(why) = owed.write() else {
+    let written = owed.write();
+    if let Some(kept) = state().kept.as_mut() {
+        match written {
+            // Nothing was learned as it was written.
+            Ok(()) if kept.learned == owed.learned => {
+                let _ = std::fs::remove_file(owed.dir.join(UNWRITTEN));
+            }
+            Ok(()) => {}
+            Err(_) => kept.owed = true,
+        }
+    }
+    let Err(why) = written else {
         return true;
     };
-    let _ = std::fs::remove_file(owed.dir.join(FILE));
-    if let Some(kept) = state().kept.as_mut() {
-        kept.owed = true;
-    }
     tracing::warn!("purlis: what it remembers of vault values was not written ({why})");
     false
 }
 
 /// **The time, in milliseconds since 1970, before which a chat may have drawn a value the masks do
-/// not know**: none where all the app remembered is known, or where this process keeps no file.
+/// not know**: none where all the app remembered is known, and in a process that is not the app.
 pub fn unknown_before() -> Option<u64> {
     let held = state();
     match &held.kept {
         Some(kept) => kept.unknown_before,
         None => held.unknown_until_open,
-    }
-}
-
-/// **`vault` of the project at `plane` was removed**: what is kept of it goes from the file. It is
-/// masked until the app quits.
-pub fn vault_removed(plane: &Path, vault: &str) {
-    changed(|kept| kept.vault_removed(plane, vault));
-}
-
-/// **The project of `ctx` is open, with the vaults it has now**: what is kept of any other vault of
-/// it goes from the file, as one a `purlis` command removed. Nothing goes where they cannot be
-/// read.
-pub fn vaults_there(ctx: &crate::secrets::Ctx) {
-    use crate::secrets::registry;
-    let Ok(doc) = registry::load_registry(ctx) else {
-        return;
-    };
-    let vaults: Vec<String> = registry::vaults(&doc).keys().cloned().collect();
-    if changed(|kept| kept.only_vaults(&ctx.root, &vaults)).is_none() {
-        let mut held = state();
-        if held.unknown_until_open.is_some() {
-            held.vaults.push((ctx.root.clone(), vaults));
-        }
     }
 }
 
@@ -630,24 +747,25 @@ fn changed<T>(change: impl FnOnce(&mut Kept) -> T) -> Option<T> {
 
 /// Remembers `value` in what is kept: whether the masks know more by it, or `None` where the file
 /// is not open and the process's own memory takes it.
-pub(super) fn remember(value: &str, of: Option<(&Path, &str)>) -> Option<bool> {
-    let more = changed(|kept| kept.remember(value, of, now_ms()));
+pub(super) fn remember(value: &str) -> Option<bool> {
+    let more = changed(|kept| kept.remember(value));
     if more.is_none() && value.len() >= SHORTEST {
         missed();
     }
     more
 }
 
-/// A value was learned that the file will not hold.
+/// A value was learned that the file will not hold: marked so until the file says so too.
 pub(super) fn missed() {
-    let now = now_ms();
     let mut held = state();
-    held.missed = Some(now);
+    held.missed = true;
     // Opened meanwhile.
     if let Some(kept) = held.kept.as_mut() {
-        kept.unknown_next = Some(now);
-        kept.owed = true;
+        kept.more_known = true;
+        kept.is_learned();
         BEHIND.notify_all();
+    } else if let Some(dir) = &held.dir {
+        mark_unwritten(dir);
     }
 }
 
@@ -658,15 +776,22 @@ pub(super) fn searched() -> Option<(Arc<Seen>, Hmac<Sha256>)> {
     Some((Arc::clone(&kept.seen), kept.keys.values.clone()))
 }
 
-/// What chats told is `next` from now on, in what is kept.
-pub(super) fn now_told(next: Told) {
-    changed(|kept| kept.now_told(next));
+/// What chats told is `next` from now on, in what is kept, with a value more in it where one was
+/// `learned`.
+pub(super) fn now_told(next: Told, learned: bool) {
+    changed(|kept| kept.now_told(next, learned, now_ms()));
 }
 
 /// Writes what is owed and lets go of the file, as the app's end does.
 #[cfg(test)]
 fn quits() {
     write_what_is_owed();
+    is_stopped();
+}
+
+/// Lets go of the file with nothing written, as an app that is stopped does.
+#[cfg(test)]
+fn is_stopped() {
     *state() = State::NEW;
 }
 

@@ -4551,6 +4551,7 @@ impl crate::hostedasks::AsksHere for AsksOf {
                     crate::asking::asker_in(&held.chats, chat)
                 })
             },
+            &|chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat),
         ))
     }
 
@@ -4568,7 +4569,9 @@ impl crate::hostedasks::AsksHere for AsksOf {
             };
         };
         let now = std::time::Instant::now();
-        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer) {
+        let unknown = |chat| crate::phonereads::may_have_drawn_what_is_not_known(&held.chats, chat);
+        if let Err(outcome) = crate::hostedasks::may_carry(held.hooks.asks(), now, answer, &unknown)
+        {
             return outcome;
         }
         // **Noted as the window notes its own answer** (#9766): another client's, a phone's, is
@@ -5291,10 +5294,10 @@ impl Planes {
         // The credential files a brokered `secret exec` of this project left when the app was
         // stopped before it could remove them (#1407). Here, where no run of the project's can
         // be live: it is not open in this app.
-        let ctx = purlis_core::secrets::Ctx::new(&root, purlis_core::secrets::Env::from_process());
-        purlis_core::secrets::brokered::sweep(&ctx);
-        // What is kept of a vault that was removed while the project was closed goes (#10390).
-        purlis_core::secrets::seen::vaults_there(&ctx);
+        purlis_core::secrets::brokered::sweep(&purlis_core::secrets::Ctx::new(
+            &root,
+            purlis_core::secrets::Env::from_process(),
+        ));
         // The reports kept for a workspace a sandboxed chat renamed: that chat's sandbox does
         // not let it move them, so the app does, here, where it is not sandboxed (D-T59-19).
         if let Err(why) = purlis_core::wscmd::rename::kept_reports_follow(&root) {

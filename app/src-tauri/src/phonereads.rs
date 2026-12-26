@@ -28,10 +28,11 @@
 //!
 //! **What is in doubt is not sent.** Every chat is read (`forphone::may_read`), and only in the run
 //! the phone saw, but a shell tab, of whose words nothing is told ([`is_read`]). A line the masks
-//! cannot be sure of is hidden by itself. A chat begun before purlis lost what it remembered shows
-//! its conversation alone ([`may_have_drawn_what_is_not_known`]). A text whose doubt has no lines to be kept to, and a
-//! change outside a branch of the chat's own, each answer *open it on your computer*. A read larger than a frame carries, or slower to make
-//! than a phone waits, answers *too large*.
+//! cannot be sure of is hidden by itself. A chat begun before the time from which purlis knows what it
+//! remembered shows its conversation alone ([`may_have_drawn_what_is_not_known`]), and its asks as a
+//! mask (`hostedasks`). A text whose doubt has no lines to be kept to, and a change outside a branch of
+//! the chat's own, each answer *open it on your computer*. A read larger than a frame carries, or
+//! slower to make than a phone waits, answers *too large*.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -538,7 +539,7 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if let Some(not_read) = not_read(held.chats(), read.chat, &read.run) {
         return not_read;
     }
-    // Its conversation is only what purlis heard since it started, so it holds nothing older.
+    // Its conversation is what purlis heard since it started, masked by what is known now.
     if read.what != PhoneReads::Conversation
         && may_have_drawn_what_is_not_known(held.chats(), read.chat)
     {
@@ -567,16 +568,11 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     }
 }
 
-/// **Whether chat `chat` may have drawn a value the masks do not know** (#10390): it began before
-/// the time from which purlis knows what it remembered, by the time in its id (ADR 0066), or in that
-/// of the chat it resumed, whose conversation it shows. One with no id is taken as one that did.
+/// **Whether chat `chat` may have drawn a value the masks do not know** (#10390): its conversation
+/// began before the time from which purlis knows what it remembered, or when it began cannot be told
+/// ([`crate::chats::Chats::began_at`]).
 pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
-    unknown_before().is_some_and(|unknown| {
-        chats
-            .began_as(chat)
-            .and_then(|id| purlis_core::eventlog::written_at_ms(&id))
-            .is_none_or(|began| began < unknown)
-    })
+    unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
 }
 
 /// [`purlis_core::secrets::seen::unknown_before`], or what a test says it is.
@@ -1377,6 +1373,7 @@ mod tests {
         let resumed = "01K5XWB3QZ0000000000000000";
         let own = held.chats().id_of(lead).expect("it has an id");
         assert!(began(resumed) + 1 < began(&own));
+        closed_before(&held, resumed, None);
         let report = || reads(&held, lead, PhoneReads::Report);
         let shown = PhoneRead::Report {
             text: Some("The build is fixed.".to_owned()),
@@ -1389,6 +1386,94 @@ mod tests {
 
         UNKNOWN_BEFORE.set(Some(began(resumed)));
         assert_eq!(report(), shown);
+    }
+
+    /// Chat `id` closed in the project, and went on from the chat `from`.
+    fn closed_before(held: &Held, id: &str, from: Option<&str>) {
+        let time = "2026-12-20T09:00:00Z".to_owned();
+        let closed = purlis_core::chatrecords::ChatRecord {
+            number: 900,
+            id: id.to_owned(),
+            title: "steward 900".to_owned(),
+            started: time.clone(),
+            ended: time,
+            started_by: purlis_core::chatrecords::StartedBy::Person,
+            place: "alpha".to_owned(),
+            earlier: Vec::new(),
+            chat: Some(purlis_core::reopen::Chat {
+                program: "claude".to_owned(),
+                name: "steward 900".to_owned(),
+                number: Some(900),
+                identity: purlis_core::reopen::Identity {
+                    id: Some(id.to_owned()),
+                    resumed_from: from.map(str::to_owned),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        };
+        purlis_core::chatrecords::keep(held.root(), &closed).expect("it is kept");
+        let kept = purlis_core::chatrecords::every(held.root());
+        let kept = purlis_core::chatrecords::of_id(&kept, id).and_then(|one| one.chat.clone());
+        let kept = kept.expect("it is read back");
+        assert_eq!(kept.identity.resumed_from.as_deref(), from);
+    }
+
+    #[test]
+    fn a_chat_resumed_from_a_resumed_chat_is_from_when_the_first_began() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let began = |id: &str| purlis_core::eventlog::written_at_ms(id).expect("a time");
+        let (first, second) = ("01K5XWB3QZ0000000000000000", "01K6E8ZK6V0000000000000000");
+        assert!(began(first) + 1 < began(second));
+        closed_before(&held, first, None);
+        closed_before(&held, second, Some(first));
+        held.chats().resumed_from_for_tests(lead, second);
+        let report = || reads(&held, lead, PhoneReads::Report);
+
+        UNKNOWN_BEFORE.set(Some(began(first)));
+        assert!(matches!(report(), PhoneRead::Report { .. }));
+
+        UNKNOWN_BEFORE.set(Some(began(first) + 1));
+        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+    }
+
+    #[test]
+    fn a_chat_whose_beginning_cannot_be_told_shows_its_conversation_alone() {
+        // Longer ago than any chat here began.
+        const LONG_AGO: u64 = 1_000;
+        let not_told = |how: &str, makes_it_so: &dyn Fn(&Held, u32)| {
+            let (_dir, held, lead, _task) = two_chats();
+            answered(&held, lead, "The build is fixed.");
+            UNKNOWN_BEFORE.set(Some(LONG_AGO));
+            let report = || reads(&held, lead, PhoneReads::Report);
+            assert!(matches!(report(), PhoneRead::Report { .. }), "{how}");
+
+            makes_it_so(&held, lead);
+
+            assert_eq!(report(), PhoneRead::OpenOnYourComputer {}, "{how}");
+            let (said, _) = conversation_read(&held, lead);
+            assert_eq!(said, ["The build is fixed."], "{how}");
+        };
+        not_told("its arguments name a session", &|held, lead| {
+            held.chats().runs_so_for_tests(lead, true, None);
+        });
+        not_told("it resumed a chat there is no record of", &|held, lead| {
+            let chats = held.chats();
+            chats.resumed_from_for_tests(lead, "01K5XWB3QZ0000000000000000");
+        });
+        not_told(
+            "it resumed a chat that resumed one there is none of",
+            &|held, lead| {
+                let (first, second) = ("01K5XWB3QZ0000000000000000", "01K6E8ZK6V0000000000000000");
+                closed_before(held, second, Some(first));
+                held.chats().resumed_from_for_tests(lead, second);
+            },
+        );
+        not_told("its record names no chat", &|held, lead| {
+            let nobody = purlis_core::reopen::A_CHAT_NOT_NAMED;
+            held.chats().resumed_from_for_tests(lead, nobody);
+        });
     }
 
     #[test]

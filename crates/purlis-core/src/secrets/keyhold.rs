@@ -531,7 +531,7 @@ pub fn owned_here(service: &str, account: &str, value: &str) -> Result<bool, Not
 }
 
 /// Whether the keyring tells one program's item from another's: only macOS's Keychain does.
-const OWNERS_MATTER: bool = cfg!(target_os = "macos");
+pub(super) const OWNERS_MATTER: bool = cfg!(target_os = "macos");
 
 /// [`owned_here`] where `owners_matter` says whether ownership means anything.
 fn owned_where(

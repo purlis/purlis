@@ -51,8 +51,7 @@ use sha2::Sha256;
 mod kept;
 
 pub use kept::{
-    DIR, keep_across_restarts, root, unknown_before, vault_removed, vaults_there,
-    write_what_is_owed,
+    DIR, keep_across_restarts, root, unknown_before, vault_removed, write_what_is_owed,
 };
 
 /// The shortest value remembered, in bytes.
@@ -105,6 +104,11 @@ struct Told {
     chats: BTreeMap<u64, Arc<OfAChat>>,
     /// Those that closed, [`CLOSED_KEPT`] at most. Their values make room for those of the open ones.
     closed: BTreeSet<u64>,
+    /// Those read back from before this start that were not closed ([`kept`]). Their values make
+    /// room once no closed one is left to.
+    before: BTreeSet<u64>,
+    /// How many of [`Self::before`] were let go of.
+    lost: u64,
 }
 
 /// The digests of what one chat told.
@@ -173,8 +177,8 @@ impl Told {
     /// This with `telling`, told by `chat`, kept too, or why it is not. None where it was already.
     ///
     /// **What some chats told leaves each other chat its room**: the values of those that closed go
-    /// first, in the order they began to tell, and a chat's first [`A_CHATS_OWN`] bytes are taken
-    /// whatever the rest told.
+    /// first, then of those read back from before this start, each in the order they began to tell,
+    /// and a chat's first [`A_CHATS_OWN`] bytes are taken whatever the rest told.
     fn taking(&self, chat: u64, telling: Telling) -> Result<Option<Self>, NotKept> {
         let mine = self.chats.get(&chat).cloned().unwrap_or_default();
         if mine.whole.contains(&telling.whole) {
@@ -187,10 +191,11 @@ impl Told {
         let mut next = self.clone();
         next.chats.remove(&chat);
         while next.bytes().saturating_add(bytes) > TOLD_AT_MOST {
-            let Some(gone) = next.closed.pop_first() else {
+            if let Some(gone) = next.closed.pop_first() {
+                next.chats.remove(&gone);
+            } else if !next.lets_go_of_one_from_before() {
                 break;
-            };
-            next.chats.remove(&gone);
+            }
         }
         if next.bytes().saturating_add(bytes) > TOLD_AT_MOST && bytes > A_CHATS_OWN {
             return Err(NotKept::Together);
@@ -219,6 +224,36 @@ impl Told {
             next.chats.remove(&gone);
         }
         next
+    }
+
+    /// Lets go of what the first of [`Self::before`] told: false where there is none.
+    fn lets_go_of_one_from_before(&mut self) -> bool {
+        let Some(gone) = self.before.pop_first() else {
+            return false;
+        };
+        self.chats.remove(&gone);
+        self.lost += 1;
+        true
+    }
+
+    /// Lets go of each of [`Self::before`] whose every value another of them has too, as those of a
+    /// chat taken back that told the same again.
+    fn keeps_each_from_before_once(&mut self) {
+        let mut once: Vec<u64> = Vec::new();
+        for at in self.before.iter().rev() {
+            let whole = &self.chats[at].whole;
+            if !once
+                .iter()
+                .any(|kept| whole.is_subset(&self.chats[kept].whole))
+            {
+                once.push(*at);
+            }
+        }
+        let once = BTreeSet::from_iter(once);
+        for gone in self.before.difference(&once) {
+            self.chats.remove(gone);
+        }
+        self.before = once;
     }
 
     /// The bytes of every value kept.
@@ -264,6 +299,12 @@ impl Told {
 }
 
 impl OfAChat {
+    /// How many digests are kept of it.
+    fn digests(&self) -> usize {
+        let short: usize = self.short.values().map(BTreeSet::len).sum();
+        self.whole.len() + short + self.runs.len()
+    }
+
     /// Whether `run`, `length` bytes digested, is what is looked for of a value.
     fn has(&self, length: usize, run: &Digest) -> bool {
         if length == A_TOLD_PART {
@@ -474,17 +515,7 @@ fn joined(mut found: Vec<Range<usize>>, text: &str) -> Vec<Range<usize>> {
 /// text, as written and with the white space around it trimmed, which a value read from a file
 /// often carries.
 pub fn remember(value: &str) {
-    remembered(value, None);
-}
-
-/// **[`remember`], of the vault `vault` of the project at `plane`**: what is kept of it across a
-/// restart goes with that vault ([`vault_removed`]).
-pub fn remember_of(plane: &std::path::Path, vault: &str, value: &str) {
-    remembered(value, Some((plane, vault)));
-}
-
-fn remembered(value: &str, of: Option<(&std::path::Path, &str)>) {
-    let changed = kept::remember(value, of).unwrap_or_else(|| {
+    let changed = kept::remember(value).unwrap_or_else(|| {
         let mut held = held();
         let seen = Arc::make_mut(&mut held);
         let before = seen.generation;
@@ -536,7 +567,7 @@ impl Teller {
             let telling = Telling::of(&key, value);
             let _one_at_a_time = changing();
             let next = told_kept().taking(self.0, telling)?;
-            next.map(kept::now_told).is_some()
+            next.map(|next| kept::now_told(next, true)).is_some()
         } else {
             let telling = Telling::of(own, value);
             let _one_at_a_time = changing();
@@ -562,7 +593,7 @@ impl Drop for Teller {
         now_told(next);
         let kept = told_kept();
         if kept.chats.contains_key(&self.0) {
-            kept::now_told(kept.closing(self.0));
+            kept::now_told(kept.closing(self.0), false);
         }
     }
 }

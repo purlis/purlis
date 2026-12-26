@@ -576,6 +576,28 @@ fn a_resume_that_does_not_start_leaves_the_report_where_it_was() {
 }
 
 #[test]
+fn a_chat_resumed_from_a_record_that_names_no_chat_says_that_it_resumed_one() {
+    let (_plane, _host, _planes, _id, held, _steward, _task) = a_steward_and_a_working_task();
+    let mut started_from = None;
+    let _ = crate::restored::resuming(
+        &held,
+        "workspaces/alpha/sessions/20260101-090000-by-nobody-known.md",
+        Chat::default(),
+        |chat| {
+            started_from = Some(chat.identity.resumed_from.clone());
+            Err("only what it is started as is asked".to_owned())
+        },
+    );
+    let from = started_from.expect("it was to be started");
+    assert_eq!(from.as_deref(), Some(purlis_core::reopen::A_CHAT_NOT_NAMED));
+    // It is kept as any id is, and is of a time before every chat's.
+    assert_eq!(
+        purlis_core::eventlog::written_at_ms(&from.unwrap()),
+        Some(0)
+    );
+}
+
+#[test]
 fn a_dispatch_record_nothing_brings_back_has_ended_after_the_launch() {
     let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_working_task();
     // The record of open chats lost the task, as a crash between its start and the record's

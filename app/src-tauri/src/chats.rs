@@ -3967,16 +3967,16 @@ impl Chats {
             .and_then(|one| one.chat.identity.id.clone())
     }
 
-    /// **The id of the chat whose conversation chat `session` began with**: the one a **Resume**
-    /// started it from (ADR 0064), or its own.
-    pub fn began_as(&self, session: u32) -> Option<String> {
-        lock(&self.open).get(&session).and_then(|one| {
-            let identity = &one.chat.identity;
-            identity
-                .resumed_from
-                .clone()
-                .or_else(|| identity.id.clone())
-        })
+    /// **When the conversation chat `session` shows began**, in milliseconds since 1970: the
+    /// earliest of the chat's own start and that of each chat it goes on from, back to the one that
+    /// resumed none (`Identity::resumed_from`). `None` where that cannot be told: a chat with no id,
+    /// one whose arguments name a session, or one that goes on from a chat purlis keeps no record of.
+    pub fn began_at(&self, session: u32) -> Option<u64> {
+        let identity = lock(&self.open).get(&session)?.chat.identity.clone();
+        let own = purlis_core::eventlog::written_at_ms(identity.id.as_deref()?)?;
+        let from = identity.resumed_from.as_deref();
+        let from = from.and_then(purlis_core::eventlog::written_at_ms);
+        Some(from.map_or(own, |from| from.min(own)))
     }
 
     /// **The number of the open chat whose lasting id is `id`** (ADR 0066), where one is: what a

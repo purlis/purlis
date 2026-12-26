@@ -511,9 +511,14 @@ pub struct Identity {
     /// one it moved to since (a `/clear`).
     pub run: Option<String>,
     /// The chat a **Resume** from a session record started this one from (ADR 0064), by its
-    /// id. `None` is `unknown` or none: a record that names no chat id leaves it so.
+    /// id, or [`A_CHAT_NOT_NAMED`] where that record names none. `None` for every other chat, and
+    /// for one an older build started from a record that names no chat id.
     pub resumed_from: Option<String>,
 }
+
+/// **What [`Identity::resumed_from`] holds for a chat resumed from a record that names no chat id**:
+/// an id no chat has, of the time 0, so whatever asks when that chat began reads it as before all.
+pub const A_CHAT_NOT_NAMED: &str = "00000000000000000000000000";
 
 /// A finished task the person reopened as an ordinary chat ([`Chat::reopened`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
