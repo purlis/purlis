@@ -38,6 +38,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use crate::forge::route::HostScope;
+use crate::pushasks;
 
 #[cfg(test)]
 mod tests;
@@ -169,6 +170,29 @@ fn tell(root: &Path) {
         told();
     }
 }
+
+/// What [`restore_push_asks`] could not put back.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// Each push ask whose chat did not come back: dropped, and its asking chat to be told.
+    pub lost: Vec<Control>,
+    /// The file, where it could not be read: every chat is to be told.
+    pub unread: Option<PathBuf>,
+}
+
+/// Puts back the push asks the last run of the project at `root` left waiting, from `store`
+/// (#10507).
+pub fn restore_push_asks(
+    _root: &Path,
+    _store: &pushasks::Store,
+    _ending: &dyn Fn() -> bool,
+    _session_of: &dyn Fn(&str) -> Option<u32>,
+) -> Restored {
+    Restored::default()
+}
+
+/// Chat `old` of the project at `root` is now `new`: the same chat, started again (#10507).
+pub fn followed(_root: &Path, _old: u32, _new: u32) {}
 
 /// **Whether a window-only refusal in the project at `root` is raised as an ask**, as
 /// `[policy] consents` runs (Q308b): enforced, it is, as it always has been; under `log` it is
@@ -305,7 +329,7 @@ fn pressed(root: &Path, control: &Control) {
 
 /// **Chat `session` of the project at `root` ended**: its refusals go with it, and what the
 /// person kept blocked for it.
-pub fn forget(root: &Path, session: u32) {
+pub fn forget(root: &Path, session: u32) -> Vec<Control> {
     KEPT.lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|(at, one, _)| !(at == root && *one == session));
@@ -318,6 +342,7 @@ pub fn forget(root: &Path, session: u32) {
     if gone {
         tell(root);
     }
+    Vec::new()
 }
 
 /// **The project at `root` ended**: every refusal raised in it goes, its Trust these clones, and

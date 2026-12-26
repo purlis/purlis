@@ -259,6 +259,7 @@ pub mod provenance;
 pub mod prune;
 pub mod publishproject;
 pub mod pyjson;
+pub mod pushasks;
 pub mod pypath;
 pub mod pyrepr;
 pub mod ramclass;

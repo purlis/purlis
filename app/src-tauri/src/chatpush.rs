@@ -21,7 +21,7 @@ use purlis_core::askoutcome::{About, Answer, Outcome, Scope};
 use purlis_core::forge::route::HostScope;
 use purlis_core::windowonly::Control;
 
-use crate::planes::{PlaneId, Planes};
+use crate::planes::{Held, PlaneId, Planes};
 
 /// The ask's control, from what the row sent. The core presses only an ask it raised: a control
 /// that was not, or whose project or chat is not the one pressing, does nothing.
@@ -183,6 +183,19 @@ fn kept_blocked(
         tell(session, crate::askoutcome::kept(about, None));
     }
     Ok(())
+}
+
+/// Lists again the push asks project `held`'s last run left waiting (#10507), once its chats are
+/// put back.
+pub(crate) fn restore(held: &Held) {
+    let Some(store) = held.push_asks() else {
+        return;
+    };
+    let chats = held.chats();
+    let _ =
+        purlis_core::windowonly::restore_push_asks(held.root(), store, &|| chats.ending(), &|id| {
+            chats.session_of_id(id)
+        });
 }
 
 #[cfg(test)]
