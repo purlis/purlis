@@ -1260,10 +1260,12 @@ test("a draft pull request runs no macOS job but app builds, and marking it read
   const ci = read(".github/workflows/ci.yml");
   const jobs = ci.slice(ci.indexOf("\njobs:\n"));
   const names = [...jobs.matchAll(/^  ([a-z][a-z0-9-]*):\n/gm)].map((m) => m[1]);
+  // Without the lines that are only a comment: a comment gives no job a runner, and the one above
+  // the next job is inside this slice.
   const body = (name) => {
     const at = jobs.indexOf(`\n  ${name}:\n`);
     const next = names[names.indexOf(name) + 1];
-    return jobs.slice(at, next ? jobs.indexOf(`\n  ${next}:\n`, at + 1) : undefined);
+    return jobs.slice(at, next ? jobs.indexOf(`\n  ${next}:\n`, at + 1) : undefined).replace(/^ *#.*\n/gm, "");
   };
   // Every job that can hold a macOS runner on a pull request: `app` is the one exception, and the
   // nightly-only jobs never run on one.
