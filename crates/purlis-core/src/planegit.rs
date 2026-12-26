@@ -3007,7 +3007,7 @@ fn secrets_in(path: &str, text: &str) -> Sightings {
 /// nothing a scan lets through, so any save takes it, both names together. Removing it is a change.
 fn allowlist_only_moved(root: &Path) -> bool {
     // One `<mode> <type or nothing> <object>` a side, whichever of the names it is under.
-    let one = |listing: &[&str]| -> Option<(String, String)> {
+    let one = |listing: &[&'static str]| -> Option<(String, String)> {
         let mut args = listing.to_vec();
         args.push("--");
         args.extend(crate::scanallow::spellings());
