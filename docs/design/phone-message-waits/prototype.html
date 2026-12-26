@@ -1,0 +1,261 @@
+<!doctype html>
+<!-- Copyright 2026 Purlis -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+<!--
+  PROTOTYPE, throwaway: a phone's message that waits until its chat can take it.
+  The decision is ADR 0142, and the screens are in docs/phone-app-design.md, "A message that waits".
+  Nothing here is production code and nothing imports it. Open the file in a browser. In a narrow
+  window it is the phone alone; in a wide one it stands beside its switches. Sample data only.
+
+  The tokens are the built-in Purlis theme's own values (app/.storybook/built-in-themes.json) and
+  the sizes are the phone's (app/src/phone/phone.css).
+
+  ?state=<a key of STATES>  ?theme=light|dark  ?size=17|21|28
+-->
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>Prototype: a phone's message that waits</title>
+    <style>
+      :root {
+        --space-1: calc(2rem / 14); --space-2: calc(4rem / 14); --space-3: calc(6rem / 14);
+        --space-4: calc(8rem / 14); --space-5: calc(12rem / 14); --space-6: calc(16rem / 14);
+        --space-7: calc(24rem / 14);
+        --font-size-2xl: calc(26rem / 14); --font-size-lg: calc(15rem / 14);
+        --font-size-base: calc(13rem / 14); --font-size-md: calc(13rem / 14);
+        --font-size-sm: calc(12rem / 14); --font-size-xs: calc(11rem / 14);
+        --line-height-body: 1.55; --line-height-tight: 1.2;
+        --radius-control: 8px; --radius-md: 7px; --radius-xl: 12px; --radius-full: 9999px;
+        --motion-quick: 150ms; --motion-open: 240ms; --ease: cubic-bezier(0.22, 0.8, 0.24, 1);
+        /* The body role in the iPhone's body size, as ios/web/phone.css sets it. */
+        --body: 17;
+        font-size: calc(var(--body) * 1px * 14 / 13);
+        font-family: system-ui, -apple-system, sans-serif;
+        -webkit-text-size-adjust: 100%;
+      }
+      :root, :root[data-theme="light"] {
+        color-scheme: light;
+        --accent-base:#554691; --accent-fill:#6d58bb; --accent-fill-text:#ffffff; --accent-surface:#dedcef; --accent-text:#403667; --accent-wash:#7507ff24;
+        --border-input:#82808d; --border-subtle:#d5d5df; --control-base:#e4e4ec; --control-count:#dbdce5; --focus-ring:#554691;
+        --list-selected:#dbdbec; --list-selected-edge:#554691; --needs-you-base:#682e2c; --needs-you-count:#682e2c; --needs-you-count-text:#f7f7fd;
+        --overlay-scrim:#0000008c; --overlay-shadow:#00000099; --placeholder:#61606c; --state-failed:#682f2a; --state-running:#25426e; --state-success:#20562f;
+        --state-unreadable:#653410; --state-waiting:#523601; --surface-base:#f7f7fd; --surface-hover:#dbdce5; --surface-overlay:#e4e4ec;
+        --surface-raised:#eeeef5; --text-faint:#7c7a87; --text-muted:#5d5b67; --text-primary:#252329; --text-quiet:#61606c; --text-secondary:#3b3942;
+        --tree-guide:#a9a7b5; --wash-warning:#fdb0051f;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+        --accent-base:#a99cf0; --accent-fill:#6d58bb; --accent-fill-text:#ffffff; --accent-surface:#292735; --accent-text:#c3baf5; --accent-wash:#a99cf024;
+        --border-input:#74727f; --border-subtle:#2f2f37; --control-base:#24242a; --control-count:#2a2a31; --focus-ring:#a99cf0;
+        --list-selected:#2a2936; --list-selected-edge:#a99cf0; --needs-you-base:#f0aaa5; --needs-you-count:#f0aaa5; --needs-you-count-text:#17171b;
+        --overlay-scrim:#0000008c; --overlay-shadow:#00000099; --placeholder:#91909d; --state-failed:#f0aaa2; --state-running:#9ec1f5; --state-success:#8fc79a;
+        --state-unreadable:#ebb08c; --state-waiting:#e5c08a; --surface-base:#17171b; --surface-hover:#2a2a31; --surface-overlay:#24242a;
+        --surface-raised:#1d1d22; --text-faint:#74727f; --text-muted:#a09eab; --text-primary:#e6e4ec; --text-quiet:#91909d; --text-secondary:#c9c7d2;
+        --tree-guide:#55535f; --wash-warning:#e5c08a1f;
+      }
+
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--surface-base); color: var(--text-primary); }
+      button { all: unset; box-sizing: border-box; cursor: pointer; -webkit-tap-highlight-color: transparent; }
+      button:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus-ring); outline-offset: -2px; border-radius: var(--radius-control); }
+      p, h1, h2 { margin: 0; }
+      svg { display: block; flex: none; }
+      .vh { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+      /* The phone. Its safe areas are an iPhone's: 47 over, 34 under. */
+      #phone { --safe-top: 47px; --safe-bottom: 34px; position: relative; display: flex; flex-direction: column; inline-size: 100%; block-size: 100dvh; overflow: hidden; background: var(--surface-base); }
+      #switches { display: none; }
+      @media (min-width: 700px) {
+        body { display: flex; gap: 32px; justify-content: center; align-items: center; min-block-size: 100dvh; background: var(--surface-overlay); }
+        #phone { inline-size: 390px; block-size: 844px; border-radius: 44px; box-shadow: 0 8px 24px var(--overlay-shadow); }
+        #switches { display: flex; flex-direction: column; gap: 10px; inline-size: 260px; font-size: 13px; }
+        #switches a { color: var(--accent-text); }
+      }
+      .status { position: absolute; inset-inline: 0; inset-block-start: 0; block-size: var(--safe-top); display: flex; align-items: center; justify-content: space-between; padding: 8px 32px 0; font-size: 15px; font-weight: 600; }
+
+      /* The bars: 44 at every text size, their words capped at 19 and 15 (phone.css). */
+      .head { flex: none; display: grid; grid-template-columns: minmax(max-content, 1fr) minmax(0, auto) minmax(max-content, 1fr); grid-template-rows: 44px; align-items: center; padding-block-start: var(--safe-top); padding-inline: var(--space-2) var(--space-4); }
+      .head .end { display: flex; justify-content: flex-end; }
+      .back { display: flex; align-items: center; block-size: 44px; padding-inline-end: 8px; color: var(--accent-text); font-size: min(var(--font-size-base), 19px); }
+      .titles { min-inline-size: 0; text-align: center; line-height: var(--line-height-tight); }
+      .titles h1 { font-size: min(var(--font-size-base), 19px); font-weight: 600; }
+      .titles h1, .titles p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+      .titles p { display: flex; justify-content: center; align-items: center; gap: var(--space-2); font-size: min(var(--font-size-xs), 15px); color: var(--text-quiet); }
+      .titles p span { overflow: hidden; text-overflow: ellipsis; }
+      .scroll { flex: 1 1 auto; min-block-size: 0; overflow-y: auto; padding-block: var(--space-2) var(--space-6); }
+
+      /* A state's glyph, in its one colour (chat-mark.css). */
+      .mark { --m: calc(12rem / 14); display: inline-grid; place-items: center; inline-size: var(--m); block-size: var(--m); }
+      .mark svg { inline-size: calc(10rem / 14); block-size: calc(10rem / 14); }
+      .needs { color: var(--needs-you-base); } .stuck { color: var(--state-unreadable); } .failed { color: var(--state-failed); }
+      .working { color: var(--state-running); } .waiting { color: var(--state-waiting); } .idle { color: var(--accent-base); } .ended { color: var(--state-success); }
+
+
+
+
+
+
+
+      .tabs { flex: none; display: flex; padding-inline: var(--space-5); border-block-end: 1px solid var(--border-subtle); }
+      .tabs span { flex: 1 0 auto; display: grid; place-items: center; block-size: 44px; font-size: min(var(--font-size-md), 19px); color: var(--text-secondary); }
+      .tabs .on { color: var(--text-primary); box-shadow: inset 0 -2px 0 var(--accent-base); }
+      .talk { display: flex; flex-direction: column; gap: var(--space-5); padding: var(--space-4) var(--space-5) var(--space-5); font-size: var(--font-size-md); line-height: 1.45; }
+      .talk .meta { font-size: var(--font-size-xs); color: var(--text-quiet); }
+      .talk .mine { align-self: flex-end; max-inline-size: 80%; padding: var(--space-3) var(--space-4); border-radius: var(--radius-xl); background: var(--accent-wash); }
+      .foot { flex: none; padding: var(--space-2) var(--space-4) var(--safe-bottom); border-block-start: 1px solid var(--border-subtle); }
+      .doing { display: flex; align-items: center; gap: var(--space-2); block-size: 32px; padding-inline: var(--space-2); font-size: var(--font-size-sm); color: var(--text-secondary); }
+      .doing span:nth-child(2) { flex: 1; }
+      .composer { display: flex; align-items: center; justify-content: space-between; min-block-size: 39px; padding-inline: var(--space-4) 4px; border: 1px solid var(--border-input); border-radius: 20px; background: var(--surface-raised); color: var(--placeholder); font-size: var(--font-size-md); }
+      .send { display: grid; place-items: center; inline-size: 31px; block-size: 31px; border-radius: 99px; background: var(--control-base); color: var(--text-faint); }
+
+      @media (prefers-reduced-motion: reduce) { * { animation: none !important; transition: none !important; } }
+      .talk .mine-by { align-self: flex-end; margin-block-start: calc(var(--space-4) * -1); }
+      .talk .ran { display: flex; align-items: center; gap: var(--space-3); color: var(--text-muted); font: var(--font-size-sm) ui-monospace, Menlo, monospace; }
+      .ask { padding: var(--space-4) var(--space-5); border: 1px solid var(--needs-you-base); border-radius: var(--radius-xl); }
+      .ask b, .ask p { display: block; margin-block-end: var(--space-3); }
+      .btn { display: inline-grid; place-items: center; min-block-size: 44px; padding-inline: var(--space-5); border-radius: var(--radius-control); background: var(--control-base); font-size: var(--font-size-md); }
+      .btn.main { background: var(--accent-fill); color: var(--accent-fill-text); }
+      .btn.ghost { background: none; color: var(--accent-text); padding-inline: var(--space-4); }
+      .doing .btn { background: none; gap: var(--space-2); grid-auto-flow: column; padding-inline: var(--space-4); color: var(--text-primary); }
+
+      /* What waits: between the line that says what the chat does and the box, oldest first. */
+      .waits { flex: none; margin: 0; padding: 0; list-style: none; max-block-size: 62vh; overflow-y: auto; border: 1px solid var(--border-subtle); border-radius: var(--radius-xl); background: var(--surface-raised); }
+      .waits > li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; padding-inline-start: var(--space-4); }
+      .waits > li + li { border-block-start: 1px solid var(--border-subtle); }
+      .waits .text { padding-block: var(--space-3); min-inline-size: 0; }
+      .waits .words { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--font-size-md); line-height: 1.4; }
+      .waits .is { display: flex; align-items: center; gap: var(--space-2); font-size: var(--font-size-sm); line-height: 1.4; color: var(--text-secondary); }
+      .waits .is svg { inline-size: 0.9em; block-size: 0.9em; }
+      .waits .bad { grid-template-columns: minmax(0, 1fr); padding-inline-end: var(--space-4); }
+      .waits .bad .is { color: var(--state-failed); font-weight: 600; }
+      .waits .bad .words { white-space: normal; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+      .waits .why { padding-block-start: 2px; font-size: var(--font-size-sm); line-height: 1.4; color: var(--text-secondary); }
+      .waits .acts { display: flex; margin-inline-start: calc(var(--space-4) * -1); }
+      .foot { display: flex; flex-direction: column; gap: var(--space-2); }
+      .composer { flex: none; }
+      .composer > span { padding-block: 6px; line-height: 1.35; }
+      .composer.has { color: var(--text-primary); }
+      .composer .send { flex: none; align-self: flex-end; margin-block-end: 3px; }
+      .composer.has .send { background: var(--accent-fill); color: var(--accent-fill-text); }
+      .said { padding-inline: var(--space-2); font-size: var(--font-size-sm); line-height: 1.4; color: var(--text-secondary); }
+      .said:empty { display: none; }
+      .alert { position: absolute; inset: 0; z-index: 5; display: grid; place-items: center; padding: var(--space-6); background: var(--overlay-scrim); }
+      .alert section { inline-size: 100%; padding: var(--space-6) var(--space-5) var(--space-5); border-radius: var(--radius-xl); background: var(--surface-base); }
+      .alert h2 { font-size: var(--font-size-lg); font-weight: 600; }
+      .alert p { margin-block: var(--space-4) var(--space-5); font-size: var(--font-size-md); line-height: 1.45; color: var(--text-secondary); }
+      .alert div { display: flex; justify-content: flex-end; gap: var(--space-4); }
+      .btn.danger { color: var(--state-failed); }
+    </style>
+  </head>
+  <body>
+    <main id="phone"></main>
+    <aside id="switches"></aside>
+    <script>
+      "use strict";
+      const asked = new URLSearchParams(location.search);
+      const P = {
+        needs: ["M18 11V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2", "M14 10V4a2 2 0 0 0-2-2a2 2 0 0 0-2 2v2", "M10 10.5V6a2 2 0 0 0-2-2a2 2 0 0 0-2 2v8", "M18 8a2 2 0 1 1 4 0v6a8 8 0 0 1-8 8h-2c-2.8 0-4.5-.86-5.99-2.34l-3.6-3.6a2 2 0 0 1 2.83-2.82L7 15"],
+        stuck: ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3", "M12 17h.01"],
+        failed: ["M18 6 6 18", "m6 6 12 12"], working: ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0"],
+        waiting: ["M5 22h14", "M5 2h14", "M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22", "M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"],
+        idle: ["M15 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1h-3a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z", "M6 3h3a1 1 0 0 1 1 1v16a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1z"],
+        ended: ["M20 6 9 17l-5-5"], right: ["m9 18 6-6-6-6"], left: ["m15 18-6-6 6-6"], plus: ["M5 12h14", "M12 5v14"],
+        laptop: ["M18 5a2 2 0 0 1 2 2v8.526a2 2 0 0 0 .212.897l1.068 2.127a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45l1.068-2.127A2 2 0 0 0 4 15.526V7a2 2 0 0 1 2-2z", "M20.054 15.987H3.946"],
+        inbox: ["M22 12h-6l-2 3h-4l-2-3H2", "M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"],
+        chats: ["M16 10a2 2 0 0 1-2 2H6.828a2 2 0 0 0-1.414.586l-2.202 2.202A.71.71 0 0 1 2 14.286V4a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2z", "M20 9a2 2 0 0 1 2 2v10.286a.71.71 0 0 1-1.212.502l-2.202-2.202A2 2 0 0 0 17.172 19H10a2 2 0 0 1-2-2v-1"],
+        search: ["m21 21-4.34-4.34", "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0"], up: ["m5 12 7-7 7 7", "M12 19V5"],
+        tree: ["M8 5h13", "M13 12h8", "M13 19h8", "M3 10a2 2 0 0 0 2 2h3", "M3 5v12a2 2 0 0 0 2 2h3"],
+      };
+      P.clock = ["M12 6v6l4 2", "M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0"];
+      P.stop = ["M2 12a10 10 0 1 0 20 0a10 10 0 1 0-20 0", "M9 9h6v6H9z"];
+      P.term = ["m7 11 2-2-2-2", "M11 13h4", "M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z"];
+      const icon = (name, size, wide = 2) =>
+        `<svg aria-hidden="true" ${size ? `width="${size}" height="${size}"` : ""} viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="${wide}" stroke-linecap="round" stroke-linejoin="round">${P[name].map((d) => `<path d="${d}"/>`).join("")}</svg>`;
+
+      const FIRST = "When the tests pass, open a draft pull request.";
+      const SECOND = "Keep the old postcode form for now.";
+      const GOES = "Goes to the chat when it waits for you, within 4 hours.";
+      const HELD = "This chat has words not sent on your computer, so nothing was sent. Open the chat there and press Enter to send them or Backspace to delete them, then send it again.";
+      /* Each state: what the chat does, what waits, what the box holds, and the line under it. */
+      const STATES = {
+        typing: { name: "Writing while it works", chat: "working", box: FIRST },
+        queued: { name: "Queued", chat: "working", waits: [{ words: FIRST }], said: GOES },
+        two: { name: "Two queued", chat: "working", waits: [{ words: FIRST }, { words: SECOND }], said: "They go together, in this order, when the chat waits for you." },
+        ask: { name: "Queued behind a question", chat: "needs", waits: [{ words: FIRST }], said: "Answer the chat's question first. A message never answers it." },
+        blocked: { name: "At rest, words at the computer", chat: "idle", waits: [{ words: FIRST }], said: "This chat has words not sent on your computer. Send or delete them there." },
+        away: { name: "Queued, computer out of reach", chat: "working", waits: [{ words: FIRST, fixed: true }], gone: true },
+        sent: { name: "Sent", chat: "working", sent: true, said: "Sent." },
+        failed: { name: "Not sent: words at the computer", chat: "idle", waits: [{ words: FIRST, why: HELD }] },
+        ended: { name: "Not sent: the chat ended", chat: "ended", waits: [{ words: FIRST, why: "This chat ended before it could take the message." }], over: true },
+        unsure: { name: "Not known", chat: "working", waits: [{ words: FIRST, head: "Not known if it was sent", why: "Your computer stopped while sending it. Look at the chat before you send it again." }] },
+        cancelled: { name: "Cancelled", chat: "working", box: FIRST, said: "Cancelled. Nothing was sent." },
+        stop: { name: "Stop, with two queued", chat: "working", waits: [{ words: FIRST }, { words: SECOND }], alert: true },
+      };
+      const DOES = { working: "Working", needs: "Waiting on you", idle: "Idle", ended: "Done" };
+
+      const root = document.documentElement;
+      root.dataset.theme = asked.get("theme") ?? "light";
+      root.style.setProperty("--body", Number(asked.get("size") ?? 17));
+      let state = structuredClone(STATES[asked.get("state")] ?? STATES.queued);
+      const phone = document.getElementById("phone");
+      const mark = (s) => `<span class="mark ${s}">${icon(s)}</span>`;
+
+      function line(one, at) {
+        if (one.why === undefined)
+          return `<li><div class="text"><p class="words">${one.words}</p><p class="is">${icon("clock")}Waiting to send</p></div>${one.fixed ? "" : `<button class="btn ghost" data-cancel="${at}" aria-label="Cancel: ${one.words}">Cancel</button>`}</li>`;
+        return `<li class="bad"><div class="text"><p class="is">${icon("failed")}${one.head ?? "Not sent"}</p><p class="words">${one.words}</p><p class="why">${one.why}</p></div>
+          <div class="acts">${state.over ? '<button class="btn ghost">Copy</button>' : `<button class="btn ghost" data-again="${at}">Use again</button>`}<button class="btn ghost" data-dismiss="${at}">Dismiss</button></div></li>`;
+      }
+      const chatSays = (words) => `<div><p class="meta"><b>engineer</b> · just now</p><p>${words}</p></div>`;
+      function draw() {
+        const { chat, waits = [], box, said, sent, gone, over, alert } = state;
+        const queued = waits.filter((one) => one.why === undefined).length;
+        phone.innerHTML = `<div class="status" aria-hidden="true"><span>9:41</span><span>100%</span></div>
+          <header class="head"><button class="back" aria-label="Back to Chats">${icon("left", 24, 2.25)}Chats</button>
+            <div class="titles"><h1 tabindex="-1">Address form</h1><p>${mark(chat)}<span>${DOES[chat]} · shop › checkout</span></p></div><span></span></header>
+          <div class="tabs"><span class="on">Conversation</span><span>Changes</span><span>Screen</span></div>
+          <div class="scroll"><div class="talk"><p class="mine">Check the address form at every width.</p><p class="meta mine-by">You · 6m ago</p>
+            <div><p class="meta"><b>engineer</b> · 4m ago</p><p>The form holds from 320 up. Now I'm running the postcode tests.</p></div>
+            <p class="ran">${icon("term", 16)}npm test -- postcode</p>
+            ${chat === "idle" || chat === "ended" || sent ? chatSays("All 24 postcode tests pass.") : ""}
+            ${chat === "needs" ? '<div class="ask"><b>Waits for you</b><p>Install the postcode list from the registry?</p><button class="btn main">Answer</button></div>' : ""}
+            ${sent ? `<p class="mine">${FIRST}</p><p class="meta mine-by">You · just now</p>` : ""}
+            ${gone ? "<p class=\"meta\">Your computer can't be reached. This is the chat as it last was.</p>" : ""}</div></div>
+          <footer class="foot">
+            ${over || gone ? "" : `<div class="doing">${mark(chat)}<span>${DOES[chat]}${queued ? ` · ${queued} queued` : ""}</span><button class="btn" data-stop>${icon("stop", 18)}Stop…</button></div>`}
+            ${waits.length ? `<ul class="waits" aria-label="Messages not sent yet">${waits.map(line).join("")}</ul>` : ""}
+            ${gone ? '<p class="said">Your computer sends it when the chat waits for you, also while this phone is away. To cancel it, get back in reach first.</p>'
+              : over ? '<p class="said">This chat has ended. Start it again on your computer.</p>'
+              : `<div class="composer${box ? " has" : ""}"><span>${box ?? "Message"}</span><button class="send" aria-label="Send" data-send>${icon("up", 18)}</button></div>`}
+            <p class="said" role="status">${said ?? ""}</p></footer>
+          ${alert ? '<div class="alert"><section role="alertdialog" aria-modal="true" aria-labelledby="t"><h2 id="t">Stop this chat?</h2><p>The chat ends its run now, and your queued messages are not sent. You can start it again on your computer.</p><div><button class="btn" data-keep>Cancel</button><button class="btn danger" data-end>Stop chat</button></div></section></div>' : ""}`;
+        const list = phone.querySelector(".scroll");
+        list.scrollTop = list.scrollHeight;
+      }
+      phone.addEventListener("click", (event) => {
+        const hit = event.target.closest("button");
+        if (!hit) return;
+        const { cancel, again, dismiss } = hit.dataset;
+        const waits = state.waits ?? [];
+        if (cancel !== undefined || again !== undefined) {
+          const [one] = waits.splice(Number(cancel ?? again), 1);
+          // Words already in the box are never written over: these go after them.
+          state.box = state.box ? `${state.box} ${one.words}` : one.words;
+          state.said = cancel !== undefined ? STATES.cancelled.said : "";
+        } else if (dismiss !== undefined) waits.splice(Number(dismiss), 1);
+        else if ("send" in hit.dataset && state.box) state = { ...state, waits: [...waits, { words: state.box }], box: undefined, said: GOES };
+        else if ("stop" in hit.dataset) state.alert = true;
+        else if ("keep" in hit.dataset) state.alert = false;
+        else if ("end" in hit.dataset) state = { chat: "ended", over: true, waits: waits.map((one) => ({ ...one, why: "You stopped this chat before it could take the message." })) };
+        else return;
+        draw();
+      });
+      draw();
+      document.getElementById("switches").innerHTML =
+        "<b>Prototype</b><span>Send, Cancel, Use again, Dismiss and Stop work. Face ID is iOS's own and is not drawn.</span>" +
+        Object.entries(STATES).map(([key, { name }]) => `<span><a href="?state=${key}">${name}</a> · <a href="?state=${key}&theme=dark">dark</a></span>`).join("") +
+        '<a href="?state=failed&size=28">The largest text</a>';
+    </script>
+  </body>
+</html>
