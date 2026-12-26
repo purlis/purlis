@@ -1261,7 +1261,7 @@ mod tests {
     }
 
     #[test]
-    fn one_ctrl_c_after_a_key_that_was_not_followed_leaves_the_prompt_not_known() {
+    fn the_prompt_is_not_known_after_a_key_the_app_did_not_follow_until_a_line_is_sent() {
         for key in [
             &b"\x1b\x1b"[..],
             b"\x1bp",
@@ -1291,7 +1291,10 @@ mod tests {
     fn a_line_handed_to_a_woken_chat_leaves_its_prompt_not_known() {
         let closing = Closing::default();
         closing.starts_empty(7);
-        closing.handed_what_was_typed(7, b"/model\r");
+        closing.handed_what_was_typed(7, b"/status\r");
+        assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
+        // The turn that begins may be the one its wake line began.
+        closing.own_turn_began(7);
         assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
     }
 
