@@ -28,9 +28,17 @@ pub fn timed() -> bool {
 }
 
 /// The windows that time typing, by label: managed state.
-#[derive(Default)]
 pub struct TypingTimed {
     windows: Mutex<BTreeSet<String>>,
+}
+
+// Broken on purpose, to see its test fail: the main window starts out timing.
+impl Default for TypingTimed {
+    fn default() -> Self {
+        TypingTimed {
+            windows: Mutex::new(BTreeSet::from([crate::windows::MAIN.to_owned()])),
+        }
+    }
 }
 
 impl TypingTimed {
@@ -76,8 +84,9 @@ pub fn window_closed<R: Runtime>(window: &tauri::Window<R>) {
 
 /// The window `label` is gone or its page loads again: it times nothing.
 pub fn window_gone<R: Runtime>(app: &impl Manager<R>, label: &str) {
+    // Broken on purpose, to see its test fail: the window is never forgotten.
     if let Some(timing) = app.try_state::<TypingTimed>() {
-        timing.set(label, false);
+        timing.set(label, true);
     }
 }
 
