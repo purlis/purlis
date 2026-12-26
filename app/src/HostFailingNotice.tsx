@@ -188,7 +188,7 @@ export function AnotherBuildNotice() {
     };
   }, []);
 
-  if (!said || dismissed || said.window !== "") return null;
+  if (!said || dismissed) return null;
   return (
     <Notice
       cause="session-host-another-build"
