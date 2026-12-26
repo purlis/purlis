@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { spawnSync } from "node:child_process"; // TEMPORARY-10593
-import { cpSync, mkdtempSync } from "node:fs"; // TEMPORARY-10593
+import { closeSync, cpSync, existsSync, mkdtempSync, openSync } from "node:fs"; // TEMPORARY-10593
 import { tmpdir } from "node:os"; // TEMPORARY-10593
 import { join } from "node:path"; // TEMPORARY-10593
 import process from "node:process";
@@ -45,6 +45,15 @@ if (chatEvents && process.env.GITHUB_ACTIONS && process.env.PROBE_10593 === unde
   cpSync(join(import.meta.dirname, "..", "src-tauri", "plugin"), built("plugin"), {
     recursive: true,
   });
+  // Tauri takes the binary's own folder for the resources' only where cargo's lock file is beside
+  // the binary (`is_cargo_target_directory`), and the kept programs came without it. Opened to
+  // append, so one that is there stays as it is.
+  closeSync(openSync(built(".cargo-lock"), "a"));
+  const needed = [built(join("plugin", ".claude-plugin", "plugin.json")), built(".cargo-lock")];
+  const missing = needed.filter((path) => !existsSync(path));
+  if (missing.length > 0) {
+    throw new Error(`The probe cannot start: the app needs ${missing.join(" and ")}, not found.`);
+  }
   spawnSync("npx", ["wdio", "run", "e2e/wdio.scale.conf.ts"], {
     stdio: "inherit",
     timeout: 240_000,
