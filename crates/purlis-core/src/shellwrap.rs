@@ -800,6 +800,169 @@ pub fn may_name(cmd: &str, name: &str) -> bool {
     cmd.contains("$'") || cmd.contains("$\\\n") || prefilter_text(cmd).contains(name)
 }
 
+/// **Whether the shell may build a word of `cmd` that no letter in it spells** (#10226), past
+/// a variable, a command substitution and an ANSI-C quotation, which each guard reads for itself:
+/// a brace expansion (`me{r..r}ge`), a glob (`/opt/bin/g?`, `g@(h)`), a positional parameter
+/// (`$1$2`, `"$@"`), an array's words (`${a[*]}`), or `xargs`, which takes words from its input.
+///
+/// Asked of a text whose lines cannot be placed, so what reads as quoted there may not be, and
+/// the quoting is not asked. Only a character that builds a word nowhere is left out: a `{`
+/// before a blank (a group, a function's body) or in `{}` and `${`, a `[` before a blank or in
+/// `[[` (a test), and a `?` that is a word of its own.
+pub(crate) fn builds_a_word_unspelled(cmd: &str) -> bool {
+    let bytes = cmd.as_bytes();
+    let blank = |b: Option<&u8>| b.is_none_or(u8::is_ascii_whitespace);
+    bytes.iter().enumerate().any(|(i, &b)| {
+        let before = i.checked_sub(1).map(|at| &bytes[at]);
+        let after = bytes.get(i + 1);
+        match b {
+            b'{' => before != Some(&b'$') && !blank(after) && after != Some(&b'}'),
+            b'*' => true,
+            b'?' => !blank(before) || !blank(after),
+            b'[' => !blank(after) && after != Some(&b'[') && before != Some(&b'['),
+            b'(' => matches!(before, Some(b'@' | b'+' | b'!')),
+            b'$' => after.is_some_and(|n| n.is_ascii_digit() || *n == b'@'),
+            _ => false,
+        }
+    }) || prefilter_text(cmd).replace('$', "").contains("xargs")
+}
+
+/// **Whether the shell may build a program's name in `cmd` that no letter in it spells**
+/// (#10226): a word of [`builds_a_word_unspelled`], or one holding a parameter, where a program
+/// may stand. For a guard that asks only whether a program is built (git), of a text whose lines
+/// cannot be placed.
+///
+/// What is quoted there is in doubt, so every `;`, `|`, `&`, paren and line end parts commands,
+/// quoted or not, a line end after a backslash too: that only adds places where a program may
+/// stand. A program stands first in a
+/// command, past its assignments, redirections and keywords, and past a prefix's own words as
+/// [`split_env_chdir`] reads them; where that grammar cannot place it, and after a word that hands
+/// a shell its text (`eval`, `bash`, `.`), any later word of the command may be one. A backquote
+/// and `xargs` anywhere count, and so does find's `-exec`.
+pub(crate) fn builds_a_program_unspelled(cmd: &str) -> bool {
+    if cmd.contains('`') || prefilter_text(cmd).replace('$', "").contains("xargs") {
+        return true;
+    }
+    let mut command: Vec<String> = Vec::new();
+    let mut word = String::new();
+    for c in cmd.chars() {
+        // An extglob's `@(`, `+(` and `!(` stay in their word.
+        let extglob = c == '(' && word.ends_with(['@', '+', '!']);
+        let parts = matches!(c, ';' | '|' | '&' | '(' | ')') && !extglob;
+        if c.is_whitespace() || parts {
+            if !word.is_empty() {
+                command.push(std::mem::take(&mut word));
+            }
+            // Even a newline after a backslash parts them: the backslash may be escaped itself,
+            // or stand in a comment, and then the next line starts a command.
+            if parts || c == '\n' {
+                if a_program_built_in(&command, 0) {
+                    return true;
+                }
+                command.clear();
+            }
+        } else {
+            word.push(c);
+        }
+    }
+    if !word.is_empty() {
+        command.push(word);
+    }
+    a_program_built_in(&command, 0)
+}
+
+/// The words that hand a shell a text, or name a program's text for later
+/// ([`builds_a_program_unspelled`]): any word after one may be a program.
+const HANDS_A_SHELL: [&str; 16] = [
+    "sh", "bash", "zsh", "dash", "ksh", "fish", "csh", "tcsh", "eval", "source", ".", "exec", "su",
+    "runuser", "alias", "function",
+];
+
+/// The words after which a command's program is the next word ([`builds_a_program_unspelled`]).
+const BEFORE_A_PROGRAM: [&str; 11] = [
+    "if", "then", "else", "elif", "do", "while", "until", "time", "!", "{", "coproc",
+];
+
+/// Whether a word the shell builds may be the program of `command`, the words of one command
+/// ([`builds_a_program_unspelled`]).
+fn a_program_built_in(command: &[String], depth: usize) -> bool {
+    let mut k = 0;
+    while let Some(word) = command.get(k) {
+        if BEFORE_A_PROGRAM.contains(&word.as_str()) || is_a_bare_assignment(word) {
+            k += 1;
+        } else if let Some(target) = redirection_target(word) {
+            k += if target.is_empty() { 2 } else { 1 };
+        } else {
+            break;
+        }
+    }
+    let Some(program) = command.get(k) else {
+        return false;
+    };
+    let rest = &command[k..];
+    let built = |word: &String| builds_a_name(word);
+    if built(program) {
+        return true;
+    }
+    let base = program.replace(['\'', '"', '\\'], "");
+    let base = base.rsplit('/').next().unwrap_or_default();
+    if HANDS_A_SHELL.contains(&base) {
+        return rest[1..].iter().any(built);
+    }
+    if base == "find" {
+        let after_exec = rest
+            .iter()
+            .skip_while(|word| !matches!(word.as_str(), "-exec" | "-execdir" | "-ok" | "-okdir"));
+        return after_exec.skip(1).any(built);
+    }
+    if is_wrapper(base) {
+        let it = split_env_chdir(rest);
+        let walked = !it.unplaced && !it.too_deep && depth < MAX_PROGRAM_DEPTH;
+        return match it.argv.first() {
+            Some(program) if walked && it.argv.len() < rest.len() => {
+                built(program) || a_program_built_in(&it.argv, depth + 1)
+            }
+            _ => rest[1..].iter().any(built),
+        };
+    }
+    false
+}
+
+/// How many prefixes deep [`a_program_built_in`] reads a program; past them, any word may be it.
+const MAX_PROGRAM_DEPTH: usize = 8;
+
+/// Whether the shell builds `word` from something no letter of it spells: a parameter, an ANSI-C
+/// quotation, or what [`builds_a_word_unspelled`] reads ([`a_program_built_in`]). A `[`, `[[` or
+/// `{` alone is a command, no pattern.
+fn builds_a_name(word: &str) -> bool {
+    !matches!(word, "[" | "[[" | "{" | "}")
+        && (word.contains(['$', '*', '?', '['])
+            || word.contains("@(")
+            || word.contains("+(")
+            || word.contains("!(")
+            || (word.contains('{') && builds_a_word_unspelled(word)))
+}
+
+/// Whether `word` is an assignment before a command (`x=1`, `x+=1`, `a[0]=1`).
+fn is_a_bare_assignment(word: &str) -> bool {
+    word.split_once('=').is_some_and(|(name, _)| {
+        let name = name.strip_suffix('+').unwrap_or(name);
+        let name = name.split_once('[').map_or(name, |(array, _)| array);
+        name.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+    })
+}
+
+/// What is glued to the operator of `word`, a redirection (`2>f`, `</dev/null`, `&>`): its target,
+/// empty where that is the next word. `None` for any other word.
+fn redirection_target(word: &str) -> Option<&str> {
+    let op = word
+        .trim_start_matches(|c: char| c.is_ascii_digit())
+        .trim_start_matches('&');
+    op.starts_with(['<', '>'])
+        .then(|| op.trim_start_matches(['<', '>', '&', '|', '!']))
+}
+
 /// Whether `tok` is a REDIRECTION token — `_REDIRECT_RE.match`.
 ///
 /// It is never the program and never the program's operand, and it may appear anywhere in a
@@ -3068,5 +3231,55 @@ mod tests {
         assert_eq!(option_word("env", "-iSx", true), Counts);
         assert_eq!(option_word("env", "-", true), Counts);
         assert_eq!(option_word("env", "cat", true), Counts);
+    }
+
+    /// #10226: a program the shell builds, wherever one may stand.
+    #[test]
+    fn a_program_the_shell_builds_is_read_wherever_a_program_may_stand() {
+        for cmd in [
+            "$g push",
+            "\"$@\"",
+            "x=1 $g push",
+            "a; \"$g\" push",
+            "2> f $g push",
+            "if $g push; then :; fi",
+            "f() { $1 push; }",
+            "case x in x) $g push;; esac",
+            "sudo -u x $g push",
+            "timeout 5 nice -n 5 $g push",
+            "eval \"$c\"",
+            "bash -c \"$c\"",
+            ". \"$f\"",
+            "find . -exec $g push \\;",
+            "g{i,}t push",
+            "/opt/bin/gi? push",
+            "/opt/bin/g[i]t push",
+            "/opt/bin/g@(i)t push",
+            "echo `x`",
+            "echo tig | rev | xargs -I% % push",
+            "echo \"a; $g\" push",
+            "echo y \\\\\ng{i..i}t push",
+            "# a \\\n$g push",
+        ] {
+            assert!(builds_a_program_unspelled(cmd), "{cmd:?}");
+        }
+    }
+
+    /// A parameter, a pattern or a brace expansion where no program stands builds none.
+    #[test]
+    fn a_word_built_where_no_program_stands_builds_no_program() {
+        for cmd in [
+            "echo \"$x\" $y",
+            "x=$(date)",
+            "timeout 5 grep -n \"$x\" a.rs",
+            "ls *.rs src/?.rs {a,b}",
+            "if [ -f \"$x\" ]; then cat a; fi",
+            "[[ -n $x ]] && b",
+            "cat \"$(ls)\" | wc -l",
+            "find . -name '*.rs' -print",
+            "git log --format=%H -- \"$f\"",
+        ] {
+            assert!(!builds_a_program_unspelled(cmd), "{cmd:?}");
+        }
     }
 }
