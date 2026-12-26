@@ -273,9 +273,11 @@ Everything below holds only from two computers up.
 
 ### Fit to phone
 
-*Proposed, and not built. The decision and the case against it are
+*Accepted by the operator on 2026-12-26, and not built. The decision and the case against it are
 [ADR 0140](adr/0140-a-phone-may-fit-a-chats-terminal-to-its-width-while-it-is-open-there-and-the-computer-wins.md).
-Typing is #10569, under the safeguards of ADR 0139 §3.*
+It replaces the earlier rule that a phone never resizes a terminal, for this case only. The build
+waits: the new width goes through the host, and where a project's home runs is still being
+discussed. Typing is the phone's second step, #10569, under the safeguards of ADR 0139 §3.*
 
 - **The Screen tab opens at the computer's width**, as now, and changes nothing there.
 - **One line over the terminal** says whose width it has, with one button: "As wide as on Studio
@@ -291,7 +293,9 @@ Typing is #10569, under the safeguards of ADR 0139 §3.*
 - **Type here** opens typing with Face ID, and **Done** ends it. It is off while the chat waits on
   an ask, which is answered on its own screen.
 - **The key bar** is under the terminal while typing is open: Esc, Tab, Ctrl, the four arrows and
-  Enter, each 44 points tall. Ctrl opens a short list of combinations that quit nothing.
+  Enter, each 44 points tall. Ctrl opens a short list: Ctrl+O, Ctrl+R, Ctrl+U and Ctrl+L, and never
+  Ctrl+C or Ctrl+D
+  ([ADR 0139, as amended](adr/0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md)).
 - **A line is written in a box first, then put in the terminal** with **Insert**. Enter is a press of
   its own, so the person sees the words on the screen before they are sent. Delete in an empty box
   is Backspace in the terminal.

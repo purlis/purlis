@@ -1,7 +1,21 @@
 # A phone may fit a chat's terminal to its width while it is open there, and the computer wins
 
-Status: **proposed** (2026-12-26). Nothing here is built. The operator approves the screen from its
-prototype, and this record, before any of it is.
+Status: **accepted** (2026-12-26) by the operator, who ruled:
+
+- **The design is accepted as recommended here**: *Fit to phone* is off by default, and one press
+  turns it on. It changes the width only. The computer's pane says so, with *Use full size*. The
+  first key there, the phone leaving, or a dead link (35 seconds at most) gives the width back. The
+  newest phone holds the fit, and the computer always wins. The history limit is raised while the
+  terminal is narrow.
+- **The key bar may have a short Ctrl list**, without Ctrl+C and Ctrl+D. That is
+  [ADR 0139, as amended the same day](0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md).
+
+**It replaces an earlier rule for this one case.** An earlier ruling said that *a phone never
+resizes* a terminal. That still holds everywhere else: opening or watching a screen changes no
+size, and nothing but a pressed *Fit to phone* lets a phone change one.
+
+**Nothing here is built, and the build waits.** The new width goes through the host, and where a
+project's home runs is still being discussed. The build starts once that is decided.
 
 It adds to
 [ADR 0139](0139-a-conversation-is-one-channel-any-client-draws-and-a-phone-sees-a-chats-terminal-as-masked-text.md)
@@ -10,6 +24,8 @@ It adds to
 [ADR 0135](0135-a-client-reads-a-snapshot-follows-changes-and-acts-once.md) (the client protocol)
 and [ADR 0136](0136-a-phone-is-paired-once-by-a-code-and-reaches-its-home-only-by-its-own-key.md)
 (a phone's keys). Typing from the phone is #10569, and this record does not allow it.
+
+Amendments are files of their own, in `docs/adr/0140/`.
 
 ## The question
 
@@ -247,12 +263,14 @@ meet in three places:
   typing. The same key ends the fit. The prototype also keeps typing closed for the same 30
   seconds, which ADR 0139 does not say and #10569 would add.
 - **Typing does not need a fit, and a fit gives no right to type.**
-- **Ctrl.** The operator asked for a Ctrl key on the phone's key bar. ADR 0139 §3 leaves Ctrl out,
-  because some Ctrl keys quit a harness. The prototype draws Ctrl as a short list of safe
-  combinations, without Ctrl+C and Ctrl+D. That needs an amendment to ADR 0139, in #10569, and the
-  operator's yes.
+- **Ctrl.** ADR 0139 §3 left Ctrl out, because some Ctrl keys quit a harness. The operator has
+  ruled that the key bar may have a short list, without Ctrl+C and Ctrl+D.
+  [ADR 0139's amendment](0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md) names the keys,
+  and #10569 builds them.
 
 ## The order of building
+
+None of it starts before it is decided where a project's home runs (see the status).
 
 1. **Measure**: each shipped harness, `vim` and `less`, narrowed and put back. The masks at 40
    columns. It decides whether to go on, and for which harnesses.
@@ -276,11 +294,13 @@ Each is seen to fail first.
 - In the window: the line is there while fitted, *Use full size* works by keyboard, and typing goes
   on when the line comes and goes.
 
-## What the operator is asked
+## What was agreed
 
-1. Is **off, with one press** the right default? This record says yes.
-2. Is the screen as the prototype draws it right?
-3. May the key bar have **Ctrl** with a short list, and no Ctrl+C or Ctrl+D?
+The operator settled these on 2026-12-26, from the prototype:
+
+1. **Off, with one press**, is the default.
+2. The screen is right as the prototype drew it.
+3. The key bar may have **Ctrl** with a short list, and no Ctrl+C or Ctrl+D.
 
 ## Sources
 
