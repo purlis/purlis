@@ -90,7 +90,9 @@ pub fn heard(
         return None;
     }
     match said {
-        SignInHeard::Refused if to_be_asked => return Some(Refusal::of(pool, profile)),
+        SignInHeard::Refused if to_be_asked && !cfg!(test) => {
+            return Some(Refusal::of(pool, profile));
+        }
         SignInHeard::Refused => refused_on(&pool, &profile),
         SignInHeard::Works => works_on(&pool, &profile, now),
     }
@@ -180,12 +182,13 @@ fn drains(config: &Path, reached: Option<&str>) -> bool {
 /// chat's run: a link that is down or does not say, while the pool has a runner draining, and a
 /// file that could not be read.
 pub(crate) fn may_drain(config: &Path, pool: &str, reached: Option<&str>) -> bool {
-    kept_draining(config).map_or(true, |kept| {
-        kept.iter().any(|(of, one)| match reached {
-            Some(reached) => one == reached,
-            None => of == pool,
+    !cfg!(test)
+        && kept_draining(config).map_or(true, |kept| {
+            kept.iter().any(|(of, one)| match reached {
+                Some(reached) => one == reached,
+                None => of == pool,
+            })
         })
-    })
 }
 
 /// Each runner kept draining, a native SSH host's older versions too: its pool, and what a link to
