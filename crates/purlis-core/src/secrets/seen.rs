@@ -599,11 +599,11 @@ pub fn found_for_a_phone(text: &str) -> Vec<Range<usize>> {
     found_by(text, Seen::found_for_a_phone)
 }
 
+/// A search of a text, under a key.
+type Find = fn(&Seen, Option<&Hmac<Sha256>>, &str) -> Vec<Range<usize>>;
+
 /// Where `find` finds something in `text`, in what this process learned and in what is kept.
-fn found_by(
-    text: &str,
-    find: fn(&Seen, Option<&Hmac<Sha256>>, &str) -> Vec<Range<usize>>,
-) -> Vec<Range<usize>> {
+fn found_by(text: &str, find: Find) -> Vec<Range<usize>> {
     let mut found = find(&seen(), keyed(), text);
     if let Some((kept, key)) = kept::searched() {
         found.extend(find(&kept, Some(&key), text));

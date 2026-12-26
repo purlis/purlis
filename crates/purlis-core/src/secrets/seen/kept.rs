@@ -296,7 +296,7 @@ impl Kept {
                      so a phone is shown less of the chats from before ({why})"
                 );
             }
-            kept.unknown_before = Some(started).filter(|_| false);
+            kept.unknown_before = Some(started);
             kept.owed = true;
         }
         kept
@@ -365,7 +365,7 @@ impl Kept {
         crate::rewrite::create_dir_all(&self.dir)?;
         crate::rewrite::replace(
             &self.dir,
-            &self.dir.join("not-kept-yet"),
+            &self.dir.join(FILE),
             format!("{seal}\n{body}").as_bytes(),
             crate::rewrite::Mode::Private,
         )

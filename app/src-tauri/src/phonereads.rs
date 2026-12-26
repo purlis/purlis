@@ -575,7 +575,7 @@ pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat
         chats
             .id_of(chat)
             .and_then(|id| purlis_core::eventlog::written_at_ms(&id))
-            .is_some_and(|began| began < unknown && unknown == 0)
+            .is_none_or(|began| began < unknown)
     })
 }
 

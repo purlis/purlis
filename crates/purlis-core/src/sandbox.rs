@@ -3114,6 +3114,7 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
             crate::codelink::store::DIR,
+            crate::secrets::seen::DIR,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,

@@ -5,6 +5,9 @@ use super::*;
 use crate::secrets::forphone::{MASK, masked_for_a_phone};
 use crate::secrets::seen;
 
+/// What is done to a file's text.
+type Spoils<'a> = &'a dyn Fn(String) -> String;
+
 /// When the app of these tests started.
 const STARTED: u64 = 1_000;
 
@@ -100,7 +103,7 @@ fn a_file_that_cannot_be_used_is_taken_as_empty_and_as_unknown_until_this_start(
         let seal = BASE64.encode(keys().seal_of(body).finalize().into_bytes());
         format!("{seal}\n{body}")
     };
-    let spoiled: [(&str, &dyn Fn(String) -> String); 6] = [
+    let spoiled: [(&str, Spoils<'_>); 6] = [
         ("cut short", &|text| text[..text.len() / 2].to_owned()),
         ("empty", &|_| String::new()),
         ("no seal", &|text| {
