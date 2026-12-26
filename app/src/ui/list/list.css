@@ -510,13 +510,21 @@
   }
 
   [data-scope="list"][data-part="run"][data-level] [data-part="trail"] {
-    flex: 1 0 100%;
+    flex: 1 1 100%;
+    min-inline-size: 0;
     margin-inline-start: var(--list-in);
   }
 
-  /* Its guide turns at its first line of two. */
+  /* Its guide turns at its first line, however many its end takes. */
   [data-scope="list"][data-part="run"][data-level]:has([data-part="trail"]) {
-    --list-turns-at: calc(50% - var(--font-size-md) * var(--line-height-body) / 2);
+    --list-turns-at: calc(var(--space-3) + var(--font-size-md) * var(--line-height-body) / 2);
+
+    align-content: flex-start;
+    padding-block: var(--space-3);
+  }
+
+  [data-scope="list"][data-part="run"][data-level] [data-scope="tree"][data-part="twist"] {
+    block-size: calc(var(--font-size-md) * var(--line-height-body));
   }
 
   [data-scope="list"][data-part="root"][data-size="touch"][data-level]:not([data-step="0"])

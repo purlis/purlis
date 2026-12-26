@@ -270,6 +270,13 @@ p.phone-title {
   gap: var(--space-1);
 }
 
+/* At a fold line's end they wrap where the text is too large for one line. */
+[data-part="trail"] > .phone-counts {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
 .phone-counts > span:not([data-scope]) {
   display: inline-flex;
   align-items: center;
