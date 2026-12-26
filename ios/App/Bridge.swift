@@ -68,7 +68,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             return (read, nil)
         case "screen_watch":
             guard let chat = said["chat"] as? String else { return (nil, "which chat?") }
-            return (["watch": Linker.shared.watch(chat: chat)], nil)
+            return (["watch": await Linker.shared.watch(chat: chat)], nil)
         case "screen_follow":
             guard let watch = (said["watch"] as? NSNumber)?.intValue else {
                 return (nil, "which watch?")
@@ -84,7 +84,7 @@ final class Bridge: NSObject, WKScriptMessageHandlerWithReply {
             return ([String: Any](), nil)
         case "chat_follow":
             guard let chat = said["chat"] as? String else { return (nil, "which chat?") }
-            let follow = Linker.shared.converse(chat: chat, since: said["since"] as? String)
+            let follow = await Linker.shared.converse(chat: chat, since: said["since"] as? String)
             return (["follow": follow], nil)
         case "chat_next":
             guard let follow = (said["follow"] as? NSNumber)?.intValue else {

@@ -122,9 +122,28 @@ final class Linker {
         static var ended: [String: Any] { ["is": "ended"] }
     }
 
+    /// **What iOS gives an app that leaves the front** (#10363): its unfinished work a little time,
+    /// about 30 seconds and never promised, and whether the phone is unlocked, as far as it says.
+    struct Behind {
+        /// How long a link is kept: short of the time iOS gives, and of the 30 seconds after which
+        /// each end takes a silent link as gone.
+        var keepsFor: TimeInterval = 25
+        /// Asks for the time. iOS calls the handler where it ends it early.
+        var begins: @MainActor (@escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier = { over in
+            UIApplication.shared.beginBackgroundTask(withName: "keep the link") {
+                MainActor.assumeIsolated(over)
+            }
+        }
+        var ends: @MainActor (UIBackgroundTaskIdentifier) -> Void = {
+            UIApplication.shared.endBackgroundTask($0)
+        }
+        var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    }
+
     private let keys: Keys
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
+    private let behind: Behind
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
@@ -144,7 +163,7 @@ final class Linker {
     /// Closes at the first message in a row, since the link was last let in.
     private var closedAtFirst = 0
     private var retry: DispatchWorkItem?
-    private var ticking: Timer?
+    private(set) var ticking: Timer?
     private var inFront = true
     private(set) var said = Said() {
         // A screen is watched on one link alone, and never by itself on the next.
@@ -181,11 +200,13 @@ final class Linker {
 
     init(
         keys: Keys = .standard,
-        pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing }
+        pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing },
+        behind: Behind = Behind(),
+        center: NotificationCenter = .default
     ) {
         self.keys = keys
         self.pairing = pairing
-        let center = NotificationCenter.default
+        self.behind = behind
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -290,7 +311,7 @@ final class Linker {
 
     /// **Watches the terminal screen of the chat `chat`**, in place of any before it, and answers
     /// the watch's number: what it shows is heard by `followScreen`.
-    func watch(chat: String) -> Int {
+    func watch(chat: String) async -> Int {
         watches += 1
         screen = Screen(watch: watches)
         if let client, said.reached { took(client.watch(chat: chat)) } else { screenEnded() }
@@ -347,7 +368,7 @@ final class Linker {
     /// **Follows the conversation of the chat `chat`**, in place of any before it, from `since`, the
     /// protocol's `ChatCursor` in JSON, where the page holds some of it. Answers the follow's
     /// number: what it says is heard by `nextOf`.
-    func converse(chat: String, since: String?) -> Int {
+    func converse(chat: String, since: String?) async -> Int {
         conversations += 1
         conversation = Conversation(follow: conversations, chat: chat)
         if let client {
@@ -672,7 +693,7 @@ final class Linker {
     }
 
     /// Sends what a step says to, and takes in what happened.
-    private func took(_ step: ClientStep) {
+    func took(_ step: ClientStep) {
         send(step.send)
         for event in step.events {
             switch event {
