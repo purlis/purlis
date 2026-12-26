@@ -10,13 +10,13 @@
 //! kind of value, and what the scan matched with the value hidden. **Never the value**: what is
 //! here is drawn in a window and sent to every reader of the standing.
 //!
-//! The question is the standing's own ([`super::secret_on_disk`]), so a file is named here
-//! exactly when it blocks. The file and its name are whatever a chat wrote: a path is said
+//! The question is the save's own ([`super::secrets_on_disk`], then the allowlist at `HEAD`), so
+//! a file is named here exactly when it blocks. The file and its name are whatever a chat wrote: a path is said
 //! through [`shown::readable`], and [`file_of`] opens only a file this reading names.
 
 use std::path::{Path, PathBuf};
 
-use crate::{secretshape, shown};
+use crate::shown;
 
 /// One changed file the next save would refuse, and why.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,42 +28,47 @@ pub struct SecretAt {
     pub line: Option<usize>,
     /// The kind of value, in the scan's words (`credential assignment`, `JWT`).
     pub kind: &'static str,
-    /// What the scan matched, with the value hidden ([`secretshape::found_and_shown`]).
+    /// What the scan matched, with the value hidden ([`crate::secretshape::found_and_shown`]).
     pub shown: Option<String>,
 }
 
-/// The kind said for a file that blocked a moment ago and reads otherwise now: it changed
-/// between the two reads, and the next standing says which it is.
-const CHANGING: &str = "a secret-shaped value";
-
-/// Each of `changed` the next save would refuse, in their order. A file is listed whenever
-/// the standing's own question says it blocks, whatever the second read finds, so this never
-/// names fewer files than block.
+/// Each of `changed` the next save would refuse, in their order, by the first value in it no
+/// allowlist entry lets through. The allowlist is read from `HEAD` each time, and only when a
+/// file holds something.
 pub(super) fn among(root: &Path, changed: &[String]) -> Vec<SecretAt> {
-    changed
+    let holding: Vec<_> = changed
         .iter()
-        .filter(|path| super::secret_on_disk(root, path))
-        .map(|path| {
-            let read = read(root, path);
-            SecretAt {
-                path: path.clone(),
-                line: read.as_ref().and_then(|read| read.line),
-                kind: read.as_ref().map_or(CHANGING, |read| read.kind),
-                shown: read.and_then(|read| read.shown),
-            }
+        .map(|path| (path, super::secrets_on_disk(root, path)))
+        .filter(|(_, found)| !found.is_empty())
+        .collect();
+    if holding.is_empty() {
+        return Vec::new();
+    }
+    let allowlist = crate::diffscan::allowlist_at_head(root);
+    holding
+        .iter()
+        .filter_map(|(path, found)| {
+            let first = *super::not_allowed(&allowlist, path, found).first()?;
+            Some(SecretAt {
+                path: (*path).clone(),
+                line: first.line,
+                kind: first.kind,
+                shown: first.shown.clone(),
+            })
         })
         .collect()
 }
 
-/// What the scan reads in the file at `path` now, as [`super::secret_on_disk`] reads it.
-fn read(root: &Path, path: &str) -> Option<secretshape::Read> {
-    let bytes = std::fs::read(root.join(path)).ok()?;
-    if super::unscanned(path, &bytes).is_some() {
-        return None;
-    }
-    secretshape::read_and_shown(
-        secretshape::Structured::of(path),
-        &String::from_utf8_lossy(&bytes),
+/// What names `one`, a finding in the file at `path`, when the person says it is *Not a secret*
+/// ([`super::heldacts::not_a_secret`]): opaque, and keyed by this process alone, so good only until
+/// purlis stops. It is not the value's fingerprint, which a weak value could be guessed from.
+pub(super) fn mark_of(path: &str, one: &crate::secretshape::Sighting) -> String {
+    use std::hash::{BuildHasher as _, RandomState};
+    static KEY: std::sync::OnceLock<RandomState> = std::sync::OnceLock::new();
+    let key = KEY.get_or_init(RandomState::new);
+    format!(
+        "{:016x}",
+        key.hash_one((path, one.line, one.rule, &one.fingerprint))
     )
 }
 

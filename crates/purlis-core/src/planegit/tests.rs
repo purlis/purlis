@@ -461,7 +461,7 @@ fn a_scoped_stage_from_a_linked_worktree_is_still_allowed() {
         },
         &crate::planesave::Settings::read(&fixture.root).plane,
         super::Staging::Add(&["add", "--", "personas/steward/memory/m.md"]),
-        &crate::forge::Caller::command(),
+        Trigger::Cli,
         &mut Attempt::default(),
         &mut say,
     );
@@ -5232,10 +5232,13 @@ fn the_standing_reads_an_unchanged_file_once_and_a_changed_one_again() {
     let dir = tempfile::tempdir().unwrap();
     let file = dir.path().join("workspace.json");
     let asked = std::cell::Cell::new(0);
+    // What a file holds, by whether it holds anything.
     let ask = |answer: bool| {
         asked.set(asked.get() + 1);
-        answer
+        secrets_in("a.md", if answer { "password: hunter2is" } else { "" })
     };
+    let remembered =
+        |file: &Path, ask: &dyn Fn() -> Sightings| !super::remembered(file, ask).is_empty();
     let write = |text: &str, age: u64| {
         std::fs::write(&file, text).unwrap();
         let at = SystemTime::now() - Duration::from_secs(age);
@@ -5247,36 +5250,215 @@ fn the_standing_reads_an_unchanged_file_once_and_a_changed_one_again() {
             .unwrap();
     };
     write("{}", 60);
-    assert!(!remembered(&file, || ask(false)));
+    assert!(!remembered(&file, &|| ask(false)));
     assert!(
-        !remembered(&file, || ask(true)),
+        !remembered(&file, &|| ask(true)),
         "an unchanged file is not read again"
     );
     assert_eq!(asked.get(), 1);
 
     write("{\"a\": 1}", 61);
     assert!(
-        remembered(&file, || ask(true)),
+        remembered(&file, &|| ask(true)),
         "a changed file is read again"
     );
     assert_eq!(asked.get(), 2);
 
     // The same length, written again.
     write("{\"b\": 1}", 62);
-    assert!(!remembered(&file, || ask(false)));
+    assert!(!remembered(&file, &|| ask(false)));
     assert_eq!(asked.get(), 3);
 
     // Modified a moment ago: its times may not have moved yet, so it is asked every time.
     std::fs::write(&file, "{\"c\": 1}").unwrap();
-    assert!(remembered(&file, || ask(true)));
-    assert!(remembered(&file, || ask(true)));
+    assert!(remembered(&file, &|| ask(true)));
+    assert!(remembered(&file, &|| ask(true)));
     assert_eq!(asked.get(), 5);
 
     // A file whose metadata cannot be read is asked every time.
     let gone = dir.path().join("gone.json");
-    assert!(remembered(&gone, || ask(true)));
-    assert!(remembered(&gone, || ask(true)));
+    assert!(remembered(&gone, &|| ask(true)));
+    assert!(remembered(&gone, &|| ask(true)));
     assert_eq!(asked.get(), 7);
+}
+
+/// ADR 0141, #10575: the save and the standing ask the allowlist as `HEAD` has it.
+mod the_allowlist {
+    use super::*;
+
+    fn entry(value: &str) -> String {
+        format!(
+            "[[allow]]\nfingerprint = \"{}\"\nreason = \"a fixture\"\n",
+            crate::scanallow::fingerprint(value)
+        )
+    }
+
+    fn commit(fixture: &Fixture, path: &str, text: &str) {
+        std::fs::write(fixture.root.join(path), text).unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "by the person"]);
+    }
+
+    fn blocked(fixture: &Fixture) -> Option<String> {
+        standing(&fixture.root).blocked
+    }
+
+    #[test]
+    fn a_committed_entry_lets_its_value_through_the_save_and_the_standing_alike() {
+        for name in crate::scanallow::spellings() {
+            let fixture = Fixture::plane();
+            std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+            assert_eq!(blocked(&fixture).as_deref(), Some(SECRET_REFUSED));
+
+            run(&fixture.root, &["add", "README.md"]);
+            std::fs::write(fixture.root.join(name), entry("hunter2is")).unwrap();
+            run(&fixture.root, &["add", name]);
+            run(
+                &fixture.root,
+                &["commit", "-q", "-m", "an entry", "--", name],
+            );
+
+            assert_eq!(blocked(&fixture), None, "{name}");
+            let (code, said) = fixture.just_save();
+            assert_eq!(code, 0, "{name}: {said}");
+            assert_eq!(fixture.head_subject(), "a save", "{name}: {said}");
+        }
+    }
+
+    #[test]
+    fn an_entry_not_committed_yet_lets_nothing_through() {
+        let fixture = Fixture::plane();
+        std::fs::write(
+            fixture.root.join(crate::scanallow::FILE),
+            entry("hunter2is"),
+        )
+        .unwrap();
+        let (code, said) = fixture.save_with("notes.md", b"password: hunter2is\n");
+
+        assert_eq!(code, 1, "{said}");
+        assert!(
+            said.contains("notes.md:1  (credential assignment)"),
+            "{said}"
+        );
+        assert_eq!(blocked(&fixture).as_deref(), Some(SECRET_REFUSED));
+    }
+
+    #[test]
+    fn an_allowed_value_never_answers_for_another_in_its_file() {
+        let fixture = Fixture::plane();
+        commit(&fixture, crate::scanallow::FILE, &entry("hunter2is"));
+        let text = format!("password: hunter2is\n\nand {}\n", token());
+        let (code, said) = fixture.save_with("notes.md", text.as_bytes());
+
+        assert_eq!(code, 1, "{said}");
+        assert!(
+            said.contains("notes.md:3  (a token by its forge's prefix)"),
+            "{said}"
+        );
+        let secrets = standing(&fixture.root).secrets;
+        assert_eq!(secrets.len(), 1, "{secrets:?}");
+        assert_eq!(secrets[0].line, Some(3));
+    }
+
+    #[test]
+    fn an_entry_taken_away_flags_a_file_nobody_touched_since() {
+        let fixture = Fixture::plane();
+        commit(&fixture, crate::scanallow::FILE, &entry("hunter2is"));
+        let notes = fixture.root.join("notes.md");
+        std::fs::write(&notes, "password: hunter2is\n").unwrap();
+        // Settled, so what it holds is remembered.
+        std::fs::File::options()
+            .write(true)
+            .open(&notes)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        assert_eq!(blocked(&fixture), None);
+
+        std::fs::write(fixture.root.join(crate::scanallow::FILE), "").unwrap();
+        run(&fixture.root, &["add", crate::scanallow::FILE]);
+        run(&fixture.root, &["commit", "-q", "-m", "no entry"]);
+
+        assert_eq!(blocked(&fixture).as_deref(), Some(SECRET_REFUSED));
+    }
+
+    /// One entry for one private key lets it through the save, the commit scan and the push
+    /// scan, and a different key with the same header through none of them.
+    #[test]
+    fn one_entry_for_a_private_key_answers_in_the_save_the_commit_and_the_push() {
+        let header = ["-----BEGIN ", "PRIVATE KEY-----"].concat();
+        let pem = |mark: &str| {
+            let line = format!("MIIEvQIBADANBgkqhkiG9w0{mark}").repeat(2);
+            format!("{header}\n{line}\n{}\n", header.replace("BEGIN", "END"))
+        };
+        let print = secretshape::private_keys(&pem("BAQEFAASC"))[0].fingerprint();
+        let allow = format!("[[allow]]\nfingerprint = \"{print}\"\nreason = \"a fixture\"\n");
+        for (mark, let_through) in [("BAQEFAASC", true), ("Zz9EFAASC", false)] {
+            let (fixture, bare) = published();
+            commit(&fixture, crate::scanallow::FILE, &allow);
+            std::fs::write(fixture.root.join("test.pem"), pem(mark)).unwrap();
+
+            assert_eq!(blocked(&fixture).is_none(), let_through, "{mark}");
+            run(&fixture.root, &["add", "test.pem"]);
+            let scan = crate::diffscan::checked(&fixture.root).unwrap();
+            assert_eq!(scan.refused.is_empty(), let_through, "{mark}");
+            let (code, said) = fixture.save_with("other.md", b"more\n");
+            assert_eq!(code == 0, let_through, "{mark}: {said}");
+
+            // Committed by hand, it is the push's scan that reads it.
+            run(&fixture.root, &["add", "-A"]);
+            crate::testgit::run(&fixture.root, &["commit", "-q", "-m", "by hand"]);
+            let before = ask(&bare, &["rev-parse", "main"]);
+            let (pushed, said) = push(&fixture, false);
+            assert_eq!(
+                pushed.outcome == Outcome::Pushed,
+                let_through,
+                "{mark}: {said}"
+            );
+            assert_eq!(
+                ask(&bare, &["rev-parse", "main"]) != before,
+                let_through,
+                "{mark}: {said}"
+            );
+        }
+    }
+
+    #[test]
+    fn only_the_persons_own_press_saves_a_change_to_the_allowlist() {
+        for name in crate::scanallow::spellings() {
+            let fixture = Fixture::plane();
+            std::fs::write(fixture.root.join(name), entry("hunter2is")).unwrap();
+            let request = || Request {
+                root: &fixture.root,
+                message: Some("a save"),
+                sign: false,
+                no_push: true,
+                cwd: &fixture.root,
+                provenance: None,
+                for_a_chat: false,
+            };
+            for trigger in [
+                Trigger::Cli,
+                Trigger::Quiet,
+                Trigger::SessionEnd,
+                Trigger::Quit,
+            ] {
+                let mut said = String::new();
+                super::super::save_as(&request(), trigger, &mut |line| {
+                    said.push_str(&format!("{line}\n"));
+                });
+                assert!(said.contains(name), "{trigger:?}: {said}");
+                assert!(said.contains(ALLOWLIST_CHANGED), "{trigger:?}: {said}");
+                assert_eq!(fixture.head_subject(), "one", "{trigger:?}: {said}");
+            }
+            let mut said = String::new();
+            let code = super::super::save_as(&request(), Trigger::Manual, &mut |line| {
+                said.push_str(&format!("{line}\n"));
+            });
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(fixture.head_subject(), "a save", "{said}");
+        }
+    }
 }
 
 // --------------------------------------------------------------------------------------- //
@@ -6936,4 +7118,166 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
 
     assert_eq!(blobs, vec![Some("text\n".to_owned()); paths.len()]);
     assert_eq!(tally.started, paths.len());
+}
+
+/// The person's own acts on the allowlist (ADR 0141, #10575).
+mod marking {
+    use super::*;
+    use crate::planegit::heldacts::{not_a_secret, remove_entry};
+
+    const NAME: &str = crate::scanallow::NEW_FILE;
+
+    /// `fixture`, told to save as `mode` says: an act that commits asks that first.
+    fn told(fixture: &Fixture, mode: &str) {
+        let settings = format!("[plane]\nname = \"fixture\"\nmode = \"{mode}\"\n");
+        std::fs::write(fixture.root.join("charter.toml"), settings).unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "how it saves"]);
+    }
+
+    fn committing() -> Fixture {
+        let fixture = Fixture::plane();
+        told(&fixture, "commit");
+        fixture
+    }
+
+    /// The mark of the only value in the file at `path`, as a window is given it.
+    fn mark(fixture: &Fixture, path: &str) -> String {
+        let found = super::super::secrets_on_disk(&fixture.root, path);
+        blockedby::mark_of(path, &found[0])
+    }
+
+    fn press(fixture: &Fixture, path: &str, mark: &str) -> (u8, String) {
+        let mut said = String::new();
+        let code = not_a_secret(&fixture.root, path, mark, &mut |line| {
+            said.push_str(&format!("{line}\n"));
+        });
+        (code, said)
+    }
+
+    fn at_head(fixture: &Fixture, path: &str) -> String {
+        ask(&fixture.root, &["show", &format!("HEAD:{path}")])
+    }
+
+    #[test]
+    fn a_press_commits_one_entry_and_saves_the_file_with_nothing_else_of_the_tree() {
+        let (fixture, bare) = published();
+        told(&fixture, "push");
+        let path = "notes [x].md";
+        std::fs::write(fixture.root.join(path), "password: hunter2is\n").unwrap();
+        std::fs::write(fixture.root.join("other.md"), "a draft\n").unwrap();
+
+        let (code, said) = press(&fixture, path, &mark(&fixture, path));
+
+        assert_eq!(code, 0, "{said}");
+        let text = at_head(&fixture, NAME);
+        assert_eq!(text.matches("[[allow]]").count(), 1, "{text}");
+        assert!(text.contains("sha256:"), "{text}");
+        assert!(at_head(&fixture, path).contains("hunter2is"));
+        assert_eq!(
+            ask(&bare, &["rev-parse", "main"]),
+            ask(&fixture.root, &["rev-parse", "HEAD"]),
+            "{said}"
+        );
+        assert_eq!(standing(&fixture.root).changed, ["other.md"]);
+        assert!(!said.contains("hunter2is"), "{said}");
+    }
+
+    /// An entry somebody wrote into the working copy is never carried by a press on another.
+    #[test]
+    fn a_press_never_commits_what_the_working_copy_of_the_allowlist_holds() {
+        let fixture = committing();
+        let theirs =
+            crate::scanallow::with_entry(None, "x.md", &crate::scanallow::fingerprint("x"));
+        std::fs::write(fixture.root.join(NAME), &theirs).unwrap();
+        run(&fixture.root, &["add", NAME]);
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+
+        let (_, said) = press(&fixture, "notes.md", &mark(&fixture, "notes.md"));
+
+        let text = at_head(&fixture, NAME);
+        assert_eq!(text.matches("[[allow]]").count(), 1, "{text}");
+        assert!(
+            text.contains("notes.md") && !text.contains("x.md"),
+            "{text}"
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join(NAME)).unwrap(),
+            theirs,
+            "the working copy is left as it was"
+        );
+        assert!(said.contains("still not saved"), "{said}");
+        assert!(standing(&fixture.root).changed.contains(&NAME.to_owned()));
+    }
+
+    #[test]
+    fn a_mark_for_a_value_that_changed_since_lets_nothing_through() {
+        let fixture = committing();
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+        let drawn = mark(&fixture, "notes.md");
+        std::fs::write(fixture.root.join("notes.md"), "password: another1\n").unwrap();
+        let before = ask(&fixture.root, &["rev-parse", "HEAD"]);
+
+        let (code, said) = press(&fixture, "notes.md", &drawn);
+
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("Look again"), "{said}");
+        assert_eq!(ask(&fixture.root, &["rev-parse", "HEAD"]), before);
+        assert!(!fixture.root.join(NAME).exists());
+    }
+
+    #[test]
+    fn an_entry_taken_back_is_gone_from_the_commit_and_flags_the_value_again() {
+        let fixture = committing();
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+        press(&fixture, "notes.md", &mark(&fixture, "notes.md"));
+        let marked = crate::scanallow::marked(&fixture.root);
+        assert_eq!(marked.len(), 1);
+        assert_eq!(marked[0].path, "notes.md");
+
+        let mut said = String::new();
+        let code = remove_entry(
+            &fixture.root,
+            &marked[0].path,
+            &marked[0].fingerprint,
+            &mut |line| said.push_str(&format!("{line}\n")),
+        );
+
+        assert_eq!(code, 0, "{said}");
+        assert!(crate::scanallow::marked(&fixture.root).is_empty());
+        assert!(!at_head(&fixture, NAME).contains("sha256:"));
+        std::fs::write(
+            fixture.root.join("notes.md"),
+            "password: hunter2is\n\nmore\n",
+        )
+        .unwrap();
+        let (code, said) = fixture.just_save();
+        assert_eq!(code, 1, "{said}");
+    }
+
+    /// Moving the file to its new name changes nothing a scan lets through; removing it does.
+    #[test]
+    fn a_move_of_the_allowlist_to_its_new_name_is_saved_by_any_save_and_its_removal_by_none() {
+        let entry = crate::scanallow::with_entry(None, "a.md", &crate::scanallow::fingerprint("a"));
+        let old = crate::scanallow::FILE;
+        for (moved, changed) in [(true, false), (true, true), (false, false)] {
+            let fixture = Fixture::plane();
+            std::fs::write(fixture.root.join(old), &entry).unwrap();
+            run(&fixture.root, &["add", "-A"]);
+            run(&fixture.root, &["commit", "-q", "-m", "by the person"]);
+            std::fs::remove_file(fixture.root.join(old)).unwrap();
+            if moved {
+                let text = if changed { "" } else { entry.as_str() };
+                std::fs::write(fixture.root.join(NAME), text).unwrap();
+            }
+
+            let (code, said) = fixture.just_save();
+
+            let taken = moved && !changed;
+            assert_eq!(code == 0, taken, "{moved} {changed}: {said}");
+            let names = ask(&fixture.root, &["ls-tree", "--name-only", "HEAD"]);
+            assert_eq!(names.contains(NAME), taken, "{names}");
+            assert_eq!(names.contains(old), !taken, "{names}");
+        }
+    }
 }

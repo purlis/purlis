@@ -936,3 +936,60 @@ fn a_memory_store_one_side_removed_stays_removed_when_a_request_brings_in() {
     let tree = run(&two.mine, &["ls-tree", "-r", "--name-only", "HEAD"]);
     assert!(!tree.contains("personas/devops"), "{tree}");
 }
+
+/// **The scan's allowlist merges as a set of entries** (ADR 0141): two machines that each marked a
+/// value both save, with nothing for a person to settle, also where one of them moved the file to
+/// its new name in between.
+#[test]
+fn entries_two_machines_added_to_the_allowlist_merge_as_a_set() {
+    let entry = |value: &str| {
+        crate::scanallow::with_entry(None, "a.md", &crate::scanallow::fingerprint(value))
+    };
+    let (old, new) = (crate::scanallow::FILE, crate::scanallow::NEW_FILE);
+    for (base, mine_at, theirs_at) in [
+        (None, new, new),
+        (Some(old), old, old),
+        (Some(old), new, old),
+    ] {
+        let start = entry("base");
+        let two = match base {
+            Some(name) => Two::new(&[(name, start.as_str())]),
+            None => Two::new(&[("README.md", "x\n")]),
+        };
+        let with = |value: &str| match base {
+            Some(_) => format!("{start}\n{}", entry(value)),
+            None => entry(value),
+        };
+        for (dir, at, value) in [
+            (&two.mine, mine_at, "mine"),
+            (&two.theirs, theirs_at, "theirs"),
+        ] {
+            if let Some(was) = base.filter(|was| *was != at) {
+                std::fs::remove_file(dir.join(was)).unwrap();
+            }
+            write(dir, at, &with(value));
+        }
+        commit(&two.mine, "mine");
+        two.land_theirs("theirs");
+        let _the_window = crate::sandbox::held::stand_in(&[]);
+
+        assert_eq!(
+            bring_in(&two.mine, "release", false, When::Needed),
+            BroughtIn::Moved(1),
+            "{mine_at} {theirs_at}"
+        );
+
+        let text = read(&two.mine, mine_at);
+        for value in ["mine", "theirs"] {
+            assert!(
+                text.contains(&crate::scanallow::fingerprint(value)),
+                "{value}: {text}"
+            );
+        }
+        assert_eq!(
+            two.mine.join(old).exists(),
+            mine_at == old,
+            "one file, under its newest name"
+        );
+    }
+}

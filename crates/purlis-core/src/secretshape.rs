@@ -1299,8 +1299,8 @@ impl Certainty {
     }
 }
 
-/// One credential a text holds, of every one it holds ([`sightings`]).
-#[derive(Clone, PartialEq, Eq)]
+/// One credential a text holds, of every one it holds ([`sightings`]). Never its value.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Sighting {
     /// The rule's stable id, what an allowlist entry names.
     pub rule: &'static str,
@@ -1311,29 +1311,12 @@ pub struct Sighting {
     pub line: Option<usize>,
     /// What it matched, with the value hidden ([`found_and_shown`]), beside its line.
     pub shown: Option<String>,
-    /// The value itself, for a fingerprint and nothing else: never printed.
-    value: String,
-}
-
-impl std::fmt::Debug for Sighting {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("Sighting")
-            .field("rule", &self.rule)
-            .field("line", &self.line)
-            .field("shown", &self.shown)
-            .finish_non_exhaustive()
-    }
-}
-
-impl Sighting {
     /// The value's fingerprint, as an allowlist entry names it ([`crate::scanallow`]).
     ///
     /// An assignment's value is what its quotes hold, or the rest of its line; a private key's is
     /// its material, however its lines are broken, so an entry for one key is never one for the
     /// next key in its file.
-    pub fn fingerprint(&self) -> String {
-        crate::scanallow::fingerprint(&self.value)
-    }
+    pub fingerprint: String,
 }
 
 /// **Every credential `text` holds**, as written and then as it reads through its escapes, for a
@@ -1363,7 +1346,7 @@ pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
             certainty: one.certainty,
             line: Some(line),
             shown: Some(shown_of(text, &one.hit)),
-            value: one.value,
+            fingerprint: crate::scanallow::fingerprint(&one.value),
         });
     }
     let mut read_as = |hits: Vec<EveryHit>| {
@@ -1375,7 +1358,7 @@ pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
                     certainty: one.certainty,
                     line: None,
                     shown: None,
-                    value: one.value,
+                    fingerprint: crate::scanallow::fingerprint(&one.value),
                 });
             }
         }
@@ -2559,32 +2542,6 @@ fn shown_of(text: &str, hit: &Hit) -> String {
     }
 }
 
-/// What a project save refuses a file for, as a window says it: the kind, the line when the
-/// text as written spells it, and what it matched with the value hidden ([`found_and_shown`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Read {
-    pub kind: &'static str,
-    pub line: Option<usize>,
-    pub shown: Option<String>,
-}
-
-/// [`found_as_read`], with what the text as written matched ([`found_and_shown`]). A finding
-/// read only through the text's escapes has no line and nothing to show.
-pub fn read_and_shown(form: Option<Structured>, text: &str) -> Option<Read> {
-    if let Some((found, shown)) = found_and_shown(text) {
-        return Some(Read {
-            kind: found.kind,
-            line: Some(found.line),
-            shown: Some(shown),
-        });
-    }
-    decoded_kind(form, text).map(|kind| Read {
-        kind,
-        line: None,
-        shown: None,
-    })
-}
-
 /// One thing a commit's added line would publish: its kind, and where on the line it is.
 ///
 /// The span is for the caller to MASK ([`masked`]) and never to print as it is: every caller
@@ -2600,6 +2557,13 @@ pub struct Leak {
 
 /// The forge-prefix rule, by its id and its words.
 const FORGE_TOKEN: (&str, &str) = ("forge-token", "a token by its forge's prefix");
+
+/// Whether `id` names a rule an allowlist entry can cover: one of [`leak_rules`], or one only a
+/// project save asks (`credential-assignment`, `jwt`).
+pub fn is_a_rule(id: &str) -> bool {
+    leak_rules().iter().any(|(rule, _)| *rule == id)
+        || checks().iter().any(|(rule, ..)| rule.id() == id)
+}
 
 /// Every rule [`leaks`] asks, by the id an allowlist entry names it with and the words a
 /// refusal uses for it, in the order they are asked. `charter scan --explain` prints this.

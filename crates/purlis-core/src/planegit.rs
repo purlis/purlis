@@ -2859,10 +2859,11 @@ fn unscanned(path: &str, bytes: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Whether the working-tree file at `path` holds what the next save's guard would refuse.
-/// Outside memory and refs only a regular file within [`SCAN_LIMIT`] is read, so a link to a
+/// What the working-tree file at `path` holds that looks like a credential, every one of them,
+/// before the allowlist is asked ([`not_allowed`]). Empty for a file the save's guard does not
+/// read. Outside memory and refs only a regular file within [`SCAN_LIMIT`] is read, so a link to a
 /// device or a huge export never stalls the standing.
-fn secret_on_disk(root: &Path, path: &str) -> bool {
+fn secrets_on_disk(root: &Path, path: &str) -> Sightings {
     let file = root.join(path);
     if !memory_or_ref(path)
         && !std::fs::symlink_metadata(&file).is_ok_and(|meta| {
@@ -2871,14 +2872,39 @@ fn secret_on_disk(root: &Path, path: &str) -> bool {
                     || usize::try_from(meta.len()).is_ok_and(|len| len <= SCAN_LIMIT))
         })
     {
-        return false;
+        return Sightings::default();
     }
     remembered(&file, || {
-        std::fs::read(&file).is_ok_and(|bytes| {
-            unscanned(path, &bytes).is_none()
-                && secret_in(path, &String::from_utf8_lossy(&bytes)).is_some()
-        })
+        std::fs::read(&file)
+            .ok()
+            .filter(|bytes| unscanned(path, bytes).is_none())
+            .map(|bytes| secrets_in(path, &String::from_utf8_lossy(&bytes)))
+            .unwrap_or_default()
     })
+}
+
+/// What a file holds that looks like a credential: shared, since the standing keeps it.
+type Sightings = std::sync::Arc<[secretshape::Sighting]>;
+
+/// Those of `found`, in the file at `path`, that no entry of `allowlist` lets through. **Each is
+/// asked on its own**, so an allowed value never answers for another in its file.
+fn not_allowed<'f>(
+    allowlist: &crate::scanallow::Allowlist,
+    path: &str,
+    found: &'f [secretshape::Sighting],
+) -> Vec<&'f secretshape::Sighting> {
+    found
+        .iter()
+        .filter(|one| {
+            allowlist
+                .allowing(crate::scanallow::Seen {
+                    rule: one.rule,
+                    path,
+                    fingerprint: &one.fingerprint,
+                })
+                .is_none()
+        })
+        .collect()
 }
 
 /// What changes whenever a file's content does: its length, its modification time, and on
@@ -2924,9 +2950,13 @@ const SETTLED: Duration = Duration::from_secs(3);
 /// (#1304). Only the standing remembers: a save asks every staged file every time. A file
 /// whose metadata cannot be read, or that changed in the last [`SETTLED`], is asked every
 /// time.
-fn remembered(file: &Path, ask: impl FnOnce() -> bool) -> bool {
+///
+/// **What is remembered is what the file holds, never whether it blocks**: the allowlist is
+/// asked of it each time ([`not_allowed`]), so an entry committed or taken away changes the
+/// standing with no file touched.
+fn remembered(file: &Path, ask: impl FnOnce() -> Sightings) -> Sightings {
     use std::sync::{Mutex, OnceLock};
-    static ANSWERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, bool)>>> =
+    static ANSWERS: OnceLock<Mutex<std::collections::HashMap<PathBuf, (Stamp, Sightings)>>> =
         OnceLock::new();
     let Some(before) = Stamp::of(file) else {
         return ask();
@@ -2937,7 +2967,7 @@ fn remembered(file: &Path, ask: impl FnOnce() -> bool) -> bool {
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .get(file)
         .filter(|(stamp, _)| *stamp == before)
-        .map(|(_, answer)| *answer);
+        .map(|(_, answer)| answer.clone());
     if let Some(answer) = known {
         return answer;
     }
@@ -2954,22 +2984,48 @@ fn remembered(file: &Path, ask: impl FnOnce() -> bool) -> bool {
         if answers.len() >= REMEMBERED {
             answers.clear();
         }
-        answers.insert(file.to_path_buf(), (before, answer));
+        answers.insert(file.to_path_buf(), (before, answer.clone()));
     }
     answer
 }
 
-/// What the secret guard finds in the text of the file at `path`: its kind, and the line it
-/// starts on when the text spells it. The one question the save and the standing both ask.
+/// What the secret guard finds in the text of the file at `path`: every credential, each with
+/// its kind, and the line it starts on when the text spells it. The one question the save and
+/// the standing both ask.
 ///
 /// The text first, as it always was. Then what it spells through its escapes
 /// ([`secretshape::decoded_kind`]): the parsed document for a file whose name says JSON or
 /// TOML (#1295), and the text with its escapes decoded for every file, parsed or not (#1304) —
-/// asked only when the text was clean, and with no line, since the decoded text's lines are
-/// not the file's. The settings editors ask the same of what is typed into them.
-fn secret_in(path: &str, text: &str) -> Option<(Option<usize>, &'static str)> {
-    secretshape::found_as_read(secretshape::Structured::of(path), text)
+/// with no line, since the decoded text's lines are not the file's. The settings editors ask the
+/// same of what is typed into them.
+fn secrets_in(path: &str, text: &str) -> Sightings {
+    secretshape::sightings(secretshape::Structured::of(path), text).into()
 }
+
+/// Whether what is staged of the scan's allowlist is only its move to another of its names, the
+/// same file byte for byte (ADR 0141): `HEAD` and the index each have it once. That changes
+/// nothing a scan lets through, so any save takes it, both names together. Removing it is a change.
+fn allowlist_only_moved(root: &Path) -> bool {
+    // One `<mode> <type or nothing> <object>` a side, whichever of the names it is under.
+    let one = |listing: &[&str]| -> Option<(String, String)> {
+        let mut args = listing.to_vec();
+        args.push("--");
+        args.extend(crate::scanallow::spellings());
+        let run = git::run(root, &args, git::READ).ok().filter(git::Run::ok)?;
+        let mut rows = run.out.split('\0').filter(|row| !row.is_empty());
+        let (meta, _) = rows.next()?.split_once('\t')?;
+        let mut meta = meta.split(' ').filter(|word| *word != "blob");
+        let row = (meta.next()?.to_owned(), meta.next()?.to_owned());
+        rows.next().is_none().then_some(row)
+    };
+    let staged = one(&["ls-files", "-s", "-z"]);
+    staged.is_some() && staged == one(&["ls-tree", "-z", "HEAD"])
+}
+
+/// What a save says of a change to the scan's allowlist that the person's own press did not
+/// save (ADR 0141): whoever changes it decides what every scan lets through.
+pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which only your own press \
+     of Save takes";
 
 /// How many `git show`s the secret guard runs at once. Each is a process of its own, and a
 /// save that stages thousands of files spends its time starting them, not scanning.
@@ -3307,14 +3363,7 @@ fn save_staging(
         attempt.outcome = "skipped";
         0
     } else {
-        let code = commit_push(
-            request,
-            &plane,
-            staging,
-            &trigger.caller(),
-            &mut attempt,
-            say,
-        );
+        let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
         // Under the claim, where the save's own `add` and `commit` just wrote the index: the
         // one `status` that may write it too, so the reads after it are cheap (#5505).
         let _ = git::run_status_writing_index(request.root, git::Tuning::here());
@@ -3633,11 +3682,12 @@ fn commit_push(
     request: &Request,
     plane: &crate::planesave::Plane,
     staging: Staging<'_>,
-    caller: &forge::Caller,
+    trigger: Trigger,
     attempt: &mut Attempt,
     say: Sink,
 ) -> u8 {
     let root = request.root;
+    let caller = &trigger.caller();
     // `--sign` asks for it this once; `[plane] sign` asks for it every time.
     // A save for a chat is never signed, whatever `--sign` or `[plane] sign` says: the
     // person's key signs only the person's own saves, from the window or a terminal.
@@ -3981,13 +4031,31 @@ fn commit_push(
         }
         to_read.push(path);
     }
+    // The person's press is the window's Save button and nothing else: a command can be a
+    // chat's, and auto-save is nobody's. Deleting the file changes it too.
+    if trigger != Trigger::Manual && !allowlist_only_moved(root) {
+        for path in staged.iter().filter(|path| !held_back.contains(*path)) {
+            if crate::scanallow::is_the_file(path) {
+                flagged.push((path.clone(), None, ALLOWLIST_CHANGED));
+            }
+        }
+    }
+    // Read once, and only for a save that found something.
+    let allowlist = std::cell::OnceCell::new();
     for (path, blob) in to_read.iter().zip(staged_blobs(root, &to_read)) {
         match blob {
             Some(text) => {
                 if let Some(why) = unscanned(path, text.as_bytes()) {
                     skipped.push(((*path).clone(), why));
-                } else if let Some((line, kind)) = secret_in(path, &text) {
-                    flagged.push(((*path).clone(), line, kind));
+                    continue;
+                }
+                let found = secrets_in(path, &text);
+                if found.is_empty() {
+                    continue;
+                }
+                let allowlist = allowlist.get_or_init(|| crate::diffscan::allowlist_at_head(root));
+                if let Some(one) = not_allowed(allowlist, path, &found).first() {
+                    flagged.push(((*path).clone(), one.line, one.kind));
                 }
             }
             // A row charter could not read what is staged for is not one it commits
@@ -4307,6 +4375,7 @@ pub fn push_saved(root: &Path, sign: bool, say: Sink) -> PushResult {
 
 mod blockedby;
 mod bringin;
+pub mod heldacts;
 pub mod merging;
 pub(crate) mod ondisk;
 mod prsave;

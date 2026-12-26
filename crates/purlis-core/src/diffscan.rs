@@ -339,15 +339,29 @@ fn through_the_allowlist(repo: &Path, found: Read) -> Scan {
     through(allowlist_at(repo, "HEAD").unwrap_or_default(), found)
 }
 
+/// The repository's allowlist as it is at `HEAD`, with charter's own entries: what the project
+/// save, its standing and the write-time check ask too (ADR 0141), so one committed entry
+/// answers in every scan and one not committed in none.
+pub(crate) fn allowlist_at_head(repo: &Path) -> Allowlist {
+    Allowlist::of(Allowlist::parse(
+        &allowlist_at(repo, "HEAD").unwrap_or_default(),
+    ))
+}
+
 /// The text of the repository's allowlist at `rev`, or `None` when `rev` has none or git could
 /// not show it. The purlis name wins when `rev` has it (RN-2a, V93e); the old one is read only
 /// when it does not.
 fn allowlist_at(repo: &Path, rev: &str) -> Option<String> {
+    allowlist_file_at(repo, rev).map(|(_, text)| text)
+}
+
+/// [`allowlist_at`], with the name the allowlist has there.
+pub(crate) fn allowlist_file_at(repo: &Path, rev: &str) -> Option<(&'static str, String)> {
     scanallow::spellings().find_map(|file| {
         git::run_in_hook(repo, &["show", &format!("{rev}:{file}")], git::READ)
             .ok()
             .filter(|run| run.code == Some(0))
-            .map(|run| String::from_utf8_lossy(&run.out).into_owned())
+            .map(|run| (file, String::from_utf8_lossy(&run.out).into_owned()))
     })
 }
 

@@ -430,6 +430,11 @@ pub(super) fn plan_between(
             settings_merged(root, &mut plan, path, &base, theirs);
             continue;
         }
+        // The scan's allowlist, a set of entries, under whichever of its names a side has.
+        if crate::scanallow::is_the_file(path) {
+            allowlist_merged(root, &mut plan, &base, theirs);
+            continue;
+        }
         match generated(path) {
             Some(Generated::Charter(ws)) => {
                 match merged_apart(root, ours, path, &base, theirs, |text| {
@@ -518,6 +523,40 @@ fn settings_merged(root: &Path, plan: &mut Plan, path: &str, base: &str, theirs:
             plan.keys.insert(path.to_owned(), keys);
         }
         Err(_) => plan.person.push(path.to_owned()),
+    }
+}
+
+/// Merge the scan's allowlist, in conflict at `path`, as a set of entries into `plan` (ADR 0141,
+/// [`crate::scanallow::merged`]): settled under the newest name either side gives it, so a side
+/// that moved it and one that added to it both keep what they did. Never the person's to settle by
+/// hand: a resolve folder is written by chats, and what this file lets through is not.
+fn allowlist_merged(root: &Path, plan: &mut Plan, base: &str, theirs: &str) {
+    let at = |rev: &str| {
+        crate::scanallow::spellings().find_map(|name| Some((name, blob(root, rev, name)?)))
+    };
+    let text = |found: &Option<(&'static str, String)>| {
+        found
+            .as_ref()
+            .map(|(_, text)| text.clone())
+            .unwrap_or_default()
+    };
+    let (old, mine, new) = (at(base), at(&plan.ours), at(theirs));
+    let merged = crate::scanallow::merged(&text(&old), &text(&mine), &text(&new));
+    let has = |side: &Option<(&'static str, String)>, name: &str| {
+        side.as_ref().is_some_and(|(at, _)| *at == name)
+    };
+    // The newest name comes first.
+    let mut settled = false;
+    for name in crate::scanallow::spellings() {
+        if !has(&mine, name) && !has(&new, name) {
+            continue;
+        }
+        if settled {
+            plan.removed.insert(name.to_owned());
+        } else {
+            plan.settled.insert(name.to_owned(), merged.clone());
+            settled = true;
+        }
     }
 }
 
@@ -763,6 +802,23 @@ pub(super) fn tree_of(root: &Path, plan: &Plan) -> Result<String, String> {
         in_index(&["update-index", "--force-remove", "--", path])?;
     }
     Ok(in_index(&["write-tree"])?.line().trim().to_owned())
+}
+
+/// The tree of the commit `at` with `text` as the file at `path`, and nothing else changed.
+pub(super) fn tree_with(root: &Path, at: &str, path: &str, text: &str) -> Result<String, String> {
+    tree_of(
+        root,
+        &Plan {
+            ours: at.to_owned(),
+            tree: format!("{at}^{{tree}}"),
+            conflicted: false,
+            settled: BTreeMap::from([(path.to_owned(), text.to_owned())]),
+            removed: BTreeSet::new(),
+            person: Vec::new(),
+            keys: BTreeMap::new(),
+            marked: BTreeMap::new(),
+        },
+    )
 }
 
 /// The commit of `tree`, which a plan came to: a merge, with HEAD and `theirs` as its parents, or, carried from
