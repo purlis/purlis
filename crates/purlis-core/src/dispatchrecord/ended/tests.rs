@@ -432,3 +432,29 @@ fn a_list_reads_each_running_record_once_and_of_the_ended_only_its_own() {
         "{reads} records read for a list of 10 open and 5 finished rows over 50 records"
     );
 }
+
+#[test]
+fn a_chat_s_ended_tasks_are_found_by_their_chat_and_no_other_record_is_read_10458() {
+    let (_d, root) = project();
+    let records = a_busy_store(&root);
+    ledger(&root);
+    // `steward` asked for the five of workers 11 to 15; worker 11 worked again for someone else.
+    let by_number = |n: u32| ChatRef {
+        chat: n,
+        ..ChatRef::default()
+    };
+    let read_for = |asker: &ChatRef, worker: &ChatRef| {
+        let store = ledger(&root);
+        dispatchrecord::reads::taken();
+        let found = store.ended_for(&root, asker, worker);
+        (ids(&found), dispatchrecord::reads::taken())
+    };
+
+    let first = ids(records.iter().take(1));
+    assert_eq!(read_for(&steward(), &worker(11)), (first.clone(), 1));
+    assert_eq!(read_for(&steward(), &by_number(11)), (first, 1));
+    // Asked for by another chat, still running, or of an asking chat with no id: none of its.
+    assert_eq!(read_for(&steward(), &by_number(20)), (Vec::new(), 0));
+    assert_eq!(read_for(&steward(), &by_number(1)), (Vec::new(), 0));
+    assert_eq!(read_for(&by_number(3), &by_number(11)), (Vec::new(), 0));
+}

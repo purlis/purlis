@@ -723,44 +723,12 @@ fn the_chat_that_asked_closes_its_finished_task_and_its_row_and_nothing_else() {
 /// past every try it made.
 #[test]
 fn a_close_reads_no_more_records_in_a_large_store_8558() {
-    use purlis_core::dispatched::{Answered, Asked, What};
-    use purlis_core::dispatchrecord::{self, reads};
+    use purlis_core::dispatched::Answered;
     const SEEDED: usize = 300;
     let (_plane, _host, _planes, id, held, steward, task) = a_finished_open_task();
-    // Ended dispatches of other chats, as a project that has run many tasks keeps them.
     let (record, _) = crate::finished::task_record(&held, task).expect("it has a record");
-    let model = dispatchrecord::read(held.root(), &record).expect("its record reads");
-    for n in 0..SEEDED {
-        let mut other = model.clone();
-        other.id = dispatchrecord::mint();
-        other.worker.chat.id = Some(dispatchrecord::mint());
-        other.worker.chat.chat = 10_000 + u32::try_from(n).unwrap();
-        other.asker.chat.id = Some(dispatchrecord::mint());
-        other.ended = Some("2026-10-07T12:04:30+00:00".to_owned());
-        std::fs::write(
-            dispatchrecord::dir(held.root()).join(format!("{}.json", other.id)),
-            serde_json::to_string_pretty(&other).expect("it serializes"),
-        )
-        .expect("seeded");
-    }
-    // The store's summary of what ended, as the next read of it writes it.
-    let _ = dispatchrecord::latest_for(held.root(), &dispatchrecord::ChatRef::default());
-    let (asked, asking) = (kept(&held), id.clone());
-    let (said, read) = bounded("the close", move || {
-        let _ = reads::taken();
-        let said = answer(
-            &asked,
-            &asking,
-            &Tickets::default(),
-            1,
-            Ask::Task(Box::new(Asked {
-                chat: steward,
-                what: What::Close { of: task },
-            })),
-            &nothing_opens,
-        );
-        (said, reads::taken())
-    });
+    seeds_ended_dispatches(&held, &record, SEEDED);
+    let (said, read) = closes_counting_reads(&held, &id, steward, task);
     let Answer::Task(answered) = said else {
         panic!("closed, not {said:?}");
     };
@@ -779,6 +747,56 @@ fn a_close_reads_no_more_records_in_a_large_store_8558() {
             .all(|row| row.chat != Some(task)),
         "its row is cleared"
     );
+}
+
+/// Seeds `held`'s store with `many` ended dispatches of other chats, made after dispatch
+/// `model`, as a project that has run many tasks keeps them, and has the store's summary of
+/// what ended written, as the next read of it writes it.
+pub(super) fn seeds_ended_dispatches(held: &Held, model: &str, many: usize) {
+    use purlis_core::dispatchrecord;
+    let model = dispatchrecord::read(held.root(), model).expect("its record reads");
+    for n in 0..many {
+        let mut other = model.clone();
+        other.id = dispatchrecord::mint();
+        other.worker.chat.id = Some(dispatchrecord::mint());
+        other.worker.chat.chat = 10_000 + u32::try_from(n).unwrap();
+        other.asker.chat.id = Some(dispatchrecord::mint());
+        other.ended = Some("2026-10-07T12:04:30+00:00".to_owned());
+        std::fs::write(
+            dispatchrecord::dir(held.root()).join(format!("{}.json", other.id)),
+            serde_json::to_string_pretty(&other).expect("it serializes"),
+        )
+        .expect("seeded");
+    }
+    let _ = dispatchrecord::latest_for(held.root(), &dispatchrecord::ChatRef::default());
+}
+
+/// Chat `asker`'s close of its task `task`: what it is answered, and how many record files the
+/// answer read.
+pub(super) fn closes_counting_reads(
+    held: &Held,
+    id: &PlaneId,
+    asker: u32,
+    task: u32,
+) -> (Answer, usize) {
+    use purlis_core::dispatched::{Asked, What};
+    use purlis_core::dispatchrecord::reads;
+    let (asked, asking) = (kept(held), id.clone());
+    bounded("the close", move || {
+        let _ = reads::taken();
+        let said = answer(
+            &asked,
+            &asking,
+            &Tickets::default(),
+            1,
+            Ask::Task(Box::new(Asked {
+                chat: asker,
+                what: What::Close { of: task },
+            })),
+            &nothing_opens,
+        );
+        (said, reads::taken())
+    })
 }
 
 /// A steward chat and its task, which has reported (purlis made its report from its last

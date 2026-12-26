@@ -3107,6 +3107,7 @@ fn list(held: &Held, asker: u32) -> (Vec<Row>, ListSteps) {
                 last_note: last_note.and_then(|note| note.text.clone()),
                 noted_secs: last_note.map(|note| note.ago(now).as_secs()),
                 waits_to_start: false,
+                was: None,
                 waiting: None,
                 liveness: Some(ledger.liveness(listed.session, running, now)),
             })
@@ -3191,6 +3192,7 @@ fn starting_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             liveness: None,
         })
@@ -3231,6 +3233,7 @@ fn waiting_on_the_sandbox_rows(held: &Held, asker: u32) -> Vec<Row> {
             last_note: None,
             noted_secs: None,
             waits_to_start: true,
+            was: None,
             waiting: Some(waiting.id),
             liveness: None,
         })
@@ -4310,23 +4313,17 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         let (from, name) = match owned(held, asker, of) {
             Ok(owned) => owned,
             Err(why) => {
-                let Some(name) = held
+                let known = held
                     .tasks()
                     .ledger()
                     .gone(asker, of)
-                    .map(|gone| gone.name.clone())
-                else {
-                    return Err(why);
-                };
+                    .map(|gone| gone.name.clone());
                 drop(deciding);
                 steps.closing = locked.elapsed();
                 let clearing = std::time::Instant::now();
-                clear_row(held, asker, of);
+                let answer = close_ended(held, asker, of, known, why);
                 steps.row = clearing.elapsed();
-                return Ok(task(Answered::Closed {
-                    of,
-                    name: purlis_core::personas::one_line(&name),
-                }));
+                return answer;
             }
         };
         let name = purlis_core::personas::one_line(&name);
@@ -4351,9 +4348,9 @@ fn close(held: &Held, asker: u32, of: u32, steps: &mut CloseSteps) -> Result<Ans
         .map(|worker| purlis_core::dispatchrecord::worked_by(held.root(), &worker))
         .unwrap_or_default();
     if worked.is_empty() {
-        clear_row(held, asker, of);
+        clear_rows(held, asker, &crate::finished::ended_tasks(held, asker, of));
     }
-    // Every finished one it worked for this asker, as `clear_row` clears every row of it: a
+    // Every finished one it worked for this asker, as `clear_rows` clears every row of it: a
     // chat may have worked more than one (a task started again on its old conversation keeps
     // its id).
     let asked = crate::dispatches::chat_ref(held, asker);
@@ -4415,17 +4412,38 @@ fn close_refused(held: &Held, of: u32, from: &HandedFrom, name: &str) -> Result<
     Ok(())
 }
 
-/// Clears task `of`'s finished row under the chat `asker`, where it has one, **by reading every
-/// record in the store**: only for a task whose chat had closed already when it was asked, so
-/// its record can no longer be named by its chat. A close names it ([`close`]).
-fn clear_row(held: &Held, asker: u32, of: u32) {
-    let ids: Vec<String> = crate::finished::listed(held)
-        .into_iter()
-        .filter(|row| row.asker == asker && row.chat == Some(of))
-        .map(|row| row.id)
-        .collect();
-    if !ids.is_empty() {
-        crate::finished::clear(held, &ids);
+/// **Closes finished task `of`, whose chat has closed already** (#10458): its row is cleared,
+/// and there is no program to end. `known` is its name where this app remembers the task, and
+/// none for one that finished before the app was started: its dispatch record then says whose
+/// it was, as it does for a wait ([`report_on_disk`]). Closed already, it is answered as closed
+/// (#8267). `why` is the refusal where the record says it is not `asker`'s to close.
+fn close_ended(
+    held: &Held,
+    asker: u32,
+    of: u32,
+    known: Option<String>,
+    why: String,
+) -> Result<Answer, String> {
+    let ended = crate::finished::ended_tasks(held, asker, of);
+    let name = match (known, ended.first()) {
+        (Some(name), _) => name,
+        (None, None) => return Err(why),
+        (None, Some(_)) if ended.iter().any(|record| record.asker.by_person) => {
+            return Err(dispatched::asked_by_the_person(of));
+        }
+        (None, Some(newest)) => crate::finished::name_of(newest),
+    };
+    clear_rows(held, asker, &ended);
+    Ok(task(Answered::Closed {
+        of,
+        name: purlis_core::personas::one_line(&name),
+    }))
+}
+
+/// Clears the rows chat `asker` still has of the finished tasks `ended`.
+fn clear_rows(held: &Held, asker: u32, ended: &[purlis_core::dispatchrecord::Record]) {
+    for record in ended.iter().filter(|record| !record.cleared) {
+        crate::finished::clear_asked_by(held, asker, &record.id);
     }
 }
 
