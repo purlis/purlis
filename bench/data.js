@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798288942166,
+  "lastUpdate": 1798290380899,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87780,6 +87780,48 @@ window.BENCHMARK_DATA = {
             "value": 103.079689,
             "unit": "ms",
             "extra": "median of 5 runs: 101.774, 102.927, 103.080, 104.404, 104.624 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "afe6f8e55c77ba0cc4b41221e0d44a0945c980b7",
+          "message": "Closing a finished dispatched task answers fast, and works after a restart (#10458) (#10550)\n\n* Red: closing a finished task reads the whole dispatch store, and a restart loses its number (#10458)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMMDGP5YQQWEA8MJGWR2WF\nPurlis-Persona: steward\n\n* Closing a finished task reads only its own records, and finds it by number after a restart (#10458)\n\nA task's chat closes at its report, so most closes met the path that read\nevery dispatch record twice: 2 to 115 seconds under load. It now goes\nthrough the store's summary. After a restart the record says whose the\ntask was, as it does for a wait, and the list gives the number.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARMMDGP5YQQWEA8MJGWR2WF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T10:49:24Z",
+          "tree_id": "69b79711fb5e704582df9994c44746eabe07c87a",
+          "url": "https://github.com/purlis/purlis/commit/afe6f8e55c77ba0cc4b41221e0d44a0945c980b7"
+        },
+        "date": 1798290361091,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5560769999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.549, 0.556, 0.564, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.5363135,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.386, 16.527, 16.536, 16.580, 16.655 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.085731,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.232, 101.977, 102.086, 102.554, 102.570 ms"
           }
         ]
       }
