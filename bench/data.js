@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798265398417,
+  "lastUpdate": 1798268998982,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87360,6 +87360,48 @@ window.BENCHMARK_DATA = {
             "value": 101.59978749999999,
             "unit": "ms",
             "extra": "median of 5 runs: 101.240, 101.514, 101.600, 102.317, 102.950 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "d8e84c0a5ed11a82bae3961924af569f5d8d615d",
+          "message": "A native SSH host's chats outlive a restart of its host (#10269) (#10450)\n\n* Plan for a native SSH host's chats surviving restarts and updates (#10269)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native SSH host updates side by side: new chats on the new version, old ones finish on theirs (#10269)\n\nAn update installs the desktop's version beside the one there. The old version drains until its last\nchat ends, then its service is taken back and it is let go of. Each runner is named by its version,\nsince both answer with one device id and one key.\n\nFixes the relay refusing every start on a native host's one runner as a draining one's.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Native host update: name its background work, sort its wait, and keep one machine's key in the test (#10269)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A native SSH host's chats outlive a restart of its host (#10269)\n\nsystemd keeps each chat's terminal, its proxy's listeners and what the next host must know of it. The next host takes each back whole, or ends it as a crash's, as before. A stop, a removal and a shutdown still end every chat. ADR 0068 is amended, decided in implementation and to be confirmed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A chat with a forge route outlives its host too, and the host record is emptied once settled (#10269)\n\nWhat a composition holds beside a confinement wrapped it without handing on its\nproxy's listeners, so such a chat was not kept. The host record is written again\nonce what the last host left is settled. The restart case names its window, the\nstand-ins' processes end with their test, and the trust suite's killed host now\nleaves its chat running.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Fix the review's findings on chats that outlive their host (#10269)\n\n- A host the person kept blocked stays blocked after a restart, from the\n  first connection the chat's proxy takes. Where it cannot, the chat is\n  ended and settled instead.\n- A chat that could not be taken back is told to its project's hooks as\n  ended, not closed, so its turns keep their refs and can be undone.\n- A chat whose exit code is lost shows as done where its session said it\n  was over, as its run's record already did, and as failed otherwise.\n- A change of what a chat reaches is answered once it is saved, and the\n  host waits for systemd to say it has read the save.\n- No chat is taken back past a purlis stop --all written while no host ran.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:08:57Z",
+          "tree_id": "4e820e9a937dafd4fa1bab16594de33c343a5d27",
+          "url": "https://github.com/purlis/purlis/commit/d8e84c0a5ed11a82bae3961924af569f5d8d615d"
+        },
+        "date": 1798268983049,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5744575000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.558, 0.574, 0.576, 0.577 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.232852,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.204, 16.226, 16.233, 16.246, 16.341 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5854985,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.681, 100.839, 101.585, 102.160, 102.942 ms"
           }
         ]
       }
