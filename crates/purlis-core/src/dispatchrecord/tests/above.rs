@@ -6,7 +6,7 @@
 use super::*;
 
 /// The id of the `n`th chat of a path: chat 0 asked chat 1, which asked chat 2, and so on.
-fn id(n: usize) -> String {
+pub(super) fn id(n: usize) -> String {
     format!("01K6AB0VE{n:017}")
 }
 
@@ -21,7 +21,7 @@ fn a_task(asker: usize, worker: usize) -> Opening {
 }
 
 /// A project where each of chats 0 to `last` asked the next one.
-fn a_path(last: usize) -> (tempfile::TempDir, PathBuf) {
+pub(super) fn a_path(last: usize) -> (tempfile::TempDir, PathBuf) {
     let (dir, root) = project();
     for asker in 0..last {
         open(&root, a_task(asker, asker + 1), at("2026-11-24T09:00:00Z")).unwrap();
@@ -173,10 +173,12 @@ fn a_path_with_anything_but_the_chats_own_tasks_on_it_puts_nobody_above() {
     let (_d, root) = a_path(2);
     let whole = list(&root);
     assert!(is_above(&whole, 0, 2), "the path itself");
+    super::lineage::loaded_answers(&whole, true, "the path itself");
     for (case, change) in cases {
         let mut records = whole.clone();
         change(&mut records);
         assert!(!is_above(&records, 0, 2), "{case}");
+        super::lineage::loaded_answers(&records, false, case);
         // Nor does the order the records are read in decide it.
         records.reverse();
         assert!(
@@ -187,7 +189,7 @@ fn a_path_with_anything_but_the_chats_own_tasks_on_it_puts_nobody_above() {
 }
 
 /// The file of chat `worker`'s record, cut short after the text that names it.
-fn torn(root: &Path, worker: usize) {
+pub(super) fn torn(root: &Path, worker: usize) {
     let mut records = list(root);
     let path = dir(root).join(format!("{}.json", of(&mut records, worker).id));
     let text = std::fs::read_to_string(&path).unwrap();
@@ -350,6 +352,30 @@ fn a_live_paths_records_outlive_the_month_a_record_is_kept() {
     // Two closed chats side by side: the record between them names no open chat, so it goes
     // and the path is broken. Nobody is above by a record that is not there.
     assert_eq!(after_forty_days(3, &[0, 3]), (false, 1));
+}
+
+/// What [`above`] says of a refusal that rests on a second record: it lasts as long as the record.
+#[test]
+fn a_second_asker_of_a_closed_chat_is_forgotten_with_its_record_and_the_path_stands_again() {
+    let (_d, root) = a_path(2);
+    open(&root, a_task(9, 1), at("2026-11-24T09:00:00Z")).unwrap();
+    let long_ago = jiff::Timestamp::now() - jiff::SignedDuration::from_hours(24 * 40);
+    for mut old in list(&root) {
+        old.started = crate::dispatch::stamp(long_ago);
+        old.ended = Some(crate::dispatch::stamp(long_ago));
+        let path = dir(&root).join(format!("{}.json", old.id));
+        std::fs::write(&path, serde_json::to_string_pretty(&old).unwrap()).unwrap();
+    }
+    let sweeps = |open: &[usize]| {
+        crate::reopen::write(&root, &reopen_record(open)).unwrap();
+        crate::retention::on_open(&root, std::time::SystemTime::now()).dispatches
+    };
+    // While the chat two others asked is open, each of its records is kept.
+    assert_eq!(sweeps(&[0, 1, 2]), 0);
+    assert!(!is_above(&list(&root), 0, 2));
+    // Closed, the record that names no open chat goes, and the path's own two stay.
+    assert_eq!(sweeps(&[0, 2]), 1);
+    assert!(is_above(&list(&root), 0, 2));
 }
 
 // ----- open, for the callers of `above` (R-144) -----

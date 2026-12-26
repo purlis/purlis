@@ -943,6 +943,10 @@ impl Record {
     /// running, hibernated or waiting to start. What a caller of [`crate::dispatchrecord::above`]
     /// that needs an open chat asks. By its ULID alone, never by its number, which another launch
     /// deals again.
+    ///
+    /// **As fresh as this record is, and no fresher**: a chat closed since it was read is still
+    /// open by it. So a caller reads the record at the act it decides, and never answers from one
+    /// it kept.
     pub fn holds_open(&self, id: &str) -> bool {
         self.chats
             .iter()

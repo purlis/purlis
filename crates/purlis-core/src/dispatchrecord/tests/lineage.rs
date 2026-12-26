@@ -3,6 +3,7 @@
 
 //! The one loader of the dispatch records that name a chat and those above it (#10639).
 
+use super::above::{a_path, id, torn};
 use super::*;
 
 /// A project whose chat `CHILD` was `PARENT`'s task, ended.
@@ -66,4 +67,111 @@ fn a_record_file_that_cannot_be_opened_is_no_lineage() {
             std::fs::remove_file(&unopenable).unwrap();
         }
     }
+}
+
+/// [`TaskOn`] of `CHILD`, given by `PARENT`, on the branch purlis cut for it.
+fn on_the_cut_branch(root: &Path) -> Option<TaskOn> {
+    task_on(root, PARENT, CHILD, CUT)
+}
+
+#[test]
+fn one_load_tells_a_running_task_from_an_ended_one_and_from_none() {
+    let (_d, root) = project();
+    let task = open(
+        &root,
+        a_task_as_lineage_wants_it(),
+        at("2026-11-24T09:00:00Z"),
+    )
+    .unwrap();
+    assert_eq!(on_the_cut_branch(&root), Some(TaskOn::Running));
+    assert_eq!(task_on(&root, CHILD, PARENT, CUT), None);
+    assert_eq!(task_on(&root, PARENT, CHILD, "task/other"), None);
+
+    // S7 holds the merge of a running task's head as it holds the rest.
+    let unopenable = dir(&root).join(format!("{}.json", mint()));
+    std::fs::create_dir(&unopenable).unwrap();
+    assert_eq!(on_the_cut_branch(&root), None);
+    std::fs::remove_dir(&unopenable).unwrap();
+
+    end_it(&root, &task);
+    assert_eq!(on_the_cut_branch(&root), Some(TaskOn::Ended));
+}
+
+/// Checks that the loader answers whether chat 0 is above chat 2 as `expected`, over a store of
+/// `records`: with the tasks running, and with them ended and in the store's summary.
+pub(super) fn loaded_answers(records: &[Record], expected: bool, case: &str) {
+    for ended in [false, true] {
+        let (_d, root) = project();
+        std::fs::create_dir_all(dir(&root)).unwrap();
+        for record in records {
+            let mut record = record.clone();
+            // A case may hold a record twice, changed: each is a file of its own.
+            record.id = mint();
+            record.ended = ended.then(|| crate::dispatch::stamp(at("2026-11-24T10:00:00Z")));
+            stored(&root, &record);
+        }
+        let _ = ledger(&root);
+        for hops in [2, ABOVE_MAX_HOPS] {
+            assert_eq!(
+                lineage_of(&root, &id(2), hops).above(&id(0)),
+                expected,
+                "{case}, loaded {hops} steps up, ended: {ended}"
+            );
+        }
+    }
+}
+
+/// A path of chats 0 to `last`, every task on it ended.
+fn an_ended_path(last: usize) -> (tempfile::TempDir, PathBuf) {
+    let (dir, root) = a_path(last);
+    for record in list(&root) {
+        end_it(&root, &record);
+    }
+    (dir, root)
+}
+
+#[test]
+fn a_load_opens_one_record_for_each_step_it_is_given_however_many_have_ended() {
+    let (_d, root) = an_ended_path(10);
+    seeded(&root, 300);
+    for (hops, opened) in [(0, 0), (1, 1), (3, 3), (8, 8), (usize::MAX, 8)] {
+        let _ = reads::taken();
+        let lineage = lineage_of(&root, &id(10), hops);
+        assert_eq!(reads::taken(), opened, "{hops} steps");
+        assert_eq!(lineage.above(&id(9)), opened >= 1, "{hops} steps");
+        assert_eq!(lineage.above(&id(2)), opened >= 8, "{hops} steps");
+        assert!(!lineage.above(&id(1)), "{hops} steps");
+        assert!(!lineage.above(&id(10)), "never above itself");
+    }
+}
+
+/// A record on the path that the summary holds as ended and that no longer reads, or no longer
+/// opens, is found out when the path needs it.
+#[test]
+fn a_record_of_the_path_gone_bad_since_the_summary_was_written_puts_nobody_above() {
+    for worker in [1, 2] {
+        let (_d, root) = an_ended_path(2);
+        let _ = ledger(&root);
+        let above = || lineage_of(&root, &id(2), ABOVE_MAX_HOPS).above(&id(0));
+        assert!(above());
+        let file = list(&root)
+            .into_iter()
+            .find(|r| r.worker.chat.id == Some(id(worker)))
+            .map(|r| dir(&root).join(format!("{}.json", r.id)))
+            .unwrap();
+        torn(&root, worker);
+        assert!(!above(), "torn, chat {worker}");
+        std::fs::remove_file(&file).unwrap();
+        std::fs::create_dir(&file).unwrap();
+        assert!(!above(), "a folder, chat {worker}");
+    }
+}
+
+#[test]
+fn a_file_that_cannot_be_opened_anywhere_in_the_store_puts_nobody_above() {
+    let (_d, root) = an_ended_path(2);
+    let above = || lineage_of(&root, &id(2), ABOVE_MAX_HOPS).above(&id(0));
+    assert!(above());
+    std::fs::create_dir(dir(&root).join(format!("{}.json", mint()))).unwrap();
+    assert!(!above());
 }

@@ -253,29 +253,17 @@ pub trait Recorded: Send + Sync {
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
         None
     }
-    /// The tip a task `chat` dispatched, running now, last pushed to `branch`, the branch purlis
-    /// cut for it (#9745; ADR 0128, amended 2026-12-25). **Asked at a merge alone**: no push and no
-    /// other write is let through by it. Any doubt is none.
-    fn running_tasks_tip(
+    /// How `chat` stands to the head of one merge (#10639): the tip [`Self::own_tip`] would answer,
+    /// or that of a task `chat` dispatched, running now, on the branch purlis cut for it (#9745;
+    /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
+    /// alone**: no push and no other write is let through by it. Any doubt is no standing.
+    fn standing(
         &self,
         _project: &Path,
         _chat: &str,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-    ) -> Option<String> {
-        None
-    }
-    /// Why the record gives a chat no tip of `branch`, at `head` on the forge, for the words a
-    /// held merge is told with (#9745); it lets nothing through. `None` is not said.
-    fn why_not_owned(
-        &self,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-        _head: &str,
-    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
-        None
+        _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::Standing {
+        purlis_core::forge::createdbranches::Standing::Not(None)
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
@@ -2820,8 +2808,8 @@ impl RouteRow {
 }
 
 /// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
-/// it from, the tip a running task of the chat's pushed, which a merge alone reads, and the words
-/// for a head that is not the chat's (#9745). Each is asked of the app's record at the request.
+/// it from, and, for a merge alone, how the chat stands to the head (#9745, #10639). Each is asked
+/// of the app's record at the request.
 fn owning_by_the_record(
     proxy: ForgeProxy,
     recorded: &Arc<dyn Recorded>,
@@ -2829,8 +2817,7 @@ fn owning_by_the_record(
     chat: &str,
 ) -> ForgeProxy {
     let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let (tasks, task_project, task_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let whys = recorded.clone();
+    let (stands, project, chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
     proxy
         // A branch is this chat's to move only from the tip it last put there, read from the
         // app's record at each update: a push of another chat through the route moves it, so
@@ -2838,12 +2825,7 @@ fn owning_by_the_record(
         .with_tips(Arc::new(move |host, repo_id, branch| {
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
-        .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
-            tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
-        }))
-        .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
-            whys.why_not_owned(host, repo_id, branch, head)
-        }))
+        .with_standing(Arc::new(move |head| stands.standing(&project, &chat, head)))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each

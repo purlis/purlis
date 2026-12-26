@@ -223,17 +223,18 @@ impl Recorded for FakeRecorded {
             }
         })
     }
-    fn running_tasks_tip(
+    fn standing(
         &self,
         project: &Path,
         chat: &str,
-        host: &str,
-        repo_id: u64,
-        branch: &str,
-    ) -> Option<String> {
-        self.real
-            .get()?
-            .running_tasks_tip(project, chat, host, repo_id, branch)
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::Standing {
+        use purlis_core::forge::createdbranches::Standing;
+        if let Some(real) = self.real.get() {
+            return real.standing(project, chat, head);
+        }
+        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+            .map_or(Standing::Not(None), Standing::Own)
     }
     fn own_branches(&self, project: &Path, chat: &str, _host: &str, _repo_id: u64) -> Vec<String> {
         self.own_of(chat)
@@ -5618,6 +5619,7 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
     use purlis_core::dispatchrecord::{
         self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
     };
+    use purlis_core::forge::createdbranches::{HeadToMerge, Standing};
     let now = "2026-12-25T05:00:00Z".parse().unwrap();
     let chat = |id: &str| ChatRef {
         chat: 1,
@@ -5707,9 +5709,18 @@ fn a_pool_childs_push_counts_for_its_direct_parent_as_a_local_childs_does() {
         };
         assert_eq!(tip("child"), Some("1".repeat(40)), "pool: {on_a_pool}");
         let merges = |chat: &str| {
-            scene
-                .recorded
-                .running_tasks_tip(&project, chat, "github.com", 7, "task/work")
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch: "task/work",
+                sha: &"1".repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            match scene.recorded.standing(&project, chat, &head) {
+                Standing::RunningTask(tip) => Some(tip),
+                _ => None,
+            }
         };
         assert_eq!(tip("parent"), None, "still running; pool: {on_a_pool}");
         assert_eq!(merges("parent"), Some("1".repeat(40)), "pool: {on_a_pool}");
