@@ -468,7 +468,8 @@ pub fn add_vault(
     Ok(())
 }
 
-/// `remove_vault`: from wherever it is registered — both halves if both carry it.
+/// `remove_vault`: from wherever it is registered — both halves if both carry it. In the app,
+/// what is kept of its values across a restart goes too ([`super::seen::vault_removed`]).
 pub fn remove_vault(ctx: &Ctx, name: &str) -> Result<(), VaultError> {
     let mut shared = load_shared(ctx)?;
     let mut local = load_local(ctx)?;
@@ -487,6 +488,7 @@ pub fn remove_vault(ctx: &Ctx, name: &str) -> Result<(), VaultError> {
         half_vaults(&mut local).shift_remove(name);
         save_local(ctx, &local)?;
     }
+    super::seen::vault_removed(&ctx.root, name);
     Ok(())
 }
 

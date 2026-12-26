@@ -182,7 +182,7 @@ fn stored_read(ctx: &Ctx, v: &Vault, key: &str) -> Result<Zeroizing<String>, Vau
         "reference" => reference::get(ctx, v, key),
         _ => onepassword::get(ctx, v, key),
     }?;
-    super::seen::remember(&value);
+    super::seen::remember_of(&ctx.root, &v.name, &value);
     super::tells::the_app(ctx, &value);
     Ok(value)
 }
@@ -229,7 +229,7 @@ pub(crate) fn set_reserved(ctx: &Ctx, v: &Vault, key: &str, value: &str) -> Resu
 /// that fails leaves the link reading as it did.
 fn store_value(ctx: &Ctx, v: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     if v.provider != "reference" {
-        super::seen::remember(value);
+        super::seen::remember_of(&ctx.root, &v.name, value);
         super::tells::the_app(ctx, value);
     }
     match v.provider.as_str() {

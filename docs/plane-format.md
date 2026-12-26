@@ -2196,7 +2196,7 @@ and its tab says so (#3787).
 
 - **Format:** `remembered/values` in purlis's data home on the machine (#10390,
   [ADR 0138 as amended 2026-12-26](adr/0138/2026-12-26-what-the-masks-know-outlives-a-restart.md)),
-  one file for the app. Its first line is the seal of the rest, in hex: an HMAC-SHA256. The rest is
+  one file for the app. Its first line is the seal of the rest: an HMAC-SHA256, in base64. The rest is
   one JSON object: `v` (1); `unknown_before`, where there is one, the time in milliseconds since
   1970 before which a chat may have drawn a value that is not here; `values`, oldest first, each with
   `bytes`, `whole` (its length to its digest), `runs` (the digests of its runs of 8 bytes) and, where

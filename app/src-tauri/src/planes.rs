@@ -5291,10 +5291,10 @@ impl Planes {
         // The credential files a brokered `secret exec` of this project left when the app was
         // stopped before it could remove them (#1407). Here, where no run of the project's can
         // be live: it is not open in this app.
-        purlis_core::secrets::brokered::sweep(&purlis_core::secrets::Ctx::new(
-            &root,
-            purlis_core::secrets::Env::from_process(),
-        ));
+        let ctx = purlis_core::secrets::Ctx::new(&root, purlis_core::secrets::Env::from_process());
+        purlis_core::secrets::brokered::sweep(&ctx);
+        // What is kept of a vault that was removed while the project was closed goes (#10390).
+        purlis_core::secrets::seen::vaults_there(&ctx);
         // The reports kept for a workspace a sandboxed chat renamed: that chat's sandbox does
         // not let it move them, so the app does, here, where it is not sandboxed (D-T59-19).
         if let Err(why) = purlis_core::wscmd::rename::kept_reports_follow(&root) {

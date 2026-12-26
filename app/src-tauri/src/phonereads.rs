@@ -28,7 +28,8 @@
 //!
 //! **What is in doubt is not sent.** Every chat is read (`forphone::may_read`), and only in the run
 //! the phone saw, but a shell tab, of whose words nothing is told ([`is_read`]). A line the masks
-//! cannot be sure of is hidden by itself, and a text whose doubt has no lines to be kept to, and a
+//! cannot be sure of is hidden by itself. A chat begun before purlis lost what it remembered shows
+//! its conversation alone ([`may_have_drawn_what_is_not_known`]). A text whose doubt has no lines to be kept to, and a
 //! change outside a branch of the chat's own, each answer *open it on your computer*. A read larger than a frame carries, or slower to make
 //! than a phone waits, answers *too large*.
 
@@ -150,6 +151,8 @@ pub fn phone_chat_states(
 struct Waiting {
     chat: u32,
     said: String,
+    /// Whether what it said may hold a value the masks do not know.
+    unknown: bool,
 }
 
 /// **What a phone's screens show of the project `held`**, at `now`, in seconds since 1970.
@@ -191,6 +194,7 @@ fn waiting_of(held: &Held, open: &[crate::chats::Open]) -> Vec<Waiting> {
             Some(Waiting {
                 chat: one.session,
                 said: held.tasks().ledger().last_said(one.session)?.to_owned(),
+                unknown: may_have_drawn_what_is_not_known(held.chats(), one.session),
             })
         })
         .collect()
@@ -253,9 +257,10 @@ fn about(
         // every chat, as its board's state is.
         chat_state: shown.map(|(state, _)| state.to_owned()),
         last: shown.and_then(|(_, since)| since),
-        line: said
-            .as_deref()
-            .and_then(|said| first_line_masked(said, until)),
+        line: said.as_deref().and_then(|said| {
+            let unknown = may_have_drawn_what_is_not_known(chats, one.session);
+            first_line_shown(said, unknown, until)
+        }),
         persona: one
             .persona
             .as_deref()
@@ -464,7 +469,7 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
     let waiting: Vec<(Waiting, Option<String>)> = waiting
         .into_iter()
         .map(|one| {
-            let says = first_line_masked(&one.said, until);
+            let says = first_line_shown(&one.said, one.unknown, until);
             (one, says)
         })
         .collect();
@@ -491,6 +496,14 @@ fn finished(waiting: Vec<Waiting>, first_seen: &FirstSeen, now: u64) -> Vec<Chat
     *seen = still;
     finished.sort_by_key(|one| std::cmp::Reverse(one.at));
     finished
+}
+
+/// [`first_line_masked`], or a mask alone where `said` may hold a value the masks do not know.
+fn first_line_shown(said: &str, unknown: bool, until: Instant) -> Option<String> {
+    if unknown {
+        return (!said.trim().is_empty()).then(|| forphone::MASK.to_owned());
+    }
+    first_line_masked(said, until)
 }
 
 /// The first line of `said`, masked, at most [`MOST_SAYS_BYTES`]: a mask alone where that line is in
@@ -525,6 +538,12 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if let Some(not_read) = not_read(held.chats(), read.chat, &read.run) {
         return not_read;
     }
+    // Its conversation is only what purlis heard since it started, so it holds nothing older.
+    if read.what != PhoneReads::Conversation
+        && may_have_drawn_what_is_not_known(held.chats(), read.chat)
+    {
+        return PhoneRead::OpenOnYourComputer {};
+    }
     let until = Instant::now() + MOST_READ_TIME;
     let shown = match read.what {
         PhoneReads::Report => report(held, read.chat, until),
@@ -546,6 +565,27 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
         Some(_) => PhoneRead::TooLarge {},
         None => PhoneRead::OpenOnYourComputer {},
     }
+}
+
+/// **Whether chat `chat` may have drawn a value the masks do not know** (#10390): it began before
+/// the time from which purlis knows what it remembered, by the time in its id (ADR 0066). One with
+/// no id is taken as one that did.
+pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
+    unknown_before().is_some_and(|unknown| {
+        chats
+            .id_of(chat)
+            .and_then(|id| purlis_core::eventlog::written_at_ms(&id))
+            .is_some_and(|began| began < unknown && unknown == 0)
+    })
+}
+
+/// [`purlis_core::secrets::seen::unknown_before`], or what a test says it is.
+fn unknown_before() -> Option<u64> {
+    #[cfg(test)]
+    if let Some(unknown) = tests::UNKNOWN_BEFORE.get() {
+        return Some(unknown);
+    }
+    purlis_core::secrets::seen::unknown_before()
 }
 
 /// **Whether a phone reads chat `chat` at all**: where a harness runs in it. A shell tab's words are
@@ -876,6 +916,12 @@ fn mark_word(mark: ChangeMark) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    std::thread_local! {
+        /// The time before which this test's chats may have drawn a value the masks do not know.
+        pub(super) static UNKNOWN_BEFORE: std::cell::Cell<Option<u64>> =
+            const { std::cell::Cell::new(None) };
+    }
 
     /// A project's folder and the records of a data home of the test's own.
     fn records() -> (tempfile::TempDir, std::path::PathBuf, Store) {
@@ -1293,6 +1339,37 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_from_before_what_purlis_remembers_is_lost_shows_its_conversation_alone() {
+        let (_dir, held, lead, _task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let began = held
+            .chats()
+            .id_of(lead)
+            .and_then(|id| purlis_core::eventlog::written_at_ms(&id))
+            .expect("its id says when it began");
+        let report = || reads(&held, lead, PhoneReads::Report);
+        let line = || {
+            let about = told_about(&held, &held.chats().open_now());
+            let one = about.into_iter().find(|one| one.chat == lead);
+            one.expect("it is told of").line
+        };
+        let said = Some("The build is fixed.".to_owned());
+
+        // Lost before it began: nothing of it is in doubt.
+        UNKNOWN_BEFORE.set(Some(began));
+        assert_eq!(report(), PhoneRead::Report { text: said.clone() });
+        assert_eq!(line(), said);
+
+        UNKNOWN_BEFORE.set(Some(began + 1));
+        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+        for what in [PhoneReads::Changes, PhoneReads::History] {
+            assert_eq!(reads(&held, lead, what), PhoneRead::OpenOnYourComputer {});
+        }
+        assert_eq!(line().as_deref(), Some("***"));
+        assert_eq!(conversation_read(&held, lead).0, ["The build is fixed."]);
+    }
+
+    #[test]
     fn a_shell_tab_has_neither_its_branch_nor_a_line_told_nor_is_it_finished() {
         let (_dir, held, _lead, task) = two_chats();
         held.tasks()
@@ -1444,6 +1521,7 @@ mod tests {
         Waiting {
             chat,
             said: format!("Chat {chat} is done.\nThe rest."),
+            unknown: false,
         }
     }
 
@@ -1496,13 +1574,29 @@ mod tests {
         let in_doubt = Waiting {
             chat: 2,
             said: "done\u{1b}[0m".to_owned(),
+            unknown: false,
         };
-        let shown = finished(vec![waiting(1), in_doubt], &FirstSeen::default(), 100);
+        let from_before = Waiting {
+            unknown: true,
+            ..waiting(3)
+        };
+        let shown = finished(
+            vec![waiting(1), in_doubt, from_before],
+            &FirstSeen::default(),
+            100,
+        );
         let says: Vec<(u32, Option<&str>)> = shown
             .iter()
             .map(|one| (one.chat, one.says.as_deref()))
             .collect();
-        assert_eq!(says, [(1, Some("Chat 1 is done.")), (2, Some("***"))]);
+        assert_eq!(
+            says,
+            [
+                (1, Some("Chat 1 is done.")),
+                (2, Some("***")),
+                (3, Some("***"))
+            ]
+        );
     }
 
     #[test]

@@ -31,8 +31,8 @@ What `secrets::seen` holds in memory, and nothing more. Never a value, or a part
   this machine. Machine, device-bound: never synced, never in a plane, and in no backup. No chat's
   sandbox reads or writes it.
 - **Its key is derived from the seal's key** (`secrets::seal`), which is in the system keyring and
-  which only the app reads. One derived key digests the values and another seals the file. No item
-  is added to the keyring, and the person is asked nothing new.
+  which only the app reads. One derived key digests the values and another seals the file. It is
+  the one item purlis has there for this, made now where nothing was sealed on the machine yet.
 - **Not from the plane's `fingerprint.key`**, for three reasons:
   - The digests of overlapping runs say more together than the digest of a whole value does, so they
     are only as private as their key. `fingerprint.key` is a file on the same disk.
@@ -83,13 +83,13 @@ restarts too.
 |---|---|
 | No file: the first start with this version, or it was deleted | Unknown from this start |
 | Another key, a changed or cut file, one too large, or of another version | Unknown from this start, and the file is replaced |
-| The keyring is locked or does not answer yet | Unknown from this start until it answers. It is tried again, 5 seconds to 5 minutes apart, and the file is left as it is |
+| The seal's key cannot be read: the keyring is locked, say | Unknown from this start until it is read. It is tried again, 5 seconds to 5 minutes apart, and the file is left as it is |
 | No keyring on this machine, or no data home | Unknown from each start. Nothing is written |
 | The app learned a value before the file was open | Kept in memory for this run. The file says unknown from then |
 | A value goes past the bounds | Masked until the app quits. The file says unknown from then |
-| A write fails | The file is deleted, so the next start does not take an old one as whole. The next change writes it again |
+| A write fails | The file is deleted, so the next start does not take an old one as whole. It is tried again after 30 seconds, and as the app quits |
 | The app is stopped between a value learned and its write | The next start does not know that value. The write starts at once, so this is a moment |
-| Make a new key is pressed (ADR 0093) | As another key, at the next start |
+| The person makes a new seal key | As another key, at the next start |
 
 ## What this costs
 
