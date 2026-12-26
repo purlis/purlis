@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798287158609,
+  "lastUpdate": 1798288117920,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87696,6 +87696,48 @@ window.BENCHMARK_DATA = {
             "value": 101.483294,
             "unit": "ms",
             "extra": "median of 5 runs: 101.110, 101.284, 101.483, 101.595, 102.087 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "75de141ce800d081e674bddfc4838d2a19c9060b",
+          "message": "Guards read a text whose lines can't be placed in a shell's order, and refuse one where the shell builds its words (#10036, #10226) (#10546)\n\n* Guards read a text whose lines can't be placed in a shell's order, and refuse one where the shell builds its words (#10036, #10226)\n\nThe release floor reads a text that does not lex, and holds a heredoc beside a comment or a line\nending in backslashes, in a shell's own order where nothing is in doubt. Where something is, it\nrefuses (unattended) a text whose words the shell builds: a brace expansion, a glob, a positional\nparameter, an array's words or xargs. It reads su -c and runuser -c strings as bash -c's.\n\nThe project-root guard refuses such a text where a built word stands where a program may, since\nthat may build git; a word built where no program stands builds none.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAYXEH8MYK2ZHG2SPWK2H2\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAYXEH8MYK2ZHG2SPWK2H2\nPurlis-Persona: steward\n\n* Take the marker out while main comes in\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAYXEH8MYK2ZHG2SPWK2H2\nPurlis-Persona: steward\n\n* Run the guard oracle's whole list on this change (the marker)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01MAPAYXEH8MYK2ZHG2SPWK2H2\nPurlis-Persona: steward\n\n* Remove the oracle marker (the whole-list run read clean on 75b580c)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T09:44:23Z",
+          "tree_id": "10d88fbe0ed6d7e45c4dcb5ba8c7009900562631",
+          "url": "https://github.com/purlis/purlis/commit/75de141ce800d081e674bddfc4838d2a19c9060b"
+        },
+        "date": 1798288097553,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5797915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.566, 0.568, 0.580, 0.581, 0.597 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.283061,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.232, 16.255, 16.283, 16.365, 16.428 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.96780899999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.151, 101.960, 101.968, 102.007, 102.355 ms"
           }
         ]
       }
