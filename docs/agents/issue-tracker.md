@@ -13,16 +13,15 @@ Issues and specs for this repo live as GitHub issues. Use the `gh` CLI for all o
 
 Infer the repo from `git remote -v`; `gh` does this automatically when run inside a clone.
 
-## Every triaged issue has a milestone
+## Every open issue has a milestone
 
-Set the milestone whenever a skill files a ready issue or takes `needs-triage` off one (`gh issue create --milestone "<title>"`, `gh issue edit <number> --milestone "<title>"`). An issue filed with `needs-triage` gets no milestone at filing: triage sets one when it removes the label. Issues labelled `bot-maintained` are written by a workflow and carry no milestone.
+The maintainer ruled on 2026-12-26 that no open issue goes without one, whatever its labels. Set the milestone when a skill files an issue (`gh issue create --milestone "<title>"`, `gh issue edit <number> --milestone "<title>"`). An issue filed with `needs-triage` gets one too, and keeps the label: the milestone says where the work would go, not that it is accepted, and triage may move it. An issue a person files without one, or a workflow writes (`bot-maintained`, a flaky-test ticket), gets one from the next backlog sync.
 
 - **A fitting milestone exists:** use it. In order: the parent's or spec's milestone, then the milestone that holds the most open issues with the same `area:*` label. When two fit equally, ask the maintainer. With no one to ask, take the first and say so in a comment.
 - **None fits:** set the closest existing milestone anyway, so the issue is never left without one. Then suggest the change: ask the maintainer when one is there, otherwise say it in a comment on the issue.
   - **Two or more issues share a theme, or there is a new spec:** suggest a new milestone named for their outcome, listing its issues. Only the maintainer creates one.
   - **A single issue:** the closest existing milestone is the answer. Don't create a milestone for one issue.
-- **Closed issues too:** a milestone's progress counts its closed issues, so work closed without a milestone is never counted. An issue closed as completed keeps or gets the milestone it would have had while open, by the rules above. These three get no milestone added:
-  - **Labelled `bot-maintained`**, as when it was open.
+- **Closed issues too:** a milestone's progress counts its closed issues, so work closed without a milestone is never counted. An issue closed as completed keeps or gets the milestone it would have had while open, by the rules above. These two get no milestone added:
   - **Still labelled `needs-triage`**, because it was never triaged.
   - **Closed as not planned or as a duplicate**, because no work was done for it.
 
