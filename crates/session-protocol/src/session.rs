@@ -875,9 +875,21 @@ use crate::view::{Limits, Views};
 /// ([`Command::ForgetPhoneConversations`]), and every phone lets go of the conversations it keeps. A
 /// message from a phone names its action ([`crate::phones::MessageToDeliver::action`]). A window
 /// before 1.127 is pushed no follow, and its phone reads by page.
+///
+/// 1.128 has the home answer its chats' quick questions itself (#10617, ADR 0134): the window tells
+/// the host the facts of its chats that the host cannot read for itself, as each changes
+/// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
+/// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
+/// not. A host before 1.128 is told nothing, and hands each question to the window as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 127,
+    minor: 128,
+};
+
+/// The version whose host answers its chats' quick questions itself (#10617).
+pub const DECIDES: Version = Version {
+    major: 1,
+    minor: 128,
 };
 
 /// The version whose window follows a chat's conversation for a phone (#10351).
@@ -1784,6 +1796,13 @@ pub enum Command {
         project: String,
         chat: u32,
         moved: serde_json::Value,
+    },
+    /// **What the window knows of a held project's chats that its host answers them from** (1.128,
+    /// #10617): `facts` is what changed, as the core says it, in the order the window told it.
+    /// Answered [`Answer::HomeHolds`]. The window's alone, as the board is.
+    TellHome {
+        project: String,
+        facts: serde_json::Value,
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
@@ -3633,6 +3652,9 @@ pub enum Answer {
     Dealt { number: u32 },
     /// A held project's kept board, as the core says it: [`Command::Board`] (1.10).
     Board(serde_json::Value),
+    /// What the home holds of its chats that the window should too, as the core says it:
+    /// [`Command::TellHome`] (1.128). `null` where the host decides nothing.
+    HomeHolds(serde_json::Value),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
@@ -4616,6 +4638,7 @@ wire_words!(Command {
     DealtAlready => "dealt_already",
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
+    TellHome => "tell_home",
     Board => "board",
     Confine => "confine",
     LetGoOfConfinement => "let_go_of_confinement",
@@ -4723,7 +4746,9 @@ impl Command {
             | Command::FetchProject { .. }
             | Command::MidTurn { .. } => Power::Save,
             Command::ReplyHeard { .. } => Power::Heard,
-            Command::BoardMoved { .. } | Command::Board { .. } => Power::Board,
+            Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
+                Power::Board
+            }
             Command::Confine(_)
             | Command::LetGoOfConfinement { .. }
             | Command::ChangeReach { .. }
@@ -4847,6 +4872,7 @@ wire_words!(Answer {
     Readiness => "readiness",
     Dealt => "dealt",
     Board => "board",
+    HomeHolds => "home_holds",
     Programs => "programs",
     OpenChats => "open_chats",
     Confined => "confined",
@@ -5456,6 +5482,7 @@ impl Lane {
             // follows every move sent before it.
             // And what a window takes back follows them too (1.13).
             Command::BoardMoved { project, .. }
+            | Command::TellHome { project, .. }
             | Command::Board { project }
             | Command::ProgramsOf { project } => Some(Lane::Board(project.clone())),
             // A login is one more of the browser's acts, in their order.

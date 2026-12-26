@@ -547,6 +547,21 @@ struct Running {
     reports_verified: bool,
 }
 
+/// Open chat `number`, as its questions are answered from its record ([`Chats::facts`]).
+fn facts_of_open(number: u32, one: &Running) -> purlis_core::decider::ChatFacts {
+    purlis_core::decider::ChatFacts {
+        chat: number,
+        id: one.chat.identity.id.clone(),
+        name: purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)),
+        persona: one.chat.persona.clone(),
+        harness: one.harness.map(|harness| harness.name().to_owned()),
+        workspace: one.workspace.clone(),
+        from: one.chat.from.clone(),
+        run_started: purlis_core::awareness::run_started(&one.chat.identity),
+        ..Default::default()
+    }
+}
+
 /// **Whether the plane's skills reach a chat starting now** (#3445, #3466): a chat
 /// `reattaching` from the session host keeps the flag its first start read, `recorded`, where its
 /// record has one; any other start reads the Skill studio's flag now (`read`).
@@ -1247,7 +1262,7 @@ pub struct Chats {
     /// **In memory only.**
     going: crate::goingaway::Going,
     /// **Which running chats the person's Accept reached** (#7729; ADR 0125 as amended
-    /// 2026-11-26): what the hook's answer ([`Self::pressed_since_started`]) and each chat's forge
+    /// 2026-11-26): what the hook's answer ([`Self::facts_of`]) and each chat's forge
     /// route read. **In memory only**: an app restart puts every start's floor back.
     presses: Arc<purlis_core::enforcement::Presses>,
     /// **What the host recorded of each re-attached chat's start**, by its stable id (#7729,
@@ -8605,13 +8620,6 @@ impl Chats {
         purlis_core::reopen::chain_floor(open.get(&session)?.chat.from.as_ref()).map(str::to_owned)
     }
 
-    /// **Whether the person pressed Accept for this project since chat `session` started**, by
-    /// this app's record of both ([`purlis_core::enforcement::Presses`]): what the hook's answer
-    /// says. False for a chat not open, or with no stable id.
-    pub fn pressed_since_started(&self, session: u32) -> bool {
-        self.presses.since_started(self.id_of(session).as_deref())
-    }
-
     /// **What chat `id`'s forge route reads on each ask** (#7729), from the record the hook's
     /// answer is made from: its chain floor, `chain` as [`Self::chain_floor`] gave it when the
     /// route was made and none once the person's press lifted it, which alone clears that record
@@ -8716,153 +8724,64 @@ impl Chats {
         self.write_it_down();
     }
 
-    /// **Where chat `session` is working** (#1450): who asked for it, its sibling tasks and the
-    /// other chats running as its persona, drawn from this app's own record of every chat it
-    /// has open in the project ([`purlis_core::awareness`]), with each one's state, and whether
-    /// it waits on work of its own (#3878), as `state_of` has them on the board, and what each
-    /// is stopped on for the person as `asking_of` has it (a task of `session`'s that waits on
-    /// the person is said once, at its next turn). `tell` says whether the chat counts as told from now, which is kept
-    /// here. `None` for a chat that is not open.
-    ///
-    /// Nothing but `session` comes from the chat that asks, and the answer has a chat's name,
-    /// persona, workspace, state and start: never its arguments, where a brief travels.
-    pub fn working(
-        &self,
-        session: u32,
-        tell: purlis_core::awareness::Tell,
-        state_of: &dyn Fn(u32) -> (purlis_core::state::State, bool),
-        asking_of: &dyn Fn(u32) -> Option<purlis_core::awareness::Prompt>,
-    ) -> Option<purlis_core::awareness::Working> {
-        use purlis_core::awareness::{Asker, Known};
-        // The board is asked once `open` is let go: nothing waits on both.
-        let mut known: Vec<Known> = lock(&self.open)
+    /// **Every open chat, as this record has it**, by number (#10617): what its questions are
+    /// answered from here and in the project's home ([`crate::homefacts`], which adds what the
+    /// rest of the window knows). Names, places and times only: never its arguments, where a
+    /// brief travels.
+    pub(crate) fn facts(&self) -> Vec<purlis_core::decider::ChatFacts> {
+        // Each lock is let go before the next: nothing waits on two.
+        let mut facts: Vec<_> = lock(&self.open)
             .iter()
-            .map(|(number, one)| Known {
-                chat: *number,
-                name: purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)),
-                persona: one.chat.persona.clone(),
-                workspace: one.workspace.clone().map_or(
-                    purlis_core::active::Place::PlaneRoot,
-                    purlis_core::active::Place::Workspace,
-                ),
-                state: purlis_core::state::State::Unknown,
-                own_work: false,
-                started: purlis_core::awareness::run_started(&one.chat.identity),
-                // The lineage it is in, as a dispatch counts it (#1455).
-                lineage: one
-                    .chat
-                    .from
-                    .as_ref()
-                    .map_or_else(|| one.chat.identity.id.clone(), |from| from.root.clone()),
-                from: one.chat.from.as_ref().map(|from| Asker {
-                    chat: from.chat,
-                    name: from.name.clone(),
-                    reported: from.report.reported(),
-                    mode: from.mode.into(),
-                    owes: from.report == purlis_core::reopen::Owed::Due,
-                    report: from.report,
-                    long: from.long,
-                }),
-                asking: None,
-            })
+            .map(|(number, one)| facts_of_open(*number, one))
             .collect();
-        for one in &mut known {
-            (one.state, one.own_work) = state_of(one.chat);
-            one.asking = asking_of(one.chat);
+        facts.sort_by_key(|one| one.chat);
+        for one in &mut facts {
+            self.adds_its_run(one);
         }
-        // Only a chat that is open has anything kept of what it was told.
-        known.iter().find(|one| one.chat == session)?;
-        let mut told = lock(&self.told);
-        purlis_core::awareness::answer(&known, session, tell, told.entry(session).or_default())
+        facts
     }
 
-    /// **Chat `session`'s turn's roster, held to what its last turn was told** (#9570,
-    /// [`purlis_core::awareness::Working::roster_since`]): only the tasks that changed, and how
-    /// many did not. What it lists is from then what the chat was told, where `delivered` says
-    /// its answer reached the chat; where not (its hook hung up first), the next turn lists it
-    /// again.
-    pub fn roster_since_told(
+    /// [`Self::facts`] of chat `session`; none where it is not open.
+    pub(crate) fn facts_of(&self, session: u32) -> Option<purlis_core::decider::ChatFacts> {
+        let mut one = lock(&self.open)
+            .get(&session)
+            .map(|one| facts_of_open(session, one))?;
+        self.adds_its_run(&mut one);
+        Some(one)
+    }
+
+    /// What is held of a chat's run apart from its record.
+    fn adds_its_run(&self, one: &mut purlis_core::decider::ChatFacts) {
+        one.attendance = self.attendance_of(one.chat);
+        one.pressed = self.presses.since_started(one.id.as_deref());
+    }
+
+    /// `with` what chat `session` was last told of where it works, kept as it leaves it.
+    pub(crate) fn with_told(
         &self,
         session: u32,
-        working: purlis_core::awareness::Working,
-        delivered: impl FnOnce() -> bool,
-    ) -> purlis_core::awareness::Working {
-        let mut told = lock(&self.told);
-        let told = told.entry(session).or_default();
-        let (working, roster) = working.roster_since(told);
-        if delivered() {
-            told.roster_delivered(roster);
-        }
-        working
+        with: &mut dyn FnMut(&mut purlis_core::awareness::Told),
+    ) {
+        with(lock(&self.told).entry(session).or_default());
     }
 
-    /// **Every chat this app has open, as `purlis.chats` lists them** (#6235): from the record
-    /// the window's Chats tree is drawn from (its lineage is `from`), with each one's facts as
-    /// `facts_of` reads them off the board, and when it last moved as `last_of` has it. Names,
-    /// states and times only: never its arguments, where a brief travels.
-    pub fn listed(
-        &self,
-        facts_of: &dyn Fn(
-            u32,
-            Option<&purlis_core::reopen::HandedFrom>,
-            bool,
-        ) -> purlis_core::catalogue::chats::Facts,
-        last_of: &dyn Fn(u32) -> Option<i64>,
-    ) -> Vec<(u32, purlis_core::catalogue::chats::Chat)> {
-        use purlis_core::catalogue::chats::{Chat, Facts, Parent, Relation, number_id};
-        let id_of = |number: u32, id: Option<&String>| {
-            id.filter(|id| !id.is_empty())
-                .cloned()
-                .unwrap_or_else(|| number_id(number))
-        };
-        // The board is asked once `open` is let go: nothing waits on both.
-        let mut listed: Vec<(u32, Chat, Option<purlis_core::reopen::HandedFrom>, bool)> =
-            lock(&self.open)
-                .iter()
-                .map(|(number, one)| {
-                    let chat = Chat {
-                        id: id_of(*number, one.chat.identity.id.as_ref()),
-                        name: purlis_core::reopen::shown_name(
-                            &one.chat,
-                            one.harness.map(Harness::name),
-                        ),
-                        persona: one.chat.persona.clone(),
-                        harness: one.harness.map(|h| h.name().to_owned()),
-                        workspace: one.workspace.clone(),
-                        parent: one.chat.from.as_ref().map(|from| Parent {
-                            id: id_of(from.chat, from.id.as_ref()),
-                            relation: match from.mode {
-                                purlis_core::reopen::Mode::Task => Relation::Dispatched,
-                                purlis_core::reopen::Mode::Handoff => Relation::HandedOffFrom,
-                            },
-                            workspace: match &from.workspace {
-                                purlis_core::active::Place::Workspace(name) => Some(name.clone()),
-                                purlis_core::active::Place::PlaneRoot => None,
-                            },
-                        }),
-                        facts: Facts::default(),
-                        started: one
-                            .chat
-                            .identity
-                            .id
-                            .as_deref()
-                            .and_then(purlis_core::awareness::started_of)
-                            .or_else(|| purlis_core::awareness::run_started(&one.chat.identity)),
-                        last_activity: None,
-                        session_record: None,
-                    };
-                    (*number, chat, one.chat.from.clone(), one.harness.is_none())
-                })
-                .collect();
-        listed.sort_by_key(|(number, ..)| *number);
-        listed
-            .into_iter()
-            .map(|(number, mut chat, from, shell)| {
-                chat.facts = facts_of(number, from.as_ref(), shell);
-                chat.last_activity = last_of(number);
-                (number, chat)
-            })
-            .collect()
+    /// **The project's home says chat `session`, of id `id`, is unattended** (#10617): it heard a
+    /// report this window did not. Only ever lowers the fact held here.
+    pub(crate) fn unattended_at_home(&self, session: u32, id: Option<&str>) {
+        use purlis_core::attendance::Fact;
+        if self.id_of(session).as_deref() != id {
+            return;
+        }
+        {
+            let mut facts = lock(&self.attendance);
+            let Some(fact) = facts.get_mut(&session).filter(|fact| !fact.unattended()) else {
+                return;
+            };
+            let unattended = purlis_core::dispatchunattended::Attendance::Unattended;
+            *fact = fact.no_more_attended_than(Fact::kept(unattended));
+        }
+        self.lowered_on_its_record(session);
+        self.write_it_down();
     }
 
     /// The workspace chat `session` works in (`Some(None)`: the project's root), where it is

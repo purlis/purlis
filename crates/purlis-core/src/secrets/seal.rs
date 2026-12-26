@@ -96,6 +96,12 @@ pub(crate) trait KeyItems {
     /// The item deleted, whoever made it ([`super::keyhold::delete_item`]): `Ok` where there was
     /// none.
     fn delete(&self, service: &str, account: &str) -> Result<(), Removal>;
+    /// Held while the key is found or replaced, so no other process of purlis's finds or
+    /// replaces it meanwhile (#10617): the session host and the window are each purlis's app, and
+    /// a check of the key deletes its item and makes it again. A test's items are its own.
+    fn alone(&self) -> Option<crate::machine::Lock> {
+        None
+    }
 }
 
 /// Why a key item was not deleted.
@@ -126,7 +132,10 @@ impl std::fmt::Display for Unreadable {
 
 /// The operating system's keyring, as the app reaches it.
 #[cfg(not(test))]
-struct OsKeyItems;
+struct OsKeyItems {
+    /// Whether whoever reads them holds [`KEY_LOCK`] already, as the press for a new key does.
+    locked: bool,
+}
 
 #[cfg(not(test))]
 impl KeyItems for OsKeyItems {
@@ -159,6 +168,19 @@ impl KeyItems for OsKeyItems {
             super::keyhold::NotDeleted::Failed(why) => Removal::Failed(why),
         })
     }
+
+    fn alone(&self) -> Option<crate::machine::Lock> {
+        (!self.locked).then(key_lock).flatten()
+    }
+}
+
+/// The lock of [`KeyItems::alone`]: a file in the session host's folder ([`crate::machine::Lock`]).
+#[cfg(not(test))]
+const KEY_LOCK: &str = "seal-key.lock";
+
+#[cfg(not(test))]
+fn key_lock() -> Option<crate::machine::Lock> {
+    crate::machine::config_root_unheld().map(|home| crate::machine::Lock::named(&home, KEY_LOCK))
 }
 
 /// **What the app found of the seal's key, kept for the process's life** but read again at the
@@ -195,6 +217,7 @@ impl KeyCache {
                 return found.clone();
             }
         }
+        let _alone = items.alone();
         let found = match self.0.take() {
             Some(Found::Unkept(key)) => write_back(items, key, again),
             _ => read_or_make(items),
@@ -205,6 +228,14 @@ impl KeyCache {
         });
         self.0 = Some(found.clone());
         found
+    }
+
+    /// Lets go of a key the keyring holds, so the next use reads it again.
+    #[cfg(not(test))]
+    pub(crate) fn forget_held(&mut self) {
+        if matches!(self.0, Some(Found::Held(_))) {
+            self.0 = None;
+        }
     }
 
     /// Whether the key did not read and its backoff has passed at `now`.
@@ -268,7 +299,7 @@ static FOUND: std::sync::Mutex<KeyCache> = std::sync::Mutex::new(KeyCache(None, 
 /// its writes.
 #[cfg(not(test))]
 fn found(again: bool) -> Found {
-    found_unless_renewing(&RENEWING, &FOUND, again, &OsKeyItems)
+    found_unless_renewing(&RENEWING, &FOUND, again, &OsKeyItems { locked: false })
 }
 
 /// **What `cache` found, read again where `again` only while this read holds `renewing`** (L3 of
@@ -310,13 +341,32 @@ fn found_unless_renewing(
     found
 }
 
+/// **Reads the seal's key again the next time it is needed** (#10617): another process of purlis's
+/// may have made a new one at the person's press, and a key held here from before it would find
+/// every new seal broken. Only a key the keyring holds is let go: one only this process holds
+/// ([`Found::Unkept`]) stays.
+pub fn read_the_key_again() {
+    #[cfg(not(test))]
+    {
+        let mut cache = FOUND
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        cache.forget_held();
+    }
+}
+
 /// [`found`] for the press that holds [`RENEWING`].
 #[cfg(not(test))]
 fn found_by_the_press(again: bool) -> Found {
     FOUND
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .found_at(again, true, std::time::Instant::now(), &OsKeyItems)
+        .found_at(
+            again,
+            true,
+            std::time::Instant::now(),
+            &OsKeyItems { locked: true },
+        )
 }
 
 /// The seal's key, made the first time the app asks; none in any other process, in a fenced
@@ -885,7 +935,10 @@ pub fn renew_key(kinds: &[&str]) -> Result<bool, &'static str> {
         let _one = RENEWING
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        renew_key_with(&OsKeyItems, kinds, &mut || found_by_the_press(true))
+        let _alone = key_lock();
+        renew_key_with(&OsKeyItems { locked: true }, kinds, &mut || {
+            found_by_the_press(true)
+        })
     }
 }
 
@@ -977,7 +1030,7 @@ pub fn unlist_replaced(kinds: &[&str], anchor: &str) -> Result<(), &'static str>
         if !super::keyhold::is_the_app() || crate::fence::FENCED {
             return Ok(());
         }
-        unlist(&OsKeyItems, kinds, anchor)
+        unlist(&OsKeyItems { locked: false }, kinds, anchor)
     }
 }
 

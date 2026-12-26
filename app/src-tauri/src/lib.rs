@@ -160,6 +160,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
 mod homepush;
 mod hooks;
 mod host;
@@ -4504,7 +4505,11 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostedconfinement::ConfinesHere,
         )
         .recording_with(kept)
-        .saving_with(hostsaving::InTheHost);
+        .saving_with(hostsaving::InTheHost)
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).

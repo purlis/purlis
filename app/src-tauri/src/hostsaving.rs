@@ -132,7 +132,7 @@ impl Drop for Kept {
 /// forge sign-ins are its forge calls'. Once, at the first project it saves. A test build (every
 /// one is fenced) hands nothing over, as `crate::forgeaccounts::window_git` does: the machine's
 /// store is outside its fence.
-fn as_the_window() {
+pub(crate) fn as_the_window() {
     if purlis_core::fence::FENCED {
         return;
     }

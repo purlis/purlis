@@ -6917,6 +6917,11 @@ fn held_on(holding: &Holding, for_a_start: bool) -> Result<(Arc<HostLink>, Strin
             }
         };
         relayed.keep_with(link.board_keeper(&project), kept);
+        // The host is the project's home, and answers its chats' quick questions from what this
+        // window tells it (#10617, ADR 0134). An older one hands each to the window as before.
+        if link.version() >= purlis_session_protocol::session::DECIDES {
+            relayed.home().tell_through(home_teller(&link, &project));
+        }
     }
     // What the host still runs, or ran, in the project from before this window: each chat a
     // put back finds here is reattached rather than started again (#2006). A host started
@@ -7538,6 +7543,26 @@ impl crate::hostedasks::Host for AsksHost {
             Ok(Answer::Phones(now)) if !now.phones.is_empty()
         )
     }
+}
+
+/// What tells the host over `link`, which holds `project`, what the window knows of its chats
+/// (#10617). It waits for the answer, so it is called on a thread of its own.
+fn home_teller(link: &Arc<HostLink>, project: &str) -> crate::homefacts::Teller {
+    let (link, project) = (Arc::downgrade(link), project.to_owned());
+    Arc::new(move |telling| {
+        let link = link.upgrade().ok_or("its link ended")?;
+        let facts = serde_json::to_value(telling).map_err(|why| why.to_string())?;
+        let told = Command::TellHome {
+            project: project.clone(),
+            facts,
+        };
+        match link.call_within(told, ANSWER_WITHIN)? {
+            Answer::HomeHolds(holds) => {
+                serde_json::from_value(holds).map_err(|why| why.to_string())
+            }
+            _ => Err("it answered something else".to_owned()),
+        }
+    })
 }
 
 /// Nobody on this window is told of `project`'s saving, or asked of its turns, any more.

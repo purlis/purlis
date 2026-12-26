@@ -1581,6 +1581,21 @@ impl Ledger {
         }
     }
 
+    /// When task `task` was last heard from, and how it stands across the app's last restart:
+    /// what its liveness is read from, for its home to read it too (#10617).
+    pub fn heard_of(
+        &self,
+        task: u32,
+    ) -> (
+        crate::dispatchliveness::Heard,
+        crate::dispatchliveness::Restart,
+    ) {
+        self.tasks
+            .get(&task)
+            .map(|entry| (entry.lately, entry.restart))
+            .unwrap_or_default()
+    }
+
     /// Task `task`'s liveness at `now` (#3900), where `running` is what the board says of its
     /// program.
     pub fn liveness(

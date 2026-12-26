@@ -841,7 +841,7 @@ export const commands = {
 	/**
 	 *  **Your press: keep the never-dispatch pairs the window showed, sealed with the new seal key**
 	 *  (#7714, H1 of #7734's round 3), on the project `plane` names. Its own press, never a part of
-	 *  Accept: `shown` is the digest of the pairs shown ([`NeversToKeep`]), so a list that changed
+	 *  Accept: `shown` is the digest of the pairs shown (`nevers_to_keep`), so a list that changed
 	 *  since keeps nothing. The window's alone.
 	 */
 	keepProjectNevers: (plane: PlaneId, shown: string) => typedError<PolicyState, string>(__TAURI_INVOKE("keep_project_nevers", { plane, shown })),
@@ -14699,7 +14699,7 @@ export type NeverPair = {
 
 /**
  *  **The never-dispatch list's pairs the window offers to keep after a new seal key** (#7714,
- *  H1 of #7734's round 3): what Keep these nevers ([`keep_project_nevers`]) seals, exactly.
+ *  H1 of #7734's round 3): what Keep these nevers (the app's `keep_project_nevers`) seals, exactly.
  */
 export type NeversToKeep = {
 	/**  The pairs the list's file holds now, in its order: none where it holds none, or is gone. */
@@ -16605,8 +16605,8 @@ export type PolicyState = {
 	lineage_locked: boolean,
 	/**
 	 *  How many of the project's requests wait in a merge queue, which turning `merge_lineage`
-	 *  off does not take out; `null` where they were not counted: only
-	 *  [`project_policy_state`] counts them.
+	 *  off does not take out; `null` where they were not counted: only the app's
+	 *  `project_policy_state` counts them.
 	 */
 	merges_queued: number | null,
 	/**
@@ -16619,7 +16619,7 @@ export type PolicyState = {
 	/**
 	 *  Whether the seal's key on this machine is another program's, most likely an earlier
 	 *  build's before an update (#7714): nothing holds, and the window offers Make a new key and
-	 *  accept ([`accept_project_policy_with_new_key`]) in place of Accept.
+	 *  accept (the app's `accept_project_policy_with_new_key`) in place of Accept.
 	 */
 	key_foreign: boolean,
 	/**
@@ -16630,7 +16630,7 @@ export type PolicyState = {
 	/**
 	 *  Whether purlis vouches that this project's never-dispatch list was anchored by a seal key
 	 *  it has replaced since (#7714): it reads as unread until the person keeps the pairs shown
-	 *  ([`keep_project_nevers`]). Accept never seals them.
+	 *  (the app's `keep_project_nevers`). Accept never seals them.
 	 */
 	nevers_new_key: boolean,
 	/**  The pairs Keep these nevers keeps, where `nevers_new_key` and the list's file reads. */
@@ -16643,7 +16643,8 @@ export type PolicyState = {
 	/**
 	 *  Whether this project's never-dispatch list reads as unread because a list of a replaced
 	 *  seal key that purlis cannot vouch for names it, and no keychain item can be named to
-	 *  delete (#7852): the window offers Seal these nevers ([`seal_unvouched_project_nevers`]).
+	 *  delete (#7852): the window offers Seal these nevers (the app's
+	 *  `seal_unvouched_project_nevers`).
 	 */
 	nevers_unvouched: boolean,
 	/**  The pairs Seal these nevers seals, where `nevers_unvouched` and the list's file reads. */

@@ -63,7 +63,7 @@ pub enum Restart {
 }
 
 /// When a task last ran a command or sent a note, as this run of the app heard it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Heard {
     last: Option<(SystemTime, Did)>,
 }

@@ -327,6 +327,13 @@ never moves by itself; teammates in the same project each have their own. It bel
 _Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
 sentence as this one)
 
+**Decider** (of a home):
+What answers a chat's quick questions in its **home**, before any window is asked: whether it is
+attended, which policy it runs under, what its project needs, where everyone works and which chats
+there are. The binary that serves the **session host** gives it, and it is written once for all of
+them. It belongs to **Home** (ADR 0134, amended for #10617).
+_Avoid_: judge (that grades a skill), arbiter, policy engine
+
 **Client** (of a home):
 Anything that shows a home and asks it to act: the window, a paired phone, the person's own
 commands in a shell. It holds no truth of

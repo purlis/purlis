@@ -1769,6 +1769,26 @@ pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     let _settled = KEEPING
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let as_read = accepted_now(root);
+    if as_read.0 != PolicyAccepted::Broken || !crate::secrets::seal::can_seal() {
+        return as_read;
+    }
+    // The window and the project's session host each keep and read acceptances (#10617), and
+    // [`KEEPING`] settles only this process: a Broken read is read again once no other process is
+    // half-way through a keep.
+    let _alone = keep_lock();
+    accepted_now(root)
+}
+
+/// The lock a keep holds against purlis's other processes ([`keep_over`]).
+const KEEP_LOCK: &str = "policy-accepted.lock";
+
+fn keep_lock() -> Option<crate::machine::Lock> {
+    config_home().map(|home| crate::machine::Lock::named(&home, KEEP_LOCK))
+}
+
+/// [`policy_accepted_as_read`]'s read, under [`KEEPING`].
+fn accepted_now(root: &Path) -> (PolicyAccepted, u64) {
     let held = read(root);
     let counter = held.policy_counter;
     // A seal key another program made seals nothing (the re-review of #6992, S4).
@@ -1975,6 +1995,8 @@ fn keep_over(
     let _keeping = KEEPING
         .write()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // And one at a time across purlis's processes (#10617), taken after, as a read does.
+    let _alone = keep_lock();
     let clone = anchor_key(root);
     if let Some(counter) = over
         && read(root).policy_counter != counter
