@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798273878045,
+  "lastUpdate": 1798274112756,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87486,6 +87486,48 @@ window.BENCHMARK_DATA = {
             "value": 101.043025,
             "unit": "ms",
             "extra": "median of 5 runs: 100.851, 100.920, 101.043, 101.458, 101.634 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c1c52a0e8b3610fa7f89c09a58166c675473f256",
+          "message": "purlis doctor names a record of vouches it can't read, and offers to set it aside (#10504) (#10528)\n\n* Tests for the doctor's row on a record of vouches that does not read, red (#10504)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR2RQYP02052H2XAFX3CBN2\nPurlis-Persona: steward\n\n* purlis doctor names a record of vouches it can't read, and offers to set it aside (#10504)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR2RQYP02052H2XAFX3CBN2\nPurlis-Persona: steward\n\n* The fix registry's own lists name set-vouches-aside (#10504)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR2RQYP02052H2XAFX3CBN2\nPurlis-Persona: steward\n\n* The list of messages that name a window control holds the vouches row's Fix (#10504)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR2RQYP02052H2XAFX3CBN2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:52:26Z",
+          "tree_id": "665120f64a811eb349d51b1f81210a6545be6781",
+          "url": "https://github.com/purlis/purlis/commit/c1c52a0e8b3610fa7f89c09a58166c675473f256"
+        },
+        "date": 1798274093171,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7075629999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.698, 0.698, 0.708, 0.719, 0.728 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.568728,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.337, 16.464, 16.569, 16.642, 16.800 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.59891999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.925, 101.379, 101.599, 102.072, 102.329 ms"
           }
         ]
       }
