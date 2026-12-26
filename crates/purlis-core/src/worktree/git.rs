@@ -2952,16 +2952,17 @@ pub fn run_network_stalling(
 /// [`FETCH_AT_MOST`] above it. Under a fixed [`NETWORK`] a large fetch on a slow link was cut each
 /// time, and each try began the download again.
 ///
-/// Each time git writes, the chat's command waiting on it is told so
-/// ([`crate::hookwire::alive`]). The answer's stderr is what git says without `--progress`: its
-/// progress lines are left out ([`is_progress`]), so a caller reads a reason and never a
-/// percentage.
+/// Each time git writes, the chat's command waiting on it is told so, and how far the fetch has
+/// got (#10494, [`crate::hookwire::alive`]). The answer's stderr is what git says without
+/// `--progress`: its progress lines are left out ([`is_progress`]), so a caller reads a reason and
+/// never a percentage.
 pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, GitUnavailable> {
     let mut all = vec!["fetch", "--progress"];
     all.extend_from_slice(args);
     // git's stderr is read on a thread of its own, which is handed this one's pulse.
-    let watch = crate::hookwire::alive::held()
-        .map(|pulse| -> Watch { std::sync::Arc::new(move |_: &str| pulse.beat()) });
+    let watch = crate::hookwire::alive::held().map(|pulse| -> Watch {
+        std::sync::Arc::new(move |chunk: &str| pulse.beat_saying(how_far(chunk)))
+    });
     let mut run = run_network_stalling(
         dir,
         helper,
@@ -2972,6 +2973,17 @@ pub fn fetch(dir: &Path, helper: Option<&str>, args: &[&str]) -> Result<Run, Git
     )?;
     run.err = without_progress(&run.err);
     Ok(run)
+}
+
+/// How far a fetch has got, in the person's words, by the last progress in `chunk` of what git
+/// wrote.
+fn how_far(chunk: &str) -> Option<String> {
+    let now = chunk
+        .split(['\r', '\n'])
+        .rev()
+        .find_map(crate::cloning::read_progress)?;
+    let percent = now.percent.map_or(String::new(), |it| format!(", {it}%"));
+    Some(format!("Fetching: {}{percent}", now.stage.words()))
 }
 
 /// What git said, a line to a line, without its progress report, which rewrites its line with

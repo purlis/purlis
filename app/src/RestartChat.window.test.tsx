@@ -283,8 +283,7 @@ const ENDED: Moved = { ...WAITING, state: "done", moved_at: 3, sequence: 3 };
 /** #10472: a task with a tab of its own whose program ended is closed in the core, and its pane
  *  keeps its last screen under the ended band. */
 describe("Resume on the band of a task whose program ended by itself", () => {
-  const press = async () =>
-    userEvent.click(await screen.findByRole("button", { name: "Resume" }));
+  const press = async () => userEvent.click(await screen.findByRole("button", { name: "Resume" }));
 
   it("starts it again on its conversation, in its own pane", async () => {
     const { asked } = await aChat({ closed: true, finished: [FINISHED] });

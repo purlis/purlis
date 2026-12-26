@@ -3958,6 +3958,8 @@ impl Chats {
             if lock(&self.stopped_at_sign_in).remove(&chat) {
                 self.owe_restart(chat, carry_on_signed_in(pool, profile));
                 carrying_on.push(chat);
+            } else {
+                lock(&self.from_before_sign_in).insert(chat);
             }
         }
         carrying_on.sort_unstable();
