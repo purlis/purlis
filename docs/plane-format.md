@@ -9142,12 +9142,10 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   when a project is opened and before any chat starts; `spool::drain_running`, from the app's
   spool watch, for one running chat about 2 s after a line of it is heard, where its folder
   holds a line (#952), keeping every key of the chat; and `spool::end_chat`, from
-  `Hooks::chat_ended`, for one chat as it is closed. Each holds an exclusive lock on `spool/`
-  and on the folder, which only another drain and a token being issued wait for, for at most
-  2 s (keys) or 1 s (a chat's spool); a chat still held is left with its keys for the next
-  start. Each `.json`
-  file is checked: its key must be one `keys.json` holds for this chat, its MAC must be its
-  own, and its line must name this chat.
+  `Hooks::chat_ended`, for one chat as it is closed. Each holds the lock on
+  `keys.json.lock` (below) from start to end, which only another writer of the keys waits for, for
+  at most 2 s, and the folder itself is not locked. Each `.json` file is checked: its key must be
+  one `keys.json` holds for this chat, its MAC must be its own, and its line must name this chat.
   **A key's numbers go on from the highest one drained** (`drained` in `keys.json`, V99i): a
   line at or below it is `repeated`, unless its number is one no drain has handed on yet
   (`missing`), and then it is handed on, once. So a line put back after it was drained is
@@ -9197,7 +9195,8 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Tier:** Clone state, transient — emptied by the drain at the next open of the project.
 - **Written by:** nothing in this build.
 - **Read by:** `purlis_core::hookwire::spool::drain`, before the chat's folder and with the
-  same checks, under an exclusive lock on the file. **A line is taken from it only under a key
+  same checks, under an exclusive lock on the file, waited for at most 1 s: a chat whose file is
+  still held is left with its keys for the next drain. **A line is taken from it only under a key
   a build before V99i issued**, which is one `keys.json` holds with `file`: under a key this
   build issued every line in it is `repeated`, because this build's hooks never write it, and
   a line already drained from the folder could otherwise be put back here and taken again.
@@ -9316,9 +9315,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
 - **Written by:**
   - `purlis_core::hookwire::ChatTokens::issue`, through `spool::remember`, before the token
     reaches the chat: the key is added.
-  - **Every writer holds the lock on `spool/` while it reads and rewrites this file, and waits
-    for it at most 2 s.** Past that it fails closed: it reads and writes nothing. A token whose
-    key could not be recorded is issued all the same, and **its key is recorded at the next
+  - **Every writer holds the lock on `keys.json.lock` (below) while it reads and rewrites this
+    file, and waits for it at most 2 s.** Past that it fails closed: it reads and writes nothing.
+    A token whose key could not be recorded is issued all the same, and **its key is recorded at the next
     chance** while the token is still its chat's (#1426): when a line is next heard from any
     chat and the lock is free then, without waiting for it
     (`hookwire::ChatTokens::record_unrecorded`, through `spool::remember_now`), or with the
@@ -9345,8 +9344,12 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     chat's spool was last drained, and one per open chat after a drain. A chat that comes back
     at an open therefore holds two through its next run: the key of its start before, and the
     one it is issued now.
-  - Every write is `rewrite::replace`, mode 0600, under an exclusive lock on the `spool/`
-    directory that a drain holds from start to end. A hook reads the file under no lock.
+  - Every write is `rewrite::replace`, mode 0600, under the lock on `keys.json.lock`, which a
+    drain holds from start to end. A hook reads the file under no lock.
+  - **Each write is merged with what the file holds then**, since a build before this lock takes
+    one on the `spool/` directory instead and may run beside this one for a while. A key that
+    build added is kept, and of a key both hold, every number either handed on and the higher
+    message number. A key this write drops stays dropped.
   - Only in a project's `.charter/app/spool/`, and a sandboxed chat neither reads nor writes
     it (V63): it is a verifier at rest. Where no sandbox runs, the file's mode and its
     folder's (0600 in 0700) are what keep it from another user; a process of the same user
@@ -9354,6 +9357,18 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
     key gives its holder is spool lines that check as that chat's, under a number no drain
     has handed on; it does not let anything report on the live channel.
 - **Git:** gitignored (under `/.charter/`).
+
+### `app/spool/keys.json.lock`
+- **Format:** an empty file, mode 0600, opened through no link, used with `flock(LOCK_EX)`, waited on
+  at most 2 s.
+- **Status:** **internal** — held by the app while it reads and rewrites `keys.json`, and by a drain
+  from start to end, so there is one drain of a project's hook spool at a time. No hook takes it. Its
+  holder tries the lock an older build takes, on the `spool/` directory, for at most 250 ms, and goes
+  on without it. A chat's folder in the spool is never locked.
+- **Tier:** Clone state, transient — empty; deleting it while the app is closed costs nothing.
+- **Written by:** every writer of `keys.json`, through `filelock::beside`. Only in a project's own hook
+  spool, which a sandboxed chat neither reads nor writes (V63).
+- **Git:** gitignored, with the rest of the state folder.
 
 ### `app/spool/read-here/<chat id>.<name>.json`
 - **Format:** JSON, `{"v": 1, "persona": "<persona>", "key": "<64 hex digits>", "chat": <number>}`, the
