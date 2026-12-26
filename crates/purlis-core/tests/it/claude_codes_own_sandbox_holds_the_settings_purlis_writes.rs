@@ -890,6 +890,9 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
         readherespool::left_behind(folders, &keys, &|_, _| true).expect("the app's clean-up");
         let lock = keys.join("read-here.lock");
         assert!(lock.is_file(), "{name}: the app's lock is on a file");
+        // The lock on the hook spool's keys, made as the app makes it: empty, beside them.
+        let keys_lock = keys.join("keys.json.lock");
+        fs::write(&keys_lock, "").expect("the keys' lock");
 
         let decided = sandbox::decide(Harness::ClaudeCode, &root, &machine, &|_| true, None, None)
             .expect("decided")
@@ -994,6 +997,16 @@ fn a_chat_writes_its_own_read_here_folder_and_no_other_through_claude_codes_own_
             (
                 "lock moved",
                 format!("mv '{0}' '{0}-moved'", lock.display()),
+                "no",
+            ),
+            ("keys lock read", flock_of(&keys_lock, 0), "no"),
+            ("keys lock written", flock_of(&keys_lock, 1), "no"),
+            ("keys lock read and written", flock_of(&keys_lock, 2), "no"),
+            ("keys lock for events", flock_of(&keys_lock, 0x8000), "no"),
+            ("keys lock to run", flock_of(&keys_lock, 0x4000_0000), "no"),
+            (
+                "keys lock moved",
+                format!("mv '{0}' '{0}-moved'", keys_lock.display()),
                 "no",
             ),
             ("project list", format!("ls '{project}'"), "no"),
