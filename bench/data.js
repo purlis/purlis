@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798306168113,
+  "lastUpdate": 1798307558473,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88116,6 +88116,48 @@ window.BENCHMARK_DATA = {
             "value": 101.184091,
             "unit": "ms",
             "extra": "median of 5 runs: 100.606, 101.148, 101.184, 102.082, 103.929 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8e8d16d67bd09058f08b8dde574d64c5e110ea73",
+          "message": "A chat's close leaves the finished row of a task the person started, and of another chat (#10560) (#10568)\n\n* Red: a chat clears the finished row of a task the person started, in the same launch (#10560)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS5DQPP0JS8MJP99G83C9ZP\nPurlis-Persona: steward\n\n* A chat's close leaves the finished row of a task the person started, and of another chat (#10560)\n\nThe dispatch record says whose a finished task was, in the launch it\nfinished in as after a restart, and names the asking chat itself. A chat\nnumber the app knows as another chat's finds no record by itself.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS5DQPP0JS8MJP99G83C9ZP\nPurlis-Persona: steward\n\n* Red: the person closes the task they started, so its test reaches the chat's close (#10560)\n\nThe test stopped in its setup: a report never ends a task the person started. The fix is\ntaken back out here, so CI judges the corrected test without it; the next commit puts it back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS5DQPP0JS8MJP99G83C9ZP\nPurlis-Persona: steward\n\n* A chat's close leaves the finished row of a task the person started, and of another chat (#10560)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS5DQPP0JS8MJP99G83C9ZP\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T16:45:36Z",
+          "tree_id": "c07cf4e151b1a960b22882c14e6e4543e3a07cee",
+          "url": "https://github.com/purlis/purlis/commit/8e8d16d67bd09058f08b8dde574d64c5e110ea73"
+        },
+        "date": 1798307538339,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.564627,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.556, 0.559, 0.565, 0.573, 0.583 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.424709,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.300, 16.380, 16.425, 16.438, 16.537 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2047815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.815, 100.453, 101.205, 102.840, 103.273 ms"
           }
         ]
       }
