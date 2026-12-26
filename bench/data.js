@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798281847863,
+  "lastUpdate": 1798285389503,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87612,6 +87612,48 @@ window.BENCHMARK_DATA = {
             "value": 102.247804,
             "unit": "ms",
             "extra": "median of 5 runs: 101.987, 102.228, 102.248, 102.922, 102.999 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "b3a642248121d664aefad40d8aada4cb2d79da70",
+          "message": "Asks to let a chat push a branch survive a restart (#10507) (#10533)\n\n* Docs: where a project's push asks are kept (#10507)\n\nThe file goes into the plane format before anything writes it, with the amendment to ADR 0128.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR9YPC7NAQEHXMXZS2XQRVX\nPurlis-Persona: steward\n\n* Red: a project's push asks are gone after a restart (#10507)\n\nThe tests, and the seams they compile against, which keep nothing yet: the store reads and writes\nnothing, a launch puts nothing back, and a lost ask is told to nobody.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR9YPC7NAQEHXMXZS2XQRVX\nPurlis-Persona: steward\n\n* Asks to let a chat push a branch survive a restart (#10507)\n\nA project's push asks, and what the person kept blocked, are kept in a file on this machine by\ntheir chats' lasting ids, and listed again once the chats are put back. Closing the project or\nquitting writes nothing. An ask lost with its chat is told once to the chat that asked for that\ntask, or to the person as an Update, and the chat's next push of the branch says it was lost. No\nchat may read or write the file.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR9YPC7NAQEHXMXZS2XQRVX\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T07:47:27Z",
+          "tree_id": "158def9fc1efdb28a2ef0cbe8a15cef30c3f59b8",
+          "url": "https://github.com/purlis/purlis/commit/b3a642248121d664aefad40d8aada4cb2d79da70"
+        },
+        "date": 1798285365342,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5757760000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.568, 0.571, 0.576, 0.580, 0.589 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4568225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.318, 16.381, 16.457, 16.501, 16.518 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.637858,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.680, 101.115, 101.638, 102.514, 103.950 ms"
           }
         ]
       }
