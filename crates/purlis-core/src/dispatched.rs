@@ -1787,8 +1787,12 @@ impl Ledger {
 
     /// `what` was left for chat `chat`'s next turn.
     pub fn landed(&mut self, chat: u32, what: Landed) {
-        if what == Landed::FollowUp {
-            self.tasks.entry(chat).or_default().told_since = true;
+        // Only on a task this ledger already knows: one it does not is asked for nothing as its
+        // turn ends ([`Self::turn_ended_owing`]), and a message to it changes nothing of that.
+        if what == Landed::FollowUp
+            && let Some(entry) = self.tasks.get_mut(&chat)
+        {
+            entry.told_since = true;
         }
         let told = self.landed.entry(chat).or_default();
         if !told.contains(&what) {

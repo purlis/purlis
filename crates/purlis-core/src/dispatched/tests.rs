@@ -3833,3 +3833,10 @@ fn a_waiting_task_owes_a_report_at_its_turns_end_only_awake_and_for_a_fix_it_was
     ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
     assert!(!ledger.owes_for_a_fix(TASK, &from, true));
 }
+
+#[test]
+fn a_follow_up_to_a_task_this_ledger_does_not_know_makes_it_owe_no_report() {
+    let mut ledger = Ledger::default();
+    ledger.landed(TASK, Landed::FollowUp);
+    assert_eq!(ledger.turn_ended_owing(TASK, true, false), Owing::Nothing);
+}

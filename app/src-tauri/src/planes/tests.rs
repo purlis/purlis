@@ -12939,6 +12939,10 @@ fn a_waiting_task_told_a_fix_is_asked_for_its_report_as_that_turn_ends_and_not_b
     let asker = a_chat_heard_at_rest(&held, dir.path(), own(), false);
     let waiting = purlis_core::dispatchrecord::waiting_fixture::WAITING;
     let task = a_task_heard_at_rest(&held, dir.path(), asker, waiting);
+    // As its dispatch started it.
+    held.tasks()
+        .ledger()
+        .started(task, std::time::SystemTime::now());
     let a_turn = || {
         heard(&held, task, UserPromptSubmit, Detail::default());
         heard(&held, task, Stop, Detail::default());
