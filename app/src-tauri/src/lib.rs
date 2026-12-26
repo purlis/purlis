@@ -174,6 +174,7 @@ mod regenerate;
 mod routergrade;
 mod scriptless;
 mod signingsetup;
+mod signinsended;
 mod signinwatch;
 mod skillchange;
 mod skilldrafts;
@@ -5788,6 +5789,8 @@ pub fn run() {
                 // The requests in a merge queue, kept on this machine, and those the forge no
                 // longer says of: the window's Notice offers Stop waiting (#9491).
                 .keeping_queued_merges(purlis_core::mergequeued::Store::here())
+                // The asks to let a chat push a branch, kept on this machine (#10507).
+                .keeping_push_asks(purlis_core::pushasks::Store::here())
                 // The rules made from the person's answers (#9922 review).
                 .keeping_ask_rules(purlis_core::askrules::Store::here())
                 .telling_queue_unread({

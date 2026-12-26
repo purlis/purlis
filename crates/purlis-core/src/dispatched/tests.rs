@@ -3594,6 +3594,23 @@ fn an_ask_lost_in_a_restart_is_kept_for_the_next_turn_and_starts_none_10092() {
 }
 
 #[test]
+fn a_push_ask_lost_with_its_chat_or_with_its_file_is_kept_for_the_next_turn_and_starts_none_10507()
+{
+    for lost in [
+        crate::askoutcome::Answer::LostWithItsChat,
+        crate::askoutcome::Answer::NotRead,
+    ] {
+        let mut ledger = Ledger::default();
+        assert!(
+            !ledger.ask_answered(ASKER, browser_answered(lost.clone())),
+            "{lost:?}"
+        );
+        assert!(!ledger.waits_on(ASKER), "{lost:?}");
+        assert_eq!(ledger.talk.from_person(ASKER).len(), 1, "{lost:?}");
+    }
+}
+
+#[test]
 fn an_answer_the_chat_s_own_hook_handed_over_is_typed_about_no_more_10092() {
     let mut ledger = Ledger::default();
     ledger.ask_answered(

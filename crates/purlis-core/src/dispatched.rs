@@ -2515,11 +2515,11 @@ impl Ledger {
     /// kept for its next turn ([`crate::dispatchtalk::Talk::outcome_word`]), and that turn is
     /// one purlis starts where the chat waits ([`Landed::AskAnswered`]), as it does for a
     /// report. Without it a chat waiting for the person's answer would never have a next turn.
-    /// An Ask lost in a restart is kept for the next turn and starts none: nobody answered it,
+    /// An Ask that was lost ([`crate::askoutcome::Answer::is_a_loss`]) is kept for the next turn and starts none: nobody answered it,
     /// and every chat that had one would be typed into at once as the app opens. Answers
     /// whether the chat is to be typed a line.
     pub fn ask_answered(&mut self, chat: u32, outcome: crate::askoutcome::Outcome) -> bool {
-        let lost = matches!(outcome.answer, crate::askoutcome::Answer::LostInRestart);
+        let lost = outcome.answer.is_a_loss();
         if !self.talk.outcome_word(chat, outcome) || lost {
             return false;
         }

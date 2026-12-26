@@ -5197,6 +5197,13 @@ fn profile_sign_in(
         record.name,
         record.folders.config.display()
     );
+    // A chat may have left a lock that would keep what this saves from being saved (#10438).
+    if purlis_core::harness::Harness::of_registry_or_kind(&record.harness)
+        == Some(purlis_core::harness::Harness::ClaudeCode)
+    {
+        purlis_core::sandbox::claude_wrap::no_planted_locks(&record.folders.config);
+        purlis_core::sandbox::claude_wrap::no_leftovers(&record.folders.config);
+    }
     if let Some(input) = input {
         return held_login(&login, held, input, &record.harness, provider);
     }
@@ -5268,6 +5275,9 @@ fn pool_sign_in(
         ));
     }
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let running = noted_as_running(config, pool);
     if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5314,6 +5324,9 @@ fn pool_sign_in(
                 .unwrap_or(sign_in::Standing::CannotTell)
         }
     };
+    if let Some(running) = &running {
+        running.login_starts();
+    }
     let driving = sign_in::driven::drive_with(
         &login,
         &record.harness,
@@ -5404,6 +5417,9 @@ fn pool_sign_in_in_terminal(
         Typed::InATerminal
     };
     confirmed_in_the_window(config, pool, name)?;
+    // Before the runner is looked up, and until this ends: a drain that misses it began before the
+    // pool's runner was read, so this one signs in on the runner that stays (#10428).
+    let running = noted_as_running(config, pool);
     let standing = if let Some((cluster, kept)) =
         runners::cluster_runner_for(config, pool).map_err(|why| why.to_string())?
     {
@@ -5450,6 +5466,15 @@ fn pool_sign_in_in_terminal(
             return Err(purlis_core::runnertaint::signs_nothing_in_on(pool));
         }
         let login = docker.checked_sign_in(&runner.made, &engine, name, provider, typed)?;
+        if let Some(running) = &running {
+            running.login_starts();
+            let longest = runners::longest_login_of(config, pool);
+            eprintln!(
+                "pool {pool}'s runner stays for this sign-in for up to {} min (Longest sign-in). If \
+                 it is replaced after that, sign in again.",
+                longest.as_secs().div_ceil(60)
+            );
+        }
         sign_in::terminal::in_this_terminal(&login)?;
         docker
             .standing_on_runner(&runner.made, &engine, name)
@@ -5464,6 +5489,23 @@ fn pool_sign_in_in_terminal(
         "pool {pool}'s runner does not say '{name}' is signed in there. Run this again to try \
          once more."
     ))
+}
+
+/// Notes that a sign-in runs on pool `pool` from here, for as long as what this answers is held, so
+/// the window removes no runner of the pool under it (#10428). One that cannot be noted is said, and
+/// goes on all the same.
+fn noted_as_running(
+    config: &std::path::Path,
+    pool: &str,
+) -> Option<purlis_core::terminalsignins::Running> {
+    purlis_core::terminalsignins::begin(config, pool)
+        .map_err(|why| {
+            eprintln!(
+                "purlis could not note that this sign-in runs: {why}. If pool {pool}'s runner is \
+                 replaced before it ends, sign in again."
+            );
+        })
+        .ok()
 }
 
 /// The person's yes, in their running window, to signing `name` in on pool `pool` from here.
@@ -5795,7 +5837,15 @@ fn profile_sign_out(store: &purlis_core::profilestore::Homes, name: &str) -> Exi
         })
         .status();
     match ran {
-        Ok(status) if status.success() => ExitCode::SUCCESS,
+        Ok(status) if status.success() => {
+            // Nor a renewed sign-in that an ended chat left beside it (#10438).
+            if purlis_core::harness::Harness::of_registry_or_kind(&record.harness)
+                == Some(purlis_core::harness::Harness::ClaudeCode)
+            {
+                purlis_core::sandbox::claude_wrap::no_sign_in_left_over(&record.folders.config);
+            }
+            ExitCode::SUCCESS
+        }
         Ok(status) => {
             eprintln!(
                 "purlis: the harness's sign-out of '{}' did not end well ({status})",

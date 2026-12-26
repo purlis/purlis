@@ -750,6 +750,15 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
+/// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
+/// would learn what other chats asked for. Held from every chat, reading and writing, in every
+/// harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_push_asks() {
+    every_harness_denies_reading_and_writing(crate::pushasks::root);
+}
+
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
 /// branch. A chat that wrote one could have a person's change deleted; one that read them would
 /// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
