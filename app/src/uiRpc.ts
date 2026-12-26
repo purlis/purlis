@@ -2876,6 +2876,7 @@ export const commands = {
 	 */
 	aboutCharter: () => __TAURI_INVOKE<About>("about_charter"),
 	diagnosticsHere: __WINDOW_ONLY,
+	cliOnPath: __WINDOW_ONLY_RESULT,
 	installCliOnPath: __WINDOW_ONLY_RESULT,
 	/**
 	 *  Keeps what the window changed in its layout: only those keys, each put into the file under
@@ -5867,6 +5868,14 @@ export type ClashOutcome =
  *  own skills where the program reads every skill by its bare name.
  */
 "either-one";
+
+/**  Whether a terminal on this machine finds `purlis`, and whether the window can put it there. */
+export type CliOnPath = {
+	/**  Where a terminal finds it; `null` when it finds none. */
+	found: string | null,
+	/**  Why the window cannot put it on PATH here, in a sentence; `null` when it can. */
+	unavailable: string | null,
+};
 
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {

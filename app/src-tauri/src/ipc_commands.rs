@@ -998,6 +998,7 @@ macro_rules! app_commands {
                 pin::plane_pin,
                 about::about_charter,
                 diagnostics::diagnostics_here,
+                clipath::cli_on_path,
                 clipath::install_cli_on_path,
                 windowprefs::write_layout,
                 windowprefs::adopt_layout,

@@ -364,6 +364,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "chats_pass_on",
             "chats_run_on",
             "clear_finished_tasks",
+            "cli_on_path",
             "close_browser",
             "close_plane",
             "cluster_contexts",

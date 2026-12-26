@@ -208,6 +208,8 @@ import {
   STILL_LOADING_AFTER,
   type ProjectLoad,
 } from "./projectLoads";
+import { PurlisOnPathNotice } from "./PurlisOnPath";
+import { installOnPath } from "./terminalPath";
 import { FOCUS_BACK, FOCUS_MODE, useFocusMode } from "./keys/focusMode";
 import { unsavedOf } from "./SavingView";
 import { unsavedMark } from "./unsavedMark";
@@ -224,9 +226,7 @@ import { isKey } from "./keys/registry";
  * hook: the core decides and the operating system asks for the password.
  */
 async function installCli(): Promise<Ran> {
-  const answer = await commands
-    .installCliOnPath()
-    .catch((err: unknown) => ({ status: "error" as const, error: String(err) }));
+  const answer = await installOnPath();
   return answer.status === "ok"
     ? { ok: true, said: answer.data }
     : { ok: false, refused: answer.error };
@@ -3968,6 +3968,9 @@ function App() {
 
                 {/* Vaults the launch left under the old name because macOS would have asked (#1306). */}
                 <VaultsWaitingNotice />
+
+                {/* Once, on a machine set up before: no terminal finds `purlis` (#10582). */}
+                <PurlisOnPathNotice />
 
                 {/* A project the last quit had open that has moved or gone, with Locate… and Forget
             (NO-5). A line, never an error dialog: the record is a convenience and the project

@@ -1075,6 +1075,24 @@ fn a_chats_save_with_pull_is_refused_and_names_the_update() {
     assert_eq!(last_subject(&root), "one");
 }
 
+/// The person may have typed the line themselves, after a `!`: the refusal says whose
+/// permissions it ran with, names the button that does the whole job, and sends a chat of a
+/// project that saves through a pull request to no update, which it is refused there (#10582).
+#[test]
+fn a_refused_save_with_pull_names_the_cause_and_the_save_button() {
+    for said in [SAVE_PULL_FOR_A_CHAT, SAVE_PULL_FOR_A_CHAT_BY_REQUEST] {
+        for part in [
+            "a line you start with ! has the chat's permissions",
+            "Press Save at the top of the purlis window",
+            "`purlis save` without --pull",
+        ] {
+            assert!(said.contains(part), "no {part:?} in {said}");
+        }
+    }
+    assert!(SAVE_PULL_FOR_A_CHAT.contains("purlis worktree update"));
+    assert!(!SAVE_PULL_FOR_A_CHAT_BY_REQUEST.contains("worktree update"));
+}
+
 fn save_with_pull_for(root: &Path) -> Answered {
     answer_telling(
         root,
@@ -1107,14 +1125,14 @@ fn said_by(answered: &Answered) -> String {
 }
 
 #[test]
-fn a_chats_save_with_pull_in_pull_request_mode_names_update_in_the_window_and_tells_the_person() {
+fn a_chats_save_with_pull_in_pull_request_mode_names_the_save_button_and_tells_the_person() {
     let (_dir, root) = saved_project();
     std::fs::write(root.join("charter.toml"), "[plane]\nmode = \"pr\"\n").unwrap();
 
     let answered = save_with_pull_for(&root);
 
     let said = said_by(&answered);
-    assert!(said.contains("Update in the window"), "{said}");
+    assert!(said.contains(SAVE_PULL_FOR_A_CHAT_BY_REQUEST), "{said}");
     assert!(
         !said.contains("purlis worktree update"),
         "that update is refused in this mode: {said}"

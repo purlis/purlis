@@ -6781,6 +6781,11 @@ export const commands = {
 	 */
 	diagnosticsHere: () => __TAURI_INVOKE<DiagnosticsHere>("diagnostics_here"),
 	/**
+	 *  **Whether a terminal finds `purlis`** (#10582): what the window reads before it offers to put
+	 *  it on PATH. It changes nothing and asks the person for nothing.
+	 */
+	cliOnPath: () => typedError<CliOnPath, string>(__TAURI_INVOKE("cli_on_path")),
+	/**
 	 *  Links the app's command line into `/usr/local/bin` as `purlis` and as `charter`, asking
 	 *  macOS for an administrator's password once when that directory is not this user's to write.
 	 *  Answers the sentence to say.
@@ -9839,6 +9844,14 @@ export type ClashOutcome =
  *  own skills where the program reads every skill by its bare name.
  */
 "either-one";
+
+/**  Whether a terminal on this machine finds `purlis`, and whether the window can put it there. */
+export type CliOnPath = {
+	/**  Where a terminal finds it; `null` when it finds none. */
+	found: string | null,
+	/**  Why the window cannot put it on PATH here, in a sentence; `null` when it can. */
+	unavailable: string | null,
+};
 
 /**  How far a repo's clone has got, as the window shows it (#4079). */
 export type CloneProgress = {

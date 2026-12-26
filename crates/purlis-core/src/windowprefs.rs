@@ -581,6 +581,8 @@ pub const ONCE_ON_THIS_MACHINE: &[&str] = &[
     "theme-folder-offered",
     // The upgrade to the `watch` policy, announced once (Q308a).
     "policy-watch-announced",
+    // The offer to put `purlis` on PATH, made once on a machine already set up (#10582).
+    "purlis-not-in-terminal",
 ];
 
 /// The lock a read-modify-write of the layout file holds, beside it.

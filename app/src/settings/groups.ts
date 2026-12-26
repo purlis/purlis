@@ -255,6 +255,8 @@ export type FileSetting = Named & {
  * and redraws when it changes elsewhere.
  */
 export type LiveSetting = Named & {
+  /** Its `help` as the row draws it, where it names a command: the same words, marked up. */
+  helpDrawn?: ReactNode;
   /**
    * **What the row writes** (#1759), which decides whether it stays on in a read-only project,
    * whose committed files purlis does not write:

@@ -11,6 +11,46 @@
 
 use purlis_core::clipath::{self, Linked};
 
+/// Whether a terminal on this machine finds `purlis`, and whether the window can put it there.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct CliOnPath {
+    /// Where a terminal finds it; `null` when it finds none.
+    pub found: Option<String>,
+    /// Why the window cannot put it on PATH here, in a sentence; `null` when it can.
+    pub unavailable: Option<String>,
+}
+
+/// **Whether a terminal finds `purlis`** (#10582): what the window reads before it offers to put
+/// it on PATH. It changes nothing and asks the person for nothing.
+#[tauri::command]
+#[specta::specta]
+pub async fn cli_on_path() -> Result<CliOnPath, String> {
+    crate::answer("cli_on_path", "looking for purlis on PATH", || {
+        let home = purlis_core::profiles::home();
+        let found = clipath::found(&purlis_core::programs::SYSTEM_BIN, home.as_deref());
+        Ok(CliOnPath {
+            found: found.map(|at| at.display().to_string()),
+            unavailable: binary_to_link().err(),
+        })
+    })
+    .await
+}
+
+/// The command line the install links, or why there is none to link here.
+fn binary_to_link() -> Result<std::path::PathBuf, String> {
+    if !cfg!(target_os = "macos") {
+        return Err(
+            "purlis puts itself on PATH from here on macOS only. On Linux the .deb \
+                    installs /usr/bin/purlis and /usr/bin/charter; with the AppImage, run the \
+                    purlis inside it by its path."
+                .to_owned(),
+        );
+    }
+    crate::charter_binary().ok_or_else(|| {
+        "this build has no `purlis` beside the app, so there is nothing to put on PATH.".to_owned()
+    })
+}
+
 /// Links the app's command line into `/usr/local/bin` as `purlis` and as `charter`, asking
 /// macOS for an administrator's password once when that directory is not this user's to write.
 /// Answers the sentence to say.
@@ -20,17 +60,7 @@ pub async fn install_cli_on_path() -> Result<String, String> {
     // Off the window's thread (#1949): it may wait on macOS's password dialog for as long as the
     // person takes to answer it.
     crate::answer("install_cli_on_path", "putting purlis on PATH", || {
-        if !cfg!(target_os = "macos") {
-            return Err(
-                "purlis puts itself on PATH from here on macOS only. On Linux the .deb \
-                        installs /usr/bin/purlis and /usr/bin/charter; with the AppImage, run the \
-                        purlis inside it by its path."
-                    .to_owned(),
-            );
-        }
-        let binary = crate::charter_binary().ok_or(
-            "this build has no `purlis` beside the app, so there is nothing to put on PATH.",
-        )?;
+        let binary = binary_to_link()?;
         let dir = std::path::Path::new(clipath::MACOS_DIR);
         let mut said = Vec::new();
         let mut refused = Vec::new();
@@ -93,7 +123,7 @@ fn as_administrator(
         let said = String::from_utf8_lossy(&out.stderr);
         // -128 is AppleScript's "User canceled".
         return Err(if said.contains("-128") {
-            "Cancelled — nothing was changed.".to_owned()
+            "purlis is not on your PATH: the password dialog was closed.".to_owned()
         } else {
             format!(
                 "macOS did not make the link ({}); nothing was changed.",

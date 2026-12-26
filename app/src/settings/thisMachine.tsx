@@ -1,11 +1,13 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useSyncExternalStore } from "react";
+import { useEffect, useSyncExternalStore } from "react";
 import { commands, type MachineProject, type ThisMachine } from "../bindings";
 import { Choice, type RowIds } from "./components";
 import type { LiveSetting, SettingsGroup } from "./groups";
 import { channelMoved, readChannel, useUpdateChannel } from "../updateChannel";
+import { ON_PATH_HELP, ON_PATH_LABEL, OnPathControl, refusedWords } from "../PurlisOnPath";
+import { readOnPath, useOnPath } from "../terminalPath";
 import { Button } from "../ui/button/Button";
 import { Badge } from "../ui/badge/Badge";
 import { Table, TableBody, TableCell, TableColumn, TableHeader, TableRow } from "../ui/table/Table";
@@ -32,8 +34,8 @@ export function thisMachineGroup(): SettingsGroup {
   return {
     id: "you.machine",
     label: "This machine",
-    help: "What purlis remembers on this machine: your recent projects, your pins, the projects you approved, and where updates come from.",
-    settings: [recents, pins, approvals, channel],
+    help: "What purlis remembers on this machine: your recent projects, your pins, the projects you approved, where updates come from, and the purlis command.",
+    settings: [recents, pins, approvals, channel, onPath],
   };
 }
 
@@ -515,6 +517,25 @@ const channel: LiveSetting = {
           }
         />
       ),
+    };
+  },
+};
+
+/** **`purlis` in the person's terminal** (#10582): the offer first run makes, kept here. */
+const onPath: LiveSetting = {
+  id: "you.machine.path",
+  label: ON_PATH_LABEL,
+  help: "Run purlis save and the other commands in any terminal. macOS may ask for your password once you press this.",
+  helpDrawn: ON_PATH_HELP,
+  writes: "this machine",
+  useControl: function useInstall() {
+    const state = useOnPath();
+    useEffect(() => void readOnPath(), []);
+    const refused = refusedWords(state);
+    return {
+      grouped: true,
+      error: refused === undefined ? undefined : [refused],
+      control: (ids) => <OnPathControl ids={ids} state={state} />,
     };
   },
 };

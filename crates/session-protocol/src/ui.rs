@@ -722,6 +722,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     "run_action",
     "extension_programs_run",
     "install_cli_on_path",
+    // Whether this machine's terminals find `purlis` (#10582): asked only to offer the install
+    // above, which is the window's alone.
+    "cli_on_path",
     "type_installer",
     "plane_doctor_fix",
     "plane_doctor_fix_identity",
