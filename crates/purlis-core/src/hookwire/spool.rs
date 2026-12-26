@@ -127,11 +127,11 @@ const A_PART_IS_A_DEAD_HOOKS_AFTER: Duration = Duration::from_secs(60 * 60);
 /// this is not one, and is `unreadable`.
 const A_LINE_IS_READ_UP_TO: u64 = 1024 * 1024;
 
-/// How long the drain waits for one chat's spool, its folder or the file a build before #983
-/// wrote, while another process holds it (#1419): an older build's hook holds that file across
-/// its sync, which it waits for at most a quarter of a second. Past it the chat is left as it
-/// is, its lines unread and its keys kept, said in the log, and drained at the next start: one
-/// holder never holds up the drain of every other chat, or the app's start.
+/// How long the drain waits for one chat's spool file, which a build before #983 wrote, while
+/// another process holds it (#1419): an older build's hook holds that file across its sync, which
+/// it waits for at most a quarter of a second. Past it the chat is left as it is, its lines unread
+/// and its keys kept, said in the log, and drained at the next start: one holder never holds up the
+/// drain of every other chat, or the app's start.
 const THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST: Duration = Duration::from_secs(1);
 
 /// The most of the file a build before #983 wrote that the drain reads (#1419). That build's
@@ -185,9 +185,13 @@ fn refused_unless_covered(dir: &Path) -> io::Result<()> {
 /// holder that never lets go never holds up a chat's start or the app's.
 const THE_KEYS_ARE_WAITED_FOR_AT_MOST: Duration = Duration::from_secs(2);
 
-/// Holds an exclusive lock on the spool directory itself while `keys.json` is read and
-/// rewritten, so two tokens issued at once never drop each other's key. A drain holds it from
-/// its start to its end, so there is one drain of a spool at a time and a token issued
+/// How long the lock a build before this one takes, on the spool directory itself, is tried for
+/// once this build's own is held ([`keys_locked`]): never what a caller waits the whole bound on.
+const AN_OLDER_BUILD_IS_WAITED_FOR_AT_MOST: Duration = Duration::from_millis(250);
+
+/// Holds an exclusive lock on `keys.json.lock`, a private file beside the keys, while `keys.json`
+/// is read and rewritten, so two tokens issued at once never drop each other's key. A drain holds
+/// it from its start to its end, so there is one drain of a spool at a time and a token issued
 /// meanwhile waits for it. No hook takes it.
 ///
 /// **The wait is bounded** ([`THE_KEYS_ARE_WAITED_FOR_AT_MOST`]), and `act` runs only once the
@@ -195,9 +199,15 @@ const THE_KEYS_ARE_WAITED_FOR_AT_MOST: Duration = Duration::from_secs(2);
 /// issued all the same, and its key is recorded at the next chance while the token is still
 /// its chat's (`ChatTokens::record_unrecorded`, #1426); until then every line its chat
 /// spools is `no-key` at the drain, never handed on unchecked. A drain or a chat's end that
-/// gives up reads no line and drops no key, and the next one drains what is there. The
-/// directory is opened without blocking and only as a directory, so nothing planted at its
-/// path holds the caller either.
+/// gives up reads no line and drops no key, and the next one drains what is there.
+///
+/// **An older build locks the spool directory instead**, and may run beside this one for a while: a
+/// session host an earlier window left, or a window whose host was started again after an update.
+/// So the directory's lock is tried too, for [`AN_OLDER_BUILD_IS_WAITED_FOR_AT_MOST`], and held
+/// where it is got, which keeps that build out. Where it is not, `act` runs all the same, and what
+/// that build wrote meanwhile is kept by the merge each write makes ([`write_keys`]). The directory
+/// is opened without blocking and only as a directory, so nothing planted at its path holds the
+/// caller either.
 fn keys_locked<T>(dir: &Path, act: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
     keys_locked_within(dir, THE_KEYS_ARE_WAITED_FOR_AT_MOST, act)
 }
@@ -208,9 +218,15 @@ fn keys_locked_within<T>(
     wait: Duration,
     act: impl FnOnce() -> io::Result<T>,
 ) -> io::Result<T> {
+    let _held = crate::filelock::beside(&dir.join(KEYS), wait, "the hook spool's keys")?;
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NONBLOCK | OFlags::CLOEXEC;
-    let held = File::from(rustix::fs::open(dir, flags, Mode::empty())?);
-    let _held = crate::filelock::lock_within(held, wait, "the hook spool's keys")?;
+    let folder = File::from(rustix::fs::open(dir, flags, Mode::empty())?);
+    let wait = wait.min(AN_OLDER_BUILD_IS_WAITED_FOR_AT_MOST);
+    let _older = match crate::filelock::lock_within(folder, wait, "the hook spool") {
+        Ok(older) => Some(older),
+        Err(why) if why.kind() == io::ErrorKind::TimedOut => None,
+        Err(why) => return Err(why),
+    };
     act()
 }
 
@@ -356,6 +372,36 @@ impl KeptKey {
         }
     }
 
+    /// Takes what `other` keeps of the same key into this: a number either handed on is handed on,
+    /// and the higher floor of the messages stands.
+    fn merge(&mut self, other: &KeptKey) {
+        let to = self.drained.max(other.drained);
+        // What each has not handed on, up to the higher of the two.
+        let not_yet = |held: &KeptKey| {
+            let mut runs = held.missing.clone();
+            if held.drained < to {
+                runs.push((held.drained + 1, to));
+            }
+            runs
+        };
+        let (ours, theirs) = (not_yet(self), not_yet(other));
+        let mut missing: Vec<(u64, u64)> = ours
+            .iter()
+            .flat_map(|a| theirs.iter().map(move |b| (a.0.max(b.0), a.1.min(b.1))))
+            .filter(|(from, to)| from <= to)
+            .collect();
+        missing.sort_unstable();
+        let over = missing.len().saturating_sub(A_KEY_KEEPS_AT_MOST);
+        missing.drain(..over);
+        self.missing = missing;
+        self.drained = to;
+        self.file = self
+            .file
+            .zip(other.file)
+            .map(|(ours, theirs)| ours.max(theirs));
+        self.messages = self.messages.max(other.messages);
+    }
+
     /// Takes what a drain handed on under this key into what is kept.
     fn advance(&mut self, by: &Advance) {
         match by.store {
@@ -410,6 +456,10 @@ struct Advance {
 struct Keys {
     v: u64,
     keys: Vec<KeptKey>,
+    /// The id of every key the file held as it was read, and each since: one of these that is not
+    /// in `keys` was dropped here, and any other in the file is another build's ([`write_keys`]).
+    #[serde(skip)]
+    seen: HashSet<String>,
 }
 
 /// Makes `dir`, owner-only, where it is not there.
@@ -958,7 +1008,7 @@ fn remember_within(dir: &Path, tokens: &[(u32, &ChatToken)], wait: Duration) -> 
                 });
             }
         }
-        write_keys(dir, &keys)
+        write_keys(dir, &mut keys)
     })
 }
 
@@ -1009,6 +1059,7 @@ fn read_keys(dir: &Path) -> io::Result<Keys> {
     Ok(serde_json::from_slice(&bytes)
         .map(|keys: Keys| Keys {
             v: KEYS_VERSION,
+            seen: keys.keys.iter().map(|held| held.id.clone()).collect(),
             keys: keys
                 .keys
                 .into_iter()
@@ -1133,7 +1184,7 @@ pub fn raise_message_floor(dir: &Path, chat: u32, id: &str, seq: u64) -> io::Res
             return Ok(());
         }
         held.messages = seq;
-        write_keys(dir, &keys)
+        write_keys(dir, &mut keys)
     })
 }
 
@@ -1153,6 +1204,7 @@ impl Keys {
         Self {
             v: KEYS_VERSION,
             keys: Vec::new(),
+            seen: HashSet::new(),
         }
     }
 
@@ -1188,7 +1240,20 @@ fn lines_of(bytes: &[u8]) -> impl Iterator<Item = Result<&str, &[u8]>> {
         .map(|line| std::str::from_utf8(line).map_err(|_| line))
 }
 
-fn write_keys(dir: &Path, keys: &Keys) -> io::Result<()> {
+/// Writes `keys` whole, **merged with what the file holds now**: a build that takes another lock
+/// ([`keys_locked`]) may have written it since it was read. A key it added is kept, and of a key
+/// both hold, what either drained and the higher floor ([`KeptKey::merge`]). A key dropped here
+/// stays dropped. So nothing written here lowers a floor or loses a key another wrote.
+fn write_keys(dir: &Path, keys: &mut Keys) -> io::Result<()> {
+    for theirs in read_keys(dir)?.keys {
+        match keys.keys.iter_mut().find(|held| held.id == theirs.id) {
+            Some(ours) => ours.merge(&theirs),
+            None if keys.seen.contains(&theirs.id) => {}
+            None => keys.keys.push(theirs),
+        }
+    }
+    keys.seen
+        .extend(keys.keys.iter().map(|held| held.id.clone()));
     let mut bytes = serde_json::to_vec(keys).map_err(io::Error::other)?;
     bytes.push(b'\n');
     crate::rewrite::replace(dir, &dir.join(KEYS), &bytes, crate::rewrite::Mode::Private)
@@ -1370,7 +1435,7 @@ impl Why {
 /// it was issued last**: one issued before it is a start of the chat that ended, and its lines
 /// have just been drained.
 ///
-/// **One drain at a time**: it holds the lock on `dir` from start to end ([`keys_locked`]),
+/// **One drain at a time**: it holds the lock on the keys from start to end ([`keys_locked`]),
 /// which a second drain and a token being issued wait for, and no hook does. **That wait is
 /// bounded** ([`THE_KEYS_ARE_WAITED_FOR_AT_MOST`]): a drain that does not get the lock in it
 /// reads nothing and answers [`io::ErrorKind::TimedOut`], and every line waits, unread, for the
@@ -1441,7 +1506,7 @@ fn drain_leaving(
         keys.keys
             .retain(|held| newest.get(&held.chat) == Some(&held.id) || left.contains(&held.chat));
         if keys.keys.len() != before {
-            write_keys(dir, &keys)?;
+            write_keys(dir, &mut keys)?;
         }
         Ok(left)
     })
@@ -1651,7 +1716,7 @@ fn forget(
     keys.keys
         .retain(|held| kept(held) || not_set_aside.contains(&held.chat));
     if keys.keys.len() != before {
-        write_keys(dir, &keys)?;
+        write_keys(dir, &mut keys)?;
     }
     tidy(dir, &keys, &ended);
     // And the keys their hooks were armed with (#3822): no app holds an ended chat's.
@@ -1688,12 +1753,12 @@ fn forget(
     Ok(())
 }
 
-/// Removes, from `dir`, the folder and the file of a build before #983 of every chat `ended`
-/// names that `keys` holds no key for, each only where it is empty (#983): the folder by `rmdir`, which the
-/// system refuses for one that holds any name, and the file only when it is a plain file of no
-/// bytes. **It follows no link**: a link under a chat's name is neither a folder `rmdir` takes
-/// nor a plain file, and is left. A name that is not a chat's, written as a drain reads one, is
-/// left too.
+/// Removes, from `dir`, the folder and the file of a build before #983 of every chat `ended` names
+/// that `keys` holds no key for, each only where it is empty (#983): the folder by `rmdir`, which
+/// the system refuses for one that holds any name, and the file only when it is a plain file of no
+/// bytes. **It follows no link**: a link under a chat's name is neither a folder `rmdir` takes nor
+/// a plain file, and is left. A name that is not a chat's, written as a drain reads one, is left
+/// too.
 ///
 /// A chat with no key has ended, so a line its hooks spool after this is `no-key` wherever it
 /// lands: a hook that makes the folder again spools into the new one, and a hook that held the
@@ -1733,12 +1798,12 @@ fn tidy(dir: &Path, keys: &Keys, ended: &impl Fn(u32) -> bool) {
 
 /// Drains chat `chat`'s spool in `dir`, its file and then its folder where `stores` says it has
 /// them, and takes what was handed on into `keys`, written before a line's file is removed.
-/// Under the lock on `dir`, which its caller holds.
+/// Under the lock on the keys, which its caller holds.
 ///
-/// Answers whether it read them: `false` for a chat whose file or folder another process held
-/// past [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`] (#1419). What it did not read is left as it is,
-/// said in the log, for the next drain; what it read of the chat before that is handed on and
-/// kept as drained.
+/// Answers whether it read them: `false` for a chat whose file another process held past
+/// [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`] (#1419). What it did not read is left as it is, said in
+/// the log, for the next drain; what it read of the chat before that is handed on and kept as
+/// drained.
 fn drain_chat(
     dir: &Path,
     chat: u32,
@@ -1754,15 +1819,16 @@ fn drain_chat(
         }
     }
     if folder {
-        return drain_folder(dir, chat, keys, given, each);
+        drain_folder(dir, chat, keys, given, each)?;
     }
     Ok(true)
 }
 
-/// The lock on chat `chat`'s spool, `file` (its folder or its file, as `what` says), taken
-/// within [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`]; `None`, said in the log, once another
-/// process has held it that long.
-fn spool_locked(file: File, chat: u32, what: &str) -> io::Result<Option<crate::filelock::Held>> {
+/// The lock on `file`, chat `chat`'s spool file of a build before #983, taken within
+/// [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`]; `None`, said in the log, once another process has held
+/// it that long.
+fn older_file_locked(file: File, chat: u32) -> io::Result<Option<crate::filelock::Held>> {
+    let what = "this chat's spool file";
     match crate::filelock::lock_within(file, THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST, what) {
         Ok(held) => Ok(Some(held)),
         Err(why) if why.kind() == io::ErrorKind::TimedOut => {
@@ -1981,15 +2047,13 @@ impl<'a> Checked<'a> {
 
 /// Drains chat `chat`'s folder of lines, after its file of them gave `already`.
 ///
-/// It holds the folder's lock, which only another drain waits for: no hook takes it. It waits
-/// for it at most [`THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST`], and answers `false`, having read
-/// nothing, past that ([`drain_chat`]). It reads
-/// each file that has a line's name and checks it as it reads, hands them on, and then removes
-/// those files and every name it could not read, and no other. A `.part` file is a number a
-/// hook holds and is not read. One with no line of its name yet is said (`unfinished`), left
-/// or not; one an hour old, or dated in a time to come, is a dead hook's and is removed
-/// ([`A_PART_IS_A_DEAD_HOOKS_AFTER`]). The folder itself is not removed here: only once its
-/// chat has ended and it is empty ([`tidy`]).
+/// One drain at a time reads it, by the lock its caller holds ([`keys_locked`]): the folder itself
+/// is not locked. It reads each file that has a line's name and checks it as it reads, hands them
+/// on, and then removes those files and every name it could not read, and no other. A `.part` file
+/// is a number a hook holds and is not read. One with no line of its name yet is said
+/// (`unfinished`), left or not; one an hour old, or dated in a time to come, is a dead hook's and
+/// is removed ([`A_PART_IS_A_DEAD_HOOKS_AFTER`]). The folder itself is not removed here: only once
+/// its chat has ended and it is empty ([`tidy`]).
 ///
 /// What it handed on is taken into `keys` and written after the lines are handed on and before
 /// their files are removed ([`drain`] says why in that order).
@@ -1999,26 +2063,21 @@ fn drain_folder(
     keys: &mut Keys,
     already: Given,
     each: &mut dyn FnMut(Drained) -> io::Result<()>,
-) -> io::Result<bool> {
+) -> io::Result<()> {
     // A spool path that does not open as a folder (a file, a link, live or dangling, a pipe)
     // holds no line to read, and must not stop the drain of every chat after it: it is
     // reported as one unreadable line, and left for its owner to look at.
     let folder = match Folder::open(dir, chat) {
         Ok(folder) => folder,
-        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(true),
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(_) => {
             each(Drained::Rejected {
                 chat,
                 seq: None,
                 why: Why::Unreadable,
             })?;
-            return Ok(true);
+            return Ok(());
         }
-    };
-    let Some(_one_drain_at_a_time) =
-        spool_locked(folder.held.try_clone()?, chat, "this chat's spool folder")?
-    else {
-        return Ok(false);
     };
 
     let names = folder.names(usize::MAX)?;
@@ -2081,8 +2140,7 @@ fn drain_folder(
     for name in unread {
         let _ = folder.remove(&**name);
     }
-    folder.sync()?;
-    Ok(true)
+    folder.sync()
 }
 
 /// Drains chat `chat`'s file of lines, the spool of a build before #983: read under the file's
@@ -2118,7 +2176,7 @@ fn drain_file(
             return Ok(Some(Given::new()));
         }
     };
-    let Some(file) = spool_locked(file, chat, "this chat's spool file")? else {
+    let Some(file) = older_file_locked(file, chat)? else {
         return Ok(None);
     };
     let mut bytes = Vec::new();

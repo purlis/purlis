@@ -333,8 +333,8 @@ fn a_hook_spools_while_another_process_holds_the_chats_spool() {
     let spool = dir.path().join(".charter/app").join(DIR);
     let token = issued(&spool, 4);
     append(&spool, 4, &token, &call(4, "a")).expect("the first line is spooled");
-    // The lock a drain holds on the folder while it reads and hands on, for as long as it
-    // takes. A second open is a second holder to flock, as another process is.
+    // The lock an older build's drain holds on the folder while it reads and hands on, for as
+    // long as it takes. A second open is a second holder to flock, as another process is.
     let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
     holder.lock().expect("the holder takes the lock");
 
@@ -1085,10 +1085,11 @@ fn a_spool_that_is_not_what_it_should_be_is_reported_and_the_drain_reads_the_oth
 
 /// How many hooks are inside [`on_a_slow_disk`]'s disk now.
 ///
-/// **One caller only**: [`sixteen_hooks_spooling_two_thousand_lines_for_one_chat_on_a_slow_disk_lose_none`].
-/// `cargo test` runs a binary's tests on threads of one process, so a second test on this disk
-/// would add its own hooks to the count, and two tests' hooks overlapping would hide one test's
-/// hooks queuing behind each other.
+/// **One caller only**:
+/// [`sixteen_hooks_spooling_two_thousand_lines_for_one_chat_on_a_slow_disk_lose_none`]. `cargo
+/// test` runs a binary's tests on threads of one process, so a second test on this disk would add
+/// its own hooks to the count, and two tests' hooks overlapping would hide one test's hooks queuing
+/// behind each other.
 static ON_THE_SLOW_DISK_NOW: std::sync::atomic::AtomicUsize =
     std::sync::atomic::AtomicUsize::new(0);
 
@@ -1890,12 +1891,101 @@ fn a_hook_that_took_a_number_a_drain_had_already_handed_on_lets_it_go_and_takes_
     assert_eq!(asked.get(), 2, "once per number it took, and never before");
 }
 
-/// The lock on the spool directory, as another process holding it would: a second open is a
+/// The lock on the spool's keys, as another process holding it would: a second open is a
 /// second holder to flock.
-fn holding_the_keys(spool: &Path) -> File {
-    let holder = File::open(spool).expect("the spool opens");
+fn holding_the_keys(spool: &Path) -> crate::filelock::Held {
+    crate::filelock::beside(&spool.join(KEYS), Duration::ZERO, "the keys").expect("it is free")
+}
+
+/// The lock an older build takes, on the spool directory itself.
+fn holding_the_folder(folder: &Path) -> File {
+    let holder = File::open(folder).expect("the folder opens");
     holder.lock().expect("the holder takes the lock");
     holder
+}
+
+/// A lock on the spool's folder, or on a chat's folder in it, keeps nothing from the app: a token's
+/// key is recorded, a running chat is drained, one that ends is ended, and the drain at an open
+/// finishes.
+#[test]
+fn a_lock_on_a_folder_of_the_spool_holds_up_no_key_no_drain_and_no_chats_end() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let four = issued(&spool, 4);
+    append(&spool, 4, &four, &call(4, "a")).expect("spooled");
+    let _spool = holding_the_folder(&spool);
+    let _chat = holding_the_folder(&folder_for(&spool, 4));
+
+    let token = ChatToken("a token issued meanwhile".to_owned());
+    remember(&spool, 5, &token).expect("its key is recorded");
+    assert_eq!(tools(&drained_running(&spool, 4)), [(4, 1, "a".to_owned())]);
+    append(&spool, 4, &four, &call(4, "b")).expect("spooled");
+    let mut items = Vec::new();
+    end_chat(&spool, 4, &mut |item| {
+        items.push(item);
+        Ok(())
+    })
+    .expect("the chat ends");
+    assert_eq!(tools(&items), [(4, 2, "b".to_owned())]);
+    assert_eq!(kept(&spool), [(5, SpoolKey::of(&token).id())]);
+    drain_at_open(&spool, &[5], &mut |_| Ok(())).expect("the drain at an open");
+}
+
+/// An older build is still kept out where the folder's lock is free: it is held while the keys are.
+#[test]
+fn the_folders_lock_is_held_with_the_keys_where_it_is_free() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let _token = issued(&spool, 4);
+    let folder = File::open(&spool).expect("the spool opens");
+    keys_locked(&spool, || {
+        assert!(matches!(
+            folder.try_lock(),
+            Err(std::fs::TryLockError::WouldBlock)
+        ));
+        Ok(())
+    })
+    .expect("the keys are free");
+    folder.try_lock().expect("let go of with the keys");
+}
+
+/// What another build writes to `keys.json` between this one's read and its write is kept: a key it
+/// added, and the higher of the two floors, whichever wrote last. A key dropped here stays dropped.
+#[test]
+fn a_write_of_the_keys_keeps_what_another_build_wrote_since_they_were_read() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let spool = dir.path().join(".charter/app").join(DIR);
+    let four = SpoolKey::of(&issued(&spool, 4)).id();
+    let _five = issued(&spool, 5);
+    let mut ours = read_keys(&spool).expect("the keys");
+
+    let mut theirs = read_keys(&spool).expect("the keys");
+    let added = SpoolKey::of(&ChatToken("another build's".to_owned()));
+    theirs.keys[0].messages = 9;
+    theirs.keys[0].drained = 6;
+    theirs.keys[0].missing = vec![(2, 3)];
+    theirs.keys.push(KeptKey {
+        id: added.id(),
+        chat: 6,
+        ..theirs.keys[1].clone()
+    });
+    write_keys(&spool, &mut theirs).expect("the other build's write");
+
+    ours.keys[0].messages = 7;
+    ours.keys[0].drained = 4;
+    ours.keys[0].missing = vec![(3, 3)];
+    ours.keys.retain(|held| held.chat != 5);
+    write_keys(&spool, &mut ours).expect("this build's write");
+
+    assert_eq!(kept(&spool), [(4, four), (6, added.id())]);
+    let now = read_keys(&spool).expect("the keys");
+    assert_eq!(now.keys[0].messages, 9);
+    assert_eq!(now.keys[0].drained, 6);
+    assert_eq!(
+        now.keys[0].missing,
+        [(3, 3)],
+        "the only one neither handed on"
+    );
 }
 
 /// #1426: issuing a token waits for the spool's keys only so long. The token's key is then not
@@ -2095,20 +2185,22 @@ fn a_drain_the_spools_lock_kept_out_reads_nothing_and_the_next_one_drains_it_all
     assert_eq!(tools(&drained(&spool)), [(4, 1, "a".to_owned())]);
 }
 
-/// #1419: the drain waits for one chat's spool only so long. That chat is left as it is, every
-/// key it has kept, and the other chats are drained; once it is let go of, the next drain hands
-/// on its lines, the ones under the key it was issued first too.
+/// #1419: the drain waits for one chat's spool file, which a build before #983 wrote, only so
+/// long. That chat is left as it is, its folder and every key it has too, and the other chats are
+/// drained; once the file is let go of, the next drain hands on all its lines.
 #[test]
-fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_drained() {
+fn a_chats_older_file_another_process_holds_is_left_with_its_keys_and_the_rest_are_drained() {
     let dir = tempfile::tempdir().expect("a directory");
     let spool = dir.path().join(".charter/app").join(DIR);
     let first = issued(&spool, 4);
-    append(&spool, 4, &first, &call(4, "first-start")).expect("spooled");
     let again = issued(&spool, 4);
-    append(&spool, 4, &again, &call(4, "second-start")).expect("spooled");
     let other = issued(&spool, 5);
+    as_a_build_before_wrote_its_keys(&spool);
+    let old = file_for(&spool, 4);
+    std::fs::write(&old, a_spool_line(4, &first, 1, "first-start")).expect("the old spool");
+    append(&spool, 4, &again, &call(4, "second-start")).expect("spooled");
     append(&spool, 5, &other, &call(5, "other")).expect("spooled");
-    let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
+    let holder = File::open(&old).expect("the file opens");
     holder.lock().expect("the holder takes the lock");
 
     let mut items = Vec::new();
@@ -2126,14 +2218,13 @@ fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_dr
             && waited < THE_DRAIN_WAITS_FOR_A_SPOOL_AT_MOST + Duration::from_secs(3),
         "waited {waited:?}"
     );
-    assert_eq!(names(&spool, 4).len(), 2, "chat 4's lines are left");
     assert_eq!(
-        keys_of(&spool)["keys"]
-            .as_array()
-            .expect("keys")
-            .iter()
-            .filter(|held| held["chat"] == 4)
-            .count(),
+        names(&spool, 4).len(),
+        1,
+        "the line in chat 4's folder is left"
+    );
+    assert_eq!(
+        kept(&spool).iter().filter(|(chat, _)| *chat == 4).count(),
         2,
         "chat 4 keeps both its keys"
     );
@@ -2148,18 +2239,20 @@ fn a_chats_spool_another_process_holds_is_left_with_its_keys_and_the_rest_are_dr
     );
 }
 
-/// #1419: a chat's end waits for its spool only so long, and then keeps its keys, as an end
-/// whose lines could not be recorded does.
+/// #1419: a chat's end waits for its older spool file only so long, and then keeps its keys, as an
+/// end whose lines could not be recorded does.
 #[test]
-fn a_chat_whose_spool_is_held_as_it_ends_keeps_its_keys_for_the_next_drain() {
+fn a_chat_whose_older_file_is_held_as_it_ends_keeps_its_keys_for_the_next_drain() {
     let dir = tempfile::tempdir().expect("a directory");
     let spool = dir.path().join(".charter/app").join(DIR);
     let token = issued(&spool, 4);
-    append(&spool, 4, &token, &call(4, "a")).expect("spooled");
-    let holder = File::open(folder_for(&spool, 4)).expect("the folder opens");
+    as_a_build_before_wrote_its_keys(&spool);
+    let old = file_for(&spool, 4);
+    std::fs::write(&old, a_spool_line(4, &token, 1, "a")).expect("the old spool");
+    let holder = File::open(&old).expect("the file opens");
     holder.lock().expect("the holder takes the lock");
 
-    let refused = end_chat(&spool, 4, &mut |_| Ok(())).expect_err("its spool is held");
+    let refused = end_chat(&spool, 4, &mut |_| Ok(())).expect_err("its file is held");
 
     assert_eq!(refused.kind(), io::ErrorKind::TimedOut, "{refused}");
     drop(holder);
