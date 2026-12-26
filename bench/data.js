@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798311682056,
+  "lastUpdate": 1798313139218,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88242,6 +88242,48 @@ window.BENCHMARK_DATA = {
             "value": 102.122029,
             "unit": "ms",
             "extra": "median of 5 runs: 101.300, 101.683, 102.122, 102.156, 102.686 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "53f5a778808601d5a469695ec284edb04385deb5",
+          "message": "Scale report: make the missing label, and say what was not measured (#10587) (#10597)\n\n* Scale report: make the missing label, and say what was not measured (#10587)\n\nA 404 on the scale-regression label threw instead of creating it, because the\nlookup's null default read as no default. A budget that was not measured is now\nnamed in the summary, chat events nobody measured are shown as not measured, and\na later miss rewrites the issue without a comment a night.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASADJ6C8S16T6001NKHXGC3\nPurlis-Persona: steward\n\n* Scale report: the reopen test asks for closed issues as GitHub does (#10587)\n\nReview fixes: the test's GitHub lists only what the lookup asks for, so losing\nstate=all fails the reopen test, and a helper and a comment say what they mean.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASADJ6C8S16T6001NKHXGC3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T18:36:13Z",
+          "tree_id": "72f1cdc41bb28db717037f41bdd2f27e47f724c1",
+          "url": "https://github.com/purlis/purlis/commit/53f5a778808601d5a469695ec284edb04385deb5"
+        },
+        "date": 1798313117753,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5864469999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.573, 0.580, 0.586, 0.593, 0.598 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3060585,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.242, 16.288, 16.306, 16.315, 16.376 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.30848800000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.634, 101.793, 102.308, 102.696, 102.723 ms"
           }
         ]
       }
