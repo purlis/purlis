@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798326192601,
+  "lastUpdate": 1798326458972,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88536,6 +88536,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1191025,
             "unit": "ms",
             "extra": "median of 5 runs: 100.698, 101.985, 102.119, 102.646, 102.886 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5821a3580e062fa689e79884c7a56645c6eccbda",
+          "message": "A phone's masked text survives an app restart (#10390) (#10586)\n\n* Design: what a phone's masks know outlives an app restart (#10390)\n\nAn amendment to ADR 0138 and the store's entry in the plane format: what\nis kept, under which key, how it is written, how long it lives, and what\na phone is not shown where something is unknown.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAR1GZG6Q1SYX2SX4DB9TPS3\nPurlis-Persona: steward\n\n* Tests: a phone's masked text survives an app restart (red)\n\nThe store's tests, with the store not yet writing its file, saying that something is unknown, or held from a chat's sandbox, so each fails on what it is about (#10390).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAR1GZG6Q1SYX2SX4DB9TPS3\nPurlis-Persona: steward\n\n* A phone's masked text survives an app restart (#10390)\n\nThe app keeps the digests its masks know in one file on this machine, sealed under a key from the system keyring, and reads it as it starts. Where it cannot, a phone reads only the conversation of a chat begun before that.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAR1GZG6Q1SYX2SX4DB9TPS3\nPurlis-Persona: steward\n\n* Tests: a resumed chat is from when the chat it resumed began (red)\n\nA Resume opens the old conversation in a chat with an id of its own, so its own id says nothing of when what it shows was drawn (#10390).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR1GZG6Q1SYX2SX4DB9TPS3\nPurlis-Persona: steward\n\n* A resumed chat is from when the chat it resumed began (#10390)\n\nAnd the test that looks for a value's parts in the file no longer looks for a word the file's own fields hold.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAR1GZG6Q1SYX2SX4DB9TPS3\nPurlis-Persona: steward\n\n* Tests: what the masks know, kept whole across restarts (red)\n\nThe tests of #10390's next step, with what the app did so far behind the names\nthey use, so each fails on what it asserts:\n\n- what a chat open at the restart told stays, however many chats close after it\n- an ask of a chat from before what is known is a mask, and allowed in the window\n- a chat resumed from a resumed chat is from when the first began, and one whose\n  beginning cannot be told shows its conversation alone\n- what a removed vault held is masked after a restart\n- a value learned stays marked until a write that holds it has landed\n- a file that is not the last one written is taken as empty\n- no file is kept where the keyring does not hold an item to the app\n- a write waits a second after the last one, and a full file has about 11 MB\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Tests: the stubbed bounds compile without warnings (red)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* What the masks know is kept whole across restarts\n\nThe values a chat still open told stay however many chats close after it,\na removed vault's values stay until the bounds age them out, and what was\nlearned but not yet written is marked. An ask of a chat from before what is\nknown is a mask, and a resumed chat counts from when its conversation began.\nThe file is written on macOS alone, at most once a second, within a bound,\nand only the last one written is read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Docs: what a start that finds the mark does, in one line\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Docs: the tier of the remembered values, with marks the tier test reads\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Docs: a backup may carry the remembered values, as their tier says\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Tests: each closed chat has a number of its own\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAREA436BESGD09DBKK4B3TT\nPurlis-Persona: steward\n\n* Tests: the last details of what the masks keep across restarts (red)\n\nThe new tests are written against the behaviour as it was, so each is seen to fail for what it describes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* What the masks keep across restarts: the last details\n\n- The keyring's item is proven the app's as it is read, names the epoch by a digest the app makes, and is changed in its place.\n- A chat taken back at a start is from before it, whatever time its id has.\n- The mark of something unwritten is synced to the disk, with its folder, before a value counts as learned.\n- The file's bound holds while it is read.\n- The line a list shows of a chat from before follows the rule of its conversation.\n- The keyring is asked only where the epoch changes, and a large file is written less often.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* Tests: the item moves on with the mark, what was heard comes with its words, and a chat is known by its beginning (red)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* What the masks keep across restarts: the item moves on with the mark, and a chat is known by its beginning\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* Tests: a file is not taken where the keyring did not take the next epoch, and a text is masked as it is asked (red)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* What the masks keep across restarts: no file is left where the keyring did not take the next epoch, and masks do not wait for it\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* Tests: a file that stayed where the keyring took no epoch is not taken (red)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n* What the masks keep across restarts: a file that is to go is removed after a failed write too, and that is tried until it is gone\n\nWhere the keyring did not take the next epoch, a write that fails once its\nfile is there removes that file as well. A file that cannot be removed stays\nmarked, and is tried again as the next value is learned and with each write.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS81Y2CVMZBP33VTD6RV0K2\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T21:31:04Z",
+          "tree_id": "1672098abbe7f260b361ee52f336ec1d2e2d15ac",
+          "url": "https://github.com/purlis/purlis/commit/5821a3580e062fa689e79884c7a56645c6eccbda"
+        },
+        "date": 1798326434461,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5599665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.554, 0.560, 0.572, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.213304,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.193, 16.202, 16.213, 16.266, 16.307 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.35394149999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.796, 100.029, 102.354, 102.368, 105.168 ms"
           }
         ]
       }
