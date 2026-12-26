@@ -132,6 +132,7 @@ impl super::Listener for BindsNothing {
             socket: dir.join("nothing.sock"),
             egress_url: "http://127.0.0.1:9/".to_owned(),
             ca: dir.join("ca.pem"),
+            ca_pem: "PEM".to_owned(),
             door: std::net::SocketAddr::from(([127, 0, 0, 1], 9)),
             handoff: purlis_core::sandbox::egress::handoff::Secret::random()?,
             hosts: proxy.terminable_hosts(&purlis_core::forge::proxy::ChatId::new(run)),

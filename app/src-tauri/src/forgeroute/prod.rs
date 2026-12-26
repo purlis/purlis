@@ -121,6 +121,7 @@ fn open_route(
         socket: route.socket.clone(),
         egress_url: format!("http://{}", route.door),
         ca: route.ca_cert.clone(),
+        ca_pem: route.ca_pem.clone(),
         door: route.door,
         handoff,
         hosts: route.hosts.clone(),
