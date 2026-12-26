@@ -18984,7 +18984,16 @@ export type SlowMoment =
  *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
  *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
  */
-{ kind: "work_start"; ms: number; at: number | null };
+{ kind: "work_start"; ms: number; at: number | null } | 
+/**
+ *  `keys` keys typed into chats in the window labelled `window` from `since` to `at`, the
+ *  slowest `ms` from the key to the frame its echo was drawn in, `streaming` of them typed
+ *  while their chat was already being written to: written while *Time typing* is on, times
+ *  and counts alone. `hops`: each step of the way, to which the core adds its own as it
+ *  writes the line. The rest is what the window's thread did while the slowest key waited,
+ *  as a stall says of its frame.
+ */
+{ kind: "typing"; ms: number; at: number | null; since: number | null; window: string; keys: number; streaming: number; hops: TypingHop[]; hot: number; front: string | null; opening: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -20422,6 +20431,17 @@ undo: string[] | null };
 export type TurnPick = {
 	chat: string,
 	number: number,
+};
+
+/**
+ *  How long `n` keys took over the step `name` of the way to the screen: the median and 99th
+ *  percentile.
+ */
+export type TypingHop = {
+	name: string,
+	n: number,
+	p50_ms: number,
+	p99_ms: number,
 };
 
 /**  A clone the person trusted that is not confirmed with the forge, so no chat's route serves it. */

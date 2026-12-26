@@ -10023,6 +10023,40 @@ fn a_screen_is_kept_on_this_setup(held: &Held, session: u32, id: &str) {
 const FOCUS_IN: &[u8] = b"\x1b[I";
 
 #[test]
+fn a_key_typed_is_timed_in_the_command_its_lane_and_the_host_and_the_terminals_answer_is_not() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let keys = purlis_core::slowlog::keys::KeySpans::reading(|| 1);
+    let listening = tracing_subscriber::registry().with(keys.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_operator_input(session, FOCUS_IN.to_vec());
+        held.queue_operator_input(session, b"a".to_vec());
+    });
+    assert!(
+        becomes(|| host.typed(session) == [FOCUS_IN.to_vec(), b"a".to_vec()]),
+        "{:?}",
+        host.typed(session)
+    );
+
+    assert!(becomes(|| !keys.since(0).is_empty()), "no key was timed");
+
+    let hops: Vec<(String, u32)> = keys
+        .since(0)
+        .into_iter()
+        .map(|hop| (hop.name, hop.n))
+        .collect();
+    assert_eq!(
+        hops,
+        [
+            ("core entry".to_owned(), 1),
+            ("core lane".to_owned(), 1),
+            ("core host".to_owned(), 1),
+        ]
+    );
+}
+
+#[test]
 fn a_prompt_typed_before_the_intent_leaves_the_chat_hot_and_reaches_its_program() {
     // SC-4d (#7633): a key the pane sends while the act takes the screen aborts the act, and
     // the key reaches the program that is still there, once.

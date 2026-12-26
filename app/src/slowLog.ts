@@ -109,17 +109,29 @@ export const TOP = 5;
 /** What one region's renders added up to over a frame: its whole time, its own and its commits. */
 type Region = { ms: number; own: number; commits: number };
 
-/** What the window's thread did since the last frame, each by name. */
-const sinceLastFrame = {
+/** What the window's thread did over a while, each by name, and what the terminals took to parse
+ *  what they were written, in ms. */
+const nothingDone = () => ({
   react: new Map<string, Region>(),
   events: new Map<string, number>(),
   listeners: new Map<string, number>(),
   answers: new Map<string, number>(),
   marks: new Map<string, number>(),
-};
+  terminalMs: 0,
+});
 
-function add(tally: Map<string, number>, name: string, by: number): void {
-  tally.set(name, (tally.get(name) ?? 0) + by);
+type Did = ReturnType<typeof nothingDone>;
+
+/** What the window's thread did since the last frame. */
+let sinceLastFrame = nothingDone();
+
+/** Each tally the window's thread is counted into: the frame's, and one for each
+ *  {@link causes} asked for and not yet read. */
+const counting = new Set<Did>([sinceLastFrame]);
+
+/** `name` happened `by` times more, of kind `what`. */
+function add(what: "events" | "listeners" | "answers" | "marks", name: string, by: number): void {
+  for (const did of counting) did[what].set(name, (did[what].get(name) ?? 0) + by);
 }
 
 /** The {@link TOP} largest of `tally`, largest first, each rounded to a whole number. */
@@ -130,15 +142,13 @@ function top(tally: Map<string, number>): { name: string; n: number }[] {
     .map(([name, n]) => ({ name, n: Math.round(n) }));
 }
 
-/** What the terminals took to parse what they were written since the last frame, in ms. */
-let terminalMs = 0;
-
 /** How many frames have been drawn: a terminal's start is kept only for the frame it is in. */
 let framesDrawn = 0;
 
 function startFrameAgain(): void {
-  for (const tally of Object.values(sinceLastFrame)) tally.clear();
-  terminalMs = 0;
+  counting.delete(sinceLastFrame);
+  sinceLastFrame = nothingDone();
+  counting.add(sinceLastFrame);
   // A frame was drawn since: what a terminal parses next is never timed from before it, with
   // the drawing between.
   framesDrawn += 1;
@@ -210,7 +220,7 @@ export function timedTerminalWrites(write: Write): Write {
       if (start !== undefined) {
         const begun = Math.max(start, namedWorkAt);
         const now = performance.now();
-        if (now > begun) terminalMs += now - begun;
+        if (now > begun) for (const did of counting) did.terminalMs += now - begun;
       }
       parsed?.();
       from = { at: performance.now(), frame: framesDrawn };
@@ -219,11 +229,11 @@ export function timedTerminalWrites(write: Write): Write {
   };
 }
 
-function region(name: string): Region {
-  let one = sinceLastFrame.react.get(name);
+function region(did: Did, name: string): Region {
+  let one = did.react.get(name);
   if (one === undefined) {
     one = { ms: 0, own: 0, commits: 0 };
-    sinceLastFrame.react.set(name, one);
+    did.react.set(name, one);
   }
   return one;
 }
@@ -239,11 +249,13 @@ const InRegion = createContext<string | undefined>(undefined);
  */
 function committed(id: string, parent: string | undefined, took: number): void {
   namedWork();
-  const one = region(id);
-  one.ms += took;
-  one.own += took;
-  one.commits += 1;
-  if (parent !== undefined) region(parent).own -= took;
+  for (const did of counting) {
+    const one = region(did, id);
+    one.ms += took;
+    one.own += took;
+    one.commits += 1;
+    if (parent !== undefined) region(did, parent).own -= took;
+  }
 }
 
 /**
@@ -264,10 +276,10 @@ export function Measured({ id, children }: { id: string; children?: ReactNode })
   );
 }
 
-/** The regions rendered since the last frame, by their own time, the most first, and what they
- *  took all told. */
-function rendered(): { render_ms: number; react: SlowStall["react"] } {
-  const all = [...sinceLastFrame.react].map(([name, { ms, own, commits }]) => ({
+/** The regions rendered in `did`, by their own time, the most first, and what they took all
+ *  told. */
+function rendered(did: Did): { render_ms: number; react: SlowStall["react"] } {
+  const all = [...did.react].map(([name, { ms, own, commits }]) => ({
     name,
     ms,
     own: Math.max(own, 0),
@@ -289,14 +301,55 @@ function rendered(): { render_ms: number; react: SlowStall["react"] } {
 
 type SlowStall = Extract<SlowMoment, { kind: "stall" }>;
 
+/** What a slow moment says was going on in the window: how many chats were hot, the tab in front,
+ *  whether a view was opening, and what the window's thread did. */
+export type Causes = Pick<
+  SlowStall,
+  | "hot"
+  | "front"
+  | "opening"
+  | "render_ms"
+  | "react"
+  | "terminal_ms"
+  | "events"
+  | "listeners"
+  | "answers"
+  | "marks"
+>;
+
+function causesIn(did: Did): Causes {
+  return {
+    hot: hotChats(),
+    front: front?.name ?? null,
+    opening: opening > 0,
+    ...rendered(did),
+    terminal_ms: Math.round(did.terminalMs),
+    events: top(did.events),
+    listeners: top(did.listeners),
+    answers: top(did.answers),
+    marks: top(did.marks),
+  };
+}
+
+/** **What the window's thread does from now until the answer is called**, however many frames that
+ *  is: what a slow key's line says beside its times (`typingTimes.ts`). */
+export function causes(): () => Causes {
+  const did = nothingDone();
+  counting.add(did);
+  return () => {
+    counting.delete(did);
+    return causesIn(did);
+  };
+}
+
 /**
  * The window handled one of the core's events, `name`, with one call: counted as an event and
  * as a listener's call, for the frame it is handled in. What a terminal's piece of output is.
  */
 export function eventHandled(name: string): void {
   namedWork();
-  add(sinceLastFrame.events, name, 1);
-  add(sinceLastFrame.listeners, name, 1);
+  add("events", name, 1);
+  add("listeners", name, 1);
 }
 
 /** The events whose listeners were called in the task running now, by name. */
@@ -311,17 +364,17 @@ const heardThisTask = new Set<string>();
  */
 export function listenerCalled(name: string): void {
   namedWork();
-  add(sinceLastFrame.listeners, name, 1);
+  add("listeners", name, 1);
   if (heardThisTask.has(name)) return;
   if (heardThisTask.size === 0) queueMicrotask(() => heardThisTask.clear());
   heardThisTask.add(name);
-  add(sinceLastFrame.events, name, 1);
+  add("events", name, 1);
 }
 
 /** Something that costs a frame happened, `name` (a chat's pane mounted, a tab switched):
  *  counted for the frame it happens in. */
 export function marked(name: string): void {
-  add(sinceLastFrame.marks, name, 1);
+  add("marks", name, 1);
 }
 
 /** Marks `name` as the component is mounted, in the frame it is first drawn in: a chat's pane. */
@@ -365,7 +418,7 @@ function write(moment: SlowMoment): void {
 /** `command` took `ms` to answer: written down when that is {@link SLOW_MS} or longer. */
 export function answered(command: string, ms: number, askedAt: number): void {
   namedWork();
-  add(sinceLastFrame.answers, command, 1);
+  add("answers", command, 1);
   if (ms < SLOW_MS) return;
   write({ kind: "answer", command, ms: Math.round(ms), at: askedAt, hot: hotChats() });
 }
@@ -460,16 +513,8 @@ export function watchForStalls(
           ms: Math.round(time - last),
           at,
           window: label,
-          hot: hotChats(),
-          front: front?.name ?? null,
-          opening: opening > 0,
           dark: unanswered < STALL_MS,
-          ...rendered(),
-          terminal_ms: Math.round(terminalMs),
-          events: top(sinceLastFrame.events),
-          listeners: top(sinceLastFrame.listeners),
-          answers: top(sinceLastFrame.answers),
-          marks: top(sinceLastFrame.marks),
+          ...causesIn(sinceLastFrame),
         });
       }
       last = time;

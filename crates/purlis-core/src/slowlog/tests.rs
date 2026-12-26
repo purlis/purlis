@@ -362,6 +362,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
         held(from(Kind::CoreCommand) - 1),
         opening(from(Kind::Opening) - 1),
         span(from(Kind::AnswerSpan) - 101),
+        typing(from(Kind::Typing) - 1),
     ];
     let at = [
         answer(from(Kind::Answer)),
@@ -381,6 +382,7 @@ fn a_moment_under_its_kinds_threshold_is_not_written_and_one_at_it_is() {
             commands: vec![],
         },
         work_start(0),
+        typing(from(Kind::Typing)),
     ];
 
     for slow in under.iter().chain(&at) {
@@ -407,6 +409,8 @@ fn the_thresholds_are_the_ones_each_writer_held_to_before_they_were_the_logs() {
     assert_eq!(from(Kind::AnswerSummary), 0);
     // Written whatever its time: a median of the slow ones alone is not the bar's.
     assert_eq!(from(Kind::WorkStart), 0);
+    // Twice L1's 50 ms, key to screen (`app/src/typingTimes.ts`).
+    assert_eq!(from(Kind::Typing), 100);
 }
 
 /// **Stall and answer rows keep at least the 2.3 h they covered on 2026-11-27** (#7891). Then
@@ -624,6 +628,51 @@ fn a_work_start_is_one_json_line_with_how_long_when_and_the_release_and_nothing_
     assert_eq!(recent_in(&file), vec![work_start(42_000)]);
 }
 
+fn typing(ms: u32) -> Slow {
+    Slow::Typing {
+        ms,
+        at: 1_793_000_000_000,
+        since: 1_792_999_990_000,
+        window: "main".into(),
+        keys: 12,
+        streaming: 3,
+        hops: vec![Hop {
+            name: "echo".into(),
+            n: 12,
+            p50_ms: 20,
+            p99_ms: 310,
+        }],
+        hot: 4,
+        front: Some("steward 3".into()),
+        opening: false,
+        render_ms: 90,
+        terminal_ms: 2,
+        react: vec![],
+        events: vec![],
+        listeners: vec![],
+        answers: vec![],
+        marks: vec![],
+    }
+}
+
+#[test]
+fn a_typing_line_holds_times_and_counts_and_nothing_that_was_typed() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join(FILE);
+
+    record_in(&file, &typing(310)).unwrap();
+
+    assert_eq!(
+        std::fs::read_to_string(&file).unwrap(),
+        "{\"kind\":\"typing\",\"ms\":310,\"at\":1793000000000,\"since\":1792999990000,\
+         \"window\":\"main\",\"keys\":12,\"streaming\":3,\"hops\":[{\"name\":\"echo\",\"n\":12,\
+         \"p50_ms\":20,\"p99_ms\":310}],\"hot\":4,\"front\":\"steward 3\",\"opening\":false,\
+         \"render_ms\":90,\"terminal_ms\":2,\"react\":[],\"events\":[],\"listeners\":[],\
+         \"answers\":[],\"marks\":[]}\n"
+    );
+    assert_eq!(recent_in(&file), vec![typing(310)]);
+}
+
 #[test]
 fn a_visibility_line_written_before_it_named_its_window_reads_back_with_none() {
     let dir = tempfile::tempdir().unwrap();
@@ -678,13 +727,14 @@ fn each_kinds_name_is_the_tag_its_line_is_written_with() {
             commands: vec![],
         },
         work_start(1),
+        typing(100),
     ];
     let mut seen = std::collections::HashSet::new();
     for slow in &one_of_each {
         assert_eq!(kind_of(&line(slow)), Some(slow.kind()), "{}", line(slow));
         seen.insert(slow.kind());
     }
-    // Each of the nine kinds, once.
+    // Each of the ten kinds, once.
     assert_eq!(seen.len(), one_of_each.len());
 }
 

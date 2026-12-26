@@ -8,6 +8,7 @@ import type { Channel } from "@tauri-apps/api/core";
 import type { Terminal } from "@xterm/xterm";
 import { SessionPane } from "./SessionPane";
 import { letGoOfKeptTerminals } from "./keptTerminals";
+import { timeTyping } from "./typingTimes";
 
 /**
  * **One terminal write per pane per frame** (#4732): a long harness message arrives as many
@@ -61,6 +62,8 @@ const frame = () =>
 /** The view's output channel, as the pane handed it to the core. */
 let output: Channel<ArrayBuffer> | undefined;
 let index = 0;
+/** What the pane had written to the slow log. */
+let recorded: unknown[] = [];
 /**
  * One chunk from the core, delivered as Tauri delivers a channel's raw body: an `ArrayBuffer`
  * of the bytes the program wrote (#4745). Text is written as its UTF-8.
@@ -79,6 +82,7 @@ beforeEach(() => {
   made.length = 0;
   output = undefined;
   index = 0;
+  recorded = [];
   queued = new Map();
   vi.stubGlobal("requestAnimationFrame", (then: FrameRequestCallback) => {
     nextId += 1;
@@ -91,6 +95,7 @@ beforeEach(() => {
       output = (args as { output: Channel<ArrayBuffer> }).output;
       return { view: 1, columns: 80, rows: 24, scrollback: 5000, newline: null };
     }
+    if (cmd === "record_slow") recorded.push((args as { moment: unknown }).moment);
     return null;
   });
 });
@@ -113,6 +118,37 @@ async function openPane() {
   const writes = vi.spyOn(made[0], "write");
   return { ...shown, writes };
 }
+
+describe("a key typed while typing is timed (`typingTimes.ts`)", () => {
+  afterEach(() => timeTyping(false));
+
+  it("is timed from the terminal to the frame its echo is drawn in", async () => {
+    const { writes } = await openPane();
+    // Its clock: xterm's parse is a timer's, so nothing else is held still.
+    let now = performance.now();
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now);
+    timeTyping(true);
+
+    act(() => made[0].input("q"));
+    now += 150;
+    await send("q");
+    now += 20;
+    frame();
+    await waitFor(() => expect(made[0].buffer.active.cursorX).toBe(1));
+    now += 5;
+    frame();
+    clock.mockRestore();
+
+    expect(writes).toHaveBeenCalled();
+    expect(recorded).toEqual([expect.objectContaining({ kind: "typing", keys: 1, ms: 175 })]);
+    expect(recorded[0]).toHaveProperty("hops", [
+      { name: "echo", n: 1, p50_ms: 150, p99_ms: 150 },
+      { name: "parse", n: 1, p50_ms: 20, p99_ms: 20 },
+      { name: "frame", n: 1, p50_ms: 5, p99_ms: 5 },
+      { name: "all", n: 1, p50_ms: 175, p99_ms: 175 },
+    ]);
+  });
+});
 
 describe("a chat's output reaching its terminal (#4732)", () => {
   it("writes the chunks that arrive within one frame as one write, in order", async () => {

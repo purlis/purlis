@@ -20,6 +20,10 @@
 //!   the core received it. An answer's `at` (asked) beside its command's `at` (received) is its
 //!   time in line; its `ms` here is its work there.
 //!
+//! And, only while Settings › You › Diagnostics' *Time typing* is on, **typing**
+//! (`app/src/typingTimes.ts`): the keys typed since the last such line, where one took 100 ms or
+//! longer to be echoed on the screen, with the median and 99th percentile of each step on the way.
+//!
 //! And the core's answers, read from their spans ([`answers`], FS-M1a): each answer that took
 //! 200 ms or longer, and an hourly summary of every answer by command.
 //!
@@ -71,6 +75,7 @@ pub enum Kind {
     AnswerSpan,
     AnswerSummary,
     WorkStart,
+    Typing,
 }
 
 /// What the log keeps of one [`Kind`]: a moment of it that took `from_ms` milliseconds or longer,
@@ -104,6 +109,8 @@ impl Kind {
             Kind::AnswerSummary => (0, 200),
             // Every one, or the median would be of the slow ones alone: over a release's worth.
             Kind::WorkStart => (0, 1_000),
+            // Twice the spec's L1 (key to screen, 50 ms): a key the person feels.
+            Kind::Typing => (100, 300),
         };
         Keeping { from_ms, cap }
     }
@@ -237,6 +244,37 @@ pub enum Slow {
     /// in a build of `release` (W8, #737): a dev build's is the release it becomes. Never which
     /// item, workspace or chat.
     WorkStart { ms: u32, at: u64, release: String },
+    /// `keys` keys typed into chats in the window labelled `window` from `since` to `at`, the
+    /// slowest of which took `ms` milliseconds from the key to the frame its echo was drawn in.
+    /// Written only while the person has turned *Time typing* on.
+    ///
+    /// `hops`: how long each step on the way took ([`Hop`]), the window's own and then the core's
+    /// ([`keys`]). `streaming`: how many of the keys were typed while the chat was already being
+    /// written to, whose first output may not be their echo, so they can read as too quick.
+    ///
+    /// The rest is what the window's thread did while the slowest key waited, field for field
+    /// what a [`Slow::Stall`] says of its frame.
+    ///
+    /// **Never a key, nor which chat**: times and counts, and the name of the tab in front.
+    Typing {
+        ms: u32,
+        at: u64,
+        since: u64,
+        window: String,
+        keys: u32,
+        streaming: u32,
+        hops: Vec<Hop>,
+        hot: u32,
+        front: Option<String>,
+        opening: bool,
+        render_ms: u32,
+        terminal_ms: u32,
+        react: Vec<Rendered>,
+        events: Vec<Counted>,
+        listeners: Vec<Counted>,
+        answers: Vec<Counted>,
+        marks: Vec<Counted>,
+    },
 }
 
 impl Slow {
@@ -252,6 +290,7 @@ impl Slow {
             Slow::AnswerSpan { .. } => Kind::AnswerSpan,
             Slow::AnswerSummary { .. } => Kind::AnswerSummary,
             Slow::WorkStart { .. } => Kind::WorkStart,
+            Slow::Typing { .. } => Kind::Typing,
         }
     }
 
@@ -266,7 +305,8 @@ impl Slow {
             | Slow::Visibility { at, .. }
             | Slow::AnswerSpan { at, .. }
             | Slow::AnswerSummary { at, .. }
-            | Slow::WorkStart { at, .. } => *at,
+            | Slow::WorkStart { at, .. }
+            | Slow::Typing { at, .. } => *at,
         }
     }
 
@@ -279,7 +319,8 @@ impl Slow {
             | Slow::CoreStall { ms, .. }
             | Slow::CoreCommand { ms, .. }
             | Slow::Opening { ms, .. }
-            | Slow::WorkStart { ms, .. } => Some(*ms),
+            | Slow::WorkStart { ms, .. }
+            | Slow::Typing { ms, .. } => Some(*ms),
             Slow::AnswerSpan {
                 queued_ms, work_ms, ..
             } => Some(queued_ms.saturating_add(*work_ms)),
@@ -316,6 +357,16 @@ pub struct Rendered {
 pub struct Spread {
     pub command: String,
     pub class: String,
+    pub n: u32,
+    pub p50_ms: u32,
+    pub p99_ms: u32,
+}
+
+/// How long `n` keys took over one step of the way from the key to the screen, `name`: the median
+/// `p50_ms` and the 99th percentile `p99_ms`, in milliseconds.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hop {
+    pub name: String,
     pub n: u32,
     pub p50_ms: u32,
     pub p99_ms: u32,
@@ -591,6 +642,7 @@ fn now_ms() -> u64 {
 }
 
 pub mod answers;
+pub mod keys;
 
 #[cfg(test)]
 mod tests;

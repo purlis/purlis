@@ -187,8 +187,11 @@ pub const NOT_RESUMED: &str = "It could not be reopened: its harness ended at on
 pub const MOST_WAITS_A_CHAT: usize = 16;
 
 impl Tasks {
+    /// The ledger, held. Each key the person types takes it on the main thread, so a wait for it
+    /// there is named in the slow log with the line that asked ([`crate::mainwatch::lock`]).
+    #[track_caller]
     pub fn ledger(&self) -> MutexGuard<'_, Ledger> {
-        self.ledger.lock().unwrap_or_else(PoisonError::into_inner)
+        crate::mainwatch::lock(&self.ledger)
     }
 
     /// What one teller at a time brings the turn record up to the asks under.

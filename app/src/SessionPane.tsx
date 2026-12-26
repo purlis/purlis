@@ -78,6 +78,7 @@ import { watchWrites } from "./stuckWrites";
 import { keepAltScreenToRows } from "./altScreenRows";
 import { useProjectShown } from "./projectShown";
 import { eventHandled, timedTerminalWrites, useMarkedOnMount, viewOpening } from "./slowLog";
+import { timeKeys } from "./typingTimes";
 import { FIRST_PAGE, keepInView, pageHistory } from "./historyPages";
 
 /** A full reset (RIS): what a pane is written before the screen of a view opened again. */
@@ -702,7 +703,10 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
     () => pane.element?.isConnected === true,
     () => live.owner?.startAgain(),
   );
+  // Each key timed to the screen, while the person has turned that on (`typingTimes.ts`).
+  const times = timeKeys();
   const typed = pane.onData((text) => {
+    times.typed(text);
     echo.typed(text);
     // The person typing in a chat is Quiet for a while (#6017): no notification breaks in.
     typedInPane(text);
@@ -787,7 +791,9 @@ function startTerminal(plane: PlaneId, session: number, where: HTMLElement): Liv
         echo.output();
       }
       const benched = bench.paneSent(pane, bytes);
+      const timed = mine === drawing ? times.output() : undefined;
       const written = () => {
+        timed?.();
         keep();
         benched?.();
         drawn.piece();
