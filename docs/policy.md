@@ -124,6 +124,130 @@ only through a folder the chat `cd`s into later is not counted at the start: und
 (Q329). Only `open`, or your own pressed `trust = "off"` or `"log"`, lets one start
 unapproved, and then its chat's tab says so as it starts.
 
+## Merges by lineage
+
+**Being built (#10500). Until the issue beside a rule below closes, what runs is the `guards.merge`
+rule under [Templates](#templates).**
+The decision is ADR 0128, amended 2026-12-26; the words (*head owner*, *vouch*, *above*, *step*) are
+in `CONTEXT.md`.
+
+| Part | Runs today? |
+|---|---|
+| The record of vouches, and `purlis doctor` on one it can't read | yes |
+| `lineage = "deny"` and the causes [below](#when-lineage-is-denied) | yes |
+| A chat can't write, commit or accept `[merge_lineage]` | yes |
+| The `vouch` tool | no: #10645 |
+| Every carried merge is by the head owner or a chat above it, on a repository that keeps head branches too | no: #10651 |
+| Every carried merge needs a *ready* vouch | no: #10660, #10661 |
+| No merge into a branch another chat's record holds | no: #10663 |
+| The log line and the Update for each carried merge | no: #10657, #10662, #10664 |
+| A task waits on its request | no: #10659 |
+| No `jump`, merge trains, pushes to a queued head | no: #10668, #10669, #10670 |
+| `[merge_lineage] reach = "any"` | no: read, and acted on nowhere until #10671 |
+| `purlis worktree give` | no: #10674 |
+
+### What a merge without your press needs
+
+Under `log` and `off`, once you have opted in to merges, purlis carries a chat's merge or enqueue
+only where all of these hold, whether or not the forge deletes the head afterwards:
+
+1. **It is pinned** to the head the forge reports now.
+2. **The head has a head owner, and the merging chat is that chat or one above it**, on this
+   machine. A head you or a colleague pushed, or a branch a chat has by your Allow, has no head
+   owner, so its merge is always yours.
+3. **It is vouched for**: a *ready* vouch at that very commit, no chat's standing *not ready* there,
+   and the request's base unchanged since. The vouching chat is above the head owner, or in another
+   lineage, and never pushed to the branch. This covers a chat's merge of its own head.
+4. **For a chat above the head owner**: lineage is allowed, every dispatch record between the two
+   reads, the branch is one purlis cut for that lineage, and on GitLab the project is known to have
+   no merge train.
+5. **It goes into no branch another chat's record holds**, it does not set `jump`, and a chat above
+   the head owner does not ask GitLab to delete the source branch.
+
+**What changes for a project that lets merges through today:** a chat's merge of its own head needs
+a vouch, where it went through before; and on a repository that keeps head branches a merge needs
+both the lineage condition and a vouch, where any chat could merge any request before. These reach
+every such project with the update, and every running chat from its next call.
+
+purlis checks the vouch, not CI: whether checks must be green is the forge's to say.
+
+### Refused or held
+
+- **Refused, and nobody is asked:** a merge that isn't pinned, sets `jump` or asks for a delete that
+  isn't its own; and one with no *ready* vouch, with a vouch for an earlier head, with a standing
+  *not ready*, or whose base changed. The chat is told which, and who may vouch.
+- **Held for your press, with the rule named:** no head owner, or a merging chat that isn't above it;
+  further down than the key allows; a chat on a runner or a native host; lineage denied; a base
+  another chat holds; a merge train; and a record of vouches or an enforcement log purlis can't use.
+- **One exception.** A chat you started yourself that merges its own head has no chat above it to
+  vouch. With no vouch, its merge is held for your press, not refused. A standing *not ready* still
+  refuses it.
+
+### How far down: `[merge_lineage]`
+
+```toml
+[merge_lineage]
+reach = "any"          # absent: one step
+```
+
+| `guards.merge` for this chat | Lineage | Its own head | A head below it | Giving a branch |
+|---|---|---|---|---|
+| `enforce`, or no accepted opt-in | either | held | held | refused |
+| `log` or `off` | denied | carried if vouched | held | refused |
+| `log` or `off` | allowed | carried if vouched | carried if vouched, one step down only | refused |
+| `log` or `off`, and `reach = "any"` | allowed | carried if vouched | carried if vouched, any step within a fixed number | allowed |
+
+The key is top-level, not under `[policy]`, and counts only where it is committed at the plane root's
+`HEAD` and you pressed **Accept** for it. Once you have, every chat of the project has it from its next
+call. Taking it out holds at once. It never lifts a chat that `guards.merge` holds, and never
+widens who may push. No template and no first-run step writes it, and a chat can't.
+[`docs/plane-format.md`](plane-format.md#policy--which-of-purliss-refusals-run) records the table.
+
+### When lineage is denied
+
+`[policy] lineage` is allowed unless one of these holds. This is the one list of them, and it runs
+today:
+
+- the project's committed file says `lineage = "deny"`, or your local settings file does;
+- an administrator's policy says `sandbox.lineage: false`, or is one purlis refuses to read;
+- `lineage` is neither `"allow"` nor `"deny"`, `[policy]` is not a table, or it holds another key or
+  value purlis can't read, in the committed file or the local one;
+- either file is not TOML;
+- git can't read the plane root's `HEAD`, or the committed file in it;
+- the project allows it again after a denial, and that waits for your **Accept**;
+- this machine's acceptance does not hold, so everything is strict.
+
+Denied, a chat merges only heads it owns. It changes nothing about who may vouch, so a vouch from
+the asking chat still counts.
+
+### What is recorded
+
+**The log line** (#10657) is the lasting record. The forge route writes one to the merging chat's
+enforcement log before it sends each merge it carries, in every mode, `off` included. Beside the
+time, rule, family, chat and host, it names:
+
+| Field | What it holds |
+|---|---|
+| `request` | the request's number |
+| `head` | the full commit id the merge is pinned to |
+| `voucher` | the vouching chat's id; absent where there is none |
+| `ending` | on a second line, once the forge answers: `merged`, `queued`, `refused <reason>` or `no answer` |
+
+It never holds a title, a path, a body or a value. **A merge whose line can't be written is not
+carried**: it is held, and so is one whose chat's log is full. **Would have blocked** counts each
+merge once.
+
+**The Update** (#10662), *Merged without your press*, under **Mine** in the Inbox, says which chat
+merged or queued which request at which commit, who pushed it and which chat vouched for it. An
+ending that comes later, such as a queue's, is a second Update (#10664).
+
+### Giving a branch
+
+**Not built yet (#10674).** With `reach = "any"`, `purlis worktree give <folder> --to <chat>` moves a
+branch from its head owner, which has ended, to a running task started on that branch. Only a chat
+above both may give. The receiver alone pushes there afterwards. A give is recorded in the
+enforcement log and as an Update, *Branch given*, and one whose line can't be written is refused.
+
 ## Where the window shows it
 
 - **A chat's pane head** says the template and how many families are set apart from it (`team
@@ -160,8 +284,9 @@ The window only says the policy; the app resolves it, as below.
   sealed by purlis's app; a chat can neither press Accept nor write it.
 - **Only the app decides.** A hook or a command a chat runs asks the app, and refuses as `strict`
   does where the app does not answer.
-- **A chat cannot change `[policy]`.** Its write of the settings file is refused, and so is its
-  commit of a change to the table. A branch folder's copy of the file is never read.
+- **A chat cannot change `[policy]`, nor the top-level `[merge_lineage]`.** Its write of the settings
+  file is refused, and so is its commit of a change to either table. A branch folder's copy of the
+  file is never read.
 - **Your local settings file can only make a family stricter.**
 - **An administrator's lock wins.** `/etc/purlis/policy.json`'s `enforcement` list names families
   that are always enforced on that machine, and its other locks keep their own families enforced.

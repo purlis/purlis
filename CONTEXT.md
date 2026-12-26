@@ -151,7 +151,8 @@ A branch folder whose removal loses nothing and takes nothing from under anyone:
 changes; every commit on its base, or carried there by a squash merge, or inside the head of a
 pull request the forge says merged; no ignored files beyond the folders only a build or the
 harness writes, and links; its task, if any, ended (done, failed, blocked, cancelled, stopped or
-ended without a report; working, needs you, asking and idle are not ended); no open chat that
+ended without a report; working, needs you, asking, idle and **waiting on its request** are not
+ended); no open chat that
 has declared neither `done` nor `abandoned` holds it; and no other remaining folder links into
 it. `purlis worktree remove` and the explorer's Remove take one without `--force`, a task's
 folder too; an ended task's folder is taken away by itself once its chat closes, its task merges
@@ -1145,7 +1146,8 @@ until the person picks it. Picking a task is picking a chat: it opens by the rul
 pane. Closing its pane ends nothing: the task keeps working in the sidebar. "Task" is the
 word in every sentence the app shows for that chat. Its row says its state in a word
 beside a mark with a shape of its own, the same in every list: working, needs you,
-`asking <chat>`, done, failed, cancelled, or ended without a report. A chat at rest that is
+`asking <chat>`, `waiting on request N` (see **Waiting on its request**), done, failed, cancelled,
+or ended without a report. A chat at rest that is
 not asking for the person reads idle, and one whose harness sends nothing reads
 `running (no detail from <harness>)`.
 The Chats list is where tasks are listed, and where every chat is: the explorer lists none
@@ -1262,8 +1264,46 @@ _Avoid_: override, reply as the chat, operator answer (in UI text: "you")
 **Lineage** (of a chat):
 Everything descended from one chat the person started: that chat, the chats it dispatched, and
 the chats those dispatched. Messages between chats travel only along it, and every ask a chat
-raises shows it.
-_Avoid_: tree, family, parent (for an asking chat: a parent run is a harness's child run's)
+raises shows it. Chat A is **above** chat B when A is B's asking chat, or the asking chat of a chat
+above B, along tasks and never handoffs, in one project, workspace and persona, within a fixed
+number of **steps**; B is then **below** A. One step is one dispatch. A chat started by Resume or
+Reopen will keep the lineage of the chat it came from (not built yet, #10640).
+_Avoid_: tree, family, parent (for an asking chat: a parent run is a harness's child run's),
+ancestor, descendant, child, caller, hop (say step)
+
+**Head owner** (of a branch):
+The chat whose line stands for the branch in purlis's record of the branches chats made: a line
+written by its push through the forge route, or by a give to it. There is at most one. A branch whose
+standing line is the person's Allow, or which has no line, has none. The head owner, and a chat
+**above** it, may merge the branch's request without the person's press once another chat has
+**vouched** for it (ADR 0128, amended 2026-12-26; the vouch is not required yet, #10660).
+_Avoid_: pusher, author (whoever wrote a commit), branch owner, running owner
+
+**Vouch**:
+The app's record that a chat looked at a request's head at one commit, with the verdict *ready* or
+*not ready*. Only the app writes it, through the `vouch` tool. The **vouching chat** is above the
+**head owner**, or a chat in another lineage, and has never pushed to the branch or been given it. A
+merge purlis carries without the person needs a *ready* vouch at the exact head. It is a condition
+purlis checks, never the person's answer to an ask. A sentence says a chat "said not ready", never
+"vouched not ready" (ADR 0128, amended 2026-12-26; the tool is not built yet, #10645).
+_Avoid_: review (as a noun), approval (the forge's own), voucher (in text a person reads: say "the
+vouching chat"), land
+
+**Giving a branch**:
+A chat **above** both moves a branch from its **head owner**, which has ended, to a running task
+started on that branch, with `purlis worktree give`. It is recorded and one-way: the receiver alone
+pushes there afterwards. The chat that gives is the **giver**; it may vouch for heads pushed after
+its give (ADR 0128, amended 2026-12-26; not built yet, #10674).
+_Avoid_: hand over, handoff, transfer, inherit
+
+**Waiting on its request** (of a task):
+A task that reported `done` while a request from its branch is open. It has not ended, so its folder
+is not a **finished folder**. It hibernates, and its **asking chat** or a chat **above** it can wake
+it with a message, so a fix round reaches the chat that owns the branch. Its row reads
+`waiting on request N`. It ends when the forge says the request merged or closed, when no chat that
+may wake it is open, or when the person presses **Close now** or its asking chat cancels or closes it
+(ADR 0090, amended 2026-12-26; not built yet, #10659).
+_Avoid_: waiting for merge, parked
 
 **Dispatch grant**:
 The person's rule that one persona may dispatch to another: for this chat, for me on this
