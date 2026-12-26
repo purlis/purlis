@@ -504,7 +504,9 @@ export function Notice(props: NoticeProps) {
       <NoticeMessage>
         {/* Attention is told by its mark and its words, not its colour alone (#3678). In a
             chat's pane the band draws the mark itself (`paneFrame.css`). */}
-        {tone === "attention" && at !== "pane" && <NoticeMark tone="attention" />}
+        {(tone === "attention" || running) && at !== "pane" && (
+          <NoticeMark tone={tone} running={running} />
+        )}
         {tone === "attention" && <span className="sr-only">{NEEDS_A_DECISION}</span>}
         {persona != null && at === "pane" && <PersonaMark persona={persona} />}
         {of !== null && <NoticeWhose>{of.whose}: </NoticeWhose>}

@@ -1,14 +1,12 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useRef, useState } from "react";
+import { useState } from "react";
 import { commands, type PlaneId, type PlaneSaving, type SaveKey } from "./bindings";
 import { Notice, type NoticeAction } from "./Notice";
 import { Radio, RadioGroup } from "./ui/choice/Radio";
+import { beginResolveStep, endResolveStep, useResolvePress } from "./resolvePress";
 import { askWayOut, FIX_STARTING_SIZE, tellFixStarted, tellSaved } from "./saving";
-
-/** What the conflict Notice is busy with, while a press runs. */
-type Busy = "resolve" | "chat" | "continue" | "skip" | "abort";
 
 /**
  * **A save's conflict, resolved from the window** (qw382; ADR 0051, noted 2026-10-14).
@@ -22,6 +20,9 @@ type Busy = "resolve" | "chat" | "continue" | "skip" | "abort";
  *   *Continue* (the window checks no marker is left, commits the merge and moves the project onto
  *   it at once) and *Abort* (the folder goes, and nothing here changes). Settled as the remote has
  *   it, *Skip* drops this machine's side.
+ * - From the press of *Resolve* until the folder is ready, the Notice says it is being made. The
+ *   press is the project's and not this tab's (`resolvePress.ts`, #10581), so a tab closed and
+ *   opened again shows it still under way, or what it answered.
  * - When it finishes, what is committed is pushed and nothing new is committed: a file changed
  *   meanwhile is named and left for the person.
  * - A rebase or merge an older purlis left stopped in the project itself is offered *Abort*.
@@ -38,71 +39,58 @@ export function SaveConflict({
   saving: PlaneSaving;
   onSaved?: () => void;
 }) {
-  const [busy, setBusy] = useState<Busy>();
-  const [said, setSaid] = useState<string>();
-  /** The last Continue found the commit being replayed has nothing left to commit: Skip is
-   *  offered, which drops it. */
-  const [empty, setEmpty] = useState(false);
-  /** The files git stopped in, as the last answer named them: Continue stages them with what
-   *  git still calls unmerged, so a file settled and staged by hand is still checked. */
-  const shown = useRef<string[]>([]);
-  const sending = useRef(false);
+  const { running, said, empty, files: stoppedIn } = useResolvePress(plane);
+  const busy = running !== undefined;
   /** The person's choice for each settings key in conflict, by `file` and key. */
   const [picks, setPicks] = useState<Record<string, "ours" | "theirs">>({});
 
   const step = (which: "start" | "continue" | "skip" | "abort") => {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy(which === "start" ? "resolve" : which);
-    setSaid(undefined);
-    const files = [...new Set([...shown.current, ...saving.conflicts])];
+    if (!beginResolveStep(plane, which)) return;
+    const files = [...new Set([...stoppedIn, ...saving.conflicts])];
     const keys = (saving.resolving?.keys ?? []).flatMap((one) => {
       const pick = picks[keyId(one)];
       return pick === undefined
         ? []
         : [{ file: one.file, key: one.key, theirs: pick === "theirs" }];
     });
+    const failed = (words: string) =>
+      endResolveStep(plane, { said: { step: which, outcome: "failed", words } });
     void commands
       .settleSaveConflict(plane, which, files, keys)
       .then((answer) => {
         if (answer.status === "error") {
-          setSaid(answer.error);
+          failed(answer.error);
           return;
         }
         const got = answer.data;
-        setEmpty(got.outcome === "empty");
-        if (got.outcome === "stopped") shown.current = got.files;
-        if (got.outcome === "saved" || got.outcome === "aborted") {
-          shown.current = [];
-          setPicks({});
-        }
-        setSaid(got.said);
+        const over = got.outcome === "saved" || got.outcome === "aborted";
+        if (over) setPicks({});
+        endResolveStep(plane, {
+          said: { step: which, outcome: got.outcome, words: got.said },
+          empty: got.outcome === "empty",
+          ...(over ? { files: [] } : got.outcome === "stopped" ? { files: got.files } : {}),
+        });
         if (got.outcome === "saved") onSaved?.();
       })
-      .catch((err: unknown) => setSaid(String(err)))
-      .finally(() => {
-        sending.current = false;
-        setBusy(undefined);
-        tellSaved();
-      });
+      .catch((err: unknown) => failed(String(err)))
+      .finally(tellSaved);
   };
 
   const inAChat = () => {
-    if (sending.current) return;
-    sending.current = true;
-    setBusy("chat");
-    setSaid(undefined);
+    if (!beginResolveStep(plane, "chat")) return;
+    const failed = (words: string) =>
+      endResolveStep(plane, { said: { step: "chat", outcome: "failed", words } });
     void commands
       .resolveSaveInAChat(plane, FIX_STARTING_SIZE.columns, FIX_STARTING_SIZE.rows)
       .then((answer) => {
-        if (answer.status === "ok") tellFixStarted(plane, answer.data);
-        else setSaid(answer.error);
+        if (answer.status === "error") {
+          failed(answer.error);
+          return;
+        }
+        endResolveStep(plane, {});
+        tellFixStarted(plane, answer.data);
       })
-      .catch((err: unknown) => setSaid(String(err)))
-      .finally(() => {
-        sending.current = false;
-        setBusy(undefined);
-      });
+      .catch((err: unknown) => failed(String(err)));
   };
 
   const files = saving.conflicts.length > 0 && (
@@ -115,24 +103,45 @@ export function SaveConflict({
       })}
     </ul>
   );
-  const outcome = said !== undefined && <span className="alert-said">{said}</span>;
+  const outcome = said !== undefined && <span className="alert-said">{said.words}</span>;
   const terminal: NoticeAction = {
     label: "Open terminal here",
     onPress: () => askWayOut(plane, "terminal"),
   };
 
+  // From the press until the core answers, whatever the standing says meanwhile: it calls the
+  // resolve open as soon as its record is written, a moment before the folder is ready.
+  if (running === "start") {
+    const n = saving.behind ?? 0;
+    const incoming =
+      n === 0
+        ? "the remote's commits"
+        : `${n === 1 ? "1 commit" : `${n} commits`} from ${saving.branch}`;
+    return (
+      <Notice
+        cause="saving-resolve-making"
+        running
+        fixes={[{ label: "Resolve", onPress: () => undefined, busy: true }]}
+        under={files || undefined}
+      >
+        {`Making the resolve folder and bringing ${incoming} into it… You can go on working meanwhile; saves wait.`}
+      </Notice>
+    );
+  }
   if (saving.stoppedBy === "resolve") {
+    const folder = saving.resolving?.folder;
+    const count = saving.conflicts.length;
     const marked = saving.conflicts.filter(
       (path) => !(saving.resolving?.keys ?? []).some((one) => one.file === path),
     );
-    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy: !!busy };
+    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy };
     const carryOn: NoticeAction = {
       label: "Continue",
       onPress: () => step("continue"),
-      busy: !!busy,
+      busy,
     };
-    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy: !!busy };
-    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy: !!busy };
+    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy };
+    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy };
     const keys = saving.resolving?.keys ?? [];
     const pick = (one: SaveKey, picked: "ours" | "theirs") =>
       setPicks((was) => ({ ...was, [keyId(one)]: picked }));
@@ -156,24 +165,40 @@ export function SaveConflict({
         fixes={
           empty ? [skip, abort] : marked.length > 0 ? [chat, carryOn, abort] : [carryOn, abort]
         }
-        link={terminal}
+        link={{
+          label: "Open terminal in the folder",
+          onPress: () => askWayOut(plane, "terminal", folder),
+        }}
         under={choices}
       >
-        {`These files conflict. Settle them in the resolve folder ${saving.resolving?.folder ?? ""}, in a chat or by hand, then Continue. Abort removes the folder and changes nothing here.`}
-        {outcome}
+        {count === 0
+          ? "The resolve folder is ready, and nothing in it conflicts any more. "
+          : `The resolve folder is ready, and ${count === 1 ? "1 file conflicts" : `${count} files conflict`} in it. Next: `}
+        {count > 0 &&
+          (marked.length === 0 ? (
+            "choose a value for each setting below. Then "
+          ) : (
+            <>
+              settle them in a chat, or by hand in <code>{folder}</code>. Then{" "}
+            </>
+          ))}
+        Continue saves the result. Abort removes the folder and changes nothing here. Every save of
+        this project waits until you do one of them.
+        {/* What Resolve itself answers is this Notice, so it is not said twice. */}
+        {!(said?.step === "start" && said.outcome === "stopped") && outcome}
       </Notice>
     );
   }
   if (saving.stoppedBy === "rebase" || saving.stoppedBy === "merge") {
     const stop = saving.stoppedBy === "merge" ? "merge" : "replay";
-    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy: !!busy };
+    const chat: NoticeAction = { label: "Resolve in a chat", onPress: inAChat, busy };
     const carryOn: NoticeAction = {
       label: "Continue",
       onPress: () => step("continue"),
-      busy: !!busy,
+      busy,
     };
-    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy: !!busy };
-    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy: !!busy };
+    const abort: NoticeAction = { label: "Abort", onPress: () => step("abort"), busy };
+    const skip: NoticeAction = { label: "Skip", onPress: () => step("skip"), busy };
     return (
       <Notice
         cause="saving-resolving"
@@ -199,7 +224,7 @@ export function SaveConflict({
   const resolve: NoticeAction = {
     label: "Resolve",
     onPress: () => step("start"),
-    busy: busy === "resolve",
+    busy,
   };
   return (
     <Notice
@@ -209,7 +234,7 @@ export function SaveConflict({
       under={files || undefined}
     >
       {
-        "Resolve brings the remote's commits and this project's own together in a resolve folder beside the project, for you or a chat to settle. Nothing here stops meanwhile."
+        "Resolve brings the remote's commits and this project's own together in a resolve folder beside the project, for you or a chat to settle. Chats go on working meanwhile, but saves wait until it is done."
       }
       {outcome}
     </Notice>

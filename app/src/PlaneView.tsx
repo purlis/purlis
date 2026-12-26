@@ -4320,7 +4320,8 @@ export const PlaneView = memo(function PlaneView({
    * **A blocked save's two ways out** (charter-app#295), asked by the Saving tab: a chat started
    * in the plane — the picker, so the operator chooses who resolves it — or a plain terminal
    * there, a shell with no harness, for somebody who resolves a conflict with git by hand. The
-   * terminal is a shell tab like any other, opened by the same function.
+   * terminal is a shell tab like any other, opened by the same function, at the root or in the
+   * folder of an open resolve (#10581).
    */
   useEffect(() => {
     const out = (event: Event) => {
@@ -4330,7 +4331,7 @@ export const PlaneView = memo(function PlaneView({
         newChatIn(sidebar.root);
         return;
       }
-      openShell(sidebar.root, OUTSIDE);
+      openShell(asked.folder ?? sidebar.root, OUTSIDE);
     };
     window.addEventListener(WAY_OUT, out);
     return () => window.removeEventListener(WAY_OUT, out);

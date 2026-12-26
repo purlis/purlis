@@ -12,6 +12,7 @@ import {
   type RepoSaving,
   type SaveMerge,
 } from "./bindings";
+import { conflictOver } from "./resolvePress";
 import { AFTER_GIT_MOVED_MS } from "./afterGitMoved";
 import { followPlaneChanged, GIT, usePlaneChanged } from "./planeChanged";
 import { aBeatSince, everyWhileShown } from "./whileShown";
@@ -24,12 +25,14 @@ export const PLANE_SAVED = "charter-plane-saved";
  *  terminal, opened in the plane by the project that holds it. */
 export const WAY_OUT = "charter-saving-way-out";
 
-/** What a way out asks for, and of which project. */
-export type WayOut = { plane: string; way: "chat" | "terminal" };
+/** What a way out asks for, and of which project. A terminal opens in `folder` where one is
+ *  named (an open resolve's), and at the project's root otherwise. */
+export type WayOut = { plane: string; way: "chat" | "terminal"; folder?: string };
 
-/** Ask the project `plane` to open a chat or a terminal in its plane. */
-export function askWayOut(plane: string, way: WayOut["way"]): void {
-  window.dispatchEvent(new CustomEvent<WayOut>(WAY_OUT, { detail: { plane, way } }));
+/** Ask the project `plane` to open a chat or a terminal in its plane, or a terminal in `folder`. */
+export function askWayOut(plane: string, way: WayOut["way"], folder?: string): void {
+  const detail: WayOut = folder === undefined ? { plane, way } : { plane, way, folder };
+  window.dispatchEvent(new CustomEvent<WayOut>(WAY_OUT, { detail }));
 }
 
 /** The window event a Fix sends once its chat is there (the operator's ruling P2): the window of
@@ -144,6 +147,7 @@ export function usePlaneSaving(
           if (gone || ask !== newest) return;
           if (answer.status !== "ok" || typeof answer.data?.stage !== "string") return;
           const standing = answer.data;
+          if (standing.stage !== "blocked") conflictOver(plane);
           const was = drawn.current;
           if (was?.plane === plane && dequal(was.standing, standing)) return;
           drawn.current = { plane, standing };

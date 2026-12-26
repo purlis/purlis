@@ -5,13 +5,17 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { cleanup, render, screen, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { conflictOver, endResolveStep } from "./resolvePress";
 import { SaveConflict } from "./SavingResolve";
-import { FIX_STARTED, type FixStarted } from "./saving";
+import { FIX_STARTED, WAY_OUT, type FixStarted, type WayOut } from "./saving";
 import type { Fixing, PlaneSaving, SaveSettled } from "./bindings";
 
 afterEach(() => {
   cleanup();
   clearMocks();
+  // The press outlives the tab, so it would outlive the test too.
+  endResolveStep(PLANE, {});
+  conflictOver(PLANE);
 });
 
 const PLANE = "/home/dev/plane";
@@ -245,11 +249,35 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
   it("names the folder, offers a chat, Continue and Abort, and never says the project stopped", () => {
     commandsSent();
     render(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
-    expect(screen.getByText(new RegExp(`resolve folder ${FOLDER}`))).toBeTruthy();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      `The resolve folder is ready, and 1 file conflicts in it. Next: settle them in a chat, or by hand in ${FOLDER}. Then Continue saves the result. Abort removes the folder and changes nothing here. Every save of this project waits until you do one of them.`,
+    );
     expect(screen.queryByText(/is stopped/)).toBeNull();
     for (const name of ["Resolve in a chat", "Continue", "Abort"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
+  });
+
+  it("opens the terminal in the resolve folder, not at the project's root", async () => {
+    commandsSent();
+    const asked: WayOut[] = [];
+    const hear = (event: Event) => asked.push((event as CustomEvent<WayOut>).detail);
+    window.addEventListener(WAY_OUT, hear);
+    render(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
+
+    await userEvent.click(screen.getByRole("button", { name: "Open terminal in the folder" }));
+
+    window.removeEventListener(WAY_OUT, hear);
+    expect(asked).toEqual([{ plane: PLANE, way: "terminal", folder: FOLDER }]);
+  });
+
+  it("offers Continue alone once nothing in the folder conflicts any more", () => {
+    commandsSent();
+    render(<SaveConflict plane={PLANE} saving={standing({ ...RESOLVING, conflicts: [] })} />);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The resolve folder is ready, and nothing in it conflicts any more. Continue saves the result.",
+    );
+    expect(screen.queryByRole("button", { name: "Resolve in a chat" })).toBeNull();
   });
 
   it("asks for each settings key's value, and Continue sends the choice", async () => {
