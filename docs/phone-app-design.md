@@ -271,6 +271,33 @@ Everything below holds only from two computers up.
   square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
 
+### Fit to phone
+
+*Proposed, and not built. The decision and the case against it are
+[ADR 0140](adr/0140-a-phone-may-fit-a-chats-terminal-to-its-width-while-it-is-open-there-and-the-computer-wins.md).
+Typing is #10569, under the safeguards of ADR 0139 §3.*
+
+- **The Screen tab opens at the computer's width**, as now, and changes nothing there.
+- **One line over the terminal** says whose width it has, with one button: "As wide as on Studio
+  Mac" with **Fit to phone**, or "Fitted to this phone" with **Full width**.
+- **Fitted, the terminal is as many columns as the phone shows** at the terminal's own text size,
+  about 46 on a phone 390 points wide, and never fewer than 40. It scrolls up and down, not
+  sideways. The rows stay the computer's, so the phone's keyboard never resizes it.
+- **The computer's pane says so** in a line at its top: "Sized for Sam's iPhone", with **Use full
+  size**.
+- **While someone types at the computer** the phone has no fit, and its typing has ended. The line
+  says "You're typing on Studio Mac", the key bar is gone, and **Fit to phone** and **Type here**
+  are drawn as off. They come back 30 seconds after the last key there.
+- **Type here** opens typing with Face ID, and **Done** ends it. It is off while the chat waits on
+  an ask, which is answered on its own screen.
+- **The key bar** is under the terminal while typing is open: Esc, Tab, Ctrl, the four arrows and
+  Enter, each 44 points tall. Ctrl opens a short list of combinations that quit nothing.
+- **A line is written in a box first, then put in the terminal** with **Insert**. Enter is a press of
+  its own, so the person sees the words on the screen before they are sent. Delete in an empty box
+  is Backspace in the terminal.
+- **The message box is not on this tab.** It stays on Conversation, and is the usual way to talk to
+  a chat.
+
 ## Type sizes, and larger text
 
 - **The phone uses the window's text roles** (`ui-text-title`, `-heading`, `-body`,
