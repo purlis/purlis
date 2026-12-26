@@ -4416,10 +4416,11 @@ fn close_refused(held: &Held, of: u32, from: &HandedFrom, name: &str) -> Result<
 }
 
 /// **Closes finished task `of`, whose chat has closed already** (#10458): its row is cleared,
-/// and there is no program to end. `known` is its name where this app remembers the task, and
-/// none for one that finished before the app was started: its dispatch record then says whose
-/// it was, as it does for a wait ([`report_on_disk`]). Closed already, it is answered as closed
-/// (#8267). `why` is the refusal where the record says it is not `asker`'s to close.
+/// and there is no program to end. **Its dispatch record says whose it was**, as it does for a
+/// wait ([`report_on_disk`]): one the person started is theirs to clear, whether it finished
+/// in this launch or an earlier one (#10560). `known` is its name where this app remembers the
+/// task, and none for one that finished before the app was started. Closed already, it is
+/// answered as closed (#8267). `why` is the refusal where nothing says it was `asker`'s.
 fn close_ended(
     held: &Held,
     asker: u32,
@@ -4428,14 +4429,12 @@ fn close_ended(
     why: String,
 ) -> Result<Answer, String> {
     let ended = crate::finished::ended_tasks(held, asker, of);
-    let name = match (known, ended.first()) {
-        (Some(name), _) => name,
-        (None, None) => return Err(why),
-        (None, Some(_)) if ended.iter().any(|record| record.asker.by_person) => {
-            return Err(dispatched::asked_by_the_person(of));
-        }
-        (None, Some(newest)) => crate::finished::name_of(newest),
-    };
+    if ended.iter().any(|record| record.asker.by_person) {
+        return Err(dispatched::asked_by_the_person(of));
+    }
+    let name = known
+        .or_else(|| ended.first().map(crate::finished::name_of))
+        .ok_or(why)?;
     clear_rows(held, asker, &ended);
     Ok(task(Answered::Closed {
         of,
