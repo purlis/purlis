@@ -3842,8 +3842,9 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
         // Only a line sent there, and its turn, make it known again.
         InPrompt::NotKnown => Some(
             "purlis can't tell whether this chat's prompt is empty on your computer, so nothing \
-             was sent. Open the chat there, close any menu and send it a message, then send \
-             yours again",
+             was sent. Open the chat there, finish what is open there and send it a message, \
+             then send yours again. If it is still refused, send one more there once the chat has \
+             been at rest for a minute",
         ),
     }
 }
@@ -4141,12 +4142,17 @@ fn heard_now(held: &Held, report: &Report) {
         report.chat,
         report.event == Event::Stop && report.agent.is_none(),
     );
+    // A helper's turn takes no line the person sent the chat.
+    if report.agent.is_none() {
+        let now = std::time::Instant::now();
+        match report.event {
+            Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
+            Event::Stop | Event::StopFailure => held.closing().own_turn_ended(report.chat, now),
+            _ => {}
+        }
+    }
     match report.event {
         Event::UserPromptSubmit => {
-            // A helper's prompt takes no line the person sent the chat.
-            if report.agent.is_none() {
-                held.closing().own_turn_began(report.chat);
-            }
             // A background turn over its wait on the person keeps what it asked them (#4563):
             // the board has taken this report already, and says whether it is one.
             let background = held.hooks().board().background_turn(report.chat);

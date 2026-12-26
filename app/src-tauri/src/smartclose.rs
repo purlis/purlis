@@ -258,6 +258,9 @@ pub struct Closing {
     /// cannot give up on the new one.
     dealt: AtomicU64,
     gives_up_after: Mutex<Duration>,
+    /// How long a chat is at rest, with nothing sent, before the lines no turn took are let go of
+    /// ([`line::Followed::lapse`]).
+    lines_lapse_after: Mutex<Duration>,
 }
 
 /// The `/purlis-smart-close`s with no pass behind them, by chat, and the chats a no-record watch is
@@ -313,6 +316,7 @@ impl Default for Closing {
             notices: purlis_core::brokered::Rate::new(NOTICES_A_WHILE, NOTICES_WITHIN),
             dealt: AtomicU64::new(0),
             gives_up_after: Mutex::new(GIVES_UP_AFTER),
+            lines_lapse_after: Mutex::new(purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN),
         }
     }
 }
@@ -411,17 +415,28 @@ impl Closing {
         self.lines().insert(session, line::Followed::default());
     }
 
-    /// A turn of chat `session`'s own began, never a helper's: the line the person sent before it
-    /// was taken, where the turn can be no other's ([`line::Followed::own_turn_began`]).
-    pub fn own_turn_began(&self, session: u32) {
+    /// A turn of chat `session`'s own began at `at`, never a helper's: it takes one line sent
+    /// before it ([`line::Followed::own_turn_began`]).
+    pub fn own_turn_began(&self, session: u32, at: Instant) {
         if let Some(line) = self.lines().get_mut(&session) {
             line.own_turn_began();
+            line.moved(at);
         }
     }
 
-    /// purlis types a line of its own into chat `session`, which begins a turn.
-    pub fn purlis_sent(&self, session: u32) {
-        line_of(&mut self.lines(), session).purlis_sent();
+    /// A turn of chat `session`'s own ended at `at`: a line sent during it may begin the next.
+    pub fn own_turn_ended(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.moved(at);
+        }
+    }
+
+    /// purlis types a line of its own into chat `session` at `at`, which begins a turn.
+    pub fn purlis_sent(&self, session: u32, at: Instant) {
+        let mut lines = self.lines();
+        let line = line_of(&mut lines, session);
+        line.purlis_sent();
+        line.moved(at);
     }
 
     /// purlis types text into chat `session`'s prompt that the person is to send.
@@ -429,10 +444,13 @@ impl Closing {
         line_of(&mut self.lines(), session).put_there();
     }
 
-    /// The person's `bytes`, kept while chat `session` could not take them, are typed into it now.
-    /// That is as its wake is heard, so the turn that begins may be its wake line's.
-    pub fn handed_what_was_typed(&self, session: u32, bytes: &[u8]) {
-        line_of(&mut self.lines(), session).follow_while(ChatIs::InATurn, bytes);
+    /// The person's `bytes`, kept while chat `session` could not take them, are typed into it at
+    /// `at`, as its wake is heard ([`line::Followed::handed`]).
+    pub fn handed_what_was_typed(&self, session: u32, bytes: &[u8], at: Instant) {
+        let mut lines = self.lines();
+        let line = line_of(&mut lines, session);
+        line.handed(bytes);
+        line.moved(at);
     }
 
     /// Keys followed into chat `session`'s prompt never reached it: what it holds is not known
@@ -547,7 +565,19 @@ impl Closing {
         if is_a_digit && chat_is == ChatIs::ShowingAPrompt {
             return None;
         }
-        let submitted = line_of(&mut self.lines(), session).follow_while(chat_is, bytes);
+        let lapse_after = self.lines_lapse_after();
+        let submitted = {
+            let mut lines = self.lines();
+            let line = line_of(&mut lines, session);
+            if chat_is.at_rest() && bytes.contains(&b'\r') {
+                line.lapse(at, lapse_after);
+            }
+            let submitted = line.follow_while(chat_is, bytes);
+            if submitted.is_some() {
+                line.moved(at);
+            }
+            submitted
+        };
         let sent = submitted.as_ref().map(line::Line::len);
         if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {
             self.submitted().insert(session, at);
@@ -597,6 +627,22 @@ impl Closing {
             .gives_up_after
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = after;
+    }
+
+    /// How long the lines no turn took are kept from now on. Only a test changes it.
+    #[cfg(test)]
+    pub fn lines_lapse_when_at_rest_for(&self, within: Duration) {
+        *self
+            .lines_lapse_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = within;
+    }
+
+    fn lines_lapse_after(&self) -> Duration {
+        *self
+            .lines_lapse_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn gives_up_after(&self) -> Duration {
@@ -1297,11 +1343,49 @@ mod tests {
     fn a_line_handed_to_a_woken_chat_leaves_its_prompt_not_known() {
         let closing = Closing::default();
         closing.starts_empty(7);
-        closing.handed_what_was_typed(7, b"/a-command\r");
+        let now = Instant::now();
+        closing.handed_what_was_typed(7, b"/a-command\r", now);
         assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
         // The turn that begins may be the one its wake line began.
-        closing.own_turn_began(7);
+        closing.own_turn_began(7, now);
         assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
+    }
+
+    /// What chat 7's prompt is known to hold once the turn after its last line began: a line sent,
+    /// a turn of `ran` where there was one, and another line sent `later` than that.
+    fn left_by_a_line_sent(later: Duration, ran: Option<Duration>) -> InPrompt {
+        let closing = Closing::default();
+        closing.starts_empty(7);
+        let mut at = Instant::now();
+        closing.person_typed(7, b"one\r", at, || ChatIs::AtRest);
+        if let Some(ran) = ran {
+            closing.person_typed(7, b"two\r", at, || ChatIs::AtRest);
+            closing.own_turn_began(7, at);
+            at += ran;
+            closing.own_turn_ended(7, at);
+        }
+        at += later;
+        closing.person_typed(7, b"go on\r", at, || ChatIs::AtRest);
+        closing.own_turn_began(7, at);
+        closing.left_in_prompt(7)
+    }
+
+    #[test]
+    fn a_line_no_turn_took_is_let_go_of_once_its_chat_was_at_rest_for_its_bound() {
+        let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+        let short = bound - Duration::from_millis(1);
+        for ran in [None, Some(bound * 2)] {
+            assert_eq!(
+                left_by_a_line_sent(short, ran),
+                InPrompt::NotKnown,
+                "{ran:?}"
+            );
+            assert_eq!(
+                left_by_a_line_sent(bound, ran),
+                InPrompt::Nothing,
+                "{ran:?}"
+            );
+        }
     }
 
     #[test]

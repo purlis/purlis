@@ -32,8 +32,11 @@
 //! a command may change what the prompt shows, and one sent during a turn may run only once that
 //! turn is over. The hook that says a turn began does not say who began it, so it is that line's
 //! only where nothing else could have begun it: one line, sent at rest, with none of purlis's own
-//! and no work of the chat's that may wake it. After any other turn what the prompt holds is not
-//! known.
+//! and no work of the chat's that may wake it. A turn takes one line, and those it left may each
+//! still begin one ([`Followed::lapse`]): what the prompt holds is not known until none is left and
+//! the person sends another.
+
+use std::time::{Duration, Instant};
 
 use purlis_core::dispatched::InPrompt;
 
@@ -88,11 +91,14 @@ pub struct Followed {
     lost: bool,
     /// Whether that is so only because the keys were not followed from the chat's start.
     not_from_its_start: bool,
-    /// How many lines the person sent since a turn of the chat's own last began.
+    /// How many lines the person sent that no turn has been heard to take.
     sent: usize,
-    /// Whether the chat's next turn may be another's than the line sent: that line was not sent
-    /// at rest, the chat's own work may wake it, or purlis typed a line of its own.
-    others_turn: bool,
+    /// How many lines purlis typed that no turn has been heard to take.
+    purlis_sent: usize,
+    /// Whether the chat's next turn may be one no line began: a wake's, or its own work's.
+    may_take_no_line: bool,
+    /// When a line was last sent, or a turn of the chat's own last began or ended.
+    moved: Option<Instant>,
     /// Whether purlis put text in the prompt for the person to send, with no line sent since.
     put_there: bool,
 }
@@ -122,16 +128,49 @@ impl Followed {
 
     /// purlis types a line of its own, which begins a turn.
     pub fn purlis_sent(&mut self) {
-        self.others_turn = true;
+        self.purlis_sent = self.purlis_sent.saturating_add(1);
+        self.lost |= self.sent > 0;
     }
 
-    /// A turn of the chat's own began: the line sent before it was taken, where that turn can be
-    /// no other's. Where it can, a line sent may still be to run, and what the prompt holds is not
-    /// known until the person sends another.
+    /// The person's lines `bytes` holds are typed as the chat wakes: the turn that begins next may
+    /// be its wake line's.
+    pub fn handed(&mut self, bytes: &[u8]) {
+        if self.follow_while(ChatIs::InATurn, bytes).is_some() {
+            self.may_take_no_line = true;
+        }
+    }
+
+    /// A line was sent, or a turn of the chat's own began or ended, at `at`.
+    pub fn moved(&mut self, at: Instant) {
+        self.moved = Some(at);
+    }
+
+    /// **The lines no turn took are let go of**, in a chat at rest at `at` where nothing moved for
+    /// `within`: one still to run would have begun its turn. A command may begin none. What they
+    /// left in the prompt is not known all the same, until the person sends another.
+    pub fn lapse(&mut self, at: Instant, within: Duration) {
+        let still = self
+            .moved
+            .is_some_and(|moved| at.saturating_duration_since(moved) >= within);
+        if still {
+            self.lost |= self.sent > 0;
+            self.sent = 0;
+            self.purlis_sent = 0;
+            self.may_take_no_line = false;
+        }
+    }
+
+    /// A turn of the chat's own began, which takes one line sent before it: purlis's first, so one
+    /// of the person's is never let go of early. None where the turn may be one no line began.
     pub fn own_turn_began(&mut self) {
-        let sent = std::mem::take(&mut self.sent);
-        let others = std::mem::take(&mut self.others_turn);
-        self.lost |= sent > 1 || (sent == 1 && others);
+        if std::mem::take(&mut self.may_take_no_line) {
+            return;
+        }
+        if self.purlis_sent > 0 {
+            self.purlis_sent -= 1;
+        } else {
+            self.sent = self.sent.saturating_sub(1);
+        }
     }
 
     /// [`Self::follow_while`], in a chat at rest.
@@ -177,12 +216,15 @@ impl Followed {
                         // be the answer, or still be in the chat's prompt.
                         self.lost |= line.len().is_some_and(|typed| typed > 0);
                     } else if line != Line::default() || self.put_there {
-                        // An Enter on an empty line sends nothing: it may be a menu's.
-                        self.lost = false;
+                        // An Enter on an empty line sends nothing: what is shown may differ.
+                        // Only a line sent at rest, with none before it still to be taken, is
+                        // known to be what the next turn takes.
+                        self.lost =
+                            chat_is != ChatIs::AtRest || self.sent > 0 || self.purlis_sent > 0;
                         self.not_from_its_start = false;
                         self.put_there = false;
                         self.sent = self.sent.saturating_add(1);
-                        self.others_turn |= chat_is != ChatIs::AtRest;
+                        self.may_take_no_line |= chat_is == ChatIs::AtRestWithWorkOut;
                     }
                     if submitted.is_none() {
                         submitted = Some(line);

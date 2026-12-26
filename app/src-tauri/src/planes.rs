@@ -1654,7 +1654,7 @@ impl Held {
                         // On the gate's clock, which arms for the line's bound (#8235).
                         self.lines_typed.typed(session, self.gate.now());
                         if by_purlis {
-                            self.closing.purlis_sent(session);
+                            self.closing.purlis_sent(session, sent);
                         }
                     }
                     let typed = self.chats.sessions().input(session, bytes);
@@ -2745,7 +2745,8 @@ impl Held {
             self.lanes
                 .in_turn_within(woken, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let bytes = self.hibernated.heard_from(woken)?;
-                    self.closing.handed_what_was_typed(woken, &bytes);
+                    self.closing
+                        .handed_what_was_typed(woken, &bytes, std::time::Instant::now());
                     let typed = self.chats.sessions().input(woken, &bytes);
                     typed.err().map(|why| (bytes, why))
                 });

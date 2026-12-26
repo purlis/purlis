@@ -341,7 +341,9 @@ const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so 
 /// What a phone is told of a chat whose prompt is not known to be empty.
 const NOT_KNOWN_TO_BE_EMPTY: &str = "purlis can't tell whether this chat's prompt is empty on \
                                      your computer, so nothing was sent. Open the chat there, \
-                                     close any menu and send it a message, then send yours again";
+                                     finish what is open there and send it a message, then send \
+                                     yours again. If it is still refused, send one more there \
+                                     once the chat has been at rest for a minute";
 
 /// A line the person sends that may be a command of the harness's own, and begin no turn.
 const COMMAND_LINE: &[u8] = b"/a-command\r";
@@ -531,7 +533,8 @@ fn a_helper_reports(held: &Held, chat: u32, event: Event) {
 }
 
 /// A turn of chat `chat`'s own begins and ends, which may not be the one its line began: a phone's
-/// message is still refused, until the person sends one line at rest and its turn begins.
+/// message is still refused, until the person sends one line once it was at rest for the bound a
+/// line is taken within, and its turn begins.
 #[track_caller]
 fn a_turn_leaves_it_not_known_until_a_line_of_its_own(held: &Held, chat: u32) {
     reports_event(held, chat, Event::UserPromptSubmit);
@@ -539,6 +542,7 @@ fn a_turn_leaves_it_not_known_until_a_line_of_its_own(held: &Held, chat: u32) {
     assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
     assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
 
+    held.closing().lines_lapse_when_at_rest_for(Duration::ZERO);
     held.operator_input(chat, b"go on\r").expect("typed");
     reports_event(held, chat, Event::UserPromptSubmit);
     reports_event(held, chat, Event::Stop);

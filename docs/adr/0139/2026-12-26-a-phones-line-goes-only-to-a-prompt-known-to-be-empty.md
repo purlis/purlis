@@ -50,19 +50,21 @@ neither the end of a turn nor a helper's hook clears it.
 The hook that says a turn began does not say who began it. The turn is taken as the line's only where
 nothing else could have begun it:
 
-- it is the one line the person sent since a turn of the chat's own last began,
+- no line sent before it, the person's or purlis's, is still to be taken by a turn,
 - it was sent at rest, with no work of the chat's own out that may wake it, and
-- purlis typed no line of its own since that turn.
+- purlis typed no line of its own after it.
 
-After any other turn what the prompt holds is not known, until the person sends a line that meets
-all three and its turn begins.
+A turn takes one line. The others are still to be taken, as each may begin a turn of its own. What
+the prompt holds is not known until none is left and the person sends a line that meets all three.
 
-A line that begins no turn of its own keeps the phone's line back, and a message sent after it is
-then the second line, so it takes one more, sent at rest. The phone is told to send the chat a
-message at the computer until then.
+A command may begin no turn, and would be left for ever. So the lines left are let go of when the
+person sends one in a chat that has been at rest for 60 seconds with nothing sent: the bound purlis
+has already for a line to be taken (`A_LINE_IS_TAKEN_WITHIN`). The phone is told to send the chat a
+message at the computer, and one more after a minute at rest if it is still refused.
 
 ## What this does not decide
 
+- A chat with work of its own running takes a phone's message only after that work ends (#10692).
 - Lines purlis types about reports go by the keys since a turn last began or ended (#10565).
 - What a chat reattached after a relaunch, or one whose home has no window, does without a line sent
   at its pane (#10601).
