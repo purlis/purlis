@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798271640627,
+  "lastUpdate": 1798275759372,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -51028,6 +51028,126 @@ window.BENCHMARK_DATA = {
             "value": 127.5,
             "unit": "ms",
             "extra": "median of 10 switches: 129, 122, 134, 143, 124, 113, 126, 137, 158, 121 ms; worst 158 ms; commit d8e84c0a5ed11a82bae3961924af569f5d8d615d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f3f4eb1429e911e8eff7e4d97153df1bb040f1e3",
+          "message": "read-here: take the app's lock on a private file (#10473)\n\n* Read-here spool: the floor's mode and flags, a key per chat, and a full folder, as failing tests (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* At the floor a chat changes neither the read-here spool nor its project's folder in it (#10395)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* The app unlocks the read-here folders a floor chat locked, whatever the list denies (#10395)\n\nThe floor's allowWrite stays as it was: the app, outside the sandbox, undoes the lock instead.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n* read-here: take the app's lock on a private file\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAN3C4X1M5Z4BZ5NNJQSC2BF\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:09:51Z",
+          "tree_id": "dae9c4f777aedae4dda9573dae5d29c5030a7f5b",
+          "url": "https://github.com/purlis/purlis/commit/f3f4eb1429e911e8eff7e4d97153df1bb040f1e3"
+        },
+        "date": 1798275740338,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 44, 42, 37, 41, 38, 39, 43, 42, 41 ms; worst 48 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 44, 42, 47, 45, 43, 45, 44, 45, 42 ms; worst 57 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 52,
+            "unit": "ms",
+            "extra": "median of 10 switches: 53, 52, 48, 52, 67, 52, 46, 51, 53, 51 ms; worst 67 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 49.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 42, 49, 50, 49, 50, 59, 47, 51, 51, 49 ms; worst 59 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 39, 44, 38, 42, 50, 41, 38, 39, 59 ms; worst 59 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 314, 309, 308, 303, 318, 311, 311, 312, 307, 325 ms; worst 325 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 42, 43, 45, 57, 41, 45, 50, 40, 66 ms; worst 66 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 126, 122, 141, 138, 128, 115, 126, 124, 118, 125 ms; worst 141 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 40, 41, 43, 43, 40, 40, 49 ms; worst 49 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 42, 39, 41, 39, 41, 37, 36, 43 ms; worst 43 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 41, 41, 41, 39, 43, 42, 43, 41, 44 ms; worst 44 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 36, 43, 42, 43, 41, 40, 42, 44, 41 ms; worst 44 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 39, 40, 44, 44, 42, 38, 45, 41, 55 ms; worst 55 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 263,
+            "unit": "ms",
+            "extra": "median of 10 switches: 264, 265, 269, 256, 287, 256, 261, 262, 256, 279 ms; worst 287 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 44, 41, 42, 39, 50, 38, 49, 50, 49 ms; worst 50 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 123.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 121, 140, 120, 113, 121, 128, 123, 124, 142 ms; worst 142 ms; commit f3f4eb1429e911e8eff7e4d97153df1bb040f1e3, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
