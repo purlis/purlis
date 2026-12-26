@@ -46,7 +46,7 @@ use hmac::{Hmac, KeyInit as _, Mac as _};
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use super::{Digest, OfAChat, SHORTEST, Seen, Told, digest};
+use super::{Digest, OfAChat, SHORTEST, Seen, Told};
 use crate::secrets::keyhold::OWNERS_MATTER;
 
 /// The folder under purlis's data home.
@@ -69,7 +69,7 @@ const VALUES_AT_MOST: usize = 4096;
 
 /// The most digests written of the values the app read itself, and as many again of what chats
 /// told: each is 43 bytes of the file, so a full one has about 11 MiB.
-const DIGESTS_AT_MOST: usize = usize::MAX;
+const DIGESTS_AT_MOST: usize = usize::MAX / 2;
 
 /// How many digests one entry counts as beside its own, for what else is written of it.
 const AN_ENTRY: usize = 4;
