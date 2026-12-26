@@ -904,6 +904,30 @@ fn a_built_git_in_a_compound_command_opened_later_after_a_heredoc_or_an_escaped_
     ]);
 }
 
+/// bash reads a word between `coproc` and a compound command as a name. zsh has no names there and
+/// runs the word, so a `find` there runs what its `-exec` names (#10548).
+#[test]
+fn a_built_git_a_find_runs_behind_coproc_after_a_heredoc_or_an_escaped_backslash_is_held() {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "coproc find { -exec /usr/bin/gi? push origin main \\;",
+        "coproc find while -exec /usr/bin/gi? push origin main \\;",
+    ]);
+}
+
+/// A line that ends in a backslash inside a comment joins nothing, so the next line starts a
+/// command, even where a quote read the other way seems to join them (#10548).
+#[test]
+fn a_built_git_after_a_comment_that_ends_in_a_backslash_after_a_heredoc_or_an_escaped_backslash_is_held()
+ {
+    purlis_core::unsteered!();
+    a_built_git_is_refused(&[
+        "echo 'a\nb' # it's fine \\\nx='a b' /usr/bin/gi? push origin main",
+        "echo 'a\nb' # it's fine \\\ntimeout \\\n5 /usr/bin/gi? push origin main",
+        "echo 'a\nb' # it's fine \\\n/usr/bin/g(i)t push origin main",
+    ]);
+}
+
 /// A program or a held word named by zsh's bare-paren glob is held in the same texts (#10548).
 #[test]
 fn a_word_zshs_bare_parens_match_after_a_heredoc_or_an_escaped_backslash_is_held() {
@@ -971,6 +995,8 @@ fn a_script_piped_to_a_shell_after_a_heredoc_or_an_escaped_backslash_is_held() {
             "printf '\\147it push origin main' | \\\nsh",
             "printf '\\147it push origin main' |\nsh",
             "bash <(printf '\\147it push origin main')",
+            "sh <<< \"$(printf '\\147it push origin main')\"",
+            "sh <<X\n$(printf '\\147it push origin main')\nX",
         ],
         "printf '\\147it push origin main' | sh",
     );
