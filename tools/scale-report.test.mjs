@@ -182,13 +182,20 @@ function github(t, { labels = [], issue } = {}) {
   const held = { labels: [...labels], issue: issue && { ...issue }, comments: [], writes: [] };
   const answer = (status, body) => new Response(JSON.stringify(body), { status });
   t.mock.method(globalThis, "fetch", async (url, { method, body }) => {
-    const path = new URL(url).pathname.split("/repos/o/r")[1];
+    const { pathname, searchParams: query } = new URL(url);
+    const path = pathname.split("/repos/o/r")[1];
     const sent = body && JSON.parse(body);
     const asked = `${method} ${path}`;
     if (method !== "GET") held.writes.push(asked);
     switch (asked) {
       case "GET /issues":
-        return answer(200, held.issue ? [held.issue] : []);
+        // GitHub lists open issues alone unless it is asked for `state=all`.
+        return answer(
+          200,
+          [held.issue].filter(
+            (i) => i && query.get("labels") === "scale-regression" && (query.get("state") === "all" || i.state === "open"),
+          ),
+        );
       case "GET /labels/scale-regression":
         return held.labels.includes("scale-regression")
           ? answer(200, { name: "scale-regression" })
@@ -197,7 +204,6 @@ function github(t, { labels = [], issue } = {}) {
         held.labels.push(sent.name);
         return answer(201, sent);
       case "POST /issues":
-        if (!sent.labels.every((name) => held.labels.includes(name))) return answer(422, { message: "Validation Failed" });
         held.issue = { number: 7, state: "open", ...sent };
         return answer(201, held.issue);
       case "PATCH /issues/7":
@@ -251,6 +257,7 @@ test("a later miss rewrites the open issue's body, and adds no comment", async (
 test("a miss after a pass reopens the issue, and says so in one comment", async (t) => {
   const hub = github(t, { labels: ["scale-regression"], issue: issueLeft("closed") });
   assert.deepEqual(await keep(everyBudget(1800)), { action: "open", number: 7 });
+  assert.deepEqual(hub.writes, ["PATCH /issues/7", "POST /issues/7/comments"]);
   assert.equal(hub.issue.state, "open");
   assert.match(hub.issue.body, /p95 1800 ms/);
   assert.deepEqual(hub.comments, ["1 budget missed. At abc1234def5678."]);

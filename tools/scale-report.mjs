@@ -138,17 +138,17 @@ function budgetOf(v) {
 
 const statusOf = (v) => (v.status === "pending" ? `pending (${v.spec.pending})` : v.status);
 
-const budgets = (count) => `${count} budget${count === 1 ? "" : "s"}`;
+const countOfBudgets = (count) => `${count} budget${count === 1 ? "" : "s"}`;
 
 /** The run in a line: how many budgets were missed, and each held one that was not measured. */
 function headlineOf(found) {
   const missed = found.filter((v) => v.status === "missed").length;
   const unmeasured = unmeasuredBudgets(found);
   const said = [];
-  if (missed > 0) said.push(`${budgets(missed)} missed.`);
+  if (missed > 0) said.push(`${countOfBudgets(missed)} missed.`);
   if (unmeasured.length > 0) {
     const names = unmeasured.map((v) => `${v.spec.what} (${SYSTEMS[v.os]})`).join("; ");
-    said.push(`${budgets(unmeasured.length)} not measured: ${names}.`);
+    said.push(`${countOfBudgets(unmeasured.length)} not measured: ${names}.`);
   }
   return said.join(" ") || "No budget missed.";
 }
@@ -225,7 +225,7 @@ export function parseRows(text) {
 }
 
 // The I/O: everything above is pure. The calls are a handful a night: the issue looked for, the
-// label made once, a compare, the issue written and a comment.
+// label made once, a compare, the issue written and, as it opens or closes, a comment.
 
 export const ISSUE_TITLE = "Scale run: a budget is missed";
 export const ISSUE_LABEL = "scale-regression";
