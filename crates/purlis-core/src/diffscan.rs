@@ -340,7 +340,7 @@ fn through_the_allowlist(repo: &Path, found: Read) -> Scan {
 }
 
 /// The repository's allowlist as it is at `HEAD`, with charter's own entries: what the project
-/// save, its standing and the write-time check ask too (ADR 0141), so one committed entry
+/// save and its standing ask too (ADR 0141), so one committed entry
 /// answers in every scan and one not committed in none.
 pub(crate) fn allowlist_at_head(repo: &Path) -> Allowlist {
     allowlist_in(repo, "HEAD")

@@ -214,7 +214,7 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
         })
         .then(|| standing.held_said())
         .flatten()
-        .map(|held| row(format!("the plane's save holds back {held}")));
+        .map(|held| row(format!("the project's save holds back {held}")));
     let Some(why) = standing.blocked.as_deref() else {
         return held;
     };

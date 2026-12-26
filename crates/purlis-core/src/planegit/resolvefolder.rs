@@ -582,7 +582,7 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
             if outside.len() == 1 { "is" } else { "are" },
         ));
     }
-    let tree = match settled_tree(root, &folder, &resolving, keys) {
+    let tree = match settled_tree(root, &folder, &resolving, keys, say) {
         Ok(tree) => tree,
         Err(refused) => return refused,
     };
@@ -647,7 +647,7 @@ pub fn skip(root: &Path) -> Settled {
             side: Side::Theirs,
         })
         .collect();
-    let tree = match settled_tree(root, &folder, &resolving, &keys) {
+    let tree = match settled_tree(root, &folder, &resolving, &keys, &mut |_| {}) {
         Ok(tree) => tree,
         Err(refused) => return refused,
     };
@@ -709,6 +709,7 @@ fn settled_tree(
     folder: &Path,
     resolving: &Resolving,
     chosen: &[Chosen],
+    say: Sink,
 ) -> Result<String, Settled> {
     let left = sorted(folder, resolving);
     if !left.by_hand.is_empty() {
@@ -734,16 +735,17 @@ fn settled_tree(
     }
     // Settled already, and staged: by the person in a terminal there.
     for path in &resolving.conflicted {
-        if left.marked.contains(path) || resolving.by_hand.contains(path) || resolving.keyed(path) {
+        if left.marked.contains(path) || resolving.keyed(path) {
             continue;
         }
         let Some(text) = staged_text(folder, path) else {
             continue;
         };
-        if markers_in(&text) {
+        // One git could not mark holds none of its markers.
+        if !resolving.by_hand.contains(path) && markers_in(&text) {
             return Err(Settled::Refused(said_markers(path, "is staged with")));
         }
-        holds_no_secret(root, resolving, path, &text)?;
+        holds_no_secret(root, resolving, path, &text, say)?;
     }
     // Only the files in conflict change: everything else is as the folder was cut.
     let changed = paths_listed(
@@ -777,7 +779,7 @@ fn settled_tree(
         if markers_in(&bytes) {
             return Err(Settled::Refused(said_markers(path, "still has")));
         }
-        holds_no_secret(root, resolving, path, &bytes)?;
+        holds_no_secret(root, resolving, path, &bytes, say)?;
         rows.push(ondisk::Row {
             path: path.clone(),
             from: ondisk::Source::File {
@@ -801,7 +803,7 @@ fn settled_tree(
             .collect();
         let text = settings_chosen(root, &resolving.ours, &resolving.theirs, file, &theirs_for)
             .map_err(|why| Settled::Refused(format!("`{file}` could not be settled: {why}.")))?;
-        holds_no_secret(root, resolving, file, text.as_bytes())?;
+        holds_no_secret(root, resolving, file, text.as_bytes(), say)?;
         staged_as(folder, file, &text).map_err(|why| {
             Settled::Refused(format!(
                 "`{file}` could not be staged: {}",
@@ -850,12 +852,14 @@ fn settled_tree(
 ///
 /// The allowlist is the one the two sides' committed entries merged to, as the folder was cut,
 /// never one written in the folder since. A value the remote's side has in the same file is not
-/// asked about: this commit does not publish it.
+/// asked about: this commit does not publish it. A file purlis cannot read as text is named, as a
+/// save names it, and refused where a save held it back.
 fn holds_no_secret(
     root: &Path,
     resolving: &Resolving,
     path: &str,
     bytes: &[u8],
+    say: Sink,
 ) -> Result<(), Settled> {
     if crate::scanallow::is_the_file(path) {
         return Err(Settled::Refused(format!(
@@ -863,10 +867,21 @@ fn holds_no_secret(
              again: purlis merges its entries."
         )));
     }
-    let Ok(text) = super::text_in(path, bytes) else {
-        return Ok(());
+    let found = match super::found_in(path, bytes) {
+        Ok(found) => found,
+        Err(_) if super::held_at_the_last_save(root).contains(path) => {
+            return Err(Settled::Refused(format!(
+                "`{path}` was held back from the last save, and purlis can no longer read it as \
+                 text. Make it plain text in the resolve folder, then Continue."
+            )));
+        }
+        Err(why) => {
+            say(Say::Info(
+                format!("Not scanned for secrets: `{path}` ({why}).").into(),
+            ));
+            return Ok(());
+        }
     };
-    let found = super::secrets_in(path, &text);
     if found.is_empty() {
         return Ok(());
     }
@@ -875,11 +890,7 @@ fn holds_no_secret(
         root,
         &["cat-file", "blob", &format!("{}:{path}", resolving.theirs)],
     )
-    .and_then(|bytes| {
-        super::text_in(path, &bytes)
-            .ok()
-            .map(|text| super::secrets_in(path, &text))
-    })
+    .and_then(|bytes| super::found_in(path, &bytes).ok())
     .unwrap_or_default();
     let judged = super::not_allowed(&allowlist, path, &found);
     let Some(one) = judged.into_iter().find(|one| {

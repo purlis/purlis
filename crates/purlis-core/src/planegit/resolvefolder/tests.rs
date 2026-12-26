@@ -553,3 +553,34 @@ fn a_settled_file_that_holds_a_secret_is_refused_and_named_and_nothing_moves() {
         Settled::Replayed
     );
 }
+
+/// A conflict git could not mark is settled in a terminal there, and asked the same question.
+#[test]
+fn a_file_settled_by_hand_that_holds_a_secret_is_refused_and_named() {
+    let wide = |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    let secret = "words\npassword: hunter2is\n";
+    for settled in [secret.as_bytes().to_vec(), wide(secret)] {
+        let two = Two::new(&[("notes.md", "seed\n")]);
+        write(&two.mine, "notes.md", "mine\n");
+        commit(&two.mine, "mine");
+        std::fs::remove_file(two.theirs.join("notes.md")).unwrap();
+        two.land_theirs("theirs");
+        let before = two.head();
+        cut(&two.mine, "release").unwrap();
+        let folder = folder(&two.mine);
+        assert_eq!(
+            conflicts(&two.mine).unwrap().by_hand,
+            vec!["notes.md".to_owned()]
+        );
+        std::fs::write(folder.join("notes.md"), settled).unwrap();
+        run(&folder, &["add", "--", "notes.md"]);
+
+        let refused = carry_on(&two.mine, &[], &[], &mut said);
+
+        let Settled::Refused(why) = &refused else {
+            panic!("{refused:?}");
+        };
+        assert!(why.contains("`notes.md`, line 2"), "{why}");
+        root_is_as_it_was(&two, &before);
+    }
+}

@@ -39,8 +39,8 @@
 //!   (`https://x:tok@host/…`) is not that URL, so [`origin_https`] answers `None` and the
 //!   warning that follows names no URL at all: a token an operator put in their remote is
 //!   neither pushed with nor printed;
-//! - **a commit** is guarded by [`crate::secretshape`]: a staged memory or ref file that looks
-//!   like it holds a credential stops the save.
+//! - **a commit** is guarded by [`crate::secretshape`]: a file that looks like it holds a
+//!   credential is held back, and the rest is saved (ADR 0141).
 //!
 //! # Where this is stricter than Python, on purpose
 //!
@@ -2824,7 +2824,7 @@ impl Drop for Claim {
     }
 }
 
-/// The journal's words for a save the secret scan refused — matched whole, never searched for.
+/// The journal's words for a save with nothing to commit but what it holds back.
 pub const HELD_BACK: &str = "every changed file is held back";
 
 /// The most bytes of a file outside memory and refs the secret guard reads. Larger ones are
@@ -2853,23 +2853,29 @@ fn in_an_artifact(path: &str) -> bool {
         && parts.next().is_some()
 }
 
-/// The text the secret guard reads in `bytes`, the file at `path`, or why it reads none: a file
-/// outside memory, refs and artifacts that git calls binary, or that is over [`SCAN_LIMIT`]. The
-/// one rule the save and the standing both ask.
+/// What the file at `path` holds that looks like a credential, or why it is not read: `over 10 MiB`,
+/// or `binary` as git judges it. Memory, refs and artifacts are read whatever they are.
 ///
-/// Text in UTF-16 is read as the text it is ([`utf16`]), though git calls it binary.
-fn text_in<'b>(path: &str, bytes: &'b [u8]) -> Result<std::borrow::Cow<'b, str>, &'static str> {
+/// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
+/// other text, or text of two kinds in one file, hides nothing.
+fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
         return Err("over 10 MiB");
     }
-    if let Some(text) = utf16(bytes) {
-        return Ok(text.into());
-    }
-    if !whole && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+    let wide = utf16(bytes);
+    if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
         return Err("binary");
     }
-    Ok(String::from_utf8_lossy(bytes))
+    let as_written = secrets_in(path, &String::from_utf8_lossy(bytes));
+    let Some(wide) = wide else {
+        return Ok(as_written);
+    };
+    let decoded = secrets_in(path, &wide);
+    let more = as_written
+        .iter()
+        .filter(|one| !decoded.iter().any(|d| d.fingerprint == one.fingerprint));
+    Ok(decoded.iter().chain(more).cloned().collect())
 }
 
 /// `bytes` as UTF-16 text: with a byte-order mark, or without one where it plainly is, one byte of
@@ -2910,7 +2916,7 @@ fn utf16(bytes: &[u8]) -> Option<String> {
 struct OnDiskRead {
     /// What it holds that looks like a credential, before the allowlist is asked.
     found: Sightings,
-    /// Whether it is a file whose text the guard does not read ([`text_in`]).
+    /// Whether it is a file whose text the guard does not read ([`found_in`]).
     unread: bool,
 }
 
@@ -2940,9 +2946,9 @@ fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
         let Ok(bytes) = std::fs::read(&file) else {
             return OnDiskRead::default();
         };
-        match text_in(path, &bytes) {
-            Ok(text) => OnDiskRead {
-                found: secrets_in(path, &text),
+        match found_in(path, &bytes) {
+            Ok(found) => OnDiskRead {
+                found,
                 unread: false,
             },
             Err(_) => OnDiskRead {
@@ -2971,15 +2977,20 @@ fn raw(root: &Path, args: &[&str]) -> Option<Vec<u8>> {
         .map(|run| run.out)
 }
 
-/// The paths the last save that looked held back for a value in them, or because it could not
-/// read them.
-fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
+/// The files held back as of the last save that looked, as the journal has them.
+fn last_held(root: &Path) -> Vec<serde_json::Value> {
     journal(root)
         .iter()
         .rev()
-        .find_map(|line| line["held"].as_array())
-        .into_iter()
-        .flatten()
+        .find_map(|line| line["held"].as_array().cloned())
+        .unwrap_or_default()
+}
+
+/// The paths the last save that looked held back for a value in them, or because it could not
+/// read them.
+fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
+    last_held(root)
+        .iter()
         .filter(|one| {
             ["value", "unreadable"]
                 .iter()
@@ -3603,10 +3614,7 @@ fn save_staging(
             "ms": u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX),
             "outcome": attempt.outcome,
             "detail": attempt.detail,
-            "held": attempt
-                .held
-                .as_ref()
-                .map(|held| held.iter().map(HeldFile::json).collect::<Vec<_>>()),
+            "held": attempt.held_json(request.root),
         }),
     );
     code
@@ -3623,6 +3631,24 @@ struct Attempt {
     detail: String,
     /// The files it held back, and why each was: `None` where it stopped before it looked.
     held: Option<Vec<HeldFile>>,
+    /// Of a save of named files, the files it looked at: what an earlier save held of the others is
+    /// still so, and its journal line carries it on ([`Attempt::held_json`]).
+    looked: Option<Vec<String>>,
+}
+
+impl Attempt {
+    /// The journal's `held`.
+    fn held_json(&self, root: &Path) -> Option<Vec<serde_json::Value>> {
+        let mut all: Vec<_> = self.held.as_ref()?.iter().map(HeldFile::json).collect();
+        if let Some(looked) = &self.looked {
+            all.extend(last_held(root).into_iter().filter(|one| {
+                one["path"]
+                    .as_str()
+                    .is_some_and(|path| !looked.iter().any(|at| at == path))
+            }));
+        }
+        Some(all)
+    }
 }
 
 impl Default for Attempt {
@@ -3635,6 +3661,7 @@ impl Default for Attempt {
             pr: None,
             detail: String::new(),
             held: None,
+            looked: None,
         }
     }
 }
@@ -4035,6 +4062,7 @@ fn commit_push(
     let mut paths = match ondisk::to_stage(root, &staging.pathspec(), ondisk::Listing::All) {
         Ok(listed) => listed,
         Err(said) => {
+            unstage_flagged(root, pressed, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
@@ -4070,6 +4098,7 @@ fn commit_push(
         say_held(&holding.files, say);
     }
     attempt.held = Some(holding.files.clone());
+    attempt.looked = matches!(staging, Staging::Named(_)).then_some(asked);
     if let Err(said) = unstaged {
         return refuse_still_staged(&said, attempt, say);
     }
@@ -4109,6 +4138,7 @@ fn commit_push(
     let held = match staged {
         Ok(held) => held,
         Err(said) => {
+            unstage_flagged(root, pressed, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
@@ -4117,6 +4147,7 @@ fn commit_push(
     // A file whose own descriptor showed a second name was not staged, and is refused as one
     // found once staged is.
     if let Some(refusal) = ondisk::refused(root, &Ok(held)) {
+        unstage_flagged(root, pressed, attempt, say);
         return refuse_not_as_staged(refusal, attempt, say);
     }
 
@@ -4126,6 +4157,7 @@ fn commit_push(
     let probe = match git::run(root, &["diff", "--cached", "--quiet"], git::READ) {
         Ok(run) => run,
         Err(unavailable) => {
+            unstage_flagged(root, pressed, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4141,6 +4173,7 @@ fn commit_push(
         }
         Some(1) => {}
         other => {
+            unstage_flagged(root, pressed, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4307,6 +4340,26 @@ fn commit_push(
     carry(request, plane, sign, caller, attempt, say)
 }
 
+/// Takes what is staged and flagged out of the index and the object store, for a save about to
+/// refuse for another reason: no refusal leaves it there. What git has stopped part-way through is
+/// refused before this is reached, and its index is left to the person.
+fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink) {
+    let staged = staged_names(root);
+    let flagged = guarded(root, &staged, &std::collections::HashSet::new(), pressed).0;
+    if flagged.is_empty() {
+        return;
+    }
+    let paths: Vec<&str> = flagged.iter().map(|one| one.path.as_str()).collect();
+    let taken_out = ondisk::hold_back(root, &paths);
+    say_held(&flagged, say);
+    if let Err(said) = taken_out {
+        say(Say::Warn(
+            format!("git could not take what is held back out of the index ({said}).").into(),
+        ));
+    }
+    attempt.held.get_or_insert_default().extend(flagged);
+}
+
 /// Refuses a save whose held files git could not take out of the index: a commit would carry them.
 fn refuse_still_staged(said: &str, attempt: &mut Attempt, say: Sink) -> u8 {
     say(Say::Fail(
@@ -4414,14 +4467,13 @@ fn guarded(
             flagged.push(HeldFile::whole(path, HeldFor::Unreadable));
             continue;
         };
-        let text = match text_in(path, &blob) {
-            Ok(text) => text,
+        let found = match found_in(path, &blob) {
+            Ok(found) => found,
             Err(why) => {
                 skipped.push(((*path).clone(), why));
                 continue;
             }
         };
-        let found = secrets_in(path, &text);
         if !found.is_empty() {
             let allowlist = allowlist.get_or_init(|| crate::diffscan::allowlist_at_head(root));
             flagged.extend(HeldFile::of(path, &not_allowed(allowlist, path, &found)));

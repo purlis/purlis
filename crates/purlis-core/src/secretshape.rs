@@ -1135,7 +1135,7 @@ fn is_a_placeholder(value: &str) -> bool {
                 && name
                     .bytes()
                     .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_')
-                && name.bytes().filter(u8::is_ascii_digit).count() <= VARIABLE_DIGITS_MAX
+                && name.bytes().filter(u8::is_ascii_digit).count() <= CODE_WORD_DIGITS_MAX
                 && !CREDENTIAL_PREFIXES
                     .iter()
                     .any(|prefix| name.starts_with(prefix))
@@ -1322,8 +1322,8 @@ pub struct Sighting {
 /// **Every credential `text` holds**, as written and then as it reads through its escapes, for a
 /// caller that judges each one: an allowed value never answers for another in the same file.
 ///
-/// It asks [`found_as_read`]'s rules, and holds something exactly when that does; the first is
-/// the one that names. A value the text shows as written is not named again for an escape.
+/// It asks [`found_as_read`]'s rules, and the vendors' own formats a push asks too
+/// ([`vendor_hits`]); the first is the one that names. A value the text shows as written is not named again for an escape.
 pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
     let mut out: Vec<Sighting> = Vec::new();
     let mut seen: std::collections::HashSet<(&'static str, String)> =
@@ -1379,16 +1379,6 @@ pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
         read_as(every_hit(&read));
     }
     out
-}
-
-/// The surest credential `text` holds, by its kind and how sure it is: a definite one where
-/// there is one, else the first. What purlis's own tools ask before they write a text.
-pub fn surest_as_read(form: Option<Structured>, text: &str) -> Option<(&'static str, Certainty)> {
-    let all = sightings(form, text);
-    all.iter()
-        .find(|one| one.certainty == Certainty::Definite)
-        .or(all.first())
-        .map(|one| (one.kind, one.certainty))
 }
 
 /// One of [`every_hit`]: the hit, its rule, and the value a fingerprint names.
@@ -4608,6 +4598,7 @@ mod narrowed_tests {
             "changeme2026",
             "example-x9f2k1",
             "$ecret2is",
+            "$UMMER2024",
             "${VAULT_VALUE:-hunter2is}",
         ] {
             for key in ["password", "token"] {

@@ -1024,7 +1024,7 @@ fn a_memory_file_that_leads_out_of_the_plane_is_refused_rather_than_read_through
     });
 
     assert_eq!(code, 1, "{said}");
-    assert!(said.contains("it leads out of the plane"), "{said}");
+    assert!(said.contains("it leads out of the project"), "{said}");
     assert!(!said.contains("BEGIN OPENSSH"), "it read through the link");
 }
 
@@ -5625,6 +5625,9 @@ mod held_back {
             big(SECRET),
             with([0xff, 0xfe], little(SECRET)),
             with([0xfe, 0xff], big(SECRET)),
+            // Not UTF-16 at all, whatever its first bytes say.
+            with([0xff, 0xfe], SECRET.as_bytes().to_vec()),
+            with([0xfe, 0xff], [SECRET.as_bytes(), b"\0\0"].concat()),
         ] {
             let fixture = Fixture::plane();
             let (code, said) = fixture.save_with("notes.txt", &bytes);
@@ -5658,6 +5661,84 @@ mod held_back {
         assert_eq!(code, 0, "{said}");
         // One that was never held is a binary like any other.
         assert_eq!(fixture.save_with("other.bin", &bytes).0, 0);
+    }
+
+    /// A save of one file says nothing of the others: what they were held for is still so.
+    #[test]
+    fn a_save_of_one_file_forgets_no_other_held_file() {
+        let fixture = committing();
+        write(&fixture, "a.md", SECRET);
+        write(&fixture, "b.md", "password: correcthorse9\n");
+        assert_eq!(fixture.just_save().0, 1);
+        let found = super::super::secrets_on_disk(&fixture.root, "b.md");
+        let mark = blockedby::mark_of("b.md", &found[0]);
+        let mut said = String::new();
+        let code =
+            crate::planegit::heldacts::not_a_secret(&fixture.root, "b.md", &mark, &mut |line| {
+                said.push_str(&format!("{line}\n"));
+            });
+        assert_eq!(code, 0, "{said}");
+
+        let (_, said) = fixture.save_with("a.md", b"\0\0\x01 not text now");
+
+        assert_eq!(ask(&fixture.root, &["ls-files", "a.md"]), "", "{said}");
+        assert_eq!(held_paths(&fixture), ["a.md"]);
+    }
+
+    /// Moved over a file already saved, and held: both files stay as they were saved.
+    #[test]
+    fn a_file_moved_over_another_and_held_keeps_both_committed() {
+        let fixture = committing();
+        let body = "a line of ordinary words\n".repeat(20);
+        write(&fixture, "a.md", &body);
+        write(&fixture, "b.md", "something else altogether\n");
+        assert_eq!(fixture.just_save().0, 0);
+        std::fs::remove_file(fixture.root.join("a.md")).unwrap();
+        write(&fixture, "b.md", &format!("{body}password: hunter2is\n"));
+        write(&fixture, "other.md", "more\n");
+
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:a.md"]), body);
+        assert_eq!(
+            ask(&fixture.root, &["show", "HEAD:b.md"]),
+            "something else altogether\n"
+        );
+    }
+
+    /// A file that gains a value between the look and its staging is taken out again even where
+    /// the save then refuses for another file.
+    #[test]
+    fn a_refusal_after_the_staging_leaves_no_flagged_file_staged() {
+        let fixture = committing();
+        write(&fixture, "late.md", "# the deploy\n");
+        write(&fixture, "other.md", "more\n");
+
+        let (code, said) = doing_at(
+            &BEFORE_THE_ADD,
+            |root| {
+                std::fs::write(root.join("late.md"), SECRET).unwrap();
+                let _ = std::fs::hard_link(root.join("other.md"), root.join("again.md"));
+            },
+            || fixture.just_save(),
+        );
+
+        assert_eq!(code, 1, "{said}");
+        assert_eq!(ask(&fixture.root, &["ls-files", "late.md"]), "", "{said}");
+        assert!(!stores(&fixture.root, "hunter2is"), "{said}");
+    }
+
+    /// One sentence for all of them names the file purlis is surest of.
+    #[test]
+    fn the_sentence_for_several_held_files_names_the_surest() {
+        let fixture = Fixture::plane();
+        let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
+        write(&fixture, "a.md", SECRET);
+        write(&fixture, "b.md", &format!("use {token}\n"));
+        let said = standing(&fixture.root).held_said().expect("held files");
+        assert!(said.contains("b.md, line 1"), "{said}");
+        assert!(said.contains("1 more file"), "{said}");
     }
 
     /// Whatever else stops the save, the files it would hold back are still named.
@@ -7619,7 +7700,7 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
 
     let (blobs, tally) = crate::forklock::counting::counted(|| staged_blobs(&f.root, &asked));
 
-    assert_eq!(blobs, vec![Some("text\n".to_owned()); paths.len()]);
+    assert_eq!(blobs, vec![Some(b"text\n".to_vec()); paths.len()]);
     assert_eq!(tally.started, paths.len());
 }
 

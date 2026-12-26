@@ -865,8 +865,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // person.
     "open_in_your_editor",
     "open_their_agents_md",
-    // Open the file on a blocked save's finding, in the Saving view: starts the person's
-    // editor on the file the save holds back.
+    // Open the file, on a file the save holds back, in the Saving view: starts the person's
+    // editor on it.
     "open_blocked_file",
     // The plane root's files (issue 1916): the project's own, listed and opened in the
     // person's window alone.

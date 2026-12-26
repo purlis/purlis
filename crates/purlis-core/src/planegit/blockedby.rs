@@ -57,7 +57,7 @@ impl Reason {
                 "it is a link, and what a save commits for one is the link rather than the text \
                  purlis would have read"
             }
-            Reason::Outside => "it leads out of the plane, so purlis will not read it",
+            Reason::Outside => "it leads out of the project, so purlis will not read it",
             Reason::Unreadable => {
                 "purlis could not read what would be saved for it, so it will not commit it \
                  unexamined"
@@ -291,16 +291,17 @@ impl<'r> Judge<'r> {
 /// The most removed files looked at for a held one's old name.
 const OLD_NAMES_ASKED: usize = 64;
 
-/// Names, in each of `files` that `HEAD` does not have, the one of `gone` it was before: a removed
+/// Names, in each of `files`, the one of `gone` it was before: a removed
 /// file of the same text, by git's own measure of a rename (half of the longer one), one of its
-/// own file name asked first. Where a text cannot be read, the file name alone decides.
+/// own file name asked first. Where a text cannot be read, the file name alone decides. A file
+/// `HEAD` has under its name already was moved there only where it is no longer like that one.
 fn name_before(root: &Path, files: &mut [HeldFile], mut gone: Vec<&String>) {
     let base = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
     for one in files {
         if gone.is_empty() {
             return;
         }
-        if one.reason == Reason::Allowlist || super::at_head(root, &one.path).is_some() {
+        if one.reason == Reason::Allowlist {
             continue;
         }
         let name = base(&one.path);
@@ -310,6 +311,11 @@ fn name_before(root: &Path, files: &mut [HeldFile], mut gone: Vec<&String>) {
             .is_ok_and(|meta| meta.is_file())
             .then(|| std::fs::read(&file).ok())
             .flatten();
+        if let Some(own) = super::at_head(root, &one.path)
+            && now.as_ref().is_none_or(|now| alike(now, &own))
+        {
+            continue;
+        }
         let was = gone.iter().take(OLD_NAMES_ASKED).position(|old| {
             match (&now, super::at_head(root, old)) {
                 (Some(now), Some(then)) => alike(now, &then),
@@ -414,10 +420,15 @@ pub fn short_path(path: &str) -> String {
     }
 }
 
-/// What a save holds back, naming the first file: "a secret-shaped value in
+/// What a save holds back, naming the file it is surest of: "a secret-shaped value in
 /// personas/…/note.md, line 5", and how many more files there are. `None` for no file.
 pub fn said(held: &[HeldFile]) -> Option<String> {
-    let first = held.first()?;
+    // The surest speaks for all, the first of several as sure: what an alert went up for is what it
+    // names.
+    let tone = |one: &HeldFile| one.surest().map(|found| found.certainty);
+    let first = held
+        .iter()
+        .reduce(|best, one| if tone(one) > tone(best) { one } else { best })?;
     let more = match held.len() - 1 {
         0 => String::new(),
         1 => " and 1 more file".to_owned(),

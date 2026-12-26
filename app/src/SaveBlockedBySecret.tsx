@@ -120,7 +120,9 @@ function wayOut(one: SecretAt): string {
       return "Put the file itself there in place of the link, then save again.";
     case "outside":
       return "Move it into the project, then save again.";
-    default:
+    case "unreadable":
       return "Make it plain text or remove it, then save again.";
+    default:
+      return "Settle that, then save again.";
   }
 }
