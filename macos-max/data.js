@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798265193733,
+  "lastUpdate": 1798267532768,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -50788,6 +50788,126 @@ window.BENCHMARK_DATA = {
             "value": 124,
             "unit": "ms",
             "extra": "median of 10 switches: 124, 125, 123, 127, 145, 121, 124, 123, 121, 154 ms; worst 154 ms; commit 746cfe3ec8b6f7a3ebc743480c4277bfee340faa, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "f4391e39420b08df2912c557d837f632854ba3bb",
+          "message": "A phone follows a conversation as it happens (#10351) (#10511)\n\n* Tests first: a phone follows a conversation, its behaviour stubbed (#10351)\n\nThe frames, the record's cursors, the relay and the phone's half are here with\nthe behaviour each test asks for left out, so the tests compile and fail for\ntheir own reasons.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* Tests first: the Rust tests compile, their behaviour still stubbed (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* A phone follows a conversation as it happens (#10351)\n\nThe record answers a cursor with what moved after it, the host hands a phone's\nfollow to the window, the window sends each batch masked as a read is, and the\npage is drawn from the batches without reading on a timer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* A window may send the conversation a phone follows; the refused follow's test says why (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAPEKTZJJB1RVEDF9P28H63X\nPurlis-Persona: steward\n\n* Tests: a followed conversation holds no words the home said to let go of, and a slow page or a long batch goes on (#10351)\n\nThe behaviour is not here yet: these are to be seen failing first.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQ3WQ5N060MX7WCGJGN6YXH\nPurlis-Persona: steward\n\n* A followed conversation lets go of the words the home said to, and a slow page or a long batch goes on (#10351)\n\n- The page remembers that the home said to let go of a chat's words while it was\n  followed, and drops them where the follow is over before a new start came. A\n  page read later that the home keeps to itself drops them too.\n- The app holds at most 32 batches for a page that takes none, then follows the\n  chat afresh once the page asks.\n- The window says that it is at work each time a batch is made again, so the host\n  does not take a long run for a window that went.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQ3WQ5N060MX7WCGJGN6YXH\nPurlis-Persona: steward\n\n* Tests: a followed conversation keeps nothing made before the home said to let go of it (#10351)\n\nFailing at this commit, but for the ones that hold what is there already. The iPhone app's rule for\nbatches the page did not take moves into its conversation as it is, where a test can reach it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* A followed conversation keeps nothing made before the home said to let go of it (#10351)\n\n- The host lets go of each batch a link has not taken before it tells the phones, and sends no\n  changes that go on from what may be missing.\n- The page follows afresh as it hears so, at most once in two seconds, and only a start of that\n  follow takes the place of the words. A page asked for before is not drawn. The words go as the link\n  is lost before that start.\n- A chat whose older page the home will not have read is drawn no more.\n- The iPhone app holds a conversation as lacking some until its new start comes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* The iPhone app's conversation can be made from outside it again (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one (#10351)\n\nWhat the masks withheld by a deadline is not kept for the next read of the entry, as #10476 keeps\nthe rest.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* Fit the merged tests, and ask for no new start of a follow that is over (#10351)\n\nWhat a deadline withheld is kept at this commit, to see its test fail. The next one puts that right.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one, put back (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* An entry a batch had no time to mask is masked in the next one (#10351)\n\nThe commit before keeps what a deadline withheld, to see its test fail.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n* Name a test's helper as clippy asks (#10351)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAQGHRPXJM0SCJJACJGNGFM3\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T05:08:54Z",
+          "tree_id": "6034cdb2d76d36a48ae7e62b660c64ab10f68068",
+          "url": "https://github.com/purlis/purlis/commit/f4391e39420b08df2912c557d837f632854ba3bb"
+        },
+        "date": 1798267516025,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 42, 43, 41, 43, 40, 39, 42, 42, 40 ms; worst 50 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 46, 43, 47, 45, 44, 44, 44, 44, 48 ms; worst 58 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 52, 46, 53, 51, 52, 47, 54, 48 ms; worst 54 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 51, 52, 47, 50, 52, 49, 51, 49, 52 ms; worst 52 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 43, 46, 45, 40, 39, 43, 39, 40, 38 ms; worst 46 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 313, 307, 304, 308, 339, 327, 313, 303, 312, 316 ms; worst 339 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 76, 45, 37, 45, 55, 47, 39, 42, 39 ms; worst 76 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 125.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 143, 118, 115, 135, 123, 127, 125, 126, 127, 120 ms; worst 143 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 41, 39, 40, 38, 39, 40, 40, 40, 44 ms; worst 46 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 40, 39, 37, 39, 41, 38, 38, 38, 40 ms; worst 41 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 63, 42, 40, 42, 37, 42, 42, 44, 45, 42 ms; worst 63 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 35, 43, 40, 43, 43, 41, 47, 42, 39 ms; worst 47 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 40, 50, 46, 41, 40, 41, 41, 51, 45 ms; worst 51 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 265, 267, 264, 258, 286, 295, 264, 258, 264 ms; worst 295 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 46, 49, 49, 66, 41, 67, 52, 46, 41 ms; worst 67 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 132, 128, 125, 125, 145, 126, 128, 136, 129, 140 ms; worst 145 ms; commit f4391e39420b08df2912c557d837f632854ba3bb, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
