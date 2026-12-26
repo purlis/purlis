@@ -960,31 +960,29 @@ type Asked = fn(&[Word], bool) -> bool;
 /// A quote in a comment or a heredoc's body opens nothing, so no one place says how the next line
 /// is quoted. Each line is therefore read as the start of a command, and on from every earlier line
 /// that ends in an open quote, an open substitution or a line continuation: a line a shell runs is
-/// read as it runs it in one of these. A line that a continuation joins to a line read as a
-/// command's start is not read as a start itself: where the one is right, the other is not.
+/// read as it runs it in one of these. Of the readings whose command has a plain program already
+/// ([`Reading::has_a_plain_program`]), one is followed, as they read the next line alike.
 fn a_command_as_quoted(cmd: &str, asked: Asked) -> bool {
     let chars: Vec<char> = cmd.chars().collect();
     let mut open: Vec<Reading> = Vec::new();
-    // The reading that began at a line's start, while only continuations join it to this line.
-    let mut start = Some(Reading::new(asked));
     let mut lines = chars.split(|&c| c == '\n').peekable();
     while let Some(line) = lines.next() {
         let last = lines.peek().is_none();
-        let mut goes_on = Vec::new();
-        let from_start = start.take().unwrap_or_else(|| Reading::new(asked));
-        for mut reading in std::mem::take(&mut open) {
+        let mut goes_on: Vec<Reading> = Vec::new();
+        let mut one_is_plain = false;
+        let start = Reading::new(asked);
+        for mut reading in std::mem::take(&mut open).into_iter().chain([start]) {
             match reading.line(line, last) {
                 LineEnd::Holds => return true,
                 LineEnd::Ends => {}
-                LineEnd::Joined | LineEnd::GoesOn => goes_on.push(reading),
+                LineEnd::GoesOn => {
+                    let plain = reading.has_a_plain_program();
+                    if !(plain && one_is_plain) {
+                        goes_on.push(reading);
+                    }
+                    one_is_plain |= plain;
+                }
             }
-        }
-        let mut reading = from_start;
-        match reading.line(line, last) {
-            LineEnd::Holds => return true,
-            LineEnd::Ends => {}
-            LineEnd::Joined if reading.at_the_top() => start = Some(reading),
-            LineEnd::Joined | LineEnd::GoesOn => goes_on.push(reading),
         }
         if goes_on.len() > MAX_READINGS {
             return true;
@@ -1005,6 +1003,10 @@ struct Word {
     /// builds starts with a name that holds one, and no program is called that. A line of a
     /// heredoc's body reads so where its quote pairs with one of a later command.
     holds_a_line_end: bool,
+    /// Where its first line end stands.
+    line_end: Option<usize>,
+    /// Whether a character of it is no redirection's (`2>&1`).
+    past_an_operator: bool,
 }
 
 impl Word {
@@ -1014,8 +1016,16 @@ impl Word {
         Self {
             text,
             built,
-            holds_a_line_end: false,
+            ..Self::default()
         }
+    }
+
+    fn push(&mut self, c: char) {
+        if c == '\n' && self.line_end.is_none() {
+            self.line_end = Some(self.text.len());
+        }
+        self.past_an_operator |= !(c.is_ascii_digit() || "<>&|!".contains(c));
+        self.text.push(c);
     }
 
     /// Marks it as built from here on.
@@ -1025,8 +1035,8 @@ impl Word {
 
     /// Marks it as built from `at` in its text, or from before that where it is already.
     fn builds_from(&mut self, at: usize) {
-        let spelled = self.text.get(..at).unwrap_or_default();
-        self.holds_a_line_end = (self.holds_a_line_end || !self.built) && spelled.contains('\n');
+        self.holds_a_line_end =
+            (self.holds_a_line_end || !self.built) && self.line_end.is_some_and(|end| end < at);
         self.built = true;
     }
 
@@ -1083,6 +1093,8 @@ struct Level {
     in_word: bool,
     /// Whether the command's program is still to come: each word so far may stand before one.
     leads: bool,
+    /// Whether a word of the command is one of [`STARTS_A_COMMAND`].
+    starts_another: bool,
     /// Where the first bare paren of a zsh pattern stands in the word's text.
     paren: Option<usize>,
     /// Whether a pipe feeds the command.
@@ -1100,6 +1112,7 @@ impl Level {
             word: Word::default(),
             in_word: false,
             leads: true,
+            starts_another: false,
             paren: None,
             piped: false,
             cases: 0,
@@ -1107,7 +1120,7 @@ impl Level {
     }
 
     fn push(&mut self, c: char) {
-        self.word.text.push(c);
+        self.word.push(c);
         self.in_word = true;
     }
 
@@ -1128,6 +1141,7 @@ impl Level {
             _ => {}
         }
         self.leads &= is_before_a_program(&word.text);
+        self.starts_another |= STARTS_A_COMMAND.contains(&word.text.as_str());
         self.command.push(word);
     }
 
@@ -1135,6 +1149,7 @@ impl Level {
     fn end_command(&mut self, asked: Asked) -> bool {
         self.end_word();
         self.leads = true;
+        self.starts_another = false;
         let command = std::mem::take(&mut self.command);
         let piped = std::mem::take(&mut self.piped);
         asked(&command, piped)
@@ -1147,9 +1162,7 @@ enum LineEnd {
     Holds,
     /// Its last command ends with it.
     Ends,
-    /// A backslash joins the next line to it.
-    Joined,
-    /// A quote, a bracket or a pipe goes on in the next line.
+    /// A backslash, a quote, a bracket or a pipe goes on in the next line.
     GoesOn,
 }
 
@@ -1172,9 +1185,27 @@ impl Reading {
         }
     }
 
-    /// Whether no quote and no bracket is open.
-    fn at_the_top(&self) -> bool {
-        self.nested.is_empty() && self.top.quote.is_none()
+    /// Whether it stands between two words of a command, in no quote and no bracket, whose first
+    /// word is its program and neither built nor one that runs another. No later word of that
+    /// command is asked about, so it reads what follows as any other such reading does.
+    fn has_a_plain_program(&self) -> bool {
+        let plain = |word: &Word| {
+            let text = word.text.as_str();
+            let base = word.program();
+            !word.built
+                && !is_before_a_program(text)
+                && redirection_target(text).is_none()
+                && !HANDS_A_SHELL.contains(&base.as_str())
+                && !is_wrapper(&base)
+                && base != "find"
+        };
+        let top = &self.top;
+        self.nested.is_empty()
+            && top.quote.is_none()
+            && !top.in_word
+            && top.cases == 0
+            && !top.starts_another
+            && top.command.first().is_some_and(plain)
     }
 
     fn level(&mut self) -> &mut Level {
@@ -1198,7 +1229,7 @@ impl Reading {
                     let Some(next) = next else {
                         // At the text's end it joins nothing.
                         if !last && level.quote != Some(Quote::AnsiC) {
-                            return LineEnd::Joined;
+                            return LineEnd::GoesOn;
                         }
                         break;
                     };
@@ -1361,8 +1392,7 @@ impl Reading {
             ')' => return level.end_command(asked),
             _ => {
                 // A redirection glued to a word (`timeout>f`) is a word of its own.
-                let operator = |c: char| c.is_ascii_digit() || "<>&|!".contains(c);
-                if matches!(c, '<' | '>') && !level.word.text.chars().all(operator) {
+                if matches!(c, '<' | '>') && level.word.past_an_operator {
                     level.end_word();
                 }
                 if matches!(c, '*' | '?' | '[')
@@ -1459,8 +1489,7 @@ fn a_pattern_may_name_a_program(word: &str, paren: usize) -> bool {
 /// [`STARTS_A_COMMAND`] starts in it; with its redirections, and without them, as one may stand
 /// between a prefix's own words.
 fn a_command_builds_a_program(command: &[Word]) -> bool {
-    let built = |command: &[&Word]| match program_of(command, 0) {
-        Program::None => false,
+    let built = |program: &Program| match program {
         Program::AnyOf(words) => words.iter().any(|word| word.built_in_a_text()),
         Program::At(words) => {
             let base = words[0].program();
@@ -1474,12 +1503,8 @@ fn a_command_builds_a_program(command: &[Word]) -> bool {
     };
     let read = |command: &[&Word]| {
         let bare = past_redirections(command);
-        // [`split_env_chdir`] reads past `exec` and `function` behind a `time`, which hand a shell
-        // the words after them.
-        let timed = words_before_a_program(command, true);
-        built(command)
-            || (bare.len() < command.len() && built(&bare))
-            || (timed > words_before_a_program(command, false) && built(&command[timed..]))
+        programs_of(command).iter().any(built)
+            || (bare.len() < command.len() && programs_of(&bare).iter().any(built))
     };
     let command: Vec<&Word> = command.iter().collect();
     let starts = |word: &&Word| STARTS_A_COMMAND.contains(&word.text.as_str());
@@ -1490,11 +1515,12 @@ fn a_command_builds_a_program(command: &[Word]) -> bool {
 fn may_run_a_shell(command: &[Word]) -> bool {
     let command: Vec<&Word> = command.iter().collect();
     let a_shell = |word: &&Word| HANDS_A_SHELL.contains(&word.program().as_str());
-    match program_of(&past_redirections(&command), 0) {
-        Program::None => false,
-        Program::At(words) => a_shell(&words[0]),
-        Program::AnyOf(words) => words.iter().any(a_shell),
-    }
+    programs_of(&past_redirections(&command))
+        .iter()
+        .any(|program| match program {
+            Program::At(words) => a_shell(&words[0]),
+            Program::AnyOf(words) => words.iter().any(a_shell),
+        })
 }
 
 /// `command` without its redirections and their targets.
@@ -1512,49 +1538,69 @@ fn past_redirections<'a>(command: &[&'a Word]) -> Vec<&'a Word> {
         .collect()
 }
 
-/// Where the program of a command stands ([`program_of`]).
+/// Where the program of a command may stand ([`programs_of`]).
 enum Program<'c, 'w> {
-    /// It has none.
-    None,
     /// It is the first of these words, and the others are its own.
     At(&'c [&'w Word]),
     /// Any of these may be it.
     AnyOf(&'c [&'w Word]),
 }
 
-/// Where the program of `command` stands: past its assignments, redirections and keywords, and
+/// Where the program of `command` may stand: past its assignments, redirections and keywords, and
 /// past each prefix's own words ([`builds_a_program_unspelled`]).
-fn program_of<'c, 'w>(command: &'c [&'w Word], depth: usize) -> Program<'c, 'w> {
-    let k = words_before_a_program(command, false);
-    let rest = command.get(k..).unwrap_or_default();
-    let Some(program) = rest.first() else {
-        return Program::None;
-    };
-    let base = program.program();
-    if program.built || HANDS_A_SHELL.contains(&base.as_str()) || !is_wrapper(&base) {
-        return Program::At(rest);
-    }
-    let words: Vec<String> = rest.iter().map(|word| word.text.clone()).collect();
-    let it = split_env_chdir(&words);
-    let walked = !it.unplaced && !it.too_deep && depth < MAX_PROGRAM_DEPTH;
-    if walked && !it.argv.is_empty() && it.argv.len() < words.len() && words.ends_with(&it.argv) {
-        let past = &rest[words.len() - it.argv.len()..];
-        if past[0].built {
-            return Program::At(past);
+///
+/// Two words are read both ways, at the command's start and past each prefix. A `time` is a prefix
+/// with options, and is also stepped over alone: [`split_env_chdir`] reads on past an `exec` or a
+/// `function` behind it, which hand a shell the words after them. In `coproc X {`, bash reads `X`
+/// as a name and runs the braces, while zsh has no names there and runs `X`.
+fn programs_of<'c, 'w>(command: &'c [&'w Word]) -> Vec<Program<'c, 'w>> {
+    let mut programs = Vec::new();
+    let mut to_read = vec![(command, 0)];
+    // The places read already, by how many words follow them.
+    let mut read = Vec::new();
+    while let Some((command, depth)) = to_read.pop() {
+        for (past_time, past_name) in [(false, false), (true, false), (false, true), (true, true)] {
+            let rest = &command[words_before_a_program(command, past_time, past_name)..];
+            let Some(program) = rest.first() else {
+                continue;
+            };
+            if read.contains(&(rest.len(), depth)) {
+                continue;
+            }
+            read.push((rest.len(), depth));
+            let base = program.program();
+            if program.built || HANDS_A_SHELL.contains(&base.as_str()) || !is_wrapper(&base) {
+                programs.push(Program::At(rest));
+                continue;
+            }
+            let words: Vec<String> = rest.iter().map(|word| word.text.clone()).collect();
+            let it = split_env_chdir(&words);
+            let past = rest.len().saturating_sub(it.argv.len());
+            let walked = !it.unplaced && !it.too_deep && depth < MAX_PROGRAM_DEPTH;
+            if walked && past > 0 && past < rest.len() && words.ends_with(&it.argv) {
+                let past = &rest[past..];
+                // A built word right after the prefix counts, even where it reads as a redirection.
+                if past[0].built {
+                    programs.push(Program::At(past));
+                }
+                to_read.push((past, depth + 1));
+            } else {
+                programs.push(Program::AnyOf(&rest[1..]));
+            }
         }
-        return program_of(past, depth + 1);
     }
-    Program::AnyOf(&rest[1..])
+    programs
 }
 
 /// How many words of `command` stand before its program: its assignments, its redirections, each
-/// with its target, and its keywords, `time` among them where `past_time`.
-fn words_before_a_program(command: &[&Word], past_time: bool) -> usize {
+/// with its target, and its keywords; `time` among them where `past_time`, and the name bash's
+/// `coproc` takes where `past_name`.
+fn words_before_a_program(command: &[&Word], past_time: bool, past_name: bool) -> usize {
     let mut k = 0;
     while let Some(word) = command.get(k) {
         let text = word.text.as_str();
         k += if is_before_a_program(text) {
-            1 + usize::from(text == "coproc" && names_a_coproc(&command[k..]))
+            1 + usize::from(past_name && text == "coproc" && names_a_coproc(&command[k..]))
         } else if let Some(target) = redirection_target(text) {
             if target.is_empty() { 2 } else { 1 }
         } else if past_time && text == "time" {
@@ -1566,21 +1612,17 @@ fn words_before_a_program(command: &[&Word], past_time: bool) -> usize {
     k.min(command.len())
 }
 
-/// Whether `words`, from a `coproc`, name it before a compound command (`coproc X {`).
+/// Whether `words`, from a `coproc`, name it in bash, before a compound command (`coproc X {`).
 fn names_a_coproc(words: &[&Word]) -> bool {
     let compound = |k: usize| {
         words
             .get(k)
             .is_some_and(|word| COPROC_COMPOUND.contains(&word.text.as_str()))
     };
-    let a_name = |name: &&Word| {
-        let base = name.program();
-        !name.built && !HANDS_A_SHELL.contains(&base.as_str()) && !is_wrapper(&base)
-    };
-    words.get(1).is_some_and(a_name) && !compound(1) && compound(2)
+    !compound(1) && compound(2)
 }
 
-/// How many prefixes deep [`program_of`] reads a program; past them, any word may be it.
+/// How many prefixes deep [`programs_of`] reads a program; past them, any word may be it.
 const MAX_PROGRAM_DEPTH: usize = 8;
 
 /// Whether the shell builds `word` from something no letter of it spells: a parameter, an ANSI-C
@@ -3964,8 +4006,15 @@ mod tests {
             "time -p g{i,}t push",
             "time exec a g{i,}t",
             "time function f g{i,}t",
+            "2>f sudo 2>f time exec find g{i,}t",
             "sudo >g{i,}t a",
             "coproc X { g{i,}t push; }",
+            "coproc find { -exec g{i,}t push \\;",
+            "coproc find while -exec g{i,}t push \\;",
+            "time coproc find { -exec g{i,}t push \\;",
+            "echo 'a\nb' # it's \\\nx='a b' g{i,}t push",
+            "echo 'a\nb' # it's \\\ntimeout \\\n5 g{i,}t push",
+            "echo 'a\nb' # it's \\\ng(i)t push",
             "coproc X while g{i,}t push; do :; done",
             "{ :; } always { g{i,}t push; }",
             "if [[ -n 1 ]] g{i,}t push",
@@ -3978,6 +4027,8 @@ mod tests {
         ] {
             assert!(builds_a_program_unspelled(cmd), "{cmd:?}");
         }
+        let long = format!("docker run{} img", " \\\n-v a:b".repeat(100));
+        assert!(!builds_a_program_unspelled(&long), "a long command");
         for cmd in [
             "x='a b' ls *.rs",
             "echo 'a {b,c}\nc d*'",
@@ -4001,6 +4052,8 @@ mod tests {
         for cmd in [
             "a | sh",
             "a | (sh)",
+            "a | coproc X { sh; }",
+            "a | coproc sh {",
             "a |& x='b c' sudo -u y /bin/bash -s",
             "a |\nsh",
             "a | \\\nsh",
@@ -4063,6 +4116,10 @@ mod tests {
             "foo(bar) (a b) ",
             "x=1 { ",
             "a( ",
+            ">",
+            "2>&",
+            "it's\n*",
+            "'a\n'***",
         ] {
             let least = |times: usize| {
                 (0..3)
