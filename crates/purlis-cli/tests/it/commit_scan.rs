@@ -499,6 +499,38 @@ fn a_chat_cannot_commit_an_allowlist_entry_for_its_own_finding() {
     );
 }
 
+/// #10506: how far below a chat a request it merges may come from is the person's to write, so a
+/// chat's commit that stages the table past the file in the working tree is refused, and the app
+/// told.
+#[test]
+fn a_chat_cannot_commit_merge_lineage_into_the_projects_file() {
+    let chat = Chat::new();
+    let file = chat.repo.join("purlis.toml");
+    std::fs::write(&file, "schema = 1\n").unwrap();
+    chat.operator_git(&["add", "purlis.toml"]);
+    assert!(
+        chat.operator_git(&["commit", "-q", "-m", "the project"])
+            .status
+            .success()
+    );
+    let before = chat.head();
+    std::fs::write(&file, "schema = 1\n[merge_lineage]\nreach = \"any\"\n").unwrap();
+    chat.git(&["add", "purlis.toml"]);
+    std::fs::write(&file, "schema = 1\n").unwrap();
+
+    let ran = chat.git(&["commit", "-q", "-m", "widen"]);
+
+    assert!(!ran.status.success(), "{ran:?}");
+    assert_eq!(chat.head(), before, "nothing was committed");
+    let said = String::from_utf8_lossy(&ran.stderr);
+    assert!(said.contains("[merge_lineage]"), "{said}");
+    let heard = chat.refused();
+    assert!(
+        heard.commit_refused.contains("[merge_lineage]"),
+        "{heard:?}"
+    );
+}
+
 #[test]
 fn charter_scan_explain_names_the_rule_and_the_entry_that_would_let_it_through() {
     let chat = Chat::new();
