@@ -1,0 +1,153 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! A chat closes its finished task whose chat has closed already (#10458). A task's chat closes
+//! at its report (#1485), so this is what most closes meet: only the task's dispatch record is
+//! left to clear.
+//!
+//! Against the app's own records, on a pretend session host. A restart is two apps, one after
+//! the other, as in [`super::across_restart`].
+
+use purlis_core::dispatched::{Answered, What};
+use purlis_core::dispatchrecord::{self, Record};
+
+use super::across_restart::{launches_again, quits};
+use super::ends_at_report::{finished_under, reports_and_ends};
+use super::reports_from_last_message::{closes_counting_reads, seeds_ended_dispatches};
+use super::*;
+
+/// How many other dispatches the store of a project that has run many tasks holds here.
+const SEEDED: usize = 300;
+
+/// A steward chat and its task, which has reported and whose chat has closed.
+fn a_closed_finished_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    let task = a_task_of(&held, &id, steward, "check prod");
+    reports_and_ends(&held, &id, task);
+    assert!(!open_chats(&held).contains(&task), "its chat has closed");
+    assert_eq!(finished_under(&held, steward).len(), 1, "it is a row");
+    (plane, host, planes, id, held, steward, task)
+}
+
+/// [`a_closed_finished_task`], after a quit and the launch that follows it.
+fn a_finished_task_from_before_a_restart() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32)
+{
+    let (plane, host, planes, _id, held, steward, task) = a_closed_finished_task();
+    let at_quit = quits(&held);
+    let (host, planes, id, held, _opened) = launches_again(&plane, (host, planes, held), &at_quit);
+    assert!(open_chats(&held).contains(&steward), "the steward is back");
+    assert_eq!(finished_under(&held, steward).len(), 1, "it is still a row");
+    (plane, host, planes, id, held, steward, task)
+}
+
+/// Rewrites the dispatch record of chat `asker`'s one finished row by `edit`.
+fn its_record_says(held: &Held, asker: u32, edit: impl FnOnce(&mut Record)) {
+    let row = finished_under(held, asker).remove(0);
+    let mut record = dispatchrecord::read(held.root(), &row.id).expect("its record");
+    edit(&mut record);
+    std::fs::write(
+        dispatchrecord::dir(held.root()).join(format!("{}.json", record.id)),
+        serde_json::to_string_pretty(&record).expect("it serializes"),
+    )
+    .expect("written");
+}
+
+/// The number and the name a close was answered with.
+fn closed(said: Answer) -> (u32, String) {
+    let Answer::Task(answered) = said else {
+        panic!("closed, not {said:?}");
+    };
+    let Answered::Closed { of, name } = *answered else {
+        panic!("closed, not {answered:?}");
+    };
+    (of, name)
+}
+
+/// What `purlis dispatch list` prints for chat `asker`.
+fn its_list(held: &Held, id: &PlaneId, asker: u32) -> String {
+    let Answer::Task(answered) = asks(held, id, asker, What::List) else {
+        panic!("a list");
+    };
+    let Answered::Listed { rows, .. } = *answered else {
+        panic!("a list, not {answered:?}");
+    };
+    purlis_core::dispatched::list_text(&rows)
+}
+
+#[test]
+fn closing_a_finished_task_reads_no_more_records_in_a_large_store_10458() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_closed_finished_task();
+    let row = finished_under(&held, steward).remove(0);
+    seeds_ended_dispatches(&held, &row.id, SEEDED);
+
+    let (said, read) = closes_counting_reads(&held, &id, steward, task);
+
+    assert_eq!(closed(said), (task, "check prod".to_owned()));
+    assert_eq!(finished_under(&held, steward), Vec::new());
+    assert!(
+        read < SEEDED / 10,
+        "the close's answer read {read} record files in a store of {} records",
+        SEEDED + 1
+    );
+}
+
+#[test]
+fn a_finished_task_from_before_a_restart_is_closed_by_the_number_its_list_gives_it_10458() {
+    let (plane, _host, _planes, id, held, steward, task) = a_finished_task_from_before_a_restart();
+    let row = finished_under(&held, steward).remove(0);
+    seeds_ended_dispatches(&held, &row.id, SEEDED);
+
+    // Another chat of the project, which did not dispatch it, cannot close it.
+    let alpha = held.root().join("workspaces").join("alpha");
+    let other = a_chat_as(&held, &plane.root, Some("steward"), &alpha);
+    let said = asks(&held, &id, other, What::Close { of: task });
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert_eq!(finished_under(&held, steward).len(), 1);
+
+    let listed = its_list(&held, &id, steward);
+    let (said, read) = closes_counting_reads(&held, &id, steward, task);
+
+    assert_eq!(closed(said), (task, "check prod".to_owned()));
+    assert_eq!(finished_under(&held, steward), Vec::new());
+    assert!(
+        read < SEEDED / 10,
+        "the close's answer read {read} record files in a store of {} records",
+        SEEDED + 1
+    );
+    assert!(
+        listed.contains(&format!("`purlis dispatch close {task}`")),
+        "its list said how to close it: {listed}"
+    );
+    // Asked again, as a chat whose first ask got no answer asks: it stays closed (#8267).
+    let again = asks(&held, &id, steward, What::Close { of: task });
+    assert_eq!(closed(again), (task, "check prod".to_owned()));
+}
+
+#[test]
+fn a_finished_task_whose_record_has_an_earlier_number_of_its_chat_is_closed_with_its_row_10458() {
+    // A chat started again in its own place keeps its id and is dealt a new number, and its
+    // dispatch record keeps the number it was opened under.
+    let (_plane, _host, _planes, id, held, steward, task) = a_closed_finished_task();
+    its_record_says(&held, steward, |record| record.worker.chat.chat = 9_000);
+
+    let said = asks(&held, &id, steward, What::Close { of: task });
+
+    assert_eq!(closed(said), (task, "check prod".to_owned()));
+    assert_eq!(finished_under(&held, steward), Vec::new());
+}
+
+#[test]
+fn a_task_the_person_started_is_not_closed_by_the_chat_after_a_restart_10458() {
+    let (_plane, _host, _planes, id, held, steward, task) = a_finished_task_from_before_a_restart();
+    its_record_says(&held, steward, |record| record.asker.by_person = true);
+
+    let said = asks(&held, &id, steward, What::Close { of: task });
+
+    assert!(matches!(said, Answer::No { .. }), "{said:?}");
+    assert_eq!(finished_under(&held, steward).len(), 1);
+    let listed = its_list(&held, &id, steward);
+    assert!(!listed.contains("purlis dispatch close"), "{listed}");
+}

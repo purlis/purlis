@@ -327,7 +327,9 @@ pub enum Waited {
 /// **The chat number of a task whose number is not known to be its own** (#1485, #3900,
 /// #3932): one that finished before this app was started, or one orphaned by a restart that
 /// only its dispatch record knows. No chat is ever dealt it, so nothing taken by number reaches
-/// one through it; a list row and a turn's roster say "under a chat number no longer known".
+/// one through it; a list row and a turn's roster say "under a chat number no longer known",
+/// or, for a finished task its asking chat can still close by it, the number it had
+/// ([`Row::was`]).
 pub const NO_NUMBER_KNOWN: u32 = 0;
 
 /// **What a wait or a cancel of chat 0 is told** (#9842): 0 is no chat's number. A task listed
@@ -439,6 +441,11 @@ pub struct Row {
     /// sandbox, so `chat` is 0, and there is nothing yet to wait on or cancel by a number.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub waits_to_start: bool,
+    /// **The number a finished task's chat had** (#10458), where `chat` is 0: what its asking
+    /// chat still closes it by, since its dispatch record says who asked for it. None where a
+    /// close by that number would mean another task of that chat's, or the task is the person's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<u32>,
     /// **Its number on the question it waits on** (#9940), where [`Row::waits_to_start`]: what
     /// its asking chat cancels it by ([`What::CancelWaiting`]), since it has no chat number yet.
     /// None for every other row.
@@ -2848,9 +2855,13 @@ pub fn list_text(rows: &[Row]) -> String {
                 }
                 None => "no chat yet".to_owned(),
             },
-            (true, NO_NUMBER_KNOWN) => {
-                "finished earlier, under a chat number no longer known".to_owned()
-            }
+            (true, NO_NUMBER_KNOWN) => match row.was {
+                // Its asking chat still closes it by the number it had (#10458).
+                Some(was) => format!(
+                    "finished earlier, as chat {was} (`purlis dispatch close {was}` clears it)"
+                ),
+                None => "finished earlier, under a chat number no longer known".to_owned(),
+            },
             // Orphaned by a restart, with no chat here to be its number (#3900).
             (false, NO_NUMBER_KNOWN) => "under a chat number no longer known".to_owned(),
             (_, chat) => format!("chat {chat}"),

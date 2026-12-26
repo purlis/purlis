@@ -80,6 +80,13 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   the whole snapshot each time it moves. While the computer cannot be reached, the page keeps the
   last one and the layout says so, and offers only what allows nothing (below). A link that hears nothing for 30 seconds
   is taken as gone.
+- **A short switch to another app keeps the link** (#10363), for 25 seconds at most. iOS gives an app
+  that asks for it about 30 seconds in the background and promises none, so the link is also closed
+  as iOS ends the time early. While behind, the computer is heard and its pings answered, but
+  nothing is sent by itself, and the page is told what came once the app is in front. A screen
+  watched ends as the app leaves the front. After the close, coming back connects again and goes on
+  from the cursor. iOS tells an app nothing of the lock itself: the link is closed as iOS says the
+  phone's protected files are about to lock, which comes some time after.
 - **An action.** The page names what it acts on; Rust makes the action from its own view, so the
   words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
   message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
@@ -160,7 +167,15 @@ on the same Wi-Fi network as the phone.
    send it a message (after the unlock) or stop it.
 8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
    can't be reached and offers no answer, and comes back by itself once it can.
-9. **The computer button at the top of a tab, then Remove pairing**
+9. **Switch to another app and come back** (#10363). A simulator shows none of this:
+   - Back within 20 seconds, an open chat is as it was, with no word that the computer can't be
+     reached, and has what the chat said meanwhile.
+   - Back after a minute, it connects again and goes on.
+   - Lock the phone with the app open, and see on the computer when the phone was last linked: the
+     link ends within 25 seconds.
+   - From a chat's **Screen**, the app switcher shows the cover, and coming back shows that the
+     screen has stopped, with **Follow it again**.
+10. **The computer button at the top of a tab, then Remove pairing**
    removes the phone on the computer too, after the unlock.
 
 Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back

@@ -18,9 +18,9 @@ use serde_json::Value;
 
 use super::*;
 
-const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
+pub(super) const FULL: &str = "[sandbox]\nmode = \"on\"\negress = [\"model-providers\"]\n";
 /// The floor under the shipped template, `watch`: the class is not held (Q325).
-const FLOOR: &str = "schema = 1\n";
+pub(super) const FLOOR: &str = "schema = 1\n";
 /// The floor where the project's policy enforces the class by its key (Q325).
 const FLOOR_ENFORCED: &str = "schema = 1\n[policy]\nsecrets.credential_files = \"enforce\"\n";
 /// The floor under `strict`, which enforces every family, this one among them.
@@ -67,7 +67,7 @@ fn home() -> (tempfile::TempDir, PathBuf) {
     (dir, home)
 }
 
-fn machine(home: &Path, os: Os) -> Machine {
+pub(super) fn machine(home: &Path, os: Os) -> Machine {
     machine_with(home, os, &[])
 }
 
@@ -91,7 +91,7 @@ fn secrets_in(home: &Path) -> Vec<PathBuf> {
 }
 
 /// What a chat of `harness` starts under in a project saying `manifest`.
-fn started(
+pub(super) fn started(
     manifest: &str,
     harness: Harness,
     machine: &Machine,
@@ -136,7 +136,7 @@ fn written_in(applied: &Applied, cwd: &Path) -> String {
 }
 
 /// [`written_in`], read as purlis's Linux wrap reads it.
-fn profile_in(applied: &Applied, cwd: &Path) -> Profile {
+pub(super) fn profile_in(applied: &Applied, cwd: &Path) -> Profile {
     Profile::parse(&written_in(applied, cwd)).expect("it reads")
 }
 
@@ -160,7 +160,7 @@ fn reaches(profile: &Profile, socket: &Path) -> bool {
     profile.allows(&Op::Connect(Remote::Unix(Some(socket))))
 }
 
-fn strings(value: &Value) -> Vec<String> {
+pub(super) fn strings(value: &Value) -> Vec<String> {
     value
         .as_array()
         .map(|items| {

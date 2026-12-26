@@ -13468,6 +13468,9 @@ mod cancels;
 /// message (#1981).
 mod reports_from_last_message;
 
+/// Closing a finished task whose chat has closed already, before or after a restart (#10458).
+mod closes_finished;
+
 // What the window feeds each chat's turn record (#10244).
 mod turn_record;
 
