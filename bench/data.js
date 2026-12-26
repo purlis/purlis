@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798240715908,
+  "lastUpdate": 1798246308359,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87108,6 +87108,48 @@ window.BENCHMARK_DATA = {
             "value": 101.91728599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.896, 101.706, 101.917, 102.145, 102.769 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "6f23ffb69beb0a0fbeaa60c529af0ea4c6acfb52",
+          "message": "A chat is told when its push ask is allowed or kept blocked (#10516) (#10517)\n\n* Red: a chat is told its push ask was allowed or kept blocked (#10516)\n\nThe seam (a tell on both presses) and the words for a branch push are here; neither press calls it\nyet, so the two telling tests fail. The refused-press tests hold already.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQJWCYM1G4MVGP8N7ZS6K3J\nPurlis-Persona: steward\n\n* A chat is told when its push ask is allowed or kept blocked (#10516)\n\nBoth presses tell the chat that raised the ask, once, through Chats::tell_outcome, which also wakes\na waiting chat. A refused press tells it nothing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAQJWCYM1G4MVGP8N7ZS6K3J\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-25T23:56:58Z",
+          "tree_id": "042f6184c9d29e5546ecd1c164e691fea198cdaf",
+          "url": "https://github.com/purlis/purlis/commit/6f23ffb69beb0a0fbeaa60c529af0ea4c6acfb52"
+        },
+        "date": 1798246289208,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.556389,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.555, 0.556, 0.567, 0.573 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2515925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.159, 16.198, 16.252, 16.264, 16.307 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.26744099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.093, 101.120, 101.267, 101.482, 101.601 ms"
           }
         ]
       }
