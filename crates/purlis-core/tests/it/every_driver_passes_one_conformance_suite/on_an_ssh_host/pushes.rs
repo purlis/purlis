@@ -6,7 +6,7 @@
 //!
 //! The purlis installed on the machine is this build, its chat a sandboxed Codex chat the host
 //! composes, and its git real. What stands in: `codex` is a script that runs what the test leaves
-//! it ([`CODEX`]), and the machine's `github.com` is the fake forge ([`NativeForge`]).
+//! it ([`StandIn`]), and the machine's `github.com` is the fake forge ([`NativeForge`]).
 
 use std::path::Path;
 
@@ -20,12 +20,47 @@ use super::*;
 use crate::support::native_forge::NativeForge;
 use crate::support::remote_rig::until_within;
 
-/// The harness: signed in, and then the runner of each `orders/<n>.sh` in the folder it starts in,
-/// what it said kept beside it and its code written last.
-const CODEX: &str = r#"#!/bin/sh
-[ "$1" = login ] && [ "$2" = status ] && exit 0
-for word in "$@"; do [ "$word" = --version ] && { echo 'codex-cli 0.147.0'; exit 0; }; done
-mkdir -p orders
+/// A harness the machine has a stand-in of.
+pub(super) struct StandIn {
+    /// Its program, and its kind as a profile names it.
+    pub(super) kind: &'static str,
+    /// What asks it whether it is signed in.
+    status: &'static str,
+    version: &'static str,
+    /// Its sign-in's file, in its profile's folder.
+    sign_in: &'static str,
+}
+
+pub(super) const CODEX: StandIn = StandIn {
+    kind: "codex",
+    status: "login status",
+    version: "codex-cli 0.147.0",
+    sign_in: "auth.json",
+};
+
+pub(super) const CLAUDE_CODE: StandIn = StandIn {
+    kind: "claude",
+    status: "auth status",
+    version: stand_in::CLAUDE_CODE_VERSION,
+    sign_in: ".credentials.json",
+};
+
+impl StandIn {
+    /// The harness: signed in, and then the runner of each `orders/<n>.sh` in the folder it starts
+    /// in, what it said kept beside it and its code written last. What it was started with is in
+    /// `orders/args`, a word a line.
+    fn script(&self) -> String {
+        format!(
+            "#!/bin/sh\n[ \"$1 $2\" = '{}' ] && exit 0\n\
+             for word in \"$@\"; do [ \"$word\" = --version ] && {{ echo '{}'; exit 0; }}; done\n\
+             {ORDERS}",
+            self.status, self.version
+        )
+    }
+}
+
+const ORDERS: &str = r#"mkdir -p orders
+printf '%s\n' "$@" > orders/args
 while :; do
   for order in orders/*.sh; do
     said=${order%.sh}
@@ -78,7 +113,7 @@ impl Pushing {
         rig.driver.prepare(&desktop).expect("the machine is ready");
         let held = pool.forge_credential(&given()).expect("the token is kept");
         assert_eq!(held.len(), 1, "the machine says it holds one");
-        signed_in_to_codex(&machine);
+        signed_in_to(&CODEX, &machine);
 
         let place = rig
             .driver
@@ -114,7 +149,7 @@ impl Pushing {
                 .expect("the sandboxed chat starts on the host");
             (client, views, kept, chat)
         });
-        let folder = chats_folder(&machine, || {
+        let folder = chats_folder(&CODEX, &machine, || {
             runtime.block_on(still_runs(&client, &mut views, &chat));
         });
         Some(Self {
@@ -206,15 +241,22 @@ impl Pushing {
 
 /// The folder on the machine of the chat that takes orders there, once it does; `meanwhile` is
 /// asked as long as it does not.
-pub(super) fn chats_folder(machine: &str, mut meanwhile: impl FnMut()) -> String {
+pub(super) fn chats_folder(
+    harness: &StandIn,
+    machine: &str,
+    mut meanwhile: impl FnMut(),
+) -> String {
     let mut folder = String::new();
     until_within(PATIENCE, "the chat takes orders", || {
         meanwhile();
         let (there, said) = as_root(
             machine,
-            "for p in $(pgrep -u keeper -f '^/bin/sh /usr/local/bin/codex'); do \
-             at=$(readlink /proc/$p/cwd) && [ -d \"$at/orders\" ] && printf %s \"$at\" \
-             && exit 0; done; exit 1",
+            &format!(
+                "for p in $(pgrep -u keeper -f '^/bin/sh /usr/local/bin/{}'); do \
+                 at=$(readlink /proc/$p/cwd) && [ -f \"$at/orders/args\" ] && printf %s \"$at\" \
+                 && exit 0; done; exit 1",
+                harness.kind
+            ),
         );
         folder = said;
         there
@@ -296,9 +338,9 @@ fn given() -> Ask {
     }
 }
 
-/// The machine has [`CODEX`] and the profile `work` of it, signed in: one for sandboxed chats
+/// The machine has `harness` and the profile `work` of it, signed in: one for sandboxed chats
 /// alone, its folder where purlis makes such a profile's.
-pub(super) fn signed_in_to_codex(machine: &str) {
+pub(super) fn signed_in_to(harness: &StandIn, machine: &str) {
     let spellings: Vec<&str> = purlis_core::names::DATA_HOME.spellings().collect();
     let (begun, data) = as_root(
         machine,
@@ -317,7 +359,7 @@ pub(super) fn signed_in_to_codex(machine: &str) {
     profilestore::update(config.path(), |store| {
         store.profiles.push(MachineProfile {
             name: "work".to_owned(),
-            harness: "codex".to_owned(),
+            harness: harness.kind.to_owned(),
             title: "work".to_owned(),
             folders: Folders {
                 config: folder.clone(),
@@ -339,14 +381,17 @@ pub(super) fn signed_in_to_codex(machine: &str) {
         machine,
         &format!(
             "set -e\n\
-             cat > /usr/local/bin/codex <<'CODEX'\n{CODEX}CODEX\n\
-             chmod 0755 /usr/local/bin/codex\n\
+             cat > /usr/local/bin/{kind} <<'HARNESS'\n{script}HARNESS\n\
+             chmod 0755 /usr/local/bin/{kind}\n\
              cat > {kept} <<'STORE'\n{store}\nSTORE\n\
              chmod 0600 {kept}\n\
              mkdir -p {folder}\n\
-             printf '{{\"conform\":true}}' > {folder}/auth.json\n\
+             printf '{{\"conform\":true}}' > {folder}/{sign_in}\n\
              chmod -R go= {profiles}\n\
              chown -R keeper: {kept} {profiles}",
+            kind = harness.kind,
+            script = harness.script(),
+            sign_in = harness.sign_in,
             kept = kept.display(),
             folder = folder.display(),
             profiles = Path::new(&data).join(profilestore::DIR).display(),

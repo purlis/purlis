@@ -1,0 +1,17 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+# This crate opens pseudo-terminals through `purlis-terminal`, and hands a lock on to a git it
+# starts, so every program in a process that links it is started through
+# `purlis_terminal::forklock` (charter-app#53, #10445): one started outside it can inherit a
+# terminal's slave, or that lock, and hold it until it ends. The same rule as
+# `crates/terminal/clippy.toml`, repeated because clippy reads one configuration file and never
+# merges two. Tests are in too, for the reason given there.
+disallowed-methods = [
+  { path = "std::process::Command::spawn", reason = "use purlis_terminal::forklock::spawn — #10445" },
+  { path = "std::process::Command::output", reason = "use purlis_terminal::forklock::output — #10445" },
+  { path = "std::process::Command::status", reason = "use purlis_terminal::forklock::status — #10445" },
+  { path = "tokio::process::Command::spawn", reason = "use purlis_terminal::forklock::while_a_program_is_started — #10445" },
+  { path = "tokio::process::Command::output", reason = "use purlis_terminal::forklock::while_a_program_is_started — #10445" },
+  { path = "tokio::process::Command::status", reason = "use purlis_terminal::forklock::while_a_program_is_started — #10445" },
+]

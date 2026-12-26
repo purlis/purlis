@@ -44,7 +44,9 @@ pub(crate) fn verified_for_a_test(bytes: &[u8], version: &str, target: Target) -
     verify(&key.public(), bytes, &signature, version, target).unwrap()
 }
 
-const BYTES: &[u8] = b"\x7fELF a runner's purlis";
+/// A runner's purlis: it puts its plugin beside itself, and can do nothing else.
+const BYTES: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --place-plugin\" ] || exit 9\n\
+    mkdir -p \"${0%/*}/plugin\"\n";
 
 #[test]
 fn an_asset_signed_for_its_version_and_platform_is_verified_with_its_digest() {
@@ -704,6 +706,9 @@ fn an_install_through_a_login_shell_that_is_not_bash_places_checks_again_and_rep
     assert_eq!(std::fs::read(&binary).unwrap(), BYTES);
     assert_eq!(mode_of(&binary), 0o700);
     assert!(incoming_left(&probed.config).is_empty());
+    let plugin = Path::new(&binary).with_file_name(plugin::FOLDER);
+    assert!(plugin.is_dir(), "its plugin is beside it");
+    std::fs::remove_dir(&plugin).unwrap();
 
     // There already, and the file verified: nothing is sent.
     let probed = probe(&stub.reach).unwrap();
@@ -715,6 +720,8 @@ fn an_install_through_a_login_shell_that_is_not_bash_places_checks_again_and_rep
             pruned: Vec::new(),
         }
     );
+
+    assert!(plugin.is_dir(), "a version there already gets its plugin");
 
     // There, but changed since: hashed again, not trusted, and placed again.
     std::fs::write(&binary, b"changed since").unwrap();
@@ -734,7 +741,8 @@ fn an_install_has_the_installed_version_prune_the_runner_and_says_what_it_remove
     let home = std::fs::canonicalize(home.path()).unwrap();
     let stub = stub_reach(&home, not_bash(), PATH, "");
     // A "purlis" that answers `bridge --prune` as the runner's does, and says it was run so.
-    let script: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --prune\" ] || exit 9\n\
+    let script: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --place-plugin\" ] && exit 0\n\
+        [ \"$*\" = \"bridge --prune\" ] || exit 9\n\
         echo removed=1.2.0; echo \"kept=1.3.0 serving\"; echo removed=nonsense/\n";
     let key = Key::new();
     let target = Target::here().unwrap();
@@ -799,10 +807,43 @@ fn a_copy_changed_on_the_way_is_refused_and_nothing_is_left() {
     };
     assert_eq!(found, &"0".repeat(64));
     assert!(
+        !Path::new(&binary_at(&probed.config, "1.4.0"))
+            .with_file_name(plugin::FOLDER)
+            .exists(),
+        "and no plugin: nothing the release didn't sign was run"
+    );
+    assert!(
         incoming_left(&probed.config).is_empty(),
         "nothing left behind"
     );
     assert!(!Path::new(&binary_at(&probed.config, "1.4.0")).exists());
+}
+
+/// A version without its plugin refuses every sandboxed Claude Code chat, so it is not installed.
+#[test]
+fn a_version_that_cannot_place_its_plugin_is_refused_and_an_install_again_tries_again() {
+    let home = tempfile::tempdir().unwrap();
+    let home = std::fs::canonicalize(home.path()).unwrap();
+    let stub = stub_reach(&home, not_bash(), PATH, "");
+    // Its room comes from the versions it removes, so those go first.
+    let script: &[u8] = b"#!/bin/sh\n[ \"$*\" = \"bridge --place-plugin\" ] || \
+        { echo pruned >> \"$HOME/pruned\"; exit 0; }\n\
+        [ -e \"$HOME/pruned\" ] || { echo 'nothing was removed first' >&2; exit 1; }\n\
+        [ -e \"$HOME/room\" ] || { echo 'no space left' >&2; exit 1; }\n";
+    let key = Key::new();
+    let target = Target::here().unwrap();
+    let signature = key.sign(script, "1.5.0", &asset_name("1.5.0", target));
+    let verified = verify(&key.public(), script, &signature, "1.5.0", target).unwrap();
+    for _ in 0..2 {
+        // The second finds the version there already.
+        let probed = probe(&stub.reach).unwrap();
+        let refused =
+            install(&stub.reach, &probed, &verified, Delivery::Upload(script)).unwrap_err();
+        assert!(refused.to_string().contains("no space left"), "{refused}");
+    }
+    std::fs::write(home.join("room"), "").unwrap();
+    let probed = probe(&stub.reach).unwrap();
+    install(&stub.reach, &probed, &verified, Delivery::Upload(script)).expect("it is installed");
 }
 
 #[test]
