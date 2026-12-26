@@ -3394,6 +3394,39 @@ fn a_chat_the_person_ended_resumes_on_its_conversation_once() {
     assert_eq!(chats.record().chats.len(), 1, "nothing more started");
 }
 
+/// #10640: Resume on an ended chat starts the same chat again, so it stays in its lineage.
+#[test]
+fn an_ended_chat_resumed_keeps_its_id_and_the_lineage_it_was_dispatched_in() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+    let from = from.map(|from| purlis_core::reopen::HandedFrom {
+        root: Some(CHAT_ID.to_owned()),
+        ..from
+    });
+    let session = chats
+        .start(
+            &Chat {
+                from,
+                ..a_resumable_chat_in(plane.path())
+            },
+            SIZE,
+        )
+        .expect("starts");
+    let id = chats.recorded_chat(session).expect("open").identity.id;
+    chats.close(session).expect("End… ends it");
+
+    let started = chats.resume_ended(session, SIZE).expect("resumes");
+
+    assert_eq!(
+        chats.recorded_chat(started).expect("open").identity.id,
+        id,
+        "the same chat"
+    );
+    assert_eq!(root_of(&chats, started).as_deref(), Some(CHAT_ID));
+    chats.close(started).expect("ends");
+}
+
 /// **Resume and Reopen on a chat that ran on a pool start it there** (#9798), though its start
 /// chose no place and its workspace's may have changed since; where the pool can't have it
 /// resumed, nothing starts.

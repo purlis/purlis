@@ -1490,6 +1490,23 @@ mod tests {
         assert_eq!(seen(2, &open).lineage, 2);
     }
 
+    /// R-009: a chat started by Resume or Reopen before its source's root was carried, as its
+    /// record reads after the upgrade. Its own id is never its root.
+    #[test]
+    fn a_chat_that_was_resumed_or_reopened_and_carries_no_root_has_none() {
+        let mut resumed = started(Some("steward"), ROOT_ID);
+        resumed.identity.resumed_from = Some(OTHER_ID.to_owned());
+        assert_eq!(root_of(1, &[(1, &resumed)]), None);
+        let reopened = Chat {
+            reopened: Some(crate::reopen::ReopenedTask { by_person: false }),
+            ..started(Some("steward"), ROOT_ID)
+        };
+        assert_eq!(root_of(1, &[(1, &reopened)]), None);
+        // One the person started is its own.
+        let mine = started(Some("steward"), ROOT_ID);
+        assert_eq!(root_of(1, &[(1, &mine)]).as_deref(), Some(ROOT_ID));
+    }
+
     #[test]
     fn a_chat_whose_program_ended_without_a_report_has_failed_and_is_not_counted() {
         // D-1436-18: what a limit counts is chats that still owe work. Chat 2's program ended

@@ -439,6 +439,46 @@ fn a_closed_handoff_reopens_as_an_ordinary_chat_that_owes_nobody_anything() {
     );
 }
 
+/// #10640: a Reopen from its card keeps the chat's id and drops the dispatch it came from, so
+/// without the root it carries it would read as a chat the person started.
+#[test]
+fn a_closed_chat_a_dispatch_started_reopens_in_the_lineage_it_was_in() {
+    let root_after = |root: Option<&str>| {
+        let (_dir, project) = project();
+        let handed = crate::reopen::Chat {
+            from: Some(crate::reopen::HandedFrom {
+                id: Some(OTHER.to_owned()),
+                chat: 3,
+                name: "steward 3".into(),
+                workspace: crate::active::Place::Workspace("smart-ide".into()),
+                report: crate::reopen::Owed::Due,
+                mode: crate::reopen::Mode::Task,
+                depth: 1,
+                root: root.map(str::to_owned),
+                above: None,
+                by_person: false,
+                long: false,
+                policy: None,
+            }),
+            ..as_it_ran(Some(CONVERSATION))
+        };
+        keep(&project, &closed_with(handed)).unwrap();
+        let again = every(&project).remove(0).reopened().expect("it reopens");
+        assert_eq!(again.identity.id.as_deref(), Some(ID), "the same chat");
+        crate::dispatchdecision::root_of(1, &[(1, &again)])
+    };
+    assert_eq!(root_after(Some(OTHER)).as_deref(), Some(OTHER));
+    assert_eq!(root_after(None), None, "no root was kept, and it has none");
+    // One the person started is still its own.
+    let mine = closed_with(as_it_ran(Some(CONVERSATION)))
+        .reopened()
+        .unwrap();
+    assert_eq!(
+        crate::dispatchdecision::root_of(1, &[(1, &mine)]).as_deref(),
+        Some(ID)
+    );
+}
+
 #[test]
 fn a_closed_chat_the_person_started_reopens_as_theirs_and_a_reopened_task_stays_one() {
     let mine = closed_with(as_it_ran(Some(CONVERSATION)));

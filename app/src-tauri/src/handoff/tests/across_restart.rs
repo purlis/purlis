@@ -20,6 +20,9 @@ mod tasks;
 /// The asks to let a chat push a branch, across a restart (#10507).
 mod push_asks;
 
+/// The lineage root a Resume and a Reopen carry (#10640).
+mod lineage_roots;
+
 const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     columns: 80,
     rows: 24,
