@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798285389503,
+  "lastUpdate": 1798287158609,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -87654,6 +87654,48 @@ window.BENCHMARK_DATA = {
             "value": 101.637858,
             "unit": "ms",
             "extra": "median of 5 runs: 100.680, 101.115, 101.638, 102.514, 103.950 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "978cf57c21a5d465ab24ef7a49064c19fc8311b2",
+          "message": "docs: the backlog sweep's rulings of 2026-12-26 are in the ADRs and the tracker's rules (#10545)\n\nEvery open issue has a milestone, triage and bot-written ones included. No desktop\nbuild for Intel Macs or arm64 Linux is a decision (#1367). A harness's own saved\npermission rules are not offered (#6177). The per-chat SSH agent is for hosts that\nare not forges (#1350, which stays open).\n\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARHV4KCR3515BW09GRXVD52\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T08:21:34Z",
+          "tree_id": "aad8ea293c64e1f3aefe7e57b2fda5f3cff60eb3",
+          "url": "https://github.com/purlis/purlis/commit/978cf57c21a5d465ab24ef7a49064c19fc8311b2"
+        },
+        "date": 1798287132508,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.571935,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.551, 0.570, 0.572, 0.588, 0.625 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.347599,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.308, 16.311, 16.348, 16.359, 16.384 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.483294,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.110, 101.284, 101.483, 101.595, 102.087 ms"
           }
         ]
       }
