@@ -85,6 +85,18 @@ pub fn beside_as(path: &Path, suffix: &str, wait: Duration, what: &str) -> io::R
     lock_within(file, wait, what)
 }
 
+/// Whether `why` is a filesystem that has no `flock`, rather than a holder or a failure.
+pub(crate) fn cannot_flock(why: &io::Error) -> bool {
+    if why.kind() == io::ErrorKind::Unsupported {
+        return true;
+    }
+    #[cfg(unix)]
+    if let Some(code) = why.raw_os_error() {
+        return [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOTSUP].contains(&code);
+    }
+    false
+}
+
 /// A [`File`] this process holds an `flock` on, unlocked when it is dropped.
 #[derive(Debug)]
 pub struct Held(File);

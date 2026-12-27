@@ -8844,6 +8844,11 @@ export type HandedFromNote = {
 	 *  a chat whose asker is open, or closed.
 	 */
 	asker_waiting?: boolean | null,
+	/**
+	 *  The number of the request it waits on, as a task that reported while that request was
+	 *  open (`Owed::Waiting`). Absent for every other chat.
+	 */
+	request?: number | null,
 };
 
 /**
