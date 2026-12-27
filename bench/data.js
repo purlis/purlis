@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798355758225,
+  "lastUpdate": 1798360342896,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89040,6 +89040,48 @@ window.BENCHMARK_DATA = {
             "value": 101.43901600000001,
             "unit": "ms",
             "extra": "median of 5 runs: 100.675, 101.041, 101.439, 102.110, 102.345 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8a2aa54129e2f83abf92e958daa20b36c131046a",
+          "message": "A resumed or reopened chat is in the lineage of the chat it came from (#10640) (#10694)\n\n* Tests: a resumed or reopened chat is in its source's lineage (red, #10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* A resumed or reopened chat is in the lineage of the chat it came from (#10640)\n\nThe app writes the source's lineage root into the new chat's identity at the press, from its\nown records, or writes that it is unknown. A chat resumed or reopened that carries none has no\nroot, and never its own id. A task from before roots were kept has the root of the chat that\nasked for it, found over the dispatch records, and none where a hop does not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: a reopened task whose asking chat is in doubt has no root (#10640)\n\nThe first form of this test closed the asking chat, which clears the task's row, so its Reopen\nwas refused and the test failed in its setup. The doubt is now a dispatch record that names the\ntask and does not read, which a row still drawn can meet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop the unread-record check to show its test red (restored next, #10640)\n\nNot to land: the next commit puts the check back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Put the unread-record check back, and correct two tests (#10640)\n\nThe check is as it was before the probe. Two tests failed in their own setup: closed chats kept\nunder one number replace each other, and a relaunched chat may not send again the brief of a\ntask it still has at work. The core test of a hop that does not read now has a case only this\ncheck answers.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: a root naming a chat purlis has no record of is no root (red, #10640)\n\nFrom the review of #10694: a copied project's closed chats, a root whose chat is gone, and a\nclosed card's Reopen. Also tests for the checks nothing pinned: a session record that names\nanother chat than the app does, an unsound dispatch record, an asker with no id, a root that was\nitself dispatched, and that a root changes nothing of who is above whom.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop four root checks to show their tests red (restored next, #10640)\n\nNot to land: the next commit puts them back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* A root naming a chat purlis has no record of is no root (#10640)\n\nA copied project gives its open chats new ids and keeps the old ones in its closed chats'\nrecords, and a closed chat's record goes after a month. Either way nothing says the chat a root\nnames was one, so Resume and both Reopens now carry an unknown root there.\n\nThe four checks the last commit dropped are back as they were.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: rewrite the asker's name and id where the record keeps them (#10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop two asker checks to show their tests red (restored next, #10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Put the two asker checks back (#10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T07:22:04Z",
+          "tree_id": "639c8e6e48578dd4d35ea82d997c12c05c49b887",
+          "url": "https://github.com/purlis/purlis/commit/8a2aa54129e2f83abf92e958daa20b36c131046a"
+        },
+        "date": 1798360325887,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.587223,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.578, 0.585, 0.587, 0.602, 0.646 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.396086500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.319, 16.390, 16.396, 16.455, 16.482 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.1817015,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.297, 101.892, 102.182, 102.532, 102.542 ms"
           }
         ]
       }
