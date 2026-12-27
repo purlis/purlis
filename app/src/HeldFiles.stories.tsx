@@ -86,6 +86,8 @@ export const AKey: Story = {
 /** The second confirmation, by the keyboard: it starts on Cancel, and Escape closes it. */
 export const AsksOnceMore: Story = {
   args: { secrets: [DEPLOY] },
+  // The dialog is drawn outside the story's frame, so the picture is of the page.
+  parameters: { screenshot: "page" },
   play: async ({ canvasElement }) => {
     const page = within(canvasElement.ownerDocument.body);
     await userEvent.tab();

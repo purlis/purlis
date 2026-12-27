@@ -256,9 +256,10 @@ pub async fn mark_not_a_secret(
 ) -> Result<SecretSettled, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
-    let done = tauri::async_runtime::spawn_blocking(move || self::mark(&root, &path, &mark))
-        .await
-        .map_err(|err| format!("it did not finish: {err}"))?;
+    let done = crate::answer("mark_not_a_secret", "saving the file", move || {
+        Ok(self::mark(&root, &path, &mark))
+    })
+    .await?;
     held.tree_moved();
     Ok(done)
 }
@@ -275,9 +276,10 @@ pub async fn remove_not_a_secret(
 ) -> Result<SecretSettled, String> {
     let held = planes.held(&plane)?;
     let root = held.root().to_path_buf();
-    let done = tauri::async_runtime::spawn_blocking(move || take_back(&root, &id))
-        .await
-        .map_err(|err| format!("it did not finish: {err}"))?;
+    let done = crate::answer("remove_not_a_secret", "removing the entry", move || {
+        Ok(take_back(&root, &id))
+    })
+    .await?;
     held.tree_moved();
     Ok(done)
 }

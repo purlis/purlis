@@ -224,7 +224,7 @@ impl Resolving {
 /// **The resolve open in the plane at `root`**, or `None`: its record, while the folder is there.
 pub fn resolving(root: &Path) -> Option<Resolving> {
     match open(root) {
-        Open::Resolving(resolving) => Some(resolving),
+        Open::Resolving(resolving) => Some(*resolving),
         Open::None | Open::NotOurs(_) => None,
     }
 }
@@ -234,7 +234,7 @@ enum Open {
     /// No resolve, or a record with no folder.
     None,
     /// A resolve, its folder the one cut for it.
-    Resolving(Resolving),
+    Resolving(Box<Resolving>),
     /// A record and a folder whose gitfile is not the one cut for it, and why: nothing runs git
     /// in it.
     NotOurs(String),
@@ -253,7 +253,7 @@ fn open(root: &Path) -> Open {
         return Open::None;
     }
     match folder_is_ours(root) {
-        Ok(()) => Open::Resolving(resolving),
+        Ok(()) => Open::Resolving(Box::new(resolving)),
         Err(why) => Open::NotOurs(why),
     }
 }
@@ -755,7 +755,7 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
         return Settled::Refused(format!("Nothing was carried on: {why}."));
     }
     let resolving = match open(root) {
-        Open::Resolving(resolving) => resolving,
+        Open::Resolving(resolving) => *resolving,
         Open::NotOurs(why) => return Settled::Refused(why),
         Open::None => return Settled::Refused(NONE_OPEN.into()),
     };
@@ -821,7 +821,7 @@ pub fn skip(root: &Path) -> Settled {
         return Settled::Refused(BUSY.into());
     };
     let resolving = match open(root) {
-        Open::Resolving(resolving) => resolving,
+        Open::Resolving(resolving) => *resolving,
         Open::NotOurs(why) => return Settled::Refused(why),
         Open::None => return Settled::Refused(NONE_OPEN.into()),
     };

@@ -79,7 +79,7 @@ pub(crate) fn look(app: &tauri::AppHandle, plane: &PlaneId) {
         return;
     };
     let (app, plane) = (app.clone(), plane.clone());
-    drop(tauri::async_runtime::spawn_blocking(move || {
+    let look = move || {
         let standing = planegit::kept_standing(&root);
         let (held, stuck) = (standing.held, standing.blocked.is_some());
         let mut all = TOLD.lock().unwrap_or_else(PoisonError::into_inner);
@@ -87,13 +87,16 @@ pub(crate) fn look(app: &tauri::AppHandle, plane: &PlaneId) {
             .get_or_insert_default()
             .entry(plane.clone())
             .or_default();
-        let Some(said) = news(told, &held, stuck) else {
-            return;
-        };
-        if crate::asknotify::key_held_back(&app, &plane, said) {
+        if let Some(said) = news(told, &held, stuck)
+            && crate::asknotify::key_held_back(&app, &plane, said)
+        {
             told.extend(keys_in(&held).into_iter().map(|(key, _)| key));
         }
-    }));
+        Ok(())
+    };
+    drop(tauri::async_runtime::spawn(
+        crate::off_the_window_background("a_key_held_back", "looking for a key held back", look),
+    ));
 }
 
 #[cfg(test)]

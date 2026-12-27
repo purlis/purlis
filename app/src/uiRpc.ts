@@ -3305,12 +3305,12 @@ autosave: boolean; merge: SaveMerge } |
  *  2026-11-05): Put away takes the Notice back ([`put_away_arrived_files`]) by the `chat`'s
  *  id, and the files stay where they are.
  */
-{ kind: "arrived-files"; chat: string } |
+{ kind: "arrived-files"; chat: string } | 
 /**
  *  **A file the save holds back** (ADR 0141, #10580), by its `path`: the Saving view, where it
  *  is settled. One for a file, whatever it holds, under `title`.
  */
-{ kind: "held-file"; path: string; title: string } |
+{ kind: "held-file"; path: string; title: string } | 
 /**
  *  **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
  *  entry* takes it back, by `id`, and Dismiss puts the Notice away.

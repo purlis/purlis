@@ -259,7 +259,7 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
     commandsSent();
     render(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
     expect(screen.getByRole("status")).toHaveTextContent(
-      `The resolve folder is ready, and 1 file conflicts in it. Next: settle them in a chat, or by hand in ${FOLDER}. Then Continue saves the result. Abort removes the folder and changes nothing here. Every save of this project waits until you do one of them.`,
+      `The resolve folder is ready, and 1 file conflicts in it. Next: settle it in a chat, or by hand in ${FOLDER}. Then Continue saves the result. Abort removes the folder and changes nothing here. Every save of this project waits until you do one of them.`,
     );
     expect(screen.queryByText(/is stopped/)).toBeNull();
     for (const name of ["Resolve in a chat", "Continue", "Abort"]) {

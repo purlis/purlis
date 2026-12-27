@@ -287,7 +287,8 @@ function Ready({
           "choose a value for each setting below. Then "
         ) : (
           <>
-            settle them in a chat, or by hand in <code>{folder}</code>. Then{" "}
+            settle {count === 1 ? "it" : "them"} in a chat, or by hand in <code>{folder}</code>.
+            Then{" "}
           </>
         ))}
       Continue saves the result. Abort removes the folder and changes nothing here. Every save of
