@@ -23,7 +23,7 @@ import {
 } from "./skillStudio";
 import { skill, studio } from "./skillsListing.testkit";
 import { forgetViewHistory, openViewAt } from "./ui/panel/viewHistory";
-import { expectFocusInSight, tabInto } from "./stories.testkit";
+import { expectFocusInSight, pictureNow, scrolledToItsEnd, tabInto } from "./stories.testkit";
 import type {
   RouterGradePlan,
   RouterGradeScorecard,
@@ -427,6 +427,19 @@ export const HarnessSkillsNarrow: Story = {
 };
 
 /**
+ * **Pictured with the list pane at its end** (#8468). A walk by Tab scrolls the pane to each button
+ * it passes, and React Aria moves the keyboard a second time, a frame late, inside the budget
+ * table; so where the pane ends is the route's, which can differ between runs. The picture is of
+ * the pane at its end whatever the route, taken there and then.
+ */
+async function pictureTheListsEnd(canvas: ReturnType<typeof within>): Promise<void> {
+  const grid = canvas.getByRole("grid", { name: "Each chat's routing" });
+  await scrolledToItsEnd(grid, "The Routing page's list");
+  expectFocusInSight();
+  await pictureNow();
+}
+
+/**
  * **Routing**: the router with Change…, the budget and its grade, then each chat's start, the one
  * chosen beside the list with what it hid.
  */
@@ -440,7 +453,7 @@ export const Routing: Story = {
     await waitFor(() =>
       expect(canvas.getByText("figma-handoff, gpu-profile, lint-rs")).toBeInTheDocument(),
     );
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -486,7 +499,7 @@ export const RoutingWithAPromptThatFellBack: Story = {
     await tabInto(() => canvas.getByRole("grid", { name: "Each chat's routing" }));
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByText("Last prompt")).toBeInTheDocument());
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -502,7 +515,7 @@ export const RouterScorecard: Story = {
     );
     await expect(canvas.getByRole("heading", { name: "lint-rs" })).toBeInTheDocument();
     await tabInto(() => canvas.getByTestId("router-grade-scorecard"));
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -520,7 +533,7 @@ export const RouterGradePlanPage: Story = {
       canvas.getByRole("button", { name: "Start grading · 18 chats" }),
     ).toBeInTheDocument();
     await tabInto(() => canvas.getByTestId("router-grade-plan"));
-    expectFocusInSight();
+    await pictureTheListsEnd(canvas);
   },
 };
 
@@ -607,51 +620,3 @@ export const ChangeRouter: Story = {
     );
   },
 };
-
-// [DEBUG-8468] Temporary: the real story, copied, with its list pane's state traced from its walk
-// through axe and its picture (`screenshots.setup.ts`). Removed before this lands.
-const traced: Story = {
-  ...RouterGradePlanPage,
-  play: async (context) => {
-    await context.canvas.findByTestId("router-grade-cost");
-    const pane = document.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="list"]');
-    if (pane === null) throw new Error("no list pane");
-    const said: string[] = [];
-    const from = performance.now();
-    const say = (what: string) =>
-      said.push(
-        `${Math.round(performance.now() - from)} ${what} ${Math.round(pane.scrollTop)}/${pane.scrollHeight}-${pane.clientHeight}x${pane.clientWidth}`,
-      );
-    (globalThis as Record<string, unknown>).__DEBUG_8468__ = { say, said };
-    document.addEventListener("focusin", () => say(`F ${(document.activeElement?.textContent ?? "").slice(0, 10)}`));
-    pane.addEventListener("scroll", () => say("S"));
-    for (const what of ["blur", "focus", "resize"]) window.addEventListener(what, () => say(`W-${what}`));
-    document.fonts.addEventListener("loading", () => say("fonts-loading"));
-    document.fonts.addEventListener("loadingdone", () => say("fonts-done"));
-    const sizes = new ResizeObserver(() => say("size"));
-    for (const child of [pane, ...pane.children]) sizes.observe(child);
-    say("begin");
-    await RouterGradePlanPage.play?.(context);
-    say("played");
-  },
-};
-export const Probe01: Story = { ...traced };
-export const Probe02: Story = { ...traced };
-export const Probe03: Story = { ...traced };
-export const Probe04: Story = { ...traced };
-export const Probe05: Story = { ...traced };
-export const Probe06: Story = { ...traced };
-export const Probe07: Story = { ...traced };
-export const Probe08: Story = { ...traced };
-export const Probe09: Story = { ...traced };
-export const Probe10: Story = { ...traced };
-export const Probe11: Story = { ...traced };
-export const Probe12: Story = { ...traced };
-export const Probe13: Story = { ...traced };
-export const Probe14: Story = { ...traced };
-export const Probe15: Story = { ...traced };
-export const Probe16: Story = { ...traced };
-export const Probe17: Story = { ...traced };
-export const Probe18: Story = { ...traced };
-export const Probe19: Story = { ...traced };
-export const Probe20: Story = { ...traced };
