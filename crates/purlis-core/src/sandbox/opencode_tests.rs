@@ -609,7 +609,7 @@ fn every_later_code_name_is_denied_at_any_depth_of_the_chat_directory() {
         .replace('.', "\\\\.");
     assert!(
         profile.contains(&format!(
-            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$\"))"
+            "(deny file-write* file-link (regex \"^{root}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$\"))"
         )),
         "{profile}"
     );
@@ -1703,7 +1703,7 @@ fn every_denial_class_is_held_by_every_harness_charter_compiles_for() {
                         let escaped = root.display().to_string().replace('.', "\\\\.");
                         (
                             format!(
-                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$"
+                                "^{escaped}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$"
                             ),
                             false,
                         )

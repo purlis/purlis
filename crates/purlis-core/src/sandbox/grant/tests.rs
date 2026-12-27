@@ -699,7 +699,7 @@ fn a_wrapped_chat_writes_a_granted_folder_with_every_denial_after_it() {
         // spelling.
         assert!(
             profile.contains(&format!(
-                "(deny file-write* file-link (regex \"^{}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$\"))",
+                "(deny file-write* file-link (regex \"^{}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$\"))",
                 crate::sandbox::seatbelt::escaped(&cache.display().to_string())
                     .replace('\\', "\\\\")
             )),

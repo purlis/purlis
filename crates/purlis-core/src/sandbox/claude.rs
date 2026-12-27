@@ -92,6 +92,7 @@
 //! **On a runner** this sandbox is switched off, and purlis wraps the whole chat instead
 //! ([`super::claude_wrap`], #4083): its tools keep the deny rules compiled here.
 
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Value, json};
@@ -189,7 +190,7 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     let mut read_rules = Vec::new();
     let mut edit_rules = Vec::new();
     for (denial, path) in names_of(&compiled.denied.paths) {
-        for path in spelled(denial, &path, compiled.os) {
+        for path in spelled(denial, &path) {
             let rooted = format!("/{path}");
             if denial.access == Access::ReadWrite {
                 deny_read.push(path.clone());
@@ -232,10 +233,7 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
                     format!("/**/{}/**", either_case(&name)),
                 ),
             ] {
-                let past = past_ascii(plain.trim_start_matches("/**/"), compiled.os)
-                    .into_iter()
-                    .map(|tail| format!("/**/{tail}"));
-                for rule in [plain.clone(), cased].into_iter().chain(past) {
+                for rule in [plain, cased] {
                     read_rules.push(format!("Read(/{rule})"));
                     edit_rules.push(format!("Edit(/{rule})"));
                     deny_read.push(rule.clone());
@@ -279,14 +277,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         deny_write.extend(plain_and_cased("**/", planted.path));
         edit_rules.push(format!("Edit({glob})"));
         edit_rules.push(format!("Edit({glob}/**)"));
-        // At the floor every folder is written, so these are held in every folder below.
-        if compiled.level != Level::Floor {
-            for tail in past_ascii(planted.path, compiled.os) {
-                edit_rules.push(format!("Edit(**/{tail})"));
-                edit_rules.push(format!("Edit(**/{tail}/**)"));
-                deny_write.push(format!("**/{tail}"));
-            }
-        }
     }
     // Under each granted folder (#1342), every later-code name again, by absolute path: a
     // relative `**/<name>` is read against the chat's folder, so it is not known to hold in a
@@ -300,12 +290,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
                 &format!("{}/**/", folder.display()),
                 planted.path,
             ));
-            for tail in past_ascii(planted.path, compiled.os) {
-                let glob = format!("{}/**/{tail}", folder.display());
-                edit_rules.push(format!("Edit(/{glob})"));
-                edit_rules.push(format!("Edit(/{glob}/**)"));
-                deny_write.push(glob);
-            }
         }
         // And every project manifest under it (D-T55-4): #1336 holds them by path only in the
         // chat's own folders, which a granted folder is not.
@@ -313,11 +297,6 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             let glob = format!("{}/**/{name}", folder.display());
             edit_rules.push(format!("Edit(/{glob})"));
             deny_write.extend(plain_and_cased(&format!("{}/**/", folder.display()), name));
-            for tail in past_ascii(name, compiled.os) {
-                let glob = format!("{}/**/{tail}", folder.display());
-                edit_rules.push(format!("Edit(/{glob})"));
-                deny_write.push(glob);
-            }
         }
     }
     // Each repository's git folder that was there as the chat started, held as a whole: a path
@@ -414,13 +393,7 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     {
         for file in [".claude/settings.json", ".claude/settings.local.json"] {
             for name in names_for(home) {
-                let past = past_ascii(file, compiled.os)
-                    .into_iter()
-                    .map(|tail| format!("{}/{tail}", name.display()));
-                for rule in plain_and_cased(&format!("{}/", name.display()), file)
-                    .into_iter()
-                    .chain(past)
-                {
+                for rule in plain_and_cased(&format!("{}/", name.display()), file) {
                     edit_rules.push(format!("Edit(/{rule})"));
                     deny_write.push(rule);
                 }
@@ -452,18 +425,12 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
                     ));
                 }
             }
-            // In every folder, the home among them, so these are not written for the home again.
-            let past = past_ascii(planted.path, compiled.os)
-                .into_iter()
-                .map(|tail| format!("/**/{tail}"));
-            for rule in globs
-                .into_iter()
-                .flat_map(|(plain, cased)| [plain, cased])
-                .chain(past)
-            {
-                edit_rules.push(format!("Edit(/{rule})"));
-                edit_rules.push(format!("Edit(/{rule}/**)"));
-                deny_write.push(rule);
+            for (plain, cased) in globs {
+                for rule in [plain, cased] {
+                    edit_rules.push(format!("Edit(/{rule})"));
+                    edit_rules.push(format!("Edit(/{rule}/**)"));
+                    deny_write.push(rule);
+                }
             }
         }
         // A name lifted for this chat leaves no entry under its folder above, which a held path's
@@ -525,10 +492,7 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             )])
             .collect();
         for (plain, cased) in every {
-            let past = past_ascii(plain.trim_start_matches("/**/"), compiled.os)
-                .into_iter()
-                .map(|tail| format!("/**/{tail}"));
-            for rule in [plain.clone(), cased].into_iter().chain(past) {
+            for rule in [plain, cased] {
                 edit_rules.push(format!("Edit(/{rule})"));
                 deny_write.push(rule);
             }
@@ -542,30 +506,18 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
         // socket (#3316), so there is nothing to give back.
         let (socket_names, socket_folders) = super::seatbelt::held_socket_globs();
         for name in socket_names {
-            let past = past_ascii(&name, compiled.os)
-                .into_iter()
-                .map(|tail| format!("/**/{tail}"));
-            for rule in [format!("/**/{name}"), format!("/**/{}", either_case(&name))]
-                .into_iter()
-                .chain(past)
-            {
+            for rule in [format!("/**/{name}"), format!("/**/{}", either_case(&name))] {
                 edit_rules.push(format!("Edit(/{rule})"));
                 deny_write.push(rule);
             }
         }
         for name in socket_folders {
-            let past = past_ascii(&name, compiled.os)
-                .into_iter()
-                .flat_map(|tail| [format!("/**/{tail}"), format!("/**/{tail}/**")]);
             for rule in [
                 format!("/**/{name}"),
                 format!("/**/{}", either_case(&name)),
                 format!("/**/{name}/**"),
                 format!("/**/{}/**", either_case(&name)),
-            ]
-            .into_iter()
-            .chain(past)
-            {
+            ] {
                 edit_rules.push(format!("Edit(/{rule})"));
                 deny_write.push(rule);
             }
@@ -586,6 +538,54 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
             edit_rules.push(format!("Edit(/{path})"));
             edit_rules.push(format!("Edit(/{path}/**)"));
             deny_write.push(path.to_owned());
+        }
+    }
+    // Every held name again, under each spelling with a character past ASCII (#10736): on macOS
+    // alone, whose disk folds case.
+    if compiled.os == Os::MacOs {
+        // Each glob once, by whether it is denied to reads too.
+        let mut past: BTreeMap<String, bool> = BTreeMap::new();
+        for (denial, path) in names_of(&compiled.denied.paths) {
+            for glob in past_ascii_of(denial, &path) {
+                *past.entry(glob).or_default() |= denial.access == Access::ReadWrite;
+            }
+        }
+        // No project's vaults are read, whichever folder on the way to them is spelled so.
+        for name in crate::names::STATE_DIR.spellings().chain([
+            "vaults",
+            crate::secrets::fingerprint::KEY_FILE,
+            crate::secrets::links::FILE,
+        ]) {
+            for glob in past_ascii(name) {
+                past.insert(glob, true);
+            }
+        }
+        let (socket_names, socket_folders) = super::seatbelt::held_socket_globs();
+        for name in super::PLANTED
+            .iter()
+            .filter(held)
+            .map(|planted| planted.path)
+            .chain(super::MANIFESTS)
+            .chain([
+                ".claude/settings.json",
+                ".claude/settings.local.json",
+                super::WORKSPACES,
+                super::WORKSPACE_MANIFEST,
+            ])
+            .chain(socket_names.iter().map(String::as_str))
+            .chain(socket_folders.iter().map(String::as_str))
+        {
+            for glob in past_ascii(name) {
+                past.entry(glob).or_default();
+            }
+        }
+        for (glob, read_too) in past {
+            if read_too {
+                read_rules.push(format!("Read(/{glob})"));
+                deny_read.push(glob.clone());
+            }
+            edit_rules.push(format!("Edit(/{glob})"));
+            deny_write.push(glob);
         }
     }
     let mut filesystem = json!({
@@ -1010,8 +1010,13 @@ impl Settings {
     pub fn denying(&self, denied: &[super::Denial]) -> Settings {
         let mut out = self.clone();
         for (denial, path) in names_of(denied) {
-            // One is held under every spelling only where the disk may fold case.
-            for path in spelled(denial, &path, Os::MacOs) {
+            // Not one the compiled rules have already, for another path with the same name.
+            let past = past_ascii_of(denial, &path).into_iter().filter(|glob| {
+                !self.deny.contains(&format!("Edit(/{glob})"))
+                    || (denial.access == Access::ReadWrite
+                        && !self.deny.contains(&format!("Read(/{glob})")))
+            });
+            for path in spelled(denial, &path).into_iter().chain(past) {
                 let filesystem = &mut out.sandbox["filesystem"];
                 if denial.access == Access::ReadWrite {
                     if let Some(list) = filesystem["denyRead"].as_array_mut() {
@@ -1073,38 +1078,56 @@ fn not_a_folder(path: &Path) -> bool {
     std::fs::metadata(path).is_ok_and(|meta| !meta.is_dir())
 }
 
-/// The spellings a rule on `path` for `denial` is written under: as it is, and, for one held
-/// under every spelling, with each letter in either case too (#2752), and with the characters past
-/// ASCII the disk takes for its letters ([`past_ascii`]). Those only below the deepest folder of it
-/// that is there: the sandbox compares a folder on disk by the name it has there, so a chat chooses
-/// the spelling only of what it makes.
-fn spelled(denial: &super::Denial, path: &Path, os: Os) -> Vec<String> {
-    let plain = path.display().to_string();
-    if !denial.any_case {
-        return vec![plain];
-    }
-    let mut out = vec![plain.clone(), either_case(&plain)];
-    if let Some(there) = path.ancestors().find(|above| above.exists())
-        && let Ok(tail) = path.strip_prefix(there)
-    {
-        let there = either_case(&there.display().to_string());
-        out.extend(
-            past_ascii(&tail.display().to_string(), os)
-                .into_iter()
-                .map(|tail| format!("{}/{tail}", there.trim_end_matches('/'))),
-        );
-    }
-    out
+/// **Each part of `name`, a path of plain names, as a glob under each spelling with a character past
+/// ASCII that a disk that folds case takes for it** ([`crate::casefold::as_globs`], #10736):
+/// `/**/.vſcode` for `.vscode`. A glob has no alternation, and macOS reads its class by bytes, so
+/// each is a glob of its own.
+///
+/// **By the part alone, wherever it is**, with no rule for what is below it, which this one holds too.
+/// Written after its whole path, once for each path and each rule, they made a chat's rules three
+/// times as long, past [`super::seatbelt::MOST_PROFILE`]. Every one has such a character in it, so none
+/// holds a plain name.
+fn past_ascii(name: &str) -> Vec<String> {
+    name.split('/')
+        .flat_map(crate::casefold::as_globs)
+        .map(|part| format!("/**/{part}"))
+        .collect()
 }
 
-/// **The glob tail `name` under each spelling with a character past ASCII that a disk that folds
-/// case takes for it** ([`crate::casefold::as_globs`], #10736): `.vſcode` for `.vscode`. A glob has
-/// no alternation, and macOS reads its class by bytes, so each is a glob of its own. On macOS
-/// alone, whose disk folds case.
-fn past_ascii(name: &str, os: Os) -> Vec<String> {
-    match os {
-        Os::MacOs => crate::casefold::as_globs(name),
-        _ => Vec::new(),
+/// [`past_ascii`] for what `denial` holds at `path`, where it is held under every spelling. Only below
+/// the deepest folder of it that is there: the sandbox compares a folder on disk by the name it has
+/// there, so a chat chooses the spelling only of what it makes. A name with letters past ASCII of its
+/// own is written after that folder, since elsewhere it may be anyone's.
+fn past_ascii_of(denial: &super::Denial, path: &Path) -> Vec<String> {
+    if !denial.any_case {
+        return Vec::new();
+    }
+    let Some(there) = path.ancestors().find(|above| above.exists()) else {
+        return Vec::new();
+    };
+    let Ok(tail) = path.strip_prefix(there) else {
+        return Vec::new();
+    };
+    let tail = tail.display().to_string();
+    if tail.is_ascii() {
+        return past_ascii(&tail);
+    }
+    let there = either_case(&there.display().to_string());
+    crate::casefold::as_globs(&tail)
+        .into_iter()
+        .map(|tail| format!("{}/{tail}", there.trim_end_matches('/')))
+        .collect()
+}
+
+/// The spellings a rule on `path` for `denial` is written under: as it is, and, for one held
+/// under every spelling, with each letter in either case too (#2752).
+fn spelled(denial: &super::Denial, path: &Path) -> Vec<String> {
+    let plain = path.display().to_string();
+    if denial.any_case {
+        let cased = either_case(&plain);
+        vec![plain, cased]
+    } else {
+        vec![plain]
     }
 }
 

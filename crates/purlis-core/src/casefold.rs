@@ -52,7 +52,9 @@ const DOTLESS_I: char = '\u{131}';
 
 /// Every character past ASCII that a case-folding disk takes for plain letters, by the letters
 /// ([`folded`]): what a rule that holds a plain name must match beside the letters themselves.
-/// `every_character_taken_for_plain_letters_is_listed` holds it to the fold.
+/// `every_character_taken_for_plain_letters_is_listed` holds it to the fold, over the first plane, which
+/// is what the disk was asked about. The fold also takes U+1DF95 for `ss`, from the newest Unicode table;
+/// no disk was asked about it, so no rule lists it.
 const PAST_ASCII: [(&str, &[char]); 9] = [
     ("s", &['\u{17F}']),
     ("k", &['\u{212A}']),
@@ -230,42 +232,54 @@ pub(crate) fn as_regex(letters: &str) -> String {
         .collect()
 }
 
-/// The most globs [`as_globs`] writes a name out in.
-const MOST_GLOBS: usize = 24;
-
 /// **The glob tail `name` under every spelling that has a character past ASCII**, for a rule that
-/// is a glob, which has no alternation: one for each such spelling, each ASCII letter a class of
-/// both its cases. The spellings in ASCII alone are not among them. A name with more than
-/// [`MOST_GLOBS`] is one glob, with `*` where such a character may stand: a little more than the
-/// disk takes for the name, never less.
+/// is a glob, which has no alternation. One glob for each such character that may stand in it, by the
+/// first one a spelling has: what is before it in plain letters, each a class of both its cases, and
+/// after it `*` wherever such a character may stand again. So there are as many as there are such
+/// characters, not as many as there are spellings, and a few hold a little more than the disk
+/// takes for the name, but only names with such a character. A name with none has no glob.
 pub(crate) fn as_globs(name: &str) -> Vec<String> {
-    let stretches = stretches(name);
-    let mut all: Vec<Vec<Spelled>> = vec![Vec::new()];
-    for stretch in &stretches {
-        let ways = stretch.ways.as_deref().unwrap_or_default();
-        if ways.is_empty() || all.len() * ways.len() > MOST_GLOBS {
-            return vec![as_one_glob(&stretches)];
+    let push = |out: &mut String, part: &str| {
+        // Never two `*` together, which would match across folders.
+        if !(part == "*" && out.ends_with('*')) {
+            out.push_str(part);
         }
-        all = all
-            .iter()
-            .flat_map(|head| ways.iter().map(|tail| [head.as_slice(), tail].concat()))
-            .collect();
-    }
-    all.iter()
-        .filter(|one| one.iter().any(|it| matches!(it, Spelled::TakenFor(_))))
-        .map(|one| written(one))
-        .collect()
-}
-
-/// `stretches` as one glob, with `*` for each that has more than one spelling.
-fn as_one_glob(stretches: &[Stretch]) -> String {
-    let mut out = String::new();
-    for stretch in stretches {
+    };
+    let stretches = stretches(name);
+    let mut out = Vec::new();
+    let mut before = String::new();
+    for (at, stretch) in stretches.iter().enumerate() {
+        let past = |way: &&Vec<Spelled>| way.iter().any(|it| matches!(it, Spelled::TakenFor(_)));
+        let here: Vec<Vec<String>> = match &stretch.ways {
+            Some(ways) => ways
+                .iter()
+                .filter(past)
+                .map(|it| vec![written(it)])
+                .collect(),
+            None => stretch
+                .any
+                .iter()
+                .filter(|it| matches!(it, Spelled::TakenFor(_)))
+                .map(|it| vec!["*".to_owned(), it.written(), "*".to_owned()])
+                .collect(),
+        };
+        for parts in here {
+            let mut glob = before.clone();
+            for part in &parts {
+                push(&mut glob, part);
+            }
+            for after in &stretches[at + 1..] {
+                match after.ways.as_deref() {
+                    Some([only]) => push(&mut glob, &written(only)),
+                    _ => push(&mut glob, "*"),
+                }
+            }
+            out.push(glob);
+        }
         match stretch.ways.as_deref() {
-            Some([only]) => out.push_str(&written(only)),
-            // Never two together, which would match across folders.
-            _ if out.ends_with('*') => {}
-            _ => out.push('*'),
+            // The name's own letters come first.
+            Some([own, ..]) => push(&mut before, &written(own)),
+            _ => push(&mut before, "*"),
         }
     }
     out
@@ -361,7 +375,7 @@ mod tests {
     use unicode_normalization::UnicodeNormalization as _;
 
     /// Every character of Unicode's first plane, but the two no file name holds and the one
-    /// that names the folder itself. No character past it is a case of a letter of the first.
+    /// that names the folder itself.
     fn every_character() -> impl Iterator<Item = char> {
         (0..=0xFFFF)
             .filter_map(char::from_u32)
@@ -443,15 +457,16 @@ mod tests {
         assert_eq!(found.ok().as_deref(), Some("whole"));
     }
 
-    /// The list a rule for a plain name is written from has every character the fold takes for plain
-    /// letters, and no other.
+    /// The list a rule for a plain name is written from has every character of the first plane that
+    /// the fold takes for plain letters, and no other.
     #[test]
     fn every_character_taken_for_plain_letters_is_listed() {
         let listed: BTreeSet<(String, char)> = PAST_ASCII
             .iter()
             .flat_map(|(letters, chars)| chars.iter().map(|c| ((*letters).to_owned(), *c)))
             .collect();
-        let found: BTreeSet<(String, char)> = ('\u{80}'..=char::MAX)
+        let found: BTreeSet<(String, char)> = every_character()
+            .filter(|c| !c.is_ascii())
             .map(|c| (folded(&c.to_string()), c))
             .filter(|(fold, _)| fold.bytes().all(|b| b.is_ascii_alphabetic()))
             .collect();
@@ -469,7 +484,27 @@ mod tests {
         for spelled in [name.clone(), "\u{DF}".repeat(100), "\u{17F}S".repeat(100)] {
             assert!(rule.is_match(&spelled), "{spelled}");
         }
-        assert_eq!(as_globs(&name), ["*"]);
+        assert_eq!(
+            as_globs(&name),
+            ["*\u{17F}*", "*\u{DF}*", "*\u{1E9E}*"],
+            "in globs"
+        );
+    }
+
+    /// A name's globs are one for each character past ASCII that may stand in it, each with that
+    /// character in it, so none holds the name in plain letters.
+    #[test]
+    fn a_name_has_one_glob_for_each_character_past_ascii_that_may_stand_in_it() {
+        assert_eq!(
+            as_globs("disk.lock"),
+            [
+                "[dD][iI]\u{17F}*.[lL][oO][cC]*",
+                "[dD][iI][sS]\u{212A}.[lL][oO][cC]*",
+                "[dD][iI][sS][kK].[lL][oO][cC]\u{212A}",
+            ]
+        );
+        assert_eq!(as_globs("*k"), ["*\u{212A}"]);
+        assert_eq!(as_globs("README.md"), Vec::<String>::new());
     }
 
     #[test]

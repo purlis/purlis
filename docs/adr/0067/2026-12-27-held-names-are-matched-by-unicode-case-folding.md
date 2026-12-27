@@ -15,10 +15,12 @@ on disk.
 2. **Seatbelt and the Linux wrap read the same patterns**, so the rule is the same on both. On Linux,
    whose disks mostly do not fold case, a name spelled so is refused too, as `.GIT` already was.
 3. **Claude Code's own sandbox on a Mac takes globs**, which have no alternation, and macOS reads a
-   glob's class by bytes. So each spelling with a character past ASCII is a glob of its own. A name
-   with more than 24 of them is one glob with `*` in those places, which holds a little more than
-   the name. For a held path, only what is below its deepest existing folder is spelled out: the
-   sandbox names a folder on disk as it is there.
+   glob's class by bytes. So each character past ASCII that may stand in a held name is a glob of its
+   own, with `*` where another may follow. Each part of a held path is held so by itself, in any
+   folder: written after each whole path, these globs took a chat's rules from 372 KB to 1,232 KB,
+   past the 768 KB a chat may have with a read-here folder. They hold a little more than the name,
+   but only names with such a character. For a held path, only what is below its deepest existing
+   folder is spelled out: the sandbox names a folder on disk as it is there.
 4. **What purlis compares itself uses the same fold**: the sentence for a refusal, the look at what
    arrived in a chat's folder, the files a moved branch may run, a write purlis makes for a chat, and
    the check of what a chat's commit stages. One check stays exact: that no chat could have written a

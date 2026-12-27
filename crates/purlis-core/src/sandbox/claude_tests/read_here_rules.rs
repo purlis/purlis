@@ -457,6 +457,32 @@ fn a_chat_whose_rules_would_be_too_long_is_given_no_read_here_folder() {
     }
 }
 
+/// #10736: the held names under their spellings past ASCII add at most 64 KB to a chat's rules, however
+/// deep its project and its home are. Written after each whole path they added 859 KB, and no chat
+/// had room for a read-here folder.
+#[test]
+fn the_spellings_past_ascii_add_at_most_64_kb_to_a_chats_rules() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = dir.path().canonicalize().expect("resolved");
+    let (applied, root, _) = a_chat_with(0, &base);
+    let Form::ClaudeCode(settings) = applied.form_in(Some(&root)) else {
+        panic!("compiled for Claude Code");
+    };
+    let paths = ["denyRead", "denyWrite"]
+        .iter()
+        .flat_map(|key| listed(&settings, key));
+    let past: Vec<String> = settings
+        .deny
+        .iter()
+        .cloned()
+        .chain(paths)
+        .filter(|rule| !rule.is_ascii())
+        .collect();
+    let added: usize = past.iter().map(String::len).sum();
+    assert!(!past.is_empty(), "none is written");
+    assert!(added <= 64 * 1024, "{} rules, {added} bytes", past.len());
+}
+
 /// What the app logs then: how long the rules would be, how long they may be, and what is lost.
 #[test]
 fn a_chat_with_no_room_for_a_read_here_folder_is_logged_in_plain_words() {
