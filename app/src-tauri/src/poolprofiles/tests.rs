@@ -178,6 +178,26 @@ fn record(name: &str, harness: &str) -> profilestore::MachineProfile {
     }
 }
 
+/// **A sign-out in the window ends the Notice that asks to sign in again** (#10438), and only of
+/// that profile, whatever its runner then answers: here its pool went since it was judged.
+#[test]
+fn a_sign_out_in_the_window_ends_the_notice_to_sign_in_again() {
+    let config = tempfile::tempdir().unwrap();
+    let pool = "sign-out-in-the-window";
+    let judged = Yours::Native(Box::new(crate::nativehosts::kept_for_a_test(config.path())));
+    let work = record("work", "claude");
+    profilestore::update(config.path(), |store| store.profiles.push(work)).unwrap();
+    for name in ["spare", "work"] {
+        crate::signinsended::refused_on(pool, name);
+    }
+
+    let why = signed_out_on(config.path(), &judged, pool, "work").unwrap_err();
+
+    assert!(why.contains("no longer on this machine"), "{why}");
+    let named = crate::signinsended::on([(pool, None)]).remove(pool);
+    assert_eq!(named.unwrap(), ["spare"]);
+}
+
 /// **A pool offers only the profiles chosen for it** (#4047), in their order, and Add a
 /// profile… offers this machine's others that go to a runner: never one already on it, nor one
 /// no runner keeps.
