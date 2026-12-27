@@ -63,6 +63,30 @@ fn shapes(deep: usize) -> Vec<Shape> {
             "many redirections before many braces of one command",
             Box::new(|b| format!(": {}{}\n", ">f ".repeat(b / 6), "{a,b} ".repeat(b / 12))),
         ),
+        // What xargs hands a find or a package runner: each word that may start a command was
+        // read with all the words after it (#10768).
+        (
+            "many words xargs places in one find",
+            Box::new(|b| format!("echo x | xargs -I% find {}", fill("% a % ", b))),
+        ),
+        (
+            "a package runner's many options before a word xargs places",
+            Box::new(|b| format!("echo x | xargs -I% yarn {}%", fill("-a b ", b))),
+        ),
+        (
+            "a package runner's many options before the words xargs appends",
+            Box::new(|b| format!("echo x | xargs yarn {}c", fill("-a b ", b))),
+        ),
+        (
+            "gits told to write a file a variable names, among many words",
+            Box::new(|b| {
+                format!(
+                    "T=/e; echo {}; {}",
+                    fill("w ", b / 2),
+                    fill("git log --output=$T/a; ", b / 2)
+                )
+            }),
+        ),
         (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",

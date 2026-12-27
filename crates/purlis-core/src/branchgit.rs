@@ -444,43 +444,75 @@ fn named_files<'a>(sub: &str, post: &'a [String]) -> Vec<&'a str> {
     files
 }
 
-/// Whether every file `git <sub> <post…>` is told to write stands plainly outside `root`, which
-/// holds every branch folder: an absolute path, or one below a variable that each assignment on
-/// the line (`argvs`) gives such a path.
-fn writes_only_outside(sub: &str, post: &[String], root: &str, argvs: &[Vec<String>]) -> bool {
-    let outside = |place: &str| {
-        place.starts_with('/')
-            && !projectgit::unplaceable(place)
-            && !Path::new(place)
-                .components()
-                .any(|part| part == std::path::Component::ParentDir)
-            && !Path::new(place).starts_with(root)
-            && !Path::new(root).starts_with(place)
-    };
-    let files = named_files(sub, post);
-    !files.is_empty()
-        && files.iter().all(|file| {
-            let Some(rest) = file.strip_prefix('$') else {
-                return outside(file);
-            };
-            let (name, below) = match rest.strip_prefix('{') {
-                Some(braced) => braced.split_once('}').unwrap_or(("", "")),
-                None => rest.split_at(
-                    rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
-                        .unwrap_or(rest.len()),
-                ),
-            };
-            let named = !name.is_empty()
-                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
-                && (below.is_empty() || below.starts_with('/'));
-            let words = || argvs.iter().flatten();
-            let given = || words().filter_map(|word| word.strip_prefix(name)?.strip_prefix('='));
-            // A bare word of its name may set it otherwise (`read T`, `for T in`).
-            named
-                && given().next().is_some()
-                && !words().any(|word| word == name)
-                && given().all(|value| outside(&format!("{value}{below}")))
-        })
+/// Whether `place`, with nothing a shell fills in, stands plainly outside `root`, which holds
+/// every branch folder: an absolute path that is not `root`'s, nor of a folder around it.
+fn stands_outside(place: &str, root: &str) -> bool {
+    place.starts_with('/')
+        && !names_a_way_back(place)
+        && !Path::new(place).starts_with(root)
+        && !Path::new(root).starts_with(place)
+}
+
+/// Whether `place` holds an expansion or a `..`, so that it may lead anywhere.
+fn names_a_way_back(place: &str) -> bool {
+    projectgit::unplaceable(place)
+        || Path::new(place)
+            .components()
+            .any(|part| part == std::path::Component::ParentDir)
+}
+
+/// What the words of a line say of the files its gits write, read once however many gits it has.
+struct LineWords<'a> {
+    /// Each name the line assigns, with whether every value it is given is a path that
+    /// [`stands_outside`] the root, and so is all below it.
+    assigned: std::collections::HashMap<&'a str, bool>,
+    /// The first option in sight that names a file to write (`--output`).
+    output: Option<&'a String>,
+}
+
+impl<'a> LineWords<'a> {
+    fn of(argvs: &'a [Vec<String>], root: &str) -> Self {
+        let mut assigned = std::collections::HashMap::new();
+        let mut output = None;
+        for word in argvs.iter().flatten() {
+            if output.is_none() && (word == "--output" || word.starts_with("--output=")) {
+                output = Some(word);
+            }
+            if let Some((name, value)) = word.split_once('=') {
+                *assigned.entry(name).or_insert(true) &= stands_outside(value, root);
+            }
+        }
+        // A bare word of its name may set it otherwise (`read T`, `for T in`).
+        for word in argvs.iter().flatten() {
+            if let Some(outside) = assigned.get_mut(word.as_str()) {
+                *outside = false;
+            }
+        }
+        Self { assigned, output }
+    }
+
+    /// Whether every file `git <sub> <post…>` is told to write stands plainly outside `root`: an
+    /// absolute path, or one below a variable that each assignment on the line gives such a path.
+    fn writes_only_outside(&self, sub: &str, post: &[String], root: &str) -> bool {
+        let files = named_files(sub, post);
+        !files.is_empty()
+            && files.iter().all(|file| {
+                let Some(rest) = file.strip_prefix('$') else {
+                    return stands_outside(file, root);
+                };
+                let (name, below) = match rest.strip_prefix('{') {
+                    Some(braced) => braced.split_once('}').unwrap_or(("", "")),
+                    None => rest.split_at(
+                        rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                            .unwrap_or(rest.len()),
+                    ),
+                };
+                !name.is_empty()
+                    && self.assigned.get(name) == Some(&true)
+                    && (below.is_empty() || below.starts_with('/'))
+                    && !names_a_way_back(below)
+            })
+    }
 }
 
 /// Whether `git <sub> <post…>` only reads: one of [`ONLY_READ`], or the reading forms of a
@@ -1008,6 +1040,7 @@ fn found_in<T: Clone>(
         .iter()
         .all(|segment| in_turn(&segment.before) && in_turn(&segment.after));
     let argvs: Vec<Vec<String>> = segments.iter().map(|s| s.argv.clone()).collect();
+    let line_words = std::cell::LazyCell::new(|| LineWords::of(&argvs, root));
     // Whether the line's own words were read for a shell fed on its standard input: once is
     // enough, however many such shells the line has.
     let mut line_read = false;
@@ -1214,13 +1247,7 @@ fn found_in<T: Clone>(
                 // An option in sight anywhere on the line that names a file to write may be
                 // among them (#10768).
                 let mut argv = call.argv.clone();
-                argv.extend(
-                    argvs
-                        .iter()
-                        .flatten()
-                        .find(|word| *word == "--output" || word.starts_with("--output="))
-                        .cloned(),
-                );
+                argv.extend(line_words.output.cloned());
                 lost = may_write_unseen(&argv, wanted, true);
             }
             continue;
@@ -1232,7 +1259,7 @@ fn found_in<T: Clone>(
         env.extend(call.env.iter().cloned());
         // A read that writes a file somewhere else leaves the branch folders as they are.
         let direct = if unplaced == Unplaced::Name
-            && writes_only_outside(sub, post, root, &argvs)
+            && line_words.writes_only_outside(sub, post, root)
             && reads_but_for_a_named_file(sub, post)
         {
             None

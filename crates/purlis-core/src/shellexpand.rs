@@ -288,8 +288,7 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     for text in std::iter::once(line).chain(named.as_deref()) {
         for descriptors in [Descriptors::Named, Descriptors::Numbered] {
             // The two differ only where a `}` stands glued to a redirection's operator.
-            if descriptors == Descriptors::Numbered && !text.contains("}<") && !text.contains("}>")
-            {
+            if descriptors == Descriptors::Numbered && !a_brace_closes_at_an_operator(text) {
                 continue;
             }
             let moved = with_redirections_last(text, descriptors).ok()?;
@@ -326,9 +325,23 @@ enum Descriptors {
     Numbered,
 }
 
+/// Whether a `}` of `text` may stand glued to a redirection's operator, whatever quotes and
+/// continued lines stand between the two: read of the characters alone.
+fn a_brace_closes_at_an_operator(text: &str) -> bool {
+    let mut after_a_brace = false;
+    for c in text.chars() {
+        match c {
+            '<' | '>' if after_a_brace => return true,
+            '"' | '\'' | '\\' | '\n' => {}
+            _ => after_a_brace = c == '}',
+        }
+    }
+    false
+}
+
 /// Where each redirection of the segment `reading` stands among its [`Reading::own`] words, as
 /// the first word of it (its descriptor, where one is glued to the operator) and the one past
-/// its target. A quoted operator is a word.
+/// its target. A quoted operator is a word, and so is a quoted descriptor.
 ///
 /// [`Reading::own`]: shellseg::Reading::own
 fn redirections_of(reading: &shellseg::Reading, descriptors: Descriptors) -> Vec<(usize, usize)> {
@@ -343,6 +356,7 @@ fn redirections_of(reading: &shellseg::Reading, descriptors: Descriptors) -> Vec
         let taken = out.last().map_or(0, |&(_, end)| end);
         let from = if k > taken
             && reading.own_glued[k]
+            && reading.own_bare[k - 1]
             && shellwrap::is_descriptor(&own[k - 1])
             && (descriptors == Descriptors::Named || !own[k - 1].starts_with('{'))
         {
@@ -879,7 +893,8 @@ fn expanded_text(cmd: &str, level: usize, unsure: bool) -> Result<Option<String>
             if a_brace_may_open_as_the_line_runs(&word, unsure) {
                 let named =
                     named.get_or_insert_with(|| words_read_by_name(&reading, &redirections));
-                if k < named.first || (named.flags && source.starts_with('-')) {
+                // Read past its quotes: a quoted dash begins a flag too.
+                if k < named.first || (named.flags && reading.own[k].starts_with('-')) {
                     return Err(Stop);
                 }
             }
@@ -1566,6 +1581,14 @@ impl Fill {
 /// Where an `xargs -I` places its input, in the words [`placed_into`] reads.
 const PLACED: &str = "zzplacedbyxargs";
 
+/// How many words after a placed one of a `find`'s are read for the program they may run, past
+/// its wrappers.
+const MOST_WORDS_TO_A_PROGRAM: usize = 16;
+
+/// How many places a runner's command may start ([`command_places`]) before `xargs` hands it a
+/// word: one with more is refused, since each is read with every word after it.
+const MOST_COMMAND_PLACES: usize = 6;
+
 /// **What a word `xargs` places in the command `words` is written as**, [`PLACED`] standing
 /// where it goes: only a whole word, or a program with no word after it, is written out. Part of a word in a git, an
 /// ssh, any word in a forge's CLI, `purlis` or a program that runs what it is handed
@@ -1645,14 +1668,18 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             None => Err(Stop),
         },
         "find" => {
-            // A placed word may be the primary that runs the words after it (`-exec`).
-            let may_run = (0..args.len()).any(|k| {
-                holds(&args[k])
-                    && reads_names(&shellwrap::base_lower(
-                        &shellwrap::split_env_chdir(&args[k + 1..]).prog,
-                    ))
-            });
-            if may_run {
+            // A placed word may be the primary that runs the words after it (`-exec`). Those are
+            // read up to a bound, so that many placed words cost what the line is long; a
+            // command that names no program by then is one the gate cannot write out.
+            let may_run = |k: usize| {
+                let after = &args[k + 1..];
+                let read = &after[..after.len().min(MOST_WORDS_TO_A_PROGRAM)];
+                let program = shellwrap::split_env_chdir(read).prog;
+                reads_names(&shellwrap::base_lower(&program))
+                    || (program.is_empty() && read.len() < after.len())
+            };
+            let followed = |k: usize| args.get(k + 1).is_some_and(|next| next != PLACED);
+            if (0..args.len()).any(|k| holds(&args[k]) && followed(k) && may_run(k)) {
                 return Err(Stop);
             }
             let mut fill = Fill::Nothing;
@@ -1689,6 +1716,9 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             let Some(handed) = handed_to_a_runner(&run.argv) else {
                 return Ok(Fill::Nothing);
             };
+            if handed.places.len() > MOST_COMMAND_PLACES {
+                return Err(Stop);
+            }
             let mut fill = Fill::Nothing;
             for &from in &handed.places {
                 // Placed among the runner's own words, it may change what runs.
@@ -1885,7 +1915,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
             let Some(handed) = handed_to_a_runner(&run.argv) else {
                 return Ok(Fill::Nothing);
             };
-            if handed.open {
+            if handed.open || handed.places.len() > MOST_COMMAND_PLACES {
                 return Err(Stop);
             }
             let mut fill = Fill::Nothing;
