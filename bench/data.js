@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798337912593,
+  "lastUpdate": 1798341945935,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88746,6 +88746,48 @@ window.BENCHMARK_DATA = {
             "value": 100.96479199999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.317, 100.953, 100.965, 101.884, 102.405 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0123f7c7e3f021fd0f9aac1a17d4dec5404ccbcb",
+          "message": "A repeated sandbox block no longer redraws the Notices view (#10698)\n\n* Test: a repeated sandbox block draws nothing of the Notices view (red)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT0B2B7B3RKJQHPTCA3SDSZ\nPurlis-Persona: steward\n\n* A repeated sandbox block no longer redraws the Notices view\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT0B2B7B3RKJQHPTCA3SDSZ\nPurlis-Persona: steward\n\n* Settling an update stays one function while the updates move, so the standing lines hold\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAT0B2B7B3RKJQHPTCA3SDSZ\nPurlis-Persona: steward\n\n* Format the settle loop\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAT0B2B7B3RKJQHPTCA3SDSZ\nPurlis-Persona: steward",
+          "timestamp": "2026-12-27T00:24:47Z",
+          "tree_id": "0a1dd7106044693deda6adc8ec9c936b5211f262",
+          "url": "https://github.com/purlis/purlis/commit/0123f7c7e3f021fd0f9aac1a17d4dec5404ccbcb"
+        },
+        "date": 1798341921830,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.698644,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.695, 0.698, 0.699, 0.721, 0.728 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.540132,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.194, 16.516, 16.540, 16.700, 16.755 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.037665,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.921, 100.968, 101.038, 101.518, 102.972 ms"
           }
         ]
       }
