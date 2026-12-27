@@ -5365,6 +5365,36 @@ mod held_back {
             .any(|sha| ask(repo, &["cat-file", "blob", sha]).contains(text))
     }
 
+    /// The remote moved in the very file held back here, so nothing can be replayed over it: what
+    /// is on disk is the only copy of it, and stays.
+    #[test]
+    fn a_push_that_meets_a_change_to_the_held_file_never_writes_over_it() {
+        // One the project has, and one that is new on both sides.
+        for base in [
+            vec![("held.md", b"before\n" as &[u8])],
+            vec![("a.md", b"a\n" as &[u8])],
+        ] {
+            let scene = Scene::new(&base);
+            scene.theirs("theirs", |dir| {
+                std::fs::write(dir.join("held.md"), "theirs\n").unwrap();
+            });
+            write(&scene.fixture, "held.md", SECRET);
+            write(&scene.fixture, "mine.md", "mine\n");
+
+            let (_, said) = scene.fixture.just_save();
+
+            assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "{said}");
+            assert_eq!(
+                ask(&scene.fixture.root, &["show", "HEAD:mine.md"]),
+                "mine\n",
+                "what is not held is committed here: {said}"
+            );
+            let last = journal(&scene.fixture.root).pop().expect("journalled");
+            assert_eq!(last["outcome"], "failed", "it met the remote: {last}");
+            assert!(said.contains("held.md"), "{said}");
+        }
+    }
+
     #[test]
     fn the_others_are_committed_and_pushed_and_the_flagged_one_stays_on_disk_unstaged() {
         let (fixture, bare) = published();
