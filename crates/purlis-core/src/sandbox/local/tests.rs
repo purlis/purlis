@@ -1533,11 +1533,11 @@ fn a_grants_file_with_no_version_is_the_first_and_says_so_once_written() {
     assert_eq!(now["offer"], "kept-off", "{now}");
 }
 
-/// Every grant this build reads from the file, and one field more in a shape of its own where
-/// `odd`.
-fn a_file_of_version(version: &str, odd: &str) -> String {
+/// A file at `version` with every grant that counts as it is written: a dispatch only counts
+/// sealed.
+fn a_file_of_version(version: &str) -> String {
     format!(
-        r#"{{"version": {version}, {odd}
+        r#"{{"version": {version},
             "vaults_mine": [{{"vault": "ops", "persona": "qa"}}],
             "hosts_mine": ["a.example"],
             "writes_mine": ["/work/was"],
@@ -1545,15 +1545,13 @@ fn a_file_of_version(version: &str, odd: &str) -> String {
             "services_mine": ["com.example.a"],
             "ports_mine": [5432],
             "listens_mine": [3000],
-            "dispatch_mine": [{{"asking": "a", "target": "b"}}],
-            "dispatch_any": ["a"],
             "persona_hosts_mine": [{{"persona": "qa", "digest": "d1"}}],
             "browsers_mine": [{{"persona": "qa", "open_web": true}}],
             "team_off": {{"accepted": true}}}}"#
     )
 }
 
-/// Which of the grants of [`a_file_of_version`] are in force at `root`.
+/// Which kinds of grant are in force at `root`.
 fn in_force_of(root: &Path) -> Vec<&'static str> {
     [
         ("a vault", !granted_vaults(root).is_empty()),
@@ -1577,15 +1575,19 @@ fn in_force_of(root: &Path) -> Vec<&'static str> {
 #[test]
 fn a_newer_builds_grants_file_grants_nothing_here_and_no_write_changes_it() {
     let _home = OwnConfigHome::new();
-    // The same file at a version this build knows, so what follows is of the version alone.
-    let known = a_project("schema = 1\n");
-    machine_file_holding(known.path(), &a_file_of_version("1", ""));
-    assert_eq!(in_force_of(known.path()).len(), 12, "each is in force");
+    let project = a_project("schema = 1\n");
+    let root = project.path();
+    machine_file_holding(root, &a_file_of_version("1"));
+    grant_dispatch(root, "a", "b").expect("granted");
+    grant_dispatch_any(root, "a").expect("granted");
+    assert_eq!(in_force_of(root).len(), 12, "each is in force at version 1");
 
-    for odd in ["", r#""hosts_seen": 5,"#] {
-        let project = a_project("schema = 1\n");
-        let root = project.path();
-        let newer = a_file_of_version("2", odd);
+    // The very same file from here on, but for its version: in a shape this build reads, and not.
+    let mut newer = machine_file(root);
+    newer["version"] = 2.into();
+    let mut odd = newer.clone();
+    odd["hosts_seen"] = 5.into();
+    for newer in [newer.to_string(), odd.to_string()] {
         machine_file_holding(root, &newer);
 
         assert_eq!(in_force_of(root), [""; 0]);
@@ -1616,7 +1618,7 @@ fn a_grants_file_whose_version_is_no_whole_number_does_not_read() {
     for version in ["null", r#""1""#, "1.0", "-1"] {
         let project = a_project("");
         let root = project.path();
-        machine_file_holding(root, &a_file_of_version(version, ""));
+        machine_file_holding(root, &a_file_of_version(version));
 
         assert_eq!(in_force_of(root), [""; 0], "{version}");
         assert!(try_granted_vaults(root).is_err(), "{version}");
