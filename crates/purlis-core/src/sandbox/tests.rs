@@ -750,6 +750,13 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #10390: what the app remembers of the values it read masks what a phone is shown. Held from
+/// every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
+    every_harness_denies_reading_and_writing(crate::secrets::seen::root);
+}
+
 /// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
 /// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
 /// would learn what other chats asked for. Held from every chat, reading and writing, in every
@@ -3432,6 +3439,90 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
         assert!(
             crate::sandboxblock::is_planted(Path::new(path)),
             "{path} is later code"
+        );
+    }
+}
+
+/// The names themselves, written out here a second time, so that one taken out of [`MISE_CONFIGS`]
+/// is seen: every other test reads that list.
+#[test]
+fn no_name_mise_reads_its_config_under_is_left_out() {
+    for name in [
+        ".tool-versions",
+        "mise.toml",
+        "mise.*.toml",
+        ".mise.toml",
+        ".mise.*.toml",
+        ".mise",
+        "mise/config.toml",
+        "mise/config.*.toml",
+        "mise/conf.d",
+        "mise/miserc.toml",
+        ".config/mise",
+        ".config/mise.toml",
+        ".config/mise.*.toml",
+        ".config/miserc.toml",
+        ".miserc.toml",
+        ".miserc.*.toml",
+        ".rtx.toml",
+        ".rtx.*.toml",
+    ] {
+        assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
+    }
+}
+
+/// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
+/// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
+#[test]
+fn the_files_that_declare_a_projects_tools_are_later_code() {
+    let named = |config: &str| format!("web/{}", config.replace('*', "production"));
+    for config in MISE_CONFIGS {
+        assert!(
+            PLANTED
+                .iter()
+                .any(|planted| planted.path == config && planted.reach == Reach::AndBelow),
+            "{config} is not held"
+        );
+        let path = named(config);
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(&path)),
+            "{path}"
+        );
+        // A package may ship one, and it is held in a `node_modules` all the same: mise reads each
+        // it finds going up from there.
+        let path = format!("/p/web/node_modules/x/{path}");
+        assert!(
+            crate::sandboxblock::is_held_by_name(StdPath::new("/p"), StdPath::new(&path), true),
+            "{path}"
+        );
+        // As the wrap holds it: its rules are the kernel's, whatever case a name is in.
+        let rules = seatbelt::planted_rules_but(StdPath::new("/p"), &[], true).expect("rules");
+        let profile = purlis_linux_sandbox::profile::Profile::parse(&format!(
+            "(version 1)\n(allow default)\n{}\n",
+            rules.join("\n")
+        ))
+        .expect("the Linux wrap reads it");
+        let makes = |path: &str| {
+            profile.allows(&purlis_linux_sandbox::profile::Op::File {
+                what: purlis_linux_sandbox::profile::FileOp::Create,
+                path: StdPath::new(path),
+                kind: purlis_linux_sandbox::profile::Kind::Regular,
+            })
+        };
+        assert!(!makes(&path), "{path}");
+        assert!(makes("/p/web/node_modules/x/.vscode/tasks.json"));
+        assert!(makes("/p/web/node_modules/x/mise.md"));
+    }
+    for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+    for path in ["docs/mise.md", "promise.toml", "mise/full/wide/data/x"] {
+        assert!(
+            !crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
         );
     }
 }

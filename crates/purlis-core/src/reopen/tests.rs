@@ -3719,3 +3719,40 @@ fn a_plane_whose_workspaces_cannot_be_listed_keeps_every_focus() {
 
     assert_eq!(read(plane.path()).focuses, record.focuses);
 }
+
+#[test]
+fn a_task_waiting_on_its_request_comes_back_waiting_on_the_same_one() {
+    let plane = tempfile::tempdir().unwrap();
+    let waiting = HandedFrom {
+        id: None,
+        report: Owed::Waiting { request: 4_123 },
+        mode: crate::dispatchdecision::Mode::Task,
+        depth: 1,
+        ..handed()
+    };
+    let record = Record {
+        chats: vec![Chat {
+            from: Some(waiting.clone()),
+            ..claude("3", None)
+        }],
+        ..Default::default()
+    };
+    write(plane.path(), &record).unwrap();
+
+    let text = std::fs::read_to_string(path(plane.path())).unwrap();
+    assert!(text.contains(r#""report": "waiting""#), "{text}");
+    assert!(text.contains(r#""request": 4123"#), "{text}");
+    assert_eq!(read(plane.path()).chats[0].from, Some(waiting));
+
+    // One that names no request waits on nothing: it has reported, and no more.
+    std::fs::write(
+        path(plane.path()),
+        text.replace(r#""request": 4123"#, r#""request": 0"#),
+    )
+    .unwrap();
+    let from = read(plane.path()).chats[0]
+        .from
+        .clone()
+        .expect("its lineage");
+    assert_eq!(from.report, Owed::Sent);
+}

@@ -2,7 +2,8 @@
 
 **Built by #10416 and #10424.** It amends §5 (the install), the amendment of 2026-12-24 on older
 kernels (its *Left for later*) and the one of 2026-11-15 on what the install's check protects. The
-items are *decided in implementation, to be confirmed* (D-10416-1 to D-10416-5).
+items are *decided in implementation, to be confirmed* (D-10416-1 to D-10416-5, and
+D-10496-1).
 
 **Why.** A host arms each chat with the plugin beside its binary and refuses a sandboxed Claude
 Code chat without one. A package and the runner image bring that plugin. The install over SSH put
@@ -21,6 +22,10 @@ one file there, the binary, so a native SSH host refused every Claude Code chat.
    file changed, added or missing, a link, or anything another user owns or may write. A version is
    armed from that folder alone: beside a package's binary purlis also looks in the package's
    folders, which here would be folders nothing checks.
+   The turns are by a lock on `<version>/plugin.lock` (#10496, D-10496-1), a file and not the
+   version's folder, which can't be opened for writing as a lock on a network drive can need.
+   On a drive with no locks an install goes on without one: each makes its own copy and renames
+   it into place.
 3. **A version whose plugin can't be put there is refused** (D-10416-3), as one whose binary can't
    be. The next try starts from what is there. Drained versions are removed before it is placed,
    since a full disk may need their room.

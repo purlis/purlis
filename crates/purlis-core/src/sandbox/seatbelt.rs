@@ -418,7 +418,8 @@ fn lifted_at<'a>(planted: &super::Planted, lifted: &'a [PathBuf]) -> Option<&'a 
         .find(|folder| folder.ends_with(planted.path) && !planted.path.contains("**"))
 }
 
-/// `planted`'s path as a regular expression, `**` as any number of directories.
+/// `planted`'s path as a regular expression, `**` as any number of directories and `*` as any part
+/// of a name.
 fn planted_body(planted: &super::Planted) -> String {
     let mut body = String::new();
     let parts: Vec<&str> = planted.path.split('/').collect();
@@ -427,7 +428,8 @@ fn planted_body(planted: &super::Planted) -> String {
             body.push_str("(.*/)?");
             continue;
         }
-        body.push_str(&escaped(part));
+        let around: Vec<String> = part.split('*').map(escaped).collect();
+        body.push_str(&around.join("[^/]*"));
         if at + 1 < parts.len() {
             body.push('/');
         }

@@ -141,7 +141,7 @@ fn task_facts(
 ) -> Option<TaskFacts> {
     let from = from.filter(|from| from.mode == Mode::Task)?;
     let report = match from.report {
-        Owed::Sent | Owed::Again => Report::Sent,
+        Owed::Sent | Owed::Again | Owed::Waiting { .. } => Report::Sent,
         Owed::Failed => Report::Failed,
         Owed::Due | Owed::Nothing => Report::Owed,
     };

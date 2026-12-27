@@ -1878,3 +1878,20 @@ fn a_second_answer_its_task_has_leaves_the_first_listed_as_one_it_may_not_be_han
         .collect();
     assert_eq!(unsure, [true, false]);
 }
+
+#[test]
+fn a_fix_round_reaches_a_task_waiting_on_its_request() {
+    let waiting = HandedFrom {
+        report: crate::dispatchrecord::waiting_fixture::WAITING,
+        ..task_of(ASKER)
+    };
+    let hibernated = crate::dispatched::Seen {
+        heard: true,
+        waiting: true,
+        ..Default::default()
+    };
+    assert_eq!(
+        still_working("check the queue", 9, &waiting, hibernated, "reported: done"),
+        Ok(())
+    );
+}
