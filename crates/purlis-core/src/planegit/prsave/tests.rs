@@ -634,6 +634,17 @@ fn what_is_kept_of_a_request_keeps_every_field_a_newer_build_put_there() {
     newer["stale"]["why"] = "still no network".into();
     assert_eq!(stored(), newer);
 
+    let mut red = Merging::new(MergeState::Red, "lint failed again");
+    red.checks = vec![crate::forge::checks::FailedCheck::of(
+        Some("lint"),
+        Some("https://x.invalid/job/6"),
+    )];
+    assert!(remember(&root, &red, false));
+
+    newer["pr"]["merge"]["why"] = "lint failed again".into();
+    newer["pr"]["merge"]["checks"][0]["url"] = "https://x.invalid/job/6".into();
+    assert_eq!(stored(), newer);
+
     let waits = Merging::new(MergeState::Waiting, "the checks run");
     assert!(remember(&root, &waits, false));
 

@@ -4207,4 +4207,10 @@ fn a_record_keeps_every_field_a_newer_build_put_in_it_through_this_builds_write(
 
     newer["usage"]["input_tokens"] = 12.into();
     assert_eq!(stored(), newer);
+
+    let kept = format!("workspace-qa/{}-{}.json", "1".repeat(24), "a".repeat(32));
+    assert!(kept_undelivered_again(&root, &opened.id, Some(&kept)).unwrap());
+
+    newer["undelivered"]["kept"] = kept.into();
+    assert_eq!(stored(), newer);
 }

@@ -1415,6 +1415,7 @@ fn a_write_keeps_every_field_and_the_version_a_newer_build_put_in_the_grants_fil
             "expects_answered": [{"written": "/run/a.sock", "named": ["/run/a.sock"]}],
             "granted": [{"what": "vault", "target": "ops for qa", "level": "you", "at": 5}],
             "vaults_mine": [{"vault": "ops", "persona": "qa"}],
+            "dispatch_mine_in": [{"asking": "a", "target": "e", "workspace": "alpha", "seen": 1}],
             "dispatch_dormant": [{"asking": "a", "target": "b", "was": "b"}],
             "dispatch_accepted_aside": [{"said": "a -> c", "was": "c"}],
             "dispatch_known": [{"name": "b", "away": true}],
@@ -1518,4 +1519,50 @@ fn a_newer_builds_grants_file_that_does_not_read_here_is_left_as_it_is() {
         assert_eq!(all_set_aside(&path(root)).expect("the folder"), []);
         assert!(answers_unread(root), "what it says is not known here");
     }
+}
+
+#[test]
+fn an_acceptance_a_newer_builds_file_refuses_leaves_the_keyring_as_that_build_kept_it() {
+    let _home = OwnConfigHome::new();
+    let project = a_project("schema = 1\n");
+    let root = project.path();
+    let accepted = std::collections::BTreeMap::from([("template".to_owned(), "watch".to_owned())]);
+    accept_policy(root, accepted.clone()).expect("accepted");
+    let whole = std::fs::read_to_string(path(root)).expect("the file");
+    let mut newer = machine_file(root);
+    newer["version"] = 2.into();
+    newer["hosts_seen"] = 5.into();
+    machine_file_holding(root, &newer.to_string());
+
+    let looser = std::collections::BTreeMap::from([("template".to_owned(), "hold".to_owned())]);
+    let refused = accept_policy(root, looser).expect_err("nothing is accepted");
+
+    assert!(refused.to_string().contains("a newer purlis"), "{refused}");
+    machine_file_holding(root, &whole);
+    assert_eq!(
+        policy_accepted_record(root),
+        PolicyAccepted::Held(accepted),
+        "the build that reads its file finds the anchor it kept"
+    );
+}
+
+#[test]
+fn a_grant_set_aside_again_puts_what_a_newer_build_wrote_on_the_one_already_aside() {
+    let mut aside = vec![Dormant {
+        asking: "a".to_owned(),
+        target: "b".to_owned(),
+        any: false,
+        was: "b".to_owned(),
+        rest: Unknown::default(),
+    }];
+    let again: Dormant =
+        serde_json::from_str(r#"{"asking": "a", "target": "b", "was": "b", "until": 9}"#)
+            .expect("a grant");
+
+    once_in(&mut aside, |one| &mut one.rest, again);
+
+    assert_eq!(
+        serde_json::to_value(&aside).expect("JSON"),
+        serde_json::json!([{"asking": "a", "target": "b", "was": "b", "until": 9}])
+    );
 }

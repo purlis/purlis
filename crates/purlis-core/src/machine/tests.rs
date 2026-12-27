@@ -3358,3 +3358,97 @@ fn an_update_keeps_every_field_a_newer_build_put_in_the_store() {
     newer["tabWindows"][0]["x"] = 10.into();
     assert_eq!(now, newer);
 }
+
+/// Each part of the store is written out in full, so a field added to one is added here, and a
+/// key missing from the lists of the ones this build knows would be written twice.
+#[test]
+fn nothing_this_build_writes_reads_back_as_a_field_it_does_not_know() {
+    let one = || BTreeMap::from([("a".to_owned(), "b".to_owned())]);
+    let plane = PathBuf::from("/work/alpha");
+    let store = Store {
+        recents: vec![Recent {
+            plane: plane.clone(),
+            opened: 5,
+            trust: Some(Trust {
+                approved: 5,
+                contributed: Contribution {
+                    plugins: one(),
+                    env: one(),
+                    starts: one(),
+                    profiles: one(),
+                    grants: one(),
+                    fonts: one(),
+                },
+                rest: Default::default(),
+            }),
+            pinned: true,
+            pinned_workspaces: vec!["beta".to_owned()],
+            most_active_pinned: true,
+            chats_run_on: one(),
+            chats_run_here: ["beta".to_owned()].into(),
+            project_chats_run_on: Some("docker".to_owned()),
+            chats_on_pools: BTreeMap::from([(
+                3,
+                ChatOnPool {
+                    pool: "docker".to_owned(),
+                    workspace: "beta".to_owned(),
+                    runner: Some("r1".to_owned()),
+                    rest: Default::default(),
+                },
+            )]),
+            branches_to_fetch: BTreeMap::from([("app".to_owned(), ["fix".to_owned()].into())]),
+            pool_chats_recorded: true,
+            rest: Default::default(),
+        }],
+        windows: vec![Window {
+            planes: vec![plane.clone()],
+            active: 0,
+            rest: Default::default(),
+        }],
+        channel: crate::updates::Channel::Dev,
+        device: Some(Device {
+            id: "01K6ASKER0000000000000000A".to_owned(),
+            created: 5,
+            rest: Default::default(),
+        }),
+        weekly: crate::updates::IsoWeek::named("2026-W41"),
+        browsers: BrowserLimits {
+            per_project: Some(1),
+            on_this_device: Some(2),
+            idle_minutes: Some(3),
+            machine_chrome: true,
+        },
+        flags: Flags { skill_studio: true },
+        browsers_rest: Default::default(),
+        flags_rest: Default::default(),
+        places: vec![Place {
+            plane,
+            window: 1,
+            x: 1,
+            y: 2,
+            width: 3,
+            height: 4,
+            rest: Default::default(),
+        }],
+        rest: Default::default(),
+    };
+
+    let read = load(
+        &serde_json::to_value(OnDisk::from(&store)).unwrap(),
+        &mut Vec::new(),
+    );
+
+    let entry = &read.recents[0];
+    for (part, rest) in [
+        ("the store", &read.rest),
+        ("browsers", &read.browsers_rest),
+        ("flags", &read.flags_rest),
+        ("a recent", &entry.rest),
+        ("its trust", &entry.trust.as_ref().unwrap().rest),
+        ("a window", &read.windows[0].rest),
+        ("the device", &read.device.as_ref().unwrap().rest),
+        ("a tab window", &read.places[0].rest),
+    ] {
+        assert!(rest.is_empty(), "{part}: {rest:?}");
+    }
+}

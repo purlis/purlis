@@ -1714,7 +1714,11 @@ pub fn kept_undelivered_again(root: &Path, id: &str, kept: Option<&str>) -> io::
     change(root, id, |record| {
         let now = Some(Undelivered {
             kept: kept.map(str::to_owned),
-            rest: Default::default(),
+            rest: record
+                .undelivered
+                .as_ref()
+                .map(|was| was.rest.clone())
+                .unwrap_or_default(),
         });
         if record.mode != Mode::Task || record.undelivered == now {
             return false;

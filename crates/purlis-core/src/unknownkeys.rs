@@ -14,7 +14,7 @@ use serde_json::{Map, Value};
 /// **They are no part of what the object is**: two that differ only here are equal. What finds an
 /// entry by comparing it (a grant to take back, one already held) finds it whatever a newer build
 /// wrote beside it.
-#[derive(Debug, Clone, Default, Serialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Unknown(Map<String, Value>);
 
@@ -26,13 +26,6 @@ impl PartialEq for Unknown {
 
 impl Eq for Unknown {}
 
-// Red first: nothing is kept yet, so the test of each shared file fails for that reason.
-impl<'de> Deserialize<'de> for Unknown {
-    fn deserialize<D: serde::Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
-        Map::<String, Value>::deserialize(from).map(|_| Self::default())
-    }
-}
-
 impl Unknown {
     /// The keys of `raw` that are not in `known`, for a store that is read by hand.
     pub(crate) fn of(raw: &Value, known: &[&str]) -> Self {
@@ -40,7 +33,7 @@ impl Unknown {
             raw.as_object()
                 .into_iter()
                 .flatten()
-                .filter(|(key, _)| !known.contains(&key.as_str()) && false)
+                .filter(|(key, _)| !known.contains(&key.as_str()))
                 .map(|(key, value)| (key.clone(), value.clone()))
                 .collect(),
         )

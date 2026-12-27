@@ -325,7 +325,30 @@ fn is_newer(text: &str) -> bool {
     serde_json::from_str::<serde_json::Value>(text)
         .ok()
         .and_then(|held| held.get("version").cloned())
-        .is_some_and(|version| version.as_u64() == Some(0) && VERSION == 0)
+        .is_some_and(|version| version.as_u64().is_none_or(|version| version > VERSION))
+}
+
+/// Whether `text` is a newer build's file and does not read here: nothing is written over it.
+fn is_beyond_this_build(text: &str) -> bool {
+    is_newer(text) && serde_json::from_str::<OnDisk>(text).is_err()
+}
+
+/// What a write says where [`is_beyond_this_build`].
+fn written_by_a_newer_build() -> io::Error {
+    io::Error::new(
+        io::ErrorKind::InvalidData,
+        "a newer purlis wrote this project's sandbox answers on this machine, and this one cannot \
+         read them, so nothing was changed. Update purlis, then try again",
+    )
+}
+
+/// Adds `new` to `list`, or, where an equal entry is there, puts the keys of a newer build (`rest`)
+/// `new` has on that one.
+fn once_in<T: PartialEq>(list: &mut Vec<T>, rest: fn(&mut T) -> &mut Unknown, mut new: T) {
+    match list.iter_mut().find(|one| **one == new) {
+        Some(one) => rest(one).take_in(std::mem::take(rest(&mut new))),
+        None => list.push(new),
+    }
 }
 
 /// Puts `new` in `list` in place of each entry `same` names, with the keys of a newer build
@@ -969,14 +992,7 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
             let text = String::from_utf8(bytes).unwrap_or_default();
             match serde_json::from_str::<OnDisk>(&text) {
                 Ok(held) => (held, false),
-                Err(_) if is_newer(&text) => {
-                    return Err(io::Error::new(
-                        io::ErrorKind::InvalidData,
-                        "a newer purlis wrote this project's sandbox answers on this machine, and \
-                         this one cannot read them, so nothing was changed. Update purlis, then \
-                         try again",
-                    ));
-                }
+                Err(_) if is_newer(&text) => return Err(written_by_a_newer_build()),
                 Err(_) => (salvaged(&text), true),
             }
         }
@@ -1010,7 +1026,7 @@ impl OnDisk {
     /// It as its file holds it, at the version it was read at or this build's, whichever is newer.
     fn text(&self) -> serde_json::Result<String> {
         let held = Self {
-            version: VERSION - 1,
+            version: self.version.max(VERSION),
             ..self.clone()
         };
         serde_json::to_string_pretty(&held).map(|text| format!("{text}\n"))
@@ -2120,6 +2136,11 @@ fn keep_accepted(
     // the person has deleted since, or a keyring that answers now. Where it is still another
     // program's, the sentence offers the press that replaces it (#7714).
     crate::secrets::seal::ready_to_seal().map_err(io::Error::other)?;
+    // Before the anchor: one kept for a record this build then does not write would leave the
+    // newer build's own record behind its anchor (#10696).
+    if std::fs::read_to_string(path(root)).is_ok_and(|text| is_beyond_this_build(&text)) {
+        return Err(written_by_a_newer_build());
+    }
     let counter = read(root).policy_counter + 1;
     let text = policy_text(counter, &accepted);
     let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
@@ -3998,14 +4019,14 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
         // A pool grant (#9677) names no condition a record set aside could keep, so it ends.
         held.dispatch_pool.retain(|one| !gone(&one.asking));
         for one in &out.grants {
-            if !held.dispatch_dormant.contains(one) {
-                held.dispatch_dormant.push(one.clone());
-            }
+            once_in(&mut held.dispatch_dormant, |one| &mut one.rest, one.clone());
         }
         for said in &out.accepted {
-            if !held.dispatch_accepted_aside.contains(said) {
-                held.dispatch_accepted_aside.push(said.clone());
-            }
+            once_in(
+                &mut held.dispatch_accepted_aside,
+                |one| &mut one.rest,
+                said.clone(),
+            );
         }
     })?;
     Ok(out)

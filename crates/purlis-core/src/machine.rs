@@ -3481,7 +3481,8 @@ const RECENT_KEYS: [&str; 12] = [
     "poolChatsRecorded",
 ];
 
-/// The store as JSON, and the only place this file's field names are written down.
+/// The store as JSON. Its field names are written down here, and in the lists of the keys this
+/// build knows that reading leaves out of [`Unknown`] ([`STORE_KEYS`], [`RECENT_KEYS`]).
 ///
 /// Writing is a derive and reading is by hand, deliberately: what charter writes is always
 /// the same shape, and what it reads is whatever is on the disk.

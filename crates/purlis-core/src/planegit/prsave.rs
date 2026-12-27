@@ -431,11 +431,16 @@ fn remember(root: &Path, merging: &Merging, queued: bool) -> bool {
     };
     let changed = pr.merge.as_ref() != Some(merging) || (queued && pr.merges_itself);
     if changed {
-        let rest = pr.merge.take().map(|was| was.rest).unwrap_or_default();
-        pr.merge = Some(Merging {
-            rest,
-            ..merging.clone()
-        });
+        let mut now = merging.clone();
+        if let Some(was) = pr.merge.take() {
+            now.rest = was.rest;
+            for check in &mut now.checks {
+                if let Some(was) = was.checks.iter().find(|was| was.name == check.name) {
+                    check.rest = was.rest.clone();
+                }
+            }
+        }
+        pr.merge = Some(now);
         if queued {
             // In the forge's queue now: nothing more is asked of it about merging this one.
             pr.merges_itself = false;

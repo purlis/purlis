@@ -14,13 +14,16 @@ which of them drop a field the older build does not know. None of them drops one
    `forge-budget/<account>.json`. Each stored type has a flattened field for them
    (`purlis_core::unknownkeys::Unknown`), as `forge-accounts.json` had already.
 2. **What replaces an entry takes over its unknown keys**: an answer given again, a grant moved to
-   another workspace, the next hour of a forge budget. An entry that is removed takes them with it.
+   another workspace, the next hour of a forge budget. An entry that is removed takes them with it,
+   and so does a grant that becomes "any persona": that list holds names, with no object to keep
+   them on.
 3. **Unknown keys are no part of what an entry is.** Two entries that differ only in them are
    equal, so an older build still finds the grant it is told to remove, and never keeps one twice.
 4. **`sandbox-grants/<key>.json` has a `version`**, 1 now. A file without one is version 1. A build
    that finds a newer version writes it back unchanged. Where such a file does not read in the
    build's own shape, the build refuses the write and leaves the file alone: it grants nothing from
-   what it cannot read, and no longer sets the file aside.
+   what it cannot read, and no longer sets the file aside. It accepts no policy over such a file
+   either, so the keyring still holds what the newer build put there.
 
 So a field may be added to any of these files, and an older build carries it. It still does not act
 on it: a field that narrows what an entry allows needs a key of its own or a new version, as
