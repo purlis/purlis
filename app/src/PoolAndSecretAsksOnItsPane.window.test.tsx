@@ -280,7 +280,7 @@ describe("a chat's pool and secret asks on its own pane", () => {
 
     // Why, and what to press: its box gave the value up as it was read.
     await within(frame()).findByText(
-      /op said: no write access Type the value again and press Fill\.$/,
+      /op said: no write access\. Type the value again and press Fill\.$/,
     );
     expect(await box()).toHaveValue("");
 

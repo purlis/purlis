@@ -25,8 +25,7 @@ export function refusedSaid(
   option: { id: string; label: string },
 ): string {
   if (!typed || option.id === "keep") return refused;
-  // On a line of its own after a refusal laid out over lines, never on what its program said.
-  if (refused.includes("\n")) return `${refused}\n${againSaid(true, option.label)}`;
   const ended = /[.?!]$/.test(refused) ? refused : `${refused}.`;
-  return `${ended} ${againSaid(true, option.label)}`;
+  // On a line of its own after a refusal laid out over lines.
+  return `${ended}${refused.includes("\n") ? "\n" : " "}${againSaid(true, option.label)}`;
 }
