@@ -933,9 +933,9 @@ _Avoid_: level (that is the run's), completeness
 What purlis measures about how chats and purlis itself perform: time, resources, tokens and
 cost. It is one OpenTelemetry pipeline per device: the session host receives what the harnesses
 and purlis report, keeps it on the device for a month, and sends it only to the user's own
-**export destinations**. The opt-in product telemetry is telemetry too, with its own consent. It
-may be sampled, never names a person, and never reads the audit (ADR 0075, ADR 0083). A **Crash
-report** is not telemetry.
+**export destinations**. It may be sampled, never names a person, and never reads the audit (ADR
+0075, ADR 0083). **Usage data**, the opt-in product telemetry, is telemetry too, but apart from
+this pipeline and with its own consent. A **Crash report** is not telemetry.
 _Avoid_: audit, analytics, metrics (for the whole of it), log (that is the diagnostic log), crash
 reporting, error reporting
 
@@ -949,6 +949,16 @@ _Avoid_: redaction (that is removing secrets from text), privacy mode
 A backend the user added, such as Langfuse, Grafana or Datadog, that the device's telemetry is
 sent to over OTLP. A machine setting, never a project's, and later also an org's (ADR 0083).
 _Avoid_: exporter (that is the harness's own sender), sink (that is the audit's)
+
+**Usage data**:
+The short, closed list of facts about how purlis itself is used that a computer or a phone sends if
+the person said yes: first-time milestones, where setup got stuck, and one summary per active day of
+which main features were used, in ranges. It goes to PostHog in the EU, with the day and never the
+time, under a random ID that is that device's alone, so it is pseudonymous. Nothing the person
+wrote, named or worked on is ever in it. A computer and a phone each ask and send for themselves,
+and every send can be read on the device it left (ADR 0083).
+_Avoid_: anonymous data, analytics, telemetry (alone: that is the pipeline on the device), usage
+statistics, weekly count (that is the updater's, and carries no ID), **Crash report**
 
 **Search index**:
 A derived SQLite full-text index that search, `recall` and the briefing read, kept so they need
@@ -969,7 +979,8 @@ What purlis sends by itself when it crashes, panics or fails in the window, if t
 it: a fixed set of fields saying where it failed and on which versions, and nothing the person
 wrote or worked on. It goes only to the **Report intake**, and every one sent can be read on the
 machine (ADR 0083, ADR 0118).
-_Avoid_: telemetry (that is a separate opt-in), error report, bug report, panic log
+_Avoid_: telemetry, **Usage data** (that is a separate yes, to another service), error report, bug
+report, panic log
 
 **Report** (of a bug):
 A bug or a feature request about purlis itself, in words, written by a person or an agent. It is
