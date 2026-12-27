@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798341945935,
+  "lastUpdate": 1798346585435,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88788,6 +88788,48 @@ window.BENCHMARK_DATA = {
             "value": 101.037665,
             "unit": "ms",
             "extra": "median of 5 runs: 100.921, 100.968, 101.038, 101.518, 102.972 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "5007304a198a29ee4302c06dc2790626eabdb47e",
+          "message": "A chat that opens draws its own row of the Chats list, and no other (#5615) (#10729)\n\n* A chat that opens draws its own row of the Chats list, and no other (#5615)\n\nEach row was handed a sandbox object made anew for every ask, the whole\ncatalogue, and handlers made anew with the tabs, so no row was ever held: one\nchat opening drew every row again, about eight times over. A row now takes\nplain sandbox values from one map per list, reads from the catalogue only\nwhether it has a menu, and is handed handlers held as #7910 holds its own. An\nopen menu still reads the catalogue as it stands.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nAssisted-by: claude-code\nPurlis-Chat: 01MAT6NC62XBDPT2HK4GFSD2KH\nPurlis-Persona: steward\n\n* stress says in its summary the web view's memory left after each round (#10589)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nAssisted-by: claude-code\nPurlis-Chat: 01MAT6NC62XBDPT2HK4GFSD2KH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T02:05:16Z",
+          "tree_id": "d71a33d48cadc7006bf0a17c3521f0b81c72be7f",
+          "url": "https://github.com/purlis/purlis/commit/5007304a198a29ee4302c06dc2790626eabdb47e"
+        },
+        "date": 1798346564729,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.558074,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.546, 0.557, 0.558, 0.570, 0.581 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.182264,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.157, 16.166, 16.182, 16.285, 16.417 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.2019705,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.933, 101.012, 101.202, 101.645, 103.331 ms"
           }
         ]
       }
