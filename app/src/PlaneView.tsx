@@ -7955,8 +7955,9 @@ export const PlaneView = memo(function PlaneView({
       stop?.();
     };
   }, [plane]);
-  // **A chat whose browsers ended because the person narrowed its reach** (#2013): its tab
-  // says so, once. Filtered on the plane, as `chat-moved` is.
+  // **A note for an open chat's tab**: its browsers ended because the person narrowed its reach
+  // (#2013), or a sign-in left it on an older runner (#10687). Its tab says so, once. Filtered on
+  // the plane, as `chat-moved` is.
   useEffect(() => {
     let gone = false;
     let stop: (() => void) | undefined;

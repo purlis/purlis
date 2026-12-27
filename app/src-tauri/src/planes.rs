@@ -5764,16 +5764,19 @@ impl Planes {
                     // What its own harness said it left running as its turn ended, kept in the
                     // record each time it changes (#5747): a restart that ends the chat tells
                     // it, brought back, what ended. Judged against the same conversation.
-                    if held.chats().heard_own_work(report, now.as_deref()) {
-                        crate::poolprofiles::carry_on_where_signed_in(&held, report.chat);
-                    }
-                    // And whether its sign-in on its pool still works (#10438), said once a pool.
-                    crate::signinsended::heard(
+                    let ask_its_pool = held.chats().heard_own_work(report, now.as_deref());
+                    // And whether its sign-in on its pool still works (#10438), said once a pool,
+                    // and only after its pool is asked where it is to be (#10688).
+                    let refusal = crate::signinsended::heard(
                         held.chats(),
                         report,
                         now.as_deref(),
                         crate::hooks::reached_over_the_link().as_deref(),
+                        ask_its_pool,
                     );
+                    if ask_its_pool {
+                        crate::poolprofiles::carry_on_where_signed_in(&held, report.chat, refusal);
+                    }
                     // A new turn of its own: each ask its hook raised in a turn before is
                     // withdrawn as a block (Q254). A helper's prompt is no turn of it.
                     if report.event == purlis_core::state::Event::UserPromptSubmit

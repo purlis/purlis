@@ -1674,6 +1674,8 @@ pub(crate) mod pretend {
         )>,
         /// The chats it says run on a pool's runner, and the pool ([`Pretend::runs_on_pool`]).
         pools: Mutex<Vec<(u32, String)>>,
+        /// The runner each chat's link reached ([`Pretend::reached_over`]).
+        reached: Mutex<Vec<(u32, String)>>,
         /// The chats whose runner records their turns (#5427).
         records_turns: Mutex<Vec<u32>>,
         /// Each undo asked of a runner, by its pool, and what it answers.
@@ -1701,6 +1703,11 @@ pub(crate) mod pretend {
         /// Says chat `id` runs on `pool`'s runner from now on (#2047), as a router does.
         pub fn runs_on_pool(&self, id: u32, pool: &str) {
             lock(&self.seen.pools).push((id, pool.to_owned()));
+        }
+
+        /// Says the link of chat `id` reached the runner `reached` (`<pool>/<runner>@<key>`).
+        pub fn reached_over(&self, id: u32, reached: &str) {
+            lock(&self.seen.reached).push((id, reached.to_owned()));
         }
 
         /// Says the runner chat `id` runs on records its turns (#5427).
@@ -2475,6 +2482,12 @@ pub(crate) mod pretend {
                 .iter()
                 .find(|(chat, _)| *chat == id)
                 .map(|(_, pool)| pool.clone())
+        }
+        fn runner_reached_by(&self, id: u32) -> Option<String> {
+            lock(&self.seen.reached)
+                .iter()
+                .find(|(chat, _)| *chat == id)
+                .map(|(_, reached)| reached.clone())
         }
         fn records_turns_of(&self, id: u32) -> bool {
             lock(&self.seen.records_turns).contains(&id)
