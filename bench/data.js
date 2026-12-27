@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798368766003,
+  "lastUpdate": 1798369751825,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89250,6 +89250,48 @@ window.BENCHMARK_DATA = {
             "value": 104.157129,
             "unit": "ms",
             "extra": "median of 5 runs: 101.007, 101.907, 104.157, 104.862, 106.818 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e1d3357cad86559c87c7d19d6125e337f821796d",
+          "message": "The phone's stories wait for a screen's slide in, so Writing's picture holds still (closes #10570) (#10762)\n\n* The phone's stories wait for a screen's slide in before they go on (#10570)\n\nThe Writing story typed while the chat's page still slid in. Chromium keeps the slide's\nfraction of a pixel in a layer born while it moves, so the grown composer's edges came out\nsoft or sharp by timing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV9T3BYDS0SRNJF4QXGS7SS\nPurlis-Persona: steward\n\n* Every phone story that opens a screen waits for its slide, a file's change and a let-go swipe included (#10570)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV9T3BYDS0SRNJF4QXGS7SS\nPurlis-Persona: steward\n\n* Writing's six soft Chromium baselines are drawn sharp, from the pull request's stories run (#10570)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV9T3BYDS0SRNJF4QXGS7SS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T10:19:03Z",
+          "tree_id": "95313d3a661994ad704ce1b7819f225aa1304b61",
+          "url": "https://github.com/purlis/purlis/commit/e1d3357cad86559c87c7d19d6125e337f821796d"
+        },
+        "date": 1798369733439,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.538605,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.523, 0.524, 0.539, 0.540, 0.546 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.486811,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.282, 16.442, 16.487, 16.515, 16.528 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.9428635,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.166, 101.793, 101.943, 102.119, 102.204 ms"
           }
         ]
       }
