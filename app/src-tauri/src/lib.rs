@@ -4164,6 +4164,8 @@ fn commands() -> Builder<tauri::Wry> {
         .constant("POOL_PIN_CHANGED", dockerpools::POOL_PIN_CHANGED)
         // The event the profiles to sign in again on a pool's new runner moved on (#10174).
         .constant("POOL_SIGN_INS_WANTED", dockerpools::POOL_SIGN_INS_WANTED)
+        // The event something of the paired phones changed on.
+        .constant("PHONES_CHANGED", phones::PHONES_CHANGED)
         // The event the engine's downloads changed on (#2207).
         .constant("ENGINE_DOWNLOAD", enginedownload::ENGINE_DOWNLOAD)
         // Every step of the step contract, by its name in the log (#7865): what the window's
@@ -5095,6 +5097,13 @@ pub fn run() {
                 let window = app.handle().clone();
                 purlis_core::runners::telling_of_sign_ins(Box::new(move || {
                     let _ = window.emit(dockerpools::POOL_SIGN_INS_WANTED, ());
+                }));
+            }
+            // A paired phone's new key raises its Notice, and a press on it puts it away.
+            {
+                let window = app.handle().clone();
+                phones::telling_of_changes(Box::new(move || {
+                    let _ = window.emit(phones::PHONES_CHANGED, ());
                 }));
             }
             // A pool that gained its proof is no longer said to wait for a first chat in a Pools

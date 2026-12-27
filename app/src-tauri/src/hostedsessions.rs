@@ -1978,6 +1978,20 @@ impl Connection {
         self.phones_done(Command::RemovePhone { device })
     }
 
+    /// The person's press on the new key `key` the phone `device` made: use it, or drop it.
+    pub(crate) fn settle_phone_key(
+        &self,
+        device: String,
+        key: String,
+        use_it: bool,
+    ) -> Result<(), String> {
+        self.phones_done(Command::SettlePhoneKey {
+            device,
+            key,
+            use_it,
+        })
+    }
+
     /// Turns the route phones come in on on or off. This process plans chats too, so the port is
     /// kept from them here as the host keeps it there.
     pub(crate) fn set_phone_route(
@@ -5820,8 +5834,9 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }
             // A client's that follows them, which this window is not: it draws its own.
             Told::Pushed(Pushed::Asks(_) | Pushed::AskChanged(_)) => {}
-            // The paired phones: the window asks for them where it shows them (#9758).
-            Told::Pushed(Pushed::PhonesChanged {}) => {}
+            // The paired phones: every window hears it, and asks for them where it shows them
+            // (#9758).
+            Told::Pushed(Pushed::PhonesChanged {}) => crate::phones::changed(),
             // Whether a paired phone has the person, for the notifier's away (1.120, #9757).
             Told::Pushed(Pushed::AtAPhone { at }) => {
                 said_at_a_phone = at;

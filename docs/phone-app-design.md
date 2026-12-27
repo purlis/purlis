@@ -267,7 +267,7 @@ Everything below holds only from two computers up.
     box. With nothing to send it stays where it is, drawn off (the sunken ground, the faint tier),
     so nothing moves when you start typing.
     Send and Stop keep the keyboard up; only leaving the composer lowers it.
-  - Send needs the phone's unlock.
+  - Send needs Face ID or Touch ID.
   - A chat that has ended, or one out of reach, says so in place of the box.
 - **The status line over the composer**, only while the chat runs, on one line: its mark, what it
   is doing and how many of your messages wait for it ("Working · 1 queued"), cut with "…" if it
@@ -459,8 +459,8 @@ masked and cut as a chat's name is.
 ## Approvals use Face ID or Touch ID only
 
 *Accepted by the operator on 2026-12-27, in
-[ADR 0136's amendment of 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md), and not
-built yet. Until it is, an approval takes the phone's own unlock.*
+[ADR 0136's amendment of 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md). Drawn by
+`app/src/phone/Approvals.tsx`, with its stories.*
 
 - **Allow once, Reply, Send, New chat and Remove pairing ask for Face ID, or for Touch ID on a phone
   that has that**, and never for the passcode in its place. The words name the one the phone has.
@@ -472,7 +472,11 @@ built yet. Until it is, an approval takes the phone's own unlock.*
   in Settings, with the day after which it is reading only. Then it says that it waits for one press
   at the computer, in the window's list of phones.
 - **An iPhone with neither set up** pairs as reading only, and says so before the code is scanned.
-- These states are drawn with the `Notice` the phone has already. None needs a new piece.
+- **Where they stand.** On the Inbox and in Settings the step is a card. The line that says why the
+  phone is reading only stands under the Inbox's title, beside the answers of an ask, under a chat's
+  composer and under a new chat's. Its button is one of two: Open Settings, or Pair again.
+- These states are drawn with the card, the line and the buttons the phone has already. None needs a
+  new piece.
 
 ## Type sizes, and larger text
 
@@ -532,7 +536,7 @@ built yet. Until it is, an approval takes the phone's own unlock.*
     time. **Until tomorrow** is 09:00 the next day or, chosen before 05:00, 09:00 the same day;
   - long press on a chat row: a menu with Open, Mark seen, and Stop chat….
 - **No gesture answers an ask.** Allow is only ever on the ask's own screen, under its whole
-  words, after the phone's unlock.
+  words, after Face ID or Touch ID.
 - **Haptics** (#9919): a light tap when a fold opens or a swipe passes its point, a success tap
   when an answer is taken, a warning tap when it was not. Never on scrolling.
 

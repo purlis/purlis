@@ -24,7 +24,12 @@ const WORDS: Record<Exclude<PairingEnded, "refused" | "went_away">, string> = {
   no_camera: "This phone has no camera purlis can scan the code with.",
   no_passcode:
     "This phone has no passcode, and pairing needs one, so only you can answer from it. Set one in Settings, Face ID & Passcode.",
-  unlock_cancelled: "Pairing needs this phone's unlock. Scan the code again and unlock when asked.",
+  unlock_cancelled:
+    "Pairing needs Face ID or Touch ID. Scan the code again and use it when this phone asks.",
+  unlock_locked:
+    "Face ID or Touch ID is locked. Lock your iPhone and unlock it with its passcode, then scan the code again.",
+  home_needs_update:
+    "This phone has no Face ID or Touch ID to approve with, and your computer's purlis can't pair it that way yet. Update purlis on your computer, then pair again.",
   keys_failed:
     "This phone could not make or keep its keys for your computer. Restart the phone, then pair again.",
   other_key:
