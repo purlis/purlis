@@ -864,7 +864,7 @@ fn holds_no_secret(
     if crate::scanallow::is_the_file(path) {
         return Err(Settled::Refused(format!(
             "`{path}` is the scan's allowlist, which is never settled by hand. Abort and Resolve \
-             again: purlis merges its entries."
+             again: its entries are merged for you."
         )));
     }
     let found = match super::found_in(path, bytes) {

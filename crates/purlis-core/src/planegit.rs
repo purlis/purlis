@@ -2894,7 +2894,8 @@ fn utf16(bytes: &[u8]) -> Option<String> {
         [0xfe, 0xff, body @ ..] => (false, body),
         _ => {
             let probe = &bytes[..bytes.len().min(BINARY_PROBE)];
-            let zeros = |at: usize| probe.chunks_exact(2).filter(|pair| pair[at] == 0).count();
+            let (pairs, _) = probe.as_chunks::<2>();
+            let zeros = |at: usize| pairs.iter().filter(|pair| pair[at] == 0).count();
             let most = probe.len() / 2;
             match (zeros(0), zeros(1)) {
                 (0, high) if high > 0 && high * 4 >= most => (true, bytes),
@@ -2903,12 +2904,11 @@ fn utf16(bytes: &[u8]) -> Option<String> {
             }
         }
     };
-    let units = body.chunks_exact(2).map(|pair| {
-        let pair = [pair[0], pair[1]];
+    let units = body.as_chunks::<2>().0.iter().map(|pair| {
         if little {
-            u16::from_le_bytes(pair)
+            u16::from_le_bytes(*pair)
         } else {
-            u16::from_be_bytes(pair)
+            u16::from_be_bytes(*pair)
         }
     });
     Some(
@@ -3594,6 +3594,10 @@ fn save_staging(
         0
     } else {
         let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
+        // A file held back stays untracked, so what git remembers of its folder has to be right.
+        if attempt.held.as_ref().is_some_and(|held| !held.is_empty()) {
+            git::forget_untracked_cache(request.root, git::Tuning::here());
+        }
         // Under the claim, where the save's own `add` and `commit` just wrote the index: the
         // one `status` that may write it too, so the reads after it are cheap (#5505).
         let _ = git::run_status_writing_index(request.root, git::Tuning::here());
