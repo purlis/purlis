@@ -185,6 +185,8 @@ describe("a press that is still running (#10789)", () => {
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
     const busy = busyButton();
+    // It only reads the forge again: nothing is pushed yet.
+    expect(busy).toHaveTextContent(/^Checking…$/);
     expect(busy).toHaveAttribute("aria-disabled", "true");
     expect(busy).toHaveFocus();
     await user.click(busy);
@@ -192,16 +194,18 @@ describe("a press that is still running (#10789)", () => {
     expect(core.calls()).toBe(1);
   });
 
-  it("the press that pushes says Pushing…, and how long it has run once that is about 2 s", async () => {
+  it("the press that pushes says Pushing…, and its card how long it has run once that is about 2 s", async () => {
     const user = userEvent.setup();
     const core = slowCore("press_held_act", [once]);
     render(<HeldActAsks plane={PLANE} />);
     await user.click(await screen.findByRole("button", { name: "Push the branch" }));
     await user.click(await screen.findByRole("button", { name: "Yes, push the branch" }));
     const busy = busyButton();
-    expect(busy).toHaveTextContent("Pushing…");
-    expect(busy).not.toHaveTextContent(/\d/);
-    await waitFor(() => expect(busy).toHaveTextContent(/\d+ ?s/), { timeout: 4_000 });
+    expect(busy).toHaveTextContent(/^Pushing…$/);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    expect(await screen.findByText(/^Working for \d+ s\.$/, {}, { timeout: 4_000 })).toBeTruthy();
+    // The button's own words never change with the time.
+    expect(busy).toHaveTextContent(/^Pushing…$/);
     await user.click(busy);
     expect(core.calls()).toBe(2);
   });

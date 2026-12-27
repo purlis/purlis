@@ -5,6 +5,9 @@
  * **The button family's lint** (`lint.js` beside this file, #2904): what it refuses and what it
  * lets through, on code a screen would really write.
  */
+import { ESLint } from "eslint";
+import { describe, expect, it } from "vitest";
+import { stillOff } from "../../../eslint.ui-rules.js";
 import { rules, tester } from "../lint.testkit";
 
 tester.run("purlis/button-family", rules["button-family"], {
@@ -49,4 +52,53 @@ tester.run("purlis/button-family", rules["button-family"], {
     { code: `<button className="bare">x</button>`, errors: [{ messageId: "raw" }] },
     { code: `<button className="closer">×</button>`, errors: [{ messageId: "raw" }] },
   ],
+});
+
+tester.run("purlis/button-at-work", rules["button-at-work"], {
+  valid: [
+    { code: `<Button pending={busy} pendingSays="Pushing…" onPress={push}>Push</Button>` },
+    { code: `<Button unavailable={busy} onPress={cancel}>Cancel</Button>` },
+    { code: `<Button isDisabled={name === ""} onPress={add}>Add</Button>` },
+    // What a function in the expression does is not what disables the button.
+    { code: `<Button isDisabled={rows.some((row) => row.busy)} onPress={add}>Add</Button>` },
+    // Another element's own busy state is no button's.
+    { code: `<p aria-busy="true">Reading…</p>` },
+    { code: `<Row aria-disabled={busy}>x</Row>` },
+  ],
+  invalid: [
+    {
+      code: `<Button aria-busy={busy} aria-disabled={busy || undefined}>Allow</Button>`,
+      errors: [{ messageId: "byHand" }, { messageId: "byHand" }],
+    },
+    {
+      code: `<IconButton icon={<Send />} aria-label="Send" aria-disabled={empty} />`,
+      errors: [{ messageId: "byHand", data: { name: "aria-disabled" } }],
+    },
+    {
+      code: `<Button isDisabled={busy} onPress={push}>Push the branch</Button>`,
+      errors: [{ messageId: "disabled", data: { name: "busy" } }],
+    },
+    {
+      code: `<Button isDisabled={now.busy || name.trim() === ""}>Add</Button>`,
+      errors: [{ messageId: "disabled" }],
+    },
+    { code: `<Button isDisabled={!saving}>Save</Button>`, errors: [{ messageId: "disabled" }] },
+  ],
+});
+
+describe("the files purlis/button-at-work is still off in (#10789)", () => {
+  it("each still has something to move, so the list only shrinks", async () => {
+    const files: string[] = stillOff["button-at-work"];
+    const eslint = new ESLint({
+      cwd: process.cwd(),
+      overrideConfig: { rules: { "purlis/button-at-work": "error" } },
+      ruleFilter: ({ ruleId }) => ruleId === "purlis/button-at-work",
+    });
+    const read = await eslint.lintFiles(files);
+    const moved = read.filter(
+      (one) => !one.messages.some(({ ruleId }) => ruleId === "purlis/button-at-work"),
+    );
+    expect(moved.map((one) => one.filePath)).toEqual([]);
+    expect(read).toHaveLength(files.length);
+  }, 60_000);
 });

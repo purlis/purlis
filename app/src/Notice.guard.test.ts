@@ -436,6 +436,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ACTION +
       ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
   },
+  "WorkingFor.tsx": {
+    count: 1,
+    why: 'aria-live="off", which announces nothing: the seconds an act has run, inside a Notice or a row, never read out as they count (#10789)',
+  },
   "KillSwitch.tsx": {
     count: 1,
     why: "the kill switch's refusal, on the title bar control it belongs to",

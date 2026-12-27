@@ -61,6 +61,48 @@
   flex: none;
 }
 
+/* **At work** (#10789): the turning mark takes the icon's place. With no icon and no words of its
+   own for the work, it turns over the button's words, which keep their room and their name. */
+[data-scope="button"][data-part="root"]:has(> [data-part="icon"][data-over]) {
+  position: relative;
+}
+
+[data-scope="button"][data-part="icon"][data-over] {
+  position: absolute;
+  inset: 0;
+  align-items: center;
+  justify-content: center;
+}
+
+[data-scope="button"][data-part="icon"][data-over] ~ :is([data-part="label"], [data-part="icon"]) {
+  opacity: 0;
+}
+
+/* What it says at rest and what it says at work, in one cell as wide as the wider. */
+[data-scope="button"][data-part="phase"] {
+  display: inline-grid;
+  align-items: center;
+  justify-items: center;
+  min-inline-size: 0;
+}
+
+[data-scope="button"][data-part="said"],
+[data-scope="button"][data-part="kept"] {
+  display: inline-flex;
+  grid-area: 1 / 1;
+  align-items: center;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+[data-scope="button"][data-part="kept"] {
+  visibility: hidden;
+}
+
+[data-scope="button"][data-part="kept"] > [data-text]::before {
+  content: attr(data-text);
+}
+
 /* **The key that presses it** (R33, #3377), after its words: small and mono, as the prototype's
    hint, drawn from its `data-key` so the button's words and name are its words alone. It takes
    the words' own colour rather than the quiet tier: on the primary fill the quiet words would

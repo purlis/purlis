@@ -5,7 +5,9 @@ import { afterEach, describe, expect, it } from "vitest";
 import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import { Inbox } from "./Inbox";
 import { MergeHoldNotice } from "./MergeHoldNotice";
+import { SETTLE_MS } from "./noticeSettle";
 import type { Shown } from "./bindings";
 
 /**
@@ -112,5 +114,65 @@ describe("a held merge's buttons while a press runs (#10789)", () => {
     act(() => core.refuse("the forge did not answer"));
     await waitFor(() => expect(notice()).toHaveTextContent("the forge did not answer"));
     expect(busyButtons()).toEqual([]);
+  });
+});
+
+/** The hold of a request that joins a merge queue, whose Merge the core words Enqueue. */
+const QUEUED: Shown = {
+  ...HOLD,
+  options: [
+    { id: "merge", label: "Enqueue", allows: true },
+    { id: "dont-merge", label: "Don't merge", allows: false },
+  ],
+};
+
+/** A core that reads the request again when told to, and never answers the merge. */
+function phasedCore(ask: Shown) {
+  let read: () => void = () => undefined;
+  const path = ask.answer;
+  if (path.via !== "merge-hold") throw new Error("not a held merge");
+  mockIPC((cmd) => {
+    if (cmd === "reread_held_merge")
+      return new Promise((done) => {
+        read = () => done({ head: path.head, facts: path.facts });
+      });
+    if (cmd === "merge_held_request") return new Promise(() => undefined);
+    return null;
+  });
+  return { read: () => read() };
+}
+
+const settled = () => new Promise((done) => setTimeout(done, SETTLE_MS + 50));
+const working = () =>
+  screen.getAllByRole("button").filter((one) => one.getAttribute("aria-busy") === "true");
+
+describe("the words of a held merge's press follow what is under way (#10789)", () => {
+  it.each([
+    ["on the chat's pane", HOLD, "Merge", "Merging…"],
+    ["on the chat's pane", QUEUED, "Enqueue", "Enqueueing…"],
+    ["on its row in Asks", HOLD, "Merge", "Merging…"],
+    ["on its row in Asks", QUEUED, "Enqueue", "Enqueueing…"],
+  ])("%s, %#: Checking… while it is read again, then the act", async (where, ask, label, doing) => {
+    const user = userEvent.setup();
+    const core = phasedCore(ask);
+    if (where === "on its row in Asks") {
+      render(<Inbox plane={PLANE} asks={[ask]} onGo={() => undefined} onLeave={() => undefined} />);
+      await user.click(screen.getByRole("button", { name: /^Answer/ }));
+    } else render(<MergeHoldNotice plane={PLANE} session={3} asks={[ask]} />);
+    await screen.findByRole("button", { name: label });
+    await settled();
+    await user.click(screen.getByRole("button", { name: label }));
+    await waitFor(() => expect(working()).toHaveLength(1));
+    expect(working()[0]).toHaveTextContent(/^Checking…$/);
+
+    act(() => core.read());
+    await screen.findByRole("button", { name: "Cancel" });
+    expect(working()).toEqual([]);
+    await settled();
+    const sure = screen.getAllByRole("button", { name: label }).at(-1) as HTMLElement;
+    await user.click(sure);
+    await waitFor(() => expect(working()).toEqual([sure]));
+    expect(sure).toHaveTextContent(new RegExp(`^${doing}$`));
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("aria-disabled", "true");
   });
 });
