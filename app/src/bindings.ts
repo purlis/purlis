@@ -14270,6 +14270,11 @@ export type MergeShown = {
 	 */
 	by_required: boolean,
 	/**
+	 *  **Whether which checks its base requires is not known now** (#10785): the row offers no
+	 *  press until purlis, which asks the forge again by itself, has read them.
+	 */
+	required_unread: boolean,
+	/**
 	 *  The required checks still running or not reported, by name, written out inertly: while
 	 *  there is one, the row offers no press.
 	 */

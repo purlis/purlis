@@ -50,8 +50,10 @@ pub struct Asking {
     pub question: u64,
     /// What changed since the person was last asked, in one line of purlis's.
     pub changed: Option<String>,
-    /// What the press's own read could not read. Nothing is performed while it is set.
-    pub unread: Option<Unread>,
+    /// What a press's own read could not read. Nothing is performed while there is any, and
+    /// **only a read that gave the fact takes it out** ([`Asking::read`]): another press's read
+    /// that came late too says nothing of it.
+    pub unread: Vec<Unread>,
     /// The digests the ask showed since the person was asked, each of facts no worse than the
     /// one before: a press may hand back any of them.
     pub(super) shown: Vec<String>,
@@ -59,7 +61,25 @@ pub struct Asking {
     pub(super) newest: u64,
 }
 
-fn named(name: &str) -> String {
+impl Asking {
+    /// **What the read `newer`, of a request shown as `was`, says of the facts not read**: one it
+    /// gave is unread no more, and one a `press`'s read did not give is.
+    pub(super) fn read(&mut self, was: &Facts, newer: &Facts, press: bool) {
+        // A read older than one the ask took is no news of a fact that one missed.
+        if newer.read_at >= self.newest {
+            self.unread.retain(|what| !newer.gave(*what));
+        }
+        if press {
+            for what in was.left_unread(newer) {
+                if !self.unread.contains(&what) {
+                    self.unread.push(what);
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn named(name: &str) -> String {
     crate::shown::one_line(name, NAME_LIMIT)
 }
 
@@ -80,7 +100,7 @@ impl Facts {
     pub fn still_to_read(&self) -> bool {
         self.ruleset.still_to_read()
             || self.checks.total.is_none()
-            || self.required == Required::Unread { passing: true }
+            || self.required == Required::Unread
     }
 
     /// Whether `self` and `other` show the person the same, whenever each was read: the one
@@ -89,30 +109,40 @@ impl Facts {
         self.digest(LandAs::Merge) == other.digest(LandAs::Merge)
     }
 
+    /// Whether this read gave the fact `what`.
+    fn gave(&self, what: Unread) -> bool {
+        match what {
+            Unread::Lock => !self.ruleset.still_to_read(),
+            Unread::Checks => self.checks.total.is_some(),
+            Unread::Required => self.required != Required::Unread,
+        }
+    }
+
     /// **What `newer` left unread that the person was shown.** A fact that was unknown when they
     /// were asked is no news where it is unknown still.
-    pub(super) fn left_unread(&self, newer: &Facts) -> Option<Unread> {
-        if self.ruleset.seen() != Seen::Unknown && newer.ruleset.still_to_read() {
-            Some(Unread::Lock)
-        } else if self.checks.total.is_some() && newer.checks.total.is_none() {
-            Some(Unread::Checks)
-        } else if matches!(self.required, Required::Named(_))
-            && matches!(newer.required, Required::Unread { .. })
-        {
-            Some(Unread::Required)
-        } else {
-            None
-        }
+    fn left_unread(&self, newer: &Facts) -> impl Iterator<Item = Unread> {
+        let shown = [
+            (Unread::Lock, self.ruleset.seen() != Seen::Unknown),
+            (Unread::Checks, self.checks.total.is_some()),
+            (Unread::Required, self.required != Required::Unread),
+        ];
+        shown
+            .into_iter()
+            .filter(|(what, shown)| *shown && !newer.gave(*what))
+            .map(|(what, _)| what)
     }
 
     /// **`newer`, with what it left unread as `self` shows it.** Checks kept so keep the time
     /// they were read too, since the row says "as of".
     pub fn kept(&self, mut newer: Facts) -> Facts {
-        if self.ruleset.seen() != Seen::Unknown && newer.ruleset.still_to_read() {
+        // A lock left unread on purpose, or failed again, is no news of one shown as unknown.
+        let no_news = newer.ruleset == Ruleset::Unknown(super::LOCK_NOT_READ.to_owned())
+            || matches!(self.ruleset, Ruleset::NotYet(_));
+        if newer.ruleset.still_to_read() && (self.ruleset.seen() != Seen::Unknown || no_news) {
             newer.ruleset = self.ruleset.clone();
             newer.gaps.clone_from(&self.gaps);
         }
-        if matches!(newer.required, Required::Unread { .. }) {
+        if newer.required == Required::Unread {
             newer.required = self.required.clone();
         }
         if self.checks.total.is_some() && newer.checks.total.is_none() {
@@ -177,7 +207,7 @@ impl Facts {
         if let Required::Named(was) = &self.required {
             let now: &[_] = match &newer.required {
                 Required::Named(now) => now,
-                Required::Unnamed | Required::Unread { .. } => &[],
+                Required::Unnamed | Required::Unread => &[],
             };
             let dropped: Vec<String> = was
                 .iter()

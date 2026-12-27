@@ -462,6 +462,7 @@ const FACTS: MergeShown = {
   base: "main",
   checks: "PASSED",
   by_required: false,
+  required_unread: false,
   waiting: [],
   failed: [],
   other_red: [],
@@ -700,6 +701,28 @@ describe("a held merge in Asks (R-115)", () => {
     expect(rowOf(view, "steward 3")).toHaveTextContent("A ruleset protects main.");
     expect(rowOf(view, "steward 3")).not.toHaveTextContent("The repo's lock does not cover main");
     expect(asked("merge_held_request")).toEqual([]);
+  });
+
+  it("takes an open confirmation back while its press is not offered, the question the same (#10785)", async () => {
+    // A required check runs again, or which are required can't be read: the core still asks the
+    // same question, and offers no Merge. What confirms it must go with it, and come back with it.
+    const { view, asked, moves } = await opened([MERGE]);
+    await confirming(view);
+    const group = () =>
+      screen.queryByRole("group", { name: "Merge request 12 of o/r at 0123456 into main?" });
+    const unread = showing({ required_unread: true, read_at: REREAD_AT });
+
+    await moves([{ ...unread, options: unread.options.filter((one) => !one.allows) }]);
+
+    await waitFor(() => expect(group()).toBeNull());
+    expect(rowOf(view, "steward 3")).toHaveTextContent(
+      "purlis cannot read which checks its base requires, and asks the forge again by itself.",
+    );
+    expect(asked("merge_held_request")).toEqual([]);
+
+    await moves([showing({ read_at: REREAD_AT + 60 })]);
+
+    await waitFor(() => expect(group()).not.toBeNull());
   });
 
   it("re-reads the request before it asks once more, and shows the checks as of that read", async () => {

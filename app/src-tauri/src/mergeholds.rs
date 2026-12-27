@@ -64,7 +64,6 @@ use std::sync::{Mutex, PoisonError, Weak};
 use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
-use purlis_core::forge::checks::Required;
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::MergeWaits;
 use purlis_core::harness::asks::{Admitted, Answerer};
@@ -1195,7 +1194,8 @@ fn to_watch(project: &dyn Project) -> bool {
 /// raise, the ask once more and the press each read it, so a press is still held to a fresh
 /// read. An ask keeps the lock it shows, unless its lock is still to be read
 /// ([`mergehold::Ruleset::still_to_read`]): a raise on a hook's path, whose short wait the lock
-/// read usually outlasts, shows it unknown until this read.
+/// read usually outlasts, shows it unknown until this read. So it is with which checks the base
+/// requires, which the same read gives ([`mergehold::Waits::required_unread`], #10785).
 fn watched_once(project: &dyn Project) -> bool {
     purlis_core::windowonly::expire(project.root(), project.now());
     let holds = project.holds();
@@ -1260,13 +1260,9 @@ fn watched_once(project: &dyn Project) -> bool {
         let shown = holds
             .every()
             .into_iter()
-            .find(|one| one.session == session && one.key == *key)
-            .map(|one| one.facts);
+            .find(|one| one.session == session && one.key == *key);
         let lock = match &shown {
-            Some(facts)
-                if !facts.ruleset.still_to_read()
-                    && facts.required != (Required::Unread { passing: true }) =>
-            {
+            Some(one) if !one.facts.ruleset.still_to_read() && !one.required_unread() => {
                 TheLock::Skipped
             }
             _ => TheLock::Read,
@@ -1280,22 +1276,8 @@ fn watched_once(project: &dyn Project) -> bool {
             )
             .ok()?;
         let now = key_at(key, &read.at).ok()?;
-        let mut facts = read.facts;
-        // The lock the ask shows stands for the base it was read for; another base's is still
-        // to be read, and is said so.
-        // So it does where the forge failed the lock's read again: another sentence of the same
-        // failure is no news for the row.
-        let failed_again = |shown: &mergehold::Facts| {
-            matches!(shown.ruleset, mergehold::Ruleset::NotYet(_)) && facts.ruleset.still_to_read()
-        };
-        if let Some(shown) = shown
-            && now.base == key.base
-            && (lock == TheLock::Skipped || failed_again(&shown))
-        {
-            facts.ruleset = shown.ruleset;
-            facts.gaps = shown.gaps;
-        }
-        Some((now, facts))
+        // What this read left unread, the lock among it, the core keeps as the ask shows it.
+        Some((now, read.facts))
     };
     let landed = |session: u32, key: &MergeKey| landed_kept(project, session, key);
     let watched = holds.holds.watch(&landed, &read);
@@ -1997,7 +1979,9 @@ impl Refused {
             | NotMerged::Changed { .. }
             | NotMerged::RulesetChanged => Some(Told::AskedAgain { why: said.clone() }),
             // Nothing the press did: the ask waits, its question as it was (#10785).
-            NotMerged::WaitsForChecks { .. } | NotMerged::Unread { .. } => None,
+            NotMerged::WaitsForChecks { .. }
+            | NotMerged::RequiredUnread { .. }
+            | NotMerged::Unread { .. } => None,
             NotMerged::NotHeld
             | NotMerged::Performing(_)
             | NotMerged::PerformingNotPutAway(_)

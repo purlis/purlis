@@ -14,15 +14,19 @@ came late and to counts that moved, and one merge took three or four presses.
 | Not read in time | is read once more inside the press; still not read, it does nothing, and the person's yes stands |
 
 - A read that failed is never taken for consent and never for a change.
+- A fact a press could not read stays unread until a read gives it: another press's late read, at
+  the same moment, does not clear it.
 - Reviews the forge did not give are taken as unchanged: a merge does not depend on them.
 - The head and the base are bound as before: a move of either is another ask.
 - The watch goes by the same rule, so a job that starts or ends takes no open question back.
 
 **The base's required checks.** On GitHub the ask reads which checks the base requires, from its
 rulesets and its classic protection. The row's word is of those alone; a failed check that is not
-required is named as that. While a required check runs or has not reported, the ask offers no press,
-and a press that comes all the same does nothing. A press never lands later: this adds no standing
-press.
+required is named as that. Where a rule names the app whose check counts, only that app's check does,
+never a commit status of the same name. While a required check runs or has not reported, or purlis
+could not read which are required, the ask offers no press, and a press that comes all the same does
+nothing. The press reads the list once more, and the watch reads it each round until it has it. A press never
+lands later: this adds no standing press.
 
 **The guard is as it was.** What is held, the pin, whose ask it is and the forge's own rules are
 untouched, and every forge call still names the head.

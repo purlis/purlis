@@ -290,6 +290,9 @@ pub struct MergeShown {
     /// **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
     /// names none, it is every check's.
     pub by_required: bool,
+    /// **Whether which checks its base requires is not known now** (#10785): the row offers no
+    /// press until purlis, which asks the forge again by itself, has read them.
+    pub required_unread: bool,
     /// The required checks still running or not reported, by name, written out inertly: while
     /// there is one, the row offers no press.
     pub waiting: Vec<String>,
@@ -413,6 +416,7 @@ impl MergeShown {
             base: base.to_owned(),
             checks: judged.ci.word().to_owned(),
             by_required: judged.by_required,
+            required_unread: facts.required == purlis_core::forge::checks::Required::Unread,
             waiting: named(&judged.waiting),
             failed: named(&judged.failed),
             other_red: named(&judged.other_red),
@@ -437,6 +441,7 @@ impl MergeShown {
     /// What the row of the ask `waits` shows.
     pub fn of_ask(waits: &purlis_core::mergehold::Waits) -> Self {
         Self {
+            required_unread: waits.required_unread(),
             changed: waits.asking.changed.as_deref().map(said_inertly),
             question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
             unaccepted: waits.unaccepted,
@@ -993,7 +998,7 @@ pub enum AnswerPath {
         repo: String,
         number: u32,
         head: String,
-        facts: MergeShown,
+        facts: Box<MergeShown>,
         /// **What is running, while a press of the ask is at the forge** (#9156), in purlis's
         /// words: the window says them, and its Merge or Enqueue and Don't merge are off.
         performing: Option<String>,
@@ -2351,8 +2356,9 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
         scope: None,
         confirm: None,
     };
-    // No press while a check its base requires has not passed yet (#10785): the forge refuses it.
-    let offered = waits.waits_for().is_empty().then_some(press);
+    // No press while a check its base requires has not passed yet, or which it requires is not
+    // known (#10785): the forge refuses the first, and purlis can't tell of the second.
+    let offered = waits.held_back().is_none().then_some(press);
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
@@ -2368,7 +2374,7 @@ pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown::of_ask(waits),
+            facts: Box::new(MergeShown::of_ask(waits)),
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",

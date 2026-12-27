@@ -70,6 +70,9 @@ const namesOf = (names: readonly string[]) =>
 const checksSaid = (facts: MergeShown) =>
   [
     `${facts.by_required ? "Required checks" : "Checks"} ${facts.checks} as of ${clock(facts.read_at)}.`,
+    ...(facts.required_unread
+      ? ["purlis cannot read which checks its base requires, and asks the forge again by itself."]
+      : []),
     ...(facts.failed.length > 0 ? [`Failed: ${namesOf(facts.failed)}.`] : []),
     ...(facts.waiting.length > 0
       ? [`Waiting for required checks: ${namesOf(facts.waiting)}.`]

@@ -315,13 +315,6 @@ fn a_fact_the_press_could_not_read_performs_nothing_and_keeps_the_yes() {
                 ..shown()
             },
         ),
-        (
-            Unread::Required,
-            Facts {
-                required: Required::Unread { passing: true },
-                ..shown()
-            },
-        ),
     ];
     for (what, read) in late {
         let holds = asked_of(&shown());
@@ -359,6 +352,120 @@ fn a_fact_the_press_could_not_read_performs_nothing_and_keeps_the_yes() {
             .expect("the same press again");
         assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "{what:?}");
     }
+}
+
+/// Two surfaces press one ask at once: the second's read of the lock came late, and the first's
+/// question, whose own read of it came late too, is no read of it. Only a read that gave the lock
+/// lets a press act.
+#[test]
+fn a_fact_a_press_could_not_read_stays_unread_until_a_read_gives_it() {
+    purlis_core::unsteered!();
+    let late = |read_at| Facts {
+        ruleset: Ruleset::Unknown(LATE.to_owned()),
+        gaps: String::new(),
+        read_at,
+        ..shown()
+    };
+    let unread = (
+        Err(NotMerged::Unread {
+            what: Unread::Lock,
+            act: LandAs::Merge,
+        }),
+        0,
+    );
+    let holds = asked_of(&shown());
+    let read = |facts: Facts, why: Reread| {
+        holds.refresh(4, &key(), key(), facts, why).expect("read");
+    };
+    read(late(1_060), Reread::Presses);
+
+    for why in [Reread::AsksOnceMore, Reread::Watches, Reread::Presses] {
+        read(late(1_061), why);
+        assert_eq!(press(&holds, Seen::Protects), unread, "{why:?}");
+    }
+    // Neither does one made before the read that missed it.
+    read(shown(), Reread::AsksOnceMore);
+    assert_eq!(press(&holds, Seen::Protects).1, 0, "an older read");
+
+    let given = Facts {
+        read_at: 1_120,
+        ..shown()
+    };
+    read(given, Reread::AsksOnceMore);
+    assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1));
+}
+
+/// Which checks the base requires is not known: no press is offered or performed, in words that
+/// say purlis asks again itself, and the watch's read that gives them brings the press back with
+/// the person's yes as it stood.
+#[test]
+fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
+    purlis_core::unsteered!();
+    let unread = |read_at| Facts {
+        required: Required::Unread,
+        read_at,
+        ..shown()
+    };
+    let refused = (Err(NotMerged::RequiredUnread { act: LandAs::Merge }), 0);
+    let holds = asked_of(&shown());
+    holds
+        .refresh(4, &key(), key(), unread(1_060), Reread::Presses)
+        .unwrap();
+    assert!(holds.every()[0].required_unread());
+    assert_eq!(press(&holds, Seen::Protects), refused);
+
+    let given = Facts {
+        read_at: 1_090,
+        ..shown()
+    };
+    let watched = holds.watch(&|_, _| None, &|_, _| Some((key(), given.clone())));
+    assert_eq!(watched.len(), 1, "the row is drawn again");
+    assert!(!holds.every()[0].required_unread());
+    assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1), "the yes stands");
+
+    // Never read at all, nobody is asked of it.
+    let holds = Holds::default();
+    holds.raise(4, key(), unread(1_000), 1_000);
+    holds
+        .refresh(4, &key(), key(), unread(1_060), Reread::AsksOnceMore)
+        .unwrap();
+    assert!(!holds.every()[0].asked);
+    assert_eq!(press(&holds, Seen::Protects), refused);
+    let said = NotMerged::RequiredUnread {
+        act: LandAs::Enqueue,
+    }
+    .to_string();
+    assert!(said.contains("asks the forge again by itself"), "{said}");
+}
+
+/// What the ask says changed is of its last question: gone once the person is asked of it as it
+/// is, and new where the question is put anew by whatever else.
+#[test]
+fn what_changed_is_said_of_the_last_question_and_never_of_one_before() {
+    purlis_core::unsteered!();
+    let changed = |holds: &Holds| holds.every().remove(0).asking.changed;
+    let titled = Facts {
+        title: "Add a parser".to_owned(),
+        read_at: 1_060,
+        ..shown()
+    };
+    let holds = asked_of(&shown());
+    holds
+        .refresh(4, &key(), key(), titled.clone(), Reread::Watches)
+        .unwrap();
+    assert_eq!(changed(&holds).as_deref(), Some("its title changed"));
+
+    holds
+        .refresh(4, &key(), key(), titled.clone(), Reread::AsksOnceMore)
+        .unwrap();
+    assert_eq!(changed(&holds), None, "asked of it as it is");
+
+    holds.raise_as(4, key(), titled, LandAs::Enqueue, 1_061);
+    assert!(!holds.every()[0].asked);
+    assert!(
+        changed(&holds).is_some_and(|said| said.starts_with("its chat now asks to ")),
+        "another act is another question"
+    );
 }
 
 /// A late read never makes an older read's facts newer: what the ask shows of the checks keeps

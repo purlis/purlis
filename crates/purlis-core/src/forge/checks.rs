@@ -93,11 +93,11 @@ pub struct RequiredCheck {
 }
 
 impl RequiredCheck {
-    /// Whether `check` is this one. A check that does not say its app (a commit status) counts by
-    /// its name: the forge is the one that gates.
+    /// Whether `check` is this one. **Where the rule names an app, only that app's check is**: a
+    /// check that does not say its app (a commit status, which anyone who may write one posts
+    /// under any name) is never it.
     fn is(&self, check: &EachCheck) -> bool {
-        self.name == check.name
-            && (self.app.is_none() || check.app.is_none() || self.app == check.app)
+        self.name == check.name && (self.app.is_none() || self.app == check.app)
     }
 }
 
@@ -109,8 +109,9 @@ pub enum Required {
     Unnamed,
     /// These, which may be none.
     Named(Vec<RequiredCheck>),
-    /// They were not read; `passing` where another read may give them.
-    Unread { passing: bool },
+    /// They were not read, for whatever reason: every read asks for them again, and no press is
+    /// offered until one gives them.
+    Unread,
 }
 
 /// **The checks at a commit, judged by those its base requires** ([`Checks::judged`]).
@@ -779,7 +780,7 @@ mod tests {
         assert_eq!(checks.ci, Ci::Failed, "of every check");
 
         let named = |list: Vec<RequiredCheck>| checks.judged(&Required::Named(list));
-        let passed = named(vec![required("gate", Some(1)), required("legacy", Some(7))]);
+        let passed = named(vec![required("gate", Some(1)), required("legacy", None)]);
         assert_eq!((passed.ci, passed.by_required), (Ci::Passed, true));
         assert_eq!(passed.other_red, ["gate", "lint"]);
         let failed = named(vec![required("gate", None)]);
@@ -791,10 +792,17 @@ mod tests {
         assert_eq!(waiting.ci, Ci::Running);
         assert_eq!(waiting.waiting, ["expected"]);
 
+        // A status of the same name is anyone's to post: it is not the check of the app named.
+        let bound = named(vec![required("legacy", Some(7))]);
+        assert_eq!(
+            (bound.ci, bound.waiting),
+            (Ci::Running, vec!["legacy".to_owned()])
+        );
+
         for unnamed in [
             Required::Unnamed,
             Required::Named(Vec::new()),
-            Required::Unread { passing: true },
+            Required::Unread,
         ] {
             let every = checks.judged(&unnamed);
             assert_eq!((every.ci, every.by_required), (Ci::Failed, false));

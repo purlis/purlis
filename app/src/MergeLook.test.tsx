@@ -35,6 +35,7 @@ const facts = (shown: Partial<MergeShown> = {}): MergeShown => ({
   base: "main",
   checks: "PASSED",
   by_required: false,
+  required_unread: false,
   waiting: [],
   failed: [],
   other_red: [],

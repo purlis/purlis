@@ -112,6 +112,8 @@ struct Journey {
     told: Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>,
     /// How many of the next reads of the repo's lock the forge fails (#10785).
     lock_fails: Mutex<u32>,
+    /// How many reads of which checks the base requires fail from now, as a broken connection does.
+    required_fails: Mutex<u32>,
 }
 
 impl Journey {
@@ -150,6 +152,7 @@ impl Journey {
             recorded: Mutex::default(),
             told: Mutex::default(),
             lock_fails: Mutex::default(),
+            required_fails: Mutex::default(),
         }
     }
 
@@ -480,6 +483,11 @@ impl Project for Journey {
             *fails -= 1;
             read.facts.ruleset = mergehold::Ruleset::NotYet("the forge did not answer".to_owned());
             read.facts.gaps = String::new();
+        }
+        let mut fails = self.required_fails.lock().unwrap();
+        if lock == TheLock::Read && *fails > 0 {
+            *fails -= 1;
+            read.facts.required = purlis_core::forge::checks::Required::Unread;
         }
         Ok(read)
     }
@@ -1171,6 +1179,43 @@ fn a_lock_the_press_cannot_read_queues_nothing_and_keeps_the_yes() {
         "the same question"
     );
     assert_eq!(now.facts.ruleset, mergehold::Ruleset::Protects);
+    assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
+    assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: which checks the base requires is asked once more inside the press. Not read still,
+/// nothing is queued and Enqueue is not offered, in one sentence that says purlis asks again; its
+/// watch does, and Enqueue comes back with the yes as it stood.
+#[test]
+fn required_checks_the_press_cannot_read_are_read_by_the_watch_and_enqueue_comes_back() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    let offers = || {
+        crate::asking::merge_hold(&journey.holds.every().remove(0))
+            .options
+            .iter()
+            .any(|one| one.id == "merge")
+    };
+    *journey.required_fails.lock().unwrap() = 3;
+
+    let said = journey.says_yes_to(&shown).expect_err("not read, twice");
+
+    assert!(said.contains("asks the forge again by itself"), "{said}");
+    assert_eq!(*journey.required_fails.lock().unwrap(), 1, "asked twice");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    assert!(!offers(), "Enqueue is not offered");
+    super::watched_once(&journey);
+    assert!(!offers(), "the watch's read failed too");
+    super::watched_once(&journey);
+    assert!(offers(), "read now");
     assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
     assert_eq!(journey.queued(), [number]);
 }
