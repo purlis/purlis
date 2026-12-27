@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798332695409,
+  "lastUpdate": 1798333935688,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88620,6 +88620,48 @@ window.BENCHMARK_DATA = {
             "value": 101.7057815,
             "unit": "ms",
             "extra": "median of 5 runs: 100.831, 101.504, 101.706, 102.814, 103.306 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "342870f3b9d3dedfc08e84b485a39c3fd552036c",
+          "message": "Merge main into the checkout stall fix (#10697)\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T22:48:12Z",
+          "tree_id": "1d82e6b38a7c4b68068828c24075f363ee9e09a4",
+          "url": "https://github.com/purlis/purlis/commit/342870f3b9d3dedfc08e84b485a39c3fd552036c"
+        },
+        "date": 1798333915613,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.33190699999999995,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.321, 0.323, 0.332, 0.337, 0.343 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.6793485,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.585, 16.638, 16.679, 16.691, 16.800 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.87937099999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.007, 100.345, 100.879, 102.040, 102.374 ms"
           }
         ]
       }
