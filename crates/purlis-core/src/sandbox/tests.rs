@@ -3478,6 +3478,10 @@ fn no_name_mise_reads_its_config_under_is_left_out() {
         ".miserc.*.toml",
         ".rtx.toml",
         ".rtx.*.toml",
+        "mise.lock",
+        "mise.*.lock",
+        ".mise.lock",
+        ".mise.*.lock",
     ] {
         assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
     }
@@ -3577,6 +3581,9 @@ fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
                 "mise.toml",
                 "mise.local.toml",
                 "mise.production.toml",
+                "mise.lock",
+                "mise.local.lock",
+                ".config/mise.lock",
                 ".mise.toml",
                 ".mise.local.toml",
                 ".mise.production.toml",
@@ -3620,6 +3627,7 @@ fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
                 ".node-version",
                 ".python-version",
                 "docs/mise.md",
+                "Cargo.lock",
                 "mise-notes/a.toml",
             ] {
                 assert!(makes(free, Kind::Regular), "{os:?} {harness:?}: {free}");
@@ -11957,5 +11965,77 @@ fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
             "{path:?}: {:?}",
             denied.paths
         );
+    }
+}
+
+/// The regular expression Claude Code turns the glob `glob` into for macOS's sandbox, as
+/// `tools/seatbelt-case.sh` records it of the real program.
+fn claude_codes_regex(glob: &str) -> regex::Regex {
+    let mut out = String::from(if glob.starts_with('/') { "^" } else { "^/(.*/)?" });
+    let mut rest = glob.strip_prefix("**/").unwrap_or(glob);
+    while let Some(c) = rest.chars().next() {
+        if let Some(after) = rest.strip_prefix("**/") {
+            out.push_str("(.*/)?");
+            rest = after;
+            continue;
+        }
+        if let Some(after) = rest.strip_prefix("**") {
+            out.push_str(".*");
+            rest = after;
+            continue;
+        }
+        match c {
+            '*' => out.push_str("[^/]*"),
+            c if ".^$+{}()|\\".contains(c) => {
+                out.push('\\');
+                out.push(c);
+            }
+            c => out.push(c),
+        }
+        rest = &rest[c.len_utf8()..];
+    }
+    regex::Regex::new(&format!("{out}(/.*)?$")).expect("a glob's regex")
+}
+
+/// #10736: on macOS Claude Code's globs hold a later-code name under each spelling the disk takes
+/// for it, past ASCII too, for its commands and for its own file tools, at both levels.
+#[test]
+fn claude_code_on_macos_holds_a_later_code_name_spelled_with_a_letter_past_ascii() {
+    for level in [Level::Full, Level::Floor] {
+        let compiled = Compiled {
+            level,
+            ..compiled(Denied::default(), Os::MacOs)
+        };
+        let settings = claude::settings(&compiled).expect("compiles");
+        let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .filter_map(serde_json::Value::as_str)
+            .map(claude_codes_regex)
+            .collect();
+        let tools: Vec<regex::Regex> = settings
+            .deny
+            .iter()
+            .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+            .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+            .collect();
+        let held = |rules: &[regex::Regex], path: &str| rules.iter().any(|it| it.is_match(path));
+        for planted in PLANTED
+            .iter()
+            .filter(|it| !it.path.contains("**") && it.path != MISE_FOLDER)
+            .filter(|it| it.reach == Reach::AndBelow)
+        {
+            let name = planted.path.replace('*', "local");
+            for spelled in crate::casefold::spelled_alike(&name) {
+                let path = format!("/q/web/{spelled}");
+                assert!(held(&commands, &path), "{level:?}, commands: {path}");
+                assert!(held(&tools, &path), "{level:?}, file tools: {path}");
+            }
+        }
+        for free in ["/q/web/m\u{131}se.toml", "/q/web/vscode", "/q/web/notes.md"] {
+            assert!(!held(&commands, free), "{level:?}, commands: {free}");
+            assert!(!held(&tools, free), "{level:?}, file tools: {free}");
+        }
     }
 }

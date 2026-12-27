@@ -67,6 +67,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{PLANTED, Reach};
+use crate::casefold::folded;
 
 /// The name of the folder of the records, in the app's folder of the state.
 pub const DIR: &str = "arrived";
@@ -1147,16 +1148,6 @@ fn seconds_now() -> u64 {
 /// A path as a record keeps it.
 fn key(path: &Path) -> String {
     path.to_string_lossy().into_owned()
-}
-
-/// `name` as a disk that folds case compares it, Unicode's folding and not ASCII's: such a disk
-/// opens `.vſcode` as `.vscode`.
-fn folded(name: &str) -> String {
-    if name.is_ascii() {
-        name.to_ascii_lowercase()
-    } else {
-        name.to_uppercase().to_lowercase()
-    }
 }
 
 /// The names a look asks for: every name of [`PLANTED`] that holds what is below it, and `.git`

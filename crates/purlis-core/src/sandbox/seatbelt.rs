@@ -807,25 +807,7 @@ pub fn held_socket_globs() -> (Vec<String>, Vec<String>) {
 /// `word` as a regex that matches it in any case: macOS's volumes fold names, so the kernel may
 /// name a socket by any case it was reached by.
 fn folded(word: &str) -> String {
-    word.chars()
-        .map(|one| {
-            let (lower, upper) = (one.to_ascii_lowercase(), one.to_ascii_uppercase());
-            if lower == upper {
-                regex_escaped(one)
-            } else {
-                format!("[{lower}{upper}]")
-            }
-        })
-        .collect()
-}
-
-/// `one` escaped for a regex.
-fn regex_escaped(one: char) -> String {
-    if "\\.^$*+?()[]{}|".contains(one) {
-        format!("\\{one}")
-    } else {
-        one.to_string()
-    }
+    either_case(&escaped(word))
 }
 
 /// **The chat's own hook socket, given back after what `own` holds** ([`every_local_held`] holds
@@ -1440,30 +1422,26 @@ pub fn floor_planted_rules_but(
     Ok(rules)
 }
 
-/// `pattern` with each ASCII letter as a class of both its cases (`a` as `[aA]`), so a name
-/// matches however it is spelled on a disk that compares names case-folded.
+/// `pattern`, matching each run of letters in it however a disk that compares names case-folded
+/// takes it ([`crate::casefold::as_regex`], #10736): an ASCII letter as a class of both its cases
+/// (`a` as `[aA]`), and each character past ASCII the disk takes for it beside it (`s` as
+/// `([sS]|ſ)`).
 pub fn either_case(pattern: &str) -> String {
     let mut out = String::with_capacity(pattern.len() * 4);
-    let mut escaped = false;
-    for c in pattern.chars() {
-        if escaped {
-            out.push(c);
-            escaped = false;
-            continue;
-        }
-        match c {
-            '\\' => {
-                out.push(c);
-                escaped = true;
-            }
-            c if c.is_ascii_alphabetic() => {
-                out.push('[');
-                out.push(c.to_ascii_lowercase());
-                out.push(c.to_ascii_uppercase());
-                out.push(']');
-            }
-            c => out.push(c),
-        }
+    let mut rest = pattern;
+    while let Some(c) = rest.chars().next() {
+        let run = rest
+            .find(|c: char| c.is_ascii() && !c.is_ascii_alphabetic())
+            .unwrap_or(rest.len());
+        // What is no letter stands as it is, an escape with the character it escapes.
+        let as_is = match c {
+            _ if run > 0 => 0,
+            '\\' => rest.chars().take(2).map(char::len_utf8).sum(),
+            c => c.len_utf8(),
+        };
+        out.push_str(&crate::casefold::as_regex(&rest[..run]));
+        out.push_str(&rest[run..run + as_is]);
+        rest = &rest[run + as_is..];
     }
     out
 }

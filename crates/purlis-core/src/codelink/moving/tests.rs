@@ -811,3 +811,12 @@ fn a_file_written_in_the_indexs_own_tick_at_the_same_size_is_changed_after_a_mov
         "README"
     );
 }
+
+/// A name is read by the one fold of a name (`crate::casefold`), which keeps apart what the disk does.
+#[test]
+fn runs_here_folds_a_name_as_the_disk_does() {
+    for path in ["web/mi\u{17f}e.toml", "web/ma\u{212a}efile", ".VSCODE/x"] {
+        assert!(runs_here(path), "{path}");
+    }
+    assert!(!runs_here("web/m\u{131}se.toml"));
+}

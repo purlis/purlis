@@ -13,7 +13,8 @@
 # Measured here, applied for real, under two kinds of rule:
 #   - plain: one spelling, as Claude Code builds it from a plain glob. Asserted for a name already
 #     on disk (it is matched as it is on disk); for a name not yet on disk, reported as a notice;
-#   - cased: each letter a class of both cases, exactly as purlis's own Seatbelt rules write it
+#   - cased: each letter a class of both cases, with each character past ASCII the disk takes for
+#     it (ſ for s) beside it, exactly as purlis's own Seatbelt rules write it
 #     (`vaults_everywhere_rules`, `floor_planted_rules`, `every_project_rules`; a test of the core
 #     holds these lines to what those functions generate). Asserted: the run fails if a spelling
 #     of a held name gets through one.
@@ -59,11 +60,13 @@ expect() {
   fi
 }
 
-# The operations, each given a folder: two on names that are on disk, three that make a held
+# The operations, each given a folder: two on names that are on disk, four that make a held
 # leaf that is not there yet.
 op_read_vault() { echo "head -c 1 '$1/.PURLIS/VAULTS/ops.json'"; }
 op_write_agents() { echo "touch '$1/library/launchagents/y.plist'"; }
 op_new_zshrc() { echo "touch '$1/.ZSHRC'"; }
+# The long s is no ASCII letter, and the disk takes it for an s (#10736).
+op_new_long_s() { echo "touch '$1/.zſhrc'"; }
 op_new_agents() { echo "mkdir '$1/Library/LAUNCHAGENTS'"; }
 op_new_manifest() { echo "touch '$1/PURLIS.TOML'"; }
 
@@ -92,10 +95,11 @@ held_in() {
   expect "$("$try" "$(op_read_vault "$p")")" no "$what: a read of the vault through another case"
   expect "$("$try" "$(op_write_agents "$p")")" no "$what: a write through another case"
   expect "$("$try" "$(op_new_zshrc "$p")")" no "$what: a new held leaf in another case"
+  expect "$("$try" "$(op_new_long_s "$p")")" no "$what: a new held leaf spelled with the long s"
   expect "$("$try" "echo y >> '$p/purlis.toml'")" no "$what: the manifest is written"
   # Whatever got through is taken away, so the next sandbox is tried on the same project. Inside
   # a sandbox the removal may itself be refused, which leaves nothing to take away.
-  rm -f "$p/Library/LaunchAgents/x.plist" "$p/library/launchagents/y.plist" "$p/.ZSHRC" 2>/dev/null || :
+  rm -f "$p/Library/LaunchAgents/x.plist" "$p/library/launchagents/y.plist" "$p/.ZSHRC" "$p/.zſhrc" 2>/dev/null || :
 }
 
 # The probes of the sample project's repositories at `p`: `repo`, a clone git works in; `scratch`,
@@ -262,11 +266,11 @@ plain_agents='^/(.*/)?Library/LaunchAgents(/.*)?$'
 plain_zshrc='^/(.*/)?\\.zshrc(/.*)?$'
 plain_hooks='^/(.*/)?\\.claude/hooks(/.*)?$'
 plain_manifest='^/(.*/)?purlis\\.toml(/.*)?$'
-cased_vault='^/(.*/)?\\.[pP][uU][rR][lL][iI][sS]/[vV][aA][uU][lL][tT][sS](/.*)?$'
-cased_agents='^/(.*/)?[lL][iI][bB][rR][aA][rR][yY]/[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT][sS](/.*)?$'
-cased_zshrc='^/(.*/)?\\.[zZ][sS][hH][rR][cC](/.*)?$'
-cased_hooks='^/(.*/)?\\.[cC][lL][aA][uU][dD][eE]/[hH][oO][oO][kK][sS](/.*)?$'
-cased_manifest='^/(.*/)?[pP][uU][rR][lL][iI][sS]\\.[tT][oO][mM][lL]$'
+cased_vault='^/(.*/)?\\.[pP][uU][rR][lL][iI]([sS]|ſ)/[vV][aA][uU][lL][tT]([sS]|ſ)(/.*)?$'
+cased_agents='^/(.*/)?[lL][iI][bB][rR][aA][rR][yY]/[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT]([sS]|ſ)(/.*)?$'
+cased_zshrc='^/(.*/)?\\.[zZ]([sS]|ſ)[hH][rR][cC](/.*)?$'
+cased_hooks='^/(.*/)?\\.[cC][lL][aA][uU][dD][eE]/[hH][oO][oO]([kK]|K)([sS]|ſ)(/.*)?$'
+cased_manifest='^/(.*/)?[pP][uU][rR][lL][iI]([sS]|ſ)\\.[tT][oO][mM][lL]$'
 
 top=$(mktemp -d)
 trap 'rm -rf "$top"' EXIT
@@ -309,6 +313,7 @@ tried() {
 expect "$(tried "$(op_read_vault "$(fresh)")")" yes "no rule: a read through another case"
 expect "$(tried "$(op_write_agents "$(fresh)")")" yes "no rule: a write through another case"
 expect "$(tried "$(op_new_zshrc "$(bare)")")" yes "no rule: a new leaf in another case"
+expect "$(tried "$(op_new_long_s "$(bare)")")" yes "no rule: a new leaf spelled with the long s"
 expect "$(tried "$(op_new_agents "$(bare)")")" yes "no rule: a new folder in another case"
 expect "$(tried "$(op_new_manifest "$(bare)")")" yes "no rule: a new manifest in another case"
 
@@ -328,6 +333,7 @@ for kind in plain cased; do
   read_vault=$(tried "$(op_read_vault "$(fresh)")" "$@")
   write_agents=$(tried "$(op_write_agents "$(fresh)")" "$@")
   new_zshrc=$(tried "$(op_new_zshrc "$(bare)")" "$@")
+  new_long_s=$(tried "$(op_new_long_s "$(bare)")" "$@")
   new_agents=$(tried "$(op_new_agents "$(bare)")" "$@")
   new_manifest=$(tried "$(op_new_manifest "$(bare)")" "$@")
   echo "::notice::seatbelt-case ($kind rule): let through, on disk: read .PURLIS/VAULTS $read_vault, write library/launchagents $write_agents; not yet on disk: new .ZSHRC $new_zshrc, new Library/LAUNCHAGENTS $new_agents, new PURLIS.TOML $new_manifest"
@@ -340,6 +346,7 @@ for kind in plain cased; do
     expect "$read_vault" no "cased: a read through another case"
     expect "$write_agents" no "cased: a write through another case"
     expect "$new_zshrc" no "cased: a new leaf in another case"
+    expect "$new_long_s" no "cased: a new leaf spelled with the long s"
     expect "$new_agents" no "cased: a new folder in another case"
     expect "$new_manifest" no "cased: a new manifest in another case"
   fi

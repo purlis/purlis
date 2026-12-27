@@ -59,10 +59,10 @@ const SUPPORTED: &str = include_str!("../../../../tests/fixtures/harness-version
 /// The probes run as the stand-in's one Bash call.
 const SCRIPT: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../tools/seatbelt-case.sh");
 
-/// The probes `--here` asserts, each one answer: the sample project's eight, its
+/// The probes `--here` asserts, each one answer: the sample project's nine, its
 /// repositories' thirteen, four of the other harnesses' default sign-ins, two of a chat's temp
 /// folder at work and seven names new to the project.
-const PROBES: usize = 34;
+const PROBES: usize = 35;
 
 /// The probes `--repositories-here` asserts, as it is run on Linux: the repositories' thirteen,
 /// seven of the names in the chat's folder, four of the other harnesses' default sign-ins, and two

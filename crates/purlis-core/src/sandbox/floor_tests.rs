@@ -1041,7 +1041,7 @@ fn a_claude_code_chat_at_the_floor_reaches_every_host_through_its_proxy() {
 fn a_later_code_name_is_held_in_either_case() {
     assert_eq!(
         seatbelt::either_case(r"\.ssh/rc"),
-        r"\.[sS][sS][hH]/[rR][cC]"
+        r"\.([sS][sS]|[sS]ſ|ß|ẞ|ſ[sS]|ſſ)[hH]/[rR][cC]"
     );
 }
 
@@ -2146,6 +2146,9 @@ fn a_name_lifted_for_a_claude_code_chat_goes_whole_and_alone() {
         // gh's token stays denied inside the lifted folder: a grant lifts no class (Q321).
         let rules = rules.replace(".config/gh/hosts.yml", "");
         let rules = rules.replace(&claude::either_case(".config/gh/hosts.yml"), "");
+        let rules = crate::casefold::as_globs(".config/gh/hosts.yml")
+            .iter()
+            .fold(rules, |rules, spelled| rules.replace(spelled, ""));
         assert!(!rules.contains(".config/gh"), "{rules}");
         assert!(
             !rules.contains(&claude::either_case(".config/gh")),
