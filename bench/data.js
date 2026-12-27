@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798360342896,
+  "lastUpdate": 1798363267000,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89082,6 +89082,48 @@ window.BENCHMARK_DATA = {
             "value": 102.1817015,
             "unit": "ms",
             "extra": "median of 5 runs: 101.297, 101.892, 102.182, 102.532, 102.542 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1eb30c02f3c55285cf8076f6527874080e34b47a",
+          "message": "Scale run: the hook, recall and git rows come before the app is built, and a slow macOS runner has room (#10593) (#10744)\n\nThe binaries have 75 minutes, the app 150 and the job 300. The index row still waits for a quiet\ndisk.\n\nThe chat-events runs check that every chat runs its harness before they count, and fail with each\nchat's exit and pane text where one does not.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAV1BZWGRAG4SCMC4T5KEAPP\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T07:52:44Z",
+          "tree_id": "2d6db1d81579c1358b3cc87360a0e554fd277c46",
+          "url": "https://github.com/purlis/purlis/commit/1eb30c02f3c55285cf8076f6527874080e34b47a"
+        },
+        "date": 1798363241434,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5710040000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.559, 0.565, 0.571, 0.572, 0.582 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2781445,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.254, 16.262, 16.278, 16.297, 16.362 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6764215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.228, 101.638, 101.676, 101.681, 102.855 ms"
           }
         ]
       }
