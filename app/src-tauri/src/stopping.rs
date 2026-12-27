@@ -945,7 +945,8 @@ pub struct Stopping {
     /// (#10641). Kept until it has closed ([`Self::has_closed`]).
     closing: Mutex<HashSet<u32>>,
     /// The waiting tasks whose Stop is ending their program and leaving them waiting (#10641):
-    /// each is stopping until it sleeps, and its program's end is read as its hibernation.
+    /// each is stopping until it sleeps, and its program's end is read as its hibernation until
+    /// its stop has let go of it.
     resting: Mutex<HashSet<u32>>,
 }
 
@@ -976,7 +977,9 @@ impl Stopping {
     /// Whether a program end of chat `session` now is its stop's ([`Self::is_stopping`]), and not
     /// the hibernation a Stop of a waiting task ends it by (#10641).
     pub(crate) fn ends_its_program(&self, session: u32) -> bool {
-        self.is_stopping(session) && !self.resting().contains(&session)
+        // Read first: a stop is let go of before its mark here goes.
+        let resting = self.resting().contains(&session);
+        !resting && self.is_stopping(session)
     }
 
     fn stops(&self) -> MutexGuard<'_, Stops> {
@@ -1738,13 +1741,12 @@ fn goes_on_waiting(held: &Held, session: u32) -> bool {
     // One that slept already had no program to stop: nobody is told of it a second time.
     let stopped_now = held.hibernated().of(session).is_none() && {
         held.stopping().resting().insert(session);
-        let ended = held.hibernate_chat_stopped(session);
-        held.stopping().resting().remove(&session);
-        match ended {
+        match held.hibernate_chat_stopped(session) {
             Ok(()) => true,
             // It came to rest, or its program ended, as this was decided.
             Err(_) if held.hibernated().of(session).is_some() => false,
             Err(why) => {
+                held.stopping().resting().remove(&session);
                 tracing::warn!("purlis: waiting task {session} is closed by its stop ({why:?})");
                 return false;
             }
@@ -1754,6 +1756,7 @@ fn goes_on_waiting(held: &Held, session: u32) -> bool {
         let _deciding = held.chats().deciding();
         // The person pressed Close now as its program ended: it is closed.
         if held.stopping().closing().contains(&session) {
+            held.stopping().resting().remove(&session);
             return false;
         }
         held.stopping().left(session);
@@ -1763,6 +1766,7 @@ fn goes_on_waiting(held: &Held, session: u32) -> bool {
             .stopping()
             .stops()
             .forget(session, |chat| facts_of(held, chat));
+        held.stopping().resting().remove(&session);
         held.stopping().pend(acts);
         held.stopping().take_ended_below(session)
     };
