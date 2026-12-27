@@ -395,7 +395,8 @@ bring() (
   cat -- "$from/$rel" > "$part" && cmp -s -- "$from/$rel" "$part" && ln "$part" "./$name"
   ok=$?
   rm -f "$part"
-  exit $ok
+  [ "$ok" -eq 0 ] || exit 1
+  exit 0
 )
 id_of() {
   id=-

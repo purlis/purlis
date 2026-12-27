@@ -15,7 +15,8 @@ const NEW: &str = "ghcr.io/purlis/purlis-runner@sha256:fedcba9876543210fedcba987
 
 /// A machine in `config` whose `docker` removes whatever it is asked to, and logs it. Every
 /// container it is asked of is still there: none was removed outside purlis (#4149). A home holds
-/// what `conversations` says, and none where nothing wrote it.
+/// what `conversations` says, and none where nothing wrote it. A copy of them to the pool's runner
+/// ends with no answer, as one cut short does, while `cut-short` is there.
 fn a_machine(config: &std::path::Path) -> Machine {
     let docker = config.join("docker");
     std::fs::write(
@@ -24,11 +25,14 @@ fn a_machine(config: &std::path::Path) -> Machine {
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in 'container ls') \
              for a in \"$@\"; do case $a in id=*) echo \"${{a#id=}}\" ;; esac; done ;; \
              'run --rm') case \"$*\" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; \
+             *'-carry '*) [ -e '{cut_short}' ] || cat '{conversations}' 2>/dev/null \
+             || echo 'conversations 0 0 0' ;; \
              *) cat '{conversations}' 2>/dev/null || echo 'conversations 0 0 0' ;; esac ;; \
              'info --format') case \"$*\" in *.ID*) echo engine-a ;; esac ;; esac\n\
              exit 0\n",
             config.join("log").display(),
             conversations = config.join("conversations").display(),
+            cut_short = config.join("cut-short").display(),
         ),
     )
     .unwrap();
@@ -2481,6 +2485,62 @@ fn an_older_runner_whose_conversations_are_carried_goes_without_a_press() {
     let copied = log.find("--name purlis-runner-first-carry");
     let removed = log.find("container rm ");
     assert!(copied.is_some() && copied < removed, "{log}");
+}
+
+/// **A copy cut short leaves the older runner whole, and the next look finishes it** (#10753): the
+/// look whose copy did not finish does not drain it either, so its container and its home stay. The
+/// next one copies them, and only then removes both.
+#[test]
+fn a_look_whose_copy_is_cut_short_removes_nothing_and_the_next_one_finishes() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+    let cut_short = config.path().join("cut-short");
+    std::fs::write(&cut_short, "").unwrap();
+    let log = || std::fs::read_to_string(config.path().join("log")).unwrap();
+    // Where in the log its container, and its home, are first removed.
+    let container_goes = |log: &str| {
+        log.find(&format!(
+            "container rm --force --volumes {}",
+            "a".repeat(64)
+        ))
+    };
+    let home_goes = |log: &str| {
+        log.match_indices("volume rm ")
+            .map(|(at, _)| at)
+            .find(|at| {
+                let line = log[*at..].lines().next().unwrap_or_default();
+                line.contains("purlis-runner-first-home")
+            })
+    };
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    let first_look = log();
+    assert!(first_look.contains("-first-read "), "{first_look}");
+    assert!(first_look.contains("-first-carry "), "{first_look}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(!first_is_held(config.path()));
+    assert_eq!(container_goes(&first_look), None, "{first_look}");
+    assert_eq!(home_goes(&first_look), None, "{first_look}");
+
+    std::fs::remove_file(&cut_short).unwrap();
+    std::fs::write(config.path().join("log"), "").unwrap();
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    let next_look = log();
+    let copied = next_look.find("-first-carry ").expect(&next_look);
+    assert!(
+        copied < container_goes(&next_look).expect(&next_look),
+        "{next_look}"
+    );
+    assert!(
+        copied < home_goes(&next_look).expect(&next_look),
+        "{next_look}"
+    );
 }
 
 /// **One held by an earlier purlis, or before its profile was kept, goes too** (#10753): a look

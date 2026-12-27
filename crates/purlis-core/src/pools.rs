@@ -2108,18 +2108,25 @@ fn look_in_its_home(
     if now.held || !hold {
         return Ok(true);
     }
-    // What else its row or the pool's runner's says may change meanwhile, as a sign-in there does.
-    let as_it_was = |kept: &Kept| (kept.made.clone(), kept.draining, kept.held, kept.last_stop);
-    let stands = as_it_was(&now) == as_it_was(&before)
-        && runners::runner_for(config_root, before.pool())
-            .is_ok_and(|runner| runner.made == to.made);
-    if !stands {
+    if !both_stand(config_root, &before, &now, &to) {
         return Err(Refused::Other(format!(
             "runner {name} changed while its home was read, so it is read again at the next look"
         )));
     }
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     Ok(true)
+}
+
+/// **Whether the older runner `before`, whose row says `now`, and its pool's runner `to` still stand
+/// as they did** when a container that mounted a home of theirs began: the same runners, and the
+/// older one drains, is held and last stopped as it was. What else a row says may change meanwhile,
+/// as a sign-in on the pool changes `sign_in_again`.
+fn both_stand(config_root: &Path, before: &Kept, now: &Kept, to: &Kept) -> bool {
+    let of = |kept: &Kept| (kept.draining, kept.held, kept.last_stop);
+    now.made == before.made
+        && of(now) == of(before)
+        && runners::runner_for(config_root, before.pool())
+            .is_ok_and(|runner| runner.made == to.made)
 }
 
 /// **What a container that mounted the home of `gone` left is removed**, the runner having been
@@ -2308,12 +2315,7 @@ pub fn carry_conversations(
         swept_after_a_mount(config_root, docker, &before);
         return Ok(Carry::All { found: 0 });
     };
-    let stands = now == before
-        && runners::runner_for(config_root, before.pool())
-            .ok()
-            .as_ref()
-            == Some(&to);
-    if !stands {
+    if !both_stand(config_root, &before, &now, &to) {
         return Err(Refused::Other(format!(
             "runner {name} changed while its conversations were copied, so they are looked at \
              again at the next look"
