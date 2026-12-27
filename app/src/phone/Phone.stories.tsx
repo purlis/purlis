@@ -27,6 +27,7 @@ import {
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { LISTED_WITHIN } from "./NewChat";
+import { untilPageOpened } from "./page.testkit";
 import { Phone } from "./Phone";
 import {
   GROUPED,
@@ -134,10 +135,7 @@ async function openRow(keys: Keys, list: string, name: RegExp, heading: string) 
   row.focus();
   await untilFocused(() => row, `the row of ${heading}`);
   await keys.keyboard("{Enter}");
-  await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: heading }),
-    `${heading} opens with the keyboard on its heading`,
-  );
+  await untilPageOpened(heading);
 }
 
 const openInstall = (keys: Keys) => openRow(keys, "Waiting for you", /^Order page/, "Order page");
@@ -169,10 +167,7 @@ export const Inbox: Story = {
     await untilFocused(() => second, "Down moves to the next ask");
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Opening hours › Release" }),
-      "the ask opens with the keyboard on its heading",
-    );
+    await untilPageOpened("Opening hours › Release");
     await expect(canvas.queryByRole("navigation", { name: "Places" })).toBeNull();
     await userEvent.tab({ shift: true });
     const back = canvas.getByRole("button", { name: "Back to Inbox" });
@@ -1106,10 +1101,7 @@ export const SwitchedToATask: Story = {
     await openRow(userEvent, "Chats", /^Order page/, "Order page");
     await openTasks(userEvent, /^9 tasks/, /^Order page, Chat/);
     await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
-    await untilFocused(
-      () => screen.getByRole("heading", { level: 2, name: "Payment tests" }),
-      "Payment tests opens with the keyboard on its heading",
-    );
+    await untilPageOpened("Payment tests");
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
     await expect(canvas.getByRole("button", { name: "Back to Chats" })).toBeVisible();
   },
@@ -1122,10 +1114,7 @@ export const Settings: Story = {
     const computer = canvas.getByRole("button", { name: "Your computer and settings" });
     await untilFocused(() => computer, "the computer button");
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
-      "Settings opens with the keyboard on its heading",
-    );
+    await untilPageOpened("Settings");
     await expect(canvas.getByRole("group", { name: "Studio Mac" })).toBeVisible();
     await expect(canvas.getByRole("button", { name: "Add a computer" })).toBeVisible();
     await expectFingersTargets();
@@ -1138,10 +1127,7 @@ export const Settings: Story = {
     await userEvent.keyboard("{Enter}");
     await untilFocused(() => computer, "Back returns to the computer button");
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
-      "Settings opens again",
-    );
+    await untilPageOpened("Settings");
   },
 };
 
@@ -1152,10 +1138,7 @@ async function writeANewChat(keys: Keys) {
   start.focus();
   await untilFocused(() => start, "the New chat button");
   await keys.keyboard("{Enter}");
-  await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: "New chat" }),
-    "New chat opens with the keyboard on its heading",
-  );
+  await untilPageOpened("New chat");
   const page = within(screen.getByRole("region", { name: "New chat" }));
   await keys.tab();
   await untilFocused(
