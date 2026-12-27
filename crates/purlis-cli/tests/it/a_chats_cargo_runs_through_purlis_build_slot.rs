@@ -108,6 +108,7 @@ impl Setup {
             .env_remove("CARGO_MAKEFLAGS")
             .env_remove("MAKEFLAGS")
             .env_remove(shim::FIFO_ENV)
+            .env_remove(shim::INSIDE_ENV)
             .env_remove("CARGO_BUILD_JOBS");
         for (name, value) in env {
             command.env(name, value);
