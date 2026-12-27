@@ -170,6 +170,27 @@ async function picture(context: TestContext): Promise<void> {
   const cell = cellInTest();
   if (!cell) throw new Error(`story ${story.id} ran in no cell of the matrix (cell.setup.ts)`);
   // In the theme's own fonts: every face it asked for made, then laid out.
+  // [DEBUG-8468] Temporary.
+  const trace = (globalThis as Record<string, unknown>).__DEBUG_8468__ as
+    | { say: (what: string) => void; said: string[] }
+    | undefined;
+  if (/-probe-/.test(story.id) && trace) {
+    trace.say("axe-done");
+    await facesLoaded();
+    await document.fonts.ready;
+    trace.say("fonts-ready");
+    let answer = "matched";
+    try {
+      await expect
+        .element(page.elementLocator(frame))
+        .toMatchScreenshot(pictureOf("skillstudioharnessrouting-router-grade-plan-page", cell));
+    } catch (missed) {
+      answer = missed instanceof Error ? missed.message.slice(0, 160).replace(/\s+/g, " ") : "missed";
+    }
+    trace.say("pictured");
+    console.log(`[DEBUG-8468] ${cell.name} ${story.id} ${answer} :: ${trace.said.join(" | ")}`);
+    return;
+  }
   await facesLoaded();
   await document.fonts.ready;
   const before = laidOut(frame);

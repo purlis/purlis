@@ -608,43 +608,50 @@ export const ChangeRouter: Story = {
   },
 };
 
-// [DEBUG-8468] Temporary: whether the window's own sideways scroll, left by the story before, is
-// what ends the list pane elsewhere. Removed before this lands.
-const probe = (start: "as found" | "left" | "middle" | "right"): Story => ({
-  args: { page: "routing", item: ROUTER_GRADE_PLAN },
-  parameters: { screenshot: false },
-  play: async ({ canvas }) => {
-    const found = `${window.scrollX},${window.scrollY}`;
-    await canvas.findByTestId("router-grade-cost");
+// [DEBUG-8468] Temporary: the real story, copied, with its list pane's state traced from its walk
+// through axe and its picture (`screenshots.setup.ts`). Removed before this lands.
+const traced: Story = {
+  ...RouterGradePlanPage,
+  play: async (context) => {
+    await context.canvas.findByTestId("router-grade-cost");
     const pane = document.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="list"]');
     if (pane === null) throw new Error("no list pane");
-    const root = document.documentElement;
-    const most = root.scrollWidth - root.clientWidth;
-    if (start !== "as found")
-      window.scrollTo(start === "left" ? 0 : start === "middle" ? most / 2 : most, 0);
     const said: string[] = [];
-    const at = () => `${Math.round(pane.scrollTop)}@${Math.round(window.scrollX)}`;
-    const focused = () =>
-      said.push(`${(document.activeElement?.textContent ?? "").slice(0, 12)} ${at()}`);
-    document.addEventListener("focusin", focused);
-    const began = at();
-    await tabInto(() => canvas.getByTestId("router-grade-plan"));
-    document.removeEventListener("focusin", focused);
-    const cell = JSON.stringify((globalThis as Record<string, unknown>)["__PURLIS_STORY_CELL__"]);
-    console.log(
-      `[DEBUG-8468] start=${start.replace(" ", "-")} found=${found} most=${most} window=${window.innerWidth}x${window.innerHeight} began=${began} landed=${at()} cell=${cell} :: ${said.join(" | ")}`,
-    );
+    const from = performance.now();
+    const say = (what: string) =>
+      said.push(
+        `${Math.round(performance.now() - from)} ${what} ${Math.round(pane.scrollTop)}/${pane.scrollHeight}-${pane.clientHeight}x${pane.clientWidth}`,
+      );
+    (globalThis as Record<string, unknown>).__DEBUG_8468__ = { say, said };
+    document.addEventListener("focusin", () => say(`F ${(document.activeElement?.textContent ?? "").slice(0, 10)}`));
+    pane.addEventListener("scroll", () => say("S"));
+    for (const what of ["blur", "focus", "resize"]) window.addEventListener(what, () => say(`W-${what}`));
+    document.fonts.addEventListener("loading", () => say("fonts-loading"));
+    document.fonts.addEventListener("loadingdone", () => say("fonts-done"));
+    const sizes = new ResizeObserver(() => say("size"));
+    for (const child of [pane, ...pane.children]) sizes.observe(child);
+    say("begin");
+    await RouterGradePlanPage.play?.(context);
+    say("played");
   },
-});
-export const ProbeFoundA: Story = probe("as found");
-export const ProbeLeftA: Story = probe("left");
-export const ProbeMiddleA: Story = probe("middle");
-export const ProbeRightA: Story = probe("right");
-export const ProbeFoundB: Story = probe("as found");
-export const ProbeLeftB: Story = probe("left");
-export const ProbeMiddleB: Story = probe("middle");
-export const ProbeRightB: Story = probe("right");
-export const ProbeFoundC: Story = probe("as found");
-export const ProbeLeftC: Story = probe("left");
-export const ProbeMiddleC: Story = probe("middle");
-export const ProbeRightC: Story = probe("right");
+};
+export const Probe01: Story = { ...traced };
+export const Probe02: Story = { ...traced };
+export const Probe03: Story = { ...traced };
+export const Probe04: Story = { ...traced };
+export const Probe05: Story = { ...traced };
+export const Probe06: Story = { ...traced };
+export const Probe07: Story = { ...traced };
+export const Probe08: Story = { ...traced };
+export const Probe09: Story = { ...traced };
+export const Probe10: Story = { ...traced };
+export const Probe11: Story = { ...traced };
+export const Probe12: Story = { ...traced };
+export const Probe13: Story = { ...traced };
+export const Probe14: Story = { ...traced };
+export const Probe15: Story = { ...traced };
+export const Probe16: Story = { ...traced };
+export const Probe17: Story = { ...traced };
+export const Probe18: Story = { ...traced };
+export const Probe19: Story = { ...traced };
+export const Probe20: Story = { ...traced };
