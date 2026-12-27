@@ -175,10 +175,7 @@ fn forget_old_branch(root: &Path, plane: &Plane, kept: &mut Kept) {
         .as_deref()
         .is_some_and(|b| b != plane.save_branch_or_default(root) && is_own_default(root, plane, b))
     {
-        *kept = Kept {
-            rest: std::mem::take(&mut kept.rest),
-            ..Kept::default()
-        };
+        *kept = Kept::default();
     }
 }
 
@@ -582,7 +579,6 @@ fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sin
         // Kept about another save branch: nothing of it applies to this one.
         kept = Kept {
             branch: Some(save.clone()),
-            rest: kept.rest,
             ..Kept::default()
         };
     }

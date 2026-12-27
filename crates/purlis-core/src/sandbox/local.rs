@@ -319,27 +319,62 @@ fn before_versions() -> u64 {
     1
 }
 
-/// **Whether `text` says a version newer than this build knows**, however it is spelled. Such a
-/// file is a newer build's, whether or not it reads here.
-fn is_newer(text: &str) -> bool {
-    serde_json::from_str::<serde_json::Value>(text)
-        .ok()
-        .and_then(|held| held.get("version").cloned())
-        .is_some_and(|version| version.as_u64().is_none_or(|version| version > VERSION))
+/// Why a file's answers are not read here ([`held_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotHeld {
+    /// It says a version newer than [`VERSION`]: a newer build's, read-only here whether or not
+    /// its shape is one this build knows. What its fields mean may have changed, so none of them
+    /// grants anything.
+    Newer,
+    /// It is not this shape, or its version is not a whole number.
+    Unreadable,
 }
 
-/// Whether `text` is a newer build's file and does not read here: nothing is written over it.
-fn is_beyond_this_build(text: &str) -> bool {
-    is_newer(text) && serde_json::from_str::<OnDisk>(text).is_err()
+impl From<NotHeld> for io::Error {
+    fn from(why: NotHeld) -> Self {
+        match why {
+            NotHeld::Newer => Self::new(
+                io::ErrorKind::InvalidData,
+                "a newer purlis wrote this project's sandbox answers on this machine, so this one \
+                 changes nothing in them and grants nothing from them. Update purlis, then try \
+                 again",
+            ),
+            NotHeld::Unreadable => Self::other("this machine's file is not one purlis wrote"),
+        }
+    }
 }
 
-/// What a write says where [`is_beyond_this_build`].
-fn written_by_a_newer_build() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::InvalidData,
-        "a newer purlis wrote this project's sandbox answers on this machine, and this one cannot \
-         read them, so nothing was changed. Update purlis, then try again",
-    )
+/// Whether this build reads the version `file` says: none is the first.
+fn version_is_known(file: &serde_json::Value) -> Result<(), NotHeld> {
+    match file.get("version").map(serde_json::Value::as_u64) {
+        None => Ok(()),
+        Some(Some(version)) if version <= VERSION => Ok(()),
+        Some(Some(_)) => Err(NotHeld::Newer),
+        Some(None) => Err(NotHeld::Unreadable),
+    }
+}
+
+/// **What `text`, this machine's file, holds for this build**: the one way its answers are read.
+fn held_in(text: &str) -> Result<OnDisk, NotHeld> {
+    let file: serde_json::Value = serde_json::from_str(text).map_err(|_| NotHeld::Unreadable)?;
+    version_is_known(&file)?;
+    serde_json::from_str(text).map_err(|_| NotHeld::Unreadable)
+}
+
+/// The vault grants in `file`, where they read, whatever its other fields do.
+fn vaults_in(file: &serde_json::Value) -> io::Result<Vec<VaultGrant>> {
+    version_is_known(file)?;
+    let Some(fields) = file.as_object() else {
+        return Err(io::Error::other(
+            "this machine's file is not one JSON object",
+        ));
+    };
+    match fields.get("vaults_mine") {
+        None => Ok(Vec::new()),
+        Some(grants) => {
+            <Vec<VaultGrant> as serde::Deserialize>::deserialize(grants).map_err(io::Error::other)
+        }
+    }
 }
 
 /// Adds `new` to `list`, or, where an equal entry is there, puts the keys of a newer build (`rest`)
@@ -351,29 +386,18 @@ fn once_in<T: PartialEq>(list: &mut Vec<T>, rest: fn(&mut T) -> &mut Unknown, mu
     }
 }
 
-/// Puts `new` in `list` in place of each entry `same` names, with the keys of a newer build
-/// (`rest`) those had: what an answer given again here does not say stays on it.
-fn in_place_of<T>(
-    list: &mut Vec<T>,
-    same: impl Fn(&T) -> bool,
-    rest: fn(&mut T) -> &mut Unknown,
-    mut new: T,
-) {
-    list.retain_mut(|one| {
-        let goes = same(one);
-        if goes {
-            rest(&mut new).take_in(std::mem::take(rest(one)));
-        }
-        !goes
-    });
+/// Puts `new` in `list` in place of each entry `same` names. Nothing of those stays, the keys of a
+/// newer build included: they were on the answer this one replaces, and may say more than it does.
+fn in_place_of<T>(list: &mut Vec<T>, same: impl Fn(&T) -> bool, new: T) {
+    list.retain(|one| !same(one));
     list.push(new);
 }
 
 /// What the file holds.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct OnDisk {
-    /// The version of its shape. One newer than [`VERSION`] is written back as it was, beside
-    /// every key this build does not know, or the file is left as it is ([`write_new`]).
+    /// The version of its shape. A file of one newer than [`VERSION`] is never read into this
+    /// ([`held_in`]).
     #[serde(default = "before_versions")]
     version: u64,
     /// What this person last accepted of the project's `[policy]` (Q308a): family key to mode,
@@ -847,27 +871,33 @@ pub struct Made {
 }
 
 fn read(root: &Path) -> OnDisk {
-    let file = path(root);
-    if file.as_os_str().is_empty() {
-        return OnDisk::default();
-    }
-    std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    read_or_why(root).unwrap_or_default()
 }
 
-/// **Whether an answer can be kept for the project at `root`**, asked before one is audited.
-pub fn takes_answers(_: &Path) -> io::Result<()> {
-    Ok(())
+/// [`read`], or why the file's answers are not read. None there holds no answer.
+fn read_or_why(root: &Path) -> Result<OnDisk, NotHeld> {
+    let file = path(root);
+    if file.as_os_str().is_empty() {
+        return Ok(OnDisk::default());
+    }
+    std::fs::read_to_string(&file).map_or_else(|_| Ok(OnDisk::default()), |text| held_in(&text))
+}
+
+/// **Whether an answer can be kept for the project at `root`**, asked before one is audited:
+/// refused where a newer build wrote the file, which no write here changes ([`write_new`]).
+pub fn takes_answers(root: &Path) -> io::Result<()> {
+    match read_or_why(root) {
+        Err(why @ NotHeld::Newer) => Err(why.into()),
+        _ => Ok(()),
+    }
 }
 
 /// What this machine's file for the project at `root` says of the persona answers kept in it.
 enum Kept {
     /// It reads, or none was ever kept.
     Read(Box<OnDisk>),
-    /// It cannot be read; or there is none, with one set aside beside it, so what took its place
-    /// was never written.
+    /// It cannot be read, or a newer build wrote it; or there is none, with one set aside beside
+    /// it, so what took its place was never written.
     Lost,
 }
 
@@ -877,7 +907,7 @@ fn kept(root: &Path) -> Kept {
         return Kept::Read(Box::default());
     }
     match std::fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str(&text).map_or(Kept::Lost, Kept::Read),
+        Ok(text) => held_in(&text).map_or(Kept::Lost, |held| Kept::Read(Box::new(held))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => match all_set_aside(&file) {
             Ok(beside) if beside.is_empty() => Kept::Read(Box::default()),
             _ => Kept::Lost,
@@ -924,8 +954,7 @@ pub(super) fn say_answered_again(root: &Path) -> io::Result<()> {
 fn salvaged(text: &str) -> OnDisk {
     let vaults_mine = serde_json::from_str::<serde_json::Value>(text)
         .ok()
-        .and_then(|held| held.get("vaults_mine").cloned())
-        .and_then(|grants| serde_json::from_value(grants).ok())
+        .and_then(|file| vaults_in(&file).ok())
         .unwrap_or_default();
     OnDisk {
         vaults_mine,
@@ -950,6 +979,19 @@ fn change_sealing(
     adds: &[(DispatchKind, String)],
     how: impl FnOnce(&mut OnDisk),
 ) -> io::Result<()> {
+    change_or_not(root, adds, |held| {
+        how(held);
+        Ok(())
+    })
+}
+
+/// [`change_sealing`], where `how` may refuse: nothing is written then. It runs under the lock,
+/// on the file as it is there, and never on one a newer build wrote.
+fn change_or_not(
+    root: &Path,
+    adds: &[(DispatchKind, String)],
+    how: impl FnOnce(&mut OnDisk) -> io::Result<()>,
+) -> io::Result<()> {
     let file = path(root);
     if file.as_os_str().is_empty() {
         return Err(io::Error::other(
@@ -962,7 +1004,7 @@ fn change_sealing(
     }
     write_new(&file, |held| {
         let before = dispatch_answers(held);
-        how(held);
+        how(held)?;
         if crate::secrets::sealed_set::decides() {
             reseal(held, &anchor, &before, adds)?;
         }
@@ -976,8 +1018,9 @@ fn change_sealing(
 /// this shape, or this user may not read them. A new one starts in its place, so the count starts
 /// again rather than refusing every chat start that would add to it, with its vault grants kept
 /// (#5906) and the name of the file set aside in it ([`OnDisk::answers_set_aside`]). Any other
-/// failure to read, such as the disk's, writes nothing. **Nor is a file set aside that says a
-/// newer version and does not read here** (#10696): it is whole to the build that wrote it.
+/// failure to read, such as the disk's, writes nothing. **A file that says a newer version is
+/// read-only here** (#10696): the write is refused before `how` runs, and the file is neither
+/// written nor set aside.
 fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io::Result<()> {
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     #[cfg(unix)]
@@ -995,10 +1038,10 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
         Ok(bytes) => {
             // Bytes that are not text hold no vault grant that reads either.
             let text = String::from_utf8(bytes).unwrap_or_default();
-            match serde_json::from_str::<OnDisk>(&text) {
+            match held_in(&text) {
                 Ok(held) => (held, false),
-                Err(_) if is_newer(&text) => return Err(written_by_a_newer_build()),
-                Err(_) => (salvaged(&text), true),
+                Err(why @ NotHeld::Newer) => return Err(why.into()),
+                Err(NotHeld::Unreadable) => (salvaged(&text), true),
             }
         }
         // One set aside and nothing in its place: purlis stopped between the two.
@@ -1028,10 +1071,10 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
 }
 
 impl OnDisk {
-    /// It as its file holds it, at the version it was read at or this build's, whichever is newer.
+    /// It as its file holds it, at this build's version.
     fn text(&self) -> serde_json::Result<String> {
         let held = Self {
-            version: self.version.max(VERSION),
+            version: VERSION,
             ..self.clone()
         };
         serde_json::to_string_pretty(&held).map(|text| format!("{text}\n"))
@@ -1745,12 +1788,7 @@ pub fn add_host(root: &Path, host: &str, by: AddedBy) -> io::Result<()> {
             by,
             rest: Unknown::default(),
         };
-        in_place_of(
-            &mut held.hosts_added,
-            |one| one.host == host,
-            |one| &mut one.rest,
-            added,
-        );
+        in_place_of(&mut held.hosts_added, |one| one.host == host, added);
     })
 }
 
@@ -1821,10 +1859,7 @@ pub fn team_off_answer(root: &Path) -> Option<TeamOffAnswer> {
 /// Keeps your answer to the project's sandbox off: the window's Accept, Keep it on for me, or a
 /// change of mind in Settings, never a chat (a sandboxed chat cannot write this file).
 pub fn answer_team_off(root: &Path, answer: TeamOffAnswer) -> io::Result<()> {
-    change(root, |held| {
-        let rest = held.team_off.take().map(|was| was.rest).unwrap_or_default();
-        held.team_off = Some(TeamOffAnswer { rest, ..answer });
-    })
+    change(root, |held| held.team_off = Some(answer))
 }
 
 /// Lets your answer to the project's sandbox off go: purlis read the project's file not turning
@@ -1885,8 +1920,9 @@ pub enum PolicyAccepted {
     Never,
     /// What they accepted, its seal holding, and the keyring's copy of the seal too.
     Held(std::collections::BTreeMap<String, String>),
-    /// One was kept, and what is here now is not it: gone, edited, an older copy put back, or a
-    /// process that cannot verify it. Read as `strict` until the person accepts again.
+    /// One was kept, and what is here now is not it: gone, edited, an older copy put back, a
+    /// newer build's file, or a process that cannot verify it. Read as `strict` until the person
+    /// accepts again.
     Broken,
 }
 
@@ -1910,7 +1946,12 @@ pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     let _settled = KEEPING
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let held = read(root);
+    let held = match read_or_why(root) {
+        // What was accepted is in a file this build does not read: strict, whether or not the
+        // keyring kept one (#10696).
+        Err(NotHeld::Newer) => return (PolicyAccepted::Broken, 0),
+        held => held.unwrap_or_default(),
+    };
     let counter = held.policy_counter;
     // A seal key another program made seals nothing (the re-review of #6992, S4).
     if crate::secrets::seal::key_is_foreign() {
@@ -2074,7 +2115,7 @@ fn sealed_here(root: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(&file) else {
         return file.exists();
     };
-    serde_json::from_str::<OnDisk>(&text).map_or(true, |held| {
+    held_in(&text).map_or(true, |held| {
         held.policy_seal.is_some()
             || held.policy_counter > 0
             || held.dispatch_sealed.generation > 0
@@ -2141,32 +2182,31 @@ fn keep_accepted(
     // the person has deleted since, or a keyring that answers now. Where it is still another
     // program's, the sentence offers the press that replaces it (#7714).
     crate::secrets::seal::ready_to_seal().map_err(io::Error::other)?;
-    // Before the anchor: one kept for a record this build then does not write would leave the
-    // newer build's own record behind its anchor (#10696).
-    if std::fs::read_to_string(path(root)).is_ok_and(|text| is_beyond_this_build(&text)) {
-        return Err(written_by_a_newer_build());
-    }
     just_before(Keep::Lock);
-    let counter = read(root).policy_counter + 1;
-    let text = policy_text(counter, &accepted);
-    let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
-        io::Error::other("only purlis's app can accept a policy, and it could not seal it")
-    })?;
-    // Noted before the seal is kept, and only where one can be (#7164).
-    mark_sealed(clone)?;
-    // The anchor first (the M75 review, round 2): the newest the app has seen is in the keyring
-    // before the record says it, so a record that does not reach it, or one restored from
-    // before, reads as strict.
-    if let Err(why) = crate::secrets::seal::keep(POLICY_KIND, clone, &text) {
-        return Err(io::Error::other(format!(
-            "{NOT_KEPT}, so nothing was accepted (the keyring said: {why})"
-        )));
-    }
-    just_before(Keep::Record);
-    change(root, |held| {
+    // The whole keep under the file's lock, which refuses a newer build's file first: an anchor
+    // kept for a record this build then does not write would leave that build's own record behind
+    // it (#10696).
+    change_or_not(root, &[], |held| {
+        let counter = held.policy_counter + 1;
+        let text = policy_text(counter, &accepted);
+        let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
+            io::Error::other("only purlis's app can accept a policy, and it could not seal it")
+        })?;
+        // Noted before the seal is kept, and only where one can be (#7164).
+        mark_sealed(clone)?;
+        // The anchor first (the M75 review, round 2): the newest the app has seen is in the
+        // keyring before the record says it, so a record that does not reach it, or one restored
+        // from before, reads as strict.
+        if let Err(why) = crate::secrets::seal::keep(POLICY_KIND, clone, &text) {
+            return Err(io::Error::other(format!(
+                "{NOT_KEPT}, so nothing was accepted (the keyring said: {why})"
+            )));
+        }
+        just_before(Keep::Record);
         held.policy_accepted = Some(accepted);
         held.policy_seal = Some(seal);
         held.policy_counter = counter;
+        Ok(())
     })?;
     // Sealed with the key of now: a record that does not hold from here on is said as edited
     // (#7714). Best effort, as the acceptance is kept already.
@@ -2795,7 +2835,6 @@ fn record_everywhere(held: &mut Everywhere, made: Option<Made>) {
         in_place_of(
             &mut held.granted,
             |one| one.what == what && one.target == target,
-            |one| &mut one.rest,
             made,
         );
     }
@@ -2859,7 +2898,6 @@ pub fn record_made(root: &Path, made: Made) -> io::Result<()> {
         in_place_of(
             &mut held.granted,
             |one| one.what == is.what && one.target == is.target && one.level == is.level,
-            |one| &mut one.rest,
             made,
         );
     })
@@ -2904,14 +2942,14 @@ pub fn folders_named(root: &Path) -> Result<Vec<String>, String> {
 /// grants, the listed folders and the Granted list's write records alike, in one write under
 /// the file's lock. Only for the local project's move ([`crate::localproject`]), which decides
 /// what a folder maps to; one `moved` answers `None` for is left exactly as it is. The file is
-/// read and written through no link, and one that is not this shape is left as it is. How many
+/// read and written through no link, and one [`held_in`] does not read is left as it is. How many
 /// entries changed.
 pub fn folders_moved(root: &Path, moved: impl Fn(&str) -> Option<String>) -> io::Result<usize> {
     let file = path(root);
     let mut changed = 0;
     // This machine's file, in the config home (ADR 0093): held to its own folder.
     update_kept(&machine_folder(root), &file, |now| {
-        let Some(mut held) = now.and_then(|text| serde_json::from_str::<OnDisk>(text).ok()) else {
+        let Some(mut held) = now.and_then(|text| held_in(text).ok()) else {
             return Ok(None);
         };
         let mut point = |folder: &mut String| {
@@ -2948,8 +2986,9 @@ pub fn granted_vaults(root: &Path) -> Vec<VaultGrant> {
 /// not take "not known" as "none". No file yet, or no config home to keep one in, grants nothing
 /// and is no error; a file that is there and does not read, is not one JSON object, or whose vault
 /// grants are not their shape, is one. An empty file is one too: purlis never writes one, so it is
-/// a file cut short, where `read` would take it as no grants. Only the vault grants are read
-/// (#5857): a field beside them that is off its shape says nothing of them.
+/// a file cut short, where `read` would take it as no grants. So is one whose version is newer or
+/// is no version ([`version_is_known`]). Beside that only the vault grants are read (#5857): a
+/// field beside them that is off its shape says nothing of them.
 pub fn try_granted_vaults(root: &Path) -> io::Result<Vec<VaultGrant>> {
     let file = path(root);
     if file.as_os_str().is_empty() {
@@ -2960,18 +2999,7 @@ pub fn try_granted_vaults(root: &Path) -> io::Result<Vec<VaultGrant>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let held: serde_json::Value = serde_json::from_str(&text).map_err(io::Error::other)?;
-    let Some(fields) = held.as_object() else {
-        return Err(io::Error::other(
-            "this machine's file is not one JSON object",
-        ));
-    };
-    match fields.get("vaults_mine") {
-        None => Ok(Vec::new()),
-        Some(grants) => {
-            <Vec<VaultGrant> as serde::Deserialize>::deserialize(grants).map_err(io::Error::other)
-        }
-    }
+    vaults_in(&serde_json::from_str(&text).map_err(io::Error::other)?)
 }
 
 /// Lets `persona`'s chats in the project at `root` use `vault` on this machine: a refused
@@ -3028,7 +3056,6 @@ pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Resu
         in_place_of(
             &mut held.persona_hosts_mine,
             |one| one.persona == persona,
-            |one| &mut one.rest,
             allowed,
         );
     })
@@ -3060,7 +3087,6 @@ pub fn edit_persona_allow(
         in_place_of(
             &mut held.persona_hosts_mine,
             |one| one.persona == persona,
-            |one| &mut one.rest,
             kept,
         );
         wrote = true;
@@ -3146,7 +3172,6 @@ pub fn keep_browser_always(root: &Path, persona: &str, open_web: bool) -> io::Re
         in_place_of(
             &mut held.browsers_mine,
             |one| one.persona == persona,
-            |one| &mut one.rest,
             always,
         );
     })
@@ -3701,12 +3726,16 @@ pub fn legacy_dispatch_nevers(root: &Path) -> Option<Vec<(String, String)>> {
 }
 
 /// Takes that key out of this file, once what it held is kept where it belongs. Every other
-/// key stays as it is written, read by this build or not.
+/// key stays as it is written, read by this build or not. A newer build's file keeps it.
 pub fn drop_legacy_dispatch_nevers(root: &Path) -> io::Result<()> {
     update_kept(&machine_folder(root), &path(root), |now| {
-        let Some(serde_json::Value::Object(mut whole)) =
-            now.and_then(|text| serde_json::from_str(text).ok())
-        else {
+        let Some(file) = now.and_then(|text| serde_json::from_str(text).ok()) else {
+            return Ok(None);
+        };
+        if version_is_known(&file) == Err(NotHeld::Newer) {
+            return Ok(None);
+        }
+        let serde_json::Value::Object(mut whole) = file else {
             return Ok(None);
         };
         if whole.remove("dispatch_never").is_none() {
@@ -4357,7 +4386,6 @@ pub fn keep_dispatch_pool(root: &Path, grant: &PoolIn) -> io::Result<()> {
             in_place_of(
                 &mut held.dispatch_pool,
                 |one| one.is(&grant.asking, &grant.workspace, &grant.pool),
-                |one| &mut one.rest,
                 grant.clone(),
             );
         },
@@ -4438,7 +4466,6 @@ pub fn keep_dispatch_in(root: &Path, which: Limited, grant: &DispatchIn) -> io::
         in_place_of(
             list,
             |one| one.is(&grant.asking, &grant.target, grant.any, &grant.workspace),
-            |one| &mut one.rest,
             grant.clone(),
         );
     })
@@ -4517,24 +4544,14 @@ pub fn move_dispatch_mine(
         if !was {
             return;
         }
-        // The keys of a newer build go with the grant they are on.
-        let mut rest = Unknown::default();
         match from {
-            Some(workspace) => held.dispatch_mine_in.retain_mut(|one| {
-                let goes = one.is(asking, target, any, workspace);
-                if goes {
-                    rest.take_in(std::mem::take(&mut one.rest));
-                }
-                !goes
-            }),
+            Some(workspace) => held
+                .dispatch_mine_in
+                .retain(|one| !one.is(asking, target, any, workspace)),
             None if any => held.dispatch_any.retain(|one| one != asking),
-            None => held.dispatch_mine.retain_mut(|pair| {
-                let goes = pair.asking == asking && pair.target == target;
-                if goes {
-                    rest.take_in(std::mem::take(&mut pair.rest));
-                }
-                !goes
-            }),
+            None => held
+                .dispatch_mine
+                .retain(|pair| pair.asking != asking || pair.target != target),
         }
         match to {
             Some((workspace, seen)) => {
@@ -4544,12 +4561,11 @@ pub fn move_dispatch_mine(
                     any,
                     workspace: workspace.to_owned(),
                     seen,
-                    rest,
+                    rest: Unknown::default(),
                 };
                 in_place_of(
                     &mut held.dispatch_mine_in,
                     |one| one.is(asking, target, any, workspace),
-                    |one| &mut one.rest,
                     moved,
                 );
             }
@@ -4565,7 +4581,7 @@ pub fn move_dispatch_mine(
                     let pair = DispatchPair {
                         asking: asking.to_owned(),
                         target: target.to_owned(),
-                        rest,
+                        rest: Unknown::default(),
                     };
                     if !held.dispatch_mine.contains(&pair) {
                         held.dispatch_mine.push(pair);

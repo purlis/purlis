@@ -606,6 +606,8 @@ pub(super) fn carry_over(
     super::local::edit_persona_allow(root, persona, |now| {
         let still =
             now.is_some_and(|now| now.lines.is_none() && !now.changed && now.digest == whole);
+        // The same consent in another shape, so the keys of a newer build stay on it.
+        let rest = now.map(|now| now.rest.clone()).unwrap_or_default();
         still.then(|| super::local::PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: digest(hosts, default),
@@ -620,7 +622,7 @@ pub(super) fn carry_over(
                     })
                     .collect(),
             ),
-            rest: Default::default(),
+            rest,
         })
     })
 }
@@ -672,17 +674,8 @@ fn keep_held_hosts(root: &Path, shown: &Shown) -> std::io::Result<()> {
 
 /// Puts `answer` in `lines` in place of the answer kept for its tool. A Refuse of another line of
 /// that name stays beside it: it is of that line alone, should it be listed again.
-fn answered(
-    lines: &mut Vec<super::local::PersonaLineKept>,
-    mut answer: super::local::PersonaLineKept,
-) {
-    lines.retain_mut(|one| {
-        let stays = one.tool != answer.tool || (one.refused && one.digest != answer.digest);
-        if !stays {
-            answer.rest.take_in(std::mem::take(&mut one.rest));
-        }
-        stays
-    });
+fn answered(lines: &mut Vec<super::local::PersonaLineKept>, answer: super::local::PersonaLineKept) {
+    lines.retain(|one| one.tool != answer.tool || (one.refused && one.digest != answer.digest));
     lines.push(answer);
 }
 
@@ -1433,12 +1426,18 @@ fn edit(
     super::local::edit_persona_allow(root, persona, |now| {
         let (mut hosts, mut lines) = in_lines(now);
         how(&mut hosts, &mut lines);
+        // The keys of a newer build stay on an Allow of the same hosts, and go with one that is
+        // replaced.
+        let rest = now
+            .filter(|now| now.digest == hosts.0 && now.changed == hosts.1)
+            .map(|now| now.rest.clone())
+            .unwrap_or_default();
         Some(super::local::PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: hosts.0,
             changed: hosts.1,
             lines: Some(lines),
-            rest: Default::default(),
+            rest,
         })
     })?;
     answered_again(root);

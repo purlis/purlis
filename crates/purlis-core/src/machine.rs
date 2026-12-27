@@ -2165,15 +2165,15 @@ impl Store {
         true
     }
 
-    /// Record that the operator approved `plane` while it contributed `contributed`.
+    /// Record that the operator approved `plane` while it contributed `contributed`. An approval
+    /// from before goes whole, the keys of a newer build on it included.
     pub fn approve(&mut self, plane: &Path, when: u64, contributed: Contribution) {
         self.remember(plane, when);
         if let Some(entry) = self.recents.first_mut() {
-            let rest = entry.trust.take().map(|was| was.rest).unwrap_or_default();
             entry.trust = Some(Trust {
                 approved: when,
                 contributed,
-                rest,
+                rest: Unknown::default(),
             });
         }
     }
