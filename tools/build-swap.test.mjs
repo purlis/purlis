@@ -31,3 +31,15 @@ for (const job of compiling) {
     assert.ok(swap < job.text.search(COMPILES), `\`${job.id}\` compiles before its swap`);
   });
 }
+
+// The operator's kind job compiles them inside its script, which the pattern above cannot see. Its
+// runner shut down twice on 2026-12-27 in that compile.
+test("the operator's kind job has its swap before the script that compiles the app's tests", () => {
+  const script = readFileSync(new URL("../operator/e2e/kind.sh", import.meta.url), "utf8");
+  assert.match(script, /^cargo test [^\n]*-p purlis-app --lib --no-run$/m);
+  const operator = readFileSync(new URL("../.github/workflows/operator.yml", import.meta.url), "utf8");
+  const kind = jobsOf(operator).find((job) => job.id === "kind").text;
+  const swap = kind.indexOf(SWAP);
+  assert.ok(swap >= 0, "`kind` has no build-swap step");
+  assert.ok(swap < kind.indexOf("run: operator/e2e/kind.sh"), "`kind` compiles before its swap");
+});

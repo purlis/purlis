@@ -259,6 +259,8 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # `kind.sh` compiles the app's tests, and the runner shut down in that compile without it.
+      - uses: ./.github/actions/build-swap
       # The desktop's side of a short task's runner is the app's own (#4569).
       - name: Tauri's Linux build dependencies
         timeout-minutes: 9

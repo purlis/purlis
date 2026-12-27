@@ -9,9 +9,9 @@
 # signal"). 12 GB of swap on the runner's temporary disk turns that into a slower build, not a
 # dead runner; a build that fits never touches it. Costs a second.
 #
-# Every Linux job that compiles those tests runs this before its build, and
-# `tools/build-swap.test.mjs` fails for one that does not: the two parity builds had no swap
-# until #10522, and their runners died this way.
+# Every Linux job that compiles those tests runs this before its build. `tools/build-swap.test.mjs`
+# fails for one in ci.yml that does not, and for the operator's kind job: that job and the two
+# parity builds had no swap until #10522, and their runners died this way.
 name: Build swap
 description: Replaces a hosted Linux runner's swap with 12 GB on its temporary disk.
 runs:
