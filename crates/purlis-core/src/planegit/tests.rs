@@ -4059,26 +4059,30 @@ fn a_conflict_names_the_files_it_is_in() {
 }
 
 #[test]
-fn a_save_the_secret_scan_refused_is_blocked_until_a_save_goes_through() {
+fn a_file_the_secret_scan_held_back_is_named_and_blocks_nothing_until_a_clean_save() {
     let fixture = Fixture::plane();
+    let note = "personas/steward/memory/m.md";
     std::fs::write(
-        fixture.root.join("personas/steward/memory/m.md"),
+        fixture.root.join(note),
         "token: ghp_0123456789abcdefghijklmnopqrstuvwxyz\n",
     )
     .unwrap();
     let _ = fixture.just_save();
 
     let got = standing(&fixture.root);
-    assert_eq!(got.stage, Stage::Blocked, "{got:?}");
-    assert!(
-        got.blocked.as_deref().unwrap_or("").contains("secret"),
-        "{got:?}"
-    );
+    assert_eq!(got.stage, Stage::Changed, "{got:?}");
+    assert_eq!(got.blocked, None, "{got:?}");
+    assert_eq!(held_paths(&fixture), [note]);
 
-    std::fs::write(fixture.root.join("personas/steward/memory/m.md"), "clean\n").unwrap();
+    std::fs::write(fixture.root.join(note), "clean\n").unwrap();
     let (code, said) = fixture.just_save();
     assert_eq!(code, 0, "{said}");
-    assert_ne!(standing(&fixture.root).stage, Stage::Blocked);
+    let got = standing(&fixture.root);
+    assert!(got.held.is_empty(), "{got:?}");
+    assert!(
+        !matches!(got.stage, Stage::Changed | Stage::Blocked),
+        "{got:?}"
+    );
 }
 
 #[test]

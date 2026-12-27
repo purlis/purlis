@@ -22,7 +22,7 @@ use crate::shown;
 
 /// Why a save holds a file back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Reason {
+pub enum HeldFor {
     /// It holds what looks like a secret ([`HeldFile::found`]): the one reason a person can answer
     /// with *Not a secret*.
     Value,
@@ -36,29 +36,29 @@ pub enum Reason {
     Unreadable,
 }
 
-impl Reason {
+impl HeldFor {
     /// The word the journal and the window carry.
     pub fn word(self) -> &'static str {
         match self {
-            Reason::Value => "value",
-            Reason::Allowlist => "allowlist",
-            Reason::Link => "link",
-            Reason::Outside => "outside",
-            Reason::Unreadable => "unreadable",
+            HeldFor::Value => "value",
+            HeldFor::Allowlist => "allowlist",
+            HeldFor::Link => "link",
+            HeldFor::Outside => "outside",
+            HeldFor::Unreadable => "unreadable",
         }
     }
 
     /// Why, as a clause after the file's name.
     pub fn said(self) -> &'static str {
         match self {
-            Reason::Value => "it looks like it holds a secret",
-            Reason::Allowlist => super::ALLOWLIST_CHANGED,
-            Reason::Link => {
+            HeldFor::Value => "it looks like it holds a secret",
+            HeldFor::Allowlist => super::ALLOWLIST_CHANGED,
+            HeldFor::Link => {
                 "it is a link, and what a save commits for one is the link rather than the text \
                  purlis would have read"
             }
-            Reason::Outside => "it leads out of the project, so purlis will not read it",
-            Reason::Unreadable => {
+            HeldFor::Outside => "it leads out of the project, so purlis will not read it",
+            HeldFor::Unreadable => {
                 "purlis could not read what would be saved for it, so it will not commit it \
                  unexamined"
             }
@@ -88,9 +88,9 @@ pub struct Finding {
 pub struct HeldFile {
     /// From the top of the project, as the standing's `changed` names it.
     pub path: String,
-    pub reason: Reason,
+    pub reason: HeldFor,
     /// Every value it is held back for, in the scan's order; empty for any reason but
-    /// [`Reason::Value`].
+    /// [`HeldFor::Value`].
     pub found: Vec<Finding>,
     /// The name `HEAD` has it under, where it was moved or renamed: that name stays committed
     /// until the file is settled, so no commit drops the file.
@@ -99,7 +99,7 @@ pub struct HeldFile {
 
 impl HeldFile {
     /// `path` held back for `reason`, which is no value in it.
-    pub(super) fn whole(path: &str, reason: Reason) -> Self {
+    pub(super) fn whole(path: &str, reason: HeldFor) -> Self {
         Self {
             path: path.to_owned(),
             reason,
@@ -113,7 +113,7 @@ impl HeldFile {
     pub(super) fn of(path: &str, found: &[&Sighting]) -> Option<Self> {
         (!found.is_empty()).then(|| Self {
             path: path.to_owned(),
-            reason: Reason::Value,
+            reason: HeldFor::Value,
             found: found
                 .iter()
                 .map(|one| Finding {
@@ -252,7 +252,7 @@ impl<'r> Judge<'r> {
                 .only_moved
                 .get_or_init(|| super::allowlist_only_moved_on_disk(root))
         {
-            return Some(HeldFile::whole(path, Reason::Allowlist));
+            return Some(HeldFile::whole(path, HeldFor::Allowlist));
         }
         std::fs::symlink_metadata(root.join(path)).ok()?;
         // Only memory and refs are asked where they lead: git lists nothing below a linked
@@ -271,7 +271,7 @@ impl<'r> Judge<'r> {
                 .get_or_init(|| super::held_at_the_last_save(root))
                 .contains(path)
         {
-            return Some(HeldFile::whole(path, Reason::Unreadable));
+            return Some(HeldFile::whole(path, HeldFor::Unreadable));
         }
         HeldFile::of(path, &self.not_allowed(path, &read.found))
     }
@@ -301,7 +301,7 @@ fn name_before(root: &Path, files: &mut [HeldFile], mut gone: Vec<&String>) {
         if gone.is_empty() {
             return;
         }
-        if one.reason == Reason::Allowlist {
+        if one.reason == HeldFor::Allowlist {
             continue;
         }
         let name = base(&one.path);
@@ -496,7 +496,7 @@ mod tests {
     fn at(path: &str, line: Option<usize>) -> HeldFile {
         HeldFile {
             path: path.to_owned(),
-            reason: Reason::Value,
+            reason: HeldFor::Value,
             found: vec![Finding {
                 line,
                 kind: "credential assignment",
@@ -536,7 +536,7 @@ mod tests {
         );
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!(found[0].path, "personas/devops/memory/login.md");
-        assert_eq!(found[0].reason, Reason::Value);
+        assert_eq!(found[0].reason, HeldFor::Value);
         let [one] = found[0].found.as_slice() else {
             panic!("{found:?}");
         };

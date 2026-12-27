@@ -4733,7 +4733,7 @@ pub use merging::{MergeState, Merging, Seen, changed_since};
 pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
-pub use blockedby::{Finding, HeldFile, Reason as HeldFor, file_of as blocked_file};
+pub use blockedby::{Finding, HeldFile, HeldFor, file_of as blocked_file};
 
 #[cfg(test)]
 mod tests;
