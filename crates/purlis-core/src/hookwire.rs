@@ -1804,7 +1804,6 @@ pub enum Ask {
 /// **What a chat says of the head of a request** ([`Ask::Vouch`]). It names no chat but the one
 /// asking and no project: both are the app's to say.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct VouchAsk {
     /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
     pub chat: u32,

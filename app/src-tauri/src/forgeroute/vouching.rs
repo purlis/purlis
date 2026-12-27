@@ -300,5 +300,4 @@ pub fn vouch(session: &ChatSession, open: &[Chat], asked: &VouchAsk) -> Result<S
 }
 
 #[cfg(test)]
-#[path = "vouching_tests.rs"]
 mod tests;

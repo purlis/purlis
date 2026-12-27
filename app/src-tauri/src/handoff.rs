@@ -5619,11 +5619,6 @@ fn remote_refs_answer(_: &Held, _chat: u32, _url: &str) -> Answer {
 fn vouch_answer(held: &Held, asked: &purlis_core::hookwire::VouchAsk) -> Answer {
     use purlis_core::repocmd::Say;
     use purlis_core::tui::Markup;
-    // A chat on a pool's runner or a native host, by the link its line came over or the app's own
-    // record of where it runs.
-    if crate::runnerdispatches::heard_from_a_pool(held, asked.chat).is_some() {
-        return no(crate::forgeroute::vouching::NotVouched::Elsewhere.to_string());
-    }
     let session = crate::forgeroute::ChatSession::new(held.root(), asked.chat);
     let open = held.chats().record().chats;
     match crate::forgeroute::vouching::vouch(&session, &open, asked) {
