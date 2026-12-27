@@ -619,7 +619,10 @@ fn a_secret_shaped_file_is_refused_by_name_and_its_value_never_said() {
         ),
         (
             "notes/key.txt",
-            "-----BEGIN RSA PRIVATE KEY-----\nMIIE\n",
+            concat!(
+                "-----BEGIN RSA ",
+                "PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"
+            ),
             "private key (PEM)",
         ),
     ] {

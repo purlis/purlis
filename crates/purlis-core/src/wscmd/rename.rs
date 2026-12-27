@@ -858,7 +858,14 @@ fn save(root: &Path, old: &str, new: &str, say: Sink) {
         crate::planegit::Trigger::Rename,
         say,
     );
-    if code != 0 {
+    let after = (code != 0).then(|| crate::planegit::standing(root));
+    if after.is_some_and(|after| after.changed.is_empty() && !after.held.is_empty()) {
+        say(Say::Info(
+            "The rename is done on disk. What is held back is saved under its new name once it is \
+             settled."
+                .into(),
+        ));
+    } else if code != 0 {
         say(Say::Warn(
             "The rename is done on disk; the save did not finish, and the next save takes it."
                 .into(),

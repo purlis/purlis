@@ -748,7 +748,11 @@ fn a_repository_inside_the_folder_and_a_submodule_declaration_are_unstaged_and_r
 fn what_looks_like_a_secret_is_refused_by_the_scan_and_unstaged() {
     let t = tree();
     let key = ["-----BEGIN RSA PRIV", "ATE KEY-----"].concat();
-    std::fs::write(t.here.top.join("id"), format!("{key}\nMIIB\n")).unwrap();
+    std::fs::write(
+        t.here.top.join("id"),
+        format!("{key}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"),
+    )
+    .unwrap();
     let before = t.git(&["rev-parse", "HEAD"]);
 
     let refused = t
@@ -761,7 +765,7 @@ fn what_looks_like_a_secret_is_refused_by_the_scan_and_unstaged() {
     let queue = refused.scan.expect("a needs-you line");
     assert!(queue.starts_with("commit refused"), "{queue}");
     assert!(refused.why.starts_with(&queue), "{}", refused.why);
-    assert!(!queue.contains("MIIB"), "{queue}");
+    assert!(!queue.contains("MIIE"), "{queue}");
     assert_eq!(t.git(&["rev-parse", "HEAD"]), before);
     assert!(t.nothing_staged());
     // A refusal that is not the scan's raises none.
@@ -1306,7 +1310,11 @@ fn the_scan_runs_under_the_held_projects_policy_not_one_found_from_the_folder() 
     // The branch note is kept under the root the commit is made for, which here is the held one.
     worktree::record::note_branch(&held.1, &t.here.top, "piece").expect("noted");
     let key = ["-----BEGIN RSA PRIV", "ATE KEY-----"].concat();
-    std::fs::write(t.here.top.join("id"), format!("{key}\nMIIB\n")).unwrap();
+    std::fs::write(
+        t.here.top.join("id"),
+        format!("{key}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"),
+    )
+    .unwrap();
 
     let ask = CommitAsk {
         chat: 4,
@@ -1351,7 +1359,11 @@ fn a_logged_finding_of_the_scan_is_kept_in_the_asking_chats_own_log() {
     // The branch note is kept under the root the commit is made for, which here is the held one.
     worktree::record::note_branch(&held.1, &t.here.top, "piece").expect("noted");
     let key = ["-----BEGIN RSA PRIV", "ATE KEY-----"].concat();
-    std::fs::write(t.here.top.join("id"), format!("{key}\nMIIB\n")).unwrap();
+    std::fs::write(
+        t.here.top.join("id"),
+        format!("{key}\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASC\n"),
+    )
+    .unwrap();
 
     let ask = CommitAsk {
         chat: 4,

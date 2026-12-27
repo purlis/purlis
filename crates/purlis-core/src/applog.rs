@@ -422,10 +422,9 @@ fn redacted(event: &str) -> Cow<'_, str> {
 /// The kind of secret or personal data `event` looks like it holds, or `None`. Three nets, the
 /// widest charter has:
 ///
-/// - [`crate::secretshape::found_as_read`]: what a plane save refuses, a credential assignment
-///   included, as written and through its escapes (#1315).
-/// - [`crate::secretshape::leaks`] and [`crate::secretshape::escaped_leaks`], a line at a
-///   time: what an agent's commit is scanned for, which adds gitleaks' vendor shapes and
+/// - [`crate::secretshape::kind_to_hide`]: what a plane save refuses, a credential assignment
+///   included, as written and through its escapes (#1315), and the words it lets through.
+/// - [`crate::secretshape::leak_spans`], a line at a time: what an agent's commit is scanned for, which adds gitleaks' vendor shapes and
 ///   personal data (an email address, a card number, an ID number).
 /// - A field named for a token or a secret (`access_token=`, `client_secret:`, a JSON
 ///   `"auth_token":`). `found`'s assignment rule keeps Python's word boundary, so it does not
@@ -440,20 +439,14 @@ fn what_it_holds(event: &str) -> Option<&'static str> {
     if crate::secrets::seen::holds(event) {
         return Some("a vault value purlis read");
     }
-    if let Some((_, kind)) = crate::secretshape::found_as_read(None, event) {
+    if let Some(kind) = crate::secretshape::kind_to_hide(event) {
         return Some(kind);
     }
-    if let Some(leak) = event.lines().find_map(|line| {
-        crate::secretshape::leaks(line)
-            .into_iter()
-            .chain(
-                crate::secretshape::escaped_leaks(line)
-                    .into_iter()
-                    .map(|(leak, _)| leak),
-            )
-            .next()
-    }) {
-        return Some(leak.kind);
+    if let Some((_, kind)) = event
+        .lines()
+        .find_map(|line| crate::secretshape::leak_spans(line).into_iter().next())
+    {
+        return Some(kind);
     }
     secret_named_field()
         .is_match(event)

@@ -233,6 +233,37 @@ fn unstage(root: &Path, held: &[Held]) -> Result<(), String> {
     Ok(())
 }
 
+/// **Takes each of `paths` out of the index of the repository at `root`, for a save that commits
+/// the rest** (ADR 0141): as `HEAD` has it, with the file on disk left as it is, and the blob it
+/// was staged as taken out of the object store where nothing else reaches it ([`forget`]). `Err`
+/// with why where any of them may still be staged, and then the save commits nothing.
+pub(crate) fn hold_back(root: &Path, paths: &[&str]) -> Result<(), String> {
+    let held: Vec<Held> = paths
+        .iter()
+        .map(|path| Held {
+            path: (*path).to_owned(),
+            why: Why::Changed,
+        })
+        .collect();
+    let blobs = staged_blobs(root, &held);
+    unstage(root, &held)?;
+    // Asked of the index rather than believed of the reset: what it holds is what is committed.
+    let staged: HashSet<String> = listed(
+        root,
+        &["diff", "--cached", "--name-only", "-z", "--no-renames"],
+    )?
+    .into_iter()
+    .collect();
+    if let Some(still) = paths.iter().find(|path| staged.contains(**path)) {
+        return Err(format!(
+            "{} is still staged",
+            shown::readable(still, shown::DISPLAY_LIMIT)
+        ));
+    }
+    forget(root, &blobs);
+    Ok(())
+}
+
 /// What a save says where it holds paths back ([`refused`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Refusal {
@@ -528,7 +559,7 @@ pub(crate) fn add_checked(
         None => {
             #[cfg(test)]
             super::tests::before_the_add(root);
-            let held = stage_named(root, pathspec, |_| false)
+            let held = stage_named(root, pathspec, |_| false, |_| None)
                 .map_err(|said| format!("{failed_as}: {said}"))?;
             #[cfg(test)]
             super::tests::after_the_add(root);
@@ -876,13 +907,15 @@ pub(crate) fn stage_listed(
 
 /// **Stages what a `git add -A` of the pathspecs `specs` (all of the tree where there are none)
 /// would, each regular file from one open descriptor** ([`stage_listed`]), leaving out each
-/// path `kept_out` names. A file found with a second name, as it is looked at or as it is
+/// path `kept_out` names, and staging what `instead` gives for a path in place of its file's own
+/// bytes. A file found with a second name, as it is looked at or as it is
 /// hashed, is not staged, and is answered, for the save to refuse as it refuses one
 /// [`not_as_staged`] finds. `Err` with git's words where git could not list or stage them.
 pub(crate) fn stage_named(
     root: &Path,
     specs: &[&str],
     kept_out: impl Fn(&str) -> bool,
+    instead: impl Fn(&str) -> Option<Vec<u8>>,
 ) -> Result<Vec<Held>, String> {
     let held = stage_listed(root, to_stage(root, specs, Listing::All)?, |path, found| {
         Ok(match found {
@@ -891,6 +924,17 @@ pub(crate) fn stage_named(
                 path,
                 why: Why::SecondName,
             }),
+            OnDisk::File(file, runs) => {
+                let checked = instead(&path);
+                Take::Row(Row {
+                    path,
+                    from: Source::File {
+                        file,
+                        runs,
+                        checked,
+                    },
+                })
+            }
             found => Take::Row(Row::of(path, found)?),
         })
     })?;
