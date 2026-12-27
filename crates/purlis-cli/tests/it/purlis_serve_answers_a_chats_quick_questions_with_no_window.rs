@@ -220,12 +220,22 @@ fn a_chat_whose_window_went_is_answered_by_its_host() {
     )
     .unwrap();
     std::fs::create_dir_all(project.join("workspaces/alpha")).unwrap();
-    let made = support::command("git")
-        .args(["init", "-q"])
-        .current_dir(&project)
-        .status()
-        .unwrap();
-    assert!(made.success());
+    // Committed: the policy is read off the project's last commit, never its working tree, and a
+    // project with no commit runs strict with nothing to accept.
+    for args in [
+        &["init", "-q"][..],
+        &["add", "charter.toml"],
+        &["commit", "-q", "-m", "settings"],
+    ] {
+        let made = support::command("git")
+            .args(["-c", "user.name=Tester", "-c", "user.email=t@e.invalid"])
+            .args(["-c", "commit.gpgsign=false"])
+            .args(args)
+            .current_dir(&project)
+            .status()
+            .unwrap();
+        assert!(made.success(), "git {args:?}");
+    }
 
     const PUBLISH: Option<&str> = Some("gh release create v1.0.0");
     let calls = [
