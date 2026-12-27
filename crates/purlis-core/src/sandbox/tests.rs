@@ -11971,7 +11971,11 @@ fn the_kept_answers_about_pools_are_denied_to_a_chat_reading_and_writing() {
 /// The regular expression Claude Code turns the glob `glob` into for macOS's sandbox, as
 /// `tools/seatbelt-case.sh` records it of the real program.
 fn claude_codes_regex(glob: &str) -> regex::Regex {
-    let mut out = String::from(if glob.starts_with('/') { "^" } else { "^/(.*/)?" });
+    let mut out = String::from(if glob.starts_with('/') {
+        "^"
+    } else {
+        "^/(.*/)?"
+    });
     let mut rest = glob.strip_prefix("**/").unwrap_or(glob);
     while let Some(c) = rest.chars().next() {
         if let Some(after) = rest.strip_prefix("**/") {
