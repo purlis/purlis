@@ -6037,7 +6037,7 @@ mod escaped_tests {
 /// here, so the commit that adds it is not refused by the rules it adds.
 #[cfg(test)]
 mod wider_rule_tests {
-    use super::{Leak, Reach, every_leak_of, leak_rules, leaks, masked};
+    use super::{Certainty, Leak, Reach, every_leak_of, leak_rules, leaks, masked, sightings};
 
     /// Each line's rule ids, in the order they sit on the line.
     fn rules(line: &str) -> Vec<&'static str> {
