@@ -5230,6 +5230,9 @@ impl Chats {
     /// at a time, by its ULID: a second press while it starts is refused, and another chat that
     /// had its number is not held back (#7145).
     ///
+    /// The lineage root its record names is kept only where purlis still knows that chat, and is
+    /// unknown otherwise ([`purlis_core::lineageroot::standing`], #10640).
+    ///
     /// [`ChatRecord::reopened`]: purlis_core::chatrecords::ChatRecord::reopened
     pub fn reopen_closed(
         &self,
@@ -5237,14 +5240,20 @@ impl Chats {
         size: Size,
     ) -> Result<u32, String> {
         use purlis_core::chatrecords::CannotReopen;
+        use purlis_core::reopen::CarriedRoot;
         let number = record.number;
-        let again = record.reopened().map_err(|why| match why {
+        let mut again = record.reopened().map_err(|why| match why {
             CannotReopen::NotKept => format!(
                 "purlis did not reopen chat {number}: it closed before purlis kept what a reopen \
                  needs. Start a new chat in its place."
             ),
             CannotReopen::NoConversation => nothing_to_reopen_on(number),
         })?;
+        if let Some(CarriedRoot::Of(named)) = &again.identity.root {
+            let known =
+                purlis_core::lineageroot::standing(&self.project, &self.record().chats, named);
+            again.identity.root = Some(CarriedRoot::read(known));
+        }
         // Claimed before it is asked whether it is open, so a second press while the first
         // starts it is refused by the claim, and one after finds it open: never started twice.
         // By its ULID (#7145): another closed chat, or a chat open now, may have its number.

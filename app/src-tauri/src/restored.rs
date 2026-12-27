@@ -673,7 +673,9 @@ pub(crate) fn resuming(
             .clone()
             .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned()));
     }
-    let source = wrote.as_deref();
+    let source = wrote
+        .as_deref()
+        .filter(|_| chat.identity.resumed_from == wrote);
     chat.identity.root = Some(root_carried_from(held, source));
     let coming = AskerComing::take(held, |record| {
         named(record) || (wrote.is_some() && record.asker.chat.id == wrote)

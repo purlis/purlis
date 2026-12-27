@@ -44,6 +44,19 @@ pub fn read(root: &Path, open: &[Chat], id: &str) -> Option<String> {
     kept.root_of(id)
 }
 
+/// `named`, the lineage root a closed chat's record names, where the app still knows it for one:
+/// for a chat started again from that record, whose root is copied and not looked for ([`read`]).
+pub fn standing(root: &Path, open: &[Chat], named: &str) -> Option<String> {
+    let closed = crate::chatrecords::every_strictly(root)?;
+    Kept {
+        open,
+        closed: &closed,
+        records: &[],
+        unread: &[],
+    }
+    .standing(named)
+}
+
 /// What the app keeps of a project's chats and dispatches.
 struct Kept<'a> {
     open: &'a [Chat],
@@ -73,13 +86,17 @@ impl<'a> Kept<'a> {
         None
     }
 
-    /// `root`, as a chat's record names it, unless the chat of that id says it is not one: a
-    /// chat resumed or reopened before roots were carried gave what it dispatched its own id.
+    /// `root`, as a chat's record names it, where the chat of that id is open or its closed
+    /// record is kept, and says it is one. A chat resumed or reopened before roots were carried
+    /// gave what it dispatched its own id, and a copied project gives its open chats new ids and
+    /// leaves the old ones in its closed chats' records, so **a chat nothing is known of is no
+    /// root**.
     fn standing(&self, root: &str) -> Option<String> {
-        match self.chat(root) {
-            Some(chat) => chat.lineage_root().map(str::to_owned),
-            None => Some(root.to_owned()),
+        let chat = self.chat(root)?;
+        if chat.from.is_some() {
+            return None;
         }
+        chat.lineage_root().map(str::to_owned)
     }
 
     fn chat(&self, id: &str) -> Option<&'a Chat> {
@@ -101,10 +118,8 @@ impl<'a> Kept<'a> {
             .iter()
             .filter(|record| record.worker.chat.id.as_deref() == Some(id))
         {
-            let Some(by) = record.asker.chat.id.as_deref() else {
-                continue;
-            };
-            if asker.is_some_and(|other| other != by) {
+            let by = record.asker.chat.id.as_deref()?;
+            if !crate::dispatchrecord::sound(record) || asker.is_some_and(|other| other != by) {
                 return None;
             }
             asker = Some(by);
