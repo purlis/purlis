@@ -24,7 +24,7 @@ import { TextArea } from "../ui/field/Field";
 import { useDraft, type Drafts } from "./drafts";
 import { stateOf, stateSaid } from "./grouped";
 import type { Chat, Doing, Home, Outcome, Unlock } from "./home";
-import { NOT_KNOWN } from "./said";
+import { asASentence, NOT_KNOWN } from "./said";
 
 /** Where sending or stopping is. */
 type At = { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" };
@@ -41,6 +41,8 @@ export function sentSaid(outcome: Outcome): string {
   if ("refused" in outcome)
     // The reason says what to do: more advice here could contradict it.
     return `Your computer didn't send it: ${outcome.refused.why}.`;
+  if ("no_approval_key" in outcome)
+    return `Nothing was sent. ${asASentence(outcome.no_approval_key.why)}`;
   return NOT_KNOWN;
 }
 
