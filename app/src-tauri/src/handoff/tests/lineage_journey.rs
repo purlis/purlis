@@ -22,6 +22,7 @@
 //! | `Recorded::repos` and the sign-in (`forgeroute::stand_in`), and the forge as the person (`forgewiring::over_a_fake`) | the keyring, the confirmed clones, the sweep that frees ended chats' branch names, and the person's reads of the forge | the rows of `forgewiring/journey_j4.rs` |
 //! | The window's `Planes`, held by the test (`forgewiring::over_a_fake`) | `AppHeldSinks`' lookup of them in the `tauri::AppHandle` | none apart |
 //! | The forge's own branch rules: none (`Seams::protection`'s stub) | `RunProtection`'s read | `crates/purlis-core/src/forge/runprotection.rs`'s tests |
+//! | An ask's reads of the request's reviews and the repository's rulesets: not served by the fake | those facts on the ask | `crates/purlis-core/tests/it/a_merge_ask_knows_who_looked_at_its_head_and_who_pushed_it.rs`, `crates/purlis-core/src/mergehold/tests.rs` |
 //! | The Updates' keeper: a list ([`Updates`]), where the app's is `dispatched::keep_update` | this machine's Inbox store | `crates/purlis-core/src/inboxupdates.rs`'s tests |
 //! | A restart ([`Lineage::restarts`]): the window's half, on the one set of routes this process has | the new process's own routes | `forgeroute::tests` |
 //!
@@ -58,6 +59,10 @@ type Updates = Arc<Mutex<Vec<Update>>>;
 
 /// The project's clone of the fake's `acme/app`, in workspace `alpha`.
 const CLONE: &str = "app";
+
+/// What raising a merge's ask reads of the forge that the fake does not serve: the request's
+/// reviews and the repository's rulesets, facts the ask then shows as not read.
+const AN_ASK_READS_UNSERVED: [&str; 2] = ["/reviews", "/repos/acme/app/rulesets"];
 
 /// How merges run: as `mode`, whatever the project's policy says, each one `log` lets through
 /// written to the chat's enforcement log as the app writes it.
@@ -399,9 +404,16 @@ impl Lineage {
         read["merged"].as_bool().expect("whether it is merged")
     }
 
-    /// The forge answered everything it was asked, and saw no run's stand-in.
+    /// The forge answered everything it was asked but what [`AN_ASK_READS_UNSERVED`] names, and
+    /// saw no run's stand-in.
     fn the_forge_was_asked_only_what_it_knows(&self) {
-        assert_eq!(self.fake.unknown(), Vec::<String>::new());
+        let mut unknown = self.fake.unknown();
+        unknown.retain(|asked| {
+            !AN_ASK_READS_UNSERVED
+                .iter()
+                .any(|unserved| asked.ends_with(unserved))
+        });
+        assert_eq!(unknown, Vec::<String>::new());
         assert_eq!(self.fake.saw_what_it_must_not(), Vec::<String>::new());
     }
 
