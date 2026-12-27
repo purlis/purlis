@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798363267000,
+  "lastUpdate": 1798364690416,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89124,6 +89124,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6764215,
             "unit": "ms",
             "extra": "median of 5 runs: 100.228, 101.638, 101.676, 101.681, 102.855 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c6e690f5f897c28746f9519565eeda2b608e3d1d",
+          "message": "Stories: a picture no longer depends on how its pane was scrolled, and a stopped shard says so (#10740)\n\n* Temporary probe: the Routing pane's scroll by how late frames run (#8468)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Stories: a shard that hangs is ended with a named report, and a stopped shard is not called a failed story (#10558)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Temporary probe 2: a walk that Tabs before WebKit has scrolled (#8468)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Temporary probe 3: the window's sideways scroll a story starts from (#8468)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Temporary probe 4: the real story traced through axe and its picture (#8468)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Stories: the Routing page is pictured with its list at its end, whatever scrolled it (#8468)\n\nRemoves the temporary probes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Stories: the Routing page's baselines with its list at its end, both engines (#8468)\n\nDrawn by the pull request's stories run 52063531000.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n* Stories: the walk's own focus is checked before the list is moved, and a hung report's naming is tested (#8468, #10558)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATS4M7QKHJ20XDRMVGD284E\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T08:08:34Z",
+          "tree_id": "ace93cfe3befecf1ae2325f48e4e46d25f7bf133",
+          "url": "https://github.com/purlis/purlis/commit/c6e690f5f897c28746f9519565eeda2b608e3d1d"
+        },
+        "date": 1798364669829,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.565529,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.555, 0.566, 0.566, 0.567 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3529885,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.238, 16.284, 16.353, 16.387, 16.399 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.821227,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.850, 100.700, 100.821, 101.408, 102.702 ms"
           }
         ]
       }
