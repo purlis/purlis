@@ -607,3 +607,67 @@ export const ChangeRouter: Story = {
     );
   },
 };
+
+// [DEBUG-8468] Temporary: which scroll state the list pane ends in, by how late frames run and
+// whether the walk waits a frame after each Tab. Removed before this lands.
+const probe = (late: number, eachTab: boolean): Story => ({
+  args: { page: "routing", item: ROUTER_GRADE_PLAN },
+  parameters: { screenshot: false },
+  play: async ({ canvas }) => {
+    await canvas.findByTestId("router-grade-cost");
+    const pane = document.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="list"]')!;
+    const said: string[] = [];
+    const at = () => `${Math.round(pane.scrollTop)}/${pane.scrollHeight - pane.clientHeight}`;
+    const name = (one: Element | null) =>
+      `${one?.getAttribute("role") ?? one?.tagName}:${(one?.getAttribute("aria-label") ?? one?.textContent ?? "").slice(0, 18)}`;
+    const focused = () => said.push(`F ${name(document.activeElement)} ${at()}`);
+    const scrolled = () => said.push(`S ${at()}`);
+    document.addEventListener("focusin", focused);
+    pane.addEventListener("scroll", scrolled);
+    const into = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element, how) {
+      const was = at();
+      into.call(this, how);
+      said.push(`I ${name(this)} ${JSON.stringify(how)} ${was}>${at()}`);
+    };
+    const [raf, caf] = [window.requestAnimationFrame, window.cancelAnimationFrame];
+    const held = new Set<number>();
+    if (late > 0) {
+      let next = 1e6;
+      window.requestAnimationFrame = (run) => {
+        const id = next++;
+        held.add(id);
+        setTimeout(() => raf((now) => held.delete(id) && run(now)), late);
+        return id;
+      };
+      window.cancelAnimationFrame = (id) => void (held.delete(id) || caf(id));
+    }
+    try {
+      const target = () => canvas.getByTestId("router-grade-plan");
+      if (eachTab)
+        for (let step = 0; step < 60 && !target().contains(document.activeElement); step++) {
+          await userEvent.tab();
+          await new Promise((drawn) => requestAnimationFrame(drawn));
+        }
+      await tabInto(target);
+      const landed = at();
+      await new Promise((later) => setTimeout(later, 600));
+      const cell = JSON.stringify((globalThis as Record<string, unknown>)["__PURLIS_STORY_CELL__"]);
+      console.log(
+        `[DEBUG-8468] late=${late} each=${eachTab} landed=${landed} later=${at()} cell=${cell} :: ${said.slice(-22).join(" | ")}`,
+      );
+    } finally {
+      window.requestAnimationFrame = raf;
+      window.cancelAnimationFrame = caf;
+      Element.prototype.scrollIntoView = into;
+      document.removeEventListener("focusin", focused);
+      pane.removeEventListener("scroll", scrolled);
+    }
+  },
+});
+export const ProbeNow0: Story = probe(0, false);
+export const ProbeNow40: Story = probe(40, false);
+export const ProbeNow150: Story = probe(150, false);
+export const ProbeEach0: Story = probe(0, true);
+export const ProbeEach40: Story = probe(40, true);
+export const ProbeEach150: Story = probe(150, true);
