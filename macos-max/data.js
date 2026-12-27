@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798376330257,
+  "lastUpdate": 1798380492656,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -54744,6 +54744,126 @@ window.BENCHMARK_DATA = {
             "value": 129.5,
             "unit": "ms",
             "extra": "median of 10 switches: 126, 130, 131, 142, 141, 136, 122, 129, 117, 119 ms; worst 142 ms; commit e1d3357cad86559c87c7d19d6125e337f821796d, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "25fff0513cf751f79e22a3085a436caa42919701",
+          "message": "Shared files keep fields an older build does not know (#10696) (#10765)\n\n* Shared files: the test that a rewrite keeps a newer build's fields, red (#10696)\n\nThe types carry the fields and nothing is kept yet, so each shared file's test\nfails for that reason.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: a rewrite keeps the fields a newer build wrote, and the grants file has a version (#10696)\n\nAn answer that replaces another takes over its unknown fields, also where a\ngrant is set aside twice, a report is kept again or a check fails again. A\npolicy is not accepted over a newer grants file this build cannot read, so the\nkeyring keeps what the newer build put there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The plane root's git guard knows the list of a stored object's keys (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The record's test is of a task, and the guard's test sheds the shell's steering (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: tests that a newer grants file is read-only and a replaced answer goes whole, red (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: a newer grants file is read-only, and an answer goes whole when another replaces it (#10696)\n\nA build that finds a newer version of the grants file grants nothing from it\nand writes nothing to it. A version that is no whole number makes the file\nunreadable. A policy is kept under the file's lock, so the keyring is written\nonly where the file is. A vault's revoke is audited once it is written.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The newer grants file's test holds sealed dispatch grants too (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The window's write guard knows that asking whether answers can be kept is a read (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T11:47:35Z",
+          "tree_id": "1fe63a54a41978e24fc67be199a9cbc484f790e5",
+          "url": "https://github.com/purlis/purlis/commit/25fff0513cf751f79e22a3085a436caa42919701"
+        },
+        "date": 1798380471577,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 42, 39, 40, 44, 56, 43, 41, 40 ms; worst 56 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 45, 45, 45, 44, 43, 43, 43, 43, 42 ms; worst 56 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 56, 51, 51, 48, 50, 51, 52, 50, 52, 50 ms; worst 56 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 36, 55, 51, 48, 51, 49, 48, 45, 52, 43 ms; worst 55 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 39, 46, 41, 45, 39, 51, 38, 40, 38 ms; worst 51 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 312.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 311, 306, 314, 328, 304, 312, 305, 328, 313, 316 ms; worst 328 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 46,
+            "unit": "ms",
+            "extra": "median of 10 switches: 43, 42, 44, 52, 50, 50, 42, 45, 49, 47 ms; worst 52 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 123,
+            "unit": "ms",
+            "extra": "median of 10 switches: 114, 120, 124, 129, 127, 104, 124, 117, 122, 129 ms; worst 129 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 40, 41, 41, 38, 38, 39, 41, 41, 38 ms; worst 44 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 40, 39, 35, 38, 40, 39, 37, 39, 42 ms; worst 42 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 40.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 38, 41, 39, 40, 45, 40, 43, 40, 42 ms; worst 45 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 38, 43, 42, 43, 44, 41, 40, 42, 44, 41 ms; worst 44 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 38, 52, 46, 49, 41, 43, 46, 41, 42 ms; worst 52 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262,
+            "unit": "ms",
+            "extra": "median of 10 switches: 273, 283, 258, 262, 257, 257, 278, 262, 256, 264 ms; worst 283 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 49,
+            "unit": "ms",
+            "extra": "median of 10 switches: 70, 47, 51, 42, 65, 49, 41, 49, 50, 43 ms; worst 70 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 124.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 129, 122, 130, 125, 122, 122, 124, 127, 118 ms; worst 130 ms; commit 25fff0513cf751f79e22a3085a436caa42919701, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
