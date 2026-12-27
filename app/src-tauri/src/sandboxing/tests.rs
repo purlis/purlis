@@ -1072,6 +1072,7 @@ fn a_vault_you_allowed_a_persona_is_listed_and_revoke_takes_it_out_audited_once(
             level: "you".to_owned(),
             at: 42,
             chat: Some("steward 1".to_owned()),
+            rest: Default::default(),
         },
     )
     .expect("recorded");
@@ -1464,6 +1465,7 @@ fn a_folder_you_were_granted_is_listed_and_revoke_takes_it_out_audited_once() {
             level: "you".to_owned(),
             at: 42,
             chat: None,
+            rest: Default::default(),
         },
     )
     .expect("recorded");

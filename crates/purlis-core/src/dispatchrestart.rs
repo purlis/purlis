@@ -666,6 +666,7 @@ pub fn end_at_launch(
             outcome: Outcome::Failed,
             text: not_brought_back(why),
             changed: dispatchrecord::Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     };

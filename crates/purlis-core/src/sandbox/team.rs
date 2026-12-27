@@ -682,7 +682,10 @@ pub fn answer(root: &Path, accept: bool) -> Result<(), String> {
 pub fn answering(root: &Path, accept: bool) -> Result<super::local::TeamOffAnswer, String> {
     match team_off(root) {
         TeamOff::Asks(_) | TeamOff::Accepted(_) | TeamOff::KeptOn(_) => {
-            Ok(super::local::TeamOffAnswer { accepted: accept })
+            Ok(super::local::TeamOffAnswer {
+                accepted: accept,
+                rest: Default::default(),
+            })
         }
         TeamOff::No | TeamOff::NotCommitted => Err(
             "The project does not turn the sandbox off in a commit, so there is nothing to \

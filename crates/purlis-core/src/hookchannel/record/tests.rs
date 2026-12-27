@@ -95,6 +95,7 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".into()),
             worker: dispatchrecord::Worker {
@@ -107,12 +108,14 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("look at the queue".into()),
             place: dispatchrecord::Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look at the queue.".into(),
             report_owed: true,

@@ -620,6 +620,7 @@ pub(super) fn carry_over(
                     })
                     .collect(),
             ),
+            rest: Default::default(),
         })
     })
 }
@@ -663,6 +664,7 @@ fn keep_held_hosts(root: &Path, shown: &Shown) -> std::io::Result<()> {
             digest: hosts.clone(),
             changed: false,
             lines: Some(Vec::new()),
+            rest: Default::default(),
         })
     })
     .map(|_| ())
@@ -670,8 +672,17 @@ fn keep_held_hosts(root: &Path, shown: &Shown) -> std::io::Result<()> {
 
 /// Puts `answer` in `lines` in place of the answer kept for its tool. A Refuse of another line of
 /// that name stays beside it: it is of that line alone, should it be listed again.
-fn answered(lines: &mut Vec<super::local::PersonaLineKept>, answer: super::local::PersonaLineKept) {
-    lines.retain(|one| one.tool != answer.tool || (one.refused && one.digest != answer.digest));
+fn answered(
+    lines: &mut Vec<super::local::PersonaLineKept>,
+    mut answer: super::local::PersonaLineKept,
+) {
+    lines.retain_mut(|one| {
+        let stays = one.tool != answer.tool || (one.refused && one.digest != answer.digest);
+        if !stays {
+            answer.rest.take_in(std::mem::take(&mut one.rest));
+        }
+        stays
+    });
     lines.push(answer);
 }
 
@@ -699,6 +710,7 @@ fn kept_line(
             .duration_since(std::time::UNIX_EPOCH)
             .ok()
             .map(|since| since.as_secs()),
+        rest: Default::default(),
     }
 }
 
@@ -1426,6 +1438,7 @@ fn edit(
             digest: hosts.0,
             changed: hosts.1,
             lines: Some(lines),
+            rest: Default::default(),
         })
     })?;
     answered_again(root);

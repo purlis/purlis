@@ -367,6 +367,7 @@ pub mod toolhooks;
 pub mod touching;
 pub mod trace;
 pub mod tui;
+pub mod unknownkeys;
 pub mod updates;
 pub mod usage;
 pub mod version;

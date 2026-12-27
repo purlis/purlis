@@ -3784,6 +3784,7 @@ fn dispatch_telling(
                 there_before: cut.was.there_before(),
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             // **A task starts in its asking chat's mode, capped at auto** (#3787): as the
             // app heard it from that chat's own harness, never as the dispatch says. A
@@ -3815,6 +3816,7 @@ fn dispatch_telling(
         there_before: cut.was.there_before(),
         removed: None,
         kept: Vec::new(),
+        rest: Default::default(),
     };
     let started = match (started, &cut, &isolation) {
         (Ok(arrived), _, _) => Ok(arrived),
@@ -4997,6 +4999,7 @@ fn early_record(
                 workspace: asked_from,
                 by_person: facts.by_person,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: to.cloned(),
             worker: Worker {
@@ -5009,6 +5012,7 @@ fn early_record(
                 harness: None,
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
+                rest: Default::default(),
             },
             task: match &facts.handoff {
                 Some(named) => named.clone(),
@@ -5024,6 +5028,7 @@ fn early_record(
                     there_before: repo.on.is_some(),
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
             },
             brief: facts.brief.to_owned(),
@@ -5075,6 +5080,7 @@ fn record_it(
                 workspace: asked_from,
                 by_person: opening.by_person,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: chat.persona.clone(),
             worker: Worker {
@@ -5082,6 +5088,7 @@ fn record_it(
                 harness: ready.harness.map(|harness| harness.name().to_owned()),
                 profile: chat.profile.clone(),
                 session_record: None,
+                rest: Default::default(),
             },
             task: chat.label.clone(),
             place: Worked {

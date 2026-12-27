@@ -987,6 +987,7 @@ fn a_seal_never_follows_a_grant_to_a_wider_workspace() {
             any: false,
             workspace: "runners".to_owned(),
             seen: 0,
+            rest: Default::default(),
         },
     )
     .expect("kept");
@@ -1013,6 +1014,7 @@ fn a_workspace_count_raised_by_hand_counts_for_nothing() {
             any: false,
             workspace: "runners".to_owned(),
             seen: 0,
+            rest: Default::default(),
         },
     )
     .expect("kept");

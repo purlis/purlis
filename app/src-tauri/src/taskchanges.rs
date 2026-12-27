@@ -1014,6 +1014,7 @@ mod tests {
                     said: Some(format!("Rotated {token} in values.yaml")),
                     ..dispatchrecord::Changed::default()
                 },
+                rest: Default::default(),
             }),
             usage: None,
         };

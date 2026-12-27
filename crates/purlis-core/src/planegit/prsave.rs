@@ -64,6 +64,7 @@ use crate::counts::counted;
 use crate::forge::Caller;
 use crate::forge::pr::{self, Gate, Pinned, Pr, Ready, Repo, State};
 use crate::planesave::{Mode, Plane};
+use crate::unknownkeys::Unknown;
 
 /// Whether a push record is one a request mode wrote: its present tense is asked of the target
 /// branch and HEAD ([`still_holds`]) rather than of the branch's upstream.
@@ -174,7 +175,10 @@ fn forget_old_branch(root: &Path, plane: &Plane, kept: &mut Kept) {
         .as_deref()
         .is_some_and(|b| b != plane.save_branch_or_default(root) && is_own_default(root, plane, b))
     {
-        *kept = Kept::default();
+        *kept = Kept {
+            rest: std::mem::take(&mut kept.rest),
+            ..Kept::default()
+        };
     }
 }
 
@@ -215,6 +219,8 @@ pub(super) struct Kept {
     /// A fetch of the target failed while the request was open, and none has gone through
     /// since (#5824 F8): what the standing says, until the next look's fetch goes through.
     pub stale: Option<super::Stale>,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// The PR a save last opened or updated.
@@ -236,6 +242,8 @@ pub(super) struct KeptPr {
     pub pushed_at: Option<u64>,
     /// Where it stands with merging, as the last look found it.
     pub merge: Option<Merging>,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 /// Whether a commit pushed at `pushed_at` has been on the forge long enough for its checks to
@@ -303,6 +311,18 @@ impl Kept {
                     == Some(true),
                 pushed_at: pr.get("pushed_at").and_then(serde_json::Value::as_u64),
                 merge: pr.get("merge").and_then(Merging::from_json),
+                rest: Unknown::of(
+                    pr,
+                    &[
+                        "number",
+                        "url",
+                        "head",
+                        "target",
+                        "merges_itself",
+                        "pushed_at",
+                        "merge",
+                    ],
+                ),
             })
         });
         Kept {
@@ -316,8 +336,10 @@ impl Kept {
                     why: super::merging::bounded(
                         &text(stale, "why").filter(|why| !why.is_empty())?,
                     ),
+                    rest: Unknown::of(stale, &["since", "why"]),
                 })
             }),
+            rest: Unknown::of(&doc, &["branch", "pushed", "pr", "held", "stale"]),
         }
     }
 
@@ -343,6 +365,7 @@ impl Kept {
                 if let Some(merge) = &pr.merge {
                     kept["merge"] = merge.to_json();
                 }
+                pr.rest.put_into(&mut kept);
                 kept
             }),
         });
@@ -355,7 +378,9 @@ impl Kept {
                 "since": stale.since,
                 "why": super::merging::bounded(&stale.why),
             });
+            stale.rest.put_into(&mut doc["stale"]);
         }
+        self.rest.put_into(&mut doc);
         if let Some(dir) = path.parent()
             && crate::profiletrust::private_dir(dir).is_ok()
         {
@@ -406,7 +431,11 @@ fn remember(root: &Path, merging: &Merging, queued: bool) -> bool {
     };
     let changed = pr.merge.as_ref() != Some(merging) || (queued && pr.merges_itself);
     if changed {
-        pr.merge = Some(merging.clone());
+        let rest = pr.merge.take().map(|was| was.rest).unwrap_or_default();
+        pr.merge = Some(Merging {
+            rest,
+            ..merging.clone()
+        });
         if queued {
             // In the forge's queue now: nothing more is asked of it about merging this one.
             pr.merges_itself = false;
@@ -548,6 +577,7 @@ fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sin
         // Kept about another save branch: nothing of it applies to this one.
         kept = Kept {
             branch: Some(save.clone()),
+            rest: kept.rest,
             ..Kept::default()
         };
     }
@@ -616,6 +646,7 @@ fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sin
     // forge a moment ago, and no check on it has had time to start. The next look asks.
     let waits = (ours && mode == Mode::PrMerge)
         .then(|| Merging::new(MergeState::Waiting, pr::NOT_STARTED_YET));
+    let was = kept.pr.take().filter(|was| was.number == opened.number);
     kept.pr = Some(KeptPr {
         number: opened.number,
         url: opened.url.clone(),
@@ -624,6 +655,7 @@ fn push_unsaid(root: &Path, plane: &Plane, sign: bool, caller: &Caller, say: Sin
         merges_itself: waits.is_some(),
         pushed_at: Some(now_secs()),
         merge: waits.clone(),
+        rest: was.map(|was| was.rest).unwrap_or_default(),
     });
     kept.write(root);
     say(Say::Done(
@@ -697,6 +729,11 @@ pub(super) fn fetched(root: &Path, failed: Option<String>) {
         Some(why) => Some(super::Stale {
             since: kept.stale.as_ref().map_or_else(now_secs, |was| was.since),
             why: super::merging::bounded(&why),
+            rest: kept
+                .stale
+                .as_ref()
+                .map(|was| was.rest.clone())
+                .unwrap_or_default(),
         }),
     };
     if kept.stale != stale {

@@ -70,6 +70,7 @@ fn what_was_written_is_what_the_next_launch_reads() {
             PathBuf::from("/Users/aharon/IdeaProjects/charter"),
         ],
         active: 1,
+        rest: Default::default(),
     }];
 
     write(machine.path(), &store).unwrap();
@@ -362,6 +363,7 @@ fn forgetting_a_plane_forgets_the_approval_and_closes_its_tab() {
     store.windows = vec![Window {
         planes: vec![PathBuf::from("/planes/kept"), gone.to_path_buf()],
         active: 1,
+        rest: Default::default(),
     }];
 
     store.forget(gone);
@@ -2814,6 +2816,7 @@ fn on_a_pool(pool: &str, workspace: &str) -> ChatOnPool {
         pool: pool.to_owned(),
         workspace: workspace.to_owned(),
         runner: None,
+        rest: Default::default(),
     }
 }
 
@@ -3281,4 +3284,77 @@ fn a_vouch_whose_record_moved_restamps_the_approval() {
 
     store.vouch(plane, on_profiles(&["mine"]), 9);
     assert_eq!(approved(&store), 9, "profiles moved");
+}
+
+#[test]
+fn an_update_keeps_every_field_a_newer_build_put_in_the_store() {
+    let machine = machine();
+    let file = private_dir(machine.path()).unwrap().join(FILE);
+    let tables = ["plugins", "env", "starts", "profiles", "chatsOnPools"];
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(
+        &serde_json::json!({
+            "version": VERSION,
+            "at": 0,
+            "recents": [{
+                "plane": "/work/alpha",
+                "opened": 5,
+                "trust": {"approved": 5, "plugins": {}, "env": {}, "starts": {}, "profiles": {}},
+                "chatsOnPools": {"3": {"pool": "docker", "workspace": "beta"}},
+            }],
+            "windows": [{"planes": ["/work/alpha"], "active": 0}],
+            "device": {"id": "01K6ASKER0000000000000000A", "created": 5},
+            "browsers": {},
+            "flags": {},
+            "tabWindows": [
+                {"plane": "/work/alpha", "window": 1, "x": 1, "y": 2, "width": 3, "height": 4},
+            ],
+        }),
+        &tables,
+    );
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    update(machine.path(), |store| {
+        let plane = Path::new("/work/alpha");
+        store.approve(plane, 9, Contribution::default());
+        store.arrange(vec![Window {
+            planes: vec![PathBuf::from("/work/beta"), plane.to_path_buf()],
+            active: 1,
+            rest: Default::default(),
+        }]);
+        store.keep_place(Place {
+            plane: plane.to_path_buf(),
+            window: 1,
+            x: 10,
+            y: 2,
+            width: 3,
+            height: 4,
+            rest: Default::default(),
+        });
+        store.keep_chat_on_pool(
+            plane,
+            3,
+            ChatOnPool {
+                pool: "docker".to_owned(),
+                workspace: "gamma".to_owned(),
+                runner: None,
+                rest: Default::default(),
+            },
+        );
+    })
+    .unwrap();
+
+    let mut now: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&file).unwrap()).unwrap();
+    now["at"] = 0.into();
+    if let Some(entry) = now["recents"][0].as_object_mut() {
+        // What the chat leaves behind on its pool, which is this build's own to say.
+        entry.remove("branchesToFetch");
+    }
+    newer["recents"][0]["opened"] = 9.into();
+    newer["recents"][0]["trust"]["approved"] = 9.into();
+    newer["recents"][0]["chatsOnPools"]["3"]["workspace"] = "gamma".into();
+    newer["windows"][0]["planes"] = serde_json::json!(["/work/beta", "/work/alpha"]);
+    newer["windows"][0]["active"] = 1.into();
+    newer["tabWindows"][0]["x"] = 10.into();
+    assert_eq!(now, newer);
 }

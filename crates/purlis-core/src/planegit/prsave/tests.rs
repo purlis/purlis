@@ -204,9 +204,11 @@ fn kept_open_on(root: &Path, branch: &str) {
             merges_itself: false,
             pushed_at: None,
             merge: None,
+            rest: Default::default(),
         }),
         held: false,
         stale: None,
+        rest: Default::default(),
     }
     .write(root);
 }
@@ -411,9 +413,11 @@ fn where_a_request_stands_is_kept_beside_it_and_read_back() {
             merges_itself: true,
             pushed_at: Some(1_800_000_000),
             merge: Some(red.clone()),
+            rest: Default::default(),
         }),
         held: false,
         stale: None,
+        rest: Default::default(),
     };
     kept.write(&root);
     assert_eq!(Kept::read(&root), kept);
@@ -470,9 +474,11 @@ fn kept_for_the_person(merge: Merging, head: &str) -> (tempfile::TempDir, PathBu
             merges_itself: true,
             pushed_at: Some(1_800_000_000),
             merge: Some(merge),
+            rest: Default::default(),
         }),
         held: false,
         stale: None,
+        rest: Default::default(),
     }
     .write(&root);
     (dir, root, plane)
@@ -589,4 +595,50 @@ fn a_fetch_that_fails_while_a_request_is_open_is_said_in_the_standing() {
     assert!(fetch_target(&root, bare.to_str().unwrap(), "", "main"));
     assert_eq!(known_stale(&root), None);
     assert_eq!(super::super::standing(&root).stale, None);
+}
+
+#[test]
+fn what_is_kept_of_a_request_keeps_every_field_a_newer_build_put_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path().canonicalize().unwrap();
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(
+        &serde_json::json!({
+            "branch": SAVE,
+            "pushed": "a".repeat(40),
+            "pr": {
+                "number": 12,
+                "url": "https://x.invalid/pull/12",
+                "head": "a".repeat(40),
+                "target": "main",
+                "merge": {
+                    "state": MergeState::Red.word(),
+                    "why": "lint failed",
+                    "checks": [{"name": "lint", "url": "https://x.invalid/job/5"}],
+                },
+            },
+            "stale": {"since": 5, "why": "no network"},
+        }),
+        &[],
+    );
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(
+            &std::fs::read_to_string(kept_path(&root)).unwrap(),
+        )
+        .unwrap()
+    };
+    std::fs::create_dir_all(kept_path(&root).parent().unwrap()).unwrap();
+    std::fs::write(kept_path(&root), newer.to_string()).unwrap();
+
+    fetched(&root, Some("still no network".to_owned()));
+
+    newer["stale"]["why"] = "still no network".into();
+    assert_eq!(stored(), newer);
+
+    let waits = Merging::new(MergeState::Waiting, "the checks run");
+    assert!(remember(&root, &waits, false));
+
+    newer["pr"]["merge"]["state"] = MergeState::Waiting.word().into();
+    newer["pr"]["merge"]["why"] = "the checks run".into();
+    newer["pr"]["merge"]["checks"] = serde_json::json!([]);
+    assert_eq!(stored(), newer);
 }

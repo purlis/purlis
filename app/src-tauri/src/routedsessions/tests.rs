@@ -111,6 +111,7 @@ impl KeptPlaces for TheStore {
                 pool: pool.to_owned(),
                 workspace: workspace.to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     }

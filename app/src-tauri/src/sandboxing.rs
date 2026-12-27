@@ -1612,6 +1612,7 @@ fn hosts_pressed(root: &std::path::Path, persona: &str, at: Option<u64>) {
                 level: level.to_owned(),
                 at,
                 chat: None,
+                rest: Default::default(),
             },
         )
     } else {
@@ -2602,6 +2603,7 @@ pub(crate) fn kept_for(
                 level: level.word().to_owned(),
                 at,
                 chat: None,
+                rest: Default::default(),
             },
         )
     {
@@ -2627,6 +2629,7 @@ fn everywhere_made(
         level: sandbox::grant::Level::Machine.word().to_owned(),
         at,
         chat: None,
+        rest: Default::default(),
     })
 }
 
@@ -3981,6 +3984,7 @@ fn revoke_vault(
     let grant = sandbox::local::VaultGrant {
         vault: vault.to_owned(),
         persona: persona.to_owned(),
+        rest: Default::default(),
     };
     if !sandbox::local::granted_vaults(root).contains(&grant) {
         return Err("purlis did not remove it: it is no longer there.".to_owned());
