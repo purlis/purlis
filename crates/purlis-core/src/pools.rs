@@ -2052,6 +2052,27 @@ pub fn held_for_its_conversations(
     docker: &Docker,
     name: &str,
 ) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, true)
+}
+
+/// **Whether the home of the draining runner `name` holds a chat's conversation** (#10184), read
+/// as [`held_for_its_conversations`] reads it, and the runner left as it is: one that also holds
+/// work no fetch brings is not held, since a held runner goes by Bring back, which names no such
+/// work.
+pub fn holds_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, false)
+}
+
+fn look_in_its_home(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    hold: bool,
+) -> Result<bool, Refused> {
     let before = runners::named(config_root, name)?
         .filter(|kept| kept.draining)
         .ok_or_else(|| Refused::Other(format!("no runner {name} is draining on this machine")))?;
@@ -2094,7 +2115,7 @@ pub fn held_for_its_conversations(
     if !holds? {
         return Ok(false);
     }
-    if now.held {
+    if now.held || !hold {
         return Ok(true);
     }
     let stands = now == before

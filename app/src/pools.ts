@@ -33,6 +33,8 @@ import {
   type PoolSetupAdded,
   type PoolSetupLeft,
   type PoolSetupPrefill,
+  type OlderRemoval,
+  type PoolOlder,
   type PoolVersion,
   type PoolsShown,
   type RunnerImageOffered,
@@ -942,6 +944,30 @@ export async function letRunnerGo(
 ): Promise<string | undefined> {
   const said = await caught(commands.dockerPoolLetRunnerGo(runner, [...shown]));
   return said.status === "error" ? said.error : undefined;
+}
+
+/**
+ * **Removes one of pool `pool`'s older runners by hand** (#10184), as the person answered its ask,
+ * which named the work in `left` as lost and, of one that does not run, that it goes unchecked.
+ * `discarding` is their second answer, that its chats' conversations go too: without it, one that
+ * holds any is not removed, and the answer says so. What the pool's older runners are now is read
+ * again either way. Why not, in the core's words.
+ */
+export async function removeOlderRunner(
+  pool: string,
+  { runner, standing, left }: PoolOlder,
+  discarding: boolean,
+): Promise<OlderRemoval | { why: string }> {
+  const unchecked = standing.state !== "draining";
+  const said = await caught(
+    commands.dockerPoolRemoveOlderRunner(runner, [...left], unchecked, discarding),
+  );
+  await askVersion(pool);
+  if (said.status === "error") return { why: said.error };
+  const came = said.data;
+  if (came.state === "removed" && came.left !== null)
+    set((was) => ({ ...was, said: came.left ?? undefined }));
+  return came;
 }
 
 /**

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Notice } from "./Notice";
 import { bringBackHeldRunner, removeHeldRunner } from "./pools";
-import { DiscardHeldRunner } from "./settings/pools";
+import { DiscardHeldRunner } from "./settings/DiscardHeldRunner";
 
 /**
  * **A runner purlis kept with its chats' conversations** (#4633, ruled 2026-11-02): an older

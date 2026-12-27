@@ -929,9 +929,10 @@ fn a_machine_whose_runners_were_started_again(config: &std::path::Path) -> Machi
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'container inspect') \
              echo '[{{\"State\":{{\"Running\":true,\"FinishedAt\":\"{STOPPED_AT}\"}}}}]' ;;\n\
              'container ls') for a in \"$@\"; do case $a in id=*) echo \"${{a#id=}}\" ;; esac; done ;;\n\
-             'run --rm') echo 'conversations 0 0 0' ;;\n\
+             'run --rm') cat '{conversations}' 2>/dev/null || echo 'conversations 0 0 0' ;;\n\
              esac\nexit 0\n",
             config.join("log").display(),
+            conversations = config.join("conversations").display(),
         ),
     )
     .unwrap();
@@ -1818,6 +1819,376 @@ fn a_kept_runner_whose_work_is_still_to_be_fetched_is_not_let_go() {
     assert!(owed.contains("/planes/a"), "{owed}");
     assert_eq!(names(&machine), ["first", "first-fedcba98"]);
     assert!(only_looked(config.path()), "nothing is removed");
+}
+
+/// The runner `first` as it is kept.
+fn first(machine: &Machine) -> purlis_core::runners::Kept {
+    runners::named(&machine.config, "first").unwrap().unwrap()
+}
+
+/// A machine in `config` whose pool `first` has the older runner `first`, which runs.
+fn a_machine_with_a_running_older_runner(config: &std::path::Path) -> Machine {
+    let machine = a_machine_whose_runners_were_started_again(config);
+    a_pool_draining(&machine);
+    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
+    machine
+}
+
+/// A runner that takes this desktop out of its peers.
+fn unpairs(_: &ToARunner) -> Result<(), String> {
+    Ok(())
+}
+
+/// Asked once, of a runner that runs, with nothing named as lost.
+const ASKED: Asked<'static> = Asked {
+    shown: &[],
+    unchecked: false,
+    discarding: false,
+};
+
+/// Whether `docker` was asked to remove the container and the home of `first`.
+fn first_was_removed(config: &std::path::Path) -> (bool, bool) {
+    let log = std::fs::read_to_string(config.join("log")).unwrap_or_default();
+    (
+        log.contains(&format!(
+            "container rm --force --volumes {}",
+            "a".repeat(64)
+        )),
+        log.lines().any(|line| {
+            line.starts_with("volume rm ") && line.contains("purlis-runner-first-home")
+        }),
+    )
+}
+
+/// **Each older runner is listed with how it stands** (#10184): running, with the chats the last
+/// look found, stopped, held, unchecked with what is left of it, or not read.
+#[test]
+fn an_older_runner_is_listed_with_how_it_stands() {
+    let config = tempfile::tempdir().unwrap();
+    let running = a_machine_with_a_running_older_runner(config.path());
+    assert_eq!(
+        older_standing(&running, &first(&running)),
+        OlderStanding::Draining { chats: None }
+    );
+    follow_and_drain(&running, None, &|_| Ok(2), &nothing_held, &lists_nothing);
+    assert_eq!(
+        older_standing(&running, &first(&running)),
+        OlderStanding::Draining { chats: Some(2) }
+    );
+
+    let config = tempfile::tempdir().unwrap();
+    let stopped = a_machine_whose_runners_are_suspended(config.path());
+    a_pool_draining(&stopped);
+    drained_having_stopped_at(&stopped, STOPPED_AT_SECS);
+    assert_eq!(
+        older_standing(&stopped, &first(&stopped)),
+        OlderStanding::Stopped
+    );
+    let locked = runners::lock(config.path());
+    runners::note_locked(config.path(), "first", |kept| kept.held = true, &locked).unwrap();
+    drop(locked);
+    assert_eq!(
+        older_standing(&stopped, &first(&stopped)),
+        OlderStanding::Held
+    );
+
+    let config = tempfile::tempdir().unwrap();
+    let silent = a_machine_whose_runners_are_suspended(config.path());
+    a_stopped_runner_that_did_not_answer(&silent);
+    assert_eq!(
+        older_standing(&silent, &first(&silent)),
+        OlderStanding::NotChecked {
+            left: NotChecked::Stopped
+        }
+    );
+
+    // This one's docker answers nothing of a container.
+    let config = tempfile::tempdir().unwrap();
+    let not_read = a_machine(config.path());
+    a_pool_draining(&not_read);
+    assert_eq!(
+        older_standing(&not_read, &first(&not_read)),
+        OlderStanding::NotRead
+    );
+}
+
+/// **A running older runner with nothing special about it is removed by hand** (#10184): its
+/// container and its home volume are gone, and the pool and its runner now stay.
+#[test]
+fn an_older_runner_removed_by_hand_goes_with_its_home_and_the_pool_stays() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+
+    let came = remove_older(
+        &machine,
+        "first",
+        &ASKED,
+        &|_| Ok(0),
+        &nothing_held,
+        &unpairs,
+    )
+    .unwrap();
+
+    assert_eq!(came, OlderRemoval::Removed { left: None });
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+    assert_eq!(first_was_removed(config.path()), (true, true));
+    assert_eq!(runners::pools(&machine.config).unwrap().len(), 1);
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(
+        !log.contains(&format!(
+            "container rm --force --volumes {}",
+            "b".repeat(64)
+        )),
+        "the pool's runner now is untouched: {log}"
+    );
+}
+
+/// **It stays while anything on it was not named** (#10184): a chat that runs there, one that does
+/// not say, work the ask did not show, or work a fetch would still bring. The pool's runner now,
+/// and one not kept, are never removed this way.
+#[test]
+fn an_older_runner_stays_where_something_on_it_was_not_named() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+    let refused = |runner: &str,
+                   chats: &dyn Fn(&ToARunner) -> Result<u32, String>,
+                   left: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>| {
+        remove_older(&machine, runner, &ASKED, chats, left, &unpairs).unwrap_err()
+    };
+
+    let chat = refused("first", &|_| Ok(1), &nothing_held);
+    let silent = refused("first", &|_| Err("down".into()), &nothing_held);
+    let work = refused("first", &|_| Ok(0), &holds_a_stash);
+    let now = refused("first-fedcba98", &|_| Ok(0), &nothing_held);
+    let none = refused("nobody", &|_| Ok(0), &nothing_held);
+    let plane = std::path::Path::new("/planes/a");
+    work_owed_into(&machine, plane);
+    let owed = refused("first", &|_| Ok(0), &nothing_held);
+
+    assert!(chat.contains("1 chat"), "{chat}");
+    assert!(silent.contains("down"), "{silent}");
+    assert!(work.contains("not shown"), "{work}");
+    assert!(now.contains("not an older runner"), "{now}");
+    assert!(none.contains("not an older runner"), "{none}");
+    assert!(owed.contains("/planes/a"), "{owed}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert_eq!(first_was_removed(config.path()), (false, false));
+}
+
+/// **Work the ask named goes with it** (#10184), as Let it go in Devices lets it.
+#[test]
+fn an_older_runner_goes_with_the_work_the_ask_named() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+
+    remove_older(
+        &machine,
+        "first",
+        &Asked {
+            shown: &shown_of_a_stash(),
+            ..ASKED
+        },
+        &|_| Ok(0),
+        &holds_a_stash,
+        &unpairs,
+    )
+    .unwrap();
+
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+    assert_eq!(
+        left_by(&machine.config, "first", "first"),
+        Vec::<String>::new()
+    );
+}
+
+/// **Conversations are asked of twice** (ruled 2026-11-02): the first answer removes nothing and
+/// holds the runner for them, and discarding them removes it with its home.
+#[test]
+fn an_older_runner_that_holds_conversations_goes_only_once_they_are_discarded() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+    std::fs::write(config.path().join("conversations"), "conversations 1 1 0\n").unwrap();
+
+    let came = remove_older(
+        &machine,
+        "first",
+        &ASKED,
+        &|_| Ok(0),
+        &nothing_held,
+        &unpairs,
+    )
+    .unwrap();
+    assert_eq!(came, OlderRemoval::HoldsConversations { unread: None });
+    assert!(first(&machine).held);
+    let again = remove_older(
+        &machine,
+        "first",
+        &ASKED,
+        &|_| Ok(0),
+        &nothing_held,
+        &unpairs,
+    )
+    .unwrap();
+    assert_eq!(again, OlderRemoval::HoldsConversations { unread: None });
+    assert_eq!(first_was_removed(config.path()), (false, false));
+
+    let came = remove_older(
+        &machine,
+        "first",
+        &Asked {
+            discarding: true,
+            ..ASKED
+        },
+        &|_| panic!("a held runner is not asked"),
+        &|_| panic!("it is not asked what it holds"),
+        &unpairs,
+    )
+    .unwrap();
+
+    assert_eq!(came, OlderRemoval::Removed { left: None });
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+    assert_eq!(first_was_removed(config.path()), (true, true));
+}
+
+/// **A home that could not be read is said so, and goes only on a second answer** (#10184): it may
+/// hold conversations nobody was told of.
+#[test]
+fn an_older_runner_whose_home_could_not_be_read_goes_only_once_asked_again() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+    std::fs::write(config.path().join("conversations"), "").unwrap();
+
+    let came = remove_older(
+        &machine,
+        "first",
+        &ASKED,
+        &|_| Ok(0),
+        &nothing_held,
+        &unpairs,
+    )
+    .unwrap();
+    assert!(
+        matches!(&came, OlderRemoval::HoldsConversations { unread: Some(why) } if !why.is_empty()),
+        "{came:?}"
+    );
+    assert!(!first(&machine).held);
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+
+    remove_older(
+        &machine,
+        "first",
+        &Asked {
+            discarding: true,
+            ..ASKED
+        },
+        &|_| Ok(0),
+        &nothing_held,
+        &unpairs,
+    )
+    .unwrap();
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+}
+
+/// **A stopped one is removed only where the ask said it goes unchecked** (#10184): it is not
+/// woken, and one that stopped since it was shown running is refused.
+#[test]
+fn a_stopped_older_runner_is_removed_only_where_the_ask_said_it_is_unchecked() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_whose_runners_are_suspended(config.path());
+    a_pool_draining(&machine);
+    drained_having_stopped_at(&machine, STOPPED_AT_SECS);
+    let chats = |_: &ToARunner| panic!("a stopped runner runs no chat");
+    let left = |_: &ToARunner| panic!("a stopped runner is not asked what it holds");
+
+    let refused = remove_older(&machine, "first", &ASKED, &chats, &left, &unpairs).unwrap_err();
+    assert!(refused.contains("does not run now"), "{refused}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+
+    remove_older(
+        &machine,
+        "first",
+        &Asked {
+            unchecked: true,
+            ..ASKED
+        },
+        &chats,
+        &left,
+        &unpairs,
+    )
+    .unwrap();
+
+    assert_eq!(names(&machine), ["first-fedcba98"]);
+    assert_eq!(first_was_removed(config.path()), (true, true));
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("start "), "{log}");
+}
+
+/// **One whose state Docker does not say is never taken for stopped** (#10184): a chat may run
+/// there, so it stays whatever was answered.
+#[test]
+fn an_older_runner_docker_says_nothing_of_is_not_removed() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    assert_eq!(
+        older_standing(&machine, &first(&machine)),
+        OlderStanding::NotRead
+    );
+
+    for discarding in [false, true] {
+        let refused = remove_older(
+            &machine,
+            "first",
+            &Asked {
+                unchecked: true,
+                discarding,
+                ..ASKED
+            },
+            &|_| Ok(0),
+            &nothing_held,
+            &unpairs,
+        )
+        .unwrap_err();
+        assert!(refused.contains("did not say"), "{refused}");
+    }
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert_eq!(first_was_removed(config.path()), (false, false));
+}
+
+/// **One that holds work and conversations is not held for them** (#10184): put away, the second
+/// ask leaves the work listed, and Bring back is not offered, which would remove it unnamed.
+#[test]
+fn an_older_runner_with_work_and_conversations_keeps_both_when_the_second_ask_is_put_away() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_with_a_running_older_runner(config.path());
+    std::fs::write(config.path().join("conversations"), "conversations 1 1 0\n").unwrap();
+    let shown = shown_of_a_stash();
+    let asked = |discarding| {
+        remove_older(
+            &machine,
+            "first",
+            &Asked {
+                shown: &shown,
+                unchecked: false,
+                discarding,
+            },
+            &|_| Ok(0),
+            &holds_a_stash,
+            &unpairs,
+        )
+        .unwrap()
+    };
+
+    assert_eq!(
+        asked(false),
+        OlderRemoval::HoldsConversations { unread: None }
+    );
+    assert!(!first(&machine).held);
+    assert_eq!(left_by(&machine.config, "first", "first").len(), 1);
+    assert_eq!(first_was_removed(config.path()), (false, false));
+
+    assert_eq!(asked(true), OlderRemoval::Removed { left: None });
+    assert_eq!(names(&machine), ["first-fedcba98"]);
 }
 
 /// **A build anyone is given offers only its own release's image** (#7780): the scenario run's

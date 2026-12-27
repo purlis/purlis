@@ -678,7 +678,8 @@ opened, and says that opening it, or removing the pool, lets the runner go. Wher
 chat's conversation, it is kept, whether it runs, stopped or had its container removed outside
 purlis (#10737). Devices then offers to bring
 those conversations back to the new runner, where their chats pick up again, or to discard them,
-which asks twice. A pool of a team's
+which asks twice. The pool's **Older runners** tab in Settings lists each old runner with how it
+stands, and **Remove…** there removes any of them by hand, asking first (#10184). A pool of a team's
 own image is never moved: its row in the window says its runner is behind. A manifest of another
 version, or one from before the image was named, moves nothing.
 
