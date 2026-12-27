@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798406273403,
+  "lastUpdate": 1798409231759,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89502,6 +89502,48 @@ window.BENCHMARK_DATA = {
             "value": 101.064903,
             "unit": "ms",
             "extra": "median of 5 runs: 100.473, 101.060, 101.065, 101.377, 102.817 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c7bb4ff61076dec464eda4d0d7f2c1208e2d7c3d",
+          "message": "The listener's path filter is checked, and sign-in clean-up has direct tests (#10537, #10552) (#10566)\n\n* Sign-in clean-up is held by direct tests, and the shut-folder lock test runs on Linux alone (#10552)\n\nA folder its owner may not write cannot be renamed on macOS, so that test failed in the nightly run there. The wrap it covers runs on Linux only. A lock let go of before purlis looks in it, the command line's sign-out leaving no renewed sign-in, and both of the window's sign-outs ending the Notice each have a test now. The two sign-outs take their config home as an argument below the command, so a test can call them.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQ96N7K1PS7XG8VMG7ZZ0E\nPurlis-Persona: steward\n\n* The sign-out line's test has its runner say its version as purlis does (#10552)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQ96N7K1PS7XG8VMG7ZZ0E\nPurlis-Persona: steward\n\n* The listener check sees modules taken by path and other crates' files (#10537)\n\nA test of purlis-core takes operator/tests/app_key by its path, so the workflow compiles it, and neither the filter nor the check knew. A file embedded from another crate is held to the filter too. The sign-out line looks its profile and pool up before docker again, as it did before the split (#10552).\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARQ96N7K1PS7XG8VMG7ZZ0E\nPurlis-Persona: steward\n\n* The listener check sees the folder a build script compiles in, and the filter lists the plugin (#10537)\n\npurlis-core's build.rs writes the include_str lines for the plugin's files, so a search of the sources never met them.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MARQ96N7K1PS7XG8VMG7ZZ0E\nPurlis-Persona: steward\n\n* The listener check reads a build script's folder with a trailing slash too (#10537)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MARQ96N7K1PS7XG8VMG7ZZ0E\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T17:37:13Z",
+          "tree_id": "35203912c89e439f05acfc8fee21da4f1f429e40",
+          "url": "https://github.com/purlis/purlis/commit/c7bb4ff61076dec464eda4d0d7f2c1208e2d7c3d"
+        },
+        "date": 1798409211347,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6861860000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.669, 0.686, 0.686, 0.691, 0.714 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.729809499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.621, 16.647, 16.730, 16.820, 16.847 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5290225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.388, 101.489, 101.529, 101.928, 102.543 ms"
           }
         ]
       }
