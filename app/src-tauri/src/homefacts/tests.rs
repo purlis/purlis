@@ -29,7 +29,7 @@ fn a_home_that_takes_the_project_is_told_every_chat_and_then_only_what_changed()
         ..chat(2)
     };
     let next = said
-        .unsaid(1, &[stuck.clone()], &project, false)
+        .unsaid(1, std::slice::from_ref(&stuck), &project, false)
         .expect("a change");
     let expected = Telling {
         chats: vec![stuck],
