@@ -524,6 +524,13 @@ fn hand_back<R: Runtime>(app: &AppHandle<R>, window: &str) -> bool {
     true
 }
 
+/// **Puts a window away**: hidden, with its page and every chat still running. What the person
+/// left on until they closed the window goes off with it.
+pub fn put_away<R: Runtime>(window: &tauri::Window<R>) {
+    let _ = window.hide();
+    crate::typingtimed::window_closed(window);
+}
+
 /// The close button on a window.
 ///
 /// The main window hides, as it always has: every session is a child of this process (ADR
@@ -534,7 +541,7 @@ fn hand_back<R: Runtime>(app: &AppHandle<R>, window: &str) -> bool {
 pub fn close_requested<R: Runtime>(window: &tauri::Window<R>, api: &tauri::CloseRequestApi) {
     if window.label() == MAIN || !is_charter_window(window.label()) {
         api.prevent_close();
-        let _ = window.hide();
+        put_away(window);
         crate::measure::windows_changed(window.app_handle());
         return;
     }

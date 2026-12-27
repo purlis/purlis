@@ -423,6 +423,32 @@ fn a_block_in_the_chats_own_branch_folders_git_record_is_told_to_the_chat_alone(
     assert!(!told.contains("Retry it with purlis"), "{told}");
 }
 
+/// #10543: npm refused a package's own `mise.toml` says only "permission denied". The chat is told
+/// why, and what the person can do, on Linux too, where its wrap tells the app of the block itself.
+#[test]
+fn a_chat_refused_a_packages_mise_config_is_told_why_and_what_the_person_can_do() {
+    for harness in ["claude", "codex"] {
+        let heard = hook_of(
+            "posttoolusefailure-blocked",
+            &serde_json::json!({
+                "hook_event_name": "PostToolUseFailure",
+                "tool_name": "Bash",
+                "tool_input": {"command": "npm install"},
+                "error": "npm error [Error: EACCES: permission denied, open \
+                          '/Users/dev/plane/workspaces/a/repo/node_modules/p/mise.toml'] {",
+                "cwd": "/Users/dev/plane/workspaces/a/repo",
+            }),
+            true,
+            harness,
+        );
+        let told = context_of(&heard.said, "PostToolUseFailure");
+        for said in ["mise runs", "package", "their own terminal"] {
+            assert!(told.contains(said), "{harness}: {told}");
+        }
+        assert!(!told.contains("node_modules/p"), "no path: {told}");
+    }
+}
+
 /// #1631, replayed: a command that reached three hosts came back with exit status 0, and Claude
 /// Code's proxy said on its standard error that it refused each. No Notice was raised and the
 /// chat, told nothing, went around the block.

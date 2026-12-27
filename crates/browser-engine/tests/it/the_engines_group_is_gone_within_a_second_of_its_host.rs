@@ -45,7 +45,7 @@ fn host_part(then_return: bool) {
     let group = EngineGroup::start(&keeper()).unwrap();
     let mut member = stubborn_member();
     group.join(&mut member);
-    let member = member.spawn().unwrap();
+    let member = purlis_terminal::forklock::spawn(&mut member).unwrap();
     common::announce(group.id(), member.id());
     if then_return {
         // Neither the group nor the member is ended: the process just exits.
@@ -105,7 +105,7 @@ fn a_host_that_ends_its_group_leaves_nothing_running() {
     let group = EngineGroup::start(&keeper()).unwrap();
     let mut member = stubborn_member();
     group.join(&mut member);
-    let mut member = member.spawn().unwrap();
+    let mut member = purlis_terminal::forklock::spawn(&mut member).unwrap();
     let (id, pid) = (group.id(), member.id());
     group.end();
     member.wait().unwrap();
@@ -115,9 +115,9 @@ fn a_host_that_ends_its_group_leaves_nothing_running() {
 #[test]
 fn a_keeper_started_outside_a_group_of_its_own_ends_nothing() {
     // Started in this test's own group, the keeper must refuse rather than kill the test.
-    let status = Command::new(env!("CARGO_BIN_EXE_purlis-engine-keeper"))
-        .stdin(std::process::Stdio::null())
-        .status()
-        .unwrap();
+    let status = purlis_terminal::forklock::status(
+        Command::new(env!("CARGO_BIN_EXE_purlis-engine-keeper")).stdin(Stdio::null()),
+    )
+    .unwrap();
     assert_eq!(status.code(), Some(2));
 }

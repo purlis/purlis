@@ -64,6 +64,11 @@ thread_local! {
     /// read fails ([`purlis_same_user::volume::uuid_of`]).
     pub(crate) static TEST_NO_VOLUME_UUID: std::cell::Cell<bool> =
         const { std::cell::Cell::new(false) };
+    /// The UUID a test on this thread reads for a volume that has none of its own: the temporary
+    /// folder's, where it is on an overlay (a container), a tmpfs or a btrfs subvolume (#10598).
+    /// A volume that has one is still read as it is.
+    pub(crate) static TEST_VOLUME_UUID_WHERE_NONE: std::cell::Cell<Option<&'static str>> =
+        const { std::cell::Cell::new(None) };
 }
 
 /// **A config home of the test's own**, for as long as this value lives (#3507): for a test that
@@ -209,6 +214,11 @@ fn volume_of(folder: &Path, dev: u64) -> Option<String> {
     #[cfg(test)]
     if TEST_NO_VOLUME_UUID.with(std::cell::Cell::get) {
         return None;
+    }
+    #[cfg(test)]
+    if let Some(where_none) = TEST_VOLUME_UUID_WHERE_NONE.with(std::cell::Cell::get) {
+        return purlis_same_user::volume::uuid_of(folder, dev)
+            .or_else(|| Some(where_none.to_owned()));
     }
     purlis_same_user::volume::uuid_of(folder, dev)
 }

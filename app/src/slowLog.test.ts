@@ -148,6 +148,31 @@ describe("a stall", () => {
     ]);
   });
 
+  it("is watched for without a new tally for each frame", () => {
+    const window = frames();
+    window.at(1_000);
+    let made = 0;
+    vi.stubGlobal(
+      "Map",
+      class<K, V> extends Map<K, V> {
+        constructor() {
+          super();
+          made += 1;
+        }
+      },
+    );
+    try {
+      new Map();
+      expect(made).toBe(1);
+      window.at(1_016);
+      window.at(1_033);
+      expect(made).toBe(1);
+    } finally {
+      vi.unstubAllGlobals();
+      window.stop();
+    }
+  });
+
   it("is not a frame that came within 200 ms", () => {
     const window = frames();
     window.at(1_000);

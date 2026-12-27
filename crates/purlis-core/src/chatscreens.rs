@@ -138,24 +138,12 @@ fn locked(root: &Path) -> std::io::Result<Option<crate::filelock::Held>> {
     let taken = crate::filelock::lock_within(file, LOCK_WAIT, "the kept task screens");
     match taken {
         Ok(held) => Ok(Some(held)),
-        Err(why) if cannot_flock(&why) => {
+        Err(why) if crate::filelock::cannot_flock(&why) => {
             tracing::debug!("purlis: the kept task screens are written unlocked here ({why})");
             Ok(None)
         }
         Err(why) => Err(why),
     }
-}
-
-/// Whether `why` is a filesystem that has no `flock`, rather than a holder or a failure.
-fn cannot_flock(why: &std::io::Error) -> bool {
-    if why.kind() == std::io::ErrorKind::Unsupported {
-        return true;
-    }
-    #[cfg(unix)]
-    if let Some(code) = why.raw_os_error() {
-        return [libc::ENOLCK, libc::EOPNOTSUPP, libc::ENOTSUP].contains(&code);
-    }
-    false
 }
 
 /// A filesystem that cannot `flock`, for the tests: the store's lock is refused as such a
