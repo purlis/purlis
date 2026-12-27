@@ -568,6 +568,7 @@ fn new_item(item: &str) -> Map<String, Value> {
     let mut doc = Map::new();
     doc.insert("title".into(), Value::String(item.to_owned()));
     doc.insert("category".into(), Value::String(CATEGORY.into()));
+    doc.insert("tags".into(), Value::Array(Vec::new()));
     doc
 }
 
