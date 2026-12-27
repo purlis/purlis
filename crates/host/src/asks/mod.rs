@@ -232,8 +232,8 @@ pub(crate) struct By {
     pub(crate) scope: Scope,
     /// The phone's device id, as the keys its link proved name it.
     pub(crate) phone: Option<String>,
-    /// Whether the phone's signing key signed this very answer, which needs its unlock.
-    pub(crate) unlocked: bool,
+    /// The phone's key that signed this very answer, which needs its unlock: none where none did.
+    pub(crate) signed_by: Option<String>,
     /// Whether it came sooner after the ask was sent to that phone than a person reads one.
     pub(crate) too_soon: bool,
 }
@@ -244,9 +244,14 @@ impl By {
         Self {
             scope,
             phone: None,
-            unlocked: false,
+            signed_by: None,
             too_soon: false,
         }
+    }
+
+    /// Whether the person unlocked their phone for this.
+    pub(crate) fn unlocked(&self) -> bool {
+        self.signed_by.is_some()
     }
 
     /// What it is named by in a kept outcome, and to whoever is told who answered: its scope's
@@ -618,7 +623,7 @@ impl Book {
         if choice.allows && by.too_soon {
             return refused("this ask had only just been shown. Read it, then allow it again");
         }
-        if choice.allows && scope == Scope::Phone && !by.unlocked {
+        if choice.allows && scope == Scope::Phone && !by.unlocked() {
             return refused("a phone allows an ask only with its own unlock");
         }
         held.answering = Some(Answering {

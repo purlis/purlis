@@ -15,8 +15,9 @@ use purlis_session_protocol::phones::StartForAPhone;
 use purlis_session_protocol::session::Pushed;
 
 use super::of_phones::a_message_that_fits;
-use super::{Hosting, State, no_longer_paired};
+use super::{Hosting, State};
 use crate::PhoneEvent;
+use crate::asks::By;
 
 /// How long a window has to start a chat for a phone: longer than for a message, since a start
 /// may make a sandbox and wait for a pool's runner. One that ends later is still kept as the
@@ -293,7 +294,7 @@ impl Hosting {
     /// does it once for each `action`, whatever came of it.
     pub(super) async fn started_by_a_phone(
         &self,
-        device: &str,
+        by: &By,
         action: &str,
         project: &str,
         words: &str,
@@ -307,7 +308,8 @@ impl Hosting {
         if self.is_stopped() {
             return refused(STOPPED_HERE);
         }
-        let handed = self.while_paired(device, || {
+        let device = by.phone.as_deref().unwrap_or_default();
+        let handed = self.while_signed(by, || {
             let mut state = self.state();
             let state = &mut *state;
             if state.phone_reads.summary_of(project).is_none() {
@@ -344,9 +346,8 @@ impl Hosting {
             Err(refused(NO_WINDOW_TO_START))
         });
         let (question, mut ended) = match handed {
-            None => return no_longer_paired(),
-            Some(Err(outcome)) => return outcome,
-            Some(Ok(ended)) => ended,
+            Err(outcome) | Ok(Err(outcome)) => return outcome,
+            Ok(Ok(ended)) => ended,
         };
         if let Ok(said) = tokio::time::timeout(self.start_for_a_phone_within(), &mut ended).await {
             // Its window's link ended: it may have started it.

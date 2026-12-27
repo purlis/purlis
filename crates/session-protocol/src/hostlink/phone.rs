@@ -27,7 +27,10 @@ use super::{Heard, Identity, LinkRefused, Liveness, Pinned, PublicKey, Zeroizing
 use crate::version::{self, Speaks, Version};
 
 /// The version of a phone's link, apart from the runner link's ([`super::VERSION`]).
-pub const VERSION: Version = Version { major: 1, minor: 0 };
+///
+/// 1.1 has a home read, as a phone pairs, what kind of key it brings to approve with and which phone
+/// it was (ADR 0136 as amended 2026-12-26). The handshake is 1.0's.
+pub const VERSION: Version = Version { major: 1, minor: 1 };
 
 /// What every message of its hello opens with.
 pub const MAGIC: &[u8; 8] = b"\x89PPL\r\n\x1a\n";

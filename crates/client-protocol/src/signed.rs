@@ -5,7 +5,9 @@
 //!
 //! A phone has two P-256 keys in its secure hardware. Its **device key** signs a link's handshake,
 //! with no unlock, so a link needs the phone itself. Its **signing key** signs only after the
-//! phone's unlock, so an action it signed was made by the person holding the phone.
+//! phone's unlock, so an action it signed was made by the person holding the phone. The
+//! **approval key** is a signing key that works only with the phone's Face ID or Touch ID (ADR
+//! 0136 as amended 2026-12-26).
 //!
 //! **The bytes are canonical**: a fixed label, then each field with its length before it, in an
 //! order written here. Two different actions never give the same bytes, and an action signed for
@@ -13,6 +15,7 @@
 
 use p256::ecdsa::signature::Verifier as _;
 use p256::ecdsa::{Signature, VerifyingKey};
+use sha2::{Digest as _, Sha256};
 
 use crate::{Act, Doing, Mark};
 
@@ -25,6 +28,12 @@ const LINK: &str = "purlis phone link 1";
 /// What the bytes of a pairing open with, for each of the two keys that sign them.
 const PAIRING_DEVICE: &str = "purlis pairing device key 1";
 const PAIRING_SIGNING: &str = "purlis pairing signing key 1";
+
+/// What the bytes open with that a new approval key signs of itself.
+const APPROVAL_KEY: &str = "purlis approval key 1";
+
+/// What the bytes open with that a phone's old device key signs as it pairs again.
+const REPLACES: &str = "purlis pairing replaces 1";
 
 /// A public key of a phone's, as its record keeps it: P-256, checked to be a point on the curve.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -46,6 +55,32 @@ impl PhoneKey {
     pub fn signed(&self, bytes: &[u8], der: &[u8]) -> bool {
         Signature::from_der(der).is_ok_and(|signature| self.0.verify(bytes, &signature).is_ok())
     }
+}
+
+/// **What `key` is named by** where no key is said: the SHA-256 of its compressed SEC1 form, in
+/// lowercase hex.
+pub fn key_name(key: &PhoneKey) -> String {
+    Sha256::digest(key.written())
+        .iter()
+        .map(|byte| format!("{byte:02x}"))
+        .collect()
+}
+
+/// **What a new approval key signs of itself**, as the phone `device` gives it to the home `home`
+/// in the action `action`: that the phone holds `key`, and that its unlock works with it.
+pub fn approval_key_bytes(home: &str, device: &str, action: &str, key: &PhoneKey) -> Vec<u8> {
+    Fields::of(APPROVAL_KEY)
+        .text(home)
+        .text(device)
+        .text(action)
+        .bytes(&key.written())
+        .done()
+}
+
+/// What the old device key of the phone `device` signs as that phone pairs again, on a handshake
+/// whose hash is `hash`.
+pub fn replaces_bytes(hash: &[u8], device: &str) -> Vec<u8> {
+    Fields::of(REPLACES).bytes(hash).text(device).done()
 }
 
 /// What a phone's device key signs on a link whose handshake hash is `hash`.
@@ -119,6 +154,10 @@ pub fn bytes(home: &str, act: &Act) -> Vec<u8> {
             }
         }
         Doing::RemoveThisPhone {} => fields,
+        Doing::UseApprovalKey { key, unlock, proof } => {
+            fields.text(key).text(unlock.word()).text(proof)
+        }
+        Doing::ApprovalKeyGone { key } => fields.text(key),
     }
     .done()
 }
