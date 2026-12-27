@@ -13,7 +13,7 @@ function fire(el: Element, kind: string) {
     button: 0,
     buttons: kind.endsWith("down") ? 1 : 0,
     detail: 1,
-    view: window,
+    ...(JSDOM ? {} : { view: window }),
   };
   el.dispatchEvent(
     kind.startsWith("pointer")
@@ -34,7 +34,12 @@ export async function moveTo(x: number, y: number, ms = 350) {
   }
 }
 
+/** jsdom lays nothing out: every element is taken as seen, and nothing is found by a point. */
+const JSDOM = navigator.userAgent.includes("jsdom");
+if (JSDOM) document.elementFromPoint = () => null;
+
 const seen = (el: Element) => {
+  if (JSDOM) return el.closest("[hidden],[inert]") === null;
   const box = el.getBoundingClientRect();
   return box.width > 0 && box.height > 0;
 };

@@ -7,6 +7,8 @@ import { MARK } from "./markers";
 
 const ROOT = `/home/dev/${MARK.project}`;
 export const asked: string[] = [];
+/** Why the next act that makes something is refused, once; and which command that was. */
+export const refuse: { next?: string; by?: string } = {};
 const listening = new Map<string, number[]>();
 const run = (id: number, payload: unknown) =>
   (window as any).__TAURI_INTERNALS__.runCallback(id, payload);
@@ -80,6 +82,15 @@ export function core({ scene, chats: count }: { scene: "setup" | "project"; chat
       plane,
       outcome: { kind: "ready", back: chats.length, wanted: chats.length },
     });
+  const file = (which: string) => ({
+    which,
+    file: which === "shared" ? "charter.toml" : "charter.local.toml",
+    exists: which === "shared",
+    text: "",
+    refusals: [],
+    parsed: true,
+    fields: [],
+  });
   const theme = { theme: DEFAULT_THEME, complaints: [], follows_system: false };
   const answers: Record<string, (given: Record<string, any>) => unknown> = {
     plane_at_launch: () => ({ plane: null, from: null, why: null }),
@@ -211,6 +222,22 @@ export function core({ scene, chats: count }: { scene: "setup" | "project"; chat
         older: 0,
       };
     },
+    create_project: () => {
+      opened = true;
+      return { opened: { plane: ROOT, ask: null }, asks_forge: null, protection_said: null };
+    },
+    plane_readiness: () => ({ state: "notChecked", why: "No forge." }),
+    project_settings: () => ({ shared: file("shared"), local: file("local") }),
+    workspace_settings: (given) => ({
+      workspace: given.workspace,
+      file: `workspaces/${given.workspace}/workspace.json`,
+      exists: true,
+      text: "{}\n",
+      refusals: [],
+      parsed: true,
+      fields: [],
+      live: false,
+    }),
     vault_open: () => ({
       name: MARK.vault,
       provider: "keyring",
@@ -275,6 +302,12 @@ export function core({ scene, chats: count }: { scene: "setup" | "project"; chat
       const left = (listening.get(given.event) ?? []).filter((one) => one !== given.eventId);
       listening.set(given.event, left);
       return null;
+    }
+    if (refuse.next !== undefined && /^(start_chat|make_|create_|new_|open_repo|open_local)/.test(cmd)) {
+      const why = refuse.next;
+      refuse.next = undefined;
+      refuse.by = cmd;
+      throw why;
     }
     return answers[cmd]?.(given) ?? null;
   });
