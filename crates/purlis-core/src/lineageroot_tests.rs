@@ -222,7 +222,7 @@ fn a_record_purlis_would_not_draw_says_nothing_of_who_asked() {
     let open = [mine(TOP), dispatched(LAST, None)];
     assert_eq!(read(&root, &open, LAST).as_deref(), Some(TOP));
     rewritten(&root, &one, |record| {
-        record["asker"]["chat"]["name"] = "a\u{7}chat".into();
+        record["asker"]["name"] = "a\u{7}chat".into();
     });
     assert!(!dispatchrecord::sound(
         &dispatchrecord::read(&root, &one).expect("it reads")
@@ -236,10 +236,7 @@ fn a_dispatch_whose_asker_has_no_id_leaves_who_asked_in_doubt() {
     asked(&root, TOP, LAST, "steward", Mode::Task);
     let other = asked(&root, OTHER, LAST, "steward", Mode::Task);
     rewritten(&root, &other, |record| {
-        record["asker"]["chat"]
-            .as_object_mut()
-            .unwrap()
-            .remove("id");
+        record["asker"].as_object_mut().unwrap().remove("id");
     });
     let read_back = dispatchrecord::read(&root, &other).expect("it reads");
     assert_eq!(read_back.asker.chat.id, None);
