@@ -2240,7 +2240,7 @@ pub struct Limits {
     pub reason_names_at_most: usize,
     /// How many deleting children run at once (A4.1, R-142, design §3.5 *Deletion* 2).
     pub deleters: usize,
-    /// How many run at once where the entries' disk is under [`Limits::floor`] (R-142).
+    /// How many run at once where the entries' disk is under its [`DiskLimits::floor`] (R-142).
     pub deleters_at_floor: usize,
     /// How long a mark whose lock another held waits before its child is started again, on
     /// T1's clock; doubled at each lock held again (A4.1, D28.34).
