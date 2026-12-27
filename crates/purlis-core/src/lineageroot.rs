@@ -77,7 +77,6 @@ impl<'a> Kept<'a> {
     /// chat resumed or reopened before roots were carried gave what it dispatched its own id.
     fn standing(&self, root: &str) -> Option<String> {
         match self.chat(root) {
-            Some(chat) if chat.from.is_some() => None,
             Some(chat) => chat.lineage_root().map(str::to_owned),
             None => Some(root.to_owned()),
         }
@@ -102,8 +101,10 @@ impl<'a> Kept<'a> {
             .iter()
             .filter(|record| record.worker.chat.id.as_deref() == Some(id))
         {
-            let by = record.asker.chat.id.as_deref()?;
-            if !crate::dispatchrecord::sound(record) || asker.is_some_and(|other| other != by) {
+            let Some(by) = record.asker.chat.id.as_deref() else {
+                continue;
+            };
+            if asker.is_some_and(|other| other != by) {
                 return None;
             }
             asker = Some(by);
