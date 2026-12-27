@@ -16,6 +16,8 @@ export type Vocab = {
   icons: ReadonlySet<string>;
   /** How many labels the compiler issued: an id is an integer under this. */
   labels: number;
+  /** The other way to show a word, to compare: text that IS one of these exact strings. */
+  strings?: ReadonlySet<string>;
 };
 
 const TAGS = new Set(
@@ -28,7 +30,7 @@ const TAGS = new Set(
 /** Nothing under these is kept, and nothing of theirs but a size. */
 export const LEFT_OUT = [
   "canvas", "img", "picture", "video", "audio", "iframe", "object", "embed", "svg:not(.lucide)",
-  ".xterm", ".pane-terminal", ".cm-editor", "[contenteditable]",
+  ".xterm", ".cm-editor", "[contenteditable]",
 ].join(",");
 const EMPTY_TAGS = new Set(
   "canvas img picture video audio iframe object embed style link meta title script template svg".split(" "),
@@ -75,6 +77,10 @@ export function hider(vocab: Vocab) {
   const tabs = new Set<number>();
   /** Ids of the nodes under a style, a title and so on: their text is dropped, not blocked. */
   const lastInput = new Map<number, number>();
+  const shown = (text: unknown): string =>
+    typeof text === "string" && vocab.strings?.has(text.trim()) === true
+      ? text.trim()
+      : block(text);
 
   const style = (text: string): string =>
     text
@@ -182,7 +188,7 @@ export function hider(vocab: Vocab) {
       }
       case 3:
         kept.add(id);
-        return { type: 3, textContent: bare ? "" : block(given.textContent), ...base };
+        return { type: 3, textContent: bare ? "" : shown(given.textContent), ...base };
       default:
         // A comment and CDATA hold their place, since a later change may name them as a sibling.
         kept.add(id);
@@ -216,7 +222,7 @@ export function hider(vocab: Vocab) {
         }
         const texts = (data.texts ?? [])
           .filter((one: N) => kept.has(one.id))
-          .map((one: N) => ({ id: num(one.id), value: block(one.value) }));
+          .map((one: N) => ({ id: num(one.id), value: shown(one.value) }));
         const changed = (data.attributes ?? [])
           .filter((one: N) => kept.has(one.id))
           .map((one: N) => ({ id: num(one.id), attributes: attributes(num(one.id), one.attributes) }))

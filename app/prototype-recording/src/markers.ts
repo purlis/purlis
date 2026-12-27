@@ -43,4 +43,8 @@ export const MARK = {
   grid: "ZQGRID4826",
   toast: "ZQTOST5067",
   meta: "ZQMETA8295",
+  vault: "ZQVALT3061",
+  secretKey: "ZQSKEY7418",
+  secretValue: "ZQSVAL9250",
+  diffLine: "ZQDLIN4633",
 } as const;

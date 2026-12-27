@@ -73,9 +73,12 @@ export function plant(): HTMLElement {
     el("div", { contenteditable: "true" }, M.typed),
   );
   document.body.append(box);
-  const sheet = new CSSStyleSheet();
-  sheet.replaceSync(`.y::before{content:"${M.cssRule}"}`);
-  document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  // jsdom has no adopted stylesheets.
+  if ("adoptedStyleSheets" in document) {
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(`.y::before{content:"${M.cssRule}"}`);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+  }
   style.sheet?.insertRule(`.z::after{content:"${M.cssRule}"}`);
   document.title = M.docTitle;
   document.head.append(
