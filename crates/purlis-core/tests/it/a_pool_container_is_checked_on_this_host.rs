@@ -18,7 +18,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use purlis_core::dockerpool::{self, ContainerId, Image, Made, Runner, User};
+use purlis_core::dockerpool::{self, ContainerId, Image, ImageRemoval, Made, Runner, User};
 
 /// What a host's `docker` answered `args` with: its status, what it printed and what it said.
 struct Answered {
@@ -311,8 +311,6 @@ fn a_container_made_the_pools_way_passes_the_check_here_and_a_loosened_one_does_
 /// its own.
 #[test]
 fn an_image_is_removed_here_only_once_no_container_is_of_it() {
-    use purlis_core::dockerpool::ImageRemoval;
-
     purlis_core::unsteered!();
     let Ok(base) = std::env::var("DOCKER_POOL_MEASURE_IMAGE") else {
         return;
