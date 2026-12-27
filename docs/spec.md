@@ -514,7 +514,8 @@ dispatch` by each spelling it has (`--name`, `--to`, `--profile` first, and `rep
 36. **A phone is a second client of purlis.** On an iPhone on the same private network as the
     computer, the person sees what waits on them, answers it, reads the result and the diff, sends
     a message, and stops or starts a chat. A project has one **home**, and every client attaches to
-    it. The spec is [`docs/phone-inbox.md`](phone-inbox.md). **ADR 0134.**
+    it. The spec is [`docs/phone-inbox.md`](phone-inbox.md). **ADR 0134.** A home on a server is
+    planned, not built: [`docs/server-home.md`](server-home.md), **ADR 0143.**
 
 ## Limits (acceptance)
 

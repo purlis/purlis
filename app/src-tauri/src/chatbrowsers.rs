@@ -4463,8 +4463,9 @@ fn reaches_said(address: &str, form: Option<&str>) -> String {
     }
 }
 
-/// The event the window hears a chat's browsers ended on, because the person narrowed its
-/// reach.
+/// The event the window hears a note for an open chat's tab on: that its browsers ended because the
+/// person narrowed its reach, which it is named for, or that a sign-in left it on an older runner of
+/// its pool (#10687).
 pub const ENDED: &str = "chat-browsers-ended";
 
 /// What a chat's tab says once its browsers ended because the person narrowed its reach.

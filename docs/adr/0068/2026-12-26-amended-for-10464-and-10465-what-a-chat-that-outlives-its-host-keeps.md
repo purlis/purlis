@@ -3,8 +3,8 @@
 The amendment for #10269 left a taken-back chat without `purlis secret exec` and without its forge
 route (its item 9), and this gives it both. It also settles what that work left open: whether what
 is kept can be changed (#10495), how such a chat's end is told (#10514), and what a host started by
-hand says (#10452). Each item is **decided in implementation, to be confirmed** (D-10464-1 to
-D-10464-9). The rest of the amendment for #10269 stands.
+hand says (#10452). Each item is **decided in implementation, confirmed by the person on
+2026-12-27** (D-10464-1 to D-10464-9). The rest of the amendment for #10269 stands.
 
 1. **A chat taken back runs its secrets' tools again.** The host keeps what it composed the chat
    with, its persona, folder, harness and compiled sandbox, beside the rest it keeps in memory. It

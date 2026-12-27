@@ -510,6 +510,16 @@ pub fn make_own(service: &str, account: &str, value: &str) -> Result<Held, Vault
     }
 }
 
+/// **An item this program is known to own, changed in its place** (#10390): it holds `value` from now
+/// on, with no moment where it is not there and no other item can take its place. Only for one this
+/// process made ([`make_own`]) or proved its own ([`owned_here`]), as the item keeps the access it had.
+pub fn change_own(service: &str, account: &str, value: &str) -> Result<(), VaultError> {
+    if crate::fence::FENCED {
+        return Err(fenced(service));
+    }
+    super::keyring::set_here(service, account, value)
+}
+
 /// **Whether this program owns the item** (the re-review of #6992, S4): it is deleted, which the
 /// Keychain lets only the item's owner do, and made again with `value`. `false` where another
 /// program owns it, where it was gone by the delete, or where another item took its place before
@@ -531,7 +541,7 @@ pub fn owned_here(service: &str, account: &str, value: &str) -> Result<bool, Not
 }
 
 /// Whether the keyring tells one program's item from another's: only macOS's Keychain does.
-const OWNERS_MATTER: bool = cfg!(target_os = "macos");
+pub(super) const OWNERS_MATTER: bool = cfg!(target_os = "macos");
 
 /// [`owned_here`] where `owners_matter` says whether ownership means anything.
 fn owned_where(

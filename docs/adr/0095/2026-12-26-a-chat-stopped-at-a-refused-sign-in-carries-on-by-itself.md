@@ -1,7 +1,7 @@
 # Amended 2026-12-26: a chat stopped at a refused sign-in carries on by itself
 
-**Built by #10472.** Items 1 to 4 are *decided in implementation, to be confirmed* (D-10472-1 to
-D-10472-4).
+**Built by #10472.** Items 1 to 4 are *decided in implementation, confirmed by the person on
+2026-12-27* (D-10472-1 to D-10472-4).
 
 **Why.** When a profile's sign-in on a pool's runner can no longer be renewed, every chat there on
 that profile stops, and signing the profile in again from the window left each of them stopped:

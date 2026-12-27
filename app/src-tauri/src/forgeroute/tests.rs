@@ -552,6 +552,7 @@ impl Scene {
                 pin,
                 merges,
                 protection,
+                lookup: forge_lookup(),
             },
         );
         Self {

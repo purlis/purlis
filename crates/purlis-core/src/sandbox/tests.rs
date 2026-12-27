@@ -750,6 +750,13 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #10390: what the app remembers of the values it read masks what a phone is shown. Held from
+/// every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
+    every_harness_denies_reading_and_writing(crate::secrets::seen::root);
+}
+
 /// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
 /// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
 /// would learn what other chats asked for. Held from every chat, reading and writing, in every
@@ -2550,6 +2557,13 @@ fn each_preset_has_the_name_settings_shows_it_by() {
     );
 }
 
+/// mise fetches Node there (the steward's ruling of 2026-12-27, #10543).
+#[test]
+fn package_registries_reach_the_host_node_is_downloaded_from() {
+    assert!(hosts_of(&[Preset::Toolchains], None).contains(&"nodejs.org".to_owned()));
+    assert!(!hosts_of(&[Preset::Forge], None).contains(&"nodejs.org".to_owned()));
+}
+
 #[test]
 fn settings_counts_the_hosts_a_chat_is_granted_besides_its_presets() {
     let host = |written: &str| hosts::Host::parse(written).expect("a host");
@@ -3433,6 +3447,185 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
             crate::sandboxblock::is_planted(Path::new(path)),
             "{path} is later code"
         );
+    }
+}
+
+/// The names themselves, written out here a second time, so that one taken out of [`MISE_CONFIGS`]
+/// is seen: every other test reads that list.
+#[test]
+fn no_name_mise_reads_its_config_under_is_left_out() {
+    for name in [
+        ".tool-versions",
+        "mise.toml",
+        "mise.*.toml",
+        ".mise.toml",
+        ".mise.*.toml",
+        ".mise",
+        "mise",
+        "mise/config.toml",
+        "mise/config.*.toml",
+        "mise/conf.d",
+        "mise/miserc.toml",
+        "mise/tasks",
+        "mise-tasks",
+        ".mise-tasks",
+        ".config/mise",
+        ".config/mise.toml",
+        ".config/mise.*.toml",
+        ".config/miserc.toml",
+        "miserc.toml",
+        ".miserc.toml",
+        ".miserc.*.toml",
+        ".rtx.toml",
+        ".rtx.*.toml",
+    ] {
+        assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
+    }
+}
+
+/// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
+/// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
+#[test]
+fn the_files_that_declare_a_projects_tools_are_later_code() {
+    let named = |config: &str| format!("web/{}", config.replace('*', "production"));
+    for config in MISE_CONFIGS {
+        assert!(
+            PLANTED
+                .iter()
+                .any(|planted| planted.path == config && planted.reach == Reach::AndBelow),
+            "{config} is not held"
+        );
+        let path = named(config);
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(&path)),
+            "{path}"
+        );
+        // A package may ship one, and it is held in a `node_modules` all the same: mise reads each
+        // it finds going up from there.
+        let path = format!("/p/web/node_modules/x/{path}");
+        // But a folder only called `mise` is no proof that no chat writes in it.
+        assert_eq!(
+            crate::sandboxblock::is_held_by_name(StdPath::new("/p"), StdPath::new(&path), true),
+            config != MISE_FOLDER,
+            "{path}"
+        );
+        // As the wrap holds it: its rules are the kernel's, whatever case a name is in.
+        let rules = seatbelt::planted_rules_but(StdPath::new("/p"), &[], true).expect("rules");
+        let profile = purlis_linux_sandbox::profile::Profile::parse(&format!(
+            "(version 1)\n(allow default)\n{}\n",
+            rules.join("\n")
+        ))
+        .expect("the Linux wrap reads it");
+        let makes = |path: &str| {
+            profile.allows(&purlis_linux_sandbox::profile::Op::File {
+                what: purlis_linux_sandbox::profile::FileOp::Create,
+                path: StdPath::new(path),
+                kind: purlis_linux_sandbox::profile::Kind::Regular,
+            })
+        };
+        assert!(!makes(&path), "{path}");
+        assert!(makes("/p/web/node_modules/x/.vscode/tasks.json"));
+        assert!(makes("/p/web/node_modules/x/mise.md"));
+    }
+    for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+    for path in [
+        "docs/mise.md",
+        "promise.toml",
+        // mise's own folders, and purlis's for what it installs, are no project's `mise/`.
+        "/d/cache-homes/k/mise/full/wide/data/x",
+        "/nonexistent-home/.local/share/mise/installs/node/24/bin/node",
+        "/nonexistent-home/.local/state/mise/tracked-configs/x",
+        "/nonexistent-home/.cache/mise/node/versions",
+        "/Users/op/Library/Caches/mise/node/versions",
+    ] {
+        assert!(
+            !crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+}
+
+/// #10543: each name mise's documentation lists, written out as a file or folder a chat would make,
+/// is refused to a wrapped chat in its project, whether it is written there or moved into place.
+/// Files that only pick another tool's version stay a chat's to write.
+#[test]
+fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..mac_with(&[])
+        };
+        for harness in [Harness::Opencode, Harness::Codex] {
+            let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+            let profile = Profile::parse(&text).expect("the wrap reads it");
+            // A move into place is judged as making the entry it is moved to.
+            let makes = |path: &str, kind: Kind| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &StdPath::new(PROJECT).join("web").join(path),
+                    kind,
+                })
+            };
+            for file in [
+                ".tool-versions",
+                "mise.toml",
+                "mise.local.toml",
+                "mise.production.toml",
+                ".mise.toml",
+                ".mise.local.toml",
+                ".mise.production.toml",
+                "mise/config.toml",
+                "mise/conf.d/node.toml",
+                "mise/tasks/build",
+                "mise-tasks/build",
+                ".mise-tasks/build",
+                ".config/mise-tasks/build",
+                ".mise/config.toml",
+                ".mise/conf.d/node.toml",
+                ".mise/tasks/build",
+                ".config/mise.toml",
+                ".config/mise/mise.toml",
+                ".config/mise/config.toml",
+                ".config/mise/conf.d/node.toml",
+                ".config/miserc.toml",
+                ".miserc.toml",
+                // Filled under another name, a folder would bring these to `.config`.
+                "aside/mise.toml",
+                "aside/miserc.toml",
+                "aside/mise/config.toml",
+            ] {
+                assert!(!makes(file, Kind::Regular), "{os:?} {harness:?}: {file}");
+            }
+            for folder in [
+                "mise",
+                ".mise",
+                "mise-tasks",
+                ".mise-tasks",
+                ".config/mise",
+                "aside/mise",
+            ] {
+                assert!(
+                    !makes(folder, Kind::Directory),
+                    "{os:?} {harness:?}: {folder}"
+                );
+            }
+            for free in [
+                ".nvmrc",
+                ".node-version",
+                ".python-version",
+                "docs/mise.md",
+                "mise-notes/a.toml",
+            ] {
+                assert!(makes(free, Kind::Regular), "{os:?} {harness:?}: {free}");
+            }
+            assert!(makes(".config", Kind::Directory), "{os:?} {harness:?}");
+        }
     }
 }
 

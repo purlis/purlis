@@ -3043,6 +3043,20 @@ impl HostLink {
         self.client.version()
     }
 
+    /// The build the host says it is (#10478): none from one older than saying it.
+    pub(crate) fn build(&self) -> Option<&purlis_session_protocol::version::Build> {
+        self.client.build()
+    }
+
+    /// **Asks the host to make way for one of this window's build** (`stand_down`, 1.128, #10478):
+    /// whether it does, or why not. A link that ended before the answer came is a host that went.
+    pub(crate) async fn stand_down(&self) -> Result<(), String> {
+        match self.client.stand_down().await {
+            Ok(()) | Err(session::CallError::Closed(_)) => Ok(()),
+            Err(why) => Err(why.to_string()),
+        }
+    }
+
     /// The runner this link reached, by its name in its pool (1.48, #3417): none on a link to this
     /// machine's host, or from a host that names none.
     pub(crate) fn reached_runner(&self) -> Option<&str> {
