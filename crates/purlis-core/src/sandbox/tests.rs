@@ -3531,9 +3531,9 @@ fn the_files_that_declare_a_projects_tools_are_later_code() {
         "promise.toml",
         // mise's own folders, and purlis's for what it installs, are no project's `mise/`.
         "/d/cache-homes/k/mise/full/wide/data/x",
-        "/home/op/.local/share/mise/installs/node/24/bin/node",
-        "/home/op/.local/state/mise/tracked-configs/x",
-        "/home/op/.cache/mise/node/versions",
+        "/nonexistent-home/.local/share/mise/installs/node/24/bin/node",
+        "/nonexistent-home/.local/state/mise/tracked-configs/x",
+        "/nonexistent-home/.cache/mise/node/versions",
         "/Users/op/Library/Caches/mise/node/versions",
     ] {
         assert!(
