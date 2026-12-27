@@ -237,6 +237,12 @@ every shard's report: it fails when any shard failed or never reported, or when 
 in a cell more than once or not at all, checks the baselines below, and keeps the one
 `story-baselines` artifact a pull request takes.
 
+**A shard that hangs is ended, and says so** (#10558). A page that stops answering takes its
+story's own time limit with it, so the reporter ends a run in which nothing has finished for 5
+minutes: its report names the story files and cells not done, and the process exits 75, not a
+failed story's 1. A shard whose job was cancelled or ran out of time writes no report. The check
+fails for both, and says that a shard stopped, never that a story failed.
+
 **A baseline is drawn only by a pull request's `stories` run, and taken only on request.** To
 add or change one:
 
