@@ -4437,6 +4437,29 @@ fn conversations_run_on(
     )
 }
 
+/// How many files a run found, left, and only saw.
+#[cfg(unix)]
+fn counts(said: &Option<Conversations>) -> Option<(u32, u32, u32)> {
+    said.as_ref().map(|said| (said.found, said.left, said.seen))
+}
+
+/// What [`conversations_run`] says of each conversation it left: its id, its profile and why.
+#[cfg(unix)]
+fn left_in_a_run(
+    from: &std::path::Path,
+    to: Option<&std::path::Path>,
+) -> Vec<(Option<String>, Option<String>, NotCopied)> {
+    let (said, errors) = conversations_run(from, to);
+    let mut left: Vec<_> = said
+        .expect(&errors)
+        .which
+        .into_iter()
+        .map(|one| (one.id, one.profile, one.why))
+        .collect();
+    left.sort();
+    left
+}
+
 /// Writes `text` at `rel` under `home`, its folders made.
 #[cfg(unix)]
 fn put(home: &std::path::Path, rel: &str, text: &str) {
@@ -4464,12 +4487,8 @@ fn a_home_says_how_many_conversations_it_holds() {
         "{}",
     );
     assert_eq!(
-        conversations_run(home.path(), None).0,
-        Some(Conversations {
-            found: 0,
-            left: 0,
-            seen: 0
-        })
+        counts(&conversations_run(home.path(), None).0),
+        Some((0, 0, 0))
     );
 
     for rel in [
@@ -4481,12 +4500,8 @@ fn a_home_says_how_many_conversations_it_holds() {
     }
 
     assert_eq!(
-        conversations_run(home.path(), None).0,
-        Some(Conversations {
-            found: 3,
-            left: 3,
-            seen: 1
-        })
+        counts(&conversations_run(home.path(), None).0),
+        Some((3, 3, 1))
     );
 }
 
@@ -4511,12 +4526,8 @@ fn a_link_in_a_home_is_no_conversation() {
     .unwrap();
 
     assert_eq!(
-        conversations_run(home.path(), None).0,
-        Some(Conversations {
-            found: 0,
-            left: 0,
-            seen: 0
-        })
+        counts(&conversations_run(home.path(), None).0),
+        Some((0, 0, 0))
     );
 }
 
@@ -4542,15 +4553,7 @@ fn bringing_back_puts_each_conversation_at_its_place_in_the_new_home() {
 
     let (said, errors) = conversations_run(from.path(), Some(to.path()));
 
-    assert_eq!(
-        said,
-        Some(Conversations {
-            found: 3,
-            left: 1,
-            seen: 1
-        }),
-        "{errors}"
-    );
+    assert_eq!(counts(&said), Some((3, 1, 1)), "{errors}");
     for rel in [A_CLAUDE_CONVERSATION, A_CODEX_CONVERSATION] {
         assert_eq!(
             std::fs::read_to_string(to.path().join(rel)).unwrap(),
@@ -4581,15 +4584,7 @@ fn bringing_back_overwrites_nothing() {
 
     let (said, errors) = conversations_run(from.path(), Some(to.path()));
 
-    assert_eq!(
-        said,
-        Some(Conversations {
-            found: 2,
-            left: 1,
-            seen: 0
-        }),
-        "{errors}"
-    );
+    assert_eq!(counts(&said), Some((2, 1, 0)), "{errors}");
     assert_eq!(
         std::fs::read_to_string(to.path().join(A_CLAUDE_CONVERSATION)).unwrap(),
         "another\n"
@@ -4616,15 +4611,7 @@ fn bringing_back_writes_nothing_through_a_link_in_the_new_home() {
 
     let (said, errors) = conversations_run(from.path(), Some(to.path()));
 
-    assert_eq!(
-        said,
-        Some(Conversations {
-            found: 1,
-            left: 1,
-            seen: 0
-        }),
-        "{errors}"
-    );
+    assert_eq!(counts(&said), Some((1, 1, 0)), "{errors}");
     assert_eq!(std::fs::read_dir(outside.path()).unwrap().count(), 0);
 }
 
@@ -4712,15 +4699,7 @@ fn bringing_back_takes_what_a_harness_keeps_beside_a_transcript() {
 
     let (said, errors) = conversations_run(from.path(), Some(to.path()));
 
-    assert_eq!(
-        said,
-        Some(Conversations {
-            found: 4,
-            left: 0,
-            seen: 0
-        }),
-        "{errors}"
-    );
+    assert_eq!(counts(&said), Some((4, 0, 0)), "{errors}");
     for rel in beside {
         assert_eq!(
             std::fs::read_to_string(to.path().join(rel)).unwrap(),
@@ -4759,15 +4738,7 @@ fn nothing_is_brought_back_where_the_runner_has_no_place_for_it_yet() {
 
     let (said, errors) = conversations_run(from.path(), Some(to.path()));
 
-    assert_eq!(
-        said,
-        Some(Conversations {
-            found: 2,
-            left: 1,
-            seen: 0
-        }),
-        "{errors}"
-    );
+    assert_eq!(counts(&said), Some((2, 1, 0)), "{errors}");
     assert!(to.path().join(made).is_file());
     assert!(
         !to.path()
@@ -4784,7 +4755,9 @@ fn nothing_is_brought_back_where_the_runner_has_no_place_for_it_yet() {
 fn a_read_that_cannot_finish_says_nothing_of_the_home() {
     let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     put(home.path(), A_CLAUDE_CONVERSATION, "{}\n");
-    for program in ["cat", "cmp", "find", "ln", "mkdir", "mktemp", "rm", "sh"] {
+    for program in [
+        "cat", "cmp", "find", "head", "ln", "mkdir", "mktemp", "rm", "sh", "wc",
+    ] {
         let found = ["/bin", "/usr/bin"]
             .iter()
             .map(|dir| std::path::Path::new(dir).join(program))
@@ -4796,6 +4769,151 @@ fn a_read_that_cannot_finish_says_nothing_of_the_home() {
     let (said, _) = conversations_run_on(home.path(), None, Some(bin.path()));
 
     assert_eq!(said, None);
+}
+
+/// **A conversation left where it is, is named with why** (#10753): by its harness's id for it, in
+/// the profile it is of, so the window can say which chat it is. What a harness keeps beside a
+/// transcript is that conversation's too, and a name that is no id is never read as an answer.
+#[cfg(unix)]
+#[test]
+fn a_conversation_left_behind_is_named_with_why() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let codex = ".codex/sessions/2026/11/02/rollout-2026-11-02T10-00-00-0b5e7c1d-1111-4222-8333-444455556666.jsonl";
+    put(from.path(), A_CLAUDE_CONVERSATION, "{}\n");
+    put(
+        from.path(),
+        ".local/share/purlis/profiles/work/config/projects/-home-purlis-p/0b5e/subagents/a.jsonl",
+        "{}\n",
+    );
+    put(from.path(), codex, "the old one\n");
+    put(to.path(), codex, "another\n");
+    put(from.path(), AN_OPENCODE_CONVERSATION, "{}\n");
+    let no_id = ".claude/projects/p/brought x.jsonl";
+    put(from.path(), no_id, "the old one\n");
+    put(to.path(), no_id, "another\n");
+
+    let left = left_in_a_run(from.path(), Some(to.path()));
+
+    let some = |id: &str| Some(id.to_owned());
+    let mut expected = vec![
+        (some("0b5e"), some("work"), NotCopied::NoProfile),
+        (
+            some("0b5e7c1d-1111-4222-8333-444455556666"),
+            None,
+            NotCopied::Differs,
+        ),
+        (some("ses_1"), None, NotCopied::Opencode),
+        (None, None, NotCopied::Differs),
+    ];
+    expected.sort();
+    assert_eq!(left, expected, "each conversation once");
+}
+
+/// **A chat resumed on the new runner went on from its copy** (#10753): the transcript there begins
+/// with the whole of the old one, so nothing of the old is only here and it counts as carried. The
+/// other way round it does not: a part of one is left and said, and nothing is written over it.
+#[cfg(unix)]
+#[test]
+fn a_transcript_that_went_on_from_its_copy_counts_as_carried_and_a_part_of_one_does_not() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let went_on = ".claude/projects/p/0a.jsonl";
+    let part = ".claude/projects/p/0b.jsonl";
+    let not_a_transcript = ".claude/projects/p/0c/tool-results/t.txt";
+    put(from.path(), went_on, "one\ntwo\n");
+    put(to.path(), went_on, "one\ntwo\nthree\n");
+    put(from.path(), part, "one\ntwo\n");
+    put(to.path(), part, "one\n");
+    put(from.path(), not_a_transcript, "one\n");
+    put(to.path(), not_a_transcript, "one\ntwo\n");
+
+    assert_eq!(
+        left_in_a_run(from.path(), Some(to.path())),
+        [
+            (Some("0b".to_owned()), None, NotCopied::Differs),
+            (Some("0c".to_owned()), None, NotCopied::Differs),
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(to.path().join(part)).unwrap(),
+        "one\n"
+    );
+}
+
+/// **A harness's default folder is made where the new runner has none yet** (#10753): no profile
+/// purlis makes is kept there, so it stands in the way of none. Otherwise a runner whose chats
+/// ran there would wait for that harness to run on the new one.
+#[cfg(unix)]
+#[test]
+fn a_harnesss_default_folder_is_made_for_its_conversations() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let claude = ".claude/projects/-home-purlis-p/0b5e.jsonl";
+    for rel in [claude, A_CODEX_CONVERSATION] {
+        put(from.path(), rel, "{}\n");
+    }
+
+    assert_eq!(left_in_a_run(from.path(), Some(to.path())), []);
+
+    for rel in [claude, A_CODEX_CONVERSATION] {
+        assert!(to.path().join(rel).is_file(), "{rel}");
+    }
+}
+
+/// **A copy cut short is finished by the next** (#10753): what it put there is whole, the old home
+/// still has all of it, and a file it was still writing counts for nothing.
+#[cfg(unix)]
+#[test]
+fn a_copy_cut_short_is_finished_by_the_next() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let done = ".claude/projects/p/0a.jsonl";
+    let not_done = ".claude/projects/p/0b.jsonl";
+    put(from.path(), done, "one\n");
+    put(from.path(), not_done, "two\n");
+    put(to.path(), done, "one\n");
+    put(
+        to.path(),
+        ".claude/projects/p/.purlis-brought-Ab12Cd34",
+        "t",
+    );
+
+    assert_eq!(left_in_a_run(from.path(), Some(to.path())), []);
+
+    for (rel, text) in [(done, "one\n"), (not_done, "two\n")] {
+        for home in [from.path(), to.path()] {
+            assert_eq!(std::fs::read_to_string(home.join(rel)).unwrap(), text);
+        }
+    }
+}
+
+/// **A carry runs in a container of its own** (#10753), named and labelled for the runner it copies
+/// from: it runs outside the runners lock, so a sign-in carry or a Bring back that clears its own
+/// `-copy` container never ends it, nor it them. It is no runner itself.
+#[test]
+fn a_carry_of_conversations_runs_in_a_container_named_for_the_old_home() {
+    let held = made();
+    let pools = Made {
+        container: ContainerId::new(&"b".repeat(64)).unwrap(),
+        runner: Runner::new(
+            "first-fedcba98",
+            image(),
+            User::new(10001, 10001).unwrap(),
+            "/home/purlis",
+        )
+        .unwrap(),
+    };
+
+    let carried = pools.carry_conversations_args(&held, "d").join(" ");
+
+    for needed in [
+        "--name purlis-runner-first-carry ",
+        &format!("--label {LABEL}=first "),
+        "--network none",
+        "--cap-drop ALL",
+        "type=volume,source=purlis-runner-first-home,target=/from,readonly",
+        "type=volume,source=purlis-runner-first-fedcba98-home,target=/to",
+    ] {
+        assert!(carried.contains(needed), "{needed} in {carried}");
+    }
+    assert!(serves_a_runner("purlis-runner-first-carry", Some("first")));
 }
 
 /// A login whose `--check` is the shell script `script`, with `$*` what it was asked.

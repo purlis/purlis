@@ -5224,6 +5224,208 @@ fn a_home_made_since_its_container_went_is_not_read_for_conversations() {
     );
 }
 
+/// How a look carries: it holds what it can't, and waits after a try. No chat runs, and the pool's
+/// runner keeps no profile more.
+const AS_A_LOOK: Carrying<'static> = Carrying {
+    hold: true,
+    paced: true,
+    runs_none: &|| Ok(()),
+    keeps: &|_| false,
+};
+
+fn first_kept(config: &std::path::Path) -> Kept {
+    runners::named(config, "first").unwrap().unwrap()
+}
+
+/// **A look carries a stopped runner's conversations itself** (#10753, D-DISK-10): copied to the
+/// pool's runner by a container named for the old home, none left, so the runner is not held, and
+/// its stop counts as one from before its drain. Nothing is started or removed by the carry.
+#[test]
+fn a_runner_whose_conversations_are_all_carried_is_not_held() {
+    for held_before in [false, true] {
+        let config = tempfile::tempdir().unwrap();
+        let fake = a_docker(&runner_answers());
+        a_stopped_runner_draining(config.path(), &fake, 0);
+        fake.set("conversations", "conversations 2 0 0\n");
+        if held_before {
+            hold(config.path(), "first").unwrap();
+        }
+
+        let carry =
+            carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+        assert_eq!(carry, Carry::All { found: 2 });
+        let kept = first_kept(config.path());
+        assert!(kept.draining && !kept.held, "{kept:?}");
+        assert_eq!(
+            drain_look(&kept, fake.docker().ran(&kept.made).unwrap()),
+            DrainLook::StoppedBefore
+        );
+        let log = fake.file("log");
+        assert!(log.contains("--name purlis-runner-first-carry"), "{log}");
+        for never in ["container rm", "volume rm", "container stop", "start "] {
+            assert!(!log.contains(never), "{never} in {log}");
+        }
+
+        std::fs::write(fake.file_path("log"), "").unwrap();
+        let again =
+            carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+        assert_eq!(again, Carry::All { found: 0 });
+        assert!(
+            !fake.file("log").contains("run --rm"),
+            "a home that stands still is not read again"
+        );
+    }
+}
+
+/// **What is left holds the runner, named with why** (#10753), and the next look waits before it
+/// tries again, while a person's press does not.
+#[test]
+fn a_conversation_that_could_not_be_carried_holds_its_runner_and_is_named() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left opencode - ses_1\nconversations 2 1 1\n",
+    );
+
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+    let left = Carry::Kept(NotCarried {
+        rule: None,
+        left: vec![crate::dockerpool::LeftConversation {
+            id: Some("ses_1".to_owned()),
+            profile: None,
+            why: crate::dockerpool::NotCopied::Opencode,
+        }],
+    });
+    assert_eq!(carry, left);
+    assert!(first_kept(config.path()).held);
+    let next = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+    assert!(matches!(next, Carry::Waits(_)), "{next:?}");
+    let pressed = Carrying {
+        paced: false,
+        ..AS_A_LOOK
+    };
+    assert_eq!(
+        carry_conversations(config.path(), &fake.docker(), "first", &pressed).unwrap(),
+        left
+    );
+}
+
+/// **Nothing is copied across a runner a chat ran on without the sandbox** (#10753), as Bring back
+/// copies nothing: the runner is held, and says that rule and whose conversations they are.
+#[test]
+fn a_runner_that_ran_without_the_sandbox_is_held_with_nothing_copied() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left read work 0b5e\nconversations 1 1 0\n",
+    );
+    crate::runnertaint::mark(config.path(), &first_kept(config.path()).made.container).unwrap();
+
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+
+    let Carry::Kept(kept) = carry else {
+        panic!("{carry:?}")
+    };
+    assert_eq!(kept.rule, Some(NoCarry::WithoutTheSandbox));
+    assert_eq!(kept.left[0].id.as_deref(), Some("0b5e"));
+    assert!(first_kept(config.path()).held);
+    let log = fake.file("log");
+    assert!(!log.contains("target=/to"), "{log}");
+}
+
+/// **A copy cut short changes nothing here, and the next look finishes it** (#10753): the runner
+/// stays whole, neither held nor removed.
+#[test]
+fn a_carry_cut_short_leaves_the_runner_and_the_next_look_finishes_it() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 2);
+    // The read finishes, and the copy after it says nothing.
+    fake.set(
+        "during-run",
+        &format!(
+            "grep -q -e '-carry ' '{}' && : > '{}'\n",
+            fake.file_path("log").display(),
+            fake.file_path("conversations").display()
+        ),
+    );
+    let before = first_kept(config.path());
+
+    carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap_err();
+
+    assert_eq!(first_kept(config.path()), before);
+    assert!(!fake.file("log").contains(" rm "), "{}", fake.file("log"));
+
+    std::fs::remove_file(fake.file_path("during-run")).unwrap();
+    fake.set("conversations", "conversations 2 0 0\n");
+    assert_eq!(
+        carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap(),
+        Carry::All { found: 2 }
+    );
+}
+
+/// **A profile the pool's runner does not keep yet is kept there first** (#10753): after an update
+/// it keeps none until a chat starts, so without this no conversation of one could ever come.
+#[test]
+fn a_profile_the_new_runner_does_not_keep_yet_is_kept_there_and_the_copy_tried_again() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 0);
+    fake.set(
+        "conversations",
+        "left profile work 0b5e\nleft profile work 1c6f\nconversations 2 2 0\n",
+    );
+    let asked = std::cell::RefCell::new(Vec::new());
+    let keeps = |profiles: &[String]| {
+        asked.borrow_mut().push(profiles.to_vec());
+        fake.set("conversations", "conversations 2 0 0\n");
+        true
+    };
+
+    let carry = carry_conversations(
+        config.path(),
+        &fake.docker(),
+        "first",
+        &Carrying {
+            keeps: &keeps,
+            ..AS_A_LOOK
+        },
+    )
+    .unwrap();
+
+    assert_eq!(carry, Carry::All { found: 2 });
+    assert_eq!(*asked.borrow(), [["work".to_owned()]]);
+}
+
+/// **Nothing is copied from under a chat** (#10753), and a runner held for a stop whose home holds
+/// no conversation stays the person's.
+#[test]
+fn a_carry_stops_at_a_chat_that_runs_and_never_lets_an_empty_hold_go() {
+    let config = tempfile::tempdir().unwrap();
+    let fake = a_docker(&runner_answers());
+    a_stopped_runner_draining(config.path(), &fake, 1);
+    hold(config.path(), "first").unwrap();
+    let runs_one = Carrying {
+        runs_none: &|| Err("1 chat still runs".to_owned()),
+        ..AS_A_LOOK
+    };
+
+    carry_conversations(config.path(), &fake.docker(), "first", &runs_one).unwrap_err();
+    assert!(!fake.file("log").contains("target=/to"));
+    assert!(first_kept(config.path()).held);
+
+    fake.set("conversations", "conversations 0 0 0\n");
+    let carry = carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap();
+    assert!(matches!(carry, Carry::Kept(_)), "{carry:?}");
+    assert!(first_kept(config.path()).held);
+}
+
 /// **Bringing back is for a held runner alone**, and only once none of its conversations is left
 /// behind is it removed, with its home; one left keeps it held.
 #[test]

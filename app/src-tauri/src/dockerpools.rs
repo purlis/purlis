@@ -1558,6 +1558,10 @@ pub async fn docker_pool_remove_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
                 let removed = purlis_core::pools::remove_held(
                     &machine.config,
                     &docker,
@@ -1702,6 +1706,14 @@ pub async fn docker_pool_bring_back_held_runner(
                 let to = crate::runnerlinks::ToARunner::of_kept(&machine, &kept)?;
                 let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
                 let docker = machine.for_pool(kept.pool())?.docker;
+                let turn = crate::poolfollow::turn_with(&machine.config, kept.pool(), &runner);
+                let _turn = turn
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                // A look carried them while this waited its turn (#10753): that is what was asked.
+                if !still_held(&machine, &runner)? {
+                    return Ok(());
+                }
                 let brought = purlis_core::pools::bring_back(
                     &machine.config,
                     &docker,
@@ -1735,6 +1747,18 @@ pub async fn docker_pool_bring_back_held_runner(
         let _ = (app, runner);
         Err(NOT_HERE.to_owned())
     }
+}
+
+/// Whether `runner` is still a draining runner that waits for its conversations, as
+/// [`crate::poolfollow::older_standing`] says it.
+#[cfg(unix)]
+fn still_held(machine: &Machine, runner: &str) -> Result<bool, String> {
+    let kept = purlis_core::runners::named(&machine.config, runner)
+        .map_err(|why| refused_said(&why.to_string()))?
+        .filter(|kept| kept.draining);
+    Ok(kept.is_some_and(|kept| {
+        crate::poolfollow::older_standing(machine, &kept) == crate::poolfollow::OlderStanding::Held
+    }))
 }
 
 /// What the window says when `left` of the `found` files of the held runner `runner`'s

@@ -2405,3 +2405,99 @@ fn a_second_look_at_a_draining_runner_waits_for_the_first() {
     assert!(!second_asked.load(Ordering::SeqCst));
     assert_eq!(names(&machine), ["first-fedcba98"]);
 }
+
+/// Whether runner `first` is held.
+fn first_is_held(config: &std::path::Path) -> bool {
+    purlis_core::runners::named(config, "first")
+        .unwrap()
+        .unwrap()
+        .held
+}
+
+/// **An older runner whose conversations are all carried goes without a press** (#10753): they are
+/// copied to the pool's runner once no chat is left on it, and then it is drained.
+#[test]
+fn an_older_runner_whose_conversations_are_carried_goes_without_a_press() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let running = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{running:?}");
+    assert!(
+        only_looked(config.path()),
+        "nothing is copied from under a chat"
+    );
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    let copied = log.find("--name purlis-runner-first-carry");
+    let removed = log.find("container rm ");
+    assert!(copied.is_some() && copied < removed, "{log}");
+}
+
+/// **One held by an earlier purlis, or before its profile was kept, goes too** (#10753): a look
+/// carries what it holds, and it is looked at as any other.
+#[test]
+fn a_held_runner_whose_conversations_are_carried_later_goes_without_a_press() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    purlis_core::pools::hold(config.path(), "first").unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    assert!(said[0].contains("held no more"), "{said:?}");
+}
+
+/// **A held runner with a chat open on it stays, and nothing is copied from it** (#10753).
+#[test]
+fn a_held_runner_with_a_chat_on_it_is_not_carried() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    purlis_core::pools::hold(config.path(), "first").unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(first_is_held(config.path()));
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("purlis-runner-first-carry"), "{log}");
+}
+
+/// **What could not be carried is kept to be named** (#10753), for as long as the runner is held.
+#[test]
+fn a_conversation_that_could_not_be_carried_holds_the_runner_and_is_named() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    std::fs::write(
+        config.path().join("conversations"),
+        "left opencode - ses_abc\nconversations 3 1 1\n",
+    )
+    .unwrap();
+    assert_eq!(not_carried_by(config.path(), "first", "first"), None);
+
+    follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(first_is_held(config.path()));
+    let left = not_carried_by(config.path(), "first", "first").unwrap();
+    assert_eq!(left.rule, None);
+    assert_eq!(left.left.len(), 1);
+    assert_eq!(left.left[0].id.as_deref(), Some("ses_abc"));
+    assert_eq!(
+        left.left[0].why,
+        purlis_core::dockerpool::NotCopied::Opencode
+    );
+
+    forget_waiting_on(config.path(), "first", "first");
+    assert_eq!(not_carried_by(config.path(), "first", "first"), None);
+}

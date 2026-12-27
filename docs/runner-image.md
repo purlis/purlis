@@ -61,12 +61,11 @@ own, as long as it keeps the contract below.
 - **When it moves:** after an update past its runner contract, or when the person presses
   Update runner, a Docker pool of this image gets a runner of the new version beside its old
   one: new chats start on it, and
-  the old runner keeps its chats until they end, then is removed. One whose home holds a chat's
-  conversation is held instead, whether it runs, stopped or had its container removed outside
-  purlis (#10737). Its home is read by a short-lived
-  container of the new image with no network and the old home read-only. Devices then offers to
-  bring those conversations back to the new runner's home, at the same place there, or to
-  discard them. A sign-in is held by one
+  the old runner keeps its chats until they end, then is removed. Its chats' conversations are
+  copied to the new runner's home first, at the same place there, by a short-lived container of
+  the new image with no network and the old home read-only, whether the old runner runs, stopped
+  or had its container removed outside purlis (#10753). Where some can't be copied, the old runner
+  is held (#10737): Devices names their chats and why, and offers to try again or to discard them. A sign-in is held by one
   runner at a time: while the old runner has chats, a new chat on the new runner asks to sign
   in there. Once the old runner's last chat has ended, and before it is removed with its home
   volume, its profiles' sign-ins are carried to the new runner's home volume, on the Docker

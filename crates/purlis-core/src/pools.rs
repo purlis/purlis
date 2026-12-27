@@ -2098,19 +2098,7 @@ fn look_in_its_home(
     }
     let locked = runners::lock(config_root);
     let Some(now) = runners::named(config_root, name)? else {
-        // Removed while it was read: a home the read's mount made again of its name goes too.
-        // Nothing else claims that name: it was a draining runner, never its pool's runner now,
-        // though the pool may share it.
-        if let Err(why) = docker.remove_leftovers_of(
-            name,
-            &runners::desktop_label(config_root),
-            before.made.runner.tag(),
-            before.made.runner.home_volume_kept(),
-        ) {
-            tracing::warn!(
-                "purlis: what a read of runner {name}'s home left was not removed: {why}"
-            );
-        }
+        swept_after_a_mount(config_root, docker, &before);
         // Gone, it holds nothing to keep: the look goes on as for a home with none.
         return Ok(false);
     };
@@ -2132,6 +2120,274 @@ fn look_in_its_home(
     }
     runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
     Ok(true)
+}
+
+/// **What a container that mounted the home of `gone` left is removed**, the runner having been
+/// removed meanwhile: a home the mount made again of its name goes too. Nothing else claims that
+/// name: it was a draining runner, never its pool's runner now, though the pool may share it.
+fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
+    if let Err(why) = docker.remove_leftovers_of(
+        gone.name(),
+        &runners::desktop_label(config_root),
+        gone.made.runner.tag(),
+        gone.made.runner.home_volume_kept(),
+    ) {
+        tracing::warn!(
+            "purlis: what a read of runner {}'s home left was not removed: {why}",
+            gone.name()
+        );
+    }
+}
+
+/// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks: the rules
+/// a carry of sign-ins has too ([`carry_sign_ins`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NoCarry {
+    /// A chat ran on it, or on its pool's runner, without the sandbox, or may have.
+    WithoutTheSandbox,
+    /// The two run as different users.
+    AnotherUser,
+}
+
+/// The rule that keeps `from`'s conversations from `to`, where one does.
+fn no_carry(config_root: &Path, from: &Kept, to: &Kept) -> Option<NoCarry> {
+    if [&from.made, &to.made]
+        .iter()
+        .any(|made| crate::runnertaint::ran_unsandboxed(config_root, &made.container))
+    {
+        return Some(NoCarry::WithoutTheSandbox);
+    }
+    (from.made.runner.user() != to.made.runner.user()).then_some(NoCarry::AnotherUser)
+}
+
+/// **What became of an older runner's conversations** ([`carry_conversations`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Carry {
+    /// All `found` files of them are in the pool's runner's home, or its home holds none (`0`):
+    /// the runner is not held for them.
+    All { found: u32 },
+    /// Some are only in its home.
+    Kept(NotCarried),
+    /// Not tried now, and why: an earlier try left some or failed, and the next waits.
+    Waits(String),
+}
+
+/// **What keeps an older runner's conversations where they are** (#10753).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NotCarried {
+    /// The rule that kept all of them, where one did.
+    pub rule: Option<NoCarry>,
+    /// Those left, as far as the read named them. None for a runner held whose home holds none.
+    pub left: Vec<crate::dockerpool::LeftConversation>,
+}
+
+/// How [`carry_conversations`] goes about it.
+pub struct Carrying<'a> {
+    /// Hold the runner where some are left ([`Kept::held`]).
+    pub hold: bool,
+    /// Wait after a try that left some, as the looks do. A person's press does not.
+    pub paced: bool,
+    /// Whether no chat runs on it, asked right before anything is copied, or why not: nothing is
+    /// copied from under one.
+    pub runs_none: &'a dyn Fn() -> Result<(), String>,
+    /// Has the pool's runner keep the profiles named, which it has no place for yet; whether it
+    /// keeps any of them now, so the copy is worth another try.
+    pub keeps: &'a dyn Fn(&[String]) -> bool,
+}
+
+/// **Carries the draining runner `name`'s conversations to its pool's runner** (#10753, ruled
+/// 2026-12-27, D-DISK-10), each to its place there with the script [`bring_back`] uses: nothing is
+/// written through a link or over a file, and one counts only once it is there and whole. Nothing
+/// is removed: with none left, the runner is held for them no more, and a look then checks it for
+/// work and drains it as any other. With some left it is held, where `how` says so.
+///
+/// Its home is read first, as [`held_for_its_conversations`] reads it. **The copy runs outside the
+/// runners lock**, as that read does (#4861), and is noted only where both runners still stand as
+/// they did. A copy cut short is an error that changes nothing here, and the next look finishes
+/// it; one that fails again waits longer each time ([`read_again_after`]).
+///
+/// A stopped home whose conversations were carried is not read again while it stays stopped.
+pub fn carry_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    how: &Carrying<'_>,
+) -> Result<Carry, Refused> {
+    let other = |why: crate::dockerpool::Refused| Refused::Other(why.0);
+    let before = runners::named(config_root, name)?
+        .filter(|kept| kept.draining)
+        .ok_or_else(|| Refused::Other(format!("no runner {name} is draining on this machine")))?;
+    let to = runners::runner_for(config_root, before.pool())?;
+    let whose = (
+        config_root.to_path_buf(),
+        before.made.container.as_str().to_owned(),
+    );
+    if how.paced
+        && let Some(why) = conversation_carries().waiting(&whose, std::time::Instant::now())
+    {
+        return Ok(Carry::Waits(why));
+    }
+    let still = stands_still(docker, &before)?;
+    let carried_at = (whose.clone(), to.made.container.as_str().to_owned());
+    if !before.held && still.is_some() && carried_homes().get(&carried_at) == Some(&still) {
+        return Ok(Carry::All { found: 0 });
+    }
+    // One held is not read by this: its copy finds what it holds.
+    if !look_in_its_home(config_root, docker, name, false)? {
+        return Ok(Carry::All { found: 0 });
+    }
+    // A held one may have no home left, and a mount would make one.
+    let gone = docker.gone(&before.made).map_err(other)?;
+    if gone.is_some_and(|gone| !gone.home_kept)
+        || (gone.is_some() && !is_its_own_home(docker, &before).map_err(other)?)
+    {
+        return Err(Refused::Other(format!(
+            "Docker lists no home of runner {name}'s own, so nothing was carried from it"
+        )));
+    }
+    // Held no more, a look could not tell whose home it is, so the person's press is its way out.
+    if before.held && gone.is_some() && before.engine.is_none() {
+        return Err(Refused::Other(format!(
+            "runner {name} is not in Docker, and purlis kept no record of which Docker it ran in"
+        )));
+    }
+    let desktop = runners::desktop_label(config_root);
+    let rule = no_carry(config_root, &before, &to);
+    let copied = if rule.is_some() {
+        // Only read again, for whose they are.
+        docker.conversations(&before.made, &to.made, &desktop)
+    } else {
+        (how.runs_none)().map_err(Refused::Other)?;
+        let copy = || docker.carry_conversations(&before.made, &to.made, &desktop);
+        copy().and_then(|copied| {
+            let no_place: Vec<String> = copied
+                .which
+                .iter()
+                .filter(|one| one.why == crate::dockerpool::NotCopied::NoProfile)
+                .filter_map(|one| one.profile.clone())
+                .collect::<std::collections::BTreeSet<_>>()
+                .into_iter()
+                .collect();
+            if no_place.is_empty() || !(how.keeps)(&no_place) {
+                return Ok(copied);
+            }
+            copy()
+        })
+    };
+    let copied = match copied {
+        Ok(copied) => copied,
+        Err(why) => {
+            // The next look finishes it. One that fails again waits.
+            conversation_carries().failed_after_the_first(
+                &whose,
+                &why.0,
+                std::time::Instant::now(),
+            );
+            return Err(Refused::Other(why.0));
+        }
+    };
+    let locked = runners::lock(config_root);
+    let Some(now) = runners::named(config_root, name)? else {
+        swept_after_a_mount(config_root, docker, &before);
+        return Ok(Carry::All { found: 0 });
+    };
+    let stands = now == before
+        && runners::runner_for(config_root, before.pool())
+            .ok()
+            .as_ref()
+            == Some(&to);
+    if !stands {
+        return Err(Refused::Other(format!(
+            "runner {name} changed while its conversations were copied, so they are looked at \
+             again at the next look"
+        )));
+    }
+    // A runner held for a stop, whose home holds none, stays the person's.
+    if copied.left == 0 && rule.is_none() && (copied.found > 0 || !now.held) {
+        conversation_carries().cleared(&whose);
+        released(config_root, docker, &now, &locked)?;
+        if still.is_some() {
+            carried_homes().insert(carried_at, still);
+        }
+        return Ok(Carry::All {
+            found: copied.found,
+        });
+    }
+    if how.hold && !now.held {
+        runners::note_locked(config_root, name, |kept| kept.held = true, &locked)?;
+    }
+    if how.paced {
+        conversation_carries().failed(
+            &whose,
+            "some of its chats' conversations could not be carried",
+            std::time::Instant::now(),
+        );
+    }
+    Ok(Carry::Kept(NotCarried {
+        rule,
+        left: copied.which,
+    }))
+}
+
+/// **The draining runner `kept` is held no more**, its conversations carried: its last stop, as
+/// Docker says now, is taken as one from before its drain, since nothing it ended is only there
+/// now ([`drain_look`]). A stop after this holds it again.
+fn released(
+    config_root: &Path,
+    docker: &Docker,
+    kept: &Kept,
+    locked: &runners::Locked,
+) -> Result<(), Refused> {
+    let ran = docker.ran(&kept.made).ok();
+    let stopped_since = ran.is_some_and(|ran| drain_look(kept, ran) == DrainLook::Held);
+    if !kept.held && !stopped_since {
+        return Ok(());
+    }
+    runners::note_locked(
+        config_root,
+        kept.name(),
+        |kept| {
+            kept.held = false;
+            if let Some(ran) = ran {
+                kept.last_stop = Some(ran.finished.unwrap_or(0));
+            }
+        },
+        locked,
+    )
+}
+
+/// **Since when nothing can have changed `kept`'s home**: the time it stopped, or `0` for one
+/// whose container is gone. `None` for one that runs, or whose stop Docker does not say.
+fn stands_still(docker: &Docker, kept: &Kept) -> Result<Option<u64>, Refused> {
+    let gone = docker
+        .gone(&kept.made)
+        .map_err(|why| Refused::Other(why.0))?;
+    if gone.is_some() {
+        return Ok(Some(0));
+    }
+    Ok(docker
+        .ran(&kept.made)
+        .ok()
+        .filter(|ran| !ran.running)
+        .and_then(|ran| ran.finished))
+}
+
+/// The homes whose conversations were carried, each to one runner, and since when each stands
+/// still ([`stands_still`]). In memory: a restart looks at each again.
+type CarriedHomes = std::collections::HashMap<(Whose, String), Option<u64>>;
+
+fn carried_homes() -> std::sync::MutexGuard<'static, CarriedHomes> {
+    static CARRIED: std::sync::LazyLock<std::sync::Mutex<CarriedHomes>> =
+        std::sync::LazyLock::new(std::sync::Mutex::default);
+    CARRIED
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// The carries that failed or left some, paced as the reads are.
+fn conversation_carries() -> &'static ConversationReads {
+    static CARRIES: std::sync::OnceLock<ConversationReads> = std::sync::OnceLock::new();
+    CARRIES.get_or_init(ConversationReads::default)
 }
 
 /// **How long a read of a home that failed `failures` times in a row waits before the next**
@@ -2176,6 +2432,24 @@ impl ConversationReads {
     }
 
     fn failed(&self, whose: &Whose, why: &str, now: std::time::Instant) {
+        self.failed_waiting(whose, why, now, read_again_after);
+    }
+
+    /// [`Self::failed`], the first failure waiting for nothing (#10753).
+    fn failed_after_the_first(&self, whose: &Whose, why: &str, now: std::time::Instant) {
+        self.failed_waiting(whose, why, now, |failures| match failures {
+            0 | 1 => std::time::Duration::ZERO,
+            more => read_again_after(more - 1),
+        });
+    }
+
+    fn failed_waiting(
+        &self,
+        whose: &Whose,
+        why: &str,
+        now: std::time::Instant,
+        wait: impl Fn(u32) -> std::time::Duration,
+    ) {
         let mut held = self
             .held
             .lock()
@@ -2185,7 +2459,7 @@ impl ConversationReads {
         let failures = held.get(whose).map_or(0, |(failures, ..)| *failures) + 1;
         held.insert(
             whose.clone(),
-            (failures, now + read_again_after(failures), why.to_owned()),
+            (failures, now + wait(failures), why.to_owned()),
         );
     }
 
@@ -2241,7 +2515,8 @@ pub struct BroughtBack {
 }
 
 /// **Brings back the held runner `name`'s conversations to its pool's runner** (#4633, ruled
-/// 2026-11-02), the person's press alone: each at its place in that runner's home, where a chat
+/// 2026-11-02), at the person's press: a look carries what it can by itself
+/// ([`carry_conversations`]), and this tries what that left. Each at its place in that runner's home, where a chat
 /// that ended with the held runner resumes, and then, only once none is left behind, the held
 /// runner is removed as [`remove_held`] removes it, its sign-ins carried. One left behind keeps
 /// it held, for the person to bring back again or discard, and so does a home that holds none: a
@@ -2274,17 +2549,15 @@ pub fn bring_back(
             "runner {name} is pool {pool}'s runner, so nothing is brought back to it"
         )));
     }
-    if [&kept.made, &to.made]
-        .iter()
-        .any(|made| crate::runnertaint::ran_unsandboxed(config_root, &made.container))
-    {
+    let rule = no_carry(config_root, &kept, &to);
+    if rule == Some(NoCarry::WithoutTheSandbox) {
         return Err(Refused::Other(format!(
             "a chat ran on runner {name} or on pool {pool}'s runner {} without the sandbox, or \
              may have, so its conversations are not brought back",
             to.name()
         )));
     }
-    if kept.made.runner.user() != to.made.runner.user() {
+    if rule == Some(NoCarry::AnotherUser) {
         return Err(Refused::Other(format!(
             "runner {name} runs as {} and pool {pool}'s runner {} as {}, so its conversations \
              are not brought back",
