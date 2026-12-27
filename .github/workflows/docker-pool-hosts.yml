@@ -49,15 +49,24 @@ jobs:
     name: does the change need this
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The token stays: `change-base` fetches the group's base by its SHA.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - id: scope
         uses: ./.github/actions/workflow-scope
@@ -78,6 +87,15 @@ jobs:
       HOST: ${{ matrix.host }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: ./.github/actions/rust-toolchain
