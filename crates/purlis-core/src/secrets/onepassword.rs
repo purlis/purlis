@@ -24,8 +24,13 @@
 //! - writes: `op item create - --vault <op-vault>` and `op item edit <op-item> --vault
 //!   <op-vault>`, the template on STDIN.
 //!
-//! **No secret ever reaches argv**, and no error carries `op`'s output: its stderr can echo the
-//! assignment it was given, and on a read path its stdout IS the secret.
+//! **An edit sends the item back as `op` gave it**, with the one field changed: 1Password's own
+//! way to edit by template. A template rebuilt from the fields alone would tell `op` to change the
+//! category, the field types and the sections of an item a person made by hand.
+//!
+//! **No secret ever reaches argv**, and no error carries a value: `op`'s stdout is never shown,
+//! nor what it said of a failed read. What it said on stderr of a failed write is shown with
+//! every value of the item masked ([`op_said`]).
 
 use serde_json::{Map, Value};
 
@@ -36,6 +41,10 @@ use super::{Cause, Ctx, VaultError, Zeroizing};
 use crate::counts::{counted, plural};
 use crate::names::ONEPASSWORD_TAG;
 use crate::tui::Markup;
+
+mod opsaid;
+
+use opsaid::op_said;
 
 /// Every item charter writes carries this tag, and `<TAG>:<vault>` (`purlis`, #1261). Nothing
 /// reads it back but the legacy-layout check, which looks for [`OLD_TAG`].
@@ -58,22 +67,39 @@ const NO_NETWORK: &str = "`op` could not reach 1Password: this machine has no ne
                           1Password did not answer. Its contents are UNKNOWN, and nothing says \
                           the token is wrong. Try again when the network is back.";
 
+/// What is said when 1Password refused a write as unauthorised.
+const NO_WRITE: &str = "1Password refused this as unauthorised. For a service-account token that \
+                        usually means it has no WRITE access to this vault — the same token reads \
+                        perfectly well, which is what makes the failure look like a purlis bug.";
+
+/// What is said when `op` has an account and no session for it.
+const NO_SESSION: &str = "`op` is not signed in, or its session has expired. Unlock 1Password or \
+                          sign in (`op signin`), then retry.";
+
+/// What is said when the item moved under a write.
+const CONFLICT: &str = "Another writer changed the item while purlis was writing it, and 1Password \
+                        kept theirs. Retry: purlis reads the item again first.";
+
 /// Failures of `op` charter recognises, each a FIXED sentence — `_DIAGNOSES`. `op`'s text is
-/// matched against and never interpolated.
-const DIAGNOSES: [(&str, Option<Cause>, &str); 8] = [
+/// matched against and never interpolated. The first that matches is said, so a line that gives
+/// a reason comes before the one that gives none.
+const DIAGNOSES: [(&str, Option<Cause>, &str); 18] = [
     (
         "no accounts configured",
         Some(Cause::SignIn),
         "`op` has no account configured on this machine. Sign in (`op signin`), or set this \
          vault's service-account token, then retry.",
     ),
+    ("you do not have permission", Some(Cause::SignIn), NO_WRITE),
+    // `op` 2.34.0's other words for it, and its words for the failures after it.
+    ("the right permissions to", Some(Cause::SignIn), NO_WRITE),
+    ("not sufficient permissions", Some(Cause::SignIn), NO_WRITE),
     (
-        "you do not have permission",
+        "you are not currently signed in",
         Some(Cause::SignIn),
-        "1Password refused this as unauthorised. For a service-account token that usually means \
-         it has no WRITE access to this vault — the same token reads perfectly well, which is \
-         what makes the failure look like a purlis bug.",
+        NO_SESSION,
     ),
+    ("session expired", Some(Cause::SignIn), NO_SESSION),
     (
         "rate-limited",
         Some(Cause::TryAgain),
@@ -93,6 +119,42 @@ const DIAGNOSES: [(&str, Option<Cause>, &str); 8] = [
          a category, so the flag op asks for is not the real problem. Do NOT add --category or \
          --title to satisfy it: op then creates the item with every custom field silently \
          dropped, storing nothing while reporting success (issue #78).",
+    ),
+    (
+        "a conflict occurred on the server",
+        Some(Cause::TryAgain),
+        CONFLICT,
+    ),
+    (
+        "conflict could not be resolved",
+        Some(Cause::TryAgain),
+        CONFLICT,
+    ),
+    (
+        "can't update the item's category",
+        None,
+        "1Password never moves an item to another category, and read this write as doing so. \
+         Check the item in 1Password: another writer may have replaced it.",
+    ),
+    (
+        "item is too big",
+        None,
+        "The item is too big for 1Password to keep: a vault is one item, and every secret of it \
+         counts. Move some of its secrets to another vault, then retry.",
+    ),
+    (
+        "invalid json",
+        None,
+        "`op` did not read the item purlis gave it on stdin, so nothing was changed. Update `op`: \
+         it takes an edit that way since 2.23.0.",
+    ),
+    // Last: `op` wraps other reasons in this line, and says it alone where it gives none.
+    (
+        "couldn't update the item",
+        None,
+        "1Password refused the change without saying why. For a service-account token that is \
+         most often no WRITE access to this vault, which its reads never show. Otherwise, change \
+         any field of the item in the 1Password app to see whether this account may edit it.",
     ),
 ];
 
@@ -127,7 +189,7 @@ fn diagnose(stderr: &str, in_a_chat: bool, write: bool) -> Option<(Option<Cause>
         .map(|(needle, cause, hint)| {
             if in_a_chat && *needle == DIAGNOSES[0].0 {
                 (*cause, NO_ACCOUNT_IN_A_CHAT)
-            } else if !write && *needle == DIAGNOSES[1].0 {
+            } else if !write && *hint == NO_WRITE {
                 (*cause, UNAUTHORISED_READ)
             } else {
                 (*cause, *hint)
@@ -262,17 +324,28 @@ fn op_run(
     })
 }
 
-/// `_fail`: what failed, and a cause only where one was actually recognised.
-fn fail(ctx: &Ctx, vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultError {
+/// `_fail`: what failed, and a cause only where one was actually recognised. `wrote` is the item
+/// `op` was asked to write, where it was: its values are masked in what `op` is shown to have
+/// said. What it said of a read is never shown, since purlis cannot know the values it holds.
+fn fail(
+    ctx: &Ctx,
+    vault: &Vault,
+    what: &str,
+    ran: &Ran,
+    wrote: Option<&Map<String, Value>>,
+) -> VaultError {
+    let write = wrote.is_some();
+    let said = wrote.map(|item| op_said(&ran.stderr, item));
     let note = format!(
         "{what} failed (op exit {}){}.",
         ran.code,
         super::identity_note(vault)
     );
     if let Some((cause, hint)) = diagnose(&ran.stderr, in_a_sandboxed_chat(ctx), write) {
+        let lines = std::iter::once(Markup::from(format!("{note} {hint}")));
         return VaultError {
             cause,
-            ..VaultError::new(format!("{note} {hint}"))
+            ..VaultError::new(Markup::lines(lines.chain(said.into_iter().flatten())))
         };
     }
     let mut causes: Vec<&'static str> = if write {
@@ -293,10 +366,13 @@ fn fail(ctx: &Ctx, vault: &Vault, what: &str, ran: &Ran, write: bool) -> VaultEr
          they are the real one:"
     ))];
     lines.extend(causes.iter().map(|c| Markup::new().own("    - ").own(c)));
-    lines.push(Markup::from(
-        "  Run the same `op` command yourself to see what it said — purlis withholds op's \
-         output because it can contain the secret.",
-    ));
+    match said {
+        Some(said) => lines.extend(said),
+        None => lines.push(Markup::from(
+            "  Run the same `op` command yourself to see what it said — purlis withholds op's \
+             output because it can contain the secret.",
+        )),
+    }
     VaultError::new(Markup::lines(lines))
 }
 
@@ -321,7 +397,7 @@ pub fn get(ctx: &Ctx, vault: &Vault, key: &str) -> Result<Zeroizing<String>, Vau
                 vault,
                 &format!("reading '{key}' of vault '{}'", vault.name),
                 &ran,
-                false,
+                None,
             ));
         }
         return Err(VaultError::not_found(format!(
@@ -365,7 +441,7 @@ fn list_items(ctx: &Ctx, vault: &Vault, tagged: bool) -> Result<Vec<String>, Vau
             vault,
             &format!("listing vault '{}'", vault.name),
             &ran,
-            false,
+            None,
         ));
     }
     let text = if ran.stdout.is_empty() {
@@ -417,7 +493,7 @@ pub fn document(
                 vault,
                 &format!("reading vault '{}'", vault.name),
                 &ran,
-                false,
+                None,
             ));
         }
         return Ok(None);
@@ -487,68 +563,106 @@ pub fn fields_of(
     Ok(out)
 }
 
-/// `_ids_of`: a document's field name → 1Password's id, for every field that has an id.
-fn ids_of(doc: Option<&Map<String, Value>>) -> Vec<(String, String)> {
-    let mut out: Vec<(String, String)> = Vec::new();
-    let fields = doc
-        .and_then(|d| d.get("fields"))
-        .and_then(Value::as_array)
-        .map(Vec::as_slice)
-        .unwrap_or_default();
-    for f in fields.iter().filter_map(Value::as_object) {
-        let name = field_name(f);
-        let id = f
-            .get("id")
-            .filter(|v| !matches!(v, Value::Null) && v.as_str() != Some(""));
-        if let (false, Some(id)) = (name.is_empty(), id) {
-            out.retain(|(n, _)| *n != name);
-            out.push((name, super::py_str(id)));
-        }
-    }
-    out
+/// The item a vault with none is created as, before any field.
+fn new_item(item: &str) -> Map<String, Value> {
+    let mut doc = Map::new();
+    doc.insert("title".into(), Value::String(item.to_owned()));
+    doc.insert("category".into(), Value::String(CATEGORY.into()));
+    doc
 }
 
-/// `_write`: replace the item with exactly `fields`; the template travels on stdin.
+/// `doc`'s fields, made where it has none.
+fn fields_in(doc: &mut Map<String, Value>) -> &mut Vec<Value> {
+    let fields = doc
+        .entry("fields")
+        .or_insert_with(|| Value::Array(Vec::new()));
+    if !fields.is_array() {
+        *fields = Value::Array(Vec::new());
+    }
+    fields.as_array_mut().expect("an array was just put there")
+}
+
+/// Gives field `key` of `doc` `value`: the one [`fields_of`] reads under that name, else an
+/// empty one of that name, else a new concealed field. Nothing else of the item moves.
+fn put(doc: &mut Map<String, Value>, key: &str, value: &str) {
+    let fields = fields_in(doc);
+    let at = |fields: &[Value], held: bool| {
+        fields.iter().position(|f| {
+            f.as_object()
+                .is_some_and(|f| field_name(f) == key && f.contains_key("value") == held)
+        })
+    };
+    if let Some(at) = at(fields, true).or_else(|| at(fields, false))
+        && let Some(field) = fields[at].as_object_mut()
+    {
+        if let Some(old) = field.get_mut("value") {
+            old.wipe();
+        }
+        field.insert("value".into(), Value::String(value.to_owned()));
+        return;
+    }
+    let mut field = Map::new();
+    // An id is one field's alone; without one, 1Password makes it.
+    if !fields
+        .iter()
+        .any(|f| f.get("id").and_then(Value::as_str) == Some(key))
+    {
+        field.insert("id".into(), Value::String(key.to_owned()));
+    }
+    field.insert("label".into(), Value::String(key.to_owned()));
+    field.insert("type".into(), Value::String("CONCEALED".into()));
+    field.insert("value".into(), Value::String(value.to_owned()));
+    fields.push(Value::Object(field));
+}
+
+/// Takes field `key` out of `doc`. A built-in one (it has a `purpose`) is emptied instead:
+/// 1Password removes none.
+fn take_out(doc: &mut Map<String, Value>, key: &str) {
+    fields_in(doc).retain_mut(|f| {
+        let Some(field) = f.as_object_mut().filter(|f| field_name(f) == key) else {
+            return true;
+        };
+        if let Some(value) = field.get_mut("value") {
+            value.wipe();
+        }
+        if !field.contains_key("purpose") {
+            return false;
+        }
+        field.insert("value".into(), Value::String(String::new()));
+        true
+    });
+}
+
+/// Tags `doc` as purlis's for `vault`, in place of the tags of before the rename. A person's own
+/// tags stay.
+fn tag(doc: &mut Map<String, Value>, vault: &Vault) {
+    let ours = [TAG.to_owned(), format!("{TAG}:{}", vault.name)];
+    let old = [OLD_TAG.to_owned(), format!("{OLD_TAG}:{}", vault.name)];
+    let mut tags: Vec<Value> = doc
+        .get("tags")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    tags.retain(|t| {
+        t.as_str()
+            .is_none_or(|t| !ours.iter().chain(&old).any(|one| one == t))
+    });
+    tags.extend(ours.map(Value::String));
+    doc.insert("tags".into(), Value::Array(tags));
+}
+
+/// `_write`: the item becomes exactly `doc`; the template travels on stdin.
 fn write(
     ctx: &Ctx,
     vault: &Vault,
-    fields: &[(String, Value)],
-    ids: &[(String, String)],
+    mut doc: Wiped<Map<String, Value>>,
     creating: bool,
 ) -> Result<(), VaultError> {
     let v = op_vault(vault)?;
     let item = op_item(vault)?;
-    let mut sorted: Vec<&(String, Value)> = fields.iter().collect();
-    sorted.sort_by(|a, b| a.0.cmp(&b.0));
-    let rendered: Vec<Value> = sorted
-        .iter()
-        .map(|(k, val)| {
-            let id = ids
-                .iter()
-                .find(|(n, _)| n == k)
-                .map(|(_, id)| id.clone())
-                .unwrap_or_else(|| k.clone());
-            let mut f = Map::new();
-            f.insert("id".into(), Value::String(id));
-            f.insert("label".into(), Value::String(k.clone()));
-            f.insert("type".into(), Value::String("CONCEALED".into()));
-            f.insert("value".into(), val.clone());
-            Value::Object(f)
-        })
-        .collect();
-    let mut template = Map::new();
-    template.insert("title".into(), Value::String(item.clone()));
-    template.insert("category".into(), Value::String(CATEGORY.into()));
-    template.insert(
-        "tags".into(),
-        Value::Array(vec![
-            Value::String(TAG.into()),
-            Value::String(format!("{TAG}:{}", vault.name)),
-        ]),
-    );
-    template.insert("fields".into(), Value::Array(rendered));
-    let template = Wiped(Value::Object(template));
-    let template = Zeroizing::new(crate::pyjson::dumps(&template, None, ", ", ": "));
+    tag(&mut doc, vault);
+    let doc = Wiped(Value::Object(std::mem::take(&mut *doc)));
+    let template = Zeroizing::new(crate::pyjson::dumps(&doc, None, ", ", ": "));
     let (argv, what) = if creating {
         (
             op_argv(vault, &["item", "create", "-", "--vault", &v]),
@@ -562,7 +676,7 @@ fn write(
     };
     let ran = op_run(ctx, vault, &argv, Some(&template))?;
     if ran.code != 0 {
-        return Err(fail(ctx, vault, &what, &ran, true));
+        return Err(fail(ctx, vault, &what, &ran, doc.as_object()));
     }
     Ok(())
 }
@@ -571,17 +685,14 @@ fn write(
 /// `--reveal`, verified by reading the field back.
 pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), VaultError> {
     let doc = document(ctx, vault, true)?;
-    let mut fields = fields_of(vault, doc.as_deref())?;
-    match fields.iter_mut().find(|(n, _)| n == key) {
-        Some(slot) => {
-            slot.1.wipe();
-            slot.1 = Value::String(value.to_string());
-        }
-        None => fields.push((key.to_string(), Value::String(value.to_string()))),
-    }
-    write(ctx, vault, &fields, &ids_of(doc.as_deref()), doc.is_none())?;
+    // Two fields of one name are refused before anything is written.
+    fields_of(vault, doc.as_deref())?;
     let v = op_vault(vault)?;
     let item = op_item(vault)?;
+    let creating = doc.is_none();
+    let mut doc = doc.unwrap_or_else(|| Wiped(new_item(&item)));
+    put(&mut doc, key, value);
+    write(ctx, vault, doc, creating)?;
     match get(ctx, vault, key) {
         Ok(got) if got.as_str() == value => Ok(()),
         Ok(_) => Err(VaultError::new(format!(
@@ -614,19 +725,17 @@ pub fn set(ctx: &Ctx, vault: &Vault, key: &str, value: &str) -> Result<(), Vault
 /// `delete`: remove one field. The item survives — it is the vault, not the secret.
 pub fn delete(ctx: &Ctx, vault: &Vault, key: &str) -> Result<(), VaultError> {
     let doc = document(ctx, vault, true)?;
-    let mut fields = fields_of(vault, doc.as_deref())?;
-    let before = fields.len();
-    for (_, value) in fields.iter_mut().filter(|(n, _)| n == key) {
-        value.wipe();
-    }
-    fields.retain(|(n, _)| n != key);
-    if fields.len() == before {
+    let held = fields_of(vault, doc.as_deref())?
+        .iter()
+        .any(|(n, _)| n == key);
+    let Some(mut doc) = doc.filter(|_| held) else {
         return Err(VaultError::not_found(format!(
             "no secret '{key}' in vault '{}'",
             vault.name
         )));
-    }
-    write(ctx, vault, &fields, &ids_of(doc.as_deref()), false)
+    };
+    take_out(&mut doc, key);
+    write(ctx, vault, doc, false)
 }
 
 /// `health`: whether the item is reachable and how many fields it holds. Never a value.

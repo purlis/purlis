@@ -2790,6 +2790,8 @@ body {
 .inbox-refused {
   margin: 0;
   color: var(--text-secondary);
+  /* A vault's refusal is laid out over lines, what its program said on lines of its own. */
+  white-space: pre-line;
 }
 /* What an Allow's restart of the chat ends (#1986): a secondary line of the row, its colour
    the text role's (`ui-text-secondary`). */

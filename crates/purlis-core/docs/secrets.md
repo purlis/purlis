@@ -399,7 +399,10 @@ the keys and the command — never a value.
   and never reads one out of a browser session.
 - **`1password`** — purlis keeps the vault in one 1Password item (`charter-<vault>`, or
   `--op-item`), each secret a concealed field of it, read and written through the `op` CLI; a
-  value reaches `op` on stdin, never in its arguments. When `op` signs in with a
+  value reaches `op` on stdin, never in its arguments. A write sends the item back as `op`
+  gave it with the one field changed, so an item you made by hand keeps its category, its
+  sections, its other fields and your own tags. Where 1Password refuses a write, purlis shows
+  what `op` said, with every value of the item masked. When `op` signs in with a
   service-account token, purlis tells it not to read the 1Password app's own settings, which
   macOS keeps in that app's container: such a token never uses that app, and the read made
   macOS ask whether purlis may "access data from other apps" on every run (#1654). Without a
