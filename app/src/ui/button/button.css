@@ -62,7 +62,8 @@
 }
 
 /* **At work** (#10789): the turning mark takes the icon's place. With no icon and no words of its
-   own for the work, it turns over the button's words, which keep their room and their name. */
+   own for the work, it turns over the button's words, which keep their room and their name. It
+   takes no press, but is not drawn as unavailable: what it says is there to be read. */
 [data-scope="button"][data-part="root"]:has(> [data-part="icon"][data-over]) {
   position: relative;
 }

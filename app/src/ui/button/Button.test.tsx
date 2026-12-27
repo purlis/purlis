@@ -836,6 +836,23 @@ describe("a button at work", () => {
     expect(press).toHaveBeenCalledTimes(2);
   });
 
+  it("is drawn in its own colours, not faded as an unavailable one is", async () => {
+    render(
+      <>
+        <Button variant="primary" pending pendingSays="Pushing…">
+          Push the branch
+        </Button>
+        <Button unavailable>Cancel</Button>
+      </>,
+    );
+    const work = screen.getByRole("button", { name: "Pushing…" });
+    await userEvent.hover(work);
+    expect(work).toHaveAttribute("aria-disabled", "true");
+    expect(work).not.toHaveAttribute("data-disabled");
+    expect(work).not.toHaveAttribute("data-hovered");
+    expect(screen.getByRole("button", { name: "Cancel" })).toHaveAttribute("data-disabled", "true");
+  });
+
   it("is not pending after a press that returns nothing", async () => {
     render(<Button onPress={() => undefined}>Save</Button>);
     await userEvent.click(screen.getByRole("button"));
