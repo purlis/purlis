@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798347479873,
+  "lastUpdate": 1798350983110,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88872,6 +88872,48 @@ window.BENCHMARK_DATA = {
             "value": 100.2770345,
             "unit": "ms",
             "extra": "median of 5 runs: 99.692, 100.102, 100.277, 100.551, 102.418 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "72471e0dc3a592c55b372999816fe42b2c7323a5",
+          "message": "The merge-lineage journeys have one harness, over the fake forge and the listener (#10642) (#10731)\n\n* The merge-lineage journeys have one harness, over the fake forge and the listener (#10642)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT7R7SX58JFFTE73KCDRGC8\nPurlis-Persona: steward\n\n* The journeys set the fake's branch deletion on the fake itself (#10642)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT7R7SX58JFFTE73KCDRGC8\nPurlis-Persona: steward\n\n* The journeys name the two reads of an ask that the fake does not serve (#10642)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT7R7SX58JFFTE73KCDRGC8\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T03:11:16Z",
+          "tree_id": "a42656db19b9b5a65e4cab18204ac5de9a9ccd73",
+          "url": "https://github.com/purlis/purlis/commit/72471e0dc3a592c55b372999816fe42b2c7323a5"
+        },
+        "date": 1798350955825,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5537335,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.543, 0.549, 0.554, 0.554, 0.567 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3508575,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.124, 16.172, 16.351, 16.378, 16.400 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.524931,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.993, 100.394, 100.525, 101.968, 102.903 ms"
           }
         ]
       }
