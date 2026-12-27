@@ -13408,6 +13408,55 @@ fn the_window_is_told_a_stopped_waiting_task_still_waits_and_keeps_its_tab() {
     crate::stopping::press_in_a_test(&held, task, false).expect("stopped");
     crate::dispatched::woke_later::settled();
     assert_eq!(last_step(&steps, task), Some(StopPhase::StillWaiting));
+    assert!(held.chats().recorded_chat(task).is_some(), "its tab stays");
+    assert_told_it_stopped(&host, &held, asker, task);
+}
+
+/// The stop is let go of under the lock this holds, so what is read here is what a program end
+/// heard between the hibernation and that would be taken for.
+#[cfg(unix)]
+#[test]
+fn a_program_end_heard_before_a_waiting_tasks_stop_lets_go_of_it_is_its_hibernation() {
+    use std::time::{Duration, Instant};
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let (asker, task, _id) = an_asker_and_its_waiting_task(&held, dir.path());
+    let (saw, seen) = std::sync::mpsc::channel();
+    let at = Arc::clone(&held);
+    host.as_it_hibernates(move || {
+        let (holding, holds) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            let deciding = at.chats().deciding();
+            holding.send(()).expect("the act waits for it");
+            let until = Instant::now() + Duration::from_secs(30);
+            while at.hibernated().of(task).is_none() && Instant::now() < until {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let the_stops = (0..100).any(|_| {
+                std::thread::sleep(Duration::from_millis(5));
+                at.stopping().ends_its_program(task)
+            });
+            let asleep = at.hibernated().of(task).is_some();
+            let stopping = at.stopping().is_stopping(task);
+            drop(deciding);
+            saw.send((asleep, stopping, the_stops))
+                .expect("the test listens");
+        });
+        holds
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the lock is held");
+    });
+
+    crate::stopping::press_in_a_test(&held, task, false).expect("stopped");
+    crate::dispatched::woke_later::settled();
+
+    let (asleep, stopping, the_stops) = seen
+        .recv_timeout(Duration::from_secs(30))
+        .expect("it was read");
+    assert!(asleep && stopping, "read between the two");
+    assert!(!the_stops, "its end is read as the stop's");
+    assert!(sleeps(&host, &held, task));
     assert_told_it_stopped(&host, &held, asker, task);
 }
 
@@ -13504,6 +13553,8 @@ fn a_waiting_task_whose_program_ends_as_it_is_stopped_with_its_asker_is_not_said
     crate::dispatched::woke_later::settled();
     assert!(held.chats().recorded_chat(below).is_none(), "it is closed");
     assert!(sleeps(&host, &held, task), "and the one above it waits on");
+    assert!(held.tasks().ledger().talk.from_person(task).is_empty());
+    assert_eq!(typed_lines(&host, task), Vec::<String>::new());
 }
 
 #[cfg(unix)]
