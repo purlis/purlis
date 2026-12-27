@@ -2152,21 +2152,8 @@ impl Counting {
 /// from here (R-395).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Limits {
-    /// Free space under which pressure turns on, in bytes (`Pressure::next`, design §5.4).
-    pub pressure_free: u64,
-    /// The part of the disk under which pressure turns on, as the whole divided by this: 10 is a
-    /// tenth, the design's 10% (`Pressure::next`, design §5.4). Kept as a divisor, so no unit of
-    /// its own is written outside this struct.
-    pub pressure_part: u64,
-    /// The floor, in bytes: pressure's lowest step, and the admission wait (design §5.4, §5.5).
-    pub floor: u64,
-    /// **The 5 GB step**, in bytes: one number with five uses, which move together (H-12):
-    /// pressure turns off at its threshold plus this (`Pressure::next`, design §5.4); clearing
-    /// build outputs stops once free space plus the trash's bytes reaches the threshold plus
-    /// this (design §5.1); the floor clearing before the yes stops at `floor` plus this; a task
-    /// waiting for disk resumes at `floor` plus this (design §5.5); and a dismissed disk notice
-    /// comes back once free space falls a further step (design §5.4).
-    pub hysteresis: u64,
+    /// The numbers of low disk, read only for a disk's size, by [`Limits::on_disk`].
+    pub disk: DiskRule,
     /// How long untouched before a folder is dormant (design §6.1).
     pub dormant_after: Duration,
     /// How long after its cut a folder is young (`Schedule`, design §3.3).
@@ -2285,12 +2272,62 @@ pub struct Limits {
     pub last_commit_chain: u32,
 }
 
+/// **What [`Limits::on_disk`] works a disk's limits out from** (D-DISK-7, `docs/disk.md`). Its
+/// fields are private, so no other code reads one of these numbers without the disk's size. A
+/// part is a divisor, the whole divided by it, so no unit of its own is written outside
+/// [`Limits`]' defaults.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DiskRule {
+    /// The most `low` is, in bytes, unless its least part is more.
+    low_most: u64,
+    /// The part of a small disk `low` is.
+    low_part: u64,
+    /// The part of the disk `low` is never under.
+    low_least_part: u64,
+    /// The most `floor` is, in bytes.
+    floor_most: u64,
+    /// The part of a small disk `floor` is.
+    floor_part: u64,
+    /// The most `step` is, in bytes.
+    step_most: u64,
+    /// The part of a small disk `step` is.
+    step_part: u64,
+}
+
+/// **The limits of one disk**, in bytes, as [`Limits::on_disk`] works them out from its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DiskLimits {
+    /// Free space under which pressure turns on (`Pressure::next`, design §5.4).
+    pub low: u64,
+    /// Pressure's lowest step, and the admission wait (design §5.4, §5.5).
+    pub floor: u64,
+    /// **The step**: one number with five uses, which move together (H-12): pressure turns off
+    /// at `low` plus this (`Pressure::next`, design §5.4); clearing build outputs stops once
+    /// free space plus the trash's bytes reaches `low` plus this (design §5.1); the floor
+    /// clearing before the yes stops at [`DiskLimits::resume`]; a task waiting for disk resumes
+    /// there too (design §5.5); and a dismissed disk notice comes back once free space falls a
+    /// further step (design §5.4).
+    pub step: u64,
+}
+
+impl DiskLimits {
+    /// **Where a task waiting for disk resumes** (design §5.5): the floor plus a step.
+    pub fn resume(&self) -> u64 {
+        self.floor.saturating_add(self.step)
+    }
+}
+
 impl Limits {
-    /// **The pressure threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): the
-    /// larger of [`Limits::pressure_free`] and the [`Limits::pressure_part`] of it.
-    pub fn pressure_threshold(&self, size: u64) -> u64 {
-        self.pressure_free
-            .max(size.checked_div(self.pressure_part).unwrap_or(size))
+    /// **The limits of a disk of `size` bytes** (D-DISK-7, R-255, C31), the one place they are
+    /// worked out.
+    pub fn on_disk(&self, size: u64) -> DiskLimits {
+        let rule = &self.disk;
+        let part = |of: u64| size.checked_div(of).unwrap_or(size);
+        DiskLimits {
+            low: rule.low_most.max(part(rule.low_least_part)),
+            floor: rule.floor_most,
+            step: rule.step_most,
+        }
     }
 }
 
@@ -2301,10 +2338,15 @@ impl Default for Limits {
         const HOUR: Duration = Duration::from_secs(60 * 60);
         const DAY: Duration = Duration::from_secs(24 * 60 * 60);
         Self {
-            pressure_free: 50 * GB,
-            pressure_part: 10,
-            floor: 15 * GB,
-            hysteresis: 5 * GB,
+            disk: DiskRule {
+                low_most: 50 * GB,
+                low_part: 4,
+                low_least_part: 10,
+                floor_most: 15 * GB,
+                floor_part: 10,
+                step_most: 5 * GB,
+                step_part: 20,
+            },
             dormant_after: DAY.saturating_mul(7),
             grace: DAY,
             unused_after: HOUR,

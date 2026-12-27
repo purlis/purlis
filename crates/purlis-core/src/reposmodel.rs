@@ -101,7 +101,7 @@ pub struct Disk {
     /// The tasks waiting for disk; Start anyway names one by its number. Empty until phase 4's
     /// D5.
     pub waiting_for_disk: Vec<WaitingTask>,
-    /// **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+    /// **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
     /// off at its threshold plus this, and a dismissed notice comes back once free space falls a
     /// further step. The window reads it here and never holds the number.
     pub hysteresis: f64,
@@ -122,34 +122,24 @@ pub enum Pressure {
 }
 
 impl Pressure {
-    /// **The threshold of a filesystem of `size` bytes** (R-255, D3.6, C31): `max(50 GB, 10%
-    /// of it)`, in decimal bytes, both numbers [`Limits::pressure_free`] and
-    /// [`Limits::pressure_part`].
-    ///
-    /// [`Limits::pressure_free`]: crate::sweep::Limits::pressure_free
-    /// [`Limits::pressure_part`]: crate::sweep::Limits::pressure_part
-    pub fn threshold(size: u64, limits: &crate::sweep::Limits) -> u64 {
-        limits.pressure_threshold(size)
-    }
-
     /// **What pressure is now** (R-256, D3.6, D3.9, design §5.4), with `free` of `size` bytes
-    /// free and pressure `was` at the last reading. A pure function:
+    /// free and pressure `was` at the last reading. A pure function, by the disk's own limits
+    /// ([`Limits::on_disk`]):
     ///
-    /// - `Floor` under [`Limits::floor`] (15 GB);
-    /// - `On` below the [threshold](Pressure::threshold);
-    /// - and, where it was on, still `On` until free space reaches the threshold plus
-    ///   [`Limits::hysteresis`] (5 GB), so the notice does not flap.
+    /// - `Floor` under its `floor`;
+    /// - `On` below its `low`, the threshold;
+    /// - and, where it was on, still `On` until free space reaches the threshold plus its
+    ///   `step`, so the notice does not flap.
     ///
-    /// [`Limits::floor`]: crate::sweep::Limits::floor
-    /// [`Limits::hysteresis`]: crate::sweep::Limits::hysteresis
+    /// [`Limits::on_disk`]: crate::sweep::Limits::on_disk
     pub fn next(free: u64, size: u64, was: &Pressure, limits: &crate::sweep::Limits) -> Pressure {
-        let threshold = Self::threshold(size, limits);
+        let on = limits.on_disk(size);
         let off_at = if was.is_on() {
-            threshold.saturating_add(limits.hysteresis)
+            on.low.saturating_add(on.step)
         } else {
-            threshold
+            on.low
         };
-        if free < limits.floor {
+        if free < on.floor {
             Pressure::Floor
         } else if free < off_at {
             // Window figures are f64 (`Disk`'s bytes); a threshold is exact far past any disk.
@@ -157,7 +147,7 @@ impl Pressure {
                 clippy::cast_precision_loss,
                 reason = "bytes as the window's f64, exact below 2^53"
             )]
-            let threshold = threshold as f64;
+            let threshold = on.low as f64;
             Pressure::On { threshold }
         } else {
             Pressure::Off
