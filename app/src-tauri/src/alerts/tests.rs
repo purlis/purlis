@@ -292,26 +292,90 @@ fn blocked_plane(detail: &str, at: f64) -> tempfile::TempDir {
 }
 
 #[test]
-fn a_file_held_back_for_a_secret_is_said_at_once() {
+fn each_held_file_has_one_row_keys_first_and_red_and_the_block_stays_apart() {
     let dir = blocked_plane("an earlier save's", now());
     let memory = dir.path().join("personas/steward/memory");
     std::fs::create_dir_all(&memory).unwrap();
+    std::fs::write(memory.join("a.md"), "password: hunter2is\n").unwrap();
     std::fs::write(
         memory.join("m.md"),
         // Split, so the commit scan reads no whole token in this file; the value is the same.
         concat!("use ghp", "_0123456789abcdefghijklmnopqrstuvwxyz\n"),
     )
     .unwrap();
-    let row = save_blocked(dir.path(), now()).expect("said at once");
-    assert_eq!(
-        (row.severity.as_str(), row.subject.as_str()),
-        ("bad", "save")
+
+    assert!(save_blocked(dir.path(), now()).is_none());
+    let rows = held_files(dir.path());
+
+    // Asserted without printing a row: its detail is about a file that holds a token.
+    assert_eq!(rows.len(), 2);
+    let of = |n: usize| (rows[n].severity.as_str(), rows[n].way.clone());
+    let way = |name: &str| AlertWay::HeldFile {
+        path: format!("personas/steward/memory/{name}"),
+        title: format!("{name} held back"),
+    };
+    assert!(of(0) == ("bad", way("m.md")));
+    assert!(of(1) == ("warn", way("a.md")));
+    assert!(
+        rows[0]
+            .detail
+            .starts_with("personas/steward/memory/m.md, line 1, holds a")
     );
-    assert_eq!(row.way, AlertWay::Saving);
-    // Asserted without printing the row: its detail is about a file that holds a token.
-    assert!(row.detail.contains("secret-shaped"));
-    // And it names the file and the line, so the person knows what to mend.
-    assert!(row.detail.ends_with("in personas/…/m.md, line 1"));
+    assert!(
+        rows[1]
+            .detail
+            .starts_with("personas/steward/memory/a.md, line 1, may hold a credential")
+    );
+}
+
+#[test]
+fn a_held_file_says_why_and_whether_continue_waits_on_it() {
+    use purlis_core::planegit::{Finding, HeldFile, HeldFor};
+    let finding = |line| Finding {
+        line,
+        kind: "credential assignment",
+        certainty: purlis_core::secretshape::Certainty::Guess,
+        shown: None,
+        mark: String::new(),
+        random: false,
+    };
+    let file = |reason, found| HeldFile {
+        path: "notes/a.md".to_owned(),
+        reason,
+        found,
+        was: None,
+    };
+    let guess = file(HeldFor::Value, vec![finding(Some(12))]);
+    assert_eq!(
+        held_said(&guess, false, false),
+        "notes/a.md, line 12, may hold a credential. The rest of the project saves without it."
+    );
+    assert_eq!(
+        held_said(&guess, true, true),
+        "notes/a.md, line 12, may hold a credential, and Continue waits on it."
+    );
+    assert_eq!(
+        held_said(&guess, false, true),
+        "notes/a.md, line 12, may hold a credential."
+    );
+    assert_eq!(
+        held_said(&file(HeldFor::Value, vec![finding(None)]), false, false),
+        "notes/a.md may hold a credential that purlis cannot point to. The rest of the project \
+         saves without it."
+    );
+    assert_eq!(
+        held_said(
+            &file(HeldFor::Value, vec![finding(Some(1)), finding(Some(2))]),
+            false,
+            false
+        ),
+        "notes/a.md holds 2 values that look like credentials. The rest of the project saves \
+         without it."
+    );
+    assert_eq!(
+        held_said(&file(HeldFor::Link, Vec::new()), false, false),
+        "notes/a.md is a link, so a save cannot check the text it points at."
+    );
 }
 
 #[test]

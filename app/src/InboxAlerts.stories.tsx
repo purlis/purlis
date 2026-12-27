@@ -1,0 +1,114 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+/**
+ * **What a save held back, in Notices** (ADR 0141, #10580): one entry for each file, red for a
+ * key and amber for a guess, one Continue waits on, and what a Not a secret did, with its way
+ * back.
+ */
+import type { Meta, StoryObj } from "@storybook/react-vite";
+import { expect, fn, userEvent, within } from "storybook/test";
+import type { AlertRow } from "./bindings";
+import { InboxAlerts } from "./InboxAlerts";
+import { NoticeList } from "./Notice";
+import { expectFocusInSight, pinnedNow } from "./stories.testkit";
+
+const PLANE = "/home/dev/plane";
+const AT = "2026-12-22T14:32:00Z";
+const NOW = Date.parse(AT) / 1000;
+
+const held = (path: string, severity: string, detail: string): AlertRow => ({
+  severity,
+  subject: "held file",
+  detail,
+  workspaces: [],
+  since: NOW - 120,
+  way: { kind: "held-file", path, title: `${path.split("/").at(-1)} held back` },
+});
+const REST = "The rest of the project saves without it.";
+const KEY = held(
+  "config/deploy.env",
+  "bad",
+  `config/deploy.env, line 3, holds an AWS access key. ${REST}`,
+);
+const GUESS = held(
+  "notes/theme.md",
+  "warn",
+  `notes/theme.md, line 12, may hold a credential. ${REST}`,
+);
+const MARKED: AlertRow = {
+  severity: "warn",
+  subject: "not a secret",
+  detail:
+    "Everyone with access to the project can read the value in notes/theme.md now. If it was real, revoke it: removing the entry does not take the value back.",
+  workspaces: [],
+  since: NOW - 120,
+  way: { kind: "not-a-secret", id: "id-1", title: "theme.md saved as not a secret" },
+};
+
+/** The project's alerts in a list of Notices, as the Notices view draws them. */
+function TheAlerts({ rows, onSaving }: { rows: AlertRow[]; onSaving: () => void }) {
+  return (
+    <div style={{ inlineSize: 560 }}>
+      <NoticeList>
+        <InboxAlerts
+          plane={PLANE}
+          reading={{ at: "read", planes: [{ plane: PLANE, alerts: rows, stopped: null }] }}
+          machine={[]}
+          elsewhere={[]}
+          does={{
+            openSettings: () => {},
+            openProject: () => {},
+            openSaving: onSaving,
+            reread: () => {},
+            openInboxOf: () => {},
+          }}
+        />
+      </NoticeList>
+    </div>
+  );
+}
+
+const meta = {
+  component: TheAlerts,
+  args: { rows: [KEY, GUESS], onSaving: fn() },
+  decorators: [pinnedNow(AT)],
+} satisfies Meta<typeof TheAlerts>;
+
+export default meta;
+type Story = StoryObj<typeof meta>;
+
+/** A key and a guess: each leads to Saving, by the keyboard. */
+export const HeldFiles: Story = {
+  play: async ({ canvasElement, args }) => {
+    const [first] = await within(canvasElement).findAllByRole("button", { name: "Go to Saving" });
+    first.focus();
+    await expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await expect(args.onSaving).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** Continue of an open resolve waits on the file. */
+export const ContinueWaits: Story = {
+  args: {
+    rows: [
+      held(
+        "notes/theme.md",
+        "warn",
+        "notes/theme.md, line 12, may hold a credential, and Continue waits on it.",
+      ),
+    ],
+  },
+};
+
+/** After Not a secret: what it did, and Remove the entry. */
+export const MarkedNotASecret: Story = {
+  args: { rows: [MARKED] },
+  play: async ({ canvasElement }) => {
+    const remove = await within(canvasElement).findByRole("button", { name: "Remove the entry" });
+    remove.focus();
+    await expect(remove).toHaveFocus();
+    await expectFocusInSight();
+  },
+};

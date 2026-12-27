@@ -37,7 +37,8 @@ import { type SettingsLink } from "./settings/links";
 import { showSettingsLink } from "./settings/show";
 import { Notice } from "./Notice";
 import { RemoteQuestionNotice } from "./RemoteQuestion";
-import { holdsDefinite, SaveBlockedBySecret } from "./SaveBlockedBySecret";
+import { HeldFiles } from "./HeldFiles";
+import { heldInTheBar, holdsDefinite } from "./heldWords";
 import { updateSaid, UpdateFromRemote, UpdateLeftNotice } from "./SavingUpdate";
 import { RequestMerge } from "./SavingMerge";
 import { SaveConflict } from "./SavingResolve";
@@ -263,15 +264,19 @@ export function SavingView({
           )}
           {/* A file the save holds back says where and why, and opens there: never a line with
               nothing to press. */}
-          {(saving.secrets ?? []).length > 0 && (
-            <SaveBlockedBySecret
-              plane={plane}
-              secrets={saving.secrets ?? []}
-              updatesWait={saving.pushes}
-              busy={busy}
-              onSaveAgain={() => void save()}
-            />
-          )}
+          <HeldFiles
+            plane={plane}
+            secrets={saving.secrets ?? []}
+            saving={saving}
+            stuck={saving.stage === "blocked"}
+            busy={busy}
+            off={readOnly}
+            onSaid={(lines) => {
+              setRefused(null);
+              setSaid(lines);
+              onSaved?.();
+            }}
+          />
           {(saving.behind ?? 0) > 0 && (
             <UpdateFromRemote
               incoming={saving.behind ?? 0}
@@ -798,28 +803,35 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // A project that could not be fetched while its request is open (#5824 F8) says so in the
   // pill, as its own element the words' cap never cuts, and since when and why in its name and
   // tooltip.
-  const words = back.words;
-  const tip = withStale(back.tip ?? back.said, saving);
-  const said = withStale(back.said, saving);
+  // While a save runs it says that alone: what was so before the press is being changed.
+  const words = busy ? SAVING_NOW : back.words;
+  const tip = busy ? SAVING_NOW : withStale(back.tip ?? back.said, saving);
+  const name = busy ? SAVING_NOW : `Saving: ${withStale(back.said, saving)}`;
   // A red request is not a block, and it is still something wrong the bar must not draw as
   // "waiting": the mark is the alert, in the failed colour (ADR 0051, amended 2026-10-13).
-  const alarm = stage === "blocked" || red || holdsDefinite(saving.secrets);
+  const alarm = !busy && (stage === "blocked" || red || holdsDefinite(saving.secrets));
   const Mark = alarm ? CircleAlert : stage === "saved" ? CircleCheck : CircleDot;
   // Words stay the pill's; only the mark takes the stage's colour.
-  const tone = alarm ? "failed" : stage === "saved" ? "success" : "waiting";
+  const tone = alarm ? "failed" : stage === "saved" && !busy ? "success" : "waiting";
   return (
     <span className="save-indicator" data-stage={stage} data-checks={red ? "failed" : undefined}>
       <StatusItem
         variant="pill"
         tone={tone}
-        aria-label={`Saving: ${said}`}
+        aria-label={name}
         tooltip={tip}
         onPress={onOpen}
         data-testid="save-indicator-where"
-        icon={<Mark aria-hidden="true" />}
+        icon={
+          busy ? (
+            <LoaderCircle className="spinning" aria-hidden="true" />
+          ) : (
+            <Mark aria-hidden="true" />
+          )
+        }
       >
         <span className="save-indicator-words">{words}</span>
-        {saving.stale != null && (
+        {saving.stale != null && !busy && (
           <span className="save-indicator-stale" aria-hidden="true">
             · stale
           </span>
@@ -854,18 +866,15 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
           isDisabled={busy || off !== undefined}
           onPress={onSave}
           data-testid="save-indicator-save"
-          icon={
-            busy ? (
-              <LoaderCircle className="spinning" aria-hidden="true" />
-            ) : (
-              <Save aria-hidden="true" />
-            )
-          }
+          icon={<Save aria-hidden="true" />}
         />
       )}
     </span>
   );
 }
+
+/** What the pill says while a save runs. */
+const SAVING_NOW = "Saving…";
 
 /**
  * The furthest-back stage across the plane and its repos (ADR 0051), and how the title bar
@@ -898,7 +907,9 @@ export function furthestBack(
     saving.stage,
   );
   if (behindness(saving.stage) <= behindness(stage)) {
-    const words = stageWords(saving);
+    // A block is said first: nothing is saved then. Else a key, in red, before any count.
+    const held = saving.stage === "blocked" ? undefined : heldInTheBar(saving.secrets);
+    const words = held?.key ?? withHeld(saving);
     const red = saving.stage === "pr-open" && requestIsRed(saving);
     return {
       stage,
@@ -906,7 +917,7 @@ export function furthestBack(
       words,
       incoming,
       red,
-      tip: resolveTip(saving),
+      tip: resolveTip(saving) ?? held?.tip,
     };
   }
   const waiting = counted.filter((repo) => repo.stage === stage);
@@ -987,7 +998,7 @@ function withHeld(saving: PlaneSaving): string {
   const words = `${held} held back`;
   // Held files alone: nothing else is changed to count.
   return saving.stage === "changed" && saving.changed.length === 0
-    ? words
+    ? `Saved · ${words}`
     : `${stageWords(saving)} · ${words}`;
 }
 

@@ -116,3 +116,59 @@ export const ResolveOpen: Story = {
     await expectFocusInSight();
   },
 };
+
+const HELD = (certainty: "guess" | "definite"): PlaneSaving => ({
+  ...WAITING,
+  stage: "saved",
+  ahead: 0,
+  pr: null,
+  secrets: [
+    {
+      path: "notes/theme.md",
+      reason: "value",
+      why: "it looks like it holds a secret",
+      was: null,
+      since: null,
+      findings: [
+        {
+          line: 12,
+          kind: certainty === "guess" ? "credential assignment" : "AWS access key",
+          certainty,
+          shown: "********",
+          mark: "mark-12",
+          random: false,
+        },
+      ],
+    },
+  ],
+});
+
+/** A guess is held back: saved, with a calm count, and no red (#10580). */
+export const GuessHeldBack: Story = {
+  args: { saving: HELD("guess") },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTestId("save-indicator-where")).toHaveTextContent(
+      "1 held back",
+    );
+  },
+};
+
+/** A key is held back: the pill is red and says so (#10580). */
+export const KeyHeldBack: Story = {
+  args: { saving: HELD("definite") },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTestId("save-indicator-where")).toHaveTextContent(
+      "Key held back",
+    );
+  },
+};
+
+/** A save runs, one that Not a secret pressed included (#10580). */
+export const SavingNow: Story = {
+  args: { saving: HELD("guess"), busy: true },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByTestId("save-indicator-where")).toHaveTextContent(
+      "Saving…",
+    );
+  },
+};

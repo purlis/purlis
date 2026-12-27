@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { dequal } from "dequal/lite";
 import { afterPaint, useOnShownAgain, useProjectShown } from "./projectShown";
 import {
@@ -97,6 +97,38 @@ export function whenSaid(at: number, now: Date): string {
   yesterday.setDate(yesterday.getDate() - 1);
   if (then.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`;
   return `${then.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
+/** How many saves pressed outside the title bar run now, by project, and who hears it move. */
+const running = new Map<string, number>();
+const heardRunning = new Set<() => void>();
+const moveRunning = (plane: string, by: number): void => {
+  running.set(plane, (running.get(plane) ?? 0) + by);
+  heardRunning.forEach((hear) => hear());
+};
+
+/** Does `save` for `plane`, and has the title bar say "Saving…" for as long as it takes: a
+ *  *Not a secret* and *Remove the entry* commit and push too (#10580). */
+export async function whileSaving<T>(plane: string, save: () => Promise<T>): Promise<T> {
+  moveRunning(plane, 1);
+  try {
+    return await save();
+  } finally {
+    moveRunning(plane, -1);
+  }
+}
+
+const hearRunning = (hear: () => void) => {
+  heardRunning.add(hear);
+  return () => void heardRunning.delete(hear);
+};
+
+/** Whether a save pressed outside the title bar runs for `plane` ({@link whileSaving}). */
+export function useSavingElsewhere(plane: string | undefined): boolean {
+  return useSyncExternalStore(
+    hearRunning,
+    () => plane !== undefined && (running.get(plane) ?? 0) > 0,
+  );
 }
 
 /** Say that a save of some project finished. */

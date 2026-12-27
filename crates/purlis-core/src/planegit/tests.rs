@@ -7772,7 +7772,7 @@ fn the_staged_blob_readers_count_what_they_start_where_the_save_does() {
 /// The person's own acts on the allowlist (ADR 0141, #10575).
 mod marking {
     use super::*;
-    use crate::planegit::heldacts::{not_a_secret, remove_entry};
+    use crate::planegit::heldacts::{marked_here, not_a_secret, remove_entry, take_back};
 
     const NAME: &str = crate::scanallow::NEW_FILE;
 
@@ -7864,6 +7864,47 @@ mod marking {
         );
     }
 
+    /// Continue may wait on the very file, so the press works while a resolve is open, and the
+    /// entry and the file are still there once Continue has landed.
+    #[test]
+    fn a_press_while_a_resolve_is_open_is_committed_and_continue_keeps_it() {
+        let (fixture, _bare) = a_plane_that_conflicts_with_its_remote();
+        told(&fixture, "push");
+        assert!(matches!(
+            resolve_start(&fixture),
+            resolve::Settled::Stopped(_)
+        ));
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+
+        let (_, said) = press(&fixture, "notes.md", &mark(&fixture, "notes.md"));
+
+        assert!(at_head(&fixture, NAME).contains("notes.md"), "{said}");
+        assert!(at_head(&fixture, "notes.md").contains("hunter2is"));
+        assert!(standing(&fixture.root).held.is_empty(), "{said}");
+        std::fs::write(folder(&fixture).join("theirs.md"), "both").unwrap();
+        assert_eq!(
+            resolve_continue(&fixture, &["theirs.md"]),
+            resolve::Settled::Replayed
+        );
+        assert!(at_head(&fixture, NAME).contains("notes.md"));
+        assert!(at_head(&fixture, "notes.md").contains("hunter2is"));
+    }
+
+    /// The window's words say the value goes out with the pull request: it is on the branch the
+    /// request is made from, whether or not a forge answers.
+    #[test]
+    fn a_press_in_a_project_that_saves_through_pull_requests_commits_the_entry_and_the_file() {
+        let fixture = Fixture::plane();
+        told(&fixture, "pr");
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+
+        let (_, said) = press(&fixture, "notes.md", &mark(&fixture, "notes.md"));
+
+        assert!(at_head(&fixture, NAME).contains("notes.md"), "{said}");
+        assert!(at_head(&fixture, "notes.md").contains("hunter2is"));
+        assert_eq!(marked_here(&fixture.root).len(), 1);
+    }
+
     #[test]
     fn a_mark_for_a_value_that_changed_since_lets_nothing_through() {
         let fixture = committing();
@@ -7907,6 +7948,67 @@ mod marking {
         .unwrap();
         let (code, said) = fixture.just_save();
         assert_eq!(code, 1, "{said}");
+    }
+
+    #[test]
+    fn a_press_is_remembered_here_until_it_is_taken_back_and_a_teammates_never_is() {
+        let fixture = committing();
+        std::fs::write(fixture.root.join("notes.md"), "password: hunter2is\n").unwrap();
+        press(&fixture, "notes.md", &mark(&fixture, "notes.md"));
+        // An entry that came in from another machine: committed, and pressed nowhere here.
+        let mine = at_head(&fixture, NAME);
+        let both = crate::scanallow::with_entry(
+            Some(&mine),
+            "theirs.md",
+            &crate::scanallow::fingerprint("theirs"),
+        );
+        std::fs::write(fixture.root.join(NAME), both).unwrap();
+        run(&fixture.root, &["add", "-A"]);
+        run(&fixture.root, &["commit", "-q", "-m", "a teammate's"]);
+
+        let here = marked_here(&fixture.root);
+        assert_eq!(here.len(), 1, "{here:?}");
+        assert_eq!(here[0].path, "notes.md");
+
+        let mut said = String::new();
+        let code = take_back(&fixture.root, &here[0].id, &mut |line| {
+            said.push_str(&format!("{line}\n"));
+        });
+
+        assert_eq!(code, 0, "{said}");
+        assert!(marked_here(&fixture.root).is_empty());
+        assert_eq!(crate::scanallow::marked(&fixture.root).len(), 1);
+    }
+
+    #[test]
+    fn a_file_is_held_since_the_first_of_the_saves_in_a_row_that_held_it() {
+        let fixture = committing();
+        let line = |at: u32, held: serde_json::Value| {
+            super::super::journal_append(
+                &fixture.root,
+                &serde_json::json!({ "at": at, "held": held }),
+            );
+        };
+        let held = |paths: &[&str]| {
+            serde_json::Value::Array(
+                paths
+                    .iter()
+                    .map(|path| serde_json::json!({ "path": path }))
+                    .collect(),
+            )
+        };
+        line(10, held(&["a.md"]));
+        line(20, held(&[]));
+        line(30, held(&["a.md"]));
+        line(35, serde_json::Value::Null);
+        line(40, held(&["a.md", "b.md"]));
+
+        let since = super::super::held_since(&fixture.root);
+
+        assert_eq!(since.get("a.md"), Some(&30.0));
+        assert_eq!(since.get("b.md"), Some(&40.0));
+        line(50, held(&[]));
+        assert!(super::super::held_since(&fixture.root).is_empty());
     }
 
     /// Moving the file to its new name changes nothing a scan lets through; removing it does.

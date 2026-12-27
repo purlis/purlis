@@ -2997,6 +2997,35 @@ fn last_held(root: &Path) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
+/// **Since when each file is held back**, in seconds since the epoch, by its path: the first of the
+/// saves in a row, up to the newest that looked, that held it. Read from the save journal, so a
+/// file no save has met yet has none, and one held since before the journal begins has its start.
+pub fn held_since(root: &Path) -> std::collections::HashMap<String, f64> {
+    let mut since: Option<std::collections::HashMap<String, f64>> = None;
+    let mut going: std::collections::HashSet<String> = std::collections::HashSet::new();
+    for line in journal(root).iter().rev() {
+        let (Some(held), Some(at)) = (line["held"].as_array(), line["at"].as_f64()) else {
+            continue;
+        };
+        let here: std::collections::HashSet<String> = held
+            .iter()
+            .filter_map(|one| one["path"].as_str().map(str::to_owned))
+            .collect();
+        let found = since.get_or_insert_with(|| {
+            going.clone_from(&here);
+            std::collections::HashMap::new()
+        });
+        going.retain(|path| here.contains(path));
+        if going.is_empty() {
+            break;
+        }
+        for path in &going {
+            found.insert(path.clone(), at);
+        }
+    }
+    since.unwrap_or_default()
+}
+
 /// The paths the last save that looked held back for a value in them, or because it could not
 /// read them.
 fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
@@ -4733,7 +4762,7 @@ pub use merging::{MergeState, Merging, Seen, changed_since};
 pub use prsave::{MergedAsItStands, settled_at, stamp_is_unusable};
 pub use update::{Left, Moved, TO_RESOLVE, Updated, update, update_for_a_chat};
 
-pub use blockedby::{Finding, HeldFile, Reason as HeldFor, file_of as blocked_file};
+pub use blockedby::{Finding, HeldFile, Reason as HeldFor, file_of as blocked_file, short_name};
 
 #[cfg(test)]
 mod tests;

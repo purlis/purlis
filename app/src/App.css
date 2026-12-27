@@ -6894,6 +6894,22 @@ nav.piece-files-head {
   padding-left: var(--space-6);
   color: var(--text-secondary);
 }
+/* Each value that holds one file back, with its own answer beside it (#10580). */
+.saving-found {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  color: var(--text-secondary);
+  list-style: none;
+}
+.saving-found li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
 /* One settings key both machines changed (#5852): its name over its two values. */
 .saving-key {
   margin: var(--space-2) 0 0;

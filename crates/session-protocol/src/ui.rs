@@ -871,6 +871,11 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Open the file, on a file the save holds back, in the Saving view: starts the person's
     // editor on it.
     "open_blocked_file",
+    // Not a secret, and taking it back (ADR 0141): the person's own acts on what a save lets
+    // through, which no chat and no link may do.
+    "mark_not_a_secret",
+    "remove_not_a_secret",
+    "dismiss_not_a_secret",
     // The plane root's files (issue 1916): the project's own, listed and opened in the
     // person's window alone.
     "plane_tree",

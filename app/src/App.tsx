@@ -79,7 +79,7 @@ import {
   settleGoneKept,
   useDismissals,
 } from "./dismissals";
-import { askUpdate, tellSaved, useRepoSaving } from "./saving";
+import { askUpdate, tellSaved, useRepoSaving, useSavingElsewhere } from "./saving";
 import { OPEN_LICENCES } from "./LicencesView";
 import {
   catalogue,
@@ -3226,6 +3226,11 @@ function App() {
     (to: Landing) => {
       const { plane } = to;
       if (!planesNow.current.includes(plane)) return;
+      // One about a key a save held back opens where it is settled (#10580).
+      if (to.saving === true) {
+        leaveSettingsToOpen(plane, () => windowDoes.openSaving(plane));
+        return;
+      }
       // One about a task that ended opens its line in Updates (#6005), whatever waits.
       if (to.update !== undefined) {
         const { update } = to;
@@ -3242,7 +3247,7 @@ function App() {
         setInboxAsk((was) => ({ plane, at: (was?.at ?? 0) + 1, session })),
       );
     },
-    [registry.held, leaveSettingsToOpen],
+    [registry.held, leaveSettingsToOpen, windowDoes],
   );
   useNotificationLanding(landOnNotified);
   /** The projects whose view has a close or a "Who draws it?" question up (#2761). */
@@ -3416,6 +3421,7 @@ function App() {
   const repos = useRepoSaving(inFront, repoWorkspace);
   /** The project a save from the bar is running in: busy is that project's, not the window's. */
   const [savingIn, setSavingIn] = useState<PlaneId>();
+  const savingElsewhere = useSavingElsewhere(inFront);
   const saveInFront = useCallback(() => {
     const plane = inFrontNow.current;
     if (plane === undefined) return;
@@ -3807,7 +3813,7 @@ function App() {
                 ? {
                     saving,
                     repos,
-                    busy: savingIn === inFront,
+                    busy: savingIn === inFront || savingElsewhere,
                     onOpen: () => windowDoes.openSaving(inFront),
                     // Under Settings it stays, and opens Saving (spec #9987 story 25).
                     onSave: settings.shows ? () => windowDoes.openSaving(inFront) : saveInFront,

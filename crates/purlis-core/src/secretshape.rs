@@ -1367,6 +1367,59 @@ pub struct Sighting {
     /// its material, however its lines are broken, so an entry for one key is never one for the
     /// next key in its file.
     pub fingerprint: String,
+    /// Whether the value looks random, as real keys do ([`looks_random`]): the window asks once
+    /// more before a guess like that is saved as *Not a secret* (ADR 0141).
+    pub random: bool,
+}
+
+/// The fewest letters and digits together that can look random.
+const RANDOM_MIN: usize = 16;
+
+/// Whether `value` looks random, as real keys do: a run of [`RANDOM_MIN`] letters and digits or
+/// more that holds both, or whose letters change case four times or more. Words joined by
+/// hyphens, a sentence and a plain number are not.
+fn looks_random(value: &str) -> bool {
+    value
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .filter(|run| run.len() >= RANDOM_MIN)
+        .any(|run| {
+            let bytes = run.as_bytes();
+            let digits = bytes.iter().filter(|b| b.is_ascii_digit()).count();
+            let turns = bytes
+                .windows(2)
+                .filter(|two| {
+                    two.iter().all(u8::is_ascii_alphabetic)
+                        && two[0].is_ascii_uppercase() != two[1].is_ascii_uppercase()
+                })
+                .count();
+            (digits >= 2 && digits < bytes.len()) || turns >= 4
+        })
+}
+
+#[cfg(test)]
+mod looks_random_tests {
+    use super::looks_random;
+
+    #[test]
+    fn a_long_mix_looks_random_and_words_and_numbers_do_not() {
+        // Joined here, so no scan of this repo reads one as a credential.
+        for random in [
+            ["9f86d081884c", "7d659a2feaa0"].concat(),
+            ["qWeRtYuIoP", "aSdFgHjK"].concat(),
+            ["x-", "k1m7qz9x2f", "4b8c3d5e"].concat(),
+        ] {
+            assert!(looks_random(&random), "{random}");
+        }
+        for plain in [
+            "correct-horse-battery-staple",
+            "changeme",
+            "12345678901234567890",
+            "yourplaceholderhere",
+            "color.background.primary",
+        ] {
+            assert!(!looks_random(plain), "{plain}");
+        }
+    }
 }
 
 /// **Every credential `text` holds**, as written and then as it reads through its escapes, for a
@@ -1397,6 +1450,7 @@ pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
             line: Some(line),
             shown: Some(shown_of(text, &one.hit)),
             fingerprint: crate::scanallow::fingerprint(&one.value),
+            random: looks_random(&one.value),
         });
     }
     let mut read_as = |hits: Vec<EveryHit>| {
@@ -1409,6 +1463,7 @@ pub fn sightings(form: Option<Structured>, text: &str) -> Vec<Sighting> {
                     line: None,
                     shown: None,
                     fingerprint: crate::scanallow::fingerprint(&one.value),
+                    random: looks_random(&one.value),
                 });
             }
         }

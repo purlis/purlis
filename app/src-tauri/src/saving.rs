@@ -156,6 +156,10 @@ pub struct PlaneSaving {
     /// the value hidden; `null` when there is none. None of them is in `changed`.
     #[specta(optional)]
     pub secrets: Option<Vec<crate::blockedsave::SecretAt>>,
+    /// Each value marked *Not a secret* from this machine whose entry still stands; `null` when
+    /// there is none.
+    #[specta(optional)]
+    pub marked: Option<Vec<crate::blockedsave::SecretMarked>>,
     /// What the window asks about the project's remote before automatic saves push it with the
     /// person's sign-in (#1848, #1852); `null` when nothing.
     #[specta(optional)]
@@ -398,7 +402,12 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
             .merge
             .clone()
             .map(|merge| SaveMerge::of(merge, standing.pr.as_deref(), &request)),
-        secrets: crate::blockedsave::shown(&standing.held),
+        secrets: if standing.held.is_empty() {
+            None
+        } else {
+            crate::blockedsave::shown(&standing.held, &planegit::held_since(root))
+        },
+        marked: crate::blockedsave::marked(root),
         blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,

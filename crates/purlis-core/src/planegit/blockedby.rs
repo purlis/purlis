@@ -80,6 +80,8 @@ pub struct Finding {
     pub shown: Option<String>,
     /// What names this value when the person says it is *Not a secret* ([`mark_of`]).
     pub mark: String,
+    /// Whether the value looks random, as real keys do.
+    pub random: bool,
 }
 
 /// One changed file a save holds back, and why: its content stays on disk, it is not left
@@ -122,6 +124,7 @@ impl HeldFile {
                     certainty: one.certainty,
                     shown: one.shown.clone(),
                     mark: mark_of(path, one),
+                    random: one.random,
                 })
                 .collect(),
             was: None,
@@ -400,19 +403,24 @@ pub(super) fn mark_of(path: &str, one: &crate::secretshape::Sighting) -> String 
 /// its tail, where its extension is.
 const NAME_SHOWN: usize = 40;
 
-/// `path` for a sentence in a title bar: its first folder and its file name, with what is
-/// between them left out (`personas/…/note.md`), and a long name cut in its middle.
-pub fn short_path(path: &str) -> String {
-    let parts: Vec<&str> = path.split('/').collect();
-    let name = parts.last().copied().unwrap_or_default();
+/// The file name of `path` alone, a long one cut in its middle.
+pub fn short_name(path: &str) -> String {
+    let name = path.rsplit('/').next().unwrap_or_default();
     let chars: Vec<char> = name.chars().collect();
-    let name = if chars.len() > NAME_SHOWN {
+    if chars.len() > NAME_SHOWN {
         let head: String = chars[..NAME_SHOWN - 13].iter().collect();
         let tail: String = chars[chars.len() - 12..].iter().collect();
         format!("{}…{}", shown::short(&head), shown::short(&tail))
     } else {
         shown::short(name)
-    };
+    }
+}
+
+/// `path` for a sentence in a title bar: its first folder and its file name, with what is
+/// between them left out (`personas/…/note.md`), and a long name cut in its middle.
+pub fn short_path(path: &str) -> String {
+    let parts: Vec<&str> = path.split('/').collect();
+    let name = short_name(path);
     match parts.as_slice() {
         [] | [_] => name,
         [folder, _] => format!("{}/{name}", shown::short(folder)),
@@ -503,6 +511,7 @@ mod tests {
                 certainty: Certainty::Guess,
                 shown: None,
                 mark: String::new(),
+                random: false,
             }],
             was: None,
         }

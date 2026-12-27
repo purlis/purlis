@@ -1382,6 +1382,11 @@ export const commands = {
 	 */
 	putAwayLeftMessages: (plane: PlaneId, report: string) => typedError<null, string>(__TAURI_INVOKE("put_away_left_messages", { plane, report })),
 	/**
+	 *  **Dismiss on the Notice of a value marked *Not a secret***: purlis no longer offers the way
+	 *  back for it here. The entry stays.
+	 */
+	dismissNotASecret: (plane: PlaneId, id: string) => typedError<null, string>(__TAURI_INVOKE("dismiss_not_a_secret", { plane, id })),
+	/**
 	 *  **Put away on the Notice of what appeared in a chat's folders**: the person has read it. The
 	 *  files are not touched.
 	 */
@@ -4149,6 +4154,16 @@ export const commands = {
 	 *  at the line it is held back for.
 	 */
 	openBlockedFile: (plane: PlaneId, path: string, editor: YourEditor) => typedError<null, string>(__TAURI_INVOKE("open_blocked_file", { plane, path, editor })),
+	/**
+	 *  **Not a secret**: lets one value through in one file, as the person's own act, and saves the
+	 *  file. `mark` names the value the window showed; one that changed since is not marked.
+	 */
+	markNotASecret: (plane: PlaneId, path: string, mark: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("mark_not_a_secret", { plane, path, mark })),
+	/**
+	 *  **Remove the entry**: takes back a *Not a secret* of this machine's, by its `id`. What was
+	 *  saved meanwhile stays in the project's history.
+	 */
+	removeNotASecret: (plane: PlaneId, id: string) => typedError<SecretSettled, string>(__TAURI_INVOKE("remove_not_a_secret", { plane, id })),
 	/**
 	 *  **Update from remote**: bring the project's incoming commits in, as the person's own press
 	 *  in the window (qw348). purlis runs it itself, under no chat's sandbox: a fetch of the
@@ -7270,7 +7285,17 @@ autosave: boolean; merge: SaveMerge } |
  *  2026-11-05): Put away takes the Notice back ([`put_away_arrived_files`]) by the `chat`'s
  *  id, and the files stay where they are.
  */
-{ kind: "arrived-files"; chat: string };
+{ kind: "arrived-files"; chat: string } |
+/**
+ *  **A file the save holds back** (ADR 0141, #10580), by its `path`: the Saving view, where it
+ *  is settled. One for a file, whatever it holds, under `title`.
+ */
+{ kind: "held-file"; path: string; title: string } |
+/**
+ *  **A value the person marked *Not a secret* here** (#10580), under `title`: *Remove the
+ *  entry* takes it back, by `id`, and Dismiss puts the Notice away.
+ */
+{ kind: "not-a-secret"; id: string; title: string };
 
 /**
  *  **What Stop all tasks on a session would end** (#1498, V100-53), as the window asks before
@@ -16415,6 +16440,11 @@ export type PlaneSaving = {
 	 */
 	secrets?: SecretAt[] | null,
 	/**
+	 *  Each value marked *Not a secret* from this machine whose entry still stands; `null` when
+	 *  there is none.
+	 */
+	marked?: SecretMarked[] | null,
+	/**
 	 *  What the window asks about the project's remote before automatic saves push it with the
 	 *  person's sign-in (#1848, #1852); `null` when nothing.
 	 */
@@ -20908,6 +20938,8 @@ export type SecretAt = {
 	why: string,
 	/**  The name it is still saved under, where it was moved or renamed. */
 	was: string | null,
+	/**  Since when it is held back, in seconds since the epoch; `null` where no save met it yet. */
+	since: number | null,
 	/**  Every value in it that looks like a secret; empty for any reason but `value`. */
 	findings: SecretFound[],
 };
@@ -20951,6 +20983,20 @@ export type SecretFound = {
 	 *  nothing to show.
 	 */
 	shown: string | null,
+	/**  What names this value to *Not a secret*: good until purlis stops, and never the value. */
+	mark: string,
+	/**  Whether it looks random, as real keys do: *Not a secret* then asks once more. */
+	random: boolean,
+};
+
+/**  A value marked *Not a secret* from this machine, whose entry still stands. */
+export type SecretMarked = {
+	/**  The file it is in, from the top of the project. */
+	path: string,
+	/**  What names it to *Remove the entry*. */
+	id: string,
+	/**  When it was marked, in seconds since the epoch. */
+	at: number,
 };
 
 /**  **The line a Secret ask's Remember writes** (#5240): shown whole before it is ticked for. */
@@ -20963,6 +21009,20 @@ export type SecretNeedShown = {
 	purpose: string,
 	/**  The vault a `vault:` line names, where the persona names none. */
 	vault?: string | null,
+};
+
+/**  What *Not a secret* or *Remove the entry* came to. */
+export type SecretSettled = {
+	/**
+	 *  `saved`: the file is saved. `more`: the value is marked, and another still holds the file
+	 *  back. `changed`: the file holds another value now, and nothing was marked. `clean`: it
+	 *  holds none now, and nothing was marked. `removed`: the entry is gone. `unsaved`: it was
+	 *  marked or removed, and the save or its push then failed. `refused`: nothing was marked or
+	 *  removed. For those two `lines` say why.
+	 */
+	outcome: string,
+	/**  What the save said, in order. Never a value. */
+	lines: string[],
 };
 
 /**

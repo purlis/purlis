@@ -255,7 +255,7 @@ describe("SavingView", () => {
     expect((screen.getByRole("button", { name: "Save" }) as HTMLButtonElement).disabled).toBe(true);
   });
 
-  it("says which file the save holds back and why, and saves again from there", async () => {
+  it("says which file the save holds back and why, and Not a secret answers it there", async () => {
     const asked = core([
       standing({
         stage: "changed",
@@ -266,12 +266,15 @@ describe("SavingView", () => {
             reason: "value",
             why: "it looks like it holds a secret",
             was: null,
+            since: null,
             findings: [
               {
                 line: 5,
                 kind: "credential assignment",
                 certainty: "guess",
                 shown: "token = ********",
+                mark: "mark-5",
+                random: false,
               },
             ],
           },
@@ -280,17 +283,17 @@ describe("SavingView", () => {
     ]);
     render(<SavingView plane={PLANE} />);
 
-    expect(await screen.findByText("1 held back")).toBeTruthy();
+    expect(await screen.findByText("Saved · 1 held back")).toBeTruthy();
     const where = screen.getByRole("status", {
-      name: "The save holds back personas/devops/memory/note.md",
+      name: "personas/devops/memory/note.md",
     });
     expect(where).toHaveTextContent(
-      "personas/devops/memory/note.md, line 5: credential assignment (token = ********).",
+      "Held back: personas/devops/memory/note.md, line 5, may hold a credential (token = ********).",
     );
     expect(within(where).getByRole("button", { name: "Open the file" })).toBeInTheDocument();
 
-    await userEvent.click(within(where).getByRole("button", { name: "Save again" }));
-    await waitFor(() => expect(asked.some((one) => one.cmd === "save_plane")).toBe(true));
+    await userEvent.click(within(where).getByRole("button", { name: "Not a secret" }));
+    await waitFor(() => expect(asked.some((one) => one.cmd === "mark_not_a_secret")).toBe(true));
   });
 
   it("names no file for a save blocked by something else", async () => {
@@ -820,6 +823,13 @@ describe("a project that could not be fetched while its request is open (#5824 F
   const WHY = "main could not be fetched: Could not resolve host: github.com";
   const stale = { since: new Date(2026, 10, 8, 14, 2).getTime() / 1000, why: WHY };
   const open = standing({ stage: "pr-open", pr: "https://github.com/acme/plane/pull/7", stale });
+
+  it("says Saving… in the title bar's pill while a save runs, whatever was wrong", () => {
+    render(<SaveIndicator saving={open} busy onOpen={() => {}} onSave={vi.fn()} />);
+    const pill = screen.getByTestId("save-indicator-where");
+    expect(pill.textContent).toBe("Saving…");
+    expect(pill).toHaveAccessibleName("Saving…");
+  });
 
   it("says since when, and why, in the title bar's pill and its name", () => {
     render(<SaveIndicator saving={open} busy={false} onOpen={() => {}} onSave={vi.fn()} />);

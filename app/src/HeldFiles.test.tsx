@@ -1,0 +1,298 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, render, renderHook, screen, waitFor, within } from "@testing-library/react";
+import { userEvent } from "@testing-library/user-event";
+import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
+import type { SecretAt, SecretFound, SecretSettled } from "./bindings";
+import { HeldFiles } from "./HeldFiles";
+import { confirmSaid, heldInTheBar } from "./heldWords";
+import { useSavingElsewhere } from "./saving";
+import { hearSettingsShown, type SettingsAt } from "./settings/show";
+import { forgetYourEditor, setYourEditor } from "./yourEditor";
+
+afterEach(() => {
+  cleanup();
+  clearMocks();
+  forgetYourEditor();
+});
+
+const PLANE = "/home/dev/plane";
+const GUESS: SecretFound = {
+  line: 12,
+  kind: "credential assignment",
+  certainty: "guess",
+  shown: "token = ********",
+  mark: "mark-12",
+  random: false,
+};
+const KEY: SecretFound = {
+  line: 3,
+  kind: "AWS access key",
+  certainty: "definite",
+  shown: "AKIA********",
+  mark: "mark-3",
+  random: false,
+};
+const file = (path: string, findings: SecretFound[], over: Partial<SecretAt> = {}): SecretAt => ({
+  path,
+  reason: "value",
+  why: "it looks like it holds a secret",
+  was: null,
+  since: null,
+  findings,
+  ...over,
+});
+const NOTE = file("notes/theme.md", [GUESS]);
+const PUSH = { mode: "push", branch: "main", request: "pull request" };
+
+type Asked = { cmd: string; args: Record<string, unknown> };
+function core(settled: Partial<SecretSettled> = {}): Asked[] {
+  const asked: Asked[] = [];
+  mockIPC((cmd, args) => {
+    asked.push({ cmd, args: args as Record<string, unknown> });
+    if (cmd === "mark_not_a_secret") return { outcome: "saved", lines: [], ...settled };
+    return null;
+  });
+  return asked;
+}
+const marks = (asked: Asked[]) => asked.filter((one) => one.cmd === "mark_not_a_secret");
+
+function draw(secrets: SecretAt[], over: Partial<Parameters<typeof HeldFiles>[0]> = {}) {
+  const props = {
+    plane: PLANE,
+    secrets,
+    saving: PUSH,
+    stuck: false,
+    busy: false,
+    onSaid: vi.fn(),
+    ...over,
+  };
+  const drawn = render(<HeldFiles {...props} />);
+  return {
+    onSaid: props.onSaid,
+    again: (now: SecretAt[]) => drawn.rerender(<HeldFiles {...props} secrets={now} />),
+  };
+}
+const said = (name: string) =>
+  screen
+    .getByRole("status", { name })
+    .querySelector('[data-part="message"]')
+    // The family says an amber Notice's state to a screen reader first.
+    ?.textContent.replace(/^Needs a decision: /, "");
+
+describe("a file the save holds back", () => {
+  it("says a guess in amber, its cost before the press, and has no Save again", () => {
+    core();
+    draw([NOTE]);
+    expect(said(NOTE.path)).toBe(
+      "Held back: notes/theme.md, line 12, may hold a credential (token = ********). The rest of the project saves without it. If it is one, keep it in a vault and name the vault entry here. If it is not, press Not a secret: everyone with access to the project will be able to read the value.",
+    );
+    expect(screen.getByRole("status").closest("[data-variant]")).toHaveAttribute(
+      "data-variant",
+      "attention",
+    );
+    expect(screen.queryByRole("button", { name: "Save again" })).toBeNull();
+  });
+
+  it("does not say the rest is saved while no save reaches the team", () => {
+    core();
+    draw([NOTE], { stuck: true });
+    expect(said(NOTE.path)).not.toContain("The rest of the project saves without it");
+  });
+
+  it("marks a plain guess at once, by the value it showed, and says what was saved", async () => {
+    const asked = core();
+    const { onSaid } = draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    expect(marks(asked)).toEqual([
+      { cmd: "mark_not_a_secret", args: { plane: PLANE, path: NOTE.path, mark: "mark-12" } },
+    ]);
+    await waitFor(() =>
+      expect(onSaid).toHaveBeenCalledWith([
+        "Saved notes/theme.md. The value it was held back for is marked not a secret, in this file only.",
+      ]),
+    );
+  });
+
+  it.each([
+    ["a key", KEY, "Save this key as not a secret?"],
+    ["a value that looks random", { ...GUESS, random: true }, "Save this value as not a secret?"],
+    ["a value it cannot point to", { ...GUESS, line: null }, "Save this value as not a secret?"],
+  ])("asks once more for %s, starting on Cancel", async (_, found, title) => {
+    const asked = core();
+    draw([file("a.env", [found])]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret…" }));
+    const dialog = await screen.findByRole("alertdialog", { name: title });
+    expect(marks(asked)).toEqual([]);
+    expect(within(dialog).getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await userEvent.click(within(dialog).getByRole("button", { name: "Cancel" }));
+    expect(marks(asked)).toEqual([]);
+
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret…" }));
+    await userEvent.click(await screen.findByRole("button", { name: "Save as not a secret" }));
+    expect(marks(asked)).toHaveLength(1);
+  });
+
+  it("has the title bar say Saving… for as long as the press runs", async () => {
+    let done: (() => void) | undefined;
+    mockIPC((cmd) =>
+      cmd === "mark_not_a_secret"
+        ? new Promise((answer) => (done = () => answer({ outcome: "saved", lines: [] })))
+        : null,
+    );
+    const { result } = renderHook(() => useSavingElsewhere(PLANE));
+    const other = renderHook(() => useSavingElsewhere("/home/dev/other"));
+    draw([NOTE]);
+    expect(result.current).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    await waitFor(() => expect(result.current).toBe(true));
+    expect(other.result.current).toBe(false);
+    done?.();
+    await waitFor(() => expect(result.current).toBe(false));
+  });
+
+  it("draws keys first and red, and each value of a file with its own answer", async () => {
+    const asked = core({ outcome: "more" });
+    const both = file("docs/setup.md", [
+      { ...GUESS, line: 8 },
+      { ...KEY, line: 31 },
+    ]);
+    const { again } = draw([NOTE, both]);
+    expect(screen.getAllByRole("status").map((one) => one.getAttribute("aria-label"))).toEqual([
+      "docs/setup.md",
+      "notes/theme.md",
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret: line 8" }));
+    expect(marks(asked)).toHaveLength(1);
+    again([file("docs/setup.md", [{ ...KEY, line: 31 }])]);
+    expect(await screen.findByText("Line 8: marked not a secret")).toBeVisible();
+    expect(said("docs/setup.md")).toBe(
+      "Held back: docs/setup.md holds 1 more value that looks like a credential. The file saves once it is settled.",
+    );
+    expect(screen.getByRole("button", { name: "Not a secret…: line 31" })).toBeVisible();
+  });
+
+  it("says nothing was marked when the file changed since, before the value it holds now", async () => {
+    core({ outcome: "changed" });
+    const { onSaid } = draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    await waitFor(() =>
+      expect(said(NOTE.path)).toMatch(
+        /^notes\/theme\.md changed after you were shown it, so nothing was marked\. Open the file, then choose again\. Held back:/,
+      ),
+    );
+    expect(onSaid).not.toHaveBeenCalled();
+  });
+
+  it("says when the changed file holds nothing any more, until it is dismissed", async () => {
+    core({ outcome: "clean" });
+    const { again } = draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    const words = await screen.findByText(/purlis no longer finds a credential in it/);
+    again([]);
+    expect(words).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByText(/no longer finds a credential/)).toBeNull();
+  });
+
+  it("says why a press was refused, on the file's own Notice", async () => {
+    core({ outcome: "refused", lines: ["Not saved: a rebase is stopped."] });
+    draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    await waitFor(() => expect(said(NOTE.path)).toContain("Not saved: a rebase is stopped."));
+  });
+
+  it("offers no Not a secret for a file held back whole", () => {
+    core();
+    draw([file("memory/team.md", [], { reason: "link", why: "it is a link" })]);
+    expect(said("memory/team.md")).toMatch(/^Held back: memory\/team\.md is a link\./);
+    expect(screen.queryByRole("button", { name: /Not a secret/ })).toBeNull();
+  });
+
+  it("turns the answer off, with why, in a project that is read-only", async () => {
+    const asked = core();
+    draw([NOTE], { off: "This project is read-only." });
+    const answer = screen.getByRole("button", { name: "Not a secret" });
+    expect(answer).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(answer);
+    expect(marks(asked)).toEqual([]);
+  });
+
+  it("says how long a file has been held, once that is over a day", () => {
+    core();
+    const now = Math.floor(Date.now() / 1000);
+    draw([
+      file("old.md", [GUESS], { since: now - 12 * 86_400 }),
+      file("new.md", [GUESS], { since: now - 3600 }),
+    ]);
+    expect(said("old.md")).toMatch(/ Held back 12 days ago\.$/);
+    expect(said("new.md")).not.toMatch(/ago/);
+  });
+
+  it("says the name a moved file is still saved under", () => {
+    core();
+    draw([file("new.md", [GUESS], { was: "old.md" })]);
+    expect(said("new.md")).toMatch(/ Until then it stays saved as old\.md\.$/);
+  });
+
+  it("folds from six files on, with keys open on top and every file still reached", async () => {
+    core();
+    const many = ["a", "b", "c", "d"].map((name) => file(`notes/${name}.md`, [GUESS]));
+    const link = file("memory/team.md", [], { reason: "link" });
+    draw([...many, link, file("deploy.env", [KEY])]);
+    expect(screen.getAllByRole("status")).toHaveLength(1);
+    expect(screen.getByRole("status")).toHaveAccessibleName("deploy.env");
+    expect(screen.getByRole("button", { name: /purlis cannot check · 1 file/ })).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: /May hold a credential · 4 files/ }));
+    await userEvent.click(screen.getByRole("button", { name: /notes\/b\.md/ }));
+    expect(screen.getByRole("status", { name: "notes/b.md" })).toBeVisible();
+  });
+
+  it("opens the file in your editor, or links to where one is chosen", async () => {
+    const asked = core();
+    const links: SettingsAt[] = [];
+    const heard = hearSettingsShown((at) => links.push(at));
+    draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Open the file" }));
+    expect(said(NOTE.path)).toContain("Choose your editor in Settings first.");
+    await userEvent.click(screen.getByRole("button", { name: "Choose your editor" }));
+    expect(links).toHaveLength(1);
+    heard();
+    setYourEditor("zed");
+    await userEvent.click(screen.getByRole("button", { name: "Open the file" }));
+    expect(asked.filter((one) => one.cmd === "open_blocked_file")).toEqual([
+      { cmd: "open_blocked_file", args: { plane: PLANE, path: NOTE.path, editor: "zed" } },
+    ]);
+  });
+});
+
+describe("the words around it", () => {
+  it("says where the value goes, by how the project saves", () => {
+    const cost = (mode: string) => confirmSaid("a.env", KEY, { ...PUSH, mode }).body[1];
+    expect(cost("push")).toBe(
+      "This commits the file and pushes it to main, where everyone with access to the repo can read the value. Deleting it later does not take it out of the history.",
+    );
+    expect(cost("pr")).toContain("pushes it for a pull request");
+    expect(cost("commit")).toBe(
+      "This commits the file. Deleting it later does not take it out of the history.",
+    );
+    expect(confirmSaid("a.env", KEY, PUSH).body[0]).toBe(
+      "a.env, line 3, is written in the format of an AWS access key (AKIA********).",
+    );
+  });
+
+  it("names a key in the title bar, and counts guesses calmly", () => {
+    expect(heldInTheBar([])).toBeUndefined();
+    expect(heldInTheBar([NOTE])?.key).toBeUndefined();
+    expect(heldInTheBar([NOTE])?.tip).toBe(
+      "1 file is held back from the save. Open Saving to settle it.",
+    );
+    expect(heldInTheBar([NOTE, file("deploy.env", [KEY])])).toEqual({
+      key: "Key held back",
+      tip: "A key was found in deploy.env, so the save leaves that file out. Open Saving to settle it.",
+    });
+    expect(heldInTheBar([file("a", [KEY]), file("b", [KEY])])?.key).toBe("2 keys held back");
+  });
+});

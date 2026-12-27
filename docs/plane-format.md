@@ -388,6 +388,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`plane-push.json`](#plane-pushjson)
   - [`save-branch.json`](#save-branchjson)
   - [`save-journal.jsonl`](#save-journaljsonl)
+  - [`not-a-secret.json`](#not-a-secretjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -9832,6 +9833,19 @@ rewritten.
 - **Held:** as an integrity path: no sandboxed chat writes it, under either spelling of the
   state folder or where `$PURLIS_HOME` puts it (`skills::KEPT_IN_STATE`).
 - **Git:** gitignored, under the state directory.
+
+### `not-a-secret.json`
+- **Format:** a JSON array, the oldest first, capped at the newest 100: `path` (the file, from the
+  top of the project), `id` (the first 16 bytes, in hex, of the SHA-256 of that path, a zero byte
+  and the value's fingerprint) and `at` (epoch seconds). Never the value.
+- **Status:** **internal**. The values this clone's person marked *Not a secret* (ADR 0141,
+  #10580), so the window can say what a press did and offer *Remove the entry*. The entry itself is
+  in the project's committed allowlist, and one that is gone from there is not shown. Deleted ⇒
+  the window no longer offers *Remove the entry* for earlier presses; nothing saved changes.
+- **Tier:** Clone state — what was pressed here, not what the team agreed.
+- **Written by:** `crates/purlis-core/src/planegit/heldacts.rs`, on the person's press in the
+  window, with `rewrite::replace`.
+- **Git:** gitignored (under `/.charter/`).
 
 ### `save-journal.jsonl`
 - **Format:** JSON Lines, one object per save attempt, appended. Capped at the newest 500

@@ -93,6 +93,7 @@ pub fn not_a_secret(root: &Path, path: &str, mark: &str, say: Sink) -> u8 {
     if let Err(why) = added {
         return refuse(why, say);
     }
+    remember(root, path, &one.fingerprint);
     let message = format!("Save {}", blockedby::short_path(path));
     save_one(root, path, &message, &claim, say)
 }
@@ -115,6 +116,109 @@ pub fn remove_entry(root: &Path, path: &str, fingerprint: &str, say: Sink) -> u8
         return refuse(why, say);
     }
     save_one(root, path, &format!("Save {short}"), &claim, say)
+}
+
+/// A value marked *Not a secret* from this clone, for the window to say so and offer the way back.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MarkedHere {
+    /// The file it is in, from the top of the project.
+    pub path: String,
+    /// What names it to [`take_back`]: a hash of the file and the value's fingerprint, the same
+    /// after a restart.
+    pub id: String,
+    /// When, in seconds since the epoch.
+    pub at: u64,
+}
+
+/// The most presses remembered; the oldest goes first.
+const REMEMBERED: usize = 100;
+
+/// Where this clone's presses are remembered, beside the save journal.
+fn marked_path(root: &Path) -> std::path::PathBuf {
+    crate::plane::state_dir(root).join("not-a-secret.json")
+}
+
+/// What names the value of `fingerprint` in the file at `path` to the window.
+fn id_of(path: &str, fingerprint: &str) -> String {
+    use sha2::{Digest as _, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(path.as_bytes());
+    hash.update([0]);
+    hash.update(fingerprint.as_bytes());
+    hash.finalize()[..16]
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+/// Every press this clone remembers, whether or not its entry still stands.
+fn remembered(root: &Path) -> Vec<MarkedHere> {
+    std::fs::read_to_string(marked_path(root))
+        .ok()
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
+}
+
+/// Remembers the press. Best effort: the entry is committed, and that is what counts.
+fn remember(root: &Path, path: &str, fingerprint: &str) {
+    let id = id_of(path, fingerprint);
+    let mut all = remembered(root);
+    all.retain(|one| one.id != id);
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let at = super::now() as u64;
+    all.push(MarkedHere {
+        path: path.to_owned(),
+        id,
+        at,
+    });
+    all.drain(..all.len().saturating_sub(REMEMBERED));
+    keep(root, &all);
+}
+
+/// Forgets the press [`marked_here`] names `id`: its entry stays, and nothing here offers to
+/// remove it any more.
+pub fn forget(root: &Path, id: &str) {
+    let mut all = remembered(root);
+    let before = all.len();
+    all.retain(|one| one.id != id);
+    if all.len() != before {
+        keep(root, &all);
+    }
+}
+
+fn keep(root: &Path, all: &[MarkedHere]) {
+    let file = marked_path(root);
+    if let (Some(dir), Ok(text)) = (file.parent(), serde_json::to_string(all))
+        && crate::profiletrust::private_dir(dir).is_ok()
+    {
+        let _ = rewrite::replace(dir, &file, text.as_bytes(), Mode::Private);
+    }
+}
+
+/// **The values marked *Not a secret* from this clone whose entries still stand**, oldest first:
+/// a teammate's press is theirs, and one taken back anywhere is gone from here too.
+pub fn marked_here(root: &Path) -> Vec<MarkedHere> {
+    let mut all = remembered(root);
+    if all.is_empty() {
+        return all;
+    }
+    let standing: std::collections::HashSet<String> = scanallow::marked(root)
+        .iter()
+        .map(|one| id_of(&one.path, &one.fingerprint))
+        .collect();
+    all.retain(|one| standing.contains(&one.id));
+    all
+}
+
+/// **Remove the entry** ([`remove_entry`]) for the value [`marked_here`] names `id`.
+pub fn take_back(root: &Path, id: &str, say: Sink) -> u8 {
+    let Some(one) = scanallow::marked(root)
+        .into_iter()
+        .find(|one| id_of(&one.path, &one.fingerprint) == id)
+    else {
+        return refuse("the project's allowlist has no such entry any more.", say);
+    };
+    remove_entry(root, &one.path, &one.fingerprint, say)
 }
 
 /// **Commits the allowlist as `change` makes it from the committed text**, and nothing else, under
