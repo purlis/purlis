@@ -327,6 +327,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -5978,6 +5979,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

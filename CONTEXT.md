@@ -1311,6 +1311,13 @@ and to its pane when one shows it, and ends nothing. The times are settings (`qu
 `one-command-note-minutes`).
 _Avoid_: heartbeat, timeout, stall (it ends nothing)
 
+**Full disk note** (on a task):
+purlis's note that the disk a running task's folder is on has fallen under the floor (15 GB free).
+purlis sends it to the asking chat itself, once a fall, because a task on a full disk may be unable
+to start any command, and shows it on the task's row and in its pane until the disk has room again
+([`docs/disk.md`](docs/disk.md), D-DISK-14).
+_Avoid_: progress note (the task sends those), low-disk notice (that is the person's, for a disk)
+
 **Activity** (of a chat):
 One timeline of what a chat and its tasks said to each other through purlis, and the tasks of
 its tasks: each brief, follow-up, progress note, question, answer and report, oldest first. It

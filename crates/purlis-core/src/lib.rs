@@ -341,6 +341,7 @@ pub(crate) mod steer;
 pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
+pub mod taskdisk;
 pub mod template;
 pub mod terminalsignins;
 pub mod tlsroute;
