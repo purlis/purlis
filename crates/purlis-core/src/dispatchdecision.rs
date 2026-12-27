@@ -787,15 +787,12 @@ fn record<'a>(
         .map(|(_, chat)| *chat)
 }
 
-/// The stable id of the chat the person started, which chat `number`'s lineage descends from:
-/// the one its record was given when it was dispatched, or its own id for a chat nobody
-/// dispatched. `None` for a chat with no id yet, and for a record written before the key.
+/// The stable id of the chat the person started, which chat `number`'s lineage descends from
+/// ([`crate::reopen::Chat::lineage_root`]): the one its record was given when it was dispatched,
+/// the one it carries from the chat it was resumed or reopened from, or its own id for a chat
+/// the person started. `None` where that is not known. What a dispatch from it copies.
 pub fn root_of(number: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<String> {
-    let chat = record(number, open)?;
-    match &chat.from {
-        Some(from) => from.root.clone(),
-        None => chat.identity.id.clone(),
-    }
+    record(number, open)?.lineage_root().map(str::to_owned)
 }
 
 /// The lineage of chat `asking` among `open`, the chats the app has open by its number for
@@ -909,12 +906,20 @@ pub fn lineage_counting(
         .map_or(0, |from| from.depth)
         .max(chain_depth(&chain));
     // Every open chat of the same root, then down from the top: every open chat that descends
-    // from it, itself included.
-    let root = root_of(asking, open);
+    // from it, itself included. A chat resumed or reopened that carries no root is counted by
+    // its own id, as what it dispatched before roots were carried names it (#10640).
+    let counted_by = |number: u32| {
+        root_of(number, open).or_else(|| {
+            record(number)
+                .filter(|chat| chat.from.is_none())
+                .and_then(|chat| chat.identity.id.clone())
+        })
+    };
+    let root = counted_by(asking);
     let mut lineage = vec![top];
     if root.is_some() {
         for (number, _) in open {
-            if root_of(*number, open) == root && !lineage.contains(number) {
+            if counted_by(*number) == root && !lineage.contains(number) {
                 lineage.push(*number);
             }
         }
@@ -1488,6 +1493,23 @@ mod tests {
         let open = [(1, &one), (2, &two)];
         assert_eq!(root_of(2, &open), None);
         assert_eq!(seen(2, &open).lineage, 2);
+    }
+
+    /// R-009: a chat started by Resume or Reopen before its source's root was carried, as its
+    /// record reads after the upgrade. Its own id is never its root.
+    #[test]
+    fn a_chat_that_was_resumed_or_reopened_and_carries_no_root_has_none() {
+        let mut resumed = started(Some("steward"), ROOT_ID);
+        resumed.identity.resumed_from = Some(OTHER_ID.to_owned());
+        assert_eq!(root_of(1, &[(1, &resumed)]), None);
+        let reopened = Chat {
+            reopened: Some(crate::reopen::ReopenedTask { by_person: false }),
+            ..started(Some("steward"), ROOT_ID)
+        };
+        assert_eq!(root_of(1, &[(1, &reopened)]), None);
+        // One the person started is its own.
+        let mine = started(Some("steward"), ROOT_ID);
+        assert_eq!(root_of(1, &[(1, &mine)]).as_deref(), Some(ROOT_ID));
     }
 
     #[test]

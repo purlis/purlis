@@ -778,6 +778,10 @@ pub enum PersonSaid {
     /// app's record of the task and what its hooks were heard say, never the task's words.
     /// `number` is minted for it alone ([`Talk::quiet_word`]).
     Quiet { number: u32, word: QuietWord },
+    /// **A task this chat dispatched waits on its request, and its program stopped** (#10641):
+    /// purlis's own note, with the way to start it again. `number` is minted for it alone
+    /// ([`Talk::stopped_word`]).
+    StoppedWaiting { number: u32, word: StoppedWord },
     /// **A question this task asked before the app restarted did not read back** (#4553):
     /// purlis's own fixed words, and nothing of the question. `number` is minted for it alone.
     QuestionLost { number: u32 },
@@ -862,6 +866,19 @@ pub struct QuietWord {
     pub waited_on: Option<String>,
 }
 
+/// purlis's note that a task's program stopped while it waited on its request (#10641): the
+/// app's number for the task, its name, and the request's number.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct StoppedWord {
+    pub chat: u32,
+    pub task: String,
+    pub request: u64,
+    /// The tasks ended with it, below it, by name, where the person's stop took them too: as
+    /// [`crate::handback::Stopped::below`] names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<String>,
+}
+
 /// A persona's MCP server that could not start for a chat (qw381): its name, held to a server
 /// name's rule, and its own error as the app shows it (bounded and masked,
 /// [`crate::secrets::mcpstart::error_shown`]).
@@ -906,6 +923,7 @@ impl PersonSaid {
             | Self::Removal { number, .. }
             | Self::McpServer { number, .. }
             | Self::Quiet { number, .. }
+            | Self::StoppedWaiting { number, .. }
             | Self::QuestionLost { number }
             | Self::Proposal { number, .. }
             | Self::Drafted { number, .. }
@@ -1996,6 +2014,19 @@ impl Talk {
         said.push(PersonSaid::Quiet { number, word });
     }
 
+    /// **Keeps purlis's note to chat `chat` that the program of its task `word.chat` stopped
+    /// while the task waited on its request** (#10641), as [`Self::quiet_word`] keeps its own:
+    /// one note a task, the latest.
+    pub fn stopped_word(&mut self, chat: u32, word: StoppedWord) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(|one| {
+            !matches!(one, PersonSaid::StoppedWaiting { word: was, .. } if was.chat == word.chat)
+        });
+        said.push(PersonSaid::StoppedWaiting { number, word });
+    }
+
     /// **Keeps a message the person sent chat `chat` from their paired phone** (#9764), for its
     /// next turn, as the person's other words are, until it has it. Each is kept: two messages
     /// are two.
@@ -2277,6 +2308,11 @@ impl Talk {
                 && *chat == old
             {
                 *chat = new;
+            }
+            if let PersonSaid::StoppedWaiting { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
             }
         }
         let moved: Vec<(u32, u32)> = self
@@ -2961,6 +2997,7 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::Removal { word, .. } => removal_said(word),
         PersonSaid::McpServer { word, .. } => mcp_said(word),
         PersonSaid::Quiet { word, .. } => quiet_said(word),
+        PersonSaid::StoppedWaiting { word, .. } => stopped_said(word),
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
         PersonSaid::Proposal { word, .. } => proposal_said(word),
         PersonSaid::Drafted { word, .. } => drafted_said(word),
@@ -3047,6 +3084,20 @@ pub fn proposal_said(word: &ProposalWord) -> String {
             why.trim_end_matches('.')
         ),
     }
+}
+
+/// **purlis's note that a task's program stopped while it waited on its request** (#10641):
+/// purlis's sentence, the task's name held inside its code span.
+pub fn stopped_said(word: &StoppedWord) -> String {
+    format!(
+        "⬢ purlis: `{}`'s program stopped while waiting on request {}. Send it a \
+         `dispatch_tell` to start it again. It is chat {}, and its conversation is kept. This \
+         line is purlis's own.{}",
+        crate::handback::in_purlis_s_line(&word.task),
+        word.request,
+        word.chat,
+        crate::handback::ended_below(&word.below, "Stopped")
+    )
 }
 
 /// **purlis's note that a task this chat dispatched has gone quiet** (#1981): purlis's sentence,

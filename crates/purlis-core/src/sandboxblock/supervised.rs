@@ -160,9 +160,9 @@ pub fn teller_in(env: &dyn Fn(&str) -> Option<String>, here: &Path) -> Option<Te
 /// started in, `here`, as [`teller_in`] reads them; None where it tells nothing.
 ///
 /// **Sorted against what the chat was started with** (#2460): the project its `PURLIS_ROOT`
-/// names (under either name, held to the fence as a resolve is), or, without one, the project
-/// found up from `here`; and its own temporary folder. The wrap's own environment holds none
-/// of these.
+/// names (under either name, held as a resolve is, to the fence the chat was started with), or,
+/// without one, the project found up from `here`; and its own temporary folder. The wrap's own
+/// environment holds none of these.
 pub fn sorter_in(
     env: &dyn Fn(&str) -> Option<String>,
     here: &Path,
@@ -179,7 +179,7 @@ pub fn sorter_in(
     let root = match crate::envvar::lookup("PURLIS_ROOT", env).filter(|it| !it.is_empty()) {
         Some(root) => {
             let root = PathBuf::from(root);
-            crate::fence::hold(crate::fence::Act::Resolve, &root);
+            crate::fence::hold_for(crate::fence::Act::Resolve, &root, env);
             root
         }
         None => crate::plane::resolve(here).unwrap_or_else(|_| here.to_path_buf()),

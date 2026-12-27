@@ -70,7 +70,9 @@ use crate::machine::StartChoice;
 
 pub mod askers;
 pub(crate) mod ended;
+mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
+pub use lineage::{Lineage, TaskOn, lineage_of, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -350,10 +352,12 @@ pub struct Report {
 /// **A report a task sent before the one its record ends with** (#1768): a task that came out
 /// blocked, or that the person took up again after it reported, sends one more, and the record
 /// then ends with that one. What it said first is kept here, with when, so the timeline shows
-/// both and the later one last.
+/// both and the later one last. **So is each report of a task that waits on its request**
+/// (#10641), which ends nothing: its record is still open ([`reported_while_waiting`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Earlier {
-    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood.
+    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood,
+    /// where it had one.
     pub at: String,
     pub report: Report,
 }
@@ -1310,10 +1314,7 @@ pub fn reported_again(
         let Some(later) = ending.report.as_ref().map(capped_report) else {
             return false;
         };
-        record.earlier.push(Earlier { at, report });
-        if record.earlier.len() > MOST_EARLIER {
-            record.earlier.remove(0);
-        }
+        keep_earlier(record, Earlier { at, report });
         record.ended = Some(crate::dispatch::stamp(now));
         record.report = Some(later);
         if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
@@ -1321,6 +1322,37 @@ pub fn reported_again(
         }
         true
     })
+}
+
+/// **Task `id` reported while it waits on its request** (#10641): its record stays open, since
+/// only the end of its wait ends it, and keeps the report in [`Record::earlier`], with when it
+/// was sent. `false` for a record that is not there, has ended or is not a task's, and for an
+/// `ending` with no report.
+pub fn reported_while_waiting(
+    root: &Path,
+    id: &str,
+    ending: Ending,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if !record.running() || record.mode != Mode::Task {
+            return false;
+        }
+        let Some(report) = ending.report.as_ref().map(capped_report) else {
+            return false;
+        };
+        let at = crate::dispatch::stamp(now);
+        keep_earlier(record, Earlier { at, report });
+        true
+    })
+}
+
+/// Keeps `earlier` on `record`, the newest [`MOST_EARLIER`] of them.
+fn keep_earlier(record: &mut Record, earlier: Earlier) {
+    record.earlier.push(earlier);
+    if record.earlier.len() > MOST_EARLIER {
+        record.earlier.remove(0);
+    }
 }
 
 /// **Dispatch `id` has worked `secs` seconds in all** (#1512): the app's clock keeps it, so a
@@ -2159,17 +2191,25 @@ fn raw(root: &Path, id: &str) -> Option<String> {
 
 /// The ids the store's file names hold, newest first by the time each was minted.
 fn ids(root: &Path) -> Vec<String> {
-    let Ok(entries) = std::fs::read_dir(dir(root)) else {
-        return Vec::new();
+    listed_ids(root).0
+}
+
+/// [`ids`], and whether they are all of them: `false` where the folder, or a name in it, could
+/// not be read. No store at all is none, and all of them.
+fn listed_ids(root: &Path) -> (Vec<String>, bool) {
+    let entries = match std::fs::read_dir(dir(root)) {
+        Ok(entries) => entries,
+        Err(why) => return (Vec::new(), why.kind() == io::ErrorKind::NotFound),
     };
+    let mut whole = true;
     let mut ids: Vec<String> = entries
-        .flatten()
+        .filter_map(|entry| entry.inspect_err(|_| whole = false).ok())
         .filter_map(|entry| entry.file_name().into_string().ok())
         .filter_map(|name| name.strip_suffix(".json").map(str::to_owned))
         .filter(|id| an_id(id))
         .collect();
     ids.sort_by(|a, b| b.cmp(a));
-    ids
+    (ids, whole)
 }
 
 /// [`list`], **reading at most the `most` newest records** (#1520): those, newest first, and
@@ -2615,8 +2655,36 @@ pub const ABOVE_MAX_HOPS: usize = 8;
 ///
 /// Whether a task runs or has ended is not asked, nor is whether `a` is open: a caller that needs
 /// an open chat reads [`crate::reopen::Record::holds_open`].
+///
+/// **A refusal that rests on a second record lasts as long as that record does.** A second asker,
+/// a handoff or an unsound record beside a good one, and a file that does not read each refuse
+/// only while they are in the store, and [`crate::retention`] collects one a month on
+/// ([`aged_from`]): a file that does not read goes whoever it names, and a record goes once neither
+/// of its two chats is open. So what stands against a closed chat between `b` and `a` can go while
+/// the path's own records are kept, and `a` is above `b` from then on. That is accepted: a second
+/// record is a doubt about the path and never a ruling against it, so **no caller may keep a
+/// refusal that must last as one**; it writes a record of its own.
+///
+/// The app reads this through [`lineage_of`], which opens only the records it needs.
 pub fn above(
     records: &[Record],
+    unread: &[(String, String)],
+    a: &str,
+    b: &str,
+    hops: usize,
+) -> bool {
+    let links: Vec<(&str, &str)> = records
+        .iter()
+        .filter_map(|r| r.worker.chat.id.as_deref().zip(r.asker.chat.id.as_deref()))
+        .collect();
+    above_by(records, &links, unread, a, b, hops)
+}
+
+/// [`above`], where `records` holds at least every record worked by `b` and by the chats up to
+/// `hops` steps above it, and `links` the worker and the asking chat of every record there is.
+fn above_by(
+    records: &[Record],
+    links: &[(&str, &str)],
     unread: &[(String, String)],
     a: &str,
     b: &str,
@@ -2641,21 +2709,22 @@ pub fn above(
             return false;
         }
         if asker == a {
-            return !comes_back(records, a, &path);
+            return !comes_back(links, a, &path);
         }
         path.push(asker);
     }
     false
 }
 
-/// Whether the chats that asked for chat `from`, and those that asked for them, by any record at
-/// all, come to a chat of `path`: a loop, which no dispatch makes.
-fn comes_back(records: &[Record], from: &str, path: &[&str]) -> bool {
+/// Whether the chats that asked for chat `from`, and those that asked for them, by any of `links`
+/// (a worker and its asking chat) at all, come to a chat of `path`: a loop, which no dispatch
+/// makes.
+fn comes_back(links: &[(&str, &str)], from: &str, path: &[&str]) -> bool {
     let mut climbed = vec![from];
     let mut next = 0;
     while let Some(&at) = climbed.get(next) {
         next += 1;
-        for asker in worked_in(records, at).filter_map(|r| r.asker.chat.id.as_deref()) {
+        for &(_, asker) in links.iter().filter(|(worker, _)| *worker == at) {
             if path.contains(&asker) {
                 return true;
             }
@@ -2677,7 +2746,7 @@ fn worked_in<'a>(records: &'a [Record], chat: &'a str) -> impl Iterator<Item = &
 /// **Whether chat `parent` may merge `branch`, the branch purlis cut for the task its direct child
 /// `child` is still running** (#9745; ADR 0128, amended 2026-12-25, the person's ruling): the link
 /// is [`ended_child_branch`]'s, on a record that has not ended. **For a merge alone, never a push**
-/// ([`crate::forge::createdbranches::running_tasks_tip`]). Any record naming the child that does
+/// ([`crate::forge::createdbranches::merge_standing`]). Any record naming the child that does
 /// not read as the app's own is no link.
 pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branch: &str) -> bool {
     records
@@ -2689,21 +2758,8 @@ pub fn running_child_branch(records: &[Record], parent: &str, child: &str, branc
             .any(|r| r.ended.is_none() && is_task_on(r, parent, child, branch))
 }
 
-/// [`running_child_branch`] over the project's dispatch records, held to what [`lineage_allows`]
-/// is: only while lineage is allowed, and not where a record file that does not read names the
-/// child. The production caller is `forgeroute`'s `running_tasks_tip`.
-pub fn lineage_merges(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    lineage_merges_under(
-        crate::enforcement::lineage_in_force(project),
-        &list(project),
-        &unread(project),
-        parent,
-        child,
-        branch,
-    )
-}
-
-/// [`lineage_merges`], given what [`lineage_allows_under`] is given.
+/// [`running_child_branch`], given what [`lineage_allows_under`] is given: the running half of
+/// [`task_on`].
 pub fn lineage_merges_under(
     allowed: bool,
     records: &[Record],
@@ -2719,25 +2775,18 @@ pub fn lineage_merges_under(
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
-/// dispatch records, **and only while lineage is allowed** ([`crate::enforcement::lineage_in_force`]:
-/// `[policy] lineage`, an allowance on by default whose strict value is `deny`, which an
-/// administrator's lock can hold and which a value purlis cannot read denies). **A record file
-/// that does not read as a record and names the child counts as the child still running**
-/// ([`unread`]). The production caller is the route's tip closure (`forgeroute`'s `own_tip`).
+/// dispatch records, and only while lineage is allowed ([`task_on`]). **A record file that does
+/// not read as a record and names the child counts as the child still running** ([`unread`]), and
+/// so does one that cannot be opened, whatever it would have named. The production callers are the
+/// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.
 pub fn lineage_allows(project: &Path, parent: &str, child: &str, branch: &str) -> bool {
-    lineage_allows_under(
-        crate::enforcement::lineage_in_force(project),
-        &list(project),
-        &unread(project),
-        parent,
-        child,
-        branch,
-    )
+    task_on(project, parent, child, branch) == Some(TaskOn::Ended)
 }
 
-/// [`lineage_allows`] with the answer of lineage's allowance, the records and the files that are
-/// not records given (`unread`: a record whose write was cut short, say, which names the child
-/// where it was the child's still running one).
+/// [`lineage_allows`] with whether a link may be read at all (lineage allowed, and every file of
+/// the store accounted for), the records and the files that are not records given (`unread`: a
+/// record whose write was cut short, say, which names the child where it was the child's still
+/// running one).
 pub fn lineage_allows_under(
     allowed: bool,
     records: &[Record],

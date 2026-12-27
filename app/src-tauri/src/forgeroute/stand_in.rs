@@ -16,7 +16,9 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use purlis_core::forge::Forge;
-use purlis_core::forge::createdbranches::{CreatedBranch, NameHold, NotOwned, OwnedTip};
+use purlis_core::forge::createdbranches::{
+    CreatedBranch, HeadToMerge, NameHold, OwnedTip, Standing,
+};
 use purlis_core::forge::http::TokenSource;
 use purlis_core::forge::proxy::listener::{
     Upstream, UpstreamError, UpstreamRequest, UpstreamResponse,
@@ -157,25 +159,8 @@ impl Recorded for ItsRecord {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
-    fn running_tasks_tip(
-        &self,
-        project: &Path,
-        chat: &str,
-        host: &str,
-        repo_id: u64,
-        branch: &str,
-    ) -> Option<String> {
-        self.record
-            .running_tasks_tip(project, chat, host, repo_id, branch)
-    }
-    fn why_not_owned(
-        &self,
-        host: &str,
-        repo_id: u64,
-        branch: &str,
-        head: &str,
-    ) -> Option<NotOwned> {
-        self.record.why_not_owned(host, repo_id, branch, head)
+    fn standing(&self, project: &Path, chat: &str, head: &HeadToMerge<'_>) -> Standing {
+        self.record.standing(project, chat, head)
     }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
         self.record.own_branches(project, chat, host, repo_id)
