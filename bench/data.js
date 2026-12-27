@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798367715725,
+  "lastUpdate": 1798368766003,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89208,6 +89208,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5058195,
             "unit": "ms",
             "extra": "median of 5 runs: 100.802, 101.495, 101.506, 101.873, 102.229 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e5bcc23b94ee21bcd074b00a14e5ab01e6318fe6",
+          "message": "The home takes a phone's new approval key after one press at the computer (#10759)\n\n* ADR 0136 (proposed): phone approvals use Face ID only\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASG41QXGZM9B86CJBVG1XFG\nPurlis-Persona: steward\n\n* ADR 0136 amendment: a waiting key's end, how often a phone gives one, and what each side knows as they pair\n\nAfter review: a new key waits 7 days, a phone gives three in an hour at most, and the press is the window's alone. The record says which link version tells the app the home's age, what carries over on a new pairing, and which sections are ADR 0136's own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4N3TJTSKAEGJ8D39691ZK\nPurlis-Persona: steward\n\n* The home takes a phone's new approval key after one press at the computer (ADR 0136)\n\nA new key waits for the press in the window's list of phones, an old key works 30 days more, and a key is read again as each signed action is carried out. Client protocol 1.10, session protocol 1.129, phone link 1.1; phones.json version 2.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4N3TJTSKAEGJ8D39691ZK\nPurlis-Persona: steward\n\n* The bridge keeps its own formatting\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4N3TJTSKAEGJ8D39691ZK\nPurlis-Persona: steward\n\n* The phone page reads what a phone approves with, and says a missing approval key in its own words\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4N3TJTSKAEGJ8D39691ZK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T10:05:27Z",
+          "tree_id": "e4d2f5891ada6b41d79ac1aa3ce33776a103ba74",
+          "url": "https://github.com/purlis/purlis/commit/e5bcc23b94ee21bcd074b00a14e5ab01e6318fe6"
+        },
+        "date": 1798368744307,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5115085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.500, 0.505, 0.512, 0.512, 0.527 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.636681000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.158, 16.506, 16.637, 16.743, 17.204 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 104.157129,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.007, 101.907, 104.157, 104.862, 106.818 ms"
           }
         ]
       }
