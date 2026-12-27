@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798327897711,
+  "lastUpdate": 1798332477009,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -52946,6 +52946,126 @@ window.BENCHMARK_DATA = {
             "value": 126.5,
             "unit": "ms",
             "extra": "median of 10 switches: 95, 126, 127, 154, 127, 128, 125, 128, 120, 122 ms; worst 154 ms; commit 5821a3580e062fa689e79884c7a56645c6eccbda, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9941a13c652aaf688ebca92ed40affa90f1caa68",
+          "message": "A phone's message reaches a chat known to be at rest with an empty prompt, or is refused at once (#10600)\n\n* Red: a phone's message to a chat whose terminal was typed in, whose program ended, or that was brought back\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARERN1565FTYD824NBB71SZ\nPurlis-Persona: steward\n\n* A phone's message reaches a chat whose prompt was emptied again, and is refused at once where none can be handed over\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARERN1565FTYD824NBB71SZ\nPurlis-Persona: steward\n\n* Red: a phone's message to a chat with words not sent, keys that could not be followed, or a stop under way\n\nTests alone: the new calls answer as the code did before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARRS9X3GY2751RC0A53V2K2\nPurlis-Persona: steward\n\n* A phone's message goes by what the keys are known to have left in the prompt\n\nOne Ctrl+C empties only a line that was followed, words typed during a turn still count after it ends, a digit that answers the harness's prompt is no text, and whether the person typed in a chat is read and never cleared.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARRS9X3GY2751RC0A53V2K2\nPurlis-Persona: steward\n\n* Red: a phone's message to a chat whose prompt is not known to be empty\n\nTests alone. What was typed is forgotten when a session record is saved or a smart close is cancelled, keys not followed stop counting once a turn ends, and a reattached chat, a typed prompt and a woken chat read as empty.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* Red: keys the session host refused, and what the prompt is known to hold\n\nTests alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* A phone's message goes only into a prompt known to be empty\n\nWhat a prompt holds is followed from the chat's start until it closes or its program ends: a session record saved or a smart close cancelled keeps it, and a turn's end does not clear a key that was not followed. A chat a relaunched window reattached to is not known until a line is sent there, nor is one whose keys the session host refused. Text purlis typed for the person to send, and what a woken chat is handed, count as words not sent. Each refusal says what to do on the computer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* Red: a line sent holds a phone's message back until the chat's own next turn\n\nAlso: Ctrl+C during a turn, keys the host refused in a turn of the lane, an option\npicked with an arrow, and a prompt purlis typed for the person to send. The six\nkey-sequence tests are one test over a table.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A line sent holds a phone's message back until the chat's own next turn begins\n\nWhat a prompt holds is one state on the followed line, so the Enter that empties it and\nthe hold it leaves change under one lock. Ctrl+C outside a chat at rest keeps only a\nprompt already known to be empty, keys the host refused leave it not known on both input\npaths, and a prompt purlis typed is refused with what clears it. ADR 0139 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* ADR 0139 amendment: name the ticket for a reattached chat\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* Red: a turn clears a sent line only where it is known to be that line's\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A turn clears a sent line only where it is known to be that line's\n\nThe hook that says a turn began does not say who began it. A line sent is taken by the next\nturn only where it is the one line sent since the last, was sent at rest, and neither purlis's\nown line nor the chat's own work could have begun that turn. After any other turn the prompt\nstays not known until a line sent at rest begins one. A reattached chat says why it is refused.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* Red: a line sent between the turns of two others is not taken by the second\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A turn takes one line sent before it, and those left hold a phone's message back\n\nA turn's start took every line sent before it, so one still queued could take a later line's\nplace. It now takes one, and none where a wake or the chat's own work may have begun it. The\nlines left are let go of once the chat was at rest for the bound a line is taken within, as a\ncommand may begin no turn. The refusal says when a second message is needed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T22:17:27Z",
+          "tree_id": "90d685fb888a729b8dabe748ebd83e92839bda67",
+          "url": "https://github.com/purlis/purlis/commit/9941a13c652aaf688ebca92ed40affa90f1caa68"
+        },
+        "date": 1798332452540,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 43, 44, 40, 45, 45, 40, 43, 37, 42 ms; worst 48 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 43, 44, 45, 43, 43, 44, 43, 42, 44 ms; worst 58 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 48, 47, 51, 66, 51, 66, 52, 67, 51, 52 ms; worst 67 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 50, 50, 46, 54, 50, 57, 51, 54, 50 ms; worst 57 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 63, 43, 40, 43, 38, 41, 37, 48, 38, 41 ms; worst 63 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 311,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 302, 315, 309, 311, 311, 308, 306, 327, 339 ms; worst 339 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 53, 42, 51, 36, 48, 38, 50, 64, 41 ms; worst 64 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 122.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 135, 119, 123, 152, 125, 122, 121, 122, 139, 122 ms; worst 152 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 42, 40, 38, 39, 41, 37, 41, 41, 43 ms; worst 44 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 42, 39, 36, 39, 39, 38, 40, 51, 42 ms; worst 51 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 38, 41, 41, 40, 45, 44, 43, 41, 43 ms; worst 45 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 41, 41, 43, 44, 42, 40, 44, 43, 42 ms; worst 44 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 52, 44, 47, 42, 44, 45, 51, 42 ms; worst 52 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 262.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 268, 264, 259, 255, 261, 258, 270, 261, 264, 279 ms; worst 279 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 47,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 47, 48, 41, 43, 47, 43, 51, 40, 49 ms; worst 51 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 127,
+            "unit": "ms",
+            "extra": "median of 10 switches: 127, 113, 135, 113, 135, 112, 120, 139, 145, 127 ms; worst 145 ms; commit 9941a13c652aaf688ebca92ed40affa90f1caa68, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
