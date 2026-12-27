@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798350983110,
+  "lastUpdate": 1798351093781,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88914,6 +88914,48 @@ window.BENCHMARK_DATA = {
             "value": 100.524931,
             "unit": "ms",
             "extra": "median of 5 runs: 99.993, 100.394, 100.525, 101.968, 102.903 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "938276a48b90f81c100de46e5a08868acfaa498b",
+          "message": "Guards find a built program behind quotes, continuations and later compound commands (#10548) (#10567)\n\n* Tests: a program the shell builds, where the program-position reader misses it (#10548)\n\nRed on main: rows for each class of #10548, in the texts whose lines cannot be placed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guards find a built program behind quotes, continuations and later compound commands (#10548)\n\nWhere a text's lines can't be placed, the reader of where a program stands now reads the text as a\nshell quotes it too: from the start of each line, and on over a line's end where a quote, a\nsubstitution or a continuation goes on. A command starts at each word that opens or closes a\ncompound command, time is a prefix with options of its own, and zsh's bare glob parens build a\nword. The reading at every blank stays, and a program built in either counts, so nothing main\nrefuses is let through.\n\nThe release floor asks for a built word with the continuations taken out too, and refuses,\nunattended, such a text that hands a shell a script from a pipe, a file or another program, as it\ndoes in a text that lexes. The test of that class now compares with the same script written plainly.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* The recorded floor answer moves on one generated row: a script piped to a shell is refused (#10548)\n\nGenerated row 1428 pipes a program's output to bash in a text whose lines can't be placed. The\nrelease floor now refuses that unattended, as it does in a text that lexes, so rfr moves from null\nto the refusal. No other key or row moved, and no verdict loosened.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* A word that spells a line end before what the shell builds names no program (#10548)\n\nRead from inside a heredoc's body, an unpaired quote pairs with one of a later command, and the\nlines between them become the start of one long word with that command's glob at its end. The new\nreading took it for a built program, so the project-root guard refused a find an attended person may\nrun, which main lets through. Whatever such a word becomes starts with a name that holds a line end,\nand git is not called that. It still counts in a text handed to a shell, and main's own reading is\nkept beside this one, so nothing main refuses is let through.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker for a review round (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Tests: a find behind coproc, a line a comment's backslash seems to join, and a script on a shell's input (#10548)\n\nThe first two are red until the fix that follows. The last already holds.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guards read a coproc's word as a name and as a program, and every line as a command's start (#10548)\n\nThe review of the fix found a refusal main gives and it did not. bash reads the word between coproc\nand a compound command as a name; zsh has no names there and runs it. The reader now follows both,\nand reads a time both ways too, at the command's start and past each prefix, where a fuzz of whole\nwords found four more spellings only main refused.\n\nEvery line is read as the start of a command, also where a continuation seems to join it to the\nline before. Readings whose command already has a plain program read on alike, so one of them is\nfollowed, and a long command over many lines stays let through. Nothing rescans a word at each of\nits characters, so a long run of redirections is read in linear time.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker for a second review round (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Tests: the linear-time test reads texts whose first word grows too (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* The reader decides whether a command's first word is a plain program once (#10548)\n\nIt asked again at every line's end, so a long first word continued over many short\nlines cost the square of the text. The answer is now kept when the word ends. The\nword never changes after that, so no verdict moves.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker (#10548)\n\nIts run was clean on dd1d1a875f: 680 runs at 4 seeds, no failed verdict.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T03:18:57Z",
+          "tree_id": "da20d3065901042157be0f8c3bc888c72af8844f",
+          "url": "https://github.com/purlis/purlis/commit/938276a48b90f81c100de46e5a08868acfaa498b"
+        },
+        "date": 1798351073985,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6963790000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.644, 0.695, 0.696, 0.697, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.59541,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.253, 16.342, 16.595, 16.652, 16.707 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.12969100000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.737, 101.859, 102.130, 102.302, 102.410 ms"
           }
         ]
       }
