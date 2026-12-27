@@ -1803,6 +1803,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     "quiet_now",
     "installed_extensions",
     "locate_project",
+    // The project's low disks, for the title bar's notice (#10747): a read, as `repos_model` is.
+    "low_disks",
     "mcp_failures",
     // What a chat's missing-skills Notice says (#2768), read as an MCP failure is.
     "chat_skills_missing",

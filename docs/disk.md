@@ -54,7 +54,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   each entry (`sweep/intent.rs`, `sweep/trash.rs`, `sweep/deleter.rs`). A folder that changed since
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
 - Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
-  `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+  `measure/volume.rs`), and the title bar says when the disk is low, on the chip of each workspace
+  with a folder there and in the Notices centre (`LowDiskNotices.tsx`).
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).

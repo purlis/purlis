@@ -7,6 +7,7 @@
 //!
 //! No file here sleeps or reads the real clock (R-606).
 
+use purlis_core::reposmodel::changed::{self, LowDisks};
 use purlis_core::reposmodel::{
     self, CloneState, Facts, FirstReadings, FolderRow, FolderState, MergeWatchState, Now,
     ReadState, Reading, Reason, RepoFolders, ReposModel, RowKind, RowWords, Size, WorkspaceRepos,
@@ -491,6 +492,25 @@ pub fn repos_view_closed(
     plane: PlaneId,
 ) {
     view_closed(&planes, &viewers, window.label(), &plane);
+}
+
+/// **The project's low disks, as last read** (#10747, R-258): what the title bar's notice is
+/// drawn from as a window opens the project, before anything moves. The window does not hold the
+/// Repos view by asking, so its sweeper does nothing for it (R-281).
+#[tauri::command]
+#[specta::specta]
+pub fn low_disks(planes: tauri::State<'_, Planes>, plane: PlaneId) -> Result<LowDisks, String> {
+    Ok(low_disks_of(&planes.held(&plane)?.measure_disks()))
+}
+
+/// What [`low_disks`] answers of what the measure worker has `seen`: what the glance would say.
+pub(crate) fn low_disks_of(seen: &purlis_core::measure::disks::Seen) -> LowDisks {
+    changed::low_disks(
+        &seen.disks,
+        seen.notices
+            .iter()
+            .map(|(ws, notices)| (ws.as_str(), notices.as_slice())),
+    )
 }
 
 /// **The window labelled `window` closed `plane`'s view** (V3; M5, R-281): where no window holds

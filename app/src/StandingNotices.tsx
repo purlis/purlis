@@ -8,6 +8,7 @@ import { InboxAlerts, type WindowAlerts } from "./InboxAlerts";
 import { ReportDraftNotices, type SentDraft } from "./ReportDraftNotices";
 import { DoctorNotices, type useDoctor } from "./Doctor";
 import { StaleCloneNotices, type useStaleClones } from "./StaleCloneNotices";
+import { LowDiskNotices, type LowDiskLines } from "./LowDiskNotices";
 import { CloneVouchNotices } from "./CloneVouchNotice";
 import { ForgeReplacedNotice } from "./ForgeReplacedNotice";
 import { BrowsersAtQuitNotice } from "./BrowsersAtQuitNotice";
@@ -112,6 +113,7 @@ export const StandingNotices = memo(function StandingNotices({
   doctor,
   newBrowserAt,
   staleClones,
+  lowDisks,
   savedNotice,
   setSavedNotice,
   showView,
@@ -167,6 +169,7 @@ export const StandingNotices = memo(function StandingNotices({
   doctor: ReturnType<typeof useDoctor>;
   newBrowserAt: (address: string) => void;
   staleClones: ReturnType<typeof useStaleClones>;
+  lowDisks: LowDiskLines;
   /** The record the last smart close ended on, for the quiet "Session saved" notice. */
   savedNotice: { record: SavedRecord | null } | undefined;
   setSavedNotice: (to: undefined) => void;
@@ -339,6 +342,9 @@ export const StandingNotices = memo(function StandingNotices({
       {/* **A persona's hosts wait for you** (#1362): asked on each machine, never told. A
           Blocking ask too (ADR 0121, amended 2026-11-12), and drawn from that ask. */}
       <PersonaHostsNotice plane={plane} asked={personasAsked} />
+      {/* **A disk that holds the project's folders is low** (#10747): one line a disk, before
+          anything fails for want of room. Each workspace's chip says it too. */}
+      <LowDiskNotices low={lowDisks} />
       {/* The doctor's findings that stand as Notices, each with its fix (#1250). */}
       <DoctorNotices
         doctor={doctor}

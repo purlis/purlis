@@ -5,8 +5,8 @@ use jiff::Timestamp;
 
 use super::*;
 use crate::reposmodel::{
-    CloneState, Counts, FolderState, MergeWatchState, ReadState, RepoFolders, RowKind, RowWords,
-    Size, Totals, WorkspaceRepos, row_id,
+    CloneState, Counts, Disk, FolderState, MergeWatchState, ReadState, RepoFolders, RowKind,
+    RowWords, Size, Totals, WorkspaceRepos, row_id,
 };
 use crate::sweep::{Because, Removal};
 
@@ -265,4 +265,131 @@ fn one_repos_row_in_two_workspaces_is_two_keys() {
     let moved = changes(Some(&sent), &now).expect("beta's row went");
     assert_eq!(moved.rows_gone, vec![gone("beta", &a)]);
     assert_eq!(moved.rows_upserted, vec![]);
+}
+
+/// A disk at `mount`, `free` GB free, at `pressure`.
+fn a_disk(mount: &str, free: f64, pressure: Pressure) -> Disk {
+    Disk {
+        mount: mount.to_owned(),
+        free_bytes: free * 1e9,
+        size_bytes: 400e9,
+        read_at: at(0),
+        pressure,
+        waiting_for_disk: vec![],
+        hysteresis: 5e9,
+    }
+}
+
+/// `alpha`, with a notice of the disk at each of `mounts`.
+fn noticed(mounts: &[&str]) -> WorkspaceRepos {
+    WorkspaceRepos {
+        notices: mounts
+            .iter()
+            .map(|mount| DiskNotice {
+                mount: (*mount).to_owned(),
+            })
+            .collect(),
+        ..workspace("alpha", read(), vec![])
+    }
+}
+
+const LOW: Pressure = Pressure::On { threshold: 50e9 };
+
+#[test]
+fn a_low_disk_says_what_is_free_and_the_step_its_notice_comes_back_at() {
+    // #10747: the title bar's words and a dismissal's return are read from here, so the window
+    // holds no limit of its own.
+    let ReposGlance { pressure, .. } = glance(
+        "/plane".to_owned(),
+        &ReposModel {
+            disks: vec![a_disk("/", 38.0, LOW)],
+            ..model(vec![noticed(&["/"])])
+        },
+    );
+    assert_eq!(
+        pressure,
+        [DiskPressure {
+            mount: "/".to_owned(),
+            pressure: LOW,
+            free_bytes: 38e9,
+            hysteresis: 5e9,
+            named: false,
+        }]
+    );
+}
+
+#[test]
+fn a_low_disk_is_named_only_where_more_than_one_holds_folders() {
+    // #10747: "38 GB free on /data" where a person has two to tell apart. The other one having
+    // room does not make it one disk.
+    let named = |disks: Vec<Disk>| -> Vec<(String, bool)> {
+        low_disks(&disks, [])
+            .pressure
+            .into_iter()
+            .map(|disk| (disk.mount, disk.named))
+            .collect()
+    };
+    assert_eq!(
+        named(vec![a_disk("/", 12.0, Pressure::Floor)]),
+        [("/".to_owned(), false)]
+    );
+    assert_eq!(
+        named(vec![
+            a_disk("/", 300.0, Pressure::Off),
+            a_disk("/data", 38.0, LOW)
+        ]),
+        [("/data".to_owned(), true)]
+    );
+}
+
+#[test]
+fn what_a_window_asks_as_it_opens_is_what_its_glance_says() {
+    // #10747: a window opened while the disk is low already hears no event until it moves, so it
+    // asks; the answer and the glance are one reading.
+    let model = ReposModel {
+        disks: vec![
+            a_disk("/", 300.0, Pressure::Off),
+            a_disk("/data", 38.0, LOW),
+        ],
+        ..model(vec![noticed(&["/data"]), workspace("beta", read(), vec![])])
+    };
+    let asked = low_disks(
+        &model.disks,
+        model
+            .workspaces
+            .iter()
+            .map(|ws| (ws.workspace.as_str(), ws.notices.as_slice())),
+    );
+    let glance = glance("/plane".to_owned(), &model);
+    assert_eq!(
+        asked.notices,
+        [WorkspaceNotices {
+            workspace: "alpha".to_owned(),
+            notices: vec![DiskNotice {
+                mount: "/data".to_owned()
+            }],
+        }],
+        "a workspace with no folder on a low disk has none"
+    );
+    assert_eq!(
+        (asked.pressure, asked.notices),
+        (glance.pressure, glance.notices)
+    );
+}
+
+#[test]
+fn a_glance_with_every_disk_roomy_says_nothing_of_them() {
+    let ReposGlance {
+        pressure, notices, ..
+    } = glance(
+        "/plane".to_owned(),
+        &ReposModel {
+            disks: vec![
+                a_disk("/", 300.0, Pressure::Off),
+                a_disk("/data", 200.0, Pressure::Off),
+            ],
+            ..model(vec![noticed(&[])])
+        },
+    );
+    assert_eq!((pressure, notices), (vec![], vec![]));
 }
