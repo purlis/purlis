@@ -37,6 +37,7 @@ fn mark(root: &Path, op: Op, onto: &str, base: &str) -> Option<Marked> {
         stop_head: None,
         result: None,
         pid: std::process::id(),
+        rest: Default::default(),
     };
     let git_dir = git_dir_of(root);
     marker.write(&git_dir)?;
@@ -470,4 +471,26 @@ fn a_recovery_refused_on_a_look_reaches_the_standing() {
     assert_eq!(standing.stage, crate::planegit::Stage::Blocked);
     let blocked = standing.blocked.unwrap_or_default();
     assert!(blocked.contains("mine-4.md"), "{blocked}");
+}
+
+#[test]
+fn a_marker_keeps_every_field_a_newer_build_put_in_it_as_a_recovery_writes_it_again() {
+    let (two, base) = ahead_and_behind();
+    let root = &two.mine;
+    marked_and_cut_off(&two, &base);
+    let file = root.join(".git").join(MARKER);
+    let marker = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let newer = crate::unknownkeys::as_a_newer_build_writes(&marker(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+    // A lock on the branch stops the recovery after it writes the marker, so the marker stays.
+    std::fs::write(root.join(".git/refs/heads/release.lock"), "").unwrap();
+
+    let got = recover(root, false);
+
+    assert!(matches!(got, Recovered::Failed(_)), "{got:?}");
+    let now = marker();
+    assert!(now["result"].is_string(), "it was written again: {now}");
+    assert_eq!(now["later"], newer["later"]);
 }

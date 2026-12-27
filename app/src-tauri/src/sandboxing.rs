@@ -1612,6 +1612,7 @@ fn hosts_pressed(root: &std::path::Path, persona: &str, at: Option<u64>) {
                 level: level.to_owned(),
                 at,
                 chat: None,
+                rest: Default::default(),
             },
         )
     } else {
@@ -2602,6 +2603,7 @@ pub(crate) fn kept_for(
                 level: level.word().to_owned(),
                 at,
                 chat: None,
+                rest: Default::default(),
             },
         )
     {
@@ -2627,6 +2629,7 @@ fn everywhere_made(
         level: sandbox::grant::Level::Machine.word().to_owned(),
         at,
         chat: None,
+        rest: Default::default(),
     })
 }
 
@@ -3970,8 +3973,9 @@ fn revoke(
 }
 
 /// **Revokes `persona`'s use of `vault`** in the project at `root` (#1430): checked to be
-/// there, audited, then taken off this machine's record. The next brokered run reads it, so a
-/// chat of that persona is refused the vault again with nothing restarted.
+/// there, taken off this machine's record, then audited, so the audit never says revoked of a
+/// grant that stands. The next brokered run reads it, so a chat of that persona is refused the
+/// vault again with nothing restarted.
 fn revoke_vault(
     root: &std::path::Path,
     vault: &str,
@@ -3981,10 +3985,13 @@ fn revoke_vault(
     let grant = sandbox::local::VaultGrant {
         vault: vault.to_owned(),
         persona: persona.to_owned(),
+        rest: Default::default(),
     };
     if !sandbox::local::granted_vaults(root).contains(&grant) {
         return Err("purlis did not remove it: it is no longer there.".to_owned());
     }
+    sandbox::local::revoke_vault(root, vault, persona)
+        .map_err(|why| format!("purlis could not remove vault {vault} for {persona}: {why}"))?;
     audit(
         None,
         &sandbox::grant::Audited {
@@ -3993,9 +4000,10 @@ fn revoke_vault(
             target: &grant.target(),
             level: sandbox::grant::Level::You,
         },
-    )?;
-    sandbox::local::revoke_vault(root, vault, persona)
-        .map_err(|why| format!("purlis could not remove vault {vault} for {persona}: {why}"))
+    )
+    .map_err(|why| {
+        format!("purlis removed vault {vault} for {persona}, and could not audit it: {why}")
+    })
 }
 
 /// **Revokes your Allow of `persona`'s hosts** in the project at `root` (#1362): checked to be

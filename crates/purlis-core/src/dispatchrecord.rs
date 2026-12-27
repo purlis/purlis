@@ -67,6 +67,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 
 use crate::machine::StartChoice;
+use crate::unknownkeys::Unknown;
 
 pub mod askers;
 pub(crate) mod ended;
@@ -136,6 +137,9 @@ pub struct Asker {
     /// project-relative path: what lists the dispatch on that record.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_record: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The persona chat: the chat the dispatch started.
@@ -152,6 +156,9 @@ pub struct Worker {
     /// Its own session record, once it wrote one, by its project-relative path.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub session_record: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// How a dispatch's worktree came to be gone, where purlis took it away.
@@ -273,6 +280,9 @@ pub struct Worktree {
     /// it, and once it is taken away.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub kept: Vec<Kept>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Where the persona chat worked.
@@ -288,6 +298,9 @@ pub struct Place {
     /// Its own worktree, where the dispatch gave it one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub worktree: Option<Worktree>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// How a dispatch came out, in the report's own word.
@@ -337,6 +350,9 @@ pub struct Changed {
     pub commits: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub branch: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The report a dispatch ended with.
@@ -347,6 +363,9 @@ pub struct Report {
     pub text: String,
     #[serde(default)]
     pub changed: Changed,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// **A report a task sent before the one its record ends with** (#1768): a task that came out
@@ -360,6 +379,9 @@ pub struct Earlier {
     /// where it had one.
     pub at: String,
     pub report: Report,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What the persona chat's harness said the work cost ([`crate::usage::Spent`]). Every part is
@@ -404,6 +426,9 @@ pub struct Said {
     /// to the store. Absent otherwise.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Who said a message, where it was not the chat its kind names ([`Said::by`]).
@@ -548,6 +573,9 @@ pub struct Record {
     /// its chat as.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub from_a_phone: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 fn is_zero(worked: &u64) -> bool {
@@ -655,6 +683,9 @@ pub struct Undelivered {
     /// task the person started, whose report is kept for no chat.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub kept: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Who ended a dispatch, where the app knows it was not the persona chat's own report alone.
@@ -826,6 +857,7 @@ pub fn open_on(
         earlier: Vec::new(),
         asker_last_record: None,
         from_a_phone,
+        rest: Default::default(),
     };
     // As it is stored, so what the caller holds is what a read gives back.
     let record = capped(&record);
@@ -847,6 +879,13 @@ pub fn open_on(
             record.asker.session_record =
                 record.asker.session_record.or(there.asker.session_record);
             record.asker_last_record = record.asker_last_record.or(there.asker_last_record);
+        }
+        record.rest = there.rest;
+        record.asker.rest = there.asker.rest;
+        record.worker.rest = there.worker.rest;
+        record.place.rest = there.place.rest;
+        if let (Some(tree), Some(was)) = (&mut record.place.worktree, there.place.worktree) {
+            tree.rest = was.rest;
         }
     }
     write(root, &record)?;
@@ -1096,6 +1135,7 @@ pub fn said_by(
                 by,
                 unread: false,
                 left_out,
+                rest: Default::default(),
             });
             taken = Taken::Kept(record.clone());
         } else {
@@ -1349,7 +1389,14 @@ pub fn reported_again(
         let Some(later) = ending.report.as_ref().map(capped_report) else {
             return false;
         };
-        keep_earlier(record, Earlier { at, report });
+        keep_earlier(
+            record,
+            Earlier {
+                at,
+                report,
+                rest: Default::default(),
+            },
+        );
         record.ended = Some(crate::dispatch::stamp(now));
         record.report = Some(later);
         if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
@@ -1377,7 +1424,14 @@ pub fn reported_while_waiting(
             return false;
         };
         let at = crate::dispatch::stamp(now);
-        keep_earlier(record, Earlier { at, report });
+        keep_earlier(
+            record,
+            Earlier {
+                at,
+                report,
+                rest: Default::default(),
+            },
+        );
         true
     })
 }
@@ -1516,6 +1570,7 @@ pub fn did_not_start(
         outcome: Outcome::Failed,
         text: crate::didnotstart::said(why),
         changed: Changed::default(),
+        rest: Default::default(),
     });
     change(root, id, |record| {
         if !record.running() {
@@ -1720,6 +1775,7 @@ pub fn kept_undelivered(root: &Path, id: &str, kept: Option<&str>) -> io::Result
         }
         record.undelivered = Some(Undelivered {
             kept: kept.map(str::to_owned),
+            rest: Default::default(),
         });
         true
     })
@@ -1735,6 +1791,11 @@ pub fn kept_undelivered_again(root: &Path, id: &str, kept: Option<&str>) -> io::
     change(root, id, |record| {
         let now = Some(Undelivered {
             kept: kept.map(str::to_owned),
+            rest: record
+                .undelivered
+                .as_ref()
+                .map(|was| was.rest.clone())
+                .unwrap_or_default(),
         });
         if record.mode != Mode::Task || record.undelivered == now {
             return false;
@@ -2416,6 +2477,7 @@ fn capped(record: &Record) -> Record {
             workspace: record.asker.workspace.as_deref().map(name),
             by_person: record.asker.by_person,
             session_record: record.asker.session_record.as_deref().map(path),
+            rest: record.asker.rest.clone(),
         },
         persona: record.persona.as_deref().map(name),
         worker: Worker {
@@ -2423,6 +2485,7 @@ fn capped(record: &Record) -> Record {
             harness: record.worker.harness.as_deref().map(name),
             profile: record.worker.profile.as_deref().map(name),
             session_record: record.worker.session_record.as_deref().map(path),
+            rest: record.worker.rest.clone(),
         },
         task: record.task.as_deref().map(name),
         place: Place {
@@ -2435,7 +2498,9 @@ fn capped(record: &Record) -> Record {
                 there_before: tree.there_before,
                 removed: tree.removed.clone(),
                 kept: tree.kept.clone(),
+                rest: tree.rest.clone(),
             }),
+            rest: record.place.rest.clone(),
         },
         brief: cut(&record.brief, MOST_BRIEF_BYTES),
         report_owed: record.report_owed,
@@ -2464,10 +2529,12 @@ fn capped(record: &Record) -> Record {
             .map(|earlier| Earlier {
                 at: name(&earlier.at),
                 report: capped_report(&earlier.report),
+                rest: earlier.rest.clone(),
             })
             .collect(),
         asker_last_record: record.asker_last_record.as_deref().map(path),
         from_a_phone: record.from_a_phone,
+        rest: record.rest.clone(),
     }
 }
 
@@ -2487,7 +2554,9 @@ fn capped_report(report: &Report) -> Report {
             files: listed(&report.changed.files, &path),
             commits: listed(&report.changed.commits, &name),
             branch: report.changed.branch.as_deref().map(name),
+            rest: report.changed.rest.clone(),
         },
+        rest: report.rest.clone(),
     }
 }
 
@@ -2592,6 +2661,11 @@ pub fn sound(record: &Record) -> bool {
 pub fn read(root: &Path, id: &str) -> Option<Record> {
     #[cfg(any(test, feature = "test-support"))]
     reads::one();
+    parse(&text_of(root, id)?).filter(|record| record.id == id)
+}
+
+/// What the file of dispatch `id` holds, read through no link and within the store's cap.
+fn text_of(root: &Path, id: &str) -> Option<String> {
     let path = path_of(root, id)?;
     let file = crate::contain::open_no_link(root, &path).ok()?;
     let found = file.metadata().ok()?;
@@ -2603,7 +2677,7 @@ pub fn read(root: &Path, id: &str) -> Option<Record> {
             .read_to_string(&mut text)
             .ok()?;
     }
-    parse(&text).filter(|record| record.id == id)
+    Some(text)
 }
 
 /// **Whether chat `parent` may take up `branch`, the branch purlis cut for the task its direct
@@ -2960,7 +3034,10 @@ pub fn settle_asked(
                     return false;
                 }
                 if owed && held.undelivered.is_none() {
-                    held.undelivered = Some(Undelivered { kept: None });
+                    held.undelivered = Some(Undelivered {
+                        kept: None,
+                        rest: Default::default(),
+                    });
                 }
                 true
             })
@@ -3089,6 +3166,7 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
             outcome: Outcome::Failed,
             text: ENDED_WITHOUT_A_REPORT.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage,
     }
@@ -3179,6 +3257,32 @@ fn parse(text: &str) -> Option<Record> {
         .filter(|record| record.v == VERSION)
 }
 
+/// `record` as its file is to hold it. What it cost and the limit it was stopped at are small
+/// values copied about the app, with no place for the keys of a newer build: those are put back
+/// from the file as it is, which every caller holds the store's lock over.
+fn as_written(root: &Path, record: &Record) -> serde_json::Result<String> {
+    const COPIED: [(&str, &[&str]); 2] = [
+        ("usage", &["input_tokens", "output_tokens", "cost_usd"]),
+        ("limit", &["kind", "limit", "worked", "used"]),
+    ];
+    if record.usage.is_some() || record.limit.is_some() {
+        let was = text_of(root, &record.id)
+            .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+            .unwrap_or_default();
+        let kept = COPIED.map(|(key, known)| (key, Unknown::of(&was[key], known)));
+        if kept.iter().any(|(_, unknown)| !unknown.is_empty()) {
+            let mut doc = serde_json::to_value(record)?;
+            for (key, unknown) in &kept {
+                if let Some(value) = doc.get_mut(*key) {
+                    unknown.put_into(value);
+                }
+            }
+            return serde_json::to_string_pretty(&doc);
+        }
+    }
+    serde_json::to_string_pretty(record)
+}
+
 fn write(root: &Path, record: &Record) -> io::Result<()> {
     #[cfg(test)]
     if failing_writes::now() {
@@ -3190,7 +3294,7 @@ fn write(root: &Path, record: &Record) -> io::Result<()> {
             "a dispatch record is named by the id it was opened with",
         )
     })?;
-    let text = serde_json::to_string_pretty(record).map_err(io::Error::other)?;
+    let text = as_written(root, record).map_err(io::Error::other)?;
     let written = crate::rewrite::replace(
         root,
         &path,

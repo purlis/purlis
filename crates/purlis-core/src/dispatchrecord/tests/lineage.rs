@@ -69,6 +69,21 @@ fn a_record_file_that_cannot_be_opened_is_no_lineage() {
     }
 }
 
+#[test]
+fn a_load_reads_a_newer_builds_record_and_leaves_its_fields_where_they_are() {
+    let (_d, root) = an_ended_child();
+    let file = path_of(&root, &list(&root)[0].id).unwrap();
+    let stored = || std::fs::read_to_string(&file).unwrap();
+    let whole = serde_json::from_str(&stored()).unwrap();
+    let newer = crate::unknownkeys::as_a_newer_build_writes(&whole, &[]).to_string();
+    std::fs::write(&file, &newer).unwrap();
+    // The first load makes the store's summary, and the second reads it.
+    for _ in 0..2 {
+        assert!(lineage_allows(&root, PARENT, CHILD, CUT));
+    }
+    assert_eq!(stored(), newer);
+}
+
 /// [`TaskOn`] of `CHILD`, given by `PARENT`, on the branch purlis cut for it.
 fn on_the_cut_branch(root: &Path) -> Option<TaskOn> {
     task_on(root, PARENT, CHILD, CUT)

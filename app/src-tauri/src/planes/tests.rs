@@ -1614,6 +1614,7 @@ fn the_quit_writes_the_windows_tabs_a_close_handed_over_while_it_waited() {
         vec![machine::Window {
             planes: vec![two.canonicalize().expect("two resolves")],
             active: 0,
+            rest: Default::default(),
         }]
     );
 }
@@ -3155,6 +3156,7 @@ fn a_switch_hands_its_tabs_over_and_the_newest_is_what_lands() {
         vec![machine::Window {
             planes: vec![two.canonicalize().expect("two resolves")],
             active: 0,
+            rest: Default::default(),
         }]
     );
 }
@@ -3295,6 +3297,7 @@ fn a_remembered_project_that_has_gone_is_dropped_with_a_line_and_never_an_error(
         windows: vec![machine::Window {
             planes: vec![gone.clone(), there.clone()],
             active: 0,
+            rest: Default::default(),
         }],
         ..machine::Store::default()
     };
@@ -3333,10 +3336,12 @@ fn restorable_keeps_each_remembered_window() {
             machine::Window {
                 planes: vec![one.clone()],
                 active: 0,
+                rest: Default::default(),
             },
             machine::Window {
                 planes: vec![two.clone(), one.clone(), three.clone()],
                 active: 2,
+                rest: Default::default(),
             },
         ],
         ..machine::Store::default()
@@ -3375,10 +3380,12 @@ fn a_remembered_window_whose_projects_have_all_gone_does_not_come_back_empty() {
             machine::Window {
                 planes: vec![dir.path().join("gone")],
                 active: 0,
+                rest: Default::default(),
             },
             machine::Window {
                 planes: vec![one.clone()],
                 active: 0,
+                rest: Default::default(),
             },
         ],
         ..machine::Store::default()
@@ -13130,6 +13137,7 @@ fn an_asker_and_its_waiting_task(held: &Held, dir: &Path) -> (u32, u32, String) 
             workspace: None,
             folder: None,
             worktree: None,
+            rest: Default::default(),
         },
         brief: "Build the form.".to_owned(),
         report_owed: true,

@@ -4230,6 +4230,7 @@ fn a_chat_ending_with_the_window_gone_still_writes_its_record_and_its_dispatch_r
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".into()),
             worker: dispatchrecord::Worker {
@@ -4242,12 +4243,14 @@ fn a_chat_ending_with_the_window_gone_still_writes_its_record_and_its_dispatch_r
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("look at the queue".into()),
             place: dispatchrecord::Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look at the queue.".into(),
             report_owed: true,

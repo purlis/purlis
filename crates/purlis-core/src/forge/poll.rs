@@ -304,6 +304,7 @@ mod tests {
                 limit: 5000,
                 remaining: 999,
                 reset: None,
+                rest: Default::default(),
             },
         );
         assert_eq!(

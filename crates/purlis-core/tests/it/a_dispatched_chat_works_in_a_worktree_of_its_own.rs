@@ -1165,6 +1165,7 @@ fn recorded_as(
                 workspace: Some(cut.workspace.clone()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("steward".to_owned()),
             worker: Worker {
@@ -1172,6 +1173,7 @@ fn recorded_as(
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("check the queue".to_owned()),
             place: Place {
@@ -1184,7 +1186,9 @@ fn recorded_as(
                     there_before: cut.was.there_before(),
                     removed: None,
                     kept: Vec::new(),
+                    rest: Default::default(),
                 }),
+                rest: Default::default(),
             },
             brief: "b".to_owned(),
             report_owed: true,

@@ -3665,6 +3665,7 @@ fn dispatch_telling(
                 there_before: cut.was.there_before(),
                 removed: None,
                 kept: Vec::new(),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             }),
             // **A task starts in its asking chat's mode, capped at auto** (#3787): as the
             // app heard it from that chat's own harness, never as the dispatch says. A
@@ -3696,6 +3697,7 @@ fn dispatch_telling(
         there_before: cut.was.there_before(),
         removed: None,
         kept: Vec::new(),
+        rest: purlis_core::unknownkeys::Unknown::default(),
     };
     let started = match (started, &cut, &isolation) {
         (Ok(arrived), _, _) => Ok(arrived),
@@ -4878,6 +4880,7 @@ fn early_record(
                 workspace: asked_from,
                 by_person: facts.by_person,
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             persona: to.cloned(),
             worker: Worker {
@@ -4890,6 +4893,7 @@ fn early_record(
                 harness: None,
                 profile: Some(facts.profile.to_owned()),
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             task: match &facts.handoff {
                 Some(named) => named.clone(),
@@ -4905,7 +4909,9 @@ fn early_record(
                     there_before: repo.on.is_some(),
                     removed: None,
                     kept: Vec::new(),
+                    rest: purlis_core::unknownkeys::Unknown::default(),
                 }),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             brief: facts.brief.to_owned(),
             report_owed: facts.handoff.is_none(),
@@ -4956,6 +4962,7 @@ fn record_it(
                 workspace: asked_from,
                 by_person: opening.by_person,
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             persona: chat.persona.clone(),
             worker: Worker {
@@ -4963,6 +4970,7 @@ fn record_it(
                 harness: ready.harness.map(|harness| harness.name().to_owned()),
                 profile: chat.profile.clone(),
                 session_record: None,
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             task: chat.label.clone(),
             place: Worked {
@@ -4972,6 +4980,7 @@ fn record_it(
                     .as_deref()
                     .map(|cwd| crate::dispatches::folder(root, cwd)),
                 worktree: opening.worktree.clone(),
+                rest: purlis_core::unknownkeys::Unknown::default(),
             },
             brief: opening.brief.to_owned(),
             report_owed: opening.from.report == Owed::Due,

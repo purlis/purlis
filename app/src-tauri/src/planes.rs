@@ -4169,7 +4169,7 @@ pub(crate) type ArrangedBehind = WrittenBehind<(PathBuf, Vec<machine::Window>)>;
 /// Writes `windows` into the store under `config`. Never worth refusing anything over: an
 /// arrangement that could not be filed costs the next launch its tabs.
 fn write_arrangement(config: &Path, windows: Vec<machine::Window>) {
-    if let Err(why) = machine::update(config, move |store| store.windows = windows)
+    if let Err(why) = machine::update(config, move |store| store.arrange(windows))
         && why.kind() != std::io::ErrorKind::Unsupported
     {
         tracing::warn!(
@@ -7119,6 +7119,7 @@ impl Planes {
                     Some(machine::Window {
                         planes: kept.into_iter().map(|(_, root)| root).collect(),
                         active,
+                        rest: Default::default(),
                     })
                 })
                 .collect()

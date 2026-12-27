@@ -1693,6 +1693,7 @@ fn a_project_a_window_had_open_is_asked_too() {
         store.windows.push(crate::machine::Window {
             planes: vec![other.path().to_path_buf()],
             active: 0,
+            rest: Default::default(),
         });
     })
     .unwrap();
