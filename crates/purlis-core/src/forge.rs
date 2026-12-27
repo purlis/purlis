@@ -81,6 +81,9 @@ pub mod recorded;
 pub mod refresh;
 pub mod registered;
 pub mod registration;
+#[cfg(unix)]
+pub mod reopened;
+pub mod requestvouch;
 pub mod revoke;
 pub mod route;
 pub mod runobjects;

@@ -123,6 +123,7 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/doctor/fix/identity.rs: Doctor": CHAT,
   "crates/purlis-core/src/doctor/fix/move_into_repos.rs: Fix": BESIDE,
   "crates/purlis-core/src/doctor/fix/move_into_repos.rs: Trust these clones": TRUST_THESE,
+  "crates/purlis-core/src/doctor/fix/vouches_aside.rs: Fix": BESIDE,
   "crates/purlis-core/src/doctor/sandbox.rs: File report": BESIDE,
   // A retarget refused while its request waits in a merge queue (#9491): its reader is the chat.
   "crates/purlis-core/src/forge/proxy/policy.rs: Stop waiting": CHAT,
@@ -153,7 +154,7 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/planegit.rs: Update": CHAT,
   "crates/purlis-core/src/planegit/update.rs: Update": CHAT,
   // `purlis pool doctor`'s answer for a pool whose pin changed (main's #6270), in a terminal.
-  "crates/purlis-core/src/poolsetup/pinchange.rs: Check and trust": CLI,
+  "crates/purlis-core/src/poolsetup/pinchange.rs: Check this machine": CLI,
   "crates/purlis-core/src/projectgit.rs: Save": CHAT,
   "crates/purlis-core/src/rootupdate.rs: Update": CHAT,
   "crates/purlis-core/src/sandbox/level_why.rs: Confirm": BESIDE,

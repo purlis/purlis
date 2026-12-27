@@ -387,6 +387,8 @@ describe("ConnectStep", () => {
     );
     await waitFor(() => expect(props.onShown).toHaveBeenCalledWith(made));
     expect(props.changed).toHaveBeenCalled();
+    // The rest of the window lists the new pool too, with this setup closed or not (#10265).
+    expect(calls.some((call) => call.cmd === "docker_pools")).toBe(true);
   });
 
   it("says why a refused add was refused, and keeps going from the pool the core kept", async () => {

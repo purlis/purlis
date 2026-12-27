@@ -30,14 +30,36 @@
 //! chat is not asked again. Never a protected, default, deploy or pages branch: those raise no
 //! ask. No chat, and not the CLI, can record an owner: only this press does.
 //!
-//! The refusals and the clones' ask are kept in memory alone, by project, as the tokens they
-//! stand in for are ([`crate::forge::apptoken`]): they are this run's, a chat's go when it ends
+//! The refusals and the clones' ask are kept in memory, by project, as the tokens they stand in
+//! for are ([`crate::forge::apptoken`]): they are this run's, a chat's go when it ends
 //! ([`forget`]), and a project's when it ends ([`project_ended`]).
+//!
+//! **The push asks outlive the run** (#10507; ADR 0128, amended 2026-12-26), and so do the pushes
+//! kept blocked: a file on this machine follows them ([`crate::pushasks`]), by their chats'
+//! lasting ids, from the launch's [`restore_push_asks`] on. It is written as one is raised or
+//! answered and as its chat ends, and **never by [`project_ended`]**: closing the project or
+//! quitting leaves it as it is. A push ask that is lost all the same, with its chat or in a
+//! project that keeps no file, is said to be lost in the chat's next push of that branch.
+//!
+//! **A push ask waits at most [`MOST_WAIT`]** of wall clock, from when it was raised, a relaunch
+//! included (#10508, as a held act does): [`expire`] ends it unanswered and tells the chat that
+//! raised it. It runs as the asks are listed, on a press, on the chat's next push, and on the
+//! merge watch, which also runs while a push ask waits.
+//!
+//! **A press claims its ask before it reads the forge** ([`Claim`]), so of two at once only one
+//! answers it, and an ask is told of once.
+//!
+//! **A chat that is only waiting to start is not gone**: its asks and its Keep blocked are set
+//! aside in the file, listed to nobody, until it starts ([`came_back`]) or is let go of
+//! ([`let_go`]).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use crate::askoutcome::{About, Answer, Outcome};
 use crate::forge::route::HostScope;
+use crate::heldact::{MOST_KEPT, MOST_WAIT};
+use crate::pushasks;
 
 #[cfg(test)]
 mod tests;
@@ -147,6 +169,58 @@ static RAISED: Mutex<Vec<Refusal>> = Mutex::new(Vec::new());
 /// the chat's life, so a chat refused again is not asked again.
 static KEPT: Mutex<Vec<(PathBuf, u32, Control)>> = Mutex::new(Vec::new());
 
+/// **The push asks that were lost** before anyone answered them, by project, each until its chat's
+/// next push of that branch is told so ([`PushAsks`]): at most [`MOST_LOST`], the newest.
+static LOST: Mutex<Vec<(PathBuf, Control)>> = Mutex::new(Vec::new());
+
+/// The most push asks remembered as lost, and the most as unanswered: most of their chats have
+/// ended for good and push no more.
+const MOST_LOST: usize = 200;
+
+/// **The push asks that went unanswered** ([`expire`]), by project, each with when it was raised,
+/// until its chat's next push of that branch is told so, or [`MOST_KEPT`] has passed since: at
+/// most [`MOST_LOST`], the newest.
+static UNANSWERED: Mutex<Vec<(PathBuf, Control, u64)>> = Mutex::new(Vec::new());
+
+/// The push asks a press is answering now ([`Claim`]), by project. **Taken after [`RAISED`].**
+static CLAIMED: Mutex<Vec<(PathBuf, Control)>> = Mutex::new(Vec::new());
+
+/// Who is told, by project, how its push asks ended unanswered ([`tell_unanswered_to`]).
+static UNANSWERED_TOLD: Mutex<Vec<(PathBuf, crate::heldact::Told)>> = Mutex::new(Vec::new());
+
+/// A project whose push asks are kept in a file, and what that file was last given.
+struct Keeper {
+    root: PathBuf,
+    store: pushasks::Store,
+    /// `None` where the file could not be read, so whatever is kept next replaces it: it is told
+    /// of once, not at every launch.
+    last: Option<pushasks::Kept>,
+    /// What is kept for the chats that are waiting to start ([`came_back`], [`let_go`]).
+    aside: pushasks::Kept,
+}
+
+impl Keeper {
+    /// Takes out what is set aside for `chat`, by its lasting id.
+    fn take_aside(&mut self, chat: &str) -> pushasks::Kept {
+        let (waiting, others) = std::mem::take(&mut self.aside.waiting)
+            .into_iter()
+            .partition(|one| one.push.chat == chat);
+        self.aside.waiting = others;
+        let (kept_blocked, others) = std::mem::take(&mut self.aside.kept_blocked)
+            .into_iter()
+            .partition(|one| one.chat == chat);
+        self.aside.kept_blocked = others;
+        pushasks::Kept {
+            waiting,
+            kept_blocked,
+        }
+    }
+}
+
+/// The projects whose push asks are kept ([`restore_push_asks`]). **Taken before any other lock
+/// here**, and held while the file is written, so the last write is of what waits last.
+static KEEPERS: Mutex<Vec<Keeper>> = Mutex::new(Vec::new());
+
 /// Who is told, by project, that its refusals moved ([`telling`]).
 static TOLD: Mutex<Vec<(PathBuf, Told)>> = Mutex::new(Vec::new());
 
@@ -168,6 +242,380 @@ fn tell(root: &Path) {
     for told in told {
         told();
     }
+}
+
+/// **The file of project `root`'s push asks made what waits now** (#10507), where it keeps one and
+/// that changed. A write that fails is said in the log and tried again at the next change: the
+/// asks stand whatever became of it.
+fn keep(root: &Path) {
+    let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+    let Some(keeper) = keepers.iter_mut().find(|one| one.root == root) else {
+        return;
+    };
+    let mut now = pushasks::Kept {
+        waiting: every(root)
+            .into_iter()
+            .filter_map(|one| {
+                Some(pushasks::Waiting {
+                    push: pushasks::Push::of(&one.control)?,
+                    since: one.since,
+                    owner: one.owner,
+                })
+            })
+            .collect(),
+        kept_blocked: KEPT
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .filter(|(at, _, _)| at == root)
+            .filter_map(|(_, _, control)| pushasks::Push::of(control))
+            .collect(),
+    };
+    // Those set aside first: of two raised in one second, they are the older.
+    drop(
+        now.waiting
+            .splice(0..0, keeper.aside.waiting.iter().cloned()),
+    );
+    now.waiting.sort_by_key(|one| one.since);
+    now.kept_blocked
+        .extend(keeper.aside.kept_blocked.iter().cloned());
+    if keeper.last.as_ref() == Some(&now) {
+        return;
+    }
+    match keeper.store.write(root, &now) {
+        Ok(()) => keeper.last = Some(now),
+        Err(why) => tracing::warn!(
+            "purlis: the asks to let a chat push were not kept in {} ({why}); a restart would \
+             lose the newest",
+            keeper.store.file(root).display()
+        ),
+    }
+}
+
+/// What [`restore_push_asks`] could not put back.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Restored {
+    /// Each push ask whose chat did not come back: dropped, and its asking chat to be told.
+    pub lost: Vec<Control>,
+    /// The file, where it could not be read: every chat is to be told.
+    pub unread: Option<PathBuf>,
+}
+
+/// **Puts back the push asks the last run of the project at `root` left waiting**, and the pushes
+/// kept blocked, from `store` (#10507), each under its chat's session now (`session_of` a lasting
+/// id), never the number it had. One whose chat is `not_back`, only waiting to start, is set aside
+/// for it ([`came_back`]), with its Keep blocked. One whose chat is neither is dropped, and
+/// answered so its asking chat is told. From here on `store` follows what waits: nothing is
+/// written before, so a launch never empties the file before it has read it. **A file that could
+/// not be read is replaced now**, so no later launch tells of it again.
+///
+/// **Once a run**, once the project's chats are put back, and not where the project is `ending`:
+/// its chats are gone then, and each ask would read as lost. `ending` is asked under the lock
+/// [`project_ended`] takes, so a project that ends meanwhile waits for this.
+///
+/// An ask or a Keep blocked of this run stands over what the file says of the same push.
+pub fn restore_push_asks(
+    root: &Path,
+    store: &pushasks::Store,
+    ending: &dyn Fn() -> bool,
+    session_of: &dyn Fn(&str) -> Option<u32>,
+    not_back: &dyn Fn(&str) -> bool,
+) -> Restored {
+    let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+    if ending() || keepers.iter().any(|one| one.root == root) {
+        return Restored::default();
+    }
+    let mut restored = Restored::default();
+    let last = store
+        .read(root)
+        .inspect_err(|why| {
+            let file = store.file(root);
+            tracing::warn!(
+                "purlis: the asks to let a chat push, kept in {}, were not read ({why})",
+                file.display()
+            );
+            restored.unread = Some(file);
+        })
+        .ok();
+    let kept = last.clone().unwrap_or_default();
+    let mut aside = pushasks::Kept::default();
+    let mut back = pushasks::Kept::default();
+    let mut sessions: Vec<(String, u32)> = Vec::new();
+    // Whether it waits to start is asked first: it is open before it waits no more, so one that
+    // starts meanwhile is found one way or the other, and [`came_back`] waits for this.
+    let mut place = |chat: &str| {
+        let waits_to_start = not_back(chat);
+        match session_of(chat) {
+            Some(session) => {
+                sessions.push((chat.to_owned(), session));
+                Place::Open
+            }
+            None if waits_to_start => Place::NotBack,
+            None => Place::Gone,
+        }
+    };
+    for push in kept.kept_blocked {
+        match place(&push.chat) {
+            Place::Open => back.kept_blocked.push(push),
+            Place::NotBack => aside.kept_blocked.push(push),
+            Place::Gone => {}
+        }
+    }
+    for one in kept.waiting {
+        match place(&one.push.chat) {
+            Place::Open => back.waiting.push(one),
+            Place::NotBack => aside.waiting.push(one),
+            Place::Gone => restored.lost.push(one.push.control()),
+        }
+    }
+    put_back(root, &back, &|chat| {
+        sessions
+            .iter()
+            .find(|(one, _)| one == chat)
+            .map(|(_, session)| *session)
+    });
+    were_lost(root, &restored.lost);
+    keepers.push(Keeper {
+        root: root.to_path_buf(),
+        store: store.clone(),
+        last,
+        aside,
+    });
+    drop(keepers);
+    keep(root);
+    tell(root);
+    restored
+}
+
+/// Where the chat of a kept push is, as a launch puts it back.
+enum Place {
+    Open,
+    /// Waiting to start, under the same lasting id.
+    NotBack,
+    Gone,
+}
+
+/// Puts `back` among what waits and what is kept blocked in the project at `root`, each under its
+/// chat's session now. An ask or a Keep blocked of this run stands over it.
+fn put_back(root: &Path, back: &pushasks::Kept, session_of: &dyn Fn(&str) -> Option<u32>) {
+    let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+    for push in &back.kept_blocked {
+        let control = push.control();
+        if let Some(session) = session_of(&push.chat)
+            && !kept
+                .iter()
+                .any(|(at, _, one)| at == root && *one == control)
+        {
+            kept.push((root.to_path_buf(), session, control));
+        }
+    }
+    let is_kept = |control: &Control| kept.iter().any(|(at, _, one)| at == root && one == control);
+    let back: Vec<Refusal> = back
+        .waiting
+        .iter()
+        .filter_map(|one| {
+            Some(Refusal {
+                root: root.to_path_buf(),
+                session: session_of(&one.push.chat)?,
+                control: one.push.control(),
+                since: one.since,
+                owner: one.owner.clone(),
+            })
+        })
+        .filter(|one| !is_kept(&one.control))
+        .collect();
+    for one in &back {
+        take_lost(root, &one.control);
+    }
+    let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+    // Raised again before this put it back, it is one ask, as old as the first.
+    raised.retain(|one| {
+        one.root != root
+            || !(is_kept(&one.control) || back.iter().any(|was| was.control == one.control))
+    });
+    drop(raised.splice(0..0, back));
+}
+
+/// **The chat `chat`, by its lasting id, was waiting to start and is open now as `session`**
+/// (R-250): its push asks are listed again, and what the person kept blocked for it is. One that
+/// has waited too long meanwhile goes at once, and the chat is told ([`expire`]).
+pub fn came_back(root: &Path, chat: &str, session: u32) {
+    {
+        let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(keeper) = keepers.iter_mut().find(|one| one.root == root) else {
+            return;
+        };
+        let back = keeper.take_aside(chat);
+        if back == pushasks::Kept::default() {
+            return;
+        }
+        put_back(root, &back, &|_| Some(session));
+    }
+    keep(root);
+    expire(root, now());
+    tell(root);
+}
+
+/// **The chat `chat`, by its lasting id, was waiting to start and is let go of**: what was set
+/// aside for it goes. Answers its push asks, as [`forget`] does.
+pub fn let_go(root: &Path, chat: &str) -> Vec<Control> {
+    let lost: Vec<Control> = {
+        let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+        let Some(keeper) = keepers.iter_mut().find(|one| one.root == root) else {
+            return Vec::new();
+        };
+        let gone = keeper.take_aside(chat);
+        gone.waiting.iter().map(|one| one.push.control()).collect()
+    };
+    were_lost(root, &lost);
+    keep(root);
+    lost
+}
+
+/// **Chat `session` of the project at `root` ended, and waits to be started again** under the
+/// same lasting id: its push asks and its Keep blocked are set aside for it ([`came_back`]), and
+/// its other refusals go. In a project that keeps no file, this is [`forget`], whose answer it is.
+pub fn set_aside(root: &Path, session: u32) -> Vec<Control> {
+    {
+        let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(keeper) = keepers.iter_mut().find(|one| one.root == root) {
+            KEPT.lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|(at, one, control)| {
+                    let push = (at == root && *one == session)
+                        .then(|| pushasks::Push::of(control))
+                        .flatten();
+                    let stays = push.is_none();
+                    keeper.aside.kept_blocked.extend(push);
+                    stays
+                });
+            RAISED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .retain(|one| {
+                    let push = (one.root == root && one.session == session)
+                        .then(|| pushasks::Push::of(&one.control))
+                        .flatten();
+                    let stays = push.is_none();
+                    keeper
+                        .aside
+                        .waiting
+                        .extend(push.map(|push| pushasks::Waiting {
+                            push,
+                            since: one.since,
+                            owner: one.owner.clone(),
+                        }));
+                    stays
+                });
+        }
+    }
+    let lost = forget(root, session);
+    tell(root);
+    lost
+}
+
+/// From now on, `told` is told each push ask of the project at `root` that ended unanswered
+/// ([`expire`]): one listener per project, the last one set.
+pub fn tell_unanswered_to(root: &Path, told: crate::heldact::Told) {
+    let mut listening = UNANSWERED_TOLD.lock().unwrap_or_else(|e| e.into_inner());
+    listening.retain(|(at, _)| at != root);
+    listening.push((root.to_path_buf(), told));
+}
+
+/// **Every push ask of the project at `root` that has waited [`MOST_WAIT`] or longer at `now`
+/// goes, unanswered** (#10508), and the chat that raised it is told so
+/// ([`Answer::NotAnswered`]), once. The file is written once for them all. One a press is
+/// answering ([`Claim`]) is the press's to end, and goes at the next look where the press fails.
+pub fn expire(root: &Path, now: u64) {
+    let gone: Vec<Refusal> = {
+        let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+        let claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+        let (gone, left) = std::mem::take(&mut *raised).into_iter().partition(|one| {
+            one.root == root
+                && matches!(one.control, Control::LetChatPush { .. })
+                && one.since.saturating_add(MOST_WAIT) <= now
+                && !claimed
+                    .iter()
+                    .any(|(at, control)| at == root && *control == one.control)
+        });
+        *raised = left;
+        gone
+    };
+    if gone.is_empty() {
+        return;
+    }
+    {
+        let mut unanswered = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+        for one in &gone {
+            unanswered.retain(|(at, control, _)| !(at == root && *control == one.control));
+            unanswered.push((root.to_path_buf(), one.control.clone(), one.since));
+        }
+        let over = unanswered.len().saturating_sub(MOST_LOST);
+        unanswered.drain(..over);
+    }
+    keep(root);
+    // Told outside every lock here: the teller takes locks of its own.
+    let told = UNANSWERED_TOLD
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .find(|(at, _)| at == root)
+        .map(|(_, told)| Arc::clone(told));
+    if let Some(told) = told {
+        for one in &gone {
+            if let Control::LetChatPush { repo, branch, .. } = &one.control {
+                told(
+                    one.session,
+                    Outcome {
+                        about: About::BranchPush {
+                            repo: repo.clone(),
+                            branch: branch.clone(),
+                        },
+                        answer: Answer::NotAnswered,
+                    },
+                );
+            }
+        }
+    }
+    tell(root);
+}
+
+/// Whether the ask for `control` went unanswered lately, which is said once.
+fn take_unanswered(root: &Path, control: &Control, now: u64) -> bool {
+    let mut unanswered = UNANSWERED.lock().unwrap_or_else(|e| e.into_inner());
+    unanswered.retain(|(_, _, since)| since.saturating_add(MOST_KEPT) > now);
+    let before = unanswered.len();
+    unanswered.retain(|(at, one, _)| !(at == root && one == control));
+    unanswered.len() != before
+}
+
+/// **Whether a push ask waits in the project at `root`**: what the merge watch runs on for.
+pub fn a_push_ask_waits(root: &Path) -> bool {
+    RAISED
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .iter()
+        .any(|one| one.root == root && matches!(one.control, Control::LetChatPush { .. }))
+}
+
+/// Remembers the push asks among `controls` as lost, until each chat's next push of its branch.
+fn were_lost(root: &Path, controls: &[Control]) {
+    let mut lost = LOST.lock().unwrap_or_else(|e| e.into_inner());
+    for control in controls {
+        if !lost.iter().any(|(at, one)| at == root && one == control) {
+            lost.push((root.to_path_buf(), control.clone()));
+        }
+    }
+    let over = lost.len().saturating_sub(MOST_LOST);
+    lost.drain(..over);
+}
+
+/// Whether the ask for `control` was lost, which is said once.
+fn take_lost(root: &Path, control: &Control) -> bool {
+    let mut lost = LOST.lock().unwrap_or_else(|e| e.into_inner());
+    let before = lost.len();
+    lost.retain(|(at, one)| !(at == root && one == control));
+    lost.len() != before
 }
 
 /// **Whether a window-only refusal in the project at `root` is raised as an ask**, as
@@ -231,6 +679,7 @@ pub fn raise_owned(root: &Path, session: u32, control: Control, owner: Option<St
         !already
     };
     if new {
+        keep(root);
         tell(root);
     }
     new
@@ -273,6 +722,7 @@ fn raise_push_capped(
         }
     };
     if new {
+        keep(root);
         tell(root);
     }
     new
@@ -299,30 +749,97 @@ fn pressed(root: &Path, control: &Control) {
         raised.len() != before
     };
     if gone {
+        keep(root);
         tell(root);
     }
 }
 
 /// **Chat `session` of the project at `root` ended**: its refusals go with it, and what the
-/// person kept blocked for it.
-pub fn forget(root: &Path, session: u32) {
+/// person kept blocked for it. Answers its push asks nobody had answered (#10507), whose asking
+/// chat is to be told; a push of the branch by the same chat, started again, is told too.
+pub fn forget(root: &Path, session: u32) -> Vec<Control> {
     KEPT.lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|(at, one, _)| !(at == root && *one == session));
-    let gone = {
+    let gone: Vec<Refusal> = {
         let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
-        let before = raised.len();
-        raised.retain(|one| !(one.root == root && one.session == session));
-        raised.len() != before
+        let (gone, left) = std::mem::take(&mut *raised)
+            .into_iter()
+            .partition(|one| one.root == root && one.session == session);
+        *raised = left;
+        gone
     };
-    if gone {
+    let any = !gone.is_empty();
+    let lost: Vec<Control> = gone
+        .into_iter()
+        .map(|one| one.control)
+        .filter(|control| matches!(control, Control::LetChatPush { .. }))
+        .collect();
+    were_lost(root, &lost);
+    keep(root);
+    if any {
+        tell(root);
+    }
+    lost
+}
+
+/// **Chat `old` of the project at `root` is now `new`**: the same chat, started again under a new
+/// number, so its push asks still wait and what the person kept blocked still is (#10507). Its
+/// other refusals were the old run's, and go with it ([`forget`]).
+pub fn followed(root: &Path, old: u32, new: u32) {
+    for (at, session, control) in KEPT.lock().unwrap_or_else(|e| e.into_inner()).iter_mut() {
+        if at == root && *session == old && matches!(control, Control::LetChatPush { .. }) {
+            *session = new;
+        }
+    }
+    let moved = {
+        let mut raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+        let mut moved = Vec::new();
+        for one in raised.iter_mut() {
+            if one.root == root
+                && one.session == old
+                && matches!(one.control, Control::LetChatPush { .. })
+            {
+                one.session = new;
+                moved.push(one.control.clone());
+            }
+        }
+        // One the new run raised already is the same ask: the older stays.
+        let mut seen = Vec::new();
+        raised.retain(|one| {
+            if one.root != root || one.session != new || !moved.contains(&one.control) {
+                return true;
+            }
+            let first = !seen.contains(&one.control);
+            seen.push(one.control.clone());
+            first
+        });
+        !moved.is_empty()
+    };
+    if moved {
+        keep(root);
         tell(root);
     }
 }
 
 /// **The project at `root` ended**: every refusal raised in it goes, its Trust these clones, and
 /// its listener, as [`crate::forge::apptoken::project_ended`] forgets its tokens.
+///
+/// **The file of its push asks is left as it is** (#10507): they wait for the project's next
+/// open. In a project that keeps none, they are lost.
 pub fn project_ended(root: &Path) {
+    // Held to the end, so nothing cleared here is written ([`keep`]).
+    let mut keepers = KEEPERS.lock().unwrap_or_else(|e| e.into_inner());
+    let kept = keepers.iter().any(|one| one.root == root);
+    keepers.retain(|one| one.root != root);
+    if !kept {
+        let waited: Vec<Control> = every(root)
+            .into_iter()
+            .map(|one| one.control)
+            .filter(|control| matches!(control, Control::LetChatPush { .. }))
+            .collect();
+        were_lost(root, &waited);
+    }
     RAISED
         .lock()
         .unwrap_or_else(|e| e.into_inner())
@@ -335,6 +852,10 @@ pub fn project_ended(root: &Path) {
         .unwrap_or_else(|e| e.into_inner())
         .retain(|one| one.root != root);
     TOLD.lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(at, _)| at != root);
+    UNANSWERED_TOLD
+        .lock()
         .unwrap_or_else(|e| e.into_inner())
         .retain(|(at, _)| at != root);
 }
@@ -395,13 +916,67 @@ fn is_waiting(root: &Path, session: u32, control: &Control) -> bool {
         .any(|one| one.root == root && one.session == session && one.control == *control)
 }
 
+/// **A press's hold on the ask it answers**, for as long as it takes, the forge's read included
+/// (#10508): no other press answers it meanwhile, and it does not go unanswered. Let go of when
+/// dropped.
+struct Claim {
+    root: PathBuf,
+    control: Control,
+}
+
+impl Claim {
+    /// Claims `control`, waiting for `session` of the project at `root`, in one hold of the lock.
+    /// Refused where it does not wait, one that waited too long included, or another press has it.
+    fn take(root: &Path, session: u32, control: &Control) -> Result<Claim, String> {
+        expire(root, now());
+        let raised = RAISED.lock().unwrap_or_else(|e| e.into_inner());
+        if !raised
+            .iter()
+            .any(|one| one.root == root && one.session == session && one.control == *control)
+        {
+            return Err(NOT_WAITING.to_owned());
+        }
+        let mut claimed = CLAIMED.lock().unwrap_or_else(|e| e.into_inner());
+        if claimed.iter().any(|(at, one)| at == root && one == control) {
+            return Err("This ask is being answered already.".to_owned());
+        }
+        claimed.push((root.to_path_buf(), control.clone()));
+        Ok(Claim {
+            root: root.to_path_buf(),
+            control: control.clone(),
+        })
+    }
+
+    /// Whether the ask still waits: its chat, or the project, may have ended meanwhile.
+    fn still_waits(&self) -> bool {
+        RAISED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .iter()
+            .any(|one| one.root == self.root && one.control == self.control)
+    }
+}
+
+impl Drop for Claim {
+    fn drop(&mut self) {
+        CLAIMED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|(at, one)| !(*at == self.root && *one == self.control));
+    }
+}
+
+/// What a press on an ask that was answered, or went, is told.
+const NOT_WAITING: &str = "This ask is not waiting any more.";
+
 /// **The person's Keep blocked** on a Let this chat push ask: the ask goes, nothing is recorded,
 /// and it is not raised again for this chat. Refused unless the ask is waiting in this project
 /// for this chat.
 pub fn keep_push_blocked(root: &Path, session: u32, control: &Control) -> Result<(), String> {
-    if !matches!(control, Control::LetChatPush { .. }) || !is_waiting(root, session, control) {
-        return Err("This ask is not waiting any more.".to_owned());
+    if !matches!(control, Control::LetChatPush { .. }) {
+        return Err(NOT_WAITING.to_owned());
     }
+    let _claim = Claim::take(root, session, control)?;
     KEPT.lock().unwrap_or_else(|e| e.into_inner()).push((
         root.to_path_buf(),
         session,
@@ -418,7 +993,8 @@ pub fn keep_push_blocked(root: &Path, session: u32, control: &Control) -> Result
 ///
 /// **Refused** (and nothing recorded) unless the ask is waiting for `session` in the project at
 /// `root`: the control is a key to an ask this process raised, so another project's ask, one that
-/// was answered, or one a chat made up grants nothing; unless the project has an id to hold it by
+/// was answered, one that waited [`MOST_WAIT`], or one a chat made up grants nothing, and neither
+/// does a second press while the first reads the forge; unless the project has an id to hold it by
 /// ([`crate::scaffold::planefile::id_to_hold_by`]: its stored one, else one derived from its path);
 /// and unless the forge answers a full commit id. The project in the record is `root`'s own. Like
 /// every provisioning act it takes the person's scope ([`HostScope`]), which no chat's process
@@ -441,15 +1017,16 @@ pub fn let_chat_push(
     else {
         return Err("This ask does not let a chat push.".to_owned());
     };
-    if !is_waiting(root, session, control) {
-        return Err("This ask is not waiting any more.".to_owned());
-    }
+    let claim = Claim::take(root, session, control)?;
     // The id the route reads the record by ([`crate::scaffold::planefile::id_to_hold_by`]).
     let project_id = crate::scaffold::planefile::id_to_hold_by(root)
         .map_err(|why| format!("This project has no id to record a branch under ({why})."))?;
     let tip = read_tip(host, repo, branch)?;
     if !crate::forge::createdbranches::is_commit_id(&tip) {
         return Err(format!("The forge did not give a commit for {branch}."));
+    }
+    if !claim.still_waits() {
+        return Err(NOT_WAITING.to_owned());
     }
     crate::forge::createdbranches::record_via(
         config_root,
@@ -509,10 +1086,16 @@ impl crate::forge::proxy::BranchAsk for PushAsks {
         // Raised in every `[policy] consents` mode, unlike the other window-only refusals
         // ([`asks`]): the refusal stands whatever the mode, and the press is its only way out.
         let session = (self.session)()?;
+        expire(&self.root, now());
         let mut waiting: Vec<&crate::forge::proxy::NotYours> = Vec::new();
         let mut kept: Vec<&crate::forge::proxy::NotYours> = Vec::new();
         let mut raised_now = 0;
         let mut held_back = false;
+        // The one raised now whose earlier ask was lost: said once, so the chat is not told its
+        // first sentence again as if that ask still waited (#10507).
+        let mut lost: Vec<&crate::forge::proxy::NotYours> = Vec::new();
+        // And the one whose earlier ask nobody answered in time (#10508).
+        let mut unanswered: Vec<&crate::forge::proxy::NotYours> = Vec::new();
         for branch in branches {
             let control = Control::LetChatPush {
                 chat: self.chat.clone(),
@@ -533,9 +1116,21 @@ impl crate::forge::proxy::BranchAsk for PushAsks {
                 // The owner is read before the lock: it reads a file.
                 let owner = (self.owner_of)(&branch.host, branch.repo_id, &branch.branch)
                     .filter(|chat| *chat != self.chat);
-                if !raise_push_capped(&self.root, session, control, owner, MAX_PUSH_ASKS_WAITING) {
+                if !raise_push_capped(
+                    &self.root,
+                    session,
+                    control.clone(),
+                    owner,
+                    MAX_PUSH_ASKS_WAITING,
+                ) {
                     held_back = true;
                     continue;
+                }
+                if take_lost(&self.root, &control) {
+                    lost.push(branch);
+                }
+                if take_unanswered(&self.root, &control, now()) {
+                    unanswered.push(branch);
                 }
                 raised_now += 1;
                 waiting.push(branch);
@@ -547,8 +1142,24 @@ impl crate::forge::proxy::BranchAsk for PushAsks {
         };
         Some(if !waiting.is_empty() {
             format!(
-                "purlis: the ask Let this chat push it is waiting in the window for {}; push \
+                "purlis: {}the ask Let this chat push it is waiting in the window for {}; push \
                  again once the person has pressed Allow{}",
+                if !unanswered.is_empty() {
+                    format!(
+                        "nobody answered the earlier ask for {} within {} hours, so the person is \
+                         asked again. Now ",
+                        names(&unanswered),
+                        MOST_WAIT / (60 * 60)
+                    )
+                } else if lost.is_empty() {
+                    String::new()
+                } else {
+                    format!(
+                        "the earlier ask for {} was lost before anyone answered it, as this chat \
+                         ended or purlis stopped, so the person is asked again. Now ",
+                        names(&lost)
+                    )
+                },
                 names(&waiting),
                 if held_back {
                     ". No ask was raised for the other branches: asks are already waiting"

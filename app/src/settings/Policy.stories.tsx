@@ -10,11 +10,14 @@
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect } from "storybook/test";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import type { PolicyState } from "../bindings";
+import type { PolicyState, SettingsFile } from "../bindings";
 import { forgetPolicies } from "../projectPolicy";
 import { TWO_LINES, WATCH } from "../projectPolicy.fixture";
 import { expectFocusInSight, untilFocused } from "../stories.testkit";
-import { PolicyLogList, PolicyStanding, WouldHaveBlocked } from "./policy";
+import { SettingGroup } from "./components";
+import type { LiveSetting } from "./groups";
+import { PolicyLogList, PolicyStanding, WouldHaveBlocked, policyGroup } from "./policy";
+import { LiveRow } from "./SettingsTab";
 
 const PLANE = "/home/op/project";
 const IDS = { id: "policy", labelledBy: "policy-label", describedBy: "policy-help" };
@@ -96,5 +99,98 @@ export const ForeignKey: Story = {
       "Tab reaches Make a new key and accept",
     );
     expectFocusInSight();
+  },
+};
+
+/** The committed file, saying `[merge_lineage] reach = "any"` where `any` holds. */
+const settingsFile = (any: boolean): SettingsFile => ({
+  which: "shared",
+  file: "purlis.toml",
+  exists: true,
+  text: any ? '[merge_lineage]\nreach = "any"\n' : "",
+  refusals: [],
+  parsed: true,
+  fields: any
+    ? [
+        {
+          path: [{ key: "merge_lineage" }, { key: "reach" }],
+          value: { kind: "text", value: "any" },
+        },
+      ]
+    : [],
+});
+
+/** **Merges from further down** (#10505), as its page will draw it: its hiding is lifted here
+ *  alone, since no build draws the row until C2-03. */
+function MergeLineage() {
+  const setting = policyGroup(PLANE).settings.find(
+    (one) => one.id === "project.policy.merge_lineage",
+  );
+  return (
+    <div style={{ inlineSize: 720 }}>
+      <SettingGroup label="Policy">
+        <LiveRow setting={setting as LiveSetting} />
+      </SettingGroup>
+    </div>
+  );
+}
+
+/** A core whose project is at `state`, with the key in its file or not until it is written. */
+function mergeLineage(state: Partial<PolicyState>, any: boolean) {
+  let file = settingsFile(any);
+  mockIPC((cmd) => {
+    if (cmd === "project_policy_state") return { ...WATCH, merges_accepted: true, ...state };
+    if (cmd === "project_settings") return { shared: file, local: { ...file, which: "local" } };
+    if (cmd === "save_project_settings") {
+      file = settingsFile(file.fields.length === 0);
+      return { kind: "saved", file };
+    }
+    return null;
+  });
+}
+
+/** **Written, not saved**: Tab reaches the switch, and Space writes the key to the file. */
+export const MergeLineageWritten: Story = {
+  render: () => <MergeLineage />,
+  beforeEach: () => mergeLineage({ merge_lineage: "off" }, false),
+  play: async ({ canvas, userEvent }) => {
+    await canvas.findByText(/^A chat merges only its own requests/);
+    await userEvent.tab();
+    await untilFocused(() => canvas.getByRole("switch"), "Tab reaches the switch");
+    expectFocusInSight();
+    await userEvent.keyboard(" ");
+    await canvas.findByText("Written. It applies once the project is saved.");
+    await expect(canvas.getByRole("switch")).toBeChecked();
+  },
+};
+
+/** **Saved, not accepted**: it points at the Accept under it on the page. */
+export const MergeLineageWaiting: Story = {
+  render: () => <MergeLineage />,
+  beforeEach: () => mergeLineage({ merge_lineage: "waiting" }, true),
+  play: async ({ canvas }) => {
+    await canvas.findByText("Saved. Accept it below.");
+    await expect(canvas.getByRole("switch")).toBeChecked();
+  },
+};
+
+/** **On**, with nothing holding the merges it is for. */
+export const MergeLineageOn: Story = {
+  render: () => <MergeLineage />,
+  beforeEach: () => mergeLineage({ merge_lineage: "on" }, true),
+  play: async ({ canvas }) => {
+    await canvas.findByText("On.");
+    await expect(canvas.getByRole("switch")).toBeChecked();
+  },
+};
+
+/** **On, but held here**: an administrator's lock enforces `guards.merge`. */
+export const MergeLineageHeld: Story = {
+  render: () => <MergeLineage />,
+  beforeEach: () =>
+    mergeLineage({ merge_lineage: "on", merges_accepted: false, locked: ["guards.merge"] }, true),
+  play: async ({ canvas }) => {
+    await canvas.findByText(/^On, but merges are held here: an administrator's lock enforces/);
+    await expect(canvas.getByRole("switch")).toBeChecked();
   },
 };

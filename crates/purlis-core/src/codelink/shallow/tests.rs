@@ -22,6 +22,11 @@ fn git_fails(dir: &Path, args: &[&str]) -> bool {
 
 /// A commit in `dir` with `file` holding `text`, by a test's own identity, never signed.
 fn commit(dir: &Path, file: &str, text: &str) -> String {
+    commit_saying(dir, file, text, text)
+}
+
+/// [`commit`], its message `said`: a large `text` is more than one argument may hold.
+fn commit_saying(dir: &Path, file: &str, text: &str, said: &str) -> String {
     std::fs::write(dir.join(file), text).unwrap();
     git(dir, &["add", file]);
     git(
@@ -36,7 +41,7 @@ fn commit(dir: &Path, file: &str, text: &str) -> String {
             "commit",
             "-q",
             "-m",
-            text,
+            said,
         ],
     );
     git(dir, &["rev-parse", "HEAD"])
@@ -186,6 +191,237 @@ fn a_send_that_stands_on_what_the_runner_holds_is_not_cut() {
     .unwrap();
     assert_eq!(git(&runner, &["rev-parse", "fix"]), next);
     assert_eq!(git(&runner, &["rev-list", "--count", "fix"]), "2");
+}
+
+impl World {
+    /// The runner holds `fix` cut to its tip, whose files hold a large one, and the clone has a
+    /// branch `sibling` cut from `main`, beside it: what the runner holds, and the sibling's tip.
+    fn a_sibling_of_the_cut_tip(&self) -> (Vec<String>, String) {
+        git(&self.desktop, &["checkout", "-q", "main"]);
+        let mut seed: u64 = 10411;
+        let noise: String = (0..LARGE)
+            .map(|_| {
+                seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+                char::from(33 + ((seed >> 56) % 90) as u8)
+            })
+            .collect();
+        commit_saying(&self.desktop, "large.txt", &noise, "large");
+        git(&self.desktop, &["branch", "-q", "-f", "fix", "main"]);
+        git(&self.desktop, &["checkout", "-q", "fix"]);
+        commit(&self.desktop, "fix.txt", "fixed\n");
+        let (sent, into) = self.cut(&[], Cut::Tips);
+        let held = receive_cut(
+            &self.runner(),
+            sent_bundle(&sent, &into).as_deref(),
+            &sent.refs,
+            None,
+            &sent.shallow,
+        )
+        .unwrap();
+        git(&self.desktop, &["checkout", "-q", "-b", "sibling", "main"]);
+        let tip = commit(&self.desktop, "sibling.txt", "beside it\n");
+        (held.into_iter().map(|one| one.oid).collect(), tip)
+    }
+
+    /// The desktop's bundle of `branch`, cut beside `have`.
+    fn beside(&self, branch: &str, have: &[String]) -> (Sent, PathBuf) {
+        let scratch = self.scratch("beside");
+        let into = scratch.join("beside.bundle");
+        let cut = Cut::TipsBesideHeld;
+        let sent =
+            bundle_branch_cut(&self.desktop, None, branch, have, &into, &scratch, cut).unwrap();
+        (sent, into)
+    }
+}
+
+/// The bytes of the file every branch of [`World::a_sibling_of_the_cut_tip`] holds.
+const LARGE: usize = 1 << 20;
+
+/// #10411: a sibling of the branch a runner holds cut goes without the files they share, where a
+/// bundle that stands on their shared history is refused, and the runner has it whole.
+#[test]
+fn a_sibling_of_a_cut_tip_goes_without_the_files_the_runner_holds() {
+    let world = World::new();
+    let (have, tip) = world.a_sibling_of_the_cut_tip();
+    let runner = world.runner();
+    let scratch = world.scratch("plain");
+    let into = scratch.join("plain.bundle");
+    let plain = bundle_branch_cut(
+        &world.desktop,
+        None,
+        "sibling",
+        &have,
+        &into,
+        &scratch,
+        Cut::Tips,
+    )
+    .unwrap();
+    let refused = receive_cut(&runner, Some(&into), &plain.refs, None, &plain.shallow);
+    assert!(
+        matches!(refused, Err(Refused::MissingBase { .. })),
+        "it stands on history below the runner's cut: {refused:?}"
+    );
+
+    let (sent, into) = world.beside("sibling", &have);
+
+    assert_eq!(sent.shallow, std::slice::from_ref(&tip));
+    let bytes = std::fs::metadata(&into).unwrap().len();
+    assert!(bytes < 4096, "its difference alone goes: {bytes} bytes");
+    receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &sent.shallow,
+    )
+    .unwrap();
+    assert_eq!(git(&runner, &["rev-parse", "sibling"]), tip);
+    assert_eq!(git(&runner, &["show", "sibling:sibling.txt"]), "beside it");
+    git(&runner, &["fsck", "--strict"]);
+}
+
+/// #10411: a branch left behind the tip the runner holds cut is no commit the runner has, though
+/// here it is in that tip's history: it goes, cut beside it.
+#[test]
+fn a_branch_behind_a_cut_tip_goes_beside_it() {
+    let world = World::new();
+    let (have, _) = world.a_sibling_of_the_cut_tip();
+    let behind = git(&world.desktop, &["rev-parse", "main"]);
+
+    let (sent, into) = world.beside("main", &have);
+
+    assert_eq!(sent.shallow, std::slice::from_ref(&behind));
+    assert!(std::fs::metadata(&into).unwrap().len() < 4096);
+    let runner = world.runner();
+    receive_cut(
+        &runner,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &sent.shallow,
+    )
+    .unwrap();
+    assert_eq!(git(&runner, &["rev-parse", "main"]), behind);
+    git(&runner, &["fsck", "--strict"]);
+}
+
+/// #10411: a runner that does not hold what the send left out refuses it, and nothing moves.
+#[test]
+fn a_cut_beside_what_the_runner_lacks_is_refused_and_nothing_moves() {
+    let world = World::new();
+    let (have, tip) = world.a_sibling_of_the_cut_tip();
+    let (sent, into) = world.beside("sibling", &have);
+    let empty = repo_in(&world.project, "workspaces/app/empty").unwrap();
+
+    let refused = receive_cut(
+        &empty,
+        sent_bundle(&sent, &into).as_deref(),
+        &sent.refs,
+        None,
+        &sent.shallow,
+    );
+
+    assert!(matches!(refused, Err(Refused::Git(_))), "{refused:?}");
+    assert_eq!(git(&empty, &["for-each-ref"]), "");
+    assert!(!empty.join(".git/shallow").exists(), "no cut is left there");
+
+    // git leaves what the refused bundle carried there, the tip among it: the send made whole
+    // after it still lands.
+    let scratch = world.scratch("whole");
+    let into = scratch.join("whole.bundle");
+    let whole = bundle_branch_cut(
+        &world.desktop,
+        None,
+        "sibling",
+        &[],
+        &into,
+        &scratch,
+        Cut::Tips,
+    )
+    .unwrap();
+    receive_cut(&empty, Some(&into), &whole.refs, None, &whole.shallow).unwrap();
+    assert_eq!(git(&empty, &["rev-parse", "sibling"]), tip);
+    assert_eq!(git(&empty, &["rev-list", "--count", "sibling"]), "1");
+}
+
+impl World {
+    /// The runner refused `sibling` cut beside what it lacks, and git kept that tip there without
+    /// its parent: the runner's repository, and the tip.
+    fn a_tip_a_refused_send_left(&self) -> (PathBuf, String) {
+        let (have, tip) = self.a_sibling_of_the_cut_tip();
+        let (sent, into) = self.beside("sibling", &have);
+        let runner = repo_in(&self.project, "workspaces/app/refused").unwrap();
+        let bundle = sent_bundle(&sent, &into);
+        let refused = receive_cut(&runner, bundle.as_deref(), &sent.refs, None, &sent.shallow);
+        assert!(refused.is_err(), "{refused:?}");
+        git(&runner, &["cat-file", "-e", &tip]);
+        let parent = git(&self.desktop, &["rev-parse", "main"]);
+        assert!(git_fails(&runner, &["cat-file", "-e", &parent]));
+        (runner, tip)
+    }
+
+    /// `branch` sent to `runner` as a first send is, cut to its tip.
+    fn sends_cut(&self, branch: &str, runner: &Path) {
+        let scratch = self.scratch("again");
+        let into = scratch.join("again.bundle");
+        let sent = bundle_branch_cut(&self.desktop, None, branch, &[], &into, &scratch, Cut::Tips)
+            .unwrap();
+        receive_cut(runner, Some(&into), &sent.refs, None, &sent.shallow).unwrap();
+    }
+}
+
+/// #10463: a commit made on a tip a refused send left behind stays cut where it lands: the tip's
+/// own history is not there, so nothing joins the commit to it.
+#[test]
+fn a_cut_commit_on_a_tip_a_refused_send_left_stays_cut() {
+    let world = World::new();
+    let (runner, _) = world.a_tip_a_refused_send_left();
+    let next = commit(&world.desktop, "sibling.txt", "beside it again\n");
+
+    world.sends_cut("sibling", &runner);
+
+    assert_eq!(git(&runner, &["log", "--format=%H", "sibling"]), next);
+    git(&runner, &["fsck", "--strict"]);
+    // Sent once more, held by now: it is still not joined to what is not there.
+    world.sends_cut("sibling", &runner);
+    assert_eq!(git(&runner, &["log", "--format=%H", "sibling"]), next);
+}
+
+/// #10463: a forge ref is not set at such a commit either: the code is left to the link.
+#[cfg(unix)]
+#[test]
+fn a_forge_ref_is_never_set_at_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (runner, tip) = world.a_tip_a_refused_send_left();
+    let held = format!("{}{tip}", super::super::quarantine::HELD);
+    let upstream = Ref {
+        name: format!("{}upstream", super::super::quarantine::FORGE),
+        oid: tip,
+    };
+
+    let set = receive_forge(&runner, None, &[(upstream, held)], &[]).unwrap();
+
+    assert_eq!(set, []);
+    assert_eq!(git(&runner, &["for-each-ref"]), "");
+}
+
+/// #10463: no branch is moved onto a commit a refused send left behind without its history.
+#[test]
+fn a_branch_is_never_moved_onto_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (runner, tip) = world.a_tip_a_refused_send_left();
+    let named = Ref {
+        name: "refs/heads/sibling".into(),
+        oid: tip.clone(),
+    };
+
+    let refused = receive(&runner, None, std::slice::from_ref(&named), None);
+
+    assert!(
+        matches!(&refused, Err(Refused::MissingBase { oids, .. }) if *oids == [tip]),
+        "{refused:?}"
+    );
+    assert_eq!(git(&runner, &["for-each-ref"]), "");
 }
 
 #[test]
@@ -424,6 +660,74 @@ fn a_put_back_shallow_file_is_no_wider_open_than_git_makes_one() {
         .permissions()
         .mode();
     assert_eq!(mode & 0o7133, 0, "{mode:o}");
+}
+
+/// #10463: an update of the clone, which no take waits on, leaves the cut a take recorded for a
+/// commit it is still bringing: without it the branch's history would end in one that is missing.
+#[test]
+fn an_update_beside_a_take_leaves_the_cut_of_a_commit_still_on_its_way() {
+    let world = World::new();
+    let (sent, into) = world.cut(&[], Cut::Tips);
+    let runner = world.runner();
+    made(&runner).unwrap();
+    let recorded = super::record(&runner, &sent.shallow).unwrap();
+
+    uncut_what_is_held(&runner).unwrap();
+
+    let cut = std::fs::read_to_string(world.shallow_file()).unwrap();
+    assert_eq!(cut.trim(), world.tip());
+    let bundle = into.to_str().unwrap();
+    let fix = "refs/heads/fix:refs/heads/fix";
+    git(&runner, &["fetch", "-q", "--no-tags", bundle, fix]);
+    recorded.ended(&runner, true);
+    assert_eq!(git(&runner, &["log", "--format=%H", "fix"]), world.tip());
+    git(&runner, &["fsck", "--strict"]);
+}
+
+/// #10463: the desktop keeps no runner's branch at a commit it holds without its history, and
+/// keeps none of the others named with it.
+#[test]
+fn a_runners_branch_is_never_kept_at_a_commit_whose_history_is_not_there() {
+    let world = World::new();
+    let (here, tip) = world.a_tip_a_refused_send_left();
+    world.sends_cut("fix", &here);
+    let before = git(&here, &["for-each-ref"]);
+    let named = [("fix", world.tip()), ("sibling", tip.clone())].map(|(branch, oid)| Ref {
+        name: format!("refs/heads/{branch}"),
+        oid,
+    });
+
+    let refused = take_back(&here, "builds", None, &named);
+
+    assert!(
+        matches!(&refused, Err(Refused::NotAllowed(why)) if why.contains(&tip)),
+        "{refused:?}"
+    );
+    assert_eq!(git(&here, &["for-each-ref"]), before);
+}
+
+/// #10463: a runner's branch named at a file, a folder or a tag is kept nowhere, though all of it
+/// is there.
+#[test]
+fn a_runners_branch_is_never_kept_at_what_is_no_commit() {
+    let world = World::new();
+    let desktop = &world.desktop;
+    let identity = ["-c", "user.name=Test", "-c", "user.email=test"];
+    let tag = ["-c", "tag.gpgSign=false", "tag", "-a", "-m", "one", "v1"];
+    git(desktop, &[&identity[..], &tag[..]].concat());
+
+    for what in ["fix:fix.txt", "fix^{tree}", "v1"] {
+        let named = Ref {
+            name: "refs/heads/fix".into(),
+            oid: git(desktop, &["rev-parse", what]),
+        };
+        let refused = take_back(desktop, "builds", None, &[named]);
+        assert!(
+            matches!(refused, Err(Refused::NotAllowed(_))),
+            "{what}: {refused:?}"
+        );
+        assert_eq!(git(desktop, &["for-each-ref", "refs/remotes"]), "");
+    }
 }
 
 /// #9929: **the desktop's clone keeps its whole history** after it fetches back from a runner that

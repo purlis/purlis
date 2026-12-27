@@ -89,7 +89,18 @@ impl Machine {
         runner: &Pinned,
         installs: i32,
     ) -> Result<Option<Place>, Refused> {
-        let asset = self.asset(version, runner, installs, purlis_linux_sandbox::MIN_ABI, "");
+        self.moves_to_where(version, runner, installs, purlis_linux_sandbox::MIN_ABI)
+    }
+
+    /// The same, where the kernel's Landlock is `abi`.
+    fn moves_to_where(
+        &self,
+        version: &str,
+        runner: &Pinned,
+        installs: i32,
+        abi: i32,
+    ) -> Result<Option<Place>, Refused> {
+        let asset = self.asset(version, runner, installs, abi, "");
         let to = Release::Purlis {
             version,
             asset: &asset,
@@ -131,9 +142,9 @@ impl Machine {
              'bridge --pair --or-again') cat > /dev/null; \
              if [ -e \"$HOME/of-another\" ]; then echo 'paired with another desktop' >&2; exit 1; fi; \
              echo '{}';;\n\
-             '_landlock') echo {abi};;\n\
+             '_landlock') cat \"$HOME/abi\" 2>/dev/null || echo {abi};;\n\
              'bridge --forge-credential') cat > \"$HOME/asked\"; echo '[]';;\n\
-             'serve --install') mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
+             'serve --install'*) mkdir -p \"$units\"; : > \"$units/{unit}\"; echo '{says}'; \
              echo 'no user manager' >&2; exit {installs};;\n\
              'serve --remove') rm -f \"$units/{unit}\";;\nesac\n",
             self.far.path().display(),
@@ -180,8 +191,35 @@ fn a_machine_made_ready_runs_an_installed_paired_and_kept_host() {
     assert!(Path::new(&kept.binary).is_file(), "{}", kept.binary);
     assert_eq!(
         machine.said_to("purlis.log"),
-        "bridge --prune\n_landlock\nbridge --pair --or-again\nserve --install\n"
+        "bridge --prune\nbridge --place-plugin\n_landlock\nbridge --pair --or-again\n\
+         serve --install\n"
     );
+}
+
+/// Ruling 10 on #7180 (#10268): a machine on an older kernel is added all the same. Its host is
+/// told the version it was accepted at, and the pool keeps it, so it can say which rules are off.
+#[test]
+fn a_machine_on_an_older_kernel_is_added_and_its_host_told_its_landlock() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (abi, kept_at, told) in [
+        (1, Some(Landlock::told(1)), "serve --install --landlock 1\n"),
+        (5, Some(Landlock::told(5)), "serve --install --landlock 5\n"),
+        (6, None, "serve --install\n"),
+        (8, None, "serve --install\n"),
+    ] {
+        let machine = Machine::new();
+        machine
+            .adding_where(&runner, 0, abi, "")
+            .prepare(&a_desktop())
+            .unwrap();
+        let (_, kept) = runners::host_runner_for(machine.config.path(), "box")
+            .unwrap()
+            .unwrap();
+        assert_eq!(kept.landlock, kept_at, "version {abi}");
+        let said = machine.said_to("purlis.log");
+        assert!(said.ends_with(told), "version {abi}: {said}");
+    }
 }
 
 #[test]
@@ -231,12 +269,7 @@ fn a_machine_whose_chats_would_end_at_a_sign_out_or_never_start_adds_no_pool() {
             "serve --remove\n",
         ),
         // Refused before a service is placed, so none is taken back.
-        (
-            purlis_linux_sandbox::MIN_ABI - 1,
-            "",
-            "Linux 6.12",
-            "_landlock\n",
-        ),
+        (0, "", "doesn't have Landlock", "_landlock\n"),
     ] {
         let machine = Machine::new();
         let why = machine
@@ -365,6 +398,33 @@ fn a_chat_is_reached_through_the_bridge_over_ssh_held_to_the_pinned_key() {
     assert_eq!((to.check)(), Ok(()));
 }
 
+/// #10265: another way to the machine is tried before it is kept, to the runner the pool pins.
+#[test]
+fn another_way_to_the_machine_is_linked_through_with_nothing_kept() {
+    crate::unsteered!();
+    let machine = Machine::new();
+    let (desktop, runner) = (a_desktop(), a_desktop_named("01JB0RUNNER0000000000000000"));
+    machine.adding(&runner, 0).prepare(&desktop).unwrap();
+    let config = machine.config.path();
+    let was = runners::host_pools(config).unwrap();
+    let route = Route::parse("ssh://ada@10.0.0.7").unwrap();
+    let moved = was[0].reached_by(route, a_host_key()).unwrap();
+    let driver = machine.through(OnSshHost::of(machine.here(), "box").reached_as(moved));
+    let place = driver.start(&a_new_chat(&desktop)).unwrap().place;
+    let to = driver
+        .attach(&place, Asleep::Leave, &desktop.device)
+        .unwrap();
+    assert_eq!(to.pinned, runner);
+    assert!(
+        to.args.iter().any(|arg| arg.contains("10.0.0.7")),
+        "{:?}",
+        to.args
+    );
+    assert!(!to.args.iter().any(|arg| arg.contains("build-box")));
+    assert_eq!((to.check)(), Ok(()));
+    assert_eq!(runners::host_pools(config).unwrap(), was);
+}
+
 #[test]
 fn a_link_to_a_pool_removed_since_is_refused_before_ssh_is_run() {
     crate::unsteered!();
@@ -433,6 +493,141 @@ fn an_update_moves_new_chats_and_leaves_the_old_version_to_its_own() {
     assert_eq!(listed, [after, before], "a stop reaches both");
     let said = machine.said_to("purlis.log");
     assert!(!said.contains("--remove"), "nothing was stopped: {said}");
+}
+
+/// #10268: an update reads the kernel again, so its host is told what the machine has now, and the
+/// pool says that.
+#[test]
+fn an_update_tells_its_host_the_landlock_the_machine_has_by_then() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (added_at, by_then, kept_at, told) in [
+        (
+            3,
+            3,
+            Some(Landlock::told(3)),
+            "serve --install --landlock 3\n",
+        ),
+        (3, 6, None, "serve --install\n"),
+        (
+            6,
+            5,
+            Some(Landlock::told(5)),
+            "serve --install --landlock 5\n",
+        ),
+    ] {
+        let machine = Machine::new();
+        machine
+            .adding_where(&runner, 0, added_at, "")
+            .prepare(&a_desktop())
+            .unwrap();
+        machine
+            .moves_to_where(NEWER, &runner, 0, by_then)
+            .unwrap()
+            .expect("it moved");
+        let kept = runners::host_runners(machine.config.path())
+            .unwrap()
+            .remove(0);
+        assert_eq!(kept.version, NEWER);
+        assert_eq!(kept.landlock, kept_at, "from {added_at} to {by_then}");
+        let said = machine.said_to("purlis.log");
+        assert!(said.ends_with(told), "from {added_at} to {by_then}: {said}");
+    }
+}
+
+/// #10424: a machine's kernel is updated by restarting it, which its links do not outlive. So the
+/// link made after it reads the kernel again, and the pool stops saying the rules it has are off.
+#[test]
+fn a_link_made_after_its_kernel_was_updated_has_the_pool_say_the_rules_it_has_now() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    for (added_at, by_then, now) in [
+        ("3", "6", 6),
+        ("3", "8", 6),
+        ("3", "5", 5),
+        // Its host was told 5 and starts no chat below it, so what the pool says stays.
+        ("5", "3", 5),
+        ("3", "0", 3),
+        ("3", "what", 3),
+    ] {
+        let told = added_at.parse().unwrap();
+        let kept_at = Some(Landlock {
+            told,
+            now: Some(now),
+        });
+        let machine = Machine::new();
+        machine
+            .adding_where(&runner, 0, told, "")
+            .prepare(&a_desktop())
+            .unwrap();
+        std::fs::write(machine.far.path().join("abi"), by_then).unwrap();
+        let place = machine.kept().list().unwrap()[0].place.clone();
+        let to = machine
+            .kept()
+            .attach(&place, Asleep::Leave, &a_desktop().device)
+            .unwrap();
+        let asked = |log: String| log.matches("_landlock").count();
+        assert_eq!((to.check)(), Ok(()), "whatever its kernel is");
+        // Beside the link, which never waits for it.
+        for _ in 0..400 {
+            let kept = runners::host_runners(machine.config.path()).unwrap();
+            if asked(machine.said_to("purlis.log")) == 2 && kept[0].landlock == kept_at {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        assert_eq!(asked(machine.said_to("purlis.log")), 2, "it was read again");
+        // Read again here, so that what is kept is what a whole reading comes to.
+        let _ = machine.kept().reads_its_kernel_again();
+        let kept = runners::host_runners(machine.config.path()).unwrap();
+        assert_eq!(kept[0].landlock, kept_at, "from {added_at} to {by_then}");
+    }
+}
+
+/// Its host was told 3 and takes it still, so the pool may never go on saying that every rule is on.
+#[test]
+fn a_machine_that_starts_its_older_kernel_again_has_the_pool_say_its_rules_are_off_again() {
+    crate::unsteered!();
+    let runner = a_desktop_named("01JB0RUNNER0000000000000000");
+    let machine = Machine::new();
+    machine
+        .adding_where(&runner, 0, 3, "")
+        .prepare(&a_desktop())
+        .unwrap();
+    let off = |abi: &str| {
+        std::fs::write(machine.far.path().join("abi"), abi).unwrap();
+        machine.kept().reads_its_kernel_again().unwrap();
+        runners::host_runners(machine.config.path()).unwrap()[0].rules_off()
+    };
+    let at_first = off("3").expect("rules are off");
+    assert_eq!(off("6"), None);
+    assert_eq!(off("3"), Some(at_first.clone()));
+    assert_ne!(off("5"), Some(at_first.clone()));
+    assert_eq!(off("3"), Some(at_first));
+
+    // A look that fails says nothing of the kernel there now, so the last one is not gone on with.
+    assert_eq!(off("6"), None);
+    std::fs::write(machine.far.path().join("abi"), "what").unwrap();
+    assert!(machine.kept().reads_its_kernel_again().is_err());
+    let kept = runners::host_runners(machine.config.path()).unwrap();
+    let said = kept[0].rules_off().expect("nothing says they are on");
+    assert!(said.contains("could not read"), "{said}");
+    assert_eq!(off("6"), None, "read again at the next link");
+}
+
+#[test]
+fn a_machine_whose_kernel_has_every_rule_is_not_asked_again_as_it_is_linked() {
+    crate::unsteered!();
+    let (machine, _) = Machine::added();
+    let place = machine.kept().list().unwrap()[0].place.clone();
+    let to = machine
+        .kept()
+        .attach(&place, Asleep::Leave, &a_desktop().device)
+        .unwrap();
+    let before = machine.said_to("purlis.log");
+    assert_eq!((to.check)(), Ok(()));
+    machine.kept().reads_its_kernel_again().unwrap();
+    assert_eq!(machine.said_to("purlis.log"), before);
 }
 
 #[test]

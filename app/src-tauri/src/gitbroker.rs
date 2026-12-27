@@ -330,8 +330,10 @@ pub fn answer(held: &Held, ask: &GitAsk) -> Answer {
     // whose token, and the person's gh or glab login is never used for it. A chat with no route
     // gets no push or update from the app: that is said, never a silent fall back to the login.
     #[cfg(feature = "forge-wiring")]
+    let session = crate::forgeroute::ChatSession::new(held.root(), ask.chat);
+    #[cfg(feature = "forge-wiring")]
     let (isolation, through_route) =
-        match route_for(&ask.work, crate::forgeroute::git_route(ask.chat), &|| {
+        match route_for(&ask.work, crate::forgeroute::git_route(&session), &|| {
             crate::forgeaccounts::config_root()
                 .ok()
                 .map(|config_root| purlis_core::forgelock::no_route_in(held.root(), &config_root))

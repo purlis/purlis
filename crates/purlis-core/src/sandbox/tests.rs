@@ -750,6 +750,22 @@ fn every_harness_denies_a_chat_reading_or_writing_the_requests_in_a_merge_queue(
     every_harness_denies_reading_and_writing(crate::mergequeued::root);
 }
 
+/// #10390: what the app remembers of the values it read masks what a phone is shown. Held from
+/// every chat, reading and writing, in every harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_what_the_masks_remember() {
+    every_harness_denies_reading_and_writing(crate::secrets::seen::root);
+}
+
+/// #10507: after a restart, the kept push asks are what the person's Allow is honoured for. A chat
+/// that wrote the list could make up an ask, or take its own Keep blocked off it; one that read it
+/// would learn what other chats asked for. Held from every chat, reading and writing, in every
+/// harness, on both systems.
+#[test]
+fn every_harness_denies_a_chat_reading_or_writing_the_push_asks() {
+    every_harness_denies_reading_and_writing(crate::pushasks::root);
+}
+
 /// #9505 (#9512's review): a note of what a start wrote is what lets a change go with its
 /// branch. A chat that wrote one could have a person's change deleted; one that read them would
 /// learn which changes are a start's. Held from every chat, reading and writing, on both systems.
@@ -2192,6 +2208,10 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             Homes::charter_data(&machine(Os::Linux))
                 .expect("a data home")
                 .join(crate::browserlogins::DIR),
+            // The host's event log, with its lock and its args key.
+            Homes::charter_data(&machine(Os::Linux))
+                .expect("a data home")
+                .join(crate::eventlog::EVENTS),
             // The session host's socket folder (#1997), where the host itself takes it.
             crate::hostsocket::socket_for(None)
                 .parent()
@@ -2535,6 +2555,13 @@ fn each_preset_has_the_name_settings_shows_it_by() {
         titles,
         ["AI providers", "Code hosting", "Package registries"]
     );
+}
+
+/// mise fetches Node there (the steward's ruling of 2026-12-27, #10543).
+#[test]
+fn package_registries_reach_the_host_node_is_downloaded_from() {
+    assert!(hosts_of(&[Preset::Toolchains], None).contains(&"nodejs.org".to_owned()));
+    assert!(!hosts_of(&[Preset::Forge], None).contains(&"nodejs.org".to_owned()));
 }
 
 #[test]
@@ -3420,6 +3447,185 @@ fn a_git_folders_glab_settings_and_older_remote_definitions_are_denied_to_every_
             crate::sandboxblock::is_planted(Path::new(path)),
             "{path} is later code"
         );
+    }
+}
+
+/// The names themselves, written out here a second time, so that one taken out of [`MISE_CONFIGS`]
+/// is seen: every other test reads that list.
+#[test]
+fn no_name_mise_reads_its_config_under_is_left_out() {
+    for name in [
+        ".tool-versions",
+        "mise.toml",
+        "mise.*.toml",
+        ".mise.toml",
+        ".mise.*.toml",
+        ".mise",
+        "mise",
+        "mise/config.toml",
+        "mise/config.*.toml",
+        "mise/conf.d",
+        "mise/miserc.toml",
+        "mise/tasks",
+        "mise-tasks",
+        ".mise-tasks",
+        ".config/mise",
+        ".config/mise.toml",
+        ".config/mise.*.toml",
+        ".config/miserc.toml",
+        "miserc.toml",
+        ".miserc.toml",
+        ".miserc.*.toml",
+        ".rtx.toml",
+        ".rtx.*.toml",
+    ] {
+        assert!(MISE_CONFIGS.contains(&name), "{name} is not in the list");
+    }
+}
+
+/// A chat of a narrow persona must not write the tool config a wider persona's plain `node` reads
+/// (the steward's ruling of 2026-12-26, #10270): each is held as `.envrc` is, at any depth.
+#[test]
+fn the_files_that_declare_a_projects_tools_are_later_code() {
+    let named = |config: &str| format!("web/{}", config.replace('*', "production"));
+    for config in MISE_CONFIGS {
+        assert!(
+            PLANTED
+                .iter()
+                .any(|planted| planted.path == config && planted.reach == Reach::AndBelow),
+            "{config} is not held"
+        );
+        let path = named(config);
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(&path)),
+            "{path}"
+        );
+        // A package may ship one, and it is held in a `node_modules` all the same: mise reads each
+        // it finds going up from there.
+        let path = format!("/p/web/node_modules/x/{path}");
+        // But a folder only called `mise` is no proof that no chat writes in it.
+        assert_eq!(
+            crate::sandboxblock::is_held_by_name(StdPath::new("/p"), StdPath::new(&path), true),
+            config != MISE_FOLDER,
+            "{path}"
+        );
+        // As the wrap holds it: its rules are the kernel's, whatever case a name is in.
+        let rules = seatbelt::planted_rules_but(StdPath::new("/p"), &[], true).expect("rules");
+        let profile = purlis_linux_sandbox::profile::Profile::parse(&format!(
+            "(version 1)\n(allow default)\n{}\n",
+            rules.join("\n")
+        ))
+        .expect("the Linux wrap reads it");
+        let makes = |path: &str| {
+            profile.allows(&purlis_linux_sandbox::profile::Op::File {
+                what: purlis_linux_sandbox::profile::FileOp::Create,
+                path: StdPath::new(path),
+                kind: purlis_linux_sandbox::profile::Kind::Regular,
+            })
+        };
+        assert!(!makes(&path), "{path}");
+        assert!(makes("/p/web/node_modules/x/.vscode/tasks.json"));
+        assert!(makes("/p/web/node_modules/x/mise.md"));
+    }
+    for path in ["web/mise.toml", "web/.config/mise/conf.d/node.toml"] {
+        assert!(
+            crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+    for path in [
+        "docs/mise.md",
+        "promise.toml",
+        // mise's own folders, and purlis's for what it installs, are no project's `mise/`.
+        "/d/cache-homes/k/mise/full/wide/data/x",
+        "/nonexistent-home/.local/share/mise/installs/node/24/bin/node",
+        "/nonexistent-home/.local/state/mise/tracked-configs/x",
+        "/nonexistent-home/.cache/mise/node/versions",
+        "/Users/op/Library/Caches/mise/node/versions",
+    ] {
+        assert!(
+            !crate::sandboxblock::is_planted(StdPath::new(path)),
+            "{path}"
+        );
+    }
+}
+
+/// #10543: each name mise's documentation lists, written out as a file or folder a chat would make,
+/// is refused to a wrapped chat in its project, whether it is written there or moved into place.
+/// Files that only pick another tool's version stay a chat's to write.
+#[test]
+fn a_chat_neither_writes_nor_moves_into_place_a_name_mise_reads() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..mac_with(&[])
+        };
+        for harness in [Harness::Opencode, Harness::Codex] {
+            let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+            let profile = Profile::parse(&text).expect("the wrap reads it");
+            // A move into place is judged as making the entry it is moved to.
+            let makes = |path: &str, kind: Kind| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &StdPath::new(PROJECT).join("web").join(path),
+                    kind,
+                })
+            };
+            for file in [
+                ".tool-versions",
+                "mise.toml",
+                "mise.local.toml",
+                "mise.production.toml",
+                ".mise.toml",
+                ".mise.local.toml",
+                ".mise.production.toml",
+                "mise/config.toml",
+                "mise/conf.d/node.toml",
+                "mise/tasks/build",
+                "mise-tasks/build",
+                ".mise-tasks/build",
+                ".config/mise-tasks/build",
+                ".mise/config.toml",
+                ".mise/conf.d/node.toml",
+                ".mise/tasks/build",
+                ".config/mise.toml",
+                ".config/mise/mise.toml",
+                ".config/mise/config.toml",
+                ".config/mise/conf.d/node.toml",
+                ".config/miserc.toml",
+                ".miserc.toml",
+                // Filled under another name, a folder would bring these to `.config`.
+                "aside/mise.toml",
+                "aside/miserc.toml",
+                "aside/mise/config.toml",
+            ] {
+                assert!(!makes(file, Kind::Regular), "{os:?} {harness:?}: {file}");
+            }
+            for folder in [
+                "mise",
+                ".mise",
+                "mise-tasks",
+                ".mise-tasks",
+                ".config/mise",
+                "aside/mise",
+            ] {
+                assert!(
+                    !makes(folder, Kind::Directory),
+                    "{os:?} {harness:?}: {folder}"
+                );
+            }
+            for free in [
+                ".nvmrc",
+                ".node-version",
+                ".python-version",
+                "docs/mise.md",
+                "mise-notes/a.toml",
+            ] {
+                assert!(makes(free, Kind::Regular), "{os:?} {harness:?}: {free}");
+            }
+            assert!(makes(".config", Kind::Directory), "{os:?} {harness:?}");
+        }
     }
 }
 
@@ -5948,6 +6154,8 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
         (".envrc", Kind::Regular),
         (".git", Kind::Directory),
         (".git/config", Kind::Regular),
+        // #10344: held by the folder it is in, but not where nothing is held.
+        (".claude/skills/s/node_modules/p/a.js", Kind::Regular),
     ];
     for harness in [Harness::Opencode, Harness::Codex] {
         let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
@@ -5978,7 +6186,7 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             home.join("cargo/registry"),
             home.join("cargo/registry/cache"),
             home.join("cargo/registry/src-beside"),
-            home.join("npm"),
+            home.join("pip"),
             home.join("pnpm-store"),
         ] {
             assert!(
@@ -6001,6 +6209,204 @@ fn cargo_unpacks_what_a_crate_ships_and_a_project_folder_still_refuses_it() {
             }
         }
     }
+}
+
+/// #10344: an npm package may ship a `.vscode` as a crate may, and npm writes it twice: in its
+/// cache's temp folder and in `node_modules`. So a chat purlis wraps on Linux writes the names
+/// there, and nowhere else in its project. What git runs from stays held in `node_modules`, and a
+/// `node_modules` made inside a held folder frees nothing in that folder.
+#[test]
+fn npm_unpacks_what_a_package_ships_and_the_project_s_own_names_stay_held() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let home = cache_home(&machine, StdPath::new(PROJECT));
+    let project = StdPath::new(PROJECT);
+    let branch = project.join("workspaces/w/.worktrees/repo/branch");
+    let shipped = [
+        (".vscode", Kind::Directory),
+        (".vscode/settings.json", Kind::Regular),
+        (".idea/workspace.xml", Kind::Regular),
+        (".envrc", Kind::Regular),
+        (".husky/pre-commit", Kind::Regular),
+        (".claude/settings.local.json", Kind::Regular),
+    ];
+    let of_git = [
+        (".git", Kind::Directory),
+        (".git/config", Kind::Regular),
+        (".git/hooks/pre-commit", Kind::Regular),
+        (".git/modules/m/config", Kind::Regular),
+    ];
+    let packages = [
+        project.join("node_modules/p"),
+        branch.join("app/node_modules/@scope/p"),
+        branch.join("app/node_modules/p/node_modules/q"),
+        branch.join("node_modules/.pnpm/p@1.0.0/node_modules/p"),
+        StdPathBuf::from("/Users/op/project-tmp/a/node_modules/p"),
+        home.join("yarn/v6/npm-p-1.0.0/node_modules/p"),
+    ];
+    let cached = [
+        home.join("npm/_cacache/tmp/sFCooM"),
+        home.join("npm/_npx/0123456789abcdef/node_modules/p"),
+    ];
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let text = wrap_profile(&under_presets(harness, &[Preset::Toolchains], &machine));
+        let profile = Profile::parse(&text).expect("the Linux wrap reads it");
+        let makes = |path: &StdPath, kind: Kind| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path,
+                kind,
+            })
+        };
+        for folder in packages.iter().chain(&cached) {
+            for (name, kind) in shipped {
+                let path = folder.join(name);
+                assert!(makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for (name, kind) in of_git {
+            for folder in &packages {
+                let path = folder.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+        }
+        for held in [
+            project.to_path_buf(),
+            branch.clone(),
+            branch.join("app"),
+            branch.join("node_modules_old/p"),
+            branch.join("my-node_modules/p"),
+            StdPathBuf::from("/Users/op/project-tmp"),
+            home.join("yarn"),
+        ] {
+            assert!(
+                makes(&held.join("notes.txt"), Kind::Regular),
+                "{harness:?}: {} is not written at all",
+                held.display()
+            );
+            for (name, kind) in shipped.into_iter().chain(of_git) {
+                let path = held.join(name);
+                assert!(!makes(&path, kind), "{harness:?}: {}", path.display());
+            }
+            for package in packages.iter().chain(&cached) {
+                let to = held.join("a-folder");
+                assert!(
+                    !profile.may_move(package, &to) && !profile.may_move(&to, package),
+                    "{harness:?}: a folder moves between {} and {}",
+                    package.display(),
+                    to.display()
+                );
+            }
+        }
+        // Held by the folder it is in, whatever is made below that one.
+        for held in [
+            ".vscode/node_modules/p/tasks.json",
+            ".vscode/node_modules",
+            ".claude/skills/node_modules/p/SKILL.md",
+            ".husky/node_modules/p/pre-commit",
+            ".git/hooks/node_modules/p/pre-commit",
+        ] {
+            let path = branch.join(held);
+            assert!(!makes(&path, Kind::Regular), "{harness:?}: {held}");
+        }
+        // npm puts an old package aside beside the new one, and moves a cached one into place.
+        for (from, to) in [
+            (
+                branch.join("app/node_modules/p"),
+                branch.join("app/node_modules/.p-a1B2c3"),
+            ),
+            (
+                home.join("npm/_cacache/tmp/0a1b2c"),
+                home.join("npm/_cacache/content-v2/sha512/00/11/22"),
+            ),
+        ] {
+            assert!(profile.may_move(&from, &to), "{harness:?}: {from:?}");
+        }
+    }
+}
+
+/// #10344: at the full sandbox too, another project that lies below a `node_modules` the chat writes
+/// is no package in it: its own names stay held, whichever harness the chat runs.
+#[test]
+fn another_project_below_a_node_modules_a_chat_writes_keeps_its_own_names() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let machine = Machine {
+        os: Os::Linux,
+        ..mac_with(&[])
+    };
+    let project = StdPath::new(PROJECT);
+    let other = project.join("node_modules/other");
+    for harness in [Harness::Opencode, Harness::Codex] {
+        let mut applied = under_presets(harness, &[Preset::Toolchains], &machine);
+        applied
+            .form
+            .hold_projects(vec![project.to_path_buf(), other.clone()]);
+        let profile = Profile::parse(&wrap_profile(&applied)).expect("the Linux wrap reads it");
+        let makes = |path: StdPathBuf| {
+            profile.allows(&Op::File {
+                what: FileOp::Create,
+                path: &path,
+                kind: Kind::Regular,
+            })
+        };
+        assert!(makes(other.join("src/main.rs")), "{harness:?}");
+        assert!(!makes(other.join(".vscode/tasks.json")), "{harness:?}");
+        let package = project.join("node_modules/p");
+        assert!(makes(package.join(".vscode/tasks.json")), "{harness:?}");
+        assert!(
+            !profile.may_move(&package, &other.join("app")),
+            "{harness:?}"
+        );
+    }
+}
+
+/// #10344: a chat granted many folders still gets a profile it can be started with. Freeing the names
+/// a package ships makes the profile no longer than holding them everywhere does: said again for
+/// each held name, it took a real chat's profile past what a start may hand over.
+#[test]
+fn freeing_what_packages_ship_makes_a_chats_profile_no_longer() {
+    let sized = |packages| {
+        let own = seatbelt::Own {
+            roots: (0..24)
+                .map(|n| StdPathBuf::from(format!("/nonexistent-home/op/granted/{n}")))
+                .collect(),
+            packages,
+            ..Default::default()
+        };
+        let (cwd, tmp) = (StdPath::new(PROJECT), StdPath::new("/scratch"));
+        seatbelt::profile(&[], &own, cwd, tmp, &[], None).map(|text| text.len())
+    };
+    let held = sized(false).expect("it fits with the names held everywhere");
+    let written = sized(true);
+    assert!(
+        written.is_ok_and(|size| size <= held),
+        "{held} bytes with the names held everywhere: {written:?}"
+    );
+}
+
+/// #10344: Seatbelt cannot keep a folder from being moved out whole, so on macOS the names stay
+/// held in a `node_modules` as everywhere else.
+#[test]
+fn on_macos_the_names_stay_held_in_node_modules() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let text = wrap_profile(&under_presets(
+        Harness::Codex,
+        &[Preset::Toolchains],
+        &mac_with(&[]),
+    ));
+    let profile = Profile::parse(&text).expect("it reads");
+    let makes = |below: &str| {
+        profile.allows(&Op::File {
+            what: FileOp::Create,
+            path: &StdPath::new(PROJECT).join(below),
+            kind: Kind::Regular,
+        })
+    };
+    assert!(makes("node_modules/p/index.js"));
+    assert!(!makes("node_modules/p/.vscode/settings.json"));
 }
 
 #[test]

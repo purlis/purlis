@@ -5,9 +5,7 @@ Amends [ADR 0135](../0135-a-client-reads-a-snapshot-follows-changes-and-acts-onc
 #10351. The operator ruled on 2026-12-24 that a follow frame is designed to replace reading a
 conversation again and again, and that a phone keeps what it last showed in memory only (#10366
 waits). The frames, their bytes and the tests are in [`docs/phone-follow.md`](../../phone-follow.md).
-Nothing here changes code.
-
-**Client protocol 1.9 and session protocol 1.128 are placeholders**, not yet claimed.
+It is client protocol 1.8 and session protocol 1.127.
 
 - **A client follows one chat's conversation at a time** (`FollowChat`), in the run it saw. The home
   sends the newest page, then each entry that is new or changed, whole, put in place by its id.
@@ -33,8 +31,8 @@ Nothing here changes code.
 - **A message's entry names its action by the action's own id.** `EntryKind::Sent.act`, a number no home
   has sent, is retired and its name is not used again.
 - **The read by page stays** for as long as major 1 does: for earlier pages, for older clients and
-  homes, and where the home refuses to follow. A home before 1.9 is never sent `FollowChat`, and a
-  client before 1.9 is sent nothing new.
+  homes, and where the home refuses to follow. A home before 1.8 is never sent `FollowChat`, and a
+  client before 1.8 is sent nothing new.
 - **The home records that a phone followed a chat, and when**, as it does for a watched screen
   (ADR 0136 §6), and nothing of what it was sent.
 

@@ -17,8 +17,14 @@ const isReset = (bytes: Uint8Array) =>
  */
 export type Write = (bytes: Uint8Array, parsed?: () => void) => void;
 
+/** The largest piece taken for the echo of a key, in bytes: a character, or the input line a
+ *  harness draws again around it. Anything larger is output like any other. */
+export const ECHO_AT_MOST = 1024;
+
 /** A pane's output, gathered until the next frame. */
 export interface FrameWrites {
+  /** A key went to the program: the next piece may be its echo. */
+  typed(): void;
   /** Bytes the view sent, and what to call once they are in the terminal's grid. */
   add(bytes: Uint8Array, parsed?: () => void): void;
   /** Drops what is gathered and asks for no more frames: the pane is gone. */
@@ -32,6 +38,13 @@ export interface FrameWrites {
  * terminal as one write, in the order it came. What a chunk's `parsed` waits for is still told,
  * once the write that carries it has been parsed, so a benchmark's text-reached-the-grid timing
  * is unchanged (`bench.paneSent`). A {@link RESET} drops the text gathered before it (#4810).
+ *
+ * **The echo of a key does not wait for the frame.** xterm parses the first write after a key at
+ * once and asks for the frame that draws it then, so an echo written inside a frame is drawn only
+ * in the one after: every key waited a frame more than it had to, and a whole gap more where
+ * frames come late. So the first piece after a key ({@link FrameWrites.typed}) is written as it
+ * comes, when nothing is gathered ahead of it and it is no larger than {@link ECHO_AT_MOST}. Only
+ * that one piece: a stream typed into is still one write per frame.
  */
 export function writePerFrame(
   write: Write,
@@ -40,6 +53,7 @@ export function writePerFrame(
   let chunks: Uint8Array[] = [];
   let parsed: (() => void)[] = [];
   let cancel: (() => void) | undefined;
+  let echoDue = false;
 
   const flush = () => {
     cancel = undefined;
@@ -51,7 +65,16 @@ export function writePerFrame(
   };
 
   return {
+    typed() {
+      echoDue = true;
+    },
     add(bytes, then) {
+      const echo = echoDue;
+      echoDue = false;
+      if (echo && chunks.length === 0 && bytes.length <= ECHO_AT_MOST && !isReset(bytes)) {
+        write(bytes, then);
+        return;
+      }
       // A reset starts the view over from a fresh screen, so what is gathered ahead of it is
       // never drawn: while frames stop (a hidden window) that would be a backlog written in
       // one go on return. Its waiters stay, told with the reset's write, so every piece is

@@ -16,6 +16,7 @@ import { useEffect, useId, useRef, type ReactNode } from "react";
 import { CircleAlert, CircleArrowUp, CircleCheck, Clock, Loader2 } from "lucide-react";
 import { CardButton } from "../ui/card/CardButton";
 import { PageTabs, type PageTab } from "../ui/tabs/PageTabs";
+import type { PoolTabId } from "../pools";
 
 /** How a pool's line in the list is marked, beside its words. */
 export type PoolTone = "ok" | "wait" | "bad" | "run" | "news";
@@ -31,8 +32,7 @@ const MARKS: Record<PoolTone, ReactNode> = {
   news: <CircleArrowUp size={16} />,
 };
 
-/** A pool's tabs. Older runners is there only while it has some to say of. */
-export type PoolTabId = "overview" | "settings" | "profiles" | "older";
+export type { PoolTabId };
 
 /** **The pools beside the one shown.** */
 export function PoolsBeside({ list, children }: { list: ReactNode; children: ReactNode }) {
@@ -78,7 +78,6 @@ export function PoolInList({
 export function PoolDetail({
   name,
   where,
-  actions,
   standing,
   tabs,
   tab,
@@ -89,8 +88,6 @@ export function PoolDetail({
 }: {
   name: string;
   where: string;
-  /** Its setup's button, at the end of its name's line. */
-  actions?: ReactNode;
   /** The Notices of the whole pool, over its tabs. */
   standing?: ReactNode;
   tabs: readonly (PageTab & { id: PoolTabId })[];
@@ -121,7 +118,6 @@ export function PoolDetail({
           </h3>
           <p className="ui-text-secondary">{where}</p>
         </div>
-        {actions}
       </header>
       {standing}
       <PageTabs

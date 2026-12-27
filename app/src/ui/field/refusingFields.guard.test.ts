@@ -40,17 +40,22 @@ const REFUSING: Record<string, { grounds: string[]; where: string }> = {
   "poolsetup/ClusterSteps.tsx": {
     grounds: ["surface.base"],
     where:
-      "InstallStep: the operator's image under Options, refused unless by its digest, on the Pool setup tab's page, the window's own ground",
+      "InstallStep: the operator's image under Options, refused unless by its digest, in a new pool's setup in Settings, the window's own ground",
   },
   "poolsetup/PoolStep.tsx": {
     grounds: ["surface.base"],
     where:
-      "PoolStep: a new pool's name, and each limit under Options, on the Pool setup tab's page, the window's own ground",
+      "PoolStep: a new pool's name, and each limit under Options, in a new pool's setup in Settings, the window's own ground",
   },
   "RaiseLimit.tsx": {
     grounds: ["surface.raised"],
     where:
       "RaiseLimit: a limit's new value, on its own ground, in the Start a chat dialog, under a move's line, in Add a pool, a sign-in's strip and a profile's row on a pool",
+  },
+  "settings/PoolKept.tsx": {
+    grounds: ["surface.raised"],
+    where:
+      "SavedField, PoolCluster and PoolConnection: a pool's price, browsers, kubeconfig and machine, in its Settings under Settings › Pools, a view tab's page (.pane.view) (#10265)",
   },
   "settings/notifications.tsx": {
     grounds: ["surface.base"],

@@ -125,9 +125,10 @@ amending the same record do not conflict (`tools/adr-amendments.mjs` holds it).
 
 ## Checks
 
-Run what CI runs before pushing (commands in `docs/development.md`). Clippy runs with
-`-D warnings`. Tests describe behaviour in their names. A test is only trusted once it has been
-seen to fail for the right reason.
+Run what CI runs before pushing (commands in `docs/development.md`); for the app, run
+`npm run check` in `app/` before you push. Clippy runs with `-D warnings`. Tests describe
+behaviour in their names. A test is only trusted once it has been seen to fail for the right
+reason.
 
 Two that have each cost a red `main`:
 
@@ -178,9 +179,9 @@ is told, is `tools/mutants-report.py notice`, tested in `tools/mutants-report.te
 
 ### Issue tracker
 
-GitHub Issues on `purlis/purlis`, through `gh`. See `docs/agents/issue-tracker.md`. Every issue gets
-a milestone when it is filed, unless it is filed with `needs-triage` (triage sets one) or labelled
-`bot-maintained`; that file says which milestone.
+GitHub Issues on `purlis/purlis`, through `gh`. See `docs/agents/issue-tracker.md`. Every open
+issue has a milestone, one with `needs-triage` and one a workflow writes included; that file says
+which milestone.
 
 ### Triage labels
 

@@ -2154,3 +2154,22 @@ fn one_projects_read_here_line_spends_no_other_projects_chats() {
     assert_eq!(read_here_also(other.path(), 3, now).as_deref(), Some(""));
     assert_eq!(read_here_also(one.path(), 3, now), None);
 }
+
+/// #10395: what purlis could not remove from a project's read-here folder is the person's to, so the log
+/// says how many, where, and which names are chats'.
+#[cfg(unix)]
+#[test]
+fn what_could_not_be_removed_from_the_read_here_folder_is_said_with_where_it_is() {
+    let project = std::path::Path::new("/data/read-here/697f8e155389dc0f");
+    assert_eq!(
+        super::no_chats_line(project, 3, 0),
+        "this project's read-here folder held 3 things that are no chat's folder; purlis removes them"
+    );
+    assert_eq!(
+        super::no_chats_line(project, 3, 2),
+        "this project's read-here folder held 3 things that are no chat's folder; purlis could not \
+         remove 2 of them, which may be locked or have an access list that denies it. No chat waits on \
+         them. To remove them, unlock what is in /data/read-here/697f8e155389dc0f and is not named as \
+         39 digits, a dot and 32 more characters, and delete it"
+    );
+}

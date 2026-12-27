@@ -4,7 +4,6 @@
 import { useEffect, useState } from "react";
 import { useRefusalFocus } from "./refusalFocus";
 import {
-  commands,
   type ClusterPoolKey,
   type PoolAdding,
   type PoolLimitOffer,
@@ -18,10 +17,9 @@ import {
   keyNotConfirmed,
   choosePoolKind,
   doneWithTheAddedPool,
-  goOnWithPoolSetupOf,
   readClusterContexts,
   readReleaseImage,
-  startANewPoolSetup,
+  setUpANewPool,
   stopAddingAPool,
   usePools,
   type PoolKind,
@@ -59,37 +57,19 @@ import { Dialog } from "./ui/dialog/Dialog";
  * Drawn wherever the window is, while the palette's row or the Pools group asked for it
  * ({@link AddDockerPoolHost}).
  *
- * **A pool is added in Pool setup** (#4484, #4492, spec #4469): with a project in front, asking
- * for a Docker pool or a cluster pool opens its Pool setup tab instead of this form, which stays
- * only for a window with no project to hold the tab.
+ * **A pool is added by its guided setup, in Settings › Pools** (#4484, #4492, #10265): with a
+ * project in front, asking for a Docker pool or a cluster pool opens it there instead of this form,
+ * which stays only for a window with no project, whose personas and workspaces the setup reads.
  */
-export function AddDockerPoolHost({
-  plane,
-  onPoolSetup,
-}: {
-  plane?: string;
-  /** Opens Pool setup in project `plane`: where a Docker pool is added. */
-  onPoolSetup?: (plane: string) => void;
-}) {
+export function AddDockerPoolHost({ plane }: { plane?: string }) {
   const pools = usePools();
-  const toPoolSetup = pools.adding && plane !== undefined && onPoolSetup !== undefined;
-  // Add starts a new pool's setup, and a pool's Open setup its own (#6256), before the tab shows.
-  // A cluster's setup is Pool setup's too (#4492): its kind is kept once the new setup has
-  // started, so the tab opens on it.
-  const setupOf = pools.setupOf;
+  const toPoolSetup = pools.adding && plane !== undefined;
   const kind = pools.kind;
   useEffect(() => {
     if (!toPoolSetup) return;
     stopAddingAPool();
-    void (async () => {
-      if (setupOf !== undefined) await goOnWithPoolSetupOf(setupOf);
-      else {
-        await startANewPoolSetup();
-        if (kind === "cluster") await commands.poolSetupChooseCluster(null, null);
-      }
-      onPoolSetup(plane);
-    })();
-  }, [toPoolSetup, onPoolSetup, plane, setupOf, kind]);
+    void setUpANewPool(plane, kind);
+  }, [toPoolSetup, plane, kind]);
   // What was typed is kept while the dialog is open, across a change of Kind, and no longer.
   useEffect(() => {
     if (!pools.adding) drafts.clear();
@@ -583,7 +563,7 @@ function AddClusterPool({ kinds }: { kinds: boolean }) {
       />
       <SettingRow
         label="Kubeconfig"
-        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, add the pool again."
+        help="The kubeconfig your kubectl signs in to the cluster with. Empty is kubectl's own. The pool keeps its own copy of the context, taken when it is added; to pick up a changed kubeconfig, save it again in the pool's settings."
         control={(ids) => (
           <Field
             kind="text"

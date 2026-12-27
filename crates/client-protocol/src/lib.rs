@@ -46,8 +46,16 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// ([`FromClient::Watch`], [`FromHome::Screen`]), and its history read a page at a time
 /// ([`Reads::History`]). 1.7 (#9914): a chat started on its first message in a project that says it
 /// takes a start ([`Doing::StartChat`], [`ProjectShown::starts`]), and on a chat an action started
-/// that action's id ([`ChatShown::action`]).
-pub const VERSION: (u16, u16) = (1, 7);
+/// that action's id ([`ChatShown::action`]). 1.8 (#10351): a chat's conversation followed, one at a
+/// time, from a cursor ([`FromClient::FollowChat`], [`FromHome::Conversation`]), with the time of
+/// each entry in milliseconds and the id of the action that sent a message
+/// ([`EntryShown::at_ms`], [`EntryKind::Sent::action`]); a word that an action is kept, before what
+/// it came to ([`FromHome::Taken`]); and a word that a value was learned, so what a client keeps of
+/// its conversations goes ([`Moved::ForgetConversations`]). 1.10 (ADR 0136 as amended
+/// 2026-12-26): what the home holds of this phone's approval key ([`Approves`]), a new key given
+/// to it and a key said to be gone ([`Doing::UseApprovalKey`], [`Doing::ApprovalKeyGone`]), and a
+/// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]).
+pub const VERSION: (u16, u16) = (1, 10);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -71,6 +79,14 @@ pub const SCREEN: (u16, u16) = (1, 6);
 /// the action and refuses it.
 pub const STARTS: (u16, u16) = (1, 7);
 
+/// The version whose home sends what moves in the conversation a client follows (#10351). A home
+/// before it cannot read that frame at all and ends the link, so a client never sends it one.
+pub const FOLLOWS: (u16, u16) = (1, 8);
+
+/// The version whose home takes a new approval key from a paired phone, and says what it holds of
+/// one (ADR 0136 as amended 2026-12-26). A home before it refuses the actions.
+pub const APPROVAL_KEYS: (u16, u16) = (1, 10);
+
 /// The most rows of a screen a client is sent.
 pub const MOST_SCREEN_ROWS: usize = 200;
 
@@ -86,8 +102,11 @@ pub const MOST_HISTORY_PAGE: usize = 50;
 /// How many rows of a screen's history can be read, the newest.
 pub const MOST_HISTORY: usize = 200;
 
-/// The most entries a page of a conversation holds.
+/// The most entries a page of a conversation holds, and one batch of what moved in it.
 pub const MOST_PAGE_ENTRIES: usize = 50;
+
+/// The most bytes of text a page of a conversation holds, and one batch of what moved in it.
+pub const MOST_PAGE_BYTES: usize = 64 * 1024;
 
 /// The most bytes a client's frame is: an action's words and its names. A longer one ends the
 /// link.
@@ -114,6 +133,91 @@ pub enum FromClient {
     Watch { id: u64, chat: String, run: String },
     /// Watch the screen watched as `id` no longer (1.6). Nothing where it is watched no more.
     Unwatch { id: u64 },
+    /// **Follow the conversation of the chat `chat`, in the run `run`** (1.8): from the cursor
+    /// `since` where the home can go on from it, and else from its newest page. Always answered, if
+    /// only by nothing having moved, and then each time something does
+    /// ([`FromHome::Conversation`]), until the client unfollows it, the run ends or the link does. A
+    /// second one replaces the first. It is no read, and takes none of a client's.
+    FollowChat {
+        id: u64,
+        chat: String,
+        run: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        since: Option<ChatCursor>,
+    },
+    /// Follow the conversation followed as `id` no longer (1.8). Nothing where it is followed no
+    /// more.
+    UnfollowChat { id: u64 },
+}
+
+/// **How far a client has followed one conversation** (1.8): the epoch it read in, a random id the
+/// home makes, and how many changes had been made. A client keeps it as it came and compares its
+/// epoch and its count with another's of the same chat, and with nothing else.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ChatCursor {
+    pub epoch: String,
+    pub count: u64,
+}
+
+/// **What a client that follows a conversation is told** (1.8, ADR 0135). Its `Debug` says how many
+/// entries there are, and never what is in them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Followed {
+    /// **Start again**: the client lets go of all it holds of the conversation and holds this, its
+    /// newest page. `earlier` and `from_start` are a read's ([`ReadShown::Conversation`]).
+    Start {
+        cursor: ChatCursor,
+        #[serde(default, deserialize_with = "entries_known")]
+        entries: Vec<EntryShown>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+        #[serde(default)]
+        from_start: bool,
+    },
+    /// **All that moved after the client's cursor**, each entry whole and as it is now, put in place
+    /// by its id. None where nothing did.
+    Moved {
+        cursor: ChatCursor,
+        #[serde(default, deserialize_with = "entries_known")]
+        entries: Vec<EntryShown>,
+    },
+    /// Not sent: purlis could not be sure every secret in it is masked. The client lets go of all it
+    /// holds. The follow goes on, and a [`Self::Start`] may come.
+    OpenOnYourComputer {},
+    /// The home cannot send it now, and why. The follow is over. What the client holds stays, and is
+    /// no longer kept up to date.
+    Refused { why: String },
+    /// The chat, or the run named, is there no more. The follow is over, and all it said came before
+    /// this.
+    Gone {},
+}
+
+impl std::fmt::Debug for Followed {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Start {
+                cursor,
+                entries,
+                earlier,
+                from_start,
+            } => f
+                .debug_struct("Start")
+                .field("cursor", cursor)
+                .field("entries", &entries.len())
+                .field("earlier", earlier)
+                .field("from_start", from_start)
+                .finish(),
+            Self::Moved { cursor, entries } => f
+                .debug_struct("Moved")
+                .field("cursor", cursor)
+                .field("entries", &entries.len())
+                .finish(),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::Refused { why } => f.debug_struct("Refused").field("why", why).finish(),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
 }
 
 /// **What a client reads of a chat** (1.2, #9913): of the chat it names, in the run it saw, and
@@ -202,6 +306,10 @@ pub enum ReadShown {
         /// ones go.
         #[serde(default)]
         from_start: bool,
+        /// Where the conversation stood as the page was taken (1.8), so a client that follows it
+        /// knows a page of an epoch that is over, and which copy of an entry is the newer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<ChatCursor>,
     },
     /// A page of the terminal's history (1.6): at most [`MOST_HISTORY_PAGE`] rows, oldest first,
     /// of its newest [`MOST_HISTORY`], masked together with the screen under them. A full-screen
@@ -228,11 +336,13 @@ impl std::fmt::Debug for ReadShown {
                 entries,
                 earlier,
                 from_start,
+                cursor,
             } => f
                 .debug_struct("Conversation")
                 .field("entries", entries)
                 .field("earlier", earlier)
                 .field("from_start", from_start)
+                .field("cursor", cursor)
                 .finish(),
             Self::History { rows, earlier } => f
                 .debug_struct("History")
@@ -331,19 +441,42 @@ pub struct EntryShown {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<u32>,
     pub kind: EntryKind,
+    /// [`Self::at`] in milliseconds (1.8). A frame's own time less this is how long the home took
+    /// to send it ([`FromHome::Conversation`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
+impl EntryShown {
+    /// This entry as a client of `minor` is sent it: one before 1.8 is sent no time in milliseconds
+    /// and no action's id.
+    pub fn known_at(mut self, minor: u16) -> Self {
+        if minor < FOLLOWS.1 {
+            self.at_ms = None;
+            if let EntryKind::Sent { action, .. } = &mut self.kind {
+                *action = None;
+            }
+        }
+        self
+    }
 }
 
 /// What an entry is, each text masked.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EntryKind {
-    /// A message sent to the chat, by the action `act` where a phone's action sent it.
+    /// A message sent to the chat.
     Sent {
         text: String,
         by: SentBy,
+        /// Retired (1.8): no home has sent it, and its name is not used again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         act: Option<u64>,
         state: Delivery,
+        /// The id of the phone's action that sent it ([`Act::action`], 1.8), so the phone knows its
+        /// own message without comparing words. None where no phone's action did.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
     },
     /// What the person prompted the chat with, wherever they did: at the computer, today.
     Asked { text: String },
@@ -483,6 +616,18 @@ pub enum FromHome {
         at: u64,
         screen: Box<ScreenShown>,
     },
+    /// **What the client is told of the conversation followed as `id`** (1.8), at `at_ms` in the
+    /// home's time, in milliseconds. One batch at a time: the next is made once the link has taken
+    /// this one, from the conversation as it is then.
+    Conversation {
+        id: u64,
+        at_ms: u64,
+        shown: Box<Followed>,
+    },
+    /// **The action sent as `id` is on the home's disk** (1.8), so it is not done twice, whatever
+    /// becomes of the link or the home. What it came to is told as before ([`Self::Acted`]). Not
+    /// said of an action refused before it is kept.
+    Taken { id: u64 },
 }
 
 impl FromHome {
@@ -515,6 +660,9 @@ impl FromHome {
                     Outcome::Changed { ask } => Outcome::Changed {
                         ask: ask.map(|ask| Box::new(ask.known_at(minor))),
                     },
+                    Outcome::NoApprovalKey { why, .. } if minor < APPROVAL_KEYS.1 => {
+                        Outcome::Refused { why }
+                    }
                     outcome => outcome,
                 };
                 Self::Acted {
@@ -541,8 +689,32 @@ impl FromHome {
                     read: Box::new(Reading::OpenOnYourComputer {}),
                 }
             }
+            Self::ReadAnswer { id, read } if minor < FOLLOWS.1 => Self::ReadAnswer {
+                id,
+                read: Box::new(match *read {
+                    Reading::Shown(ReadShown::Conversation {
+                        entries,
+                        earlier,
+                        from_start,
+                        cursor: _,
+                    }) => Reading::Shown(ReadShown::Conversation {
+                        entries: entries
+                            .into_iter()
+                            .map(|entry| entry.known_at(minor))
+                            .collect(),
+                        earlier,
+                        from_start,
+                        cursor: None,
+                    }),
+                    read => read,
+                }),
+            },
             Self::Screen { .. } if minor < SCREEN.1 => return None,
-            frame @ (Self::ReadAnswer { .. } | Self::Screen { .. }) => frame,
+            Self::Conversation { .. } | Self::Taken { .. } if minor < FOLLOWS.1 => return None,
+            frame @ (Self::ReadAnswer { .. }
+            | Self::Screen { .. }
+            | Self::Conversation { .. }
+            | Self::Taken { .. }) => frame,
         })
     }
 }
@@ -575,13 +747,61 @@ pub struct Snapshot {
     /// read one. Never the names the home is found by on a network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_name: Option<String>,
+    /// What this phone, and no other, approves with (1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<Approves>,
+}
+
+/// **What the home holds of one phone's keys for approvals** (1.10, ADR 0136 as amended
+/// 2026-12-26). It tells each phone of itself alone. A key is named by its hash
+/// ([`signed::key_name`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approves {
+    pub with: ApprovesWith,
+    /// The new key that waits for the person's press at the computer. It signs nothing yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
+}
+
+/// What the home takes a phone's signature by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovesWith {
+    /// The approval key `key`, which works only with the phone's Face ID or Touch ID.
+    ApprovalKey { key: String },
+    /// The key it was paired with before there were approval keys, until `until` in the home's
+    /// time.
+    OldKey { until: u64 },
+    /// Nothing: the phone is reading only.
+    Nothing {},
+}
+
+/// Which unlock an approval key takes, as its phone says. It picks words and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unlock {
+    Face,
+    Touch,
+}
+
+impl Unlock {
+    /// The word it is written and signed by.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Face => "face",
+            Self::Touch => "touch",
+        }
+    }
 }
 
 impl Snapshot {
     /// This snapshot as a client of `minor` is sent it: one before 1.3 knows no seen or snoozed
-    /// marks, one before 1.4 nothing of what the Chats tab needs, and one before 1.7 nothing of a
-    /// start.
+    /// marks, one before 1.4 nothing of what the Chats tab needs, one before 1.7 nothing of a
+    /// start, and one before 1.10 nothing of approval keys.
     pub fn known_at(mut self, minor: u16) -> Self {
+        if minor < APPROVAL_KEYS.1 {
+            self.approves = None;
+        }
         self.marks = std::mem::take(&mut self.marks).known_at(minor);
         if minor < CHATS.1 {
             self.projects = Vec::new();
@@ -904,6 +1124,13 @@ pub enum Moved {
     Marks(Marks),
     /// The projects are now these (1.4).
     Projects(Vec<ProjectShown>),
+    /// **The home learned a value to mask** (1.8): every conversation it sent before may show it, so
+    /// a client lets go of each it holds but the one it follows, which is started again. A snapshot
+    /// in place of changes means the same.
+    ForgetConversations {},
+    /// What this phone approves with is now this (1.10): said once as it begins to follow, and
+    /// each time it changes. It moves no revision, since each phone is told only of itself.
+    Approves(Approves),
 }
 
 impl Moved {
@@ -912,6 +1139,8 @@ impl Moved {
         match self {
             Self::Finished(_) | Self::FinishedGone { .. } | Self::Marks(_) => minor >= READS.1,
             Self::Projects(_) => minor >= CHATS.1,
+            Self::ForgetConversations {} => minor >= FOLLOWS.1,
+            Self::Approves(_) => minor >= APPROVAL_KEYS.1,
             _ => true,
         }
     }
@@ -1003,6 +1232,19 @@ pub enum Doing {
     },
     /// Take this phone, and no other, out of the home's paired phones.
     RemoveThisPhone {},
+    /// **Use `key` for this phone's approvals from now on** (1.10), once the person presses for it
+    /// at the computer: its public half, compressed SEC1 in lowercase hex. The action is signed by
+    /// the key the home holds now, and `proof` is the new key's own signature over
+    /// [`signed::approval_key_bytes`], in lowercase hex of its DER form. Done means that the home
+    /// holds the key and waits for the press.
+    UseApprovalKey {
+        key: String,
+        unlock: Unlock,
+        proof: String,
+    },
+    /// **The key named `key` is gone from this phone** (1.10, [`signed::key_name`]): the home
+    /// forgets it. It only takes power away, so it needs no signature.
+    ApprovalKeyGone { key: String },
 }
 
 /// How an item is marked.
@@ -1026,6 +1268,8 @@ impl Doing {
             Self::StartChat { .. } => "start_chat",
             Self::Mark { .. } => "mark",
             Self::RemoveThisPhone {} => "remove_this_phone",
+            Self::UseApprovalKey { .. } => "use_approval_key",
+            Self::ApprovalKeyGone { .. } => "approval_key_gone",
         }
     }
 
@@ -1037,7 +1281,11 @@ impl Doing {
                 Some(chat)
             }
             Self::Mark { item, .. } => Some(item),
-            Self::Start { .. } | Self::StartChat { .. } | Self::RemoveThisPhone {} => None,
+            Self::Start { .. }
+            | Self::StartChat { .. }
+            | Self::RemoveThisPhone {}
+            | Self::UseApprovalKey { .. }
+            | Self::ApprovalKeyGone { .. } => None,
         }
     }
 
@@ -1052,8 +1300,9 @@ impl Doing {
             | Self::StartAgain { .. }
             | Self::Start { .. }
             | Self::StartChat { .. }
-            | Self::RemoveThisPhone {} => true,
-            Self::Stop { .. } | Self::Mark { .. } => false,
+            | Self::RemoveThisPhone {}
+            | Self::UseApprovalKey { .. } => true,
+            Self::Stop { .. } | Self::Mark { .. } | Self::ApprovalKeyGone { .. } => false,
         }
     }
 }
@@ -1105,6 +1354,21 @@ pub enum Outcome {
     Refused { why: String },
     /// The home stopped while doing it: look before doing it again.
     NotKnown {},
+    /// The home has no key it may take this phone's signature by, and why (1.10). A client before
+    /// it is told [`Self::Refused`].
+    NoApprovalKey { is: KeyIs, why: String },
+}
+
+/// What is wrong with the key a phone's action needs (1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyIs {
+    /// The home holds none for this phone.
+    Missing,
+    /// It signed with a key the home no longer takes, as another took its place.
+    Retired,
+    /// The old key's last day is over.
+    PastItsDay,
 }
 
 impl Outcome {
@@ -1116,7 +1380,8 @@ impl Outcome {
             | Self::Changed { .. }
             | Self::Gone {}
             | Self::TooOld {}
-            | Self::Refused { .. } => Class::NothingDone,
+            | Self::Refused { .. }
+            | Self::NoApprovalKey { .. } => Class::NothingDone,
         }
     }
 }

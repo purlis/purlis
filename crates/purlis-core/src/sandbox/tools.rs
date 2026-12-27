@@ -165,7 +165,7 @@ pub const MOST_VALUES: usize = 16;
 pub const MOST_NAME: usize = 64;
 
 /// How a tool's value is handed to its program.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Handed {
     /// A private temporary file, its path in the variable (`secret exec --file`).
     File,
@@ -193,7 +193,7 @@ impl Handed {
 
 /// **One value a tool is handed**: the variable its program reads, how it is handed, and the key
 /// of the tool's vault it comes from.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Value {
     pub var: String,
     pub handed: Handed,
@@ -213,7 +213,7 @@ impl Value {
 
 /// **One tool of a persona's**: its name, the program it runs, the vault its values come from,
 /// and each value with the variable it is handed in.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tool {
     /// What a chat runs it by, and its shim's name: the program's own name, unless
     /// [`Self::program`] names another (#6966).
@@ -1597,7 +1597,7 @@ thread_local! {
 
 /// The folders a sandboxed chat may write wherever it runs: the temporary folders, as written
 /// and as the kernel names them.
-fn temp_folders() -> Vec<PathBuf> {
+pub(super) fn temp_folders() -> Vec<PathBuf> {
     #[cfg(test)]
     if let Some(temps) = TEMPS_HERE.with(|temps| temps.borrow().clone()) {
         return temps;
@@ -1609,6 +1609,7 @@ fn temp_folders() -> Vec<PathBuf> {
         PathBuf::from("/var/folders"),
     ]
     .into_iter()
+    .chain(super::chattmp::Place::beyond_the_systems())
     .collect();
     let real: Vec<PathBuf> = out.iter().map(|dir| super::real(dir)).collect();
     out.extend(real);
@@ -1628,7 +1629,7 @@ fn inside_any(path: &Path, writable: &[PathBuf]) -> bool {
 
 /// A tool and the absolute program its shim runs: none (an empty path) for a browser login,
 /// which runs no program (#2016).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Ready {
     pub tool: Tool,
     pub program: PathBuf,
@@ -1788,7 +1789,7 @@ fn refusals_folder(
 }
 
 /// The image this runner was told it runs ([`POOL_IMAGE_VAR`]).
-fn pool_image() -> Option<String> {
+pub(super) fn pool_image() -> Option<String> {
     crate::envvar::var(POOL_IMAGE_VAR).filter(|image| !image.is_empty())
 }
 

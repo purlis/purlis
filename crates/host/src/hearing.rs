@@ -43,12 +43,33 @@ pub trait Hear: Send + Sync + 'static {
         hand_on: HandOn,
     ) -> Result<Option<Arc<dyn Channel>>, String>;
 
+    /// **Each of `left`, of the project at `path`, the last host left running and this one is about
+    /// to take back** (#10269): told before the project's channel is opened, which then hears
+    /// each from its first line, with the token it was given and from the process it is. A
+    /// hearer that hears no hooks ignores it. One that is not taken back after all is forgotten
+    /// ([`Channel::forget`]).
+    fn left_running(&self, _path: &Path, _left: &[RunsOn<'_>]) {}
+
     /// **Who holds the machine's build slots, and who waits** (#9561): every build the pool its
     /// channels share holds or keeps waiting, each named by the project its channel was opened
     /// for. None where this host keeps no build slots.
     fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
         None
     }
+}
+
+/// **A chat that runs on from the last host** (#10269).
+#[derive(Debug, Clone, Copy)]
+pub struct RunsOn<'a> {
+    /// As the last host started it.
+    pub started: &'a crate::Started,
+    /// The run it is in now.
+    pub run: Option<&'a str>,
+    /// Its hook token, where it was given one.
+    pub token: Option<&'a str>,
+    /// The folder it works in.
+    pub folder: Option<&'a Path>,
+    pub process: u32,
 }
 
 /// **How a chat starts in a branch folder this host made for it** (#9608, #9923): what its
@@ -76,6 +97,10 @@ pub trait Channel: Send + Sync + 'static {
     /// Where chat `number`'s hooks report, and a fresh token for it, replacing any it had: what
     /// its start is composed with.
     fn report_to(&self, number: u32) -> Result<Reporting, String>;
+    /// The run chat `number` is in now, where this channel knows: a `/clear` begins another.
+    fn run_of(&self, _number: u32) -> Option<String> {
+        None
+    }
     /// Chat `number`'s program is process `pid`: its lines are read from it, and from what runs
     /// inside it, and from nothing else.
     fn bind(&self, number: u32, pid: u32);
@@ -83,6 +108,29 @@ pub trait Channel: Send + Sync + 'static {
     fn ended(&self, number: u32, pid: u32);
     /// Chat `number` is closed: a line for it is not read from now on.
     fn forget(&self, number: u32);
+    /// **Chat `number`, said to run on from the last host ([`Hear::left_running`]), did not**
+    /// (#10269): it ended with that host. A line for it is not read from now on, and what it
+    /// recorded of its turns stays, as it does for any chat that ended and was not closed.
+    fn did_not_run_on(&self, _number: u32) {}
+    /// **A chat that did not run on ([`Self::did_not_run_on`]) is closed** (#10514): what it
+    /// recorded of its turns goes with it, as at [`Self::forget`]. `chat` is its id, and `folder`
+    /// where it worked, which this channel was never told or has forgotten.
+    fn closed_after_its_host(&self, _number: u32, _chat: &str, _folder: &Path) {}
+    /// Whether chat `number` has said that its session is over for good, in the run it is in:
+    /// asked as its program ends, before [`Self::ended`], where its exit code is lost (#10514).
+    fn session_is_over(&self, _number: u32) -> bool {
+        false
+    }
+    /// **What the binary holds of chat `number` that the next host's needs** to run its secrets'
+    /// tools as this one does (#10464): the host keeps it with the rest of the chat, in memory
+    /// alone, reads nothing in it, and hands it to [`Self::takes_back`]. None where it holds none.
+    fn to_keep(&self, _number: u32) -> Option<serde_json::Value> {
+        None
+    }
+    /// **Chat `number` is this host's now** (#10464), its confinement standing again: `kept` is
+    /// what [`Self::to_keep`] answered the last host, and `live` reads that confinement as it is.
+    /// One whose `kept` cannot be used whole is held as if there were none.
+    fn takes_back(&self, _number: u32, _kept: &serde_json::Value, _live: Option<crate::ReachOf>) {}
     /// **A chat starts in a branch folder this host made for it** (#9608, #9923): its commits
     /// and its branch folder's updates are made here, not asked of the window. A channel that
     /// makes none ignores it.

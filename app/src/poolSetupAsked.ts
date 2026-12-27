@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * **Open Pool setup from its ready entry** (#4496): Needs you's row asks the window to open the
- * project's Pool setup tab, where the setup goes on. Asked by an event the window hears, as the
- * other rows that open a tab are.
+ * **Open Pool setup from its ready entry** (#4496): Needs you's row asks the window to go on with
+ * the setup, in Settings › Pools over the project (#10265). Asked by an event the window hears, as
+ * the rows that open a tab are.
  */
 export const OPEN_POOL_SETUP_ASK = "purlis-open-pool-setup";
 

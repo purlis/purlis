@@ -6,6 +6,7 @@
 
 use std::time::Duration;
 
+use purlis_core::dispatched::InPrompt;
 use purlis_core::dispatched::turns::{Delivery, Kind, Page, SentBy, TaskEnded};
 use purlis_core::hookwire::{Output, TurnOutput};
 use purlis_session_protocol::asks::AskOutcome;
@@ -70,7 +71,7 @@ fn from_the_phone(text: &str, state: Delivery) -> Kind {
     Kind::Sent {
         text: text.to_owned(),
         by: SentBy::Phone,
-        act: None,
+        action: None,
         state,
     }
 }
@@ -174,7 +175,7 @@ fn a_message_from_a_phone_waits_and_is_delivered_once_the_chat_s_hook_reads_it()
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until(&held, chat, |kept| {
             kept == [from_the_phone("go on", Delivery::Waiting)]
         });
@@ -211,11 +212,11 @@ fn a_message_taken_back_never_reads_as_delivered_though_a_later_one_is_read() {
     let held = planes.held(&id).expect("held");
     rests(&held, chat);
 
-    let (first, sent) = crate::turnfeed::from_a_phone(&held, chat, "first".to_owned());
+    let (first, sent) = crate::turnfeed::from_a_phone(&held, chat, "first".to_owned(), None);
     // Taken back from the hook, with the record still to let go of it.
     let came_to = held.tasks().ledger().phone_message_taken_back(chat, first);
     assert_eq!(came_to, PhoneMessage::TakenBack);
-    crate::turnfeed::from_a_phone(&held, chat, "second".to_owned());
+    crate::turnfeed::from_a_phone(&held, chat, "second".to_owned(), None);
     let read = crate::turnfeed::read_from_person(&held, chat);
     assert_eq!(read.len(), 1, "the hook is handed the second alone");
     assert_eq!(
@@ -242,7 +243,7 @@ fn a_message_from_a_phone_the_chat_never_took_is_not_kept_as_sent() {
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until(&held, chat, |kept| !kept.is_empty());
         until_typed(&held, chat);
         crate::dispatched::line_not_taken(&held, chat);
@@ -265,6 +266,645 @@ fn until_typed(held: &Held, chat: u32) {
     }
 }
 
+/// The person sends chat `chat` a message from their phone, and its next turn's hook reads it:
+/// what the phone is told. `meanwhile` is what happens once the message is kept.
+fn sent_from_a_phone_and_read(held: &Held, chat: u32, meanwhile: impl FnOnce()) -> AskOutcome {
+    std::thread::scope(|scope| {
+        let sending =
+            scope.spawn(|| crate::dispatched::from_a_phone(held, chat, "go on".to_owned(), None));
+        until(held, chat, |kept| !kept.is_empty());
+        meanwhile();
+        until_typed(held, chat);
+        reports_event(held, chat, Event::UserPromptSubmit);
+        crate::turnfeed::read_from_person(held, chat);
+        sending.join().expect("answered")
+    })
+}
+
+/// Why a message from a phone to chat `chat` is refused, which is said at once: well before a
+/// message the chat could still take is given up on.
+fn refused_at_once(held: &Held, chat: u32) -> String {
+    let began = std::time::Instant::now();
+    let came_to = crate::dispatched::from_a_phone(held, chat, "go on".to_owned(), None);
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("nothing can hand it over: {came_to:?}");
+    };
+    assert!(
+        began.elapsed() < Duration::from_secs(5),
+        "said after {:?}: {why}",
+        began.elapsed()
+    );
+    assert_eq!(kept(held, chat), [], "nothing is kept as waiting");
+    why
+}
+
+#[test]
+fn a_message_from_a_phone_reaches_a_chat_whose_prompt_the_person_typed_in_and_emptied() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    for keys in [&b"hi"[..], b"\x7f", b"\x7f"] {
+        held.operator_input(chat, keys).expect("typed");
+    }
+
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_at_once_where_the_prompt_holds_words_not_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, b"half a thought").expect("typed");
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(why, WORDS_NOT_SENT);
+    assert_eq!(
+        host.typed(chat),
+        [b"half a thought".to_vec()],
+        "no line is typed after them"
+    );
+}
+
+/// What a phone is told of a chat whose prompt holds words not sent.
+const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so nothing was sent. \
+                              Open the chat there and press Enter to send them or Backspace to \
+                              delete them, then send it again";
+
+/// What a phone is told of a chat whose prompt is not known to be empty.
+const NOT_KNOWN_TO_BE_EMPTY: &str = "purlis can't tell whether this chat's prompt is empty on \
+                                     your computer, so nothing was sent. Open the chat there, \
+                                     finish what is open there and send it a message, then send \
+                                     yours again. If it is still refused, send one more there \
+                                     once the chat has been at rest for a minute";
+
+/// A line the person sends that may be a command of the harness's own, and begin no turn.
+const COMMAND_LINE: &[u8] = b"/a-command\r";
+
+/// What a phone is told of a chat a relaunched window reattached to.
+const NOT_KNOWN_SINCE_A_RESTART: &str = "after a restart purlis does not know what is typed in \
+                                         this chat on your computer, so nothing was sent. Open \
+                                         the chat there and send it a message, then send yours \
+                                         again";
+
+#[test]
+fn a_message_from_a_phone_is_refused_where_words_typed_during_the_last_turn_are_not_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"half a thought").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert!(
+        !held.tasks().ledger().keyed(chat),
+        "the turn's end puts the keys behind it"
+    );
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(why, WORDS_NOT_SENT);
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
+}
+
+#[test]
+fn words_typed_during_a_turn_that_wrote_a_session_record_still_hold_a_phone_s_message_back() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"half a thought").expect("typed");
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::Words);
+
+    crate::smartclose::saved(
+        &held,
+        &purlis_core::hookwire::SessionSaved {
+            chat,
+            session_saved: plane.root.join("sessions").join("record.md"),
+        },
+    );
+    reports_event(&held, chat, Event::Stop);
+
+    assert_eq!(
+        held.closing().left_in_prompt(chat),
+        InPrompt::Words,
+        "a record saved sends no words"
+    );
+    assert_eq!(refused_at_once(&held, chat), WORDS_NOT_SENT);
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
+}
+
+/// The person types `keys` in a chat at rest and presses Cancel on its smart close: what its
+/// prompt was known to hold before that, and after.
+fn left_around_a_cancel(keys: &[u8]) -> (InPrompt, InPrompt) {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, keys).expect("typed");
+    let before = held.closing().left_in_prompt(chat);
+
+    crate::smartclose::cancel(&held, chat);
+
+    (before, held.closing().left_in_prompt(chat))
+}
+
+#[test]
+fn cancelling_a_smart_close_keeps_the_words_known_to_be_in_the_prompt() {
+    assert_eq!(
+        left_around_a_cancel(b"half a thought"),
+        (InPrompt::Words, InPrompt::Words)
+    );
+}
+
+#[test]
+fn cancelling_a_smart_close_leaves_a_prompt_that_was_not_known_not_known() {
+    assert_eq!(
+        left_around_a_cancel(b"\x1b\x1b"),
+        (InPrompt::NotKnown, InPrompt::NotKnown)
+    );
+}
+
+#[test]
+fn a_key_not_followed_during_a_turn_holds_a_phone_s_message_back_until_a_line_is_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    // Two lines, the second begun with Shift+Enter.
+    held.operator_input(chat, b"one\x1b\rtwo").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+
+    // Done as told: the chat takes the person's line there, and the phone's after its turn.
+    held.operator_input(chat, b"\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_chat_reattached_with_its_prompt_not_seen_takes_a_phone_s_message_once_a_line_is_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let at_quit = held.chats().record();
+    bounded("the app that went, closing its project", move || {
+        drop((host, planes, held));
+    });
+
+    let relaunched = Pretend::default();
+    relaunched.leaves_running(chat, None);
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    held.reopen(size, Ok(at_quit), purlis_core::reopen::Choice::ReopenAll);
+    assert_eq!(relaunched.reattached(), [chat], "precondition: reattached");
+    rests(&held, chat);
+
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_SINCE_A_RESTART);
+    // Nor does a letter taken back say what was there before it.
+    held.operator_input(chat, b"x").expect("typed");
+    held.operator_input(chat, b"\x7f").expect("typed");
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_SINCE_A_RESTART);
+
+    held.operator_input(chat, b"go on\r").expect("typed");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_after_a_key_the_app_did_not_follow() {
+    for key in [
+        &b"\x1b\x1b"[..],
+        b"\x1bp",
+        b"\x12",
+        b"\x0f",
+        b"\x07",
+        b"\x1a",
+    ] {
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let (planes, id, chat) = a_steward_chat(&host, &plane);
+        let held = planes.held(&id).expect("held");
+        rests(&held, chat);
+        held.operator_input(chat, key).expect("typed");
+        held.operator_input(chat, b"\x03").expect("typed");
+
+        let why = refused_at_once(&held, chat);
+
+        assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY, "{key:?}");
+        assert_eq!(host.typed(chat), [key.to_vec(), b"\x03".to_vec()]);
+    }
+}
+
+/// A helper of chat `chat` reported `event`: nothing the chat's own turn did.
+fn a_helper_reports(held: &Held, chat: u32, event: Event) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let report = Report {
+        chat,
+        event,
+        conversation: Conversation::Unknown,
+        pid: Some(4000 + chat),
+        agent: Some("sub-1".to_owned()),
+        detail: purlis_core::state::Detail::default(),
+    };
+    crate::dispatched::heard(held, &report);
+}
+
+/// A turn of chat `chat`'s own begins and ends, which may not be the one its line began: a phone's
+/// message is still refused, until the person sends one line once it was at rest for the bound a
+/// line is taken within, and its turn begins.
+#[track_caller]
+fn a_turn_leaves_it_not_known_until_a_line_of_its_own(held: &Held, chat: u32) {
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
+
+    held.closing().lines_lapse_when_at_rest_for(Duration::ZERO);
+    held.operator_input(chat, b"go on\r").expect("typed");
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+    let came_to = sent_from_a_phone_and_read(held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_line_sent_during_a_turn_holds_a_phone_s_message_back_until_one_sent_at_rest_begins_a_turn() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+    assert_eq!(host.typed(chat), [COMMAND_LINE.to_vec()]);
+
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+#[test]
+fn two_lines_sent_in_one_turn_are_not_both_taken_by_the_next_turn() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    held.operator_input(chat, b"go on\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+    reports_event(&held, chat, Event::Stop);
+
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+#[test]
+fn a_second_line_sent_before_the_first_one_s_turn_is_heard_is_not_taken_by_it() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, b"go on\r").expect("typed");
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+/// A turn of chat `chat`'s ends, the person sends a line, and the turn of one sent before it begins
+/// and ends: what the prompt is known to hold is not that line's to say.
+#[track_caller]
+fn a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(held: &Held, chat: u32) {
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+    reports_event(held, chat, Event::UserPromptSubmit);
+    reports_event(held, chat, Event::Stop);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(held, chat), NOT_KNOWN_TO_BE_EMPTY);
+}
+
+#[test]
+fn a_line_sent_between_the_turns_of_two_others_is_not_taken_by_the_second_one_s() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, b"one\r").expect("typed");
+    held.operator_input(chat, b"two\r").expect("typed");
+
+    a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(&held, chat);
+}
+
+#[test]
+fn a_line_sent_between_the_turns_of_purlis_s_line_and_another_is_not_taken_by_the_second_one_s() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.type_in_turn(chat, b"\x1b[200~A task reported.\x1b[201~\r")
+        .expect("typed");
+    held.operator_input(chat, b"one\r").expect("typed");
+
+    a_line_sent_before_an_earlier_one_s_turn_is_not_taken_by_it(&held, chat);
+}
+
+#[test]
+fn a_turn_the_chat_s_own_work_may_have_begun_takes_no_line_the_person_sent() {
+    use purlis_core::hookwire::{Conversation, Report};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    let ended = Report {
+        chat,
+        event: Event::Stop,
+        conversation: held
+            .board()
+            .conversation(chat)
+            .map_or(Conversation::Unknown, Conversation::Named),
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail {
+            own_work: purlis_core::ownwork::Said {
+                monitors: 1,
+                ..purlis_core::ownwork::Said::default()
+            },
+            ..purlis_core::state::Detail::default()
+        },
+    };
+    held.hooks().board().reported(&ended);
+    crate::dispatched::heard(&held, &ended);
+    assert!(
+        held.board().glance(chat).wakes_on_its_own_work,
+        "precondition: its own work may wake it"
+    );
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+#[test]
+fn a_turn_purlis_s_line_may_have_begun_takes_no_line_the_person_sent() {
+    for purlis_first in [true, false] {
+        let plane = a_plane_with_personas();
+        let host = Pretend::default();
+        let (planes, id, chat) = a_steward_chat(&host, &plane);
+        let held = planes.held(&id).expect("held");
+        rests(&held, chat);
+        let purlis_types = || {
+            held.type_in_turn(chat, b"\x1b[200~A task reported.\x1b[201~\r")
+                .expect("typed");
+        };
+        if purlis_first {
+            purlis_types();
+        }
+        held.operator_input(chat, COMMAND_LINE).expect("typed");
+        if !purlis_first {
+            purlis_types();
+        }
+
+        a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+    }
+}
+
+#[test]
+fn a_helper_s_turn_leaves_a_line_sent_waiting_for_the_chat_s_own() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+
+    a_helper_reports(&held, chat, Event::UserPromptSubmit);
+    a_helper_reports(&held, chat, Event::Stop);
+
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+    assert_eq!(refused_at_once(&held, chat), NOT_KNOWN_TO_BE_EMPTY);
+}
+
+/// What a chat's prompt is known to hold after `keys`, each one write, typed during a turn of its
+/// that has since ended. `asks` is whether its harness showed a prompt of its own once the first
+/// of them was typed.
+fn left_by_a_turn_with(keys: &[&[u8]], asks: bool) -> InPrompt {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    for (at, key) in keys.iter().enumerate() {
+        held.operator_input(chat, key).expect("typed");
+        if at == 0 && asks {
+            reports_event(&held, chat, Event::Notification);
+            assert!(held.hooks().board().waits_on_its_prompt(chat));
+        }
+    }
+    reports_event(&held, chat, Event::Stop);
+    held.closing().left_in_prompt(chat)
+}
+
+#[test]
+fn a_turn_the_person_stopped_leaves_the_prompt_known_only_where_it_was_known_to_be_empty() {
+    let cases: [(&[&[u8]], InPrompt); 3] = [
+        (&[b"half a thought", b"\x03"], InPrompt::NotKnown),
+        (&[b"x", b"\x7f", b"\x03"], InPrompt::Nothing),
+        (&[b"\x03"], InPrompt::Nothing),
+    ];
+    for (keys, left) in cases {
+        assert_eq!(left_by_a_turn_with(keys, false), left, "{keys:?}");
+    }
+}
+
+#[test]
+fn an_option_picked_in_a_prompt_its_harness_shows_sends_nothing_typed_before() {
+    let cases: [(&[&[u8]], InPrompt); 3] = [
+        // Words typed before its harness asked are still in its prompt.
+        (&[b"half a thought", b"\x1b[B", b"\r"], InPrompt::NotKnown),
+        (&[b"\r", b"\x1b[B", b"\r"], InPrompt::Nothing),
+        // A line of words is no option: it may have been sent.
+        (&[b"\r", COMMAND_LINE], InPrompt::NotKnown),
+    ];
+    for (keys, left) in cases {
+        assert_eq!(left_by_a_turn_with(keys, true), left, "{keys:?}");
+    }
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_where_a_prompt_purlis_typed_waits_to_be_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.closing().put_in_prompt(chat);
+
+    // Backspace takes back what the person typed, and never says that this went.
+    held.operator_input(chat, b"\x7f").expect("typed");
+    assert_eq!(
+        refused_at_once(&held, chat),
+        "this chat has a prompt waiting to be sent on your computer, so nothing was sent. Open \
+         the chat there and press Enter to send it or Ctrl+C to clear it, then send yours again"
+    );
+
+    held.operator_input(chat, b"\x03").expect("typed");
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_reaches_a_chat_whose_prompt_was_answered_with_a_digit() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Notification);
+    assert!(held.hooks().board().waits_on_its_prompt(chat));
+    held.operator_input(chat, b"1").expect("typed");
+    reports_event(&held, chat, Event::Stop);
+    assert_eq!(
+        held.closing().left_in_prompt(chat),
+        InPrompt::Nothing,
+        "the digit went to the prompt its harness showed"
+    );
+
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_to_a_hibernated_chat_says_so_and_not_that_its_program_ended() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.hibernated().asleep(
+        chat,
+        crate::hibernation::By::Operator,
+        crate::chats::Own::default(),
+    );
+    // A hibernated chat's program has ended too: which of the two is said is the point.
+    held.hooks().board().exited(chat, Some(0));
+
+    let why = refused_at_once(&held, chat);
+
+    assert_eq!(
+        why,
+        "this chat is hibernated, so nothing was sent. Resume it on your computer, then send it \
+         again"
+    );
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_at_once_after_a_line_the_app_did_not_follow() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    // Its Enter empties the prompt, and a command may change what the prompt shows.
+    held.operator_input(chat, COMMAND_LINE).expect("typed");
+    // A key after it says no more: what the phone is told to do has to be more than that.
+    held.operator_input(chat, b"\x1b").expect("typed");
+
+    let why = refused_at_once(&held, chat);
+    assert_eq!(why, NOT_KNOWN_TO_BE_EMPTY);
+
+    // Two lines sent, and one turn: which of them began it is not known. The next one's is.
+    held.operator_input(chat, b"go on\r").expect("typed");
+    a_turn_leaves_it_not_known_until_a_line_of_its_own(&held, chat);
+}
+
+#[test]
+fn a_message_from_a_phone_is_refused_at_once_where_the_chat_s_program_ended() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    held.hooks().board().exited(chat, Some(1));
+
+    let why = refused_at_once(&held, chat);
+
+    assert!(why.contains("Start it again on your computer"), "{why}");
+}
+
+#[test]
+fn a_message_from_a_phone_reaches_a_chat_shown_as_failed_for_a_task_of_its() {
+    use purlis_core::state::{FailedTask, HowFailed};
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let failed = FailedTask::new("r-1", "check prod", HowFailed::Unreported, "");
+    assert!(held.hooks().board().task_failed(chat, failed));
+
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {});
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
+#[test]
+fn a_message_from_a_phone_reaches_a_chat_brought_back_by_a_relaunch_once_it_is_heard() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    let at_quit = held.chats().record();
+    purlis_core::reopen::write(held.root(), &at_quit).expect("the record is written");
+    let read = purlis_core::reopen::read_or_refusal(held.root());
+    bounded("the app that quit, closing its project", move || {
+        drop((host, planes, held));
+    });
+
+    let relaunched = Pretend::default();
+    let planes = planes_on(&relaunched);
+    let held = planes.held(&planes.open(&plane.root)).expect("held");
+    let size = purlis_core::engine::Size {
+        columns: 80,
+        rows: 24,
+    };
+    held.reopen(size, read, purlis_core::reopen::Choice::ReopenAll);
+    let chat = held.chats().open_now().first().expect("it is back").session;
+
+    // Sent while its program is still starting: kept until its harness is heard from.
+    let came_to = sent_from_a_phone_and_read(&held, chat, || {
+        reports_event(&held, chat, Event::SessionStart);
+    });
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+}
+
 #[test]
 fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
     let plane = a_plane_with_personas();
@@ -275,7 +915,7 @@ fn a_message_taken_back_after_a_turn_began_does_not_read_as_delivered() {
 
     std::thread::scope(|scope| {
         let sending =
-            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned()));
+            scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None));
         until_typed(&held, chat);
         // A turn that never hands the message over.
         let run = held.chats().run_of(chat).expect("a run");
@@ -332,63 +972,89 @@ fn a_value_remembered_after_a_long_question_was_asked_shows_no_part_of_it() {
     }
 }
 
-/// Chat `chat` runs as one a phone may read: in a sandbox that holds its whole program and keeps
-/// the vaults out.
-fn a_phone_may_read(held: &Held, chat: u32) {
-    use purlis_core::sandbox::{Access, Class, Confines, Denial, Reach};
-    let vaults = Denial {
-        class: Class::Vaults,
-        path: held.root().join("vaults"),
-        access: Access::ReadWrite,
-        named: None,
-        reach: Reach::AndBelow,
-        any_case: false,
-    };
-    held.chats().runs_as_recorded(
-        chat,
-        Some(Confines {
-            whole: true,
-            denied: vec![vaults],
-            ..Confines::default()
-        }),
-        Some(purlis_session_protocol::session::RunSandbox::By(
-            "seatbelt".to_owned(),
-        )),
-    );
-    assert!(may_read(held, chat), "a phone may read it");
+/// What a phone is told chat `chat`'s Chat state is, and when it came into it.
+fn told_state(held: &Held, chat: u32) -> (Option<String>, Option<u64>) {
+    let about = crate::phonereads::told_about(held, &held.chats().open_now());
+    let one = about.into_iter().find(|one| one.chat == chat);
+    let one = one.expect("the chat is told of");
+    (one.chat_state, one.last)
 }
 
-/// Whether a phone may read chat `chat` in the run it is in.
-fn may_read(held: &Held, chat: u32) -> bool {
-    crate::phonereads::may_show(held.chats().how_it_runs_for_a_phone(chat).as_ref())
+/// The window's page last told chat `chat`'s Chat state as `state`.
+fn the_page_told(held: &Held, chat: u32, state: &str) {
+    held.shown_for_phones()
+        .told(&[crate::phonereads::ChatStateForAPhone {
+            session: chat,
+            state: state.to_owned(),
+            since: Some(1_797_500_014_250.0),
+        }]);
+}
+
+/// A page nobody looks at tells its states late: the phone goes by the board, as a send does.
+#[test]
+fn a_chat_whose_turn_began_since_the_page_told_its_state_is_told_to_a_phone_as_working() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    let as_told = (Some("needs".to_owned()), Some(1_797_500_014));
+    assert_eq!(told_state(&held, chat), as_told, "it waits, as told");
+
+    works(&held, chat);
+
+    assert_eq!(
+        told_state(&held, chat),
+        (Some("working".to_owned()), None),
+        "and when its turn began is not known"
+    );
+}
+
+/// Chat `chat`, which waits on the person, begins a turn nobody typed.
+fn a_background_turn_begins(held: &Held, chat: u32) {
+    use purlis_core::hookwire::{Conversation, Report};
+    let conversation = held
+        .board()
+        .conversation(chat)
+        .map_or(Conversation::Unknown, Conversation::Named);
+    let report = Report {
+        chat,
+        event: Event::UserPromptSubmit,
+        conversation,
+        pid: Some(4000 + chat),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    let waits = purlis_core::state::Waits {
+        background_turn: true,
+        ..purlis_core::state::Waits::default()
+    };
+    held.hooks().board().reported_while(&report, waits);
+    assert!(
+        held.hooks().board().background_turn(chat),
+        "it runs over the wait"
+    );
 }
 
 #[test]
-fn a_task_a_phone_may_not_read_is_kept_without_its_first_line_though_its_asker_may_be_read() {
+fn a_message_refused_during_a_background_turn_says_the_chat_still_waits_for_the_person() {
     let plane = a_plane_with_personas();
     let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, steward);
-    assert!(!may_read(&held, task), "the task itself is not read");
+    rests(&held, chat);
+    the_page_told(&held, chat, "needs");
+    a_background_turn_begins(&held, chat);
 
-    reports(&held, &id, task);
-    let ended = TaskEnded {
-        outcome: "done".to_owned(),
-        says: None,
+    let (state, _) = told_state(&held, chat);
+    assert_eq!(state.as_deref(), Some("needs"), "its wait on them stands");
+    let came_to = crate::dispatched::from_a_phone(&held, chat, "go on".to_owned(), None);
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("a chat in a turn is sent nothing: {came_to:?}");
     };
-    let kept = kept(&held, steward);
-    assert!(
-        matches!(&kept[..], [Kind::Task { ended: Some(one), .. }] if *one == ended),
-        "its outcome alone: {:?}",
-        kept.iter()
-            .map(|kind| match kind {
-                Kind::Task { ended, .. } => ended.as_ref().map(|one| one.says.is_some()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-    );
+    assert!(why.contains("still waits for you"), "{why}");
+    assert_eq!(kept(&held, chat), [], "nothing was sent");
 }
 
 #[test]
@@ -405,7 +1071,6 @@ fn a_task_is_kept_as_started_and_with_the_first_line_of_its_report() {
     let (chat, name, ended) = the_task(&held);
     assert_eq!((chat, ended), (task, None));
     assert!(name.contains("check prod"), "{name}");
-    a_phone_may_read(&held, task);
 
     reports(&held, &id, task);
     let (_, _, ended) = the_task(&held);
@@ -430,7 +1095,6 @@ fn a_value_remembered_between_a_long_last_message_and_its_report_shows_no_part_o
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Built from parts so no line of this file holds the value whole. It stands across where the
     // report's middle is cut out, a quarter of the way in.
     let head = "Yp remembered later";
@@ -463,7 +1127,6 @@ fn a_report_made_from_what_an_earlier_run_said_last_is_kept_without_its_first_li
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     // As a chat started again keeps what its earlier run said: with nothing of when it was heard.
     held.tasks()
@@ -487,7 +1150,6 @@ fn a_report_made_from_what_the_task_s_own_run_said_last_is_kept_with_its_first_l
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     let said = "Checked: 3 errors.";
     puts_out(&held, task, Output::last_message(said).expect("a message"));
 
@@ -502,7 +1164,6 @@ fn a_report_made_from_other_words_than_its_run_said_last_is_kept_without_its_fir
     let (planes, id, steward) = a_steward_chat(&host, &plane);
     let held = planes.held(&id).expect("held");
     let task = a_task_of(&held, &id, steward, "check prod");
-    a_phone_may_read(&held, task);
     // Its own run said something, and the report is made from something else.
     let last = Output::last_message("Checked again: none.").expect("a message");
     puts_out(&held, task, last);

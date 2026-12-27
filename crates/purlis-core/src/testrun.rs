@@ -302,6 +302,24 @@ pub fn rerun_if_steered() -> bool {
     true
 }
 
+/// Whether the calling test has this process to itself. Where it has not, it was run again in a
+/// child that is its own ([`rerun`]), and the caller returns: for a test of what the whole process
+/// shares, which one beside it would move. Called first, as [`rerun_if_steered`] is.
+#[cfg(test)]
+pub(crate) fn has_the_process_to_itself() -> bool {
+    const ALONE: &str = "TESTRUN_ALONE_IN_ITS_PROCESS";
+    if std::env::var_os(ALONE).is_some() {
+        return true;
+    }
+    let me = std::thread::current();
+    let name = me
+        .name()
+        .filter(|name| *name != "main")
+        .expect("libtest names the thread a test runs on after the test");
+    rerun(&[name], &[(ALONE, "1".as_ref())]);
+    false
+}
+
 /// The first line of every test in `crates/purlis-core/tests/`: when the shell that ran the
 /// suite set a steering variable, run this test again without it and stop here
 /// ([`testrun::rerun_if_steered`](crate::testrun::rerun_if_steered)).

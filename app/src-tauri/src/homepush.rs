@@ -78,7 +78,8 @@ pub(crate) fn answer(held: &Held, ask: &GitAsk, pool: &str) -> Answer {
 /// The isolation the push runs under: the operator's, through chat `ask.chat`'s own forge route.
 #[cfg(feature = "forge-wiring")]
 fn route(held: &Held, ask: &GitAsk) -> Result<purlis_core::worktree::git::Isolated, String> {
-    match crate::gitbroker::route_for(&ask.work, crate::forgeroute::git_route(ask.chat), &|| {
+    let session = crate::forgeroute::ChatSession::new(held.root(), ask.chat);
+    match crate::gitbroker::route_for(&ask.work, crate::forgeroute::git_route(&session), &|| {
         crate::forgeaccounts::config_root()
             .ok()
             .map(|config_root| purlis_core::forgelock::no_route_in(held.root(), &config_root))

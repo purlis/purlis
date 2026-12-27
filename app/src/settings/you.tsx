@@ -47,7 +47,7 @@ import { minimumContrast, reduceMotion, yourColours } from "./youLook";
  * **Every change applies as it is made**, as it did on Preferences: the window's text the
  * moment the slider moves, the terminals refitted to theirs, the editor the moment it is picked.
  */
-export function youGroups(plane?: string): SettingsGroup[] {
+export function youGroups(plane?: string, workspace?: string): SettingsGroup[] {
   return [
     {
       id: "you.text",
@@ -97,7 +97,7 @@ export function youGroups(plane?: string): SettingsGroup[] {
     diagnosticsGroup(),
     thisMachineGroup(),
     browserLimitsGroup(),
-    poolsGroup(plane),
+    poolsGroup(plane, workspace),
     phonesGroup(),
     accountsGroup(plane),
     ...(plane === undefined ? [] : [readinessGroup(plane)]),

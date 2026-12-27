@@ -45,6 +45,8 @@
 //! reaches a protected branch or a delete: the route refuses those before it reads an owner.
 //! **The confirmed push is then recorded under the pusher**, so the task can no longer move the
 //! branch. The link runs one way: a task never moves a branch of the chat that dispatched it.
+//! **While the task still runs, its parent may merge that branch and nothing else** (#9745;
+//! amended 2026-12-25): [`Standing::RunningTask`], which no push and no other write reads.
 //!
 //! **A `gone` line is an earlier end of the record**, not the guard: the route reads the forge's
 //! advertisement of the repo before a push, and a recorded branch it does not list gets a `gone`
@@ -67,6 +69,8 @@ use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
+
+use crate::dispatchrecord::TaskOn;
 
 /// The file, in purlis's directory of the machine config root (`config_root` is the parent,
 /// `~/.config`): the folder every sandbox denies a chat to write ([`crate::machine::dirs_spelled`]).
@@ -270,7 +274,7 @@ pub fn free_ended(
     from: usize,
     most: usize,
 ) -> io::Result<Swept> {
-    let text = match std::fs::read_to_string(file_in(config_root)) {
+    let text = match text_of(config_root) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Swept::default()),
         read => read?,
     };
@@ -366,6 +370,33 @@ fn standing_of(text: &str, project_id: &str) -> Vec<(Owner, CreatedBranch)> {
         .collect()
 }
 
+/// The record file's text: the one way it is opened to be read.
+fn text_of(config_root: &Path) -> io::Result<String> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
+    std::fs::read_to_string(file_in(config_root))
+}
+
+/// How many times this thread has opened the record file to read it, for a test that holds a merge
+/// to one, as [`crate::dispatchrecord::reads`] counts the dispatch records.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
+}
+
 /// A full commit id: 40 (SHA-1) or 64 (SHA-256) hex digits.
 pub fn is_commit_id(id: &str) -> bool {
     matches!(id.len(), 40 | 64) && id.bytes().all(|b| b.is_ascii_hexdigit())
@@ -381,7 +412,7 @@ fn decided(
     host: &str,
     repo_id: u64,
 ) -> Vec<(String, Option<String>)> {
-    let Ok(text) = std::fs::read_to_string(file_in(config_root)) else {
+    let Ok(text) = text_of(config_root) else {
         return Vec::new();
     };
     standing(&text, host, repo_id, None)
@@ -465,6 +496,16 @@ pub struct Owner {
     pub via: Option<Via>,
 }
 
+impl Owner {
+    /// The tip it left, for a chat that may move the branch from it.
+    fn own_tip(self) -> OwnedTip {
+        OwnedTip {
+            fast_forward_only: self.via != Some(Via::Route),
+            tip: self.tip,
+        }
+    }
+}
+
 /// **The chat [`owner_of`] names, told apart from a record that could not be read** (#8356):
 /// `Ok(None)` where there is no record file or it names no owner, and the read's error where
 /// the file is there and could not be read, so a caller that lets something through only for a
@@ -475,20 +516,32 @@ pub fn owner_read(
     repo_id: u64,
     branch: &str,
 ) -> std::io::Result<Option<String>> {
-    match std::fs::read_to_string(file_in(config_root)) {
-        Err(why) if why.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(why) => Err(why),
-        Ok(_) => Ok(owner_of(config_root, host, repo_id, branch).map(|(_, chat, _)| chat)),
-    }
+    Ok(owner_line_read(config_root, host, repo_id, branch)?.map(|owner| owner.chat))
 }
 
 /// [`owner_of`], with the line's [`Via`].
 pub fn owner_line(config_root: &Path, host: &str, repo_id: u64, branch: &str) -> Option<Owner> {
-    let text = std::fs::read_to_string(file_in(config_root)).ok()?;
-    let line = standing(&text, host, repo_id, Some(branch))
+    owner_line_read(config_root, host, repo_id, branch)
+        .ok()
+        .flatten()
+}
+
+/// [`owner_line`], told apart from a record that could not be read, as [`owner_read`] says, from
+/// **one read of the file**.
+fn owner_line_read(
+    config_root: &Path,
+    host: &str,
+    repo_id: u64,
+    branch: &str,
+) -> io::Result<Option<Owner>> {
+    let text = match text_of(config_root) {
+        Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(None),
+        read => read?,
+    };
+    Ok(standing(&text, host, repo_id, Some(branch))
         .pop()
-        .and_then(|(_, line)| line)?;
-    owner_in(&line)
+        .and_then(|(_, line)| line)
+        .and_then(|line| owner_in(&line)))
 }
 
 /// Who a push line makes the owner: `None` unless it has a project, a chat and a tip that reads.
@@ -570,6 +623,89 @@ pub fn tip_for(
     .map(|t| t.tip)
 }
 
+/// **Why the record gives a chat no standing on the head of a merge** ([`Standing::Not`]), for the
+/// words a held merge is told with (#9745). It lets nothing through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NotOwned {
+    /// No line that stands makes a chat its owner.
+    Nobody,
+    /// A line stands, at the forge's tip, that is not one of the chat's: another chat's, one the
+    /// person's Allow wrote, or one whose link to the chat could not be read.
+    DoesNotCount,
+    /// The forge's tip is not the push that stands, whoever's it is: the branch moved since.
+    MovedSince,
+}
+
+/// The head one merge merges, as the forge says it now, and the request it is the head of: what
+/// [`merge_standing`] is asked about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct HeadToMerge<'a> {
+    pub host: &'a str,
+    /// The forge's numeric id of the repo.
+    pub repo_id: u64,
+    pub branch: &'a str,
+    /// The forge's tip of `branch`, which the merge is pinned to.
+    pub sha: &'a str,
+    /// The request's number, and the branch it merges into. `None` where the read of the head did
+    /// not say. **Nothing here rests on either yet**: a vouch is for one request into one base.
+    pub request: Option<u64>,
+    pub base_ref: Option<&'a str>,
+}
+
+/// **What the app's records say of a chat and the head it would merge** ([`merge_standing`]). Read
+/// for a merge alone: a push reads [`owned_tip_for`] and [`name_hold`], and never sees
+/// [`Self::RunningTask`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Standing {
+    /// The chat has a tip of its own on the branch, by its own push, the person's Allow or a task
+    /// of its that has ended: what [`owned_tip_for`] answers.
+    Own(OwnedTip),
+    /// A task the chat gave, running now, last pushed the branch purlis cut for it, and left it at
+    /// this tip (lower-case; #9745; ADR 0128, amended 2026-12-25).
+    RunningTask(String),
+    /// Neither, and why, where the record says.
+    Not(Option<NotOwned>),
+}
+
+/// **How chat `chat` of the project `project_id` stands to the head `head` of a merge**, from one
+/// read of the record of created branches and at most one load of the dispatch records (#10639).
+/// `project_id` is `None` where it could not be read, and then no line is the chat's.
+///
+/// `task(owner)` says whether `owner`, another chat, is a task `chat` gave on this branch
+/// ([`crate::dispatchrecord::task_on`]). It is asked once, and only of the owner by a
+/// route-confirmed push ([`Via::Route`]) of the same project: a line the person's Allow wrote is
+/// never lineage.
+pub fn merge_standing(
+    config_root: &Path,
+    project_id: Option<&str>,
+    chat: &str,
+    head: &HeadToMerge<'_>,
+    task: &dyn Fn(&str) -> Option<TaskOn>,
+) -> Standing {
+    let owner = match owner_line_read(config_root, head.host, head.repo_id, head.branch) {
+        Err(_) => return Standing::Not(None),
+        Ok(None) => return Standing::Not(Some(NotOwned::Nobody)),
+        Ok(Some(owner)) => owner,
+    };
+    if project_id == Some(owner.project.as_str()) {
+        if owner.chat == chat {
+            return Standing::Own(owner.own_tip());
+        }
+        if owner.via == Some(Via::Route) {
+            match task(&owner.chat) {
+                Some(TaskOn::Ended) => return Standing::Own(owner.own_tip()),
+                Some(TaskOn::Running) => return Standing::RunningTask(owner.tip),
+                None => {}
+            }
+        }
+    }
+    Standing::Not(Some(if owner.tip.eq_ignore_ascii_case(head.sha) {
+        NotOwned::DoesNotCount
+    } else {
+        NotOwned::MovedSince
+    }))
+}
+
 /// The tip a chat may move a branch from, and whether it may move it only forward.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OwnedTip {
@@ -599,16 +735,8 @@ pub fn owned_tip_for(
     if owner.project != project_id {
         return None;
     }
-    if owner.chat == chat {
-        return Some(OwnedTip {
-            fast_forward_only: owner.via != Some(Via::Route),
-            tip: owner.tip,
-        });
-    }
-    (owner.via == Some(Via::Route) && lineage(&owner.chat)).then_some(OwnedTip {
-        tip: owner.tip,
-        fast_forward_only: false,
-    })
+    (owner.chat == chat || (owner.via == Some(Via::Route) && lineage(&owner.chat)))
+        .then(|| owner.own_tip())
 }
 
 /// The tip `chat` of the project `project_id` last put on `branch` of the repo with forge id
@@ -687,6 +815,87 @@ mod tests {
             );
             assert_eq!(tip.is_some(), lets, "{via:?}");
         }
+    }
+
+    #[test]
+    fn a_merge_reads_the_record_once_and_nothing_is_the_chats_where_a_part_of_it_does_not_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let (at, elsewhere) = ("a".repeat(40), "b".repeat(40));
+        let stands = |project: Option<&str>, chat: &str, sha: &str, task: Option<TaskOn>| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: REPO_ID,
+                branch: "cut",
+                sha,
+                request: None,
+                base_ref: None,
+            };
+            let _ = reads::taken();
+            let said = merge_standing(dir.path(), project, chat, &head, &|_| task);
+            assert_eq!(reads::taken(), 1);
+            said
+        };
+        let not = |why| Standing::Not(Some(why));
+        let mine = Some(PROJECT);
+        assert_eq!(stands(mine, "child", &at, None), not(NotOwned::Nobody));
+
+        record_via(
+            dir.path(),
+            PROJECT,
+            "child",
+            &[made("cut")],
+            Some(Via::Route),
+        )
+        .unwrap();
+        let own = Standing::Own(OwnedTip {
+            tip: at.clone(),
+            fast_forward_only: false,
+        });
+        assert_eq!(stands(mine, "child", &at, None), own);
+        let (ended, running) = (Some(TaskOn::Ended), Some(TaskOn::Running));
+        assert_eq!(stands(mine, "parent", &at, ended), own);
+        assert_eq!(
+            stands(mine, "parent", &at, running),
+            Standing::RunningTask(at.clone())
+        );
+        assert_eq!(
+            stands(mine, "parent", &at, None),
+            not(NotOwned::DoesNotCount)
+        );
+        assert_eq!(
+            stands(mine, "parent", &elsewhere, None),
+            not(NotOwned::MovedSince)
+        );
+        // Another project's chat, and a project whose id does not read.
+        for project in [Some(OTHER_PROJECT), None] {
+            for (chat, task) in [("child", None), ("parent", ended), ("parent", running)] {
+                assert_eq!(
+                    stands(project, chat, &at, task),
+                    not(NotOwned::DoesNotCount),
+                    "{project:?} {chat}"
+                );
+            }
+        }
+
+        // The person's Allow is never lineage, whatever the task's records say.
+        record_via(
+            dir.path(),
+            PROJECT,
+            "child",
+            &[made("cut")],
+            Some(Via::Allow),
+        )
+        .unwrap();
+        for task in [ended, running] {
+            assert_eq!(
+                stands(mine, "parent", &at, task),
+                not(NotOwned::DoesNotCount)
+            );
+        }
+
+        // A record that is there and does not read says nothing, not even why.
+        std::fs::write(file_in(dir.path()), [0xff, 0xfe]).unwrap();
+        assert_eq!(stands(mine, "child", &at, None), Standing::Not(None));
     }
 
     #[test]

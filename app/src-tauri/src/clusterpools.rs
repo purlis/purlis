@@ -670,6 +670,69 @@ fn vouch_wait_of(adding: &ClusterPoolAdding) -> Result<std::time::Duration, Stri
         .ok_or_else(|| format!("{} is a length of time", limit.plain))
 }
 
+/// **`kubectl`, with the credential plugin `context` of `kubeconfig` signs in with** (#7192):
+/// found in a usual install folder, or in the one the person named in Pool setup, its folder alone
+/// joins the `PATH` of every run, and so of the plugin path the pool keeps.
+fn with_its_plugin(
+    config: &Path,
+    kubectl: &Kubectl,
+    kubeconfig: &Path,
+    context: &str,
+    home: Option<&Path>,
+) -> Kubectl {
+    let base = kubectl.clone().pointed_at(kubeconfig, context);
+    let named = purlis_core::poolsetup::read_choices(config)
+        .ok()
+        .and_then(|choices| choices.plugin_dir);
+    match purlis_core::poolsetup::cluster::plugin_facts(&base, context, named.as_deref(), home) {
+        Some(purlis_core::poolsetup::cluster::PluginFacts {
+            found: Some(folder),
+            ..
+        }) => kubectl.clone().with_plugin_folder(&folder),
+        _ => kubectl.clone(),
+    }
+}
+
+/// **The person gives the cluster pool `name` a changed kubeconfig, or another context of it**
+/// (#10265): kept only where it reaches the same Pool, in the cluster and under the operator key
+/// the pool pins ([`purlis_core::pools::reach_cluster_by`]). The window's alone: no chat reaches it.
+#[tauri::command]
+#[specta::specta]
+pub async fn set_cluster_pool_context(
+    app: tauri::AppHandle,
+    name: String,
+    kubeconfig: Option<String>,
+    context: String,
+) -> Result<(), String> {
+    crate::answer(
+        "set_cluster_pool_context",
+        "checking the cluster a pool signs in to",
+        move || {
+            let (config, home, context) = (config_root()?, home(), context.trim());
+            let kubeconfig = kubeconfig_of(kubeconfig.as_deref(), home.as_deref())?;
+            if !purlis_core::clusterpool::is_context(context) {
+                return Err(format!(
+                    "\"{context}\" is not a kubeconfig context purlis can name. Write one of the \
+                     kubeconfig's contexts."
+                ));
+            }
+            let kubectl = with_its_plugin(
+                &config,
+                &kubectl(&config)?,
+                &kubeconfig,
+                context,
+                home.as_deref(),
+            );
+            purlis_core::pools::reach_cluster_by(&config, &kubectl, &name, &kubeconfig, context)
+                .map_err(|why| crate::devices::shown_safely(&why.to_string()))
+        },
+    )
+    .await?;
+    // The programs it holds may be others: a chat started before holds none of them (#1750).
+    let _ = tauri::Emitter::emit(&app, CLUSTER_POOL_ADDED, ());
+    Ok(())
+}
+
 /// [`add_cluster_pool`], on `config` with `kubectl`, waiting at most `within` for the operator.
 pub fn add_on(
     config: &Path,
@@ -679,30 +742,7 @@ pub fn add_on(
     within: std::time::Duration,
 ) -> Result<ClusterPoolRow, String> {
     let kubeconfig = kubeconfig_of(adding.kubeconfig.as_deref(), home)?;
-    // The credential plugin the context signs in with (#7192): found in a usual install folder,
-    // or in the one the person named in Pool setup, its folder alone joins the `PATH` of every
-    // run of this add, and so of the plugin path the pool keeps.
-    let with_plugin = {
-        let base = kubectl
-            .clone()
-            .pointed_at(&kubeconfig, adding.context.trim());
-        let named = purlis_core::poolsetup::read_choices(config)
-            .ok()
-            .and_then(|choices| choices.plugin_dir);
-        match purlis_core::poolsetup::cluster::plugin_facts(
-            &base,
-            adding.context.trim(),
-            named.as_deref(),
-            home,
-        ) {
-            Some(purlis_core::poolsetup::cluster::PluginFacts {
-                found: Some(folder),
-                ..
-            }) => kubectl.clone().with_plugin_folder(&folder),
-            _ => kubectl.clone(),
-        }
-    };
-    let kubectl = &with_plugin;
+    let kubectl = &with_its_plugin(config, kubectl, &kubeconfig, adding.context.trim(), home);
     let pointed = kubectl
         .clone()
         .pointed_at(&kubeconfig, adding.context.trim());

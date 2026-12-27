@@ -990,6 +990,11 @@ describe("a view an older launch left open", () => {
     expect(goneWithItsLaunch({ from: "acme", view: "runner-dispatch", key: "4" })).toBe(false);
   });
 
+  it("puts no tab of Pool setup back: it runs in Settings › Pools now (#10265)", () => {
+    expect(goneWithItsLaunch({ from: null, view: "pool-setup", key: "" })).toBe(true);
+    expect(goneWithItsLaunch({ from: "acme", view: "pool-setup", key: "" })).toBe(false);
+  });
+
   it("puts no tab of Settings back, at any level or in any older form (#10011)", () => {
     for (const view of [
       { from: null, view: "settings", key: "you" },

@@ -1029,21 +1029,7 @@ fn first_line(said: &str, otherwise: &str) -> String {
     };
     lines()
         .find(|line| line.starts_with("fatal:") || line.starts_with("error:"))
-        .or_else(|| lines().find(|line| !is_progress(line)))
+        .or_else(|| lines().find(|line| !git::is_progress(line)))
         .unwrap_or(otherwise)
         .to_owned()
-}
-
-/// A line of git's progress report (`Receiving objects: 45% (…)`).
-fn is_progress(line: &str) -> bool {
-    [
-        "Receiving objects",
-        "Resolving deltas",
-        "remote: Enumerating",
-        "remote: Counting",
-        "remote: Compressing",
-        "remote: Total",
-    ]
-    .iter()
-    .any(|prefix| line.starts_with(prefix))
 }

@@ -15,6 +15,9 @@ publish = false
 # The rules a supervisor judges by are the profile purlis compiles for macOS's Seatbelt, read
 # here: its regular expressions are the regex crate's dialect for every pattern purlis writes.
 regex = "1"
+# The parser `regex` itself reads a pattern with: what every match of one must begin with is read
+# from its parsed form (`profile::index`). Already in this workspace's lockfile.
+regex-syntax = "0.8"
 
 [target."cfg(target_os = \"linux\")".dependencies]
 # The kernel's Landlock, through the crate its own maintainers publish (MIT OR Apache-2.0).

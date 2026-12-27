@@ -31,6 +31,10 @@ use crate::forge::{Failure, LIST_TIMEOUT, quote};
 /// The sentence GitHub's refusal carries, lower-cased for the comparison.
 const RESTRICTION: &str = "oauth app access restrictions";
 
+/// What `gh` says, on a line of its own, of an answer with GitHub's `X-GitHub-SSO` header, which
+/// it does not show (#10421). Lower-cased for the comparison.
+const SSO_LINE: &str = "\nauthorize in your web browser: ";
+
 /// Whether GitHub answered 403: by its status where the transport saw one, else by the CLI's
 /// own `(HTTP 403)` ending (the CLI's reply has no status), never one a message quotes (#10393).
 fn forbidden(reply: &Reply) -> bool {
@@ -38,7 +42,7 @@ fn forbidden(reply: &Reply) -> bool {
 }
 
 /// What a refused read of the repo was, told from the 403 and GitHub's words for it.
-enum Refusal {
+pub(super) enum Refusal {
     Restricted,
     Sso,
     /// A 403 that names no cause.
@@ -47,14 +51,17 @@ enum Refusal {
     Other,
 }
 
-fn refusal(reply: &Reply) -> Refusal {
+pub(super) fn refusal(reply: &Reply) -> Refusal {
     if !forbidden(reply) {
         return Refusal::Other;
     }
     let said = reply.both().to_ascii_lowercase();
     if said.contains(RESTRICTION) {
         Refusal::Restricted
-    } else if reply.header("x-github-sso").is_some() || said.contains("saml") {
+    } else if reply.header("x-github-sso").is_some()
+        || said.contains("saml")
+        || said.contains(SSO_LINE)
+    {
         Refusal::Sso
     } else if matches!(reply.failure(), Failure::RateLimited { .. }) || said.contains("rate limit")
     {

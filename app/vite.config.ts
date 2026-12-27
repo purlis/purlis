@@ -182,6 +182,11 @@ export default defineConfig(async ({ command }) => ({
           ],
         }
       : {}),
+    // The stories' shards hold every file and cell once (#10491, `.storybook/shards.ts`).
+    // Loaded only when Vitest reads this file, as the stories are.
+    ...(process.env.VITEST
+      ? { sequence: { sequencer: (await import("./.storybook/shards.ts")).StoriesSequencer } }
+      : {}),
     projects: [
       {
         extends: true,

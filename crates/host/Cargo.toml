@@ -53,7 +53,7 @@ serde_json.workspace = true
 serde.workspace = true
 # `O_NOFOLLOW` for the host's lock and its host record, and the signal that ends what a host
 # left running (#2007): the version purlis-same-user already links.
-nix = { version = "0.32", default-features = false, features = ["fs", "net", "signal"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "net", "signal", "socket", "uio"] }
 # Where a bundle of code is kept while it crosses the link (#2046), removed with it.
 tempfile.workspace = true
 # Each code transfer's lines in the host's log (`purlis::code_transfer`, #9338): plain events,
@@ -68,6 +68,8 @@ test-support = []
 # A stand-in phone's own keys, which sign as a phone does (#9758).
 p256 = { version = "0.14", default-features = false, features = ["ecdsa", "std"] }
 purlis-host = { path = ".", features = ["test-support"] }
+# The fork lock held as a test needs it (#10445).
+purlis-terminal = { workspace = true, features = ["test-support"] }
 # In-memory links for the tests of what the host does with its programs (`link::serve_any`).
 purlis-session-protocol = { path = "../session-protocol", features = ["any-stream"] }
 tempfile.workspace = true

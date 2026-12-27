@@ -96,6 +96,40 @@ async fn a_sign_in_over_the_link_is_read_typed_to_and_ends_with_its_status() {
     assert!(signs.next(sign_in).await.is_err(), "let go once it ended");
 }
 
+/// **A sign-in is started under the fork lock** (#10445): one started while a git is handed the
+/// host's lock would inherit that lock, and hold it until the person had signed in.
+#[test]
+fn a_sign_in_waits_while_a_descriptor_that_programs_would_inherit_is_open() {
+    let (started, was_started) = std::sync::mpsc::channel();
+    let open = purlis_terminal::forklock::held_as_descriptors_are_made();
+    let starting = std::thread::spawn(move || {
+        tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap()
+            .block_on(async {
+                let signs = SignIns::default();
+                let answer = signs
+                    .start(&runs("exit 0"), &desktop(), start("work"))
+                    .await;
+                started.send(answer.is_ok()).unwrap();
+            });
+    });
+    assert!(
+        was_started
+            .recv_timeout(Duration::from_millis(300))
+            .is_err(),
+        "it started beside the open descriptor"
+    );
+    drop(open);
+    assert_eq!(
+        was_started.recv_timeout(Duration::from_secs(30)),
+        Ok(true),
+        "it starts once that is closed"
+    );
+    starting.join().unwrap();
+}
+
 /// **What the runner refuses to run is not started**, and a sign-in another link ran is none of
 /// this one's.
 #[tokio::test]

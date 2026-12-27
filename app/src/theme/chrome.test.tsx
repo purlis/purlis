@@ -144,6 +144,11 @@ import { findRow, findTree } from "../ui/tree/tree.testkit";
 import { RulesIMade } from "../AskRules";
 import { ConfirmList } from "../ui/dialog/ConfirmList";
 import { ChatActs } from "../phone/ChatActs";
+import { Drafts } from "../phone/drafts";
+import { PhoneSettings } from "../phone/Settings";
+import { PhoneInbox } from "../phone/Inbox";
+import { INSTALL, NESTED, sampleHome, withAsks } from "../phone/sample";
+import { ChatTasks } from "../phone/Tasks";
 
 vi.mock("../SessionPane", () => ({
   SessionPane: ({ session }: { session: number }) => (
@@ -817,12 +822,36 @@ const DIALOGS: Opened[] = [
     },
   },
   {
+    name: "removing one paired computer from a phone, its confirm (#10101)",
+    file: "phone/Settings.tsx",
+    open: async () => {
+      render(
+        <PhoneSettings
+          computers={[
+            {
+              id: "studio",
+              name: "Studio Mac",
+              address: "192.168.8.23",
+              standing: { is: "reached" },
+            },
+          ]}
+          onRemove={nothing}
+          onAdd={nothing}
+          look="phone"
+          onLook={nothing}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Remove pairing…" }));
+    },
+  },
+  {
     name: "stopping a chat from a phone, its confirm (#9912)",
     file: "phone/ChatActs.tsx",
     open: async () => {
       render(
         <ChatActs
           chat={{ chat: "c1", project: "ide", run: "r1", state: "running", turn: "t1" }}
+          drafts={new Drafts()}
           reached
           waiting={0}
           act={() => new Promise(() => undefined)}
@@ -830,6 +859,35 @@ const DIALOGS: Opened[] = [
         />,
       );
       await userEvent.click(screen.getByRole("button", { name: "Stop…" }));
+    },
+  },
+  {
+    name: "an open chat's tasks on a phone (#9915)",
+    file: "phone/Tasks.tsx",
+    open: async () => {
+      const chat = NESTED.snapshot.chats[0];
+      render(<ChatTasks chat={chat} shown={NESTED} onSwitch={nothing} />);
+      await userEvent.click(screen.getByRole("button", { name: /^9 tasks/ }));
+    },
+  },
+  {
+    name: "how long to snooze an ask on a phone (#10102)",
+    file: "phone/Inbox.tsx",
+    open: async () => {
+      const { snapshot } = withAsks([INSTALL]);
+      const { act, conversation } = sampleHome();
+      render(
+        <PhoneInbox
+          shown={{ reached: true, snapshot: { ...snapshot, finished: [] } }}
+          asks={{ waiting: [INSTALL], snoozed: [] }}
+          act={act}
+          conversation={conversation}
+          onAsk={nothing}
+          onChat={nothing}
+        />,
+      );
+      fireEvent.contextMenu(screen.getByRole("row", { name: /^Order page/ }));
+      await userEvent.click(await screen.findByRole("menuitem", { name: "Snooze…" }));
     },
   },
   {

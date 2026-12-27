@@ -9,7 +9,7 @@
 //! computer: the list, taking a phone out of it, turning the route on, and pairing.
 //!
 //! No key crosses here, not even a public one: a phone is named by the device id the host gave
-//! it and by the name it gave itself.
+//! it and by the name it gave itself, and a new key that waits for the person's press by its hash.
 
 use serde::{Deserialize, Serialize};
 
@@ -36,6 +36,10 @@ pub struct MessageToDeliver {
     pub by: String,
     /// The message, at most [`MOST_MESSAGE_BYTES`], with no control character but a line's end.
     pub words: String,
+    /// The action of the phone's that sends it, by the id the phone made for it (1.127), so the
+    /// entry it becomes says which it is. None from a host before 1.127.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub action: Option<String>,
 }
 
 /// **What the window says of a project for a paired phone's screens** (1.119, #9913):
@@ -404,6 +408,9 @@ pub enum PhoneRead {
         earlier: Option<u64>,
         /// False where the window let older entries go.
         from_start: bool,
+        /// Where the conversation stood as the page was taken (1.127).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        cursor: Option<PhoneChatCursor>,
     },
     /// A page of its terminal's history, masked together with the screen (1.124, #9918).
     History {
@@ -434,11 +441,13 @@ impl std::fmt::Debug for PhoneRead {
                 entries,
                 earlier,
                 from_start,
+                cursor,
             } => f
                 .debug_struct("Conversation")
                 .field("entries", entries)
                 .field("earlier", earlier)
                 .field("from_start", from_start)
+                .field("cursor", cursor)
                 .finish(),
             Self::History { rows, earlier } => f
                 .debug_struct("History")
@@ -452,8 +461,104 @@ impl std::fmt::Debug for PhoneRead {
     }
 }
 
-/// The most entries a page of a conversation holds ([`PhoneRead::Conversation`]).
+/// The most entries a page of a conversation holds ([`PhoneRead::Conversation`]), and one batch of
+/// what moved in it ([`PhoneConversation`]).
 pub const MOST_PAGE_ENTRIES: usize = 50;
+
+/// The most bytes of text one batch of a conversation holds ([`PhoneConversation`]).
+pub const MOST_PAGE_BYTES: usize = 64 * 1024;
+
+/// **How far a conversation is followed** (1.127, #10351): the window's own epoch, a random id, and
+/// how many changes it had made in it. The host passes it on as it is.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PhoneChatCursor {
+    pub epoch: String,
+    pub count: u64,
+}
+
+/// **Follow the conversation of a chat for a phone** (1.127, #10351):
+/// [`crate::session::Pushed::FollowForAPhone`]. The window answers with what moved after `since`,
+/// or with its newest page, and then each time something moves
+/// ([`crate::session::Command::PhoneConversation`]), until it is told the phone follows no more
+/// ([`crate::session::Pushed::UnfollowForAPhone`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FollowForAPhone {
+    /// The follow, by the number the host gave it: never used again while the host runs.
+    pub follow: u64,
+    /// The project the chat is in, by its id.
+    pub project: String,
+    /// The chat's number in its project.
+    pub chat: u32,
+    /// The id this host lists the chat by, and the run the phone saw it in: the window sends no
+    /// other.
+    pub program: String,
+    pub run: String,
+    /// Who follows: `phone:<its device id>`.
+    pub by: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<PhoneChatCursor>,
+}
+
+/// **What the window sends a phone that follows a conversation** (1.127, #10351), each entry masked.
+/// Its `Debug` says how many entries there are, and never what is in them.
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneConversation {
+    /// Its newest page, in place of all the phone holds. It takes the place of a batch the phone's
+    /// link has not taken.
+    Start {
+        cursor: PhoneChatCursor,
+        entries: Vec<PhoneEntry>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        earlier: Option<u64>,
+        from_start: bool,
+    },
+    /// All that moved after the phone's cursor, each entry whole and as it is now. Refused where the
+    /// batch before it is not taken yet.
+    Moved {
+        cursor: PhoneChatCursor,
+        entries: Vec<PhoneEntry>,
+    },
+    /// Nothing moved for a while. The window says so to be told whether the phone still follows; the
+    /// phone is sent nothing.
+    Unchanged {},
+    /// Not sent: the window could not be sure every secret in it is masked. It takes the place of a
+    /// batch not taken.
+    OpenOnYourComputer {},
+    /// The window cannot send it now, and why. The follow is over.
+    Refused { why: String },
+    /// The chat, or the run the phone saw, is there no more. The follow is over, and the phone is
+    /// told so behind a batch not taken.
+    Gone {},
+}
+
+impl std::fmt::Debug for PhoneConversation {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Start {
+                cursor,
+                entries,
+                earlier,
+                from_start,
+            } => f
+                .debug_struct("Start")
+                .field("cursor", cursor)
+                .field("entries", &entries.len())
+                .field("earlier", earlier)
+                .field("from_start", from_start)
+                .finish(),
+            Self::Moved { cursor, entries } => f
+                .debug_struct("Moved")
+                .field("cursor", cursor)
+                .field("entries", &entries.len())
+                .finish(),
+            Self::Unchanged {} => f.write_str("Unchanged"),
+            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::Refused { why } => f.debug_struct("Refused").field("why", why).finish(),
+            Self::Gone {} => f.write_str("Gone"),
+        }
+    }
+}
 
 /// One entry of a chat's conversation, as a phone is shown it (1.123, #10104).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -465,6 +570,31 @@ pub struct PhoneEntry {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub turn: Option<u32>,
     pub kind: PhoneEntryKind,
+    /// [`Self::at`] in milliseconds (1.127).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub at_ms: Option<u64>,
+}
+
+/// How many bytes of text `entries` hold: what one batch of a conversation is measured by
+/// ([`MOST_PAGE_BYTES`]).
+pub fn bytes_of_text(entries: &[PhoneEntry]) -> usize {
+    entries
+        .iter()
+        .map(|entry| match &entry.kind {
+            PhoneEntryKind::Sent { text, .. }
+            | PhoneEntryKind::Asked { text }
+            | PhoneEntryKind::Answered { text } => text.len(),
+            PhoneEntryKind::Ran { line, .. } => line.len(),
+            PhoneEntryKind::Ask { title, outcome, .. } => {
+                title.len() + outcome.as_ref().map_or(0, String::len)
+            }
+            PhoneEntryKind::Task { name, ended, .. } => {
+                let says = ended.as_ref().and_then(|ended| ended.says.as_ref());
+                name.len() + says.map_or(0, String::len)
+            }
+            PhoneEntryKind::Withheld {} => 0,
+        })
+        .sum()
 }
 
 /// What an entry is, each text masked.
@@ -475,9 +605,13 @@ pub enum PhoneEntryKind {
     Sent {
         text: String,
         from_a_phone: bool,
+        /// Retired (1.127): no window has sent it, and its name is not used again.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         act: Option<u64>,
         delivered: bool,
+        /// The phone's action that sent it (1.127, [`MessageToDeliver::action`]).
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        action: Option<String>,
     },
     Asked {
         text: String,
@@ -581,6 +715,44 @@ pub struct PairedPhone {
     pub last_seen: Option<u64>,
     /// Whether it is linked now.
     pub linked: bool,
+    /// What it approves with (1.129). None from a host before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<PhoneApproves>,
+    /// The new key it made and that waits for the person's press (1.129).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_key: Option<WaitingKey>,
+}
+
+/// **What a paired phone approves with** (1.129, ADR 0136 as amended 2026-12-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum PhoneApproves {
+    /// A key that works only with this unlock.
+    ApprovalKey { unlock: PhoneUnlock },
+    /// The key it was paired with before there were approval keys, until `until`, in seconds since
+    /// 1970.
+    OldKey { until: u64 },
+    /// Nothing: it is reading only.
+    Nothing,
+}
+
+/// The unlock an approval key takes, as its phone said: for the words alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneUnlock {
+    Face,
+    Touch,
+}
+
+/// **A new key of a phone's that waits for the person's press** (1.129): it signs nothing until
+/// [`crate::session::Command::SettlePhoneKey`] names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingKey {
+    /// The key's hash.
+    pub key: String,
+    pub unlock: PhoneUnlock,
+    /// When the phone gave it, in seconds since 1970. It waits 7 days.
+    pub given_at: u64,
 }
 
 /// **The route phones come in on, as it stands** (#9759, ADR 0136 §5).
@@ -657,6 +829,9 @@ pub struct PairingNow {
     /// with nothing hidden in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
+    /// Whether the phone that waits brought no key to approve with, so it is reading only (1.129).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_only: bool,
     /// How many connections failed to prove they held the code.
     #[serde(default)]
     pub tried: u32,
@@ -762,6 +937,40 @@ mod tests {
         let said = format!("{command:?}");
         assert!(!said.contains("words"), "{said}");
         assert!(said.contains("rows: 3"), "{said}");
+    }
+
+    #[test]
+    fn a_batch_of_a_conversation_says_nothing_of_its_words_in_a_log() {
+        let cursor = PhoneChatCursor {
+            epoch: "01J9ZQ4B000000000000000001".into(),
+            count: 3,
+        };
+        let entries = vec![
+            PhoneEntry {
+                id: 1,
+                at: 1,
+                turn: None,
+                kind: PhoneEntryKind::Answered {
+                    text: "plain words".into(),
+                },
+                at_ms: Some(1000),
+            };
+            3
+        ];
+        for shown in [
+            PhoneConversation::Start {
+                cursor: cursor.clone(),
+                entries: entries.clone(),
+                earlier: None,
+                from_start: true,
+            },
+            PhoneConversation::Moved { cursor, entries },
+        ] {
+            let command = crate::session::Command::PhoneConversation { follow: 1, shown };
+            let said = format!("{command:?}");
+            assert!(!said.contains("words"), "{said}");
+            assert!(said.contains("entries: 3"), "{said}");
+        }
     }
 
     #[test]

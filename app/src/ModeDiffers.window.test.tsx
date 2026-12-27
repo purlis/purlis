@@ -78,6 +78,7 @@ const told = (mode: ModeDiffers | null): ChatNoticed => ({
   unlocked: [],
   lock_unread: [],
   undeclared: null,
+  memory_ended: null,
 });
 
 const PLAN: ModeDiffers = { set: "default", reported: "plan", harness: "claude" };

@@ -276,7 +276,30 @@ pub fn lines_of(record: &Record, depth: u32) -> Vec<Line> {
             &dispatchrecord::masked(&record.brief),
         )
     }];
+    // The reports a task sent before the one it ended with (#1768), or while it waits on its
+    // request (#10641), each where it was sent: messages may follow the second kind. A record
+    // purlis or the person ended is never reported again ([`dispatchrecord::reported_again`]),
+    // so each is the chat's own.
+    let mut earlier = record.earlier.iter().peekable();
+    let sent = |n: usize, earlier: &dispatchrecord::Earlier| {
+        let report = &earlier.report;
+        Line {
+            by_purlis: purlis_wrote(report, None),
+            outcome: Some(report.outcome),
+            files: paths_named(&report.changed),
+            ..line(
+                n,
+                &earlier.at,
+                Kind::Report,
+                &dispatchrecord::masked(&report.text),
+            )
+        }
+    };
     for said in &record.talk {
+        // Both are `dispatch::stamp`'s, one shape in UTC, so they compare as text.
+        while let Some(before) = earlier.next_if(|one| one.at < said.at) {
+            lines.push(sent(lines.len(), before));
+        }
         lines.push(Line {
             // The person's answer, which the record says is theirs (#1496).
             by_person: said.by == Some(dispatchrecord::By::Person),
@@ -309,23 +332,8 @@ pub fn lines_of(record: &Record, depth: u32) -> Vec<Line> {
             ..line(lines.len(), &at, Kind::Unkept, "")
         });
     }
-    // The reports a task sent before the one it ended with (#1768), each where it was sent.
-    // Each is one the record ended with before a report of the chat's took its place, and a
-    // record purlis or the person ended is never reported again
-    // ([`dispatchrecord::reported_again`]), so each is the chat's own.
-    for earlier in &record.earlier {
-        let report = &earlier.report;
-        lines.push(Line {
-            by_purlis: purlis_wrote(report, None),
-            outcome: Some(report.outcome),
-            files: paths_named(&report.changed),
-            ..line(
-                lines.len(),
-                &earlier.at,
-                Kind::Report,
-                &dispatchrecord::masked(&report.text),
-            )
-        });
+    for later in earlier {
+        lines.push(sent(lines.len(), later));
     }
     if let (Some(report), Some(ended)) = (&record.report, &record.ended) {
         let kind = match report.outcome {

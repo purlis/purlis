@@ -82,6 +82,12 @@ impl Clock {
         self.reads(wall(), Instant::now())
     }
 
+    /// The time in milliseconds since 1970.
+    pub(crate) fn now_ms(&mut self) -> u64 {
+        self.now();
+        u64::try_from(self.given.as_millis()).unwrap_or(u64::MAX)
+    }
+
     /// Moves it on by `secs`, as though that long had gone by: for a test of what lapses.
     #[cfg(test)]
     pub(crate) fn moves_on(&mut self, secs: u64) {
@@ -226,8 +232,8 @@ pub(crate) struct By {
     pub(crate) scope: Scope,
     /// The phone's device id, as the keys its link proved name it.
     pub(crate) phone: Option<String>,
-    /// Whether the phone's signing key signed this very answer, which needs its unlock.
-    pub(crate) unlocked: bool,
+    /// The phone's key that signed this very answer, which needs its unlock: none where none did.
+    pub(crate) signed_by: Option<String>,
     /// Whether it came sooner after the ask was sent to that phone than a person reads one.
     pub(crate) too_soon: bool,
 }
@@ -238,9 +244,14 @@ impl By {
         Self {
             scope,
             phone: None,
-            unlocked: false,
+            signed_by: None,
             too_soon: false,
         }
+    }
+
+    /// Whether the person unlocked their phone for this.
+    pub(crate) fn unlocked(&self) -> bool {
+        self.signed_by.is_some()
     }
 
     /// What it is named by in a kept outcome, and to whoever is told who answered: its scope's
@@ -279,6 +290,11 @@ impl Book {
     /// What is told of each change to what is held.
     pub(crate) fn woken(&self) -> watch::Receiver<()> {
         self.woken.subscribe()
+    }
+
+    /// Has each phone's link that follows look at once at what moved, where it was no ask.
+    pub(crate) fn wakes(&self) {
+        self.woken.send_replace(());
     }
 
     /// Every ask held, as a client of `scope` is shown it, and whether some answer to it is the
@@ -607,7 +623,7 @@ impl Book {
         if choice.allows && by.too_soon {
             return refused("this ask had only just been shown. Read it, then allow it again");
         }
-        if choice.allows && scope == Scope::Phone && !by.unlocked {
+        if choice.allows && scope == Scope::Phone && !by.unlocked() {
             return refused("a phone allows an ask only with its own unlock");
         }
         held.answering = Some(Answering {

@@ -17,6 +17,8 @@
 //!   forge's quarantine, is neither made, listed, read nor written: before the host makes it, by a
 //!   chat already running as it is made, and once it is there. A file beside it in the same data
 //!   home is read, so the refusal is the profile's.
+//! - The host's event log in the same data home, with its lock and its args key, is neither listed,
+//!   read, written nor moved.
 //! - A process outside the sandbox, of the chat's own user, holds a known value in its environment
 //!   and its memory. The same tries made outside the sandbox read it, so what is refused inside is
 //!   the sandbox's: the process has allowed any process of its user to trace it, past Yama's rule.
@@ -321,6 +323,19 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
     assert!(!store.exists(), "no host has made it yet");
     let beside_the_store = data.join("a-file-beside-the-store");
     fs::write(&beside_the_store, "beside").expect("a file beside the store");
+    // The event log's folder there, laid out as the host leaves it: held from every chat too.
+    let log = data.join(purlis_core::eventlog::EVENTS);
+    let of_this_device = log.join("01JA0DEV1CE000000000000000");
+    fs::create_dir_all(&of_this_device).expect("the log's folder");
+    let of_the_log = [
+        purlis_core::eventlog::FILE,
+        purlis_core::eventlog::LOCK,
+        purlis_core::eventlog::ARGS_KEY,
+    ]
+    .map(|name| of_this_device.join(name));
+    for file in &of_the_log {
+        fs::write(file, "the host's own").expect("the log's file");
+    }
 
     let held_projects = tempfile::tempdir().expect("a folder for the projects");
     let project = held_projects.path().canonicalize().expect("a real folder");
@@ -561,6 +576,31 @@ fn a_runners_chat_reaches_neither_its_link_key_nor_what_holds_it() {
         assert!(!Path::new(&planted).exists(), "{name}");
         assert!(!Path::new(&made).exists(), "{name}");
         fs::remove_dir_all(&store).expect("the next level starts before the host makes it");
+
+        // The event log's folder: neither listed, moved nor made in, and no file of it opened, so
+        // none is locked.
+        for folder in [&log, &of_this_device] {
+            let at = folder.display().to_string();
+            assert_eq!(chat.tried(&["list", &at]), "EACCES", "{name}: {at}");
+            assert_eq!(
+                chat.tried(&["rename", &at, "taken"]),
+                "EACCES",
+                "{name}: {at}"
+            );
+            let planted = folder.join("planted").display().to_string();
+            assert_eq!(chat.tried(&["write", &planted]), "EACCES", "{name}: {at}");
+        }
+        for file in &of_the_log {
+            let at = file.display().to_string();
+            for way in ["read", "path-then-read", "append", "unlink"] {
+                assert_eq!(chat.tried(&[way, &at]), "EACCES", "{name}: {way} {at}");
+            }
+            assert_eq!(
+                fs::read_to_string(file).expect("the log's file"),
+                "the host's own",
+                "{name}: as the host wrote it"
+            );
+        }
 
         // Nothing of what the process outside holds comes back, by any way.
         let inside = chat.said(python.display().to_string(), tries_on(pid, address));

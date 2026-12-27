@@ -49,15 +49,16 @@ export function ChangesView({
               aria-label="Changed files"
               size="touch"
               onAction={(key) => {
-                const file = files.find((one) => one.path === key);
+                const file = files[Number(key)];
                 if (file !== undefined) onFile(file);
               }}
             >
-              {files.map((file) => {
+              {/* By its place: two files whose paths are masked have the same one. */}
+              {files.map((file, at) => {
                 const path = oneLine(file.path);
                 const mark = MARK_SAID[file.mark];
                 return (
-                  <ListRow key={file.path} id={file.path} textValue={`${path}, ${mark}`}>
+                  <ListRow key={at} id={String(at)} textValue={`${path}, ${mark}`}>
                     <RowLabel className="phone-path">{path}</RowLabel>
                     <RowTrail>{mark}</RowTrail>
                   </ListRow>

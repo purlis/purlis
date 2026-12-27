@@ -58,6 +58,7 @@ pub mod seal;
 pub mod sealed_set;
 pub mod seen;
 pub mod setup;
+pub mod tells;
 pub mod tokeyring;
 pub mod totp;
 pub mod tty;

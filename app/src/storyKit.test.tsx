@@ -7,10 +7,19 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import { createElement, createRef, type ReactElement } from "react";
+import { userEvent } from "storybook/test";
 import { clockNow, useNow, useNowDate } from "./rowClock";
 import { freshness } from "./artifacts";
 import { HostsTable } from "./settings/HostsTable";
-import { advance, atTwiceTheText, pinnedNow, unpinAfterAStory } from "./stories.testkit";
+import { Button } from "./ui/button/Button";
+import {
+  WINDOW_GLOBAL,
+  advance,
+  atTwiceTheText,
+  picturedWhole,
+  pinnedNow,
+  unpinAfterAStory,
+} from "./stories.testkit";
 
 afterEach(cleanup);
 
@@ -43,6 +52,46 @@ describe("the story kit's pinned now", () => {
   it("refuses to advance a clock no story has pinned, so no pin outlives its story", () => {
     expect(() => advance(60_000)).toThrow("advance: no pinnedNow holds this story");
     expect(Math.abs(clockNow() - Date.now())).toBeLessThan(1000);
+  });
+});
+
+describe("a story's picture", () => {
+  /** What the window was resized to, with a frame that ends `foot` px down the page. */
+  const resizedFor = async (foot: number) => {
+    const sizes: number[][] = [];
+    const own = window.innerHeight;
+    const page = globalThis as Record<string, unknown>;
+    page[WINDOW_GLOBAL] = (width: number, height: number) => {
+      sizes.push([width, height]);
+      window.innerHeight = height;
+      return Promise.resolve();
+    };
+    const { container } = render(<div data-story-frame="" />);
+    const frame = container.firstElementChild as HTMLElement;
+    frame.getBoundingClientRect = () => new DOMRect(0, 0, 940, foot);
+    try {
+      await picturedWhole();
+    } finally {
+      page[WINDOW_GLOBAL] = undefined;
+      window.innerHeight = own;
+    }
+    return sizes;
+  };
+
+  it("is taken in a window as tall as the story, and in its own where the story fits", async () => {
+    const taller = window.innerHeight + 650.4;
+    expect(await resizedFor(taller)).toEqual([[window.innerWidth, Math.ceil(taller)]]);
+    expect(await resizedFor(window.innerHeight)).toEqual([]);
+  });
+
+  it("has no pointer left on what its play clicked", async () => {
+    render(<Button>Options</Button>);
+    const button = screen.getByRole("button", { name: "Options" });
+    await userEvent.click(button);
+    expect(button).toHaveAttribute("data-hovered");
+    await picturedWhole();
+    expect(button).not.toHaveAttribute("data-hovered");
+    expect(button).toHaveFocus();
   });
 });
 

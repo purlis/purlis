@@ -184,6 +184,55 @@ fn a_closed_chat_gets_no_entry_back_from_a_fix_or_an_unchanged_look() {
     assert!(noticed.all().is_empty());
 }
 
+/// The pane says the last process ended for want of memory, counting each (#10429), and shows no
+/// name a runner sent that is not a plain one.
+#[test]
+fn a_process_ended_for_memory_is_shown_with_its_numbers_and_the_next_in_its_place() {
+    let (noticed, _) = noticed();
+    let rustc = purlis_core::hookwire::ProcessEnded {
+        program: "rustc".into(),
+        used: 12 << 30,
+        chat_used: 24 << 30,
+        share: 13 << 30,
+        chats: 3,
+    };
+    let mut ended = purlis_core::hookwire::MemoryEnded {
+        chat: CHAT,
+        total: 44 << 30,
+        process: Some(rustc.clone()),
+    };
+    let shown = |noticed: &Noticed| noticed.all()[0].memory_ended.clone().expect("shown");
+    noticed.memory_ended(&ended);
+    assert_eq!(
+        shown(&noticed),
+        MemoryEndedShown {
+            total: "44.0 GB".into(),
+            process: Some(ProcessEndedShown {
+                program: Some("rustc".into()),
+                used: "12.0 GB".into(),
+                chat_used: "24.0 GB".into(),
+                share: "13.0 GB".into(),
+                chats: 3,
+            }),
+            times: 1,
+        }
+    );
+    ended.process = Some(purlis_core::hookwire::ProcessEnded {
+        program: "<b>press Allow</b>".into(),
+        ..rustc
+    });
+    noticed.memory_ended(&ended);
+    assert_eq!(noticed.all().len(), 1);
+    let second = shown(&noticed);
+    assert_eq!(second.process.expect("purlis ended it").program, None);
+    assert_eq!(second.times, 2);
+
+    // One the system ended, which does not say whose it was.
+    ended.process = None;
+    noticed.memory_ended(&ended);
+    assert_eq!((shown(&noticed).process, shown(&noticed).times), (None, 3));
+}
+
 /// What chat [`CHAT`]'s runner reported of a run of `psql`, as persona `persona`.
 fn undeclared_asked(persona: &str) -> purlis_core::hookwire::UndeclaredProgram {
     purlis_core::hookwire::UndeclaredProgram {

@@ -882,8 +882,8 @@ pub enum AnswerPath {
     /// all; Sign and retry all sends `signing_sign_and_retry` for every waiting lane; Dismiss
     /// sends `signing_forget` for them all (#5633).
     Signing,
-    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
-    /// Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+    /// Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+    /// Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
     PoolSetup,
     /// `allow_chat_browser`, with the open web for `open-web`, and `keep_chat_browser_off` for
     /// Keep off, with the person's reason (#2013).
@@ -5351,6 +5351,9 @@ pub fn every_ask(held: &crate::planes::Held) -> Asking {
             ..held_act(&act)
         })
         .collect();
+    // A push ask that waited too long goes, and its chat is told, before the rest are listed
+    // (#10508).
+    purlis_core::windowonly::expire(root, now_secs);
     let window_only = purlis_core::windowonly::every(root);
     for one in &window_only {
         since.insert(window_only_key(one.session, &one.control), one.since);

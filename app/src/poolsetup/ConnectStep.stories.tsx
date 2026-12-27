@@ -16,7 +16,7 @@ import type {
   PoolSetupShown,
   PoolSetupStep,
 } from "../bindings";
-import { expectFocusInSight } from "../stories.testkit";
+import { expectFocusInSight, picturedWhole } from "../stories.testkit";
 import { ConnectStep } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
 
@@ -121,6 +121,7 @@ const shown = (step: PoolSetupStep, pool: string | null = null): PoolSetupShown 
 
 const meta = {
   component: ConnectStep,
+  afterEach: picturedWhole,
   args: {
     step: PICK,
     shown: shown(PICK),

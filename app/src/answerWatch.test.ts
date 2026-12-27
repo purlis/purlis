@@ -69,5 +69,8 @@ describe("the commands that wait by design", () => {
   it("are each one the bindings have", () => {
     const asks = commands as unknown as Record<string, unknown>;
     for (const name of WAITS_BY_DESIGN) expect(typeof asks[name], name).toBe("function");
+    // Each hands the old runner's code on before it answers, up to Longest code send (#10425).
+    for (const press of ["poolSetupMoveRunner", "dockerPoolReplaceRunner"])
+      expect(WAITS_BY_DESIGN.has(press), press).toBe(true);
   });
 });

@@ -568,6 +568,7 @@ fn run_grant_carried_out(
         let grant = purlis_core::sandbox::local::VaultGrant {
             vault: open.bound.vault.clone(),
             persona: open.persona.clone(),
+            rest: Default::default(),
         };
         give_the_vault(held, network, open.bound.chat, &grant)?;
         vault_given = true;

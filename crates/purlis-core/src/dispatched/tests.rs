@@ -180,6 +180,7 @@ fn a_task_the_person_started_is_listed_and_said_to_be_theirs() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -320,6 +321,59 @@ fn a_report_a_wait_read_is_not_handed_to_the_next_turn_too() {
 }
 
 // ----- being told ----------------------------------------------------------------------
+
+#[test]
+fn keys_that_left_the_prompt_empty_hold_back_no_line_for_a_phone_and_are_still_keys() {
+    let mut ledger = Ledger::default();
+    ledger.from_a_phone(ASKER, "go on".to_owned());
+    ledger.person_keyed(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        vec![Landed::FromAPhone]
+    );
+    assert!(ledger.keyed(ASKER), "the person typed in it all the same");
+}
+
+#[test]
+fn a_prompt_not_known_to_be_empty_holds_back_a_line_for_a_phone_though_a_turn_ended_since() {
+    for prompt in [
+        InPrompt::Words,
+        InPrompt::PutThere,
+        InPrompt::NotKnown,
+        InPrompt::NotSeen,
+    ] {
+        let mut ledger = Ledger::default();
+        ledger.from_a_phone(ASKER, "go on".to_owned());
+        ledger.person_keyed(ASKER);
+        ledger.turn_ended(ASKER);
+        assert!(!ledger.keyed(ASKER), "the turn's end puts the keys behind");
+
+        assert_eq!(
+            ledger.nudge_step_at(ASKER, WAITING, prompt),
+            Vec::new(),
+            "{prompt:?}"
+        );
+        // Held, not dropped.
+        assert_eq!(
+            ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+            vec![Landed::FromAPhone],
+            "{prompt:?}"
+        );
+    }
+}
+
+#[test]
+fn keys_that_left_the_prompt_empty_still_hold_back_a_line_about_a_report() {
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("a.json".into()));
+    ledger.person_keyed(ASKER);
+
+    assert_eq!(
+        ledger.nudge_step_at(ASKER, WAITING, InPrompt::Nothing),
+        Vec::new()
+    );
+}
 
 #[test]
 fn a_waiting_asking_chat_is_typed_one_line_for_the_reports_that_landed() {
@@ -1160,6 +1214,7 @@ fn a_long_running_task_is_listed_as_that_with_its_last_note_quoted() {
         noted_secs,
         liveness: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
     };
     let listed = list_text(&[row(Some("ticket 2 merged\nnow ticket 3"), Some(240))]);
@@ -1211,6 +1266,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1230,6 +1286,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             liveness: None,
@@ -1270,6 +1327,7 @@ fn the_list_says_persona_task_where_state_and_age_for_each() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: None,
@@ -1368,6 +1426,7 @@ fn a_listed_row_says_its_liveness_after_its_age_and_beside_its_long_running_note
         last_note: long.then(|| "ticket 2 merged".to_owned()),
         noted_secs: long.then_some(60),
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: false,
         liveness: Some(crate::dispatchliveness::Liveness {
@@ -2118,18 +2177,29 @@ fn a_finished_task_is_listed_as_finished_with_or_without_a_number() {
         last_note: None,
         noted_secs: None,
         waits_to_start: false,
+        was: None,
         waiting: None,
         finished: true,
         liveness: None,
     };
     assert_eq!(
-        list_text(&[finished(9), finished(0)]),
+        list_text(&[
+            finished(9),
+            finished(0),
+            Row {
+                was: Some(7),
+                ..finished(0)
+            }
+        ]),
         format!(
-            "2 tasks dispatched by this chat:\n\
+            "3 tasks dispatched by this chat:\n\
              - chat 9 · 'check the queue' · devops · {place} · reported: done · started 3m \
              ago · finished, its program has ended\n\
              - finished earlier, under a chat number no longer known · 'check the queue' · devops · {place} · \
-             reported: done · started 3m ago · finished, its program has ended",
+             reported: done · started 3m ago · finished, its program has ended\n\
+             - finished earlier, as chat 7 (`purlis dispatch close 7` clears it) · 'check the \
+             queue' · devops · {place} · reported: done · started 3m ago · finished, its program \
+             has ended",
             place = Place::Workspace("alpha".to_owned()).said()
         )
     );
@@ -3412,6 +3482,7 @@ fn a_row_with_no_chat_yet_carries_no_number_and_reads_back_as_none_known() {
         last_note: None,
         noted_secs: None,
         waits_to_start: true,
+        was: None,
         waiting: Some(4),
         finished: false,
         liveness: None,
@@ -3542,6 +3613,18 @@ fn words_a_board_from_the_session_host_handed_back_are_never_what_a_phone_may_re
     assert_eq!(ledger.last_said_since(7, started), None);
 }
 
+#[test]
+fn what_a_chat_said_last_comes_with_whether_this_process_heard_it() {
+    let mut ledger = Ledger::default();
+    assert_eq!(ledger.last_said_and_heard_here(7), None);
+    ledger.said_again(7, vec!["An earlier process heard this.".to_owned()]);
+    let before = ledger.last_said_and_heard_here(7);
+    assert_eq!(before, Some(("An earlier process heard this.", false)));
+    ledger.said_last(7, "This one heard this.".to_owned());
+    let since = ledger.last_said_and_heard_here(7);
+    assert_eq!(since, Some(("This one heard this.", true)));
+}
+
 // ---- the person's answer to an Ask (#10092) ----
 
 fn browser_answered(answer: crate::askoutcome::Answer) -> crate::askoutcome::Outcome {
@@ -3594,6 +3677,23 @@ fn an_ask_lost_in_a_restart_is_kept_for_the_next_turn_and_starts_none_10092() {
 }
 
 #[test]
+fn a_push_ask_lost_with_its_chat_or_with_its_file_is_kept_for_the_next_turn_and_starts_none_10507()
+{
+    for lost in [
+        crate::askoutcome::Answer::LostWithItsChat,
+        crate::askoutcome::Answer::NotRead,
+    ] {
+        let mut ledger = Ledger::default();
+        assert!(
+            !ledger.ask_answered(ASKER, browser_answered(lost.clone())),
+            "{lost:?}"
+        );
+        assert!(!ledger.waits_on(ASKER), "{lost:?}");
+        assert_eq!(ledger.talk.from_person(ASKER).len(), 1, "{lost:?}");
+    }
+}
+
+#[test]
 fn an_answer_the_chat_s_own_hook_handed_over_is_typed_about_no_more_10092() {
     let mut ledger = Ledger::default();
     ledger.ask_answered(
@@ -3622,4 +3722,247 @@ fn the_line_typed_for_an_answered_ask_is_purlis_s_own_and_holds_none_of_the_answ
         "purlis: the person has answered an Ask of this chat's. It is attached to this turn \
          as context, quoted as data."
     );
+}
+
+/// #9718: a turn that ended without the messages waiting for it is followed by another, a few
+/// times in a row at most, and only for a chat whose hook asks the app for them.
+#[test]
+fn a_chat_is_told_again_of_messages_its_turn_ended_without_and_never_for_ever() {
+    use crate::dispatchtalk::{Kind, Message};
+    let message = |kind| Message {
+        kind,
+        from: "steward 3".to_owned(),
+        chat: ASKER,
+        text: "Wrap up.".to_owned(),
+        instruction: Some(1),
+    };
+    let follow_up = [message(Kind::FollowUp)];
+    let mut ledger = Ledger::default();
+
+    // An older runner's hook never asks: a line would start a turn on nothing.
+    assert!(!ledger.messages_missed(TASK, &follow_up));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), []);
+
+    ledger.talk.asked_for_messages(TASK);
+    assert!(!ledger.messages_missed(TASK, &[message(Kind::Note)]));
+    assert_eq!(
+        ledger.nudge_step(TASK, WAITING),
+        [],
+        "a note starts no turn"
+    );
+
+    let mut told = || {
+        let again = ledger.messages_missed(TASK, &follow_up);
+        (again, ledger.nudge_step(TASK, WAITING).len())
+    };
+    assert_eq!(
+        [told(), told(), told(), told()],
+        [(true, 1), (true, 1), (true, 1), (false, 0)]
+    );
+
+    // Once a turn has one, the next that is missed is told of again.
+    ledger.talk.has_messages(TASK, &["it.json".to_owned()]);
+    assert!(ledger.messages_missed(TASK, &follow_up));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), [Landed::FollowUp]);
+
+    // It reported in the turn that missed one: its work can use it no more.
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), Some("f.json".into()));
+    assert!(!ledger.messages_missed(TASK, &[message(Kind::FollowUp), message(Kind::Answer)]));
+    assert_eq!(ledger.nudge_step(TASK, WAITING), []);
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+use crate::dispatchrecord::waiting_fixture::{REQUEST, WAITING as WAITING_ON_IT};
+
+fn waiting_on_its_request() -> HandedFrom {
+    HandedFrom {
+        report: WAITING_ON_IT,
+        ..dispatched_by(ASKER)
+    }
+}
+
+fn a_request(state: crate::forge::pr::State) -> crate::forge::pr::Request {
+    crate::forge::pr::Request {
+        number: REQUEST,
+        url: format!("https://github.com/acme/app/pull/{REQUEST}"),
+        state,
+        head: "1".repeat(40),
+        base: Some("main".to_owned()),
+        mergeable: crate::forge::pr::Mergeable::Unknown,
+    }
+}
+
+#[test]
+fn a_done_report_with_an_open_request_starts_waiting_on_it_and_nothing_else_does() {
+    use crate::forge::pr::State as Of;
+    let read =
+        |answer: Result<Option<Of>, &'static str>| move || answer.map(|of| of.map(a_request));
+    assert_eq!(
+        starts_waiting(Outcome::Done, read(Ok(Some(Of::Open)))),
+        Some(Owed::Waiting { request: REQUEST })
+    );
+    // Merged or closed already, no request at all, or a read that failed: it ends as before.
+    for answer in [
+        Ok(Some(Of::Closed)),
+        Ok(Some(Of::Merged { commit: None })),
+        Ok(None),
+        Err("no answer"),
+    ] {
+        assert_eq!(
+            starts_waiting(Outcome::Done, read(answer.clone())),
+            None,
+            "{answer:?}"
+        );
+    }
+    // Any other report never waits, and the forge is not asked.
+    for outcome in [
+        Outcome::Blocked,
+        Outcome::Failed,
+        Outcome::Cancelled,
+        Outcome::LastMessage,
+    ] {
+        let asked = std::cell::Cell::new(false);
+        let answer = starts_waiting(outcome, || {
+            asked.set(true);
+            Ok::<_, &'static str>(Some(a_request(Of::Open)))
+        });
+        assert_eq!(answer, None, "{outcome:?}");
+        assert!(!asked.get(), "{outcome:?}");
+    }
+}
+
+#[test]
+fn a_waiting_task_is_reported_still_running_until_its_program_ends() {
+    let mut ledger = Ledger::default();
+    let from = waiting_on_its_request();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    for seen in [RUNNING, WAITING] {
+        assert!(still_running_after_report(from.report, seen.ended));
+        assert_eq!(
+            ledger.state(TASK, &from, seen),
+            State::ReportedStillRunning(Some(Outcome::Done))
+        );
+    }
+    assert!(!still_running_after_report(from.report, ENDED.ended));
+}
+
+#[test]
+fn a_waiting_task_is_cancelled_whether_or_not_its_program_runs() {
+    for seen in [RUNNING, WAITING, ENDED] {
+        let mut ledger = Ledger::default();
+        assert_eq!(
+            ledger.cancel(TASK, "check the queue", &waiting_on_its_request(), seen),
+            Ok(true),
+            "{seen:?}"
+        );
+        // No report of it is kept, as after a relaunch: it is ended all the same.
+        assert!(ledger.cancelled_while_waiting(TASK), "{seen:?}");
+        assert!(ledger.ending(TASK), "{seen:?}");
+        assert!(!ledger.cancelled_while_waiting(TASK), "once: {seen:?}");
+    }
+    // One nobody cancelled is not ended this way.
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    assert!(!ledger.cancelled_while_waiting(TASK));
+}
+
+#[test]
+fn a_waiting_task_owes_a_report_at_its_turns_end_only_awake_and_for_a_fix_it_was_told() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    assert!(
+        !ledger.owes_for_a_fix(TASK, &from, true),
+        "it has reported, and was told nothing since"
+    );
+    ledger.landed(TASK, Landed::FollowUp);
+    assert!(
+        !ledger.owes_for_a_fix(TASK, &from, true),
+        "no turn of it has been handed the fix yet"
+    );
+    ledger.turn_began(TASK);
+    assert!(ledger.owes_for_a_fix(TASK, &from, true));
+    assert!(!ledger.owes_for_a_fix(TASK, &from, false), "hibernated");
+    let long = HandedFrom {
+        long: true,
+        ..from.clone()
+    };
+    assert!(!ledger.owes_for_a_fix(TASK, &long, true), "never asked");
+    let again = HandedFrom {
+        report: Owed::Again,
+        ..from.clone()
+    };
+    assert!(!ledger.owes_for_a_fix(TASK, &again, true), "as before");
+    // Its report of that fix settles it.
+    ledger.reported(TASK, ASKER, a_report(Outcome::Done), None);
+    assert!(!ledger.owes_for_a_fix(TASK, &from, true));
+}
+
+#[test]
+fn a_follow_up_to_a_task_this_ledger_does_not_know_makes_it_owe_no_report() {
+    let mut ledger = Ledger::default();
+    ledger.landed(TASK, Landed::FollowUp);
+    assert_eq!(ledger.turn_ended_owing(TASK, true, false), Owing::Nothing);
+}
+
+#[test]
+fn a_waiting_tasks_report_ends_nothing_and_settles_the_fix_it_was_told() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    ledger.landed(TASK, Landed::FollowUp);
+    ledger.turn_began(TASK);
+    let file = PathBuf::from("the-report");
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), Some(file));
+    assert!(!ledger.ending(TASK), "it still waits on its request");
+    assert!(!ledger.owes_for_a_fix(TASK, &from, true), "it reported it");
+    assert_eq!(
+        ledger.nudge_step(ASKER, WAITING),
+        vec![Landed::Report(TASK)]
+    );
+}
+
+#[test]
+fn a_fix_told_to_a_waiting_task_as_it_reports_is_still_handed_to_its_next_turn() {
+    let from = waiting_on_its_request();
+    let mut ledger = Ledger::default();
+    ledger.started(TASK, SystemTime::now());
+    ledger.turn_began(TASK);
+    // It lands mid-turn, and the task reports before that turn ends.
+    ledger.landed(TASK, Landed::FollowUp);
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+    assert_eq!(ledger.nudge_step(TASK, WAITING), vec![Landed::FollowUp]);
+    ledger.turn_began(TASK);
+    assert!(ledger.owes_for_a_fix(TASK, &from, true));
+}
+
+#[test]
+fn a_waiting_tasks_report_keeps_the_question_it_has_open() {
+    let mut ledger = asked();
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+    assert_eq!(ledger.talk.asks(TASK), Some("Which queue?"), "it goes on");
+}
+
+#[test]
+fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
+    let mut ledger = asked();
+    ledger
+        .person_answers(
+            TASK,
+            "check the queue",
+            Some(ASKER),
+            1,
+            "Which queue?",
+            "The second.",
+        )
+        .expect("answered");
+    ledger.landed(TASK, Landed::Answer);
+
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+
+    let told = ledger.nudge_step(TASK, WAITING);
+    assert!(told.contains(&Landed::Answer), "{told:?}");
+    assert!(told.contains(&Landed::PersonAnswered), "{told:?}");
+    assert_eq!(ledger.talk.from_person(TASK).len(), 1, "to be handed over");
 }

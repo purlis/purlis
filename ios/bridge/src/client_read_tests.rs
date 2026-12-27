@@ -5,7 +5,8 @@
 //! the link, answered as `purlis-host`'s `of_phone_reads` answers them.
 
 use purlis_client_protocol::{
-    DiffShown, EntryKind, EntryShown, FileChanged, Hunk, PageOf, ReadOf, ReadShown, Reading, Reads,
+    ChatCursor, DiffShown, EntryKind, EntryShown, FileChanged, Followed, Hunk, PageOf, ReadOf,
+    ReadShown, Reading, Reads,
 };
 
 use super::*;
@@ -298,6 +299,7 @@ async fn a_page_of_a_chats_conversation_is_read_and_handed_on_as_the_page_reads_
         at: 1_797_500_000 + id,
         turn: Some(1),
         kind,
+        at_ms: Some((1_797_500_000 + id) * 1000),
     };
     let reading = Reading::Shown(ReadShown::Conversation {
         entries: vec![
@@ -311,6 +313,10 @@ async fn a_page_of_a_chats_conversation_is_read_and_handed_on_as_the_page_reads_
         ],
         earlier: Some(8),
         from_start: true,
+        cursor: Some(ChatCursor {
+            epoch: "e1".into(),
+            count: 9,
+        }),
     });
     let home = home_answering(&identity, home_end, 5, reading);
     carry(&client, &mut phone_end, connected(&client), linked).await;
@@ -334,11 +340,12 @@ async fn a_page_of_a_chats_conversation_is_read_and_handed_on_as_the_page_reads_
             "shown": {
                 "entries": [
                     { "id": 8, "at": 1_797_500_008, "turn": 1,
-                      "kind": { "asked": { "text": "Fix the build." } } },
-                    { "id": 9, "at": 1_797_500_009, "turn": 1, "kind": { "withheld": {} } }
+                      "kind": { "asked": { "text": "Fix the build." } }, "at_ms": 1_797_500_008_000_u64 },
+                    { "id": 9, "at": 1_797_500_009, "turn": 1, "kind": { "withheld": {} }, "at_ms": 1_797_500_009_000_u64 }
                 ],
                 "earlier": 8,
-                "from_start": true
+                "from_start": true,
+                "cursor": { "epoch": "e1", "count": 9 }
             }
         })))
     );
@@ -566,4 +573,277 @@ fn an_event_says_nothing_of_a_screens_words_in_a_log() {
         }
     );
     assert_eq!(said, "Screen { screen: 37 }");
+}
+
+/// The page's `FollowSaid` of each batch in `seen`, in order.
+fn batches(seen: &[ClientEvent]) -> Vec<serde_json::Value> {
+    seen.iter()
+        .filter_map(|event| match event {
+            ClientEvent::Conversation { said } => Some(serde_json::from_str(said).unwrap()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn at(count: u64) -> ChatCursor {
+    ChatCursor {
+        epoch: "e1".into(),
+        count,
+    }
+}
+
+fn an_answer(id: u64, text: &str) -> EntryShown {
+    EntryShown {
+        id,
+        at: 1_797_500_000,
+        turn: None,
+        kind: EntryKind::Answered { text: text.into() },
+        at_ms: None,
+    }
+}
+
+fn batch(id: u64, shown: Followed) -> FromHome {
+    FromHome::Conversation {
+        id,
+        at_ms: 1_797_500_000_000,
+        shown: Box::new(shown),
+    }
+}
+
+/// The id, the chat, the run and the cursor of a follow.
+fn asked_to_follow(frame: &FromClient) -> (u64, &str, &str, Option<ChatCursor>) {
+    match frame {
+        FromClient::FollowChat {
+            id,
+            chat,
+            run,
+            since,
+        } => (*id, chat, run, since.clone()),
+        other => panic!("not a follow: {other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn a_conversation_is_followed_on_the_next_link_too_from_the_last_batch_the_page_was_given() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 8)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        let first = read_frame(&mut io).await;
+        let (id, ..) = asked_to_follow(&first);
+        // One of a follow that ended is nobody's.
+        write_frame(&mut io, &batch(id + 100, Followed::Gone {})).await;
+        let start = Followed::Start {
+            cursor: at(1),
+            entries: vec![an_answer(1, "one")],
+            earlier: Some(1),
+            from_start: false,
+        };
+        write_frame(&mut io, &batch(id, start)).await;
+        let moved = Followed::Moved {
+            cursor: at(2),
+            entries: vec![an_answer(2, "two")],
+        };
+        write_frame(&mut io, &batch(id, moved)).await;
+        let _ = io.read_u8().await;
+        first
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let step = client.follow("c1".into(), None);
+    let seen = carry(&client, &mut phone_end, step, |seen| {
+        batches(seen).len() == 2
+    })
+    .await;
+    drop(phone_end);
+
+    assert_eq!(
+        batches(&seen),
+        [
+            serde_json::json!({
+                "is": "start", "cursor": { "epoch": "e1", "count": 1 }, "earlier": 1,
+                "from_start": false,
+                "entries": [{ "id": 1, "at": 1_797_500_000, "kind": { "answered": { "text": "one" } } }],
+            }),
+            serde_json::json!({
+                "is": "moved", "cursor": { "epoch": "e1", "count": 2 },
+                "entries": [{ "id": 2, "at": 1_797_500_000, "kind": { "answered": { "text": "two" } } }],
+            }),
+        ]
+    );
+    let first = home.await.unwrap();
+    let (_, chat, run, since) = asked_to_follow(&first);
+    assert_eq!((chat, run, since), ("c1", "r1", None));
+
+    // The next link asks with its first frames, before the home has said anything.
+    assert_eq!(client.closed(), LinkEnded::WentAway);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 8)
+            .await
+            .expect("proved");
+        let snapshot_of = read_frame(&mut io).await;
+        let again = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(8)))).await;
+        let _ = io.read_u8().await;
+        (snapshot_of, again)
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    drop(phone_end);
+    let (snapshot_of, again) = home.await.unwrap();
+    assert!(matches!(snapshot_of, FromClient::Follow(_)));
+    let (_, chat, run, since) = asked_to_follow(&again);
+    assert_eq!((chat, run, since), ("c1", "r1", Some(at(2))));
+}
+
+#[tokio::test]
+async fn a_conversation_that_is_withheld_is_gone_on_with_from_nothing_and_one_gone_no_more() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 8)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        let first = read_frame(&mut io).await;
+        let (id, ..) = asked_to_follow(&first);
+        write_frame(&mut io, &batch(id, Followed::OpenOnYourComputer {})).await;
+        write_frame(&mut io, &batch(id, Followed::Gone {})).await;
+        let _ = io.read_u8().await;
+        first
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let since = r#"{"epoch":"e1","count":4}"#.to_owned();
+    let step = client.follow("c1".into(), Some(since));
+    let seen = carry(&client, &mut phone_end, step, |seen| {
+        batches(seen).len() == 2
+    })
+    .await;
+    assert_eq!(
+        batches(&seen),
+        [
+            serde_json::json!({ "is": "withheld" }),
+            serde_json::json!({ "is": "gone" }),
+        ]
+    );
+    // It is gone, so there is nothing to unfollow.
+    assert!(client.unfollow().send.is_empty());
+    drop(phone_end);
+    assert_eq!(asked_to_follow(&home.await.unwrap()).3, Some(at(4)));
+}
+
+#[tokio::test]
+async fn a_second_follow_takes_the_place_of_the_first_which_the_home_is_told() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 8)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        let frames = [
+            read_frame(&mut io).await,
+            read_frame(&mut io).await,
+            read_frame(&mut io).await,
+        ];
+        let (id, ..) = asked_to_follow(&frames[2]);
+        write_frame(&mut io, &batch(id, Followed::Gone {})).await;
+        let _ = io.read_u8().await;
+        frames
+    });
+    carry(&client, &mut phone_end, connected(&client), linked).await;
+    let mut step = client.follow("c1".into(), None);
+    step.send.extend(client.follow("c1".into(), None).send);
+    carry(&client, &mut phone_end, step, |seen| {
+        !batches(seen).is_empty()
+    })
+    .await;
+    drop(phone_end);
+    let [first, ended, second] = home.await.unwrap();
+    let (old, ..) = asked_to_follow(&first);
+    assert_eq!(ended, FromClient::UnfollowChat { id: old });
+    assert_ne!(asked_to_follow(&second).0, old);
+}
+
+#[tokio::test]
+async fn a_home_of_1_7_is_never_sent_a_follow_and_the_page_is_told_to_read_by_page() {
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let refused = [serde_json::json!({ "is": "refused" })];
+    // Nothing names the chat yet.
+    let unknown = client.follow("c1".into(), None);
+    assert_eq!(batches(&unknown.events), refused);
+
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 7)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
+        io
+    });
+    let seen = carry(&client, &mut phone_end, connected(&client), linked).await;
+    // What such a home cannot say is not made up for it.
+    assert!(!seen.contains(&ClientEvent::Forget), "{seen:?}");
+    let followed = client.follow("c1".into(), None);
+    assert!(followed.send.is_empty(), "nothing is sent");
+    assert_eq!(batches(&followed.events), refused);
+    assert!(client.unfollow().send.is_empty());
+}
+
+#[tokio::test]
+async fn the_page_is_told_to_let_go_of_what_it_keeps_where_the_home_says_so_or_starts_afresh() {
+    use purlis_client_protocol::Change;
+    let identity = Arc::new(home_identity());
+    let client = client(&identity);
+    let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
+    let home_identity = identity.clone();
+    let _home = tokio::spawn(async move {
+        let mut io = let_in_speaking(home_end, &home_identity, 8)
+            .await
+            .expect("proved");
+        let _ = read_frame(&mut io).await;
+        let shown = snapshot(7);
+        let change = Change {
+            epoch: shown.epoch.clone(),
+            revision: 8,
+            now: shown.now,
+            moved: Moved::ForgetConversations {},
+        };
+        write_frame(&mut io, &FromHome::Snapshot(Box::new(shown))).await;
+        write_frame(&mut io, &FromHome::Change(Box::new(change))).await;
+        io
+    });
+    let forgets = |seen: &[ClientEvent]| {
+        seen.iter()
+            .filter(|event| **event == ClientEvent::Forget)
+            .count()
+            == 2
+    };
+    carry(&client, &mut phone_end, connected(&client), forgets).await;
+}
+
+#[test]
+fn an_event_says_nothing_of_a_conversations_words_in_a_log() {
+    let said = format!(
+        "{:?}",
+        ClientEvent::Conversation {
+            said: r#"{"is":"moved","entries":["plain words"]}"#.to_owned(),
+        }
+    );
+    assert_eq!(said, "Conversation { said: 40 }");
 }

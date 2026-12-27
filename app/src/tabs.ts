@@ -194,14 +194,6 @@ export function harnessSetupView(cwd: string): ViewRef {
   return { from: null, view: "harness-setup", key: cwd };
 }
 
-/**
- * **Pool setup** (spec #4469): one guided tab from nothing to a working chat on a pool. One tab per
- * project for now; a pool of its own has one with its Open setup (#4491).
- */
-export const POOL_SETUP_VIEW: ViewRef = { from: null, view: "pool-setup", key: "" };
-/** What the Pool setup tab is called. */
-export const POOL_SETUP_TITLE = "Pool setup";
-
 /** What the harness setup tab is called. */
 export function harnessSetupTitle(workspace: string): string {
   return `Set up a harness · ${workspace}`;
@@ -234,11 +226,14 @@ function aSettingsTab(view: ViewRef): boolean {
 /**
  * **A view whose tab a launch does not put back**: a held dispatch's tab, which a launch before
  * #9922 opened for Approve (a held dispatch is in memory alone and answered in its Asks card now,
- * so a tab of it could only say it waits no more); and a tab of Settings, which is no tab since
- * #10011 ({@link aSettingsTab}).
+ * so a tab of it could only say it waits no more); a tab of Settings, which is no tab since #10011
+ * ({@link aSettingsTab}); and one of Pool setup, which runs in Settings › Pools since #10265.
  */
 export function goneWithItsLaunch(view: ViewRef): boolean {
-  return (view.from === null && view.view === "runner-dispatch") || aSettingsTab(view);
+  return (
+    (view.from === null && (view.view === "runner-dispatch" || view.view === "pool-setup")) ||
+    aSettingsTab(view)
+  );
 }
 
 /** **What a view is called by itself** (#5577): its own title, or its view's word where it was

@@ -176,6 +176,7 @@ pub mod leakguard;
 pub mod leftovers;
 pub mod leftwork;
 pub(crate) mod lfsupload;
+pub mod lineageroot;
 #[cfg(test)]
 mod lineartime;
 #[cfg(unix)]
@@ -258,6 +259,7 @@ pub mod proseguard;
 pub mod provenance;
 pub mod prune;
 pub mod publishproject;
+pub mod pushasks;
 pub mod pyjson;
 pub mod pypath;
 pub mod pyrepr;
@@ -295,6 +297,7 @@ pub mod runnerimage;
 pub mod runnerinstall;
 #[cfg(unix)]
 pub mod runnerlink;
+pub mod runnermemory;
 #[cfg(unix)]
 pub mod runners;
 pub mod runnertaint;
@@ -339,6 +342,7 @@ pub mod stuck;
 pub mod sweep;
 pub mod taskchanges;
 pub mod template;
+pub mod terminalsignins;
 pub mod tlsroute;
 // Public, and not `cfg(test)`: the integration tests of every crate copy the fixture planes
 // through it (#2089). Nothing in the product calls it.
@@ -364,6 +368,7 @@ pub mod toolhooks;
 pub mod touching;
 pub mod trace;
 pub mod tui;
+pub mod unknownkeys;
 pub mod updates;
 pub mod usage;
 pub mod version;

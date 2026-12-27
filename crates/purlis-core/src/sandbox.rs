@@ -280,6 +280,8 @@ impl Preset {
                 "rubygems.org",
                 "repo.maven.apache.org",
                 "repo1.maven.org",
+                // Where mise downloads Node (the steward's ruling of 2026-12-27, #10543).
+                "nodejs.org",
             ],
         }
     }
@@ -1021,7 +1023,7 @@ const LINK_HANDOVER: &str = "/run/purlis-link";
 
 /// What a chat's sandbox always denies (ADR 0067 §5). Classes, not a list of paths: each is
 /// turned into rules by [`Denied::of`], and no plane, persona or preset can remove one.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum Class {
     /// Chats never read a vault directly: every provider's storage and local session.
     Vaults,
@@ -1208,7 +1210,7 @@ pub fn is_credential(path: &Path, machine: &Machine) -> bool {
 }
 
 /// How much of a [`Planted`] name a chat is denied writing.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Reach {
     /// The name itself: it is never created, renamed, moved or removed. What is below it is
     /// written as usual. A directory moved into its place would bring its contents with it.
@@ -1222,7 +1224,8 @@ pub enum Reach {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Planted {
     /// The name, as `/`-separated parts, relative to the directory it is found in. A `**` part
-    /// stands for any number of directories, as in a submodule's git directory.
+    /// stands for any number of directories, as in a submodule's git directory, and a `*` in a part
+    /// for any part of one name (`mise.*.toml`).
     pub path: &'static str,
     pub reach: Reach,
 }
@@ -1241,6 +1244,31 @@ impl Planted {
             reach: Reach::AndBelow,
         }
     }
+
+    /// This name as it is held at the floor, where a chat writes everywhere, the person's home
+    /// included. mise keeps what it installs, its state and its cache in folders of its own name
+    /// there, so a folder [`MISE_FOLDER`] is held as an entry alone: none is made or moved into
+    /// place, and the configs and tasks in one are held by their own names.
+    pub(crate) fn at_the_floor(mut self) -> Self {
+        if self.path == MISE_FOLDER {
+            self.reach = Reach::Itself;
+        }
+        self
+    }
+
+    /// Whether the name is a pattern, and no one path below a folder.
+    pub(crate) fn is_pattern(&self) -> bool {
+        self.path.contains('*')
+    }
+
+    /// Whether an npm package may ship this name, so that it is written in a `node_modules` on
+    /// Linux (#10344): any but a repository's own and mise's. No package brings a `.git`, and purlis
+    /// runs git itself, outside any sandbox. mise reads each of its files going up from where a
+    /// command is run, so one a chat wrote there would say what a wider persona's `node` is (the
+    /// steward's ruling of 2026-12-26): a package that ships one is not unpacked by a chat.
+    pub(crate) fn is_shipped(&self) -> bool {
+        self.path != ".git" && !self.path.starts_with(".git/") && !MISE_CONFIGS.contains(&self.path)
+    }
 }
 
 /// What a program run later, outside any sandbox, loads code or settings from (ADR 0067 §5,
@@ -1249,7 +1277,98 @@ impl Planted {
 /// have code run outside its sandbox the next time a person, an editor or another chat opens
 /// the directory. The project's manifests are held only where they could change a chat's
 /// sandbox ([`MANIFESTS`]).
-pub const PLANTED: [Planted; 93] = [
+pub const PLANTED: [Planted; BESIDES_MISE.len() + MISE_CONFIGS.len()] = {
+    let mut out = [BESIDES_MISE[0]; BESIDES_MISE.len() + MISE_CONFIGS.len()];
+    let mut at = 1;
+    while at < out.len() {
+        out[at] = if at < BESIDES_MISE.len() {
+            BESIDES_MISE[at]
+        } else {
+            Planted::and_below(MISE_CONFIGS[at - BESIDES_MISE.len()])
+        };
+        at += 1;
+    }
+    out
+};
+
+/// **Every name mise reads its config under in a folder** (#10270, #10543; the steward's rulings of
+/// 2026-12-26): what says which tools a project's are, and runs code. The one list of them, held in
+/// [`PLANTED`] and told of where a chat's work moves ([`crate::codelink::moving::runs_here`]). A name
+/// left out is a way round the split of a project's tools by persona ([`project_tools`]), so one
+/// that is only believed to be read is here too. `.rtx.toml` is mise's from before it was renamed.
+///
+/// From mise's documentation, as the steward read it on 2026-12-27
+/// (<https://mise.jdx.dev/configuration.html>). `mise` and `.mise` are held whole, so no folder
+/// filled under another name is moved to one; at the floor `mise` is held as an entry, and what mise
+/// runs in one by its own names ([`Planted::at_the_floor`]). `miserc.toml` is read only in `.config`: it is held
+/// anywhere, as `mise.toml` and `mise` are, so no folder that holds one is moved to `.config`.
+pub const MISE_CONFIGS: [&str; 23] = [
+    ".tool-versions",
+    "mise.toml",
+    "mise.*.toml",
+    ".mise.toml",
+    ".mise.*.toml",
+    ".mise",
+    MISE_FOLDER,
+    "mise/config.toml",
+    "mise/config.*.toml",
+    "mise/conf.d",
+    "mise/miserc.toml",
+    // The programs mise runs as tasks, each a file of its own.
+    "mise/tasks",
+    "mise-tasks",
+    ".mise-tasks",
+    ".config/mise",
+    ".config/mise.toml",
+    ".config/mise.*.toml",
+    ".config/miserc.toml",
+    "miserc.toml",
+    ".miserc.toml",
+    ".miserc.*.toml",
+    ".rtx.toml",
+    ".rtx.*.toml",
+];
+
+/// mise's folder in a project, whose configs are named below it in [`MISE_CONFIGS`] too: at the
+/// floor the folder is held as an entry alone ([`Planted::at_the_floor`]).
+pub(crate) const MISE_FOLDER: &str = "mise";
+
+/// Whether the folder `above`, by its names, is one where a `mise` is no project's config: where
+/// mise itself keeps what it installs, its state and its cache in a home, and a project's cache
+/// home, where purlis keeps what mise installs for chats ([`project_tools::DIR`]).
+pub(crate) fn keeps_mises_own(above: &[&str]) -> bool {
+    matches!(
+        above,
+        [.., ".local", "share" | "state"]
+            | [.., ".cache"]
+            | [.., "Library", "Caches"]
+            | [.., "cache-homes", _]
+    )
+}
+
+/// Whether `on_disk`, one name, is `part`, a part of a [`Planted`] name: a `*` in it is any text.
+pub(crate) fn is_part(part: &str, on_disk: &str) -> bool {
+    match part.split_once('*') {
+        Some((start, end)) => {
+            on_disk.len() >= start.len() + end.len()
+                && on_disk.starts_with(start)
+                && on_disk.ends_with(end)
+        }
+        None => part == on_disk,
+    }
+}
+
+/// Whether `parts`, the names of a path, are those of `name`, a [`Planted`] one.
+pub(crate) fn are_parts(name: &str, parts: &[&str]) -> bool {
+    name.split('/').count() == parts.len()
+        && name
+            .split('/')
+            .zip(parts)
+            .all(|(part, on_disk)| is_part(part, on_disk))
+}
+
+/// The names of [`PLANTED`] but mise's.
+const BESIDES_MISE: [Planted; 93] = [
     // A `.git` moved into place brings its own config and hooks.
     Planted::itself(".git"),
     Planted::and_below(".git/config"),
@@ -1406,7 +1525,7 @@ pub fn names_what_may_be_lifted(path: &Path) -> bool {
 pub const PIN: &str = ".purlis-pinned";
 
 /// **Each later-code name of more than one part in `home`**, as the home spells it: every
-/// [`PLANTED`] name held with what is below it, but one that holds `**`. A pattern held at any
+/// [`PLANTED`] name held with what is below it, but one that is a pattern. A pattern held at any
 /// depth names no folder above it, so a folder holding the name could be moved into place under
 /// the home; a path held pins each folder above it. A name lifted for the chat (`lifted`) is held
 /// by [`PIN`] beside it instead, so its folder above stays pinned while the chat writes the name.
@@ -1414,9 +1533,7 @@ pub fn planted_home_pins(home: &Path, lifted: &[PathBuf]) -> Vec<PathBuf> {
     PLANTED
         .iter()
         .filter(|planted| {
-            planted.reach == Reach::AndBelow
-                && !planted.path.contains("**")
-                && planted.path.contains('/')
+            planted.reach == Reach::AndBelow && !planted.is_pattern() && planted.path.contains('/')
         })
         .filter_map(|planted| {
             let at = home.join(planted.path);
@@ -1707,7 +1824,7 @@ pub fn wrapped_whole_in(env: &dyn Fn(&str) -> Option<String>) -> bool {
 }
 
 /// What a denied path is denied for.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum Access {
     /// Neither read nor written.
     ReadWrite,
@@ -1716,7 +1833,7 @@ pub enum Access {
 }
 
 /// One path a chat is denied, and the class it is denied for.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Denial {
     pub class: Class,
     pub path: PathBuf,
@@ -1734,7 +1851,7 @@ pub struct Denial {
 }
 
 /// Where a config named a denied path: the file, and the word in it as written.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Named {
     pub file: PathBuf,
     pub word: String,
@@ -2781,7 +2898,10 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     }
     // Under EVERY spelling of the config home, there or not (RN-5): which one is the home
     // is decided by which is there, so a chat that could make `purlis/` beside `charter/`
-    // would be writing the approvals charter reads next.
+    // would be writing the approvals charter reads next. The whole folder, so the records in it
+    // that say what a chat may do are denied with it, and none needs a line of its own:
+    // `forge-created-branches.jsonl` and `vouches.jsonl`, each held by a test in
+    // `a_chat_owns_only_a_branch_it_cut.rs`.
     if let Some(config_root) = config_root {
         let a_runner = machine.is_a_runner();
         for home in crate::machine::dirs_spelled(&config_root) {
@@ -2949,6 +3069,14 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             data.join(crate::browserlogins::DIR),
             Access::ReadWrite,
         );
+        // The host's event log (FD-9), with its lock and the key of its args digests: the app and
+        // its session host alone open them, so a chat neither reads nor writes them, and takes
+        // no lock there.
+        deny(
+            Class::HumanPowers,
+            data.join(crate::eventlog::EVENTS),
+            Access::ReadWrite,
+        );
         // The browser engines purlis downloads (#2835): the AppArmor profile the `.deb`
         // installs lets a program at the pinned engine's path make user namespaces, so a chat
         // writes nothing there, in the data home in use or under the default data folder's
@@ -3094,6 +3222,9 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // person left open.
     // ...and the requests that wait in a merge queue (#9491): what a chat's retarget is refused
     // by, so no chat writes it and takes its own request off it.
+    // ...and the asks to let a chat push a branch, and the pushes the person kept blocked
+    // (#10507): the person's Allow is honoured for an ask this list says waits, so no chat writes
+    // it and makes up an ask, or takes a Keep blocked off it.
     // ...and the notes of what a start wrote (#9505, #9512's review): a chat that wrote one could
     // have a person's change deleted with its branch, so a line there is evidence only while no
     // chat reaches it.
@@ -3102,6 +3233,8 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
     // chat that wrote it would choose what a clone holds, or plant what a credentialed fetch runs
     // with, and one that read the quarantine would read what a forge credential fetched. Held
     // before its host first makes it, so a chat started first finds it held once it is there.
+    // ...and what the app remembers of the values it read (#10390): it masks what a phone is
+    // shown, so no chat reads it or changes it.
     for data in Homes::data_homes(machine) {
         for dir in [
             crate::forgewire::OBJECT_CACHE_DIR,
@@ -3109,9 +3242,11 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
             crate::forge::lock::cache::DIR,
             crate::forge::lock::accepted::DIR,
             crate::mergequeued::DIR,
+            crate::pushasks::DIR,
             crate::forge::lock::warned::DIR,
             crate::change::started::DIR,
             crate::codelink::store::DIR,
+            crate::secrets::seen::DIR,
         ] {
             paths.push(Denial {
                 class: Class::Integrity,
@@ -3244,10 +3379,7 @@ fn xdg_later_code_moved(root: &Path, machine: &Machine) -> Vec<PathBuf> {
         let Some(moved) = moved.filter(|moved| *moved != usual_folder) else {
             continue;
         };
-        for planted in PLANTED
-            .iter()
-            .filter(|planted| !planted.path.contains("**"))
-        {
+        for planted in PLANTED.iter().filter(|planted| !planted.is_pattern()) {
             let Some(rest) = planted.path.strip_prefix(usual) else {
                 continue;
             };
@@ -4369,7 +4501,7 @@ pub struct Compiled {
 
 /// What a project's sandbox widens past the hosts it lets a chat reach (spec #1330's coupled
 /// widenings, #1337).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Widened {
     /// The project's own package caches, with [`Preset::Toolchains`] only (D-1337-6): a cache
     /// home of its sandboxed chats', never the person's caches ([`caches`]).
@@ -4789,16 +4921,14 @@ impl Compiled {
         }
         Self {
             level: Level::Floor,
-            // And on Linux every project's cache home, which a chat at the floor is given none of:
-            // a chat at the full sandbox may write a later-code name where cargo unpacks
-            // ([`caches::CARGO_UNPACKED`]), and one at the floor would move it out (#10320).
+            // And every project's cache home, which a chat at the floor is given none of. On Linux a
+            // chat at the full sandbox may write a later-code name where cargo and npm unpack
+            // ([`caches::UNPACKED`]), and one at the floor would move it out (#10320). And the
+            // stand-ins for a project's tools are there, on the `PATH` of a harness that a Mac runs
+            // outside its sandbox ([`project_tools`], #10270).
             held: floor_held(root, machine, &writable)
                 .into_iter()
-                .chain(
-                    caches::homes(machine)
-                        .filter(|_| machine.os == Os::Linux)
-                        .map(|homes| real(&homes)),
-                )
+                .chain(caches::homes(machine).map(|homes| real(&homes)))
                 .collect(),
             widened,
             denied,
@@ -5111,6 +5241,11 @@ pub struct Applied {
     forge: Option<Box<crate::forgewire::Inputs>>,
     /// The persona's tools for this chat (#1407), written as its line is decided.
     tools: Option<Box<tools::Resolved>>,
+    /// The persona whose grants it was compiled with, which a handed-off chat's own may not be
+    /// ([`crate::start::grants_persona`]): whose folder its project's tools are installed in.
+    persona: Option<String>,
+    /// The tools its project declares, on a native host (#10270, [`project_tools`]).
+    project_tools: Option<Box<project_tools::ProjectTools>>,
     /// purlis's own program the wrap starts the chat under on Linux, as it was checked and held
     /// ([`program::checked_wrap`], #1040); none until then, and the line is refused.
     wrap: Option<PathBuf>,
@@ -5604,7 +5739,15 @@ impl Applied {
             .collect();
         match &mut *self.form {
             Form::ClaudeCode(settings) => *settings = settings.denying(&more),
-            Form::ClaudeWrapped(wrap) => wrap.rules = wrap.rules.denying(&more),
+            Form::ClaudeWrapped(wrap) => {
+                wrap.rules = wrap.rules.denying(&more);
+                // And a renewed sign-in not yet in its place, or left behind there (#10438).
+                if let Some(config) = &folders.config {
+                    wrap.rules = wrap
+                        .rules
+                        .denying_the_tools(config, claude_wrap::RENEWED_SIGN_INS);
+                }
+            }
             Form::Codex(_) | Form::Opencode(_) => {}
         }
         self.confines.denied.extend(more.iter().cloned());
@@ -5655,12 +5798,18 @@ impl Applied {
         }
         arrived::Watched {
             folders: outer,
+            packages: seatbelt::packages_on(machine.os),
             unpacked: caches::root_of(machine, &self.root)
                 .filter(|_| machine.os == Os::Linux)
-                .map(|home| caches::CARGO_UNPACKED.map(|dir| home.join("cargo").join(dir)))
-                .into_iter()
-                .flatten()
-                .collect(),
+                .map(|home| {
+                    caches::UNPACKED
+                        .iter()
+                        // Every persona's tools (#10270): a link may lead to another's.
+                        .chain([&project_tools::DIR])
+                        .map(|dir| home.join(dir))
+                        .collect()
+                })
+                .unwrap_or_default(),
             home: machine.home.clone().filter(|_| floor),
             // Weighed only where a chat's sandbox let it write a name already there: Claude
             // Code's own on Linux, which no chat started now runs in (ADR 0067 as amended
@@ -5855,6 +6004,36 @@ impl Applied {
                 crate::forgewire::first_on_path(already.as_deref(), &wiring.bin),
             ));
         }
+        // A chat inside purlis's own wrap on Linux builds in a build slot too (#10429): its
+        // `cargo` shim first on the `PATH` of its whole harness, all of which the wrap holds.
+        #[cfg(unix)]
+        if let Some(bin) = self.wrapped_build_slot(at) {
+            let already = line
+                .env
+                .iter()
+                .find(|(key, _)| key == tools::FIRST_ON_PATH)
+                .map(|(_, dir)| dir.clone());
+            line.env.retain(|(key, _)| key != tools::FIRST_ON_PATH);
+            line.env.push((
+                tools::FIRST_ON_PATH.to_owned(),
+                crate::forgewire::first_on_path(already.as_deref(), &bin),
+            ));
+            // And for a build that does not meet the shim: as wide as a slot is.
+            if crate::envvar::var_os(JOBS).is_none() && !line.env.iter().any(|(key, _)| key == JOBS)
+            {
+                let width = crate::buildslots::Shape::of_this_machine().width;
+                line.env.push((JOBS.to_owned(), width.to_string()));
+            }
+        }
+        // The tools its project declares, on a native host (#10270), after the persona's and the
+        // forge route's: written outside the sandbox, run only inside it ([`project_tools`]).
+        if let Some(tools) = &self.project_tools {
+            tools.write().map_err(under)?;
+            tools.arm(&mut line.env);
+            if self.harness == crate::harness::Harness::ClaudeCode {
+                tools.before_each_command(&mut line.env).map_err(under)?;
+            }
+        }
         // ssh in a Claude Code chat (#1667): its route, written where no chat writes, goes
         // first on each command's `PATH` through the one file Claude Code reads before each
         // command, never on the harness's own `PATH`. The persona's tools go before it there.
@@ -5945,6 +6124,30 @@ impl Applied {
                 None
             }
         }
+    }
+
+    /// **The folder of the `cargo` shim of a chat inside purlis's own wrap on Linux** (#10429),
+    /// written now in the chat's own temporary folder, beside its `ssh`. The chat may change it,
+    /// as it may its own `PATH`, and only what the wrap holds runs it. `None` for any other chat,
+    /// or where it cannot be had: the chat then builds as before.
+    #[cfg(unix)]
+    fn wrapped_build_slot(&self, at: &At<'_>) -> Option<PathBuf> {
+        if matches!(*self.form, Form::ClaudeCode(_)) || Os::this() != Os::Linux {
+            return None;
+        }
+        let tmp = at.confinement.and_then(Confinement::tmp)?;
+        let purlis = crate::buildslots::shim::judged_purlis(
+            &tools::purlis_binary()?,
+            &self.chat_writes(at),
+        )?;
+        crate::buildslots::shim::write_shims(tmp, &purlis)
+            .inspect_err(|err| {
+                tracing::warn!(
+                    "purlis: a chat's builds take no build slot: its cargo shim was not written \
+                     ({err})"
+                );
+            })
+            .ok()
     }
 
     /// Off unix there is no shim: it is a POSIX shell script.
@@ -6242,6 +6445,7 @@ impl Applied {
                     reached,
                     asks,
                     network: None,
+                    stands: None,
                 })
             })
             .transpose()
@@ -6297,6 +6501,7 @@ impl Applied {
                     reached,
                     asks: None,
                     network: None,
+                    stands: None,
                 },
             )
         }
@@ -6424,16 +6629,49 @@ impl Drop for Elsewhere {
 #[derive(Debug)]
 enum Folder {
     Own(tempfile::TempDir),
+    /// Made by a session host before this one, whose chat runs on here (#10269): removed as this
+    /// ends, as one made here is.
+    TakenOver(TakenOver),
     Theirs(PathBuf),
+}
+
+/// A folder this process did not make and removes.
+#[derive(Debug)]
+struct TakenOver(PathBuf);
+
+impl TakenOver {
+    /// The folder at `path`, where it is one still: never a link put there since.
+    fn at(path: PathBuf) -> std::io::Result<Self> {
+        if std::fs::symlink_metadata(&path)?.is_dir() {
+            Ok(Self(path))
+        } else {
+            Err(std::io::Error::other(format!(
+                "{} is not the folder this chat was given",
+                path.display()
+            )))
+        }
+    }
+}
+
+impl Drop for TakenOver {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 impl Folder {
     fn path(&self) -> &Path {
         match self {
             Self::Own(dir) => dir.path(),
-            Self::Theirs(path) => path,
+            Self::TakenOver(TakenOver(path)) | Self::Theirs(path) => path,
         }
     }
+}
+
+/// The folders the chat `serving` is for has already, where a session host before this one
+/// started it.
+fn folders_it_has(serving: &egress::Serving) -> Option<egress::Folders> {
+    serving.stands.as_ref()?.folders.clone()
 }
 
 /// **A chat's board of live asks, as the window answers it** (#1666): [`asks::Asks`] beside a
@@ -6655,6 +6893,10 @@ impl Placed {
     }
 }
 
+/// How many compilers cargo runs at once.
+#[cfg(unix)]
+const JOBS: &str = "CARGO_BUILD_JOBS";
+
 impl Confinement {
     /// A proxy carrying `hosts`, and a new temp directory.
     pub fn start(hosts: Vec<String>) -> std::io::Result<Self> {
@@ -6671,9 +6913,12 @@ impl Confinement {
 
     /// A proxy serving `serving` on a pair of ports of its own (#1664), and a new temp directory.
     pub fn serving(serving: egress::Serving) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let asks = serving.asks.clone();
         let proxy = egress::Proxy::serving(serving)?;
-        let tmp = tempfile::Builder::new().prefix("charter-chat-").tempdir()?;
+        let tmp = chattmp::Place::this().make()?;
         let ssh = tunnel::SshRoute::write(
             tmp.path(),
             proxy.socks_port(),
@@ -6689,6 +6934,28 @@ impl Confinement {
             asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
             ssh,
             routed: None,
+            kept: None,
+            serving: None,
+        })
+    }
+
+    /// **A confinement whose chat runs already** (#10269), started by a session host before this
+    /// one: a proxy on the listeners it was given, and the `folders` it has. Nothing is written
+    /// in them: the chat may have put anything there since, and its ssh route names the port its
+    /// proxy still answers on. Refused where one of them is gone.
+    fn standing(serving: egress::Serving, folders: egress::Folders) -> std::io::Result<Self> {
+        let taken = |path: Option<PathBuf>| -> std::io::Result<Option<Folder>> {
+            path.map(|path| TakenOver::at(path).map(Folder::TakenOver))
+                .transpose()
+        };
+        let asks = serving.asks.clone();
+        let proxy = egress::Proxy::serving(serving)?;
+        Ok(Self {
+            proxy: Proxied::Here(Box::new(proxy)),
+            tmp: taken(folders.tmp)?,
+            asks: asks.map(|asks| asks as std::sync::Arc<dyn Board>),
+            ssh: folders.ssh.map(tunnel::SshRoute::at),
+            routed: taken(folders.routed)?,
             kept: None,
             serving: None,
         })
@@ -6722,6 +6989,9 @@ impl Confinement {
     /// ends (#1667). Where it cannot be written, ssh reaches nothing, as before, and it is
     /// logged.
     pub fn proxy_only_routed(serving: egress::Serving, within: &Path) -> std::io::Result<Self> {
+        if let Some(folders) = folders_it_has(&serving) {
+            return Self::standing(serving, folders);
+        }
         let mut confinement = Self::proxy_only(serving)?;
         // The folder is kept where the route in it is not written: the file Claude Code reads
         // before each command goes there all the same ([`Applied::claude_env_folder`], #7935).
@@ -7143,6 +7413,18 @@ impl Form {
             Self::ClaudeCode(_) => {}
         }
     }
+
+    /// **Each of `projects` keeps its own later-code names held where it lies below a
+    /// `node_modules`** the chat writes (#10344, [`seatbelt::Own::projects`]). Claude Code's own
+    /// sandbox frees no name in one.
+    pub fn hold_projects(&mut self, projects: Vec<PathBuf>) {
+        match self {
+            Self::Codex(wrap) => wrap.projects = projects,
+            Self::Opencode(wrap) => wrap.projects = projects,
+            Self::ClaudeWrapped(wrap) => wrap.projects = projects,
+            Self::ClaudeCode(_) => {}
+        }
+    }
 }
 
 /// `compiled`, by `compile`, for a chat in the plane at `root` on `machine`, with every path
@@ -7167,7 +7449,9 @@ fn compile_checked(
         return Err(refused.placed_in(root));
     }
     let mut form = compile(compiled).map_err(NotStarted::Uncompilable)?;
-    form.hold_workspace_folders(workspace_folder_planes(root, compiled.level));
+    let known = known_projects(root);
+    form.hold_workspace_folders(workspace_folder_planes(&known, compiled.level));
+    form.hold_projects(known);
     // Held again only where the compiler added denials of its own (#2570): a harness whose own
     // sandbox holds the policy (Claude Code) denies exactly the neutral list, which the check
     // above has just held to this ground.
@@ -7184,16 +7468,33 @@ fn compile_checked(
 /// **The plane roots whose workspace folders a chat of the plane at `root` never makes, moves or
 /// removes** (#2046): its own, and at the floor, where it writes every folder, every plane this
 /// machine remembers (`machine.json`). A project this machine does not know keeps its
-/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]).
-fn workspace_folder_planes(root: &Path, level: Level) -> Vec<PathBuf> {
+/// workspaces' manifests held by name alone ([`seatbelt::workspace_manifests_regex`]). `known` as
+/// [`known_projects`] gives them.
+fn workspace_folder_planes(known: &[PathBuf], level: Level) -> Vec<PathBuf> {
+    match level {
+        Level::Floor => known.to_vec(),
+        _ => known[..1].to_vec(),
+    }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Projects this machine remembers beside those of its store, for this thread's test.
+    pub(crate) static KNOWN_HERE: std::cell::RefCell<Vec<PathBuf>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The project at `root`, first, and every one this machine has open or remembers
+/// (`machine.json`).
+fn known_projects(root: &Path) -> Vec<PathBuf> {
     let mut planes = vec![root.to_path_buf()];
+    #[cfg(test)]
+    planes.extend(KNOWN_HERE.with(|known| known.borrow().clone()));
     // A store outside a fenced build's fence is no store of its own: nothing more is known.
     let store = crate::machine::config_root_unheld().filter(|config_root| {
         !cfg!(feature = "fenced") || crate::fence::inside(config_root, &crate::fence::fence())
     });
-    if level == Level::Floor
-        && let Some(config_root) = store
-    {
+    if let Some(config_root) = store {
         let store = crate::machine::read(&config_root).store;
         let known = store
             .recents
@@ -8328,6 +8629,7 @@ fn for_start_at(
     }
     let compiled = Compiled::granted(&policy, &plane, root, machine, persona, chat);
     let mut applied = applied_of(harness, compile, &compiled, root, machine)?;
+    applied.persona = persona.map(str::to_owned);
     // The persona's tools (#1407), only as the person on this machine allowed them with its
     // hosts (D-PE-ruling-1), each program found where no chat writes. What is armed is also
     // what a brokered `secret exec` for this chat may run (D-PE-ruling-2).
@@ -8404,6 +8706,7 @@ fn floor_for_start(
     }
     let compiled = Compiled::floor(root, machine, chat);
     let mut applied = applied_of(harness, compile, &compiled, root, machine)?;
+    applied.persona = persona.map(str::to_owned);
     if let Some(name) = persona {
         // The personas the project declares, and their tools (#1407): as the file says them with
         // the sandbox turned on, or not, so a chat at the floor in either runs the same tools.
@@ -8584,6 +8887,8 @@ pub(crate) fn applied_of(
         forge_relative: forge_folders_relative(machine),
         forge: None,
         tools: None,
+        persona: None,
+        project_tools: None,
         wrap: None,
     })
 }
@@ -8665,7 +8970,7 @@ fn make_folders(folders: &[PathBuf]) {
 /// reach. Recorded when the chat starts, so a change to the project's policy afterwards does
 /// not change what a run for that chat may do. What the chat's sandbox widens (#1337) is
 /// recorded too, so the run gets the chat's certificate check and cache grants.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct Confines {
     /// How much the chat's own sandbox holds ([`Level`]): at the floor a run for it reaches the
     /// network as the chat does, with no proxy and no host list.
@@ -9556,6 +9861,7 @@ pub mod browser_listing;
 pub mod browser_reach;
 pub mod browser_sites;
 pub mod caches;
+pub mod chattmp;
 pub mod claude;
 pub mod claude_wrap;
 pub mod codex;
@@ -9583,6 +9889,7 @@ pub mod plan;
 pub mod planted;
 pub mod policy;
 pub mod program;
+pub mod project_tools;
 pub mod protection;
 pub mod ran;
 pub mod reach;
@@ -9608,6 +9915,8 @@ mod credentials_tests;
 #[cfg(test)]
 mod enforced_tests;
 #[cfg(test)]
+mod event_log_tests;
+#[cfg(test)]
 mod floor_tests;
 #[cfg(test)]
 mod forge_moved_tests;
@@ -9615,6 +9924,8 @@ mod forge_moved_tests;
 mod forge_route_tests;
 #[cfg(all(test, unix))]
 mod git_held_tests;
+#[cfg(all(test, unix))]
+mod judging_tests;
 #[cfg(test)]
 mod kept_tests;
 #[cfg(test)]
@@ -9635,3 +9946,5 @@ mod tests;
 mod tunnel_tests;
 #[cfg(all(test, unix))]
 mod walks_tests;
+#[cfg(all(test, target_os = "linux"))]
+mod wrapped_build_tests;

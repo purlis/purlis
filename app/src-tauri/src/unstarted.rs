@@ -108,6 +108,7 @@ pub(crate) fn recorded_as(
             workspace: works_in(held, task.asker),
             by_person: task.by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: task.persona.clone(),
         // The chat it would have been: a number and no id for one no chat ever was, so the
@@ -122,6 +123,7 @@ pub(crate) fn recorded_as(
             harness: None,
             profile: task.profile.clone(),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(task.name.clone()),
         place: dispatchrecord::Place {
@@ -132,6 +134,7 @@ pub(crate) fn recorded_as(
                 .map(|folder| crate::dispatches::folder(root, folder)),
             // Named only where it is still there: one taken back whole is nothing to find.
             worktree: task.worktree.clone(),
+            rest: Default::default(),
         },
         brief: task.brief.clone(),
         report_owed: mode == dispatchrecord::Mode::Task,
@@ -446,6 +449,7 @@ pub(crate) fn listed_for(
             last_note: None,
             noted_secs: None,
             waits_to_start: false,
+            was: None,
             waiting: None,
             finished: false,
             // A launch could not start it again: no program of it runs, and this app cannot
@@ -575,6 +579,8 @@ pub(crate) fn end(held: &Held, id: &str) -> Result<(), String> {
         task.name,
         task.why
     );
+    // Its push asks, set aside while it waited to start, go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, chat);
     held.rows_changed();
     told(
         held,

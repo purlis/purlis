@@ -10,9 +10,9 @@ import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, waitFor, within } from "storybook/test";
 import { mockIPC } from "@tauri-apps/api/mocks";
 import type { PoolSetupShown, PoolSetupStep } from "./bindings";
-import { PoolSetupTab } from "./PoolSetupTab";
+import { PoolSetup } from "./PoolSetup";
 import { forgetPoolSetupStarts, startANewPoolSetup } from "./pools";
-import { expectFocusInSight, pinnedNow } from "./stories.testkit";
+import { expectFocusInSight, picturedWhole, pinnedNow } from "./stories.testkit";
 
 const step = (id: string, name: string, state: string, more: Partial<PoolSetupStep> = {}) =>
   ({
@@ -127,16 +127,17 @@ function faked(shown: PoolSetupShown, image: unknown = { state: "ours", image: "
 }
 
 const meta = {
-  component: PoolSetupTab,
+  component: PoolSetup,
+  afterEach: picturedWhole,
   args: { plane: "p" },
   decorators: [
     (Story) => (
-      <div style={{ height: 720, display: "flex" }}>
+      <div style={{ inlineSize: "46rem" }}>
         <Story />
       </div>
     ),
   ],
-} satisfies Meta<typeof PoolSetupTab>;
+} satisfies Meta<typeof PoolSetup>;
 
 export default meta;
 type Story = StoryObj<typeof meta>;
@@ -279,9 +280,12 @@ export const ThePoolWasRefused: Story = {
   },
 };
 
+// By the keyboard: a click leaves its hover on the button, which WebKit draws on some runs only.
 const fold = async (canvasElement: HTMLElement, name: string) => {
-  const canvas = within(canvasElement);
-  await userEvent.click(await canvas.findByRole("button", { name }));
+  const button = await within(canvasElement).findByRole("button", { name });
+  button.focus();
+  await userEvent.keyboard("{Enter}");
+  await waitFor(() => expect(button).toHaveAttribute("aria-expanded", "true"));
 };
 
 /** Options open: the image, and every limit with what purlis recommends. */

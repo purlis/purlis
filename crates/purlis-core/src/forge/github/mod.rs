@@ -636,6 +636,15 @@ const BRANCH_NOT_FOUND: &str = "Branch not found";
 /// classic protection, protected or not (Q252).
 const NOT_FOUND: &str = "Not Found";
 
+/// How GitHub's `403` messages begin that say a branch's classic protection is not for this
+/// sign-in to read (#10421): an App's or a fine-grained token's missing permission, an account's
+/// missing role, and a private repo whose plan has no branch protection, whoever asks.
+const PROTECTION_NOT_SHOWN: [&str; 3] = [
+    "Resource not accessible by ",
+    "Must have admin rights to ",
+    "Upgrade to GitHub ",
+];
+
 /// The rule types that only shape a write to a branch (#9296, #9851): what may be deleted or
 /// force-pushed, the history's shape, signatures, the patterns a commit, an email or a name
 /// must match, the limits on a pushed file's path, extension and size, and the automatic
@@ -665,13 +674,41 @@ const RULES_PER_PAGE: usize = 100;
 
 /// Whether GitHub answered that no organisation has the name asked: a `404` by its status
 /// ([`Reply::refused_in_words`], #10393), never one another failure quotes, nor `gh`'s bare
-/// `HTTP 404`. Where `gh` said nothing, GitHub's own body says it, read as JSON.
+/// `HTTP 404`, nor a body with no status said of it (#10421).
 fn no_such_org(answer: &Reply) -> bool {
-    if answer.status.is_some() || !answer.err.trim().is_empty() {
-        return answer.refused_in_words() == Some(404);
-    }
-    serde_json::from_str::<Value>(&answer.out)
-        .is_ok_and(|body| body["message"] == NOT_FOUND && body["status"] == "404")
+    answer.refused_in_words() == Some(404)
+}
+
+/// Whether GitHub would not show the sign-in a branch's classic protection: a `403` that says so
+/// in one of [`PROTECTION_NOT_SHOWN`]'s ways. GitHub says a spent rate limit, an organisation's
+/// single sign-on or restriction, and a blocked account with a `403` too; those, and any words
+/// purlis does not know, are a failed read (#10421).
+fn protection_not_shown(reply: &Reply) -> bool {
+    matches!(readiness::refusal(reply), readiness::Refusal::Plain)
+        && [body_message(reply).as_deref(), gh_message(reply, 403)]
+            .into_iter()
+            .flatten()
+            .any(|said| {
+                PROTECTION_NOT_SHOWN
+                    .iter()
+                    .any(|begins| said.starts_with(begins))
+            })
+}
+
+/// The `message` of the body GitHub refused with.
+fn body_message(reply: &Reply) -> Option<String> {
+    serde_json::from_str::<Value>(&reply.out)
+        .ok()
+        .and_then(|body| body["message"].as_str().map(str::to_owned))
+}
+
+/// GitHub's message as `gh` says it of a refusal with `status`: `gh: <message> (HTTP <status>)`.
+fn gh_message(reply: &Reply, status: u16) -> Option<&str> {
+    reply
+        .err
+        .trim()
+        .strip_prefix("gh: ")
+        .and_then(|said| said.strip_suffix(&format!(" (HTTP {status})")))
 }
 
 /// Whether `reply` is GitHub's own `404 Branch not protected`: the one refusal of
@@ -685,14 +722,8 @@ fn branch_not_protected(reply: &Reply) -> bool {
 /// `message`, or as `gh` says it (`gh: <message> (HTTP 404)`). A `404` with any other words is
 /// not it (Q252), nor is another failure that quotes them (#10393).
 fn a_404_saying(reply: &Reply, messages: &[&str]) -> bool {
-    let message = serde_json::from_str::<Value>(&reply.out)
-        .ok()
-        .and_then(|body| body["message"].as_str().map(str::to_owned));
-    let said = reply
-        .err
-        .trim()
-        .strip_prefix("gh: ")
-        .and_then(|said| said.strip_suffix(" (HTTP 404)"));
+    let message = body_message(reply);
+    let said = gh_message(reply, 404);
     reply.refused_in_words() == Some(404)
         && messages
             .iter()
@@ -957,10 +988,11 @@ impl Requests for GitHub {
     ///
     /// Only GitHub's own `404 Branch not protected`, and `404 Branch not found` for a branch not
     /// made yet, are no classic protection. GitHub answers a sign-in without admin access a plain
-    /// `404 Not Found` or a `403` for it, protected or not; then the branch's own `protected`
-    /// (`branches/{branch}`, read access) answers instead; GitHub may set it for a ruleset of
-    /// any kind as well, so it may refuse more, never less. Any other answer is an error, so the
-    /// push is refused, and so is a page of rules that may have more behind it.
+    /// `404 Not Found` or a `403` that says so (`protection_not_shown`) for it, protected or
+    /// not; then the branch's own `protected` (`branches/{branch}`, read access) answers instead;
+    /// GitHub may set it for a ruleset of any kind as well, so it may refuse more, never less. Any
+    /// other answer, a rate limit's or a single sign-on's `403` included, is an error, so the push
+    /// is refused, and so is a page of rules that may have more behind it.
     ///
     /// What this cannot see: a classic protection pattern that would cover a branch not made yet
     /// (GitHub reads classic protection only by a branch that exists, and lists its patterns only
@@ -996,15 +1028,15 @@ impl Requests for GitHub {
         }
         let api = format!("{repo}/branches/{}/protection", quote(branch));
         let doing = format!("reading the branch protection of {branch} in {path}");
-        // GitHub answers a sign-in without admin access `404 Not Found` or `403`, protected or
-        // not: the branch's own `protected`, which read access gives, answers in its place.
+        // GitHub answers a sign-in without admin access `404 Not Found` or a `403` that says so,
+        // protected or not: the branch's own `protected`, which read access gives, answers in its
+        // place. A `403` of any other kind is a failed read ([`protection_not_shown`]).
         let not_admin = std::cell::Cell::new(false);
         let missing = |reply: &Reply| {
             if a_404_saying(reply, &[BRANCH_NOT_PROTECTED, BRANCH_NOT_FOUND]) {
                 return true;
             }
-            let refused =
-                reply.refused_in_words() == Some(403) || a_404_saying(reply, &[NOT_FOUND]);
+            let refused = protection_not_shown(reply) || a_404_saying(reply, &[NOT_FOUND]);
             not_admin.set(refused);
             refused
         };

@@ -174,7 +174,8 @@ impl ChatRecord {
 /// **A chat a dispatch started is still held to what its dispatch was held to**: it keeps
 /// `reopened` ([`crate::reopen::Chat::reopened`]), from the dispatch it came from or as it was
 /// already kept, so its Reopen and every later start of it ask its profile again
-/// ([`crate::dispatchprofiles::may_start_again`]), as a finished task's Reopen does.
+/// ([`crate::dispatchprofiles::may_start_again`]), as a finished task's Reopen does. **And it
+/// is still in the lineage it was in** (#10640): the root its dispatch gave it is carried.
 pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
     // Every field named, so a field added to a chat is decided here: kept for its Reopen, or
     // its run's or its place's alone.
@@ -233,7 +234,14 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
         device,
         run: _,
         resumed_from,
+        root,
     } = identity;
+    // A chat dispatched with no root kept says so by `reopened`, and has none.
+    let root = from
+        .as_ref()
+        .and_then(|from| from.root.clone())
+        .map(crate::reopen::CarriedRoot::Of)
+        .or(root);
     crate::reopen::Chat {
         program,
         args,
@@ -263,6 +271,7 @@ pub fn for_a_reopen(chat: &crate::reopen::Chat) -> crate::reopen::Chat {
             id,
             device,
             resumed_from,
+            root,
             ..Default::default()
         },
         model,

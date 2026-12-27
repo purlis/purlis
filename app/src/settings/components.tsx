@@ -532,6 +532,7 @@ export function SettingRow({
   help,
   reset,
   grouped = false,
+  wide = false,
   error,
   undo,
   origin,
@@ -549,6 +550,9 @@ export function SettingRow({
   help?: ReactNode;
   reset?: Reset;
   grouped?: boolean;
+  /** **Its control takes the page's whole width** (#10265), for one that is a page of its own (the
+   *  pools and the one shown): its name is heard and never drawn, since the page's title is it. */
+  wide?: boolean;
   /** Why the last write of this setting was refused, in the core's words. */
   error?: readonly string[];
   /** Puts back what this setting was before the last change, when that change was here. */
@@ -659,14 +663,20 @@ export function SettingRow({
   );
   return (
     <div
-      className={grouped ? "ui-setting-row ui-setting-row-grouped" : "ui-setting-row"}
+      className={[
+        "ui-setting-row",
+        grouped && "ui-setting-row-grouped",
+        wide && "ui-setting-row-wide",
+      ]
+        .filter(Boolean)
+        .join(" ")}
       data-setting={setting}
     >
       {onPage ? (
         // **The aligned form** (R50, R52): the label with its help under it, then the control,
         // then the row's actions, each in its column.
         <div className="ui-setting-line">
-          <div className="ui-setting-name">
+          <div className={wide ? "ui-setting-name sr-only" : "ui-setting-name"}>
             <span className="ui-setting-title">
               {mark}
               {name}

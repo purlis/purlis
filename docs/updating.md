@@ -234,7 +234,7 @@ missing. A dev build with the notarization group set does not notarize and says 
 |---|---|---|
 | `APPLE_CERTIFICATE` | the Developer ID Application certificate and its private key, as a `.p12`, base64 on one line | signing, every build |
 | `APPLE_CERTIFICATE_PASSWORD` | the password the `.p12` was exported with | signing, every build |
-| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: Purlis, Inc (TEAMID)` | signing, every build |
+| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: EasyDMARC, Inc. (TEAMID)` | signing, every build |
 | `APPLE_API_ISSUER` | the App Store Connect issuer ID (a UUID) | notarizing, stable only |
 | `APPLE_API_KEY` | the API key's **key ID** (ten characters, not the file name) | notarizing, stable only |
 | `APPLE_API_KEY_P8` | the text of the `AuthKey_<KEYID>.p8` file | notarizing, stable only |
@@ -250,7 +250,7 @@ as a base64 `.p12`.** Only the account holder can create a Developer ID certific
 2. On developer.apple.com: **Certificates, Identifiers & Profiles → Certificates → +**, choose
    **Developer ID Application**, upload the request and download the `.cer`. Double-click it to
    add it to the login keychain, the same one that holds the request's private key.
-3. In Keychain Access, under **My Certificates**, find **Developer ID Application: Purlis, Inc
+3. In Keychain Access, under **My Certificates**, find **Developer ID Application: EasyDMARC, Inc.
    (TEAMID)** with the key nested under it. Right-click it and **Export**, as `purlis-devid.p12`,
    with a password you will keep. Exporting the certificate without its key gives a `.p12` that
    cannot sign.
@@ -269,10 +269,10 @@ your keychain:
 
 ```sh
 security find-identity -v -p codesigning
-#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Purlis, Inc (ABCDE12345)"
+#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 
 gh secret set APPLE_SIGNING_IDENTITY --repo purlis/purlis --env release \
-  --body "Developer ID Application: Purlis, Inc (ABCDE12345)"
+  --body "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 ```
 
 Copy what is between the quotes, whole. The signing job refuses to start if the string matches no
@@ -803,5 +803,8 @@ or `codex` you run in a terminal is untouched, and an update to the app updates 
 ## What an operator on Linux gets
 
 The **AppImage** updates itself. A **`.deb`** does not: `dpkg` owns it, and the manifest
-deliberately has no entry a `.deb` install would match. An Intel Mac and arm64 Linux get no
-updates at all, because the release has no runner for them.
+deliberately has no entry a `.deb` install would match.
+
+There is no desktop build for an Intel Mac or for arm64 Linux, so neither gets updates: purlis
+supports Apple silicon and x86_64 Linux ([the platforms](platforms.md)). That is a decision, not a
+gap ([ADR 0042, amended 2026-12-26](adr/0042/2026-12-26-no-desktop-build-for-intel-macs-or-arm64-linux.md)).

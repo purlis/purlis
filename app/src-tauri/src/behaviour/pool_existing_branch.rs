@@ -145,7 +145,9 @@ fn in_a_docker_pool() {
         )
         .expect("the task starts on the runner")
         .number;
-    route.expect("the route").commit(id);
+    route
+        .expect("the route")
+        .commit(forgeroute::ChatSession::new(&target.root, id));
     let pane = Pane::on(&target, id);
 
     pane.shows(&format!("ON-{BRANCH}."));

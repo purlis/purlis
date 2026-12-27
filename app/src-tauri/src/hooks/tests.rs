@@ -2882,7 +2882,7 @@ fn a_line_heard_from_one_chat_reads_its_read_here_folder_and_no_other_chats() {
     let started = |id: &str, key: &str| {
         let key = purlis_core::skillspan::PromptSalt::of_key(&key.repeat(32)).expect("a key");
         let folder = readherespool::ready(&all, &root, id, &key).expect("made");
-        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None)
+        readherespool::keep_started_as(&spool::dir_for(&at.socket), &folder, &key, None, None)
             .expect("kept");
         (folder, key)
     };
@@ -3895,6 +3895,36 @@ fn an_undeclared_run_is_heard_from_the_runner_its_chat_is_on_alone() {
     assert_eq!(*told.lock().unwrap(), [asked]);
 }
 
+/// A runner's host's report of a process ended for want of memory (#10429) is heard only from the
+/// host its chat runs on, as an undeclared run is.
+#[test]
+fn a_process_ended_for_memory_is_heard_from_the_runner_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{MemoryEnded, ProcessEnded, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<MemoryEnded>>> = Arc::default();
+    hooks.when_memory_ended({
+        let told = Arc::clone(&told);
+        Arc::new(move |ended| told.lock().unwrap().push(ended))
+    });
+    let ended = MemoryEnded {
+        chat: 7,
+        total: 44 << 30,
+        process: Some(ProcessEnded {
+            program: "rustc".into(),
+            used: 12 << 30,
+            chat_used: 24 << 30,
+            share: 13 << 30,
+            chats: 3,
+        }),
+    };
+
+    here.take(1, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::MemoryEnded(ended.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [ended]);
+}
+
 #[test]
 fn a_desktop_chats_secret_exec_still_runs_once_a_runner_chat_has_started() {
     use purlis_core::hookwire::relay::Replied;
@@ -3958,6 +3988,42 @@ fn an_ask_heard_over_a_link_knows_the_runner_its_host_said_it_reached() {
         None
     );
     assert_eq!(reached_over_the_link(), None);
+}
+
+/// **A turn's report is heard knowing the runner its link reached too** (#10438), through the queue
+/// that keeps a project's lines in order: a chat on a draining runner says nothing of its pool's
+/// sign-ins. The next line, over a link whose host does not say, knows none.
+#[test]
+fn a_report_heard_in_order_knows_the_runner_its_link_reached() {
+    use purlis_core::hookwire::relay::Heard;
+    use purlis_core::hookwire::{Conversation, Report};
+    let (hooks, _here, builds) = routed_hearing();
+    let (told, heard) = std::sync::mpsc::channel();
+    hooks.when_reported(Arc::new(move |report: &Report| {
+        let _ = told.send((report.chat, heard_from_a_pool(), reached_over_the_link()));
+    }));
+    builds.linked(2);
+    let report = || {
+        Heard::Report(Report {
+            chat: 7,
+            event: purlis_core::state::Event::Stop,
+            conversation: Conversation::Named("one".to_owned()),
+            pid: None,
+            agent: None,
+            detail: purlis_core::state::Detail::default(),
+        })
+    };
+    let pool = Some("builds".to_owned());
+    let old = Some("builds/old".to_owned());
+    builds.take_reached(2, old.clone(), 1, report(), Arc::new(|_| {}));
+    builds.take_reached(2, None, 2, report(), Arc::new(|_| {}));
+    let next = || {
+        heard
+            .recv_timeout(std::time::Duration::from_secs(10))
+            .expect("heard")
+    };
+    assert_eq!(next(), (7, pool.clone(), old));
+    assert_eq!(next(), (7, pool, None));
 }
 
 /// A refused write of a repository's git folder that was there as a Claude Code chat started, or

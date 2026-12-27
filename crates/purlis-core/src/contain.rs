@@ -144,6 +144,11 @@ pub enum Elsewhere {
          when it leads a path. Use '-' instead"
     )]
     ShortName,
+    #[error(
+        "npm puts packages in folders of that name, and a sandboxed chat may write there what a \
+         later program loads. Use another name"
+    )]
+    Packages,
 }
 
 /// [`segment_ok`], **and** the name means the same entry on every machine the plane reaches.
@@ -192,6 +197,12 @@ pub fn mintable(name: &str) -> Result<(), Elsewhere> {
     }
     if name.contains('~') {
         return Err(Elsewhere::ShortName);
+    }
+    // No other machine's matter, but a rule for a name purlis is about to choose all the same: the
+    // sandbox reads a folder of this name as packages (#10344). In any case, since a disk that
+    // compares names case-folded has one folder for them all.
+    if name.eq_ignore_ascii_case(crate::sandbox::seatbelt::NODE_MODULES) {
+        return Err(Elsewhere::Packages);
     }
     Ok(())
 }
@@ -422,6 +433,9 @@ mod tests {
             ("what?", Elsewhere::Unspellable),
             ("a*b", Elsewhere::Unspellable),
             ("a\u{1}b", Elsewhere::Unspellable),
+            // Where the sandbox lets a chat write what a later program loads (#10344).
+            ("node_modules", Elsewhere::Packages),
+            ("Node_Modules", Elsewhere::Packages),
             // And everything `segment_ok` already refused, under one name.
             ("..", Elsewhere::NotOneEntry),
             ("a/b", Elsewhere::NotOneEntry),
@@ -466,7 +480,7 @@ mod tests {
         // are what every reader asks, and a charter that refused to list `workspaces/alpha.`
         // would have locked the operator out of a plane some other charter minted rather
         // than protected them.
-        for name in ["nul", "alpha.", "com1.txt", "PROGRA~1"] {
+        for name in ["nul", "alpha.", "com1.txt", "PROGRA~1", "node_modules"] {
             assert!(
                 segment_ok(name),
                 "{name:?} must still name one entry to a reader"

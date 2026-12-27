@@ -32,6 +32,7 @@
 //! holds. On Linux and Windows any of the person's programs can read the keyring, so there a set
 //! stops a hand edit and a sandboxed chat only.
 
+use crate::unknownkeys::Unknown;
 use serde::{Deserialize, Serialize};
 
 /// **Whether sealed sets decide in this process**: in purlis's app, outside a test build of
@@ -66,6 +67,9 @@ pub struct Entry {
     /// Its seal, in hex.
     #[serde(default)]
     pub mac: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// A sealed set, as it is kept beside the answers it seals.
@@ -80,6 +84,9 @@ pub struct Set {
     /// The entries.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub entries: Vec<Entry>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What [`Set::verify`] found of a set as a whole.
@@ -161,6 +168,11 @@ impl Set {
         let mut sorted = live.to_vec();
         sorted.sort();
         format!("{generation}\n{}", sorted.join("\n"))
+    }
+
+    /// Whether there is nothing of it to write.
+    pub fn is_unwritten(&self) -> bool {
+        self.is_empty() && self.rest.is_empty()
     }
 
     /// Whether nothing is in it.
@@ -282,6 +294,7 @@ impl Set {
                 text: (*text).to_owned(),
                 generation,
                 mac,
+                rest: Default::default(),
             });
         }
         let live: Vec<String> = entries.iter().map(|entry| entry.mac.clone()).collect();
@@ -299,6 +312,7 @@ impl Set {
             generation,
             live,
             entries,
+            rest: std::mem::take(&mut self.rest),
         };
         Ok(())
     }

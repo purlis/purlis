@@ -244,7 +244,7 @@ pub trait NodeRepos: Send + Sync {
 
 /// How a lookup reaches a forge as the run's credential: over HTTPS ([`over_https`]), or, in a
 /// test, a stand-in transport that answers in its place.
-type Reach = Arc<
+pub type Reach = Arc<
     dyn Fn(&Forge, Arc<dyn TokenSource>) -> Result<Arc<dyn Transport>, ForgeError> + Send + Sync,
 >;
 
@@ -264,8 +264,8 @@ impl ForgeLookup {
 
     /// A lookup that sends what it asks through `reach` in place of HTTPS: the whole lookup, the
     /// calls it builds and how it reads their answers, with a stand-in where the forge is.
-    #[cfg(test)]
-    fn over(credentials: Arc<dyn CredentialSource>, reach: Reach) -> Self {
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn over(credentials: Arc<dyn CredentialSource>, reach: Reach) -> Self {
         Self { credentials, reach }
     }
 }

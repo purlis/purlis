@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use purlis_core::buildslots::shim::{Asking, Build, run};
+use purlis_core::buildslots::shim::{Asking, Build, STILL_RUNS_EVERY, STILL_WAITS_EVERY, run};
 use purlis_core::buildslots::{Label, Owner, Shape, Slots};
 
 /// The stand-in for cargo: records its jobserver and the tokens its fifo holds, then waits as
@@ -62,8 +62,10 @@ fn build(dir: &Path, shape: Shape, how: &[&str]) -> Build {
         label: Label::of("cargo build"),
         temp: dir.to_path_buf(),
         shape,
+        jobs: None,
         forwards_signals: false,
         holds_build_output: false,
+        still_runs_every: STILL_RUNS_EVERY,
     }
 }
 
@@ -110,6 +112,7 @@ fn running(
             reconnects_for: Duration::from_millis(200),
             first_answer_within: Duration::from_secs(10),
             quiet_at_most: Duration::from_secs(60),
+            still_waits_every: STILL_WAITS_EVERY,
         };
         let code = run(&build, Some(&mut asking), &mut |said| {
             let _ = writeln!(std::io::stderr(), "chat {chat}: {said}");
@@ -177,6 +180,24 @@ fn the_shims_cargo_sees_a_jobserver_of_its_slots_width() {
         "the fifo is removed as the build ends"
     );
     wait_for("the slot to be let go", || slots.counts().held == 0);
+}
+
+/// **A chat that asks for fewer jobs builds narrower than its slot** (#10429): what it is told to do
+/// once a build of its was ended for want of memory. One that asks for more gets its slot's width.
+#[test]
+fn a_build_asked_for_with_fewer_jobs_runs_narrower_than_its_slot() {
+    purlis_core::unsteered!();
+    let shape = Shape { slots: 1, width: 4 };
+    for (jobs, tokens) in [(2, "1"), (9, "3")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut build = build(dir.path(), shape, &[]);
+        build.jobs = Some(jobs);
+        let code = running(build, 7, reaching(&Slots::new(shape)))
+            .recv_timeout(Duration::from_secs(30))
+            .expect("the build ended");
+        assert_eq!(code, 0);
+        assert_eq!(read(&dir.path().join("tokens")).trim(), tokens, "{jobs}");
+    }
 }
 
 /// **Two chats' builds never take more than the pool's slots**: four chats, two slots, and at
@@ -482,8 +503,10 @@ fn a_real_cargo_told_8_jobs_runs_its_slots_width() {
         label: Label::of("cargo build"),
         temp: dir.path().to_path_buf(),
         shape,
+        jobs: None,
         forwards_signals: false,
         holds_build_output: false,
+        still_runs_every: STILL_RUNS_EVERY,
     };
     let code = running(real, 5, reaching(&slots))
         .recv_timeout(Duration::from_secs(300))

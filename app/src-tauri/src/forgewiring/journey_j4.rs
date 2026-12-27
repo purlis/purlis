@@ -146,6 +146,14 @@ impl Recorded for OneRepo {
     ) -> Option<OwnedTip> {
         self.record.own_tip(project, chat, host, repo_id, branch)
     }
+    fn standing(
+        &self,
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::Standing {
+        self.record.standing(project, chat, head)
+    }
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
         self.record.own_branches(project, chat, host, repo_id)
     }
@@ -557,7 +565,7 @@ impl Journey {
             .map(|params| params.inputs.clone())
             .expect("the chat's route starts: J4 needs a loopback port and a unix socket");
         // The chat is open as its session, as the window commits a chat it started.
-        guard.commit(SESSION);
+        guard.commit(super::ChatSession::new(&project, SESSION));
         fake.must_not_see(purlis_core::forgewire::ExposeSecret::expose_secret(
             &inputs.sentinel,
         ));

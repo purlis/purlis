@@ -257,8 +257,14 @@ pub(super) fn rules(compiled: &Compiled) -> Settings {
     // that holds only itself (`.git`) is left out: a glob here denies what is below it too,
     // and git writes there. A glob can't be written past one path, so a name a person lifted for
     // this chat goes whole ([`super::grant::lift`]; its Notice says so).
+    // So is a `mise` folder at the floor, where mise's own in the home are written
+    // ([`super::Planted::at_the_floor`]); the configs in one are held by their own names.
     let held = |planted: &&super::Planted| {
-        planted.reach == super::Reach::AndBelow
+        let reach = match compiled.level {
+            Level::Floor => planted.at_the_floor().reach,
+            _ => planted.reach,
+        };
+        reach == super::Reach::AndBelow
             && !compiled
                 .widened
                 .lifted
@@ -969,6 +975,19 @@ impl Settings {
                 }
                 out.deny.push(format!("Edit(/{path})"));
                 out.deny.push(format!("Edit(/{path}/**)"));
+            }
+        }
+        out
+    }
+
+    /// These settings with the files of `folder` that `names` matches, a pattern of one name,
+    /// denied to the Read and Edit tools: `folder` as written, and as the kernel names it.
+    pub(super) fn denying_the_tools(&self, folder: &Path, names: &str) -> Settings {
+        let mut out = self.clone();
+        for folder in names_for(folder) {
+            for tool in ["Read", "Edit"] {
+                out.deny
+                    .push(format!("{tool}(/{}/{names})", folder.display()));
             }
         }
         out

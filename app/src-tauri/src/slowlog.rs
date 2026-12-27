@@ -5,7 +5,7 @@
 //! `purlis_core::slowlog`): what `app/src/slowLog.ts` sends, and reads back for a person's
 //! diagnostics (#4774).
 
-use purlis_core::slowlog::{Counted, Rendered, Slow, Spread, Start, Took};
+use purlis_core::slowlog::{Counted, Hop, Rendered, Slow, Spread, Start, Took, keys};
 use serde::{Deserialize, Serialize};
 
 /// One slow moment the window felt, as it sends it. `at` is milliseconds since 1970 by the
@@ -99,6 +99,76 @@ pub enum SlowMoment {
     /// A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
     /// view's outcome bar (W8, #737). The core adds this build's release as it writes it.
     WorkStart { ms: u32, at: f64 },
+    /// `keys` keys typed into chats in the window labelled `window` from `since` to `at`, the
+    /// slowest `ms` from the key to the frame its echo was drawn in, `streaming` of them typed
+    /// while their chat was already being written to: written while *Time typing* is on, times
+    /// and counts alone. `hops`: each step of the way, to which the core adds its own as it
+    /// writes the line. The rest is what the window's thread did while the slowest key waited,
+    /// as a stall says of its frame, but for the tab in front, whose name says which chat.
+    Typing {
+        ms: u32,
+        at: f64,
+        since: f64,
+        window: String,
+        keys: u32,
+        streaming: u32,
+        hops: Vec<TypingHop>,
+        hot: u32,
+        opening: bool,
+        render_ms: u32,
+        terminal_ms: u32,
+        react: Vec<StallRendered>,
+        events: Vec<StallCounted>,
+        listeners: Vec<StallCounted>,
+        answers: Vec<StallCounted>,
+        marks: Vec<StallCounted>,
+    },
+}
+
+/// How long `n` keys took over the step `name` of the way to the screen: the median and 99th
+/// percentile.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
+pub struct TypingHop {
+    pub name: String,
+    pub n: u32,
+    pub p50_ms: u32,
+    pub p99_ms: u32,
+}
+
+impl From<TypingHop> for Hop {
+    fn from(
+        TypingHop {
+            name,
+            n,
+            p50_ms,
+            p99_ms,
+        }: TypingHop,
+    ) -> Hop {
+        Hop {
+            name,
+            n,
+            p50_ms,
+            p99_ms,
+        }
+    }
+}
+
+impl From<Hop> for TypingHop {
+    fn from(
+        Hop {
+            name,
+            n,
+            p50_ms,
+            p99_ms,
+        }: Hop,
+    ) -> TypingHop {
+        TypingHop {
+            name,
+            n,
+            p50_ms,
+            p99_ms,
+        }
+    }
 }
 
 /// A region of the window React rendered in a stalled frame, by name: `ms` with the regions
@@ -394,6 +464,41 @@ impl From<SlowMoment> for Slow {
                 at: at(when),
                 release: purlis_core::adopt::app_version().to_owned(),
             },
+            SlowMoment::Typing {
+                ms,
+                at: when,
+                since,
+                window,
+                keys,
+                streaming,
+                hops,
+                hot,
+                opening,
+                render_ms,
+                terminal_ms,
+                react,
+                events,
+                listeners,
+                answers,
+                marks,
+            } => Slow::Typing {
+                ms,
+                at: at(when),
+                since: at(since),
+                window,
+                keys,
+                streaming,
+                hops: each(hops),
+                hot,
+                opening,
+                render_ms,
+                terminal_ms,
+                react: each(react),
+                events: each(events),
+                listeners: each(listeners),
+                answers: each(answers),
+                marks: each(marks),
+            },
         }
     }
 }
@@ -501,6 +606,41 @@ impl From<Slow> for SlowMoment {
                 commands: each(commands),
             },
             Slow::WorkStart { ms, at, .. } => SlowMoment::WorkStart { ms, at: ms_of(at) },
+            Slow::Typing {
+                ms,
+                at,
+                since,
+                window,
+                keys,
+                streaming,
+                hops,
+                hot,
+                opening,
+                render_ms,
+                terminal_ms,
+                react,
+                events,
+                listeners,
+                answers,
+                marks,
+            } => SlowMoment::Typing {
+                ms,
+                at: ms_of(at),
+                since: ms_of(since),
+                window,
+                keys,
+                streaming,
+                hops: each(hops),
+                hot,
+                opening,
+                render_ms,
+                terminal_ms,
+                react: each(react),
+                events: each(events),
+                listeners: each(listeners),
+                answers: each(answers),
+                marks: each(marks),
+            },
         }
     }
 }
@@ -511,9 +651,19 @@ impl From<Slow> for SlowMoment {
 #[specta::specta]
 pub async fn record_slow(moment: SlowMoment) -> Result<(), String> {
     crate::answer("record_slow", "writing the slow-answer log", move || {
-        purlis_core::slowlog::record(&moment.into()).map_err(|err| err.to_string())
+        purlis_core::slowlog::record(&line_of(moment, keys::since)).map_err(|err| err.to_string())
     })
     .await
+}
+
+/// The line `moment` is written as: a typing line with the core's half of the same keys, which the
+/// window cannot time, as `core` tells it from when the first was typed.
+pub(crate) fn line_of(moment: SlowMoment, core: impl FnOnce(u64) -> Vec<Hop>) -> Slow {
+    let mut slow = Slow::from(moment);
+    if let Slow::Typing { since, hops, .. } = &mut slow {
+        hops.extend(core(*since));
+    }
+    slow
 }
 
 /// **The log's recent entries on this machine, newest last**, or none when there is no log
@@ -633,6 +783,46 @@ mod tests {
             SlowMoment::WorkStart {
                 ms: 42_000,
                 at: 1_793_000_001_333.0,
+            },
+            SlowMoment::Typing {
+                ms: 310,
+                at: 1_793_000_001_444.0,
+                since: 1_793_000_000_444.0,
+                window: "main".into(),
+                keys: 12,
+                streaming: 3,
+                hops: vec![TypingHop {
+                    name: "echo".into(),
+                    n: 12,
+                    p50_ms: 20,
+                    p99_ms: 310,
+                }],
+                hot: 4,
+                opening: false,
+                render_ms: 90,
+                terminal_ms: 2,
+                react: vec![StallRendered {
+                    name: "PlaneView".into(),
+                    ms: 90,
+                    self_ms: 20,
+                    commits: 3,
+                }],
+                events: vec![StallCounted {
+                    name: "terminal-output".into(),
+                    n: 4,
+                }],
+                listeners: vec![StallCounted {
+                    name: "terminal-output".into(),
+                    n: 5,
+                }],
+                answers: vec![StallCounted {
+                    name: "sendInput".into(),
+                    n: 6,
+                }],
+                marks: vec![StallCounted {
+                    name: "tab-switch".into(),
+                    n: 7,
+                }],
             },
         ];
         for one in sent {

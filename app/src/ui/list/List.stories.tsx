@@ -26,11 +26,12 @@ import { Button } from "../button/Button";
 import { Menu, MenuItem, MenuWords } from "../menu/Menu";
 import { List, ListBox, ListOption, ListRow, ListRowSection, type Selection } from "./List";
 import { ListFilter, noMatchSaid, useListFilter } from "./ListFilter";
-import { ListFoldSection } from "./Fold";
+import { ListFoldLine, ListFoldSection } from "./Fold";
+import { placesOf } from "./place";
 import { AimedList, AimedOption } from "./AimedList";
 import { TextArea, TextField } from "../field/Field";
 import { Select } from "../select/Select";
-import { RowBelow, RowDescription, RowLabel, RowLead, RowTrail } from "./Row";
+import { RowBelow, RowDepth, RowDescription, RowLabel, RowLead, RowTrail } from "./Row";
 import { Badge } from "../badge/Badge";
 import { TOOLTIP_CLOSE_DELAY } from "../tooltip/Tooltip";
 
@@ -320,25 +321,26 @@ export const ForAFinger: Story = {
 
 /** Chats with the tasks they started, as the phone's Chats list them: each task one step in. */
 function TasksUnderTheirChats() {
+  const [, first, last] = placesOf([1, 2, 2, 1]);
   const [said, setSaid] = useState("Nothing opened");
   return (
     <div style={{ inlineSize: "22rem" }}>
       <List aria-label="Chats" size="touch" onAction={(key) => setSaid(`Opened ${String(key)}`)}>
-        <ListRow id="checkout" textValue="Checkout page, Chat, Working">
+        <ListRow id="checkout" place={placesOf([1, 2])[0]} textValue="Checkout page, Chat, Working">
           <RowLead>
             <CircleDashed aria-hidden="true" />
           </RowLead>
           <RowLabel>Checkout page</RowLabel>
           <RowTrail>2m</RowTrail>
         </ListRow>
-        <ListRow id="tests" level={2} textValue="Payment tests, Task, Waiting on you">
+        <ListRow id="tests" place={first} textValue="Payment tests, Task, Waiting on you">
           <RowLead>
             <Star aria-hidden="true" />
           </RowLead>
           <RowLabel>Payment tests</RowLabel>
           <RowTrail>4m</RowTrail>
         </ListRow>
-        <ListRow id="copy" level={2} textValue="Button copy, Task, Idle">
+        <ListRow id="copy" place={last} textValue="Button copy, Task, Idle">
           <RowLead>
             <CircleDashed aria-hidden="true" />
           </RowLead>
@@ -367,7 +369,7 @@ export const OneStepIn: Story = {
   render: () => <TasksUnderTheirChats />,
   play: async ({ canvas, userEvent }) => {
     const list = canvas.getByRole("grid", { name: "Chats" });
-    const chat = within(list).getByRole("row", { name: "Checkout page, Chat, Working" });
+    const chat = await within(list).findByRole("row", { name: "Checkout page, Chat, Working" });
     const task = within(list).getByRole("row", { name: "Payment tests, Task, Waiting on you" });
     const last = within(list).getByRole("row", { name: "Button copy, Task, Idle" });
     const part = (row: HTMLElement, name: string) =>
@@ -379,9 +381,9 @@ export const OneStepIn: Story = {
         1,
       );
     // The guide runs down from the chat, through the first task, and ends at the last one's mark.
-    await expect(getComputedStyle(chat, "::after").borderInlineStartWidth).toBe("1px");
-    await expect(getComputedStyle(task, "::before").display).not.toBe("none");
-    await expect(getComputedStyle(last, "::before").display).toBe("none");
+    await expect(guides(chat)).toEqual(["0px", "0px", "0px", "0px", "1px"]);
+    await expect(guides(task)).toEqual(["1px", "0px", "0px", "0px", "0px"]);
+    await expect(guides(last)).toEqual(["0px", "0px", "0px", "0px", "0px"]);
     await expect(getComputedStyle(last, "::after").borderBlockEndWidth).toBe("1px");
     await userEvent.tab();
     await untilFocused(() => chat, "One step in: Tab lands on the first chat");
@@ -390,6 +392,94 @@ export const OneStepIn: Story = {
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await waitFor(() => expect(canvas.getByRole("status")).toHaveTextContent("Opened tests"));
+  },
+};
+
+/** The guides drawn down a row, each by its width: one a step, then the one from its own mark. */
+const guides = (row: HTMLElement) =>
+  getComputedStyle(row, "::before")
+    .backgroundSize.split(", ")
+    .map((size) => size.split(" ")[0]);
+
+/** Six levels of one tree, a row each, but the last, which has two. */
+const DEEP = [1, 2, 3, 4, 5, 6, 6, 2];
+
+/** A tree past the last step drawn, with the line that folds what is under its second row. */
+function ATreeOfRows() {
+  const [folded, setFolded] = useState(false);
+  const levels = folded ? [1, 2, 3, 2] : [1, 2, 3, ...DEEP.slice(2)];
+  const places = placesOf(levels);
+  return (
+    <div style={{ inlineSize: "22rem" }}>
+      <List aria-label="Chats" size="touch">
+        {levels.map((level, at) =>
+          at === 2 ? (
+            <ListFoldLine
+              key="fold"
+              id="fold"
+              place={places[at]}
+              says="5 tasks"
+              heard="5 tasks under Row 2, 2 working"
+              folded={folded}
+              onFoldedChange={setFolded}
+            >
+              2 working
+            </ListFoldLine>
+          ) : (
+            <ListRow
+              key={at === levels.length - 1 ? "last" : at}
+              id={at === levels.length - 1 ? "last" : at}
+              place={places[at]}
+              current={at === 1 ? "page" : undefined}
+              textValue={
+                at === levels.length - 1 ? "The last row" : `Row ${at + 1}, level ${level}`
+              }
+            >
+              <RowLead>
+                <CircleDashed aria-hidden="true" />
+              </RowLead>
+              <RowLabel>{at === levels.length - 1 ? "The last row" : `Row ${at + 1}`}</RowLabel>
+              <RowBelow clamp={1}>
+                <RowDepth level={level}>{`Level ${level} · `}</RowDepth>
+                What it did last
+              </RowBelow>
+            </ListRow>
+          ),
+        )}
+      </List>
+    </div>
+  );
+}
+
+/**
+ * **A list drawn as a tree** (#9915): four steps at most, a deeper row on the last one with its level
+ * in words, the guides past what is deeper, the row it is at, and the line that folds what belongs
+ * to a row, which the keyboard reaches, folds and unfolds as a group's.
+ */
+export const ATree: Story = {
+  render: () => <ATreeOfRows />,
+  play: async ({ canvas, userEvent }) => {
+    const row = (name: string | RegExp) => canvas.getByRole("row", { name });
+    const lead = (name: string | RegExp) =>
+      (row(name).querySelector('[data-part="lead"]') as HTMLElement).getBoundingClientRect().left;
+    await waitFor(() => expect(row("Row 8, level 6")).toBeVisible());
+    await expect(lead(/level 4/)).toBeGreaterThan(lead(/level 3/));
+    await expect(Math.abs(lead("Row 8, level 6") - lead("Row 6, level 5"))).toBeLessThan(1);
+    await expect(within(row("Row 8, level 6")).getByText("Level 6 ·")).toBeVisible();
+    await expect(within(row(/level 4/)).getByText("Level 4 ·")).not.toBeVisible();
+    // The guide from the first row passes everything deeper, down to the last row's mark.
+    await expect(guides(row("Row 8, level 6"))[0]).toBe("1px");
+    await expect(row(/level 2/)).toHaveAttribute("aria-current", "page");
+    const line = row("5 tasks under Row 2, 2 working");
+    await expect(line.getBoundingClientRect().height).toBeGreaterThanOrEqual(44);
+    await userEvent.tab();
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}");
+    await untilFocused(() => line, "A tree: Down moves to the line that folds a row's own");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByRole("row", { name: /level 4/ })).toBeNull());
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(row(/level 4/)).toBeVisible());
   },
 };
 

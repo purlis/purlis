@@ -83,6 +83,7 @@ pub fn temp_roots(env: &[(String, String)]) -> Vec<PathBuf> {
         .map(PathBuf::from)
         .collect();
     roots.push(std::env::temp_dir());
+    roots.extend(super::chattmp::Place::beyond_the_systems());
     roots.extend(
         env.iter()
             .filter(|(key, _)| key == "TMPDIR")

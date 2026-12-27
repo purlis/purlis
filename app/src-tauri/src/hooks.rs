@@ -16,7 +16,6 @@ use purlis_core::hookwire::{
     Answer, Ask, ChatTokens, Hearing, Listener, NOTHING_ANSWERS, Reading, Report, SessionSaved,
     StartedByHand,
 };
-use purlis_core::session::Exit;
 use purlis_core::state::{Board, State};
 
 use purlis_core::harness::asks::Asks;
@@ -379,6 +378,9 @@ pub struct Hooks {
     /// Told of each run a runner's host refused of a program its chat's persona declares no tool
     /// for (#9736), as its line comes: a slot filled after the fact, as `committed` is.
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process of a chat's a runner ended for want of memory (#10429), as its line
+    /// comes: a slot filled after the fact, as `committed` is.
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
     /// What each working chat is doing, for the one line under its name (#1493). **In memory
     /// only**, as a touched path is: nothing here writes it, and the event log is not told.
     doings: Arc<crate::doing::Doings>,
@@ -432,7 +434,7 @@ pub struct Relayed {
     /// Where the lines heard at once go, to be heard one after another in the order they
     /// came, as the project's listener heard them when the window bound it (FD-9): one
     /// project's lines never wait on another's.
-    in_order: Mutex<Option<std::sync::mpsc::Sender<InOrder>>>,
+    in_order: Mutex<Option<std::sync::mpsc::Sender<FromItsRunner>>>,
     /// The socket the host listens on for this project: a sandbox charter wraps a chat in lets
     /// the chat reach it.
     socket: PathBuf,
@@ -460,7 +462,13 @@ pub struct Relayed {
     committed: Arc<Mutex<Option<Commits>>>,
     /// Told of each undeclared run this host refused ([`Hooks::when_undeclared`]).
     undeclared: Arc<Mutex<Option<Undeclareds>>>,
+    /// Told of each process this host ended for want of memory ([`Hooks::when_memory_ended`]).
+    memory_ended: Arc<Mutex<Option<MemoryEndeds>>>,
 }
+
+/// Told of a process of a chat's ended for want of memory on its runner (#10429), as
+/// [`Undeclareds`] is of a refused run.
+pub type MemoryEndeds = Arc<dyn Fn(purlis_core::hookwire::MemoryEnded) + Send + Sync + 'static>;
 
 /// Told of a run of an undeclared program a runner's host refused (#9736), once the line has
 /// been found to come from the host its chat runs on. **Called on the link's own thread**, as
@@ -542,6 +550,9 @@ type InOrder = (
     purlis_core::hookwire::relay::Reply,
 );
 
+/// [`InOrder`], with the runner its link reached, where its host said it ([`reached_over_the_link`]).
+type FromItsRunner = (Option<String>, InOrder);
+
 impl Relayed {
     /// Takes line `id` the host handed on over link `link`, replying through `reply`: a line
     /// that may wait as long as a person takes (an ask, a permission ask, a `secret exec`) is
@@ -604,6 +615,17 @@ impl Relayed {
             }
             return;
         }
+        if let purlis_core::hookwire::relay::Heard::MemoryEnded(ended) = heard {
+            let told = self
+                .memory_ended
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(told) = told {
+                told(ended);
+            }
+            return;
+        }
         if let Some(waiting) = self
             .waiting
             .lock()
@@ -658,13 +680,17 @@ impl Relayed {
         }
         let mut in_order = self.in_order.lock().unwrap_or_else(PoisonError::into_inner);
         if in_order.is_none() {
-            let (lines, heard_in_order) = std::sync::mpsc::channel::<InOrder>();
+            // Each with the runner its link reached, which it is heard knowing, as an ask is.
+            let (lines, heard_in_order) = std::sync::mpsc::channel::<FromItsRunner>();
             let heeding = Arc::clone(&self.heeding);
+            let pool = self.pool.clone();
             let spawned = std::thread::Builder::new()
                 .name("purlis-hook-lines".into())
                 .spawn(move || {
-                    for (link, id, heard, reply) in heard_in_order {
-                        heeding.hear(link, id, heard, reply);
+                    for (reached, (link, id, heard, reply)) in heard_in_order {
+                        heard_reaching(pool.clone(), reached, || {
+                            heeding.hear(link, id, heard, reply)
+                        });
                     }
                 });
             match spawned {
@@ -676,7 +702,7 @@ impl Relayed {
             }
         }
         if let Some(lines) = in_order.as_ref() {
-            let _ = lines.send((link, id, heard, reply));
+            let _ = lines.send((reached, (link, id, heard, reply)));
         }
     }
 
@@ -725,6 +751,7 @@ impl Relayed {
             said_taken: Arc::clone(&self.said_taken),
             committed: Arc::clone(&self.committed),
             undeclared: Arc::clone(&self.undeclared),
+            memory_ended: Arc::clone(&self.memory_ended),
         })
     }
 
@@ -1745,7 +1772,8 @@ fn held(
 /// - A refused lookup of a host, by a program that does not use the proxy: "Start without the
 ///   sandbox", saying why a host grant would not help (#1631).
 /// - A write purlis makes for a chat through one of its commands, by its path
-///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476).
+///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476). Or a
+///   file mise reads: why no chat writes one, and what the person can do (#10543).
 /// - purlis's state, a protected file and any read (reads are denied only for the classes no
 ///   person grants): the brokered route. A local socket: "Start without the sandbox".
 /// - Anything else no grant names (the certificate check, a system service, starting a program,
@@ -2555,6 +2583,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             blocked: Arc::new(Mutex::new(None)),
             repeated: Arc::new(Mutex::new(None)),
             throttle: Arc::default(),
@@ -2626,6 +2655,7 @@ impl Hooks {
             said_taken: Arc::clone(&hooks.said_taken),
             committed: Arc::clone(&hooks.committed),
             undeclared: Arc::clone(&hooks.undeclared),
+            memory_ended: Arc::clone(&hooks.memory_ended),
         }));
         hooks
     }
@@ -3126,6 +3156,7 @@ impl Hooks {
             said_taken: Arc::new(Mutex::new(None)),
             committed: Arc::new(Mutex::new(None)),
             undeclared: Arc::new(Mutex::new(None)),
+            memory_ended: Arc::new(Mutex::new(None)),
             doings,
             skill_runs,
             blocked,
@@ -3727,8 +3758,8 @@ impl Hooks {
     /// [`Self::read_here_goes`] takes. One a later start of the same chat makes is not among them.
     pub fn read_here_folders(&self, id: &str) -> Vec<String> {
         #[cfg(unix)]
-        if self.socket.is_some() {
-            return crate::vaults::read_here_folders(self.plane.root(), id);
+        if let Some(socket) = &self.socket {
+            return crate::vaults::read_here_folders(self.plane.root(), socket, id);
         }
         let _ = id;
         Vec::new()
@@ -3901,6 +3932,14 @@ impl Hooks {
             .undeclared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = Some(undeclared);
+    }
+
+    /// Who is told of each process of a chat's its runner ended for want of memory (#10429).
+    pub fn when_memory_ended(&self, told: MemoryEndeds) {
+        *self
+            .memory_ended
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(told);
     }
 
     /// Who is told what a chat's turn put out (#1981), once the board has judged the line its
@@ -4675,15 +4714,6 @@ pub fn word(state: State) -> String {
         State::Failed => "failed",
     }
     .to_owned()
-}
-
-/// What an exit says about a chat: the code, or none for a program killed by a signal.
-pub fn code_of(exit: &Exit) -> Option<i32> {
-    match exit {
-        Exit::Code(code) => i32::try_from(*code).ok(),
-        // A signal leaves no code behind, and it is not a clean end.
-        Exit::Signal(_) => None,
-    }
 }
 
 /// [`Hooks::write_stop`], into `events` for the project at `root`: nothing where this machine

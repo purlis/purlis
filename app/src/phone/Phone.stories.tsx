@@ -3,32 +3,37 @@
 
 /**
  * **The phone layout** (#9763, #10099), drawn on sample data at an iPhone's width and text: its
- * two tabs and the tab bar, the chats grouped, searched and as the window sends them today
+ * two tabs and the tab bar, an ask marked seen or snoozed (#10102, #10455), the chats grouped, searched and as the window sends them today
  * (#9916), the large title giving way, Settings, an ask and its answers, a
  * chat's tabs of what its branch changed and its screen (its conversation is
  * `Conversation.stories.tsx`'s), swiping back, the three text sizes, and
  * a tab beside what it opened where there is room. Each is walked by the keyboard, held to axe
  * and compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
+import { useState, type ComponentProps } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, screen, spyOn, waitFor, within } from "storybook/test";
-import { Button } from "../ui/button/Button";
 import {
   atAPhonesTextSize,
   expectFocusInSight,
   expectReadableAtTwiceTheText,
   inAWindow,
+  pictureNow,
+  pinnedNow,
   PHONE_BODIES,
   untilFocused,
+  untilSettled,
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, KeptAnswer, Shown, Unlock } from "./home";
 import { LISTED_WITHIN } from "./NewChat";
+import { untilPageOpened } from "./page.testkit";
 import { Phone } from "./Phone";
 import {
   GROUPED,
   GROUPED_TODAY,
   INSTALL,
+  NESTED,
   NOT_WHOLE,
   NOW,
   PUSH,
@@ -39,14 +44,28 @@ import {
   TROUBLED,
   withAsks,
 } from "./sample";
+import { PhoneSettings } from "./Settings";
 
 const never = () => new Promise<never>(() => {});
 
-/** What Settings holds until #10101 draws it: this phone's pairing, as the live page has it. */
+/** What Settings holds (#10101): one paired computer, as the live page hands it. */
 const SETTINGS = (
-  <Button size="touch" variant="ghost">
-    This phone&apos;s pairing
-  </Button>
+  <PhoneSettings
+    computers={[
+      {
+        id: SHOWN.snapshot.home,
+        name: "Studio Mac",
+        address: "192.168.8.23",
+        standing: { is: "reached" },
+      },
+    ]}
+    onRemove={fn()}
+    onAdd={fn()}
+    look="phone"
+    onLook={fn()}
+    version="0.1.0"
+    protocol="1.6"
+  />
 );
 
 /** An iPhone 16's screen, in points. */
@@ -116,10 +135,7 @@ async function openRow(keys: Keys, list: string, name: RegExp, heading: string) 
   row.focus();
   await untilFocused(() => row, `the row of ${heading}`);
   await keys.keyboard("{Enter}");
-  await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: heading }),
-    `${heading} opens with the keyboard on its heading`,
-  );
+  await untilPageOpened(heading);
 }
 
 const openInstall = (keys: Keys) => openRow(keys, "Waiting for you", /^Order page/, "Order page");
@@ -151,10 +167,7 @@ export const Inbox: Story = {
     await untilFocused(() => second, "Down moves to the next ask");
     expectFocusInSight();
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Opening hours › Release" }),
-      "the ask opens with the keyboard on its heading",
-    );
+    await untilPageOpened("Opening hours › Release");
     await expect(canvas.queryByRole("navigation", { name: "Places" })).toBeNull();
     await userEvent.tab({ shift: true });
     const back = canvas.getByRole("button", { name: "Back to Inbox" });
@@ -399,6 +412,7 @@ export const AFilesChange: Story = {
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
+    await untilPageOpened("site/footer.html");
     const drawn = () => canvas.getByRole("textbox", { name: "site/footer.html, what changed" });
     await waitFor(() => expect(drawn()).toBeVisible(), { timeout: 10_000 });
     // What was there is drawn over what replaced it, and nothing scrolls sideways.
@@ -642,6 +656,164 @@ export const InboxWithMarks: Story = {
   },
 };
 
+/** Opens the menu of the row that has the keyboard, and answers it once it has the keyboard. */
+async function menuOfRow(keys: Keys) {
+  await keys.keyboard("{Shift>}{F10}{/Shift}");
+  const menu = await screen.findByRole("menu");
+  const first = within(menu).getAllByRole("menuitem")[0];
+  await untilFocused(() => first, "the menu opens on its first item");
+  // It has the keyboard while it still fades in.
+  await waitFor(() => expect(first).toBeVisible());
+  return within(menu);
+}
+
+/** **An ask seen and one snoozed** (#10102), as the computer sends them: a seen ask still waits,
+ *  with its badge, and is offered Snooze alone; a snoozed one is listed apart and not counted. */
+export const AnAskSeenAndOneSnoozed: Story = {
+  args: {
+    shown: {
+      ...SHOWN,
+      snapshot: {
+        ...SHOWN.snapshot,
+        marks: {
+          seen: [{ project: INSTALL.project, ask: INSTALL.ask }],
+          snoozed: [{ project: PUSH.project, ask: PUSH.ask, until: NOW + 5_400 }],
+        },
+      },
+    },
+  },
+  decorators: [pinnedNow(new Date(NOW * 1000).toISOString())],
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByRole("link", { name: "Inbox" })).toHaveAccessibleDescription(
+      "2 asks wait for you",
+    );
+    const waiting = within(canvas.getByRole("grid", { name: "Waiting for you" }));
+    const seen = waiting.getByRole("row", { name: /^Order page: .*\. Seen/ });
+    await expect(within(seen).getByText("Seen")).toBeVisible();
+    const snoozed = within(canvas.getByRole("grid", { name: "Snoozed" })).getByRole("row");
+    await expect(snoozed).toHaveAccessibleName(/^Opening hours › Release: .*Snoozed until/);
+    await expectFingersTargets();
+    seen.focus();
+    await untilFocused(() => seen, "the seen ask");
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.queryByRole("menuitem", { name: "Mark seen" })).toBeNull();
+    await expect(menu.getByRole("menuitem", { name: "Snooze…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await untilFocused(() => seen, "Esc closes the menu, back on the row");
+    expectFocusInSight();
+  },
+};
+
+/** **Only a snoozed ask is listed** (#10455): the Inbox says that nothing else waits, and the row's
+ *  menu snoozes it for another time. */
+export const OnlyASnoozedAsk: Story = {
+  args: {
+    shown: {
+      ...SHOWN,
+      snapshot: {
+        ...withAsks([INSTALL]).snapshot,
+        finished: [],
+        marks: {
+          snoozed: [{ project: INSTALL.project, ask: INSTALL.ask, until: NOW + 5_400 }],
+        },
+      },
+    },
+  },
+  decorators: [pinnedNow(new Date(NOW * 1000).toISOString())],
+  play: async ({ canvas, userEvent }) => {
+    await expect(canvas.getByText("Nothing else waits for you")).toBeVisible();
+    await expectFingersTargets();
+    const snoozed = within(canvas.getByRole("grid", { name: "Snoozed" })).getByRole("row");
+    await userEvent.tab();
+    await userEvent.tab();
+    await untilFocused(() => snoozed, "past the computer button, Tab lands on the snoozed ask");
+    expectFocusInSight();
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.getByRole("menuitem", { name: "Snooze…" })).toBeVisible();
+    await userEvent.keyboard("{Escape}");
+    await untilFocused(() => snoozed, "Esc closes the menu, back on the row");
+  },
+};
+
+/** The phone, whose computer is lost as a mark is sent to it. */
+function LosesItsComputer(args: ComponentProps<typeof Phone>) {
+  const [reached, setReached] = useState(true);
+  const act: Home["act"] = () => {
+    setReached(false);
+    return never();
+  };
+  return <Phone {...args} shown={{ ...args.shown, reached }} home={{ ...args.home, act }} />;
+}
+
+/** **A mark whose answer had not come when the computer was lost** (#10455): the Inbox says it is
+ *  late, until it is dismissed. */
+export const AMarkIsLate: Story = {
+  render: (args) => <LosesItsComputer {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    const order = canvas.getByRole("row", { name: /^Order page/ });
+    order.focus();
+    await untilFocused(() => order, "the ask");
+    await menuOfRow(userEvent);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.getByText(/^This mark is late/)).toBeVisible());
+    await untilFocused(() => order, "the menu closes, back on the row");
+    await pictureNow();
+    const dismiss = canvas.getByRole("button", { name: /Dismiss/ });
+    await userEvent.tab({ shift: true });
+    await untilFocused(() => dismiss, "Shift+Tab moves to the notice's Dismiss");
+    expectFocusInSight();
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByText(/^This mark is late/)).toBeNull());
+  },
+};
+
+/** **How long to snooze an ask** (#10102), asked in a sheet that the row's menu opens as a swipe
+ *  right does: each answer is a finger's, and Cancel is the first. */
+export const SnoozingAnAsk: Story = {
+  play: async ({ canvas, userEvent }) => {
+    // The sheet is the window's width, so the window is a phone's: a narrow one first.
+    await inAWindow(375, 812);
+    const order = canvas.getByRole("row", { name: /^Order page/ });
+    order.focus();
+    await untilFocused(() => order, "the ask");
+    const menu = await menuOfRow(userEvent);
+    await expect(menu.getByRole("menuitem", { name: "Mark seen" })).toBeVisible();
+    await userEvent.keyboard("{ArrowDown}");
+    await untilFocused(() => menu.getByRole("menuitem", { name: "Snooze…" }), "then Snooze…");
+    await userEvent.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog", { name: "Snooze Order page?" });
+    const answers = within(sheet).getAllByRole("button");
+    await expect(answers.map((one) => one.textContent)).toEqual([
+      "Cancel",
+      "Until tomorrow",
+      "For 1 hour",
+    ]);
+    await untilFocused(() => answers[0], "the sheet opens with the keyboard on Cancel");
+    // It rises from the bottom edge: its answers are in sight once it stands on it.
+    await waitFor(() =>
+      expect(Math.abs(sheet.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThan(1),
+    );
+    for (const one of answers) {
+      const box = one.getBoundingClientRect();
+      await expect(box.height).toBeGreaterThanOrEqual(44);
+      await expect(box.left).toBeGreaterThanOrEqual(0);
+      await expect(box.right).toBeLessThanOrEqual(window.innerWidth);
+      await expect(one.scrollWidth).toBeLessThanOrEqual(one.clientWidth);
+    }
+    await userEvent.tab();
+    await untilFocused(() => answers[1], "Tab moves to Until tomorrow");
+    await userEvent.tab();
+    await untilFocused(() => answers[2], "then to For 1 hour");
+    expectFocusInSight();
+    // Wide enough for the whole of the story's phone, for its picture.
+    await inAWindow(414, 874);
+    await waitFor(() =>
+      expect(Math.abs(sheet.getBoundingClientRect().bottom - window.innerHeight)).toBeLessThan(1),
+    );
+    await pictureNow();
+  },
+};
+
 /**
  * **Chats that are stuck or failed** (#10103) stand between the asks and the finished work, each a
  * row as Chats draws it, and open the chat.
@@ -791,6 +963,151 @@ export const ChatsAtALargerText = chatsAtTheSize(PHONE_BODIES.larger);
 /** The grouped chats at the accessibility text sizes: body 28. */
 export const ChatsAtAnAccessibilityText = chatsAtTheSize(PHONE_BODIES.accessibility);
 
+const FOLDED_TASKS = /^5 tasks under Payment tests/;
+
+/** Unfolds a fold's line by the keyboard, and waits for the row it brings. */
+async function unfold(keys: Keys, line: RegExp, brings: RegExp) {
+  const row = screen.getByRole("row", { name: line });
+  row.focus();
+  await untilFocused(() => row, `the line ${String(line)}`);
+  await keys.keyboard("{Enter}");
+  await waitFor(() => expect(screen.getByRole("row", { name: brings })).toBeVisible());
+}
+
+/**
+ * **The row with the keyboard stands in the middle**, and stays: each engine scrolls to a focused row
+ * its own way, or not at all if it was in sight, so where a picture ends would differ run to run.
+ */
+async function inTheMiddle(row: HTMLElement) {
+  let was: number | undefined;
+  await waitFor(async () => {
+    row.scrollIntoView({ block: "center" });
+    await new Promise(requestAnimationFrame);
+    await new Promise(requestAnimationFrame);
+    const top = row.getBoundingClientRect().top;
+    const stays = top === was;
+    was = top;
+    if (!stays) throw new Error("still scrolling");
+  });
+}
+
+/**
+ * **A chat's tasks' own tasks fold into one line** (#9915), which counts all that is inside and says how
+ * it stands. Drawn as the tab opens, once the keyboard has unfolded one and folded it again.
+ */
+export const ChatsWithTasksFolded: Story = {
+  args: { shown: NESTED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await expectFingersTargets();
+    const line = canvas.getByRole("row", { name: FOLDED_TASKS });
+    await expect(line).toHaveAccessibleName(
+      "5 tasks under Payment tests, 1 waiting on you, 1 failed, 2 working",
+    );
+    await unfold(userEvent, FOLDED_TASKS, /^Card declines, Task, level 3/);
+    await userEvent.keyboard("{Enter}");
+    await waitFor(() => expect(canvas.queryByRole("row", { name: /^Card declines/ })).toBeNull());
+    expectFocusInSight();
+  },
+};
+
+/** The same tree with every line unfolded by the keyboard, five levels in. */
+const tasksUnfoldedAtTheSize = (body: number): Story => ({
+  args: { shown: NESTED },
+  decorators: [atAPhonesTextSize(body)],
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await unfold(userEvent, FOLDED_TASKS, /^Card declines/);
+    await unfold(userEvent, /^2 tasks under Card declines/, /^Retry timing/);
+    await unfold(userEvent, /^1 task under Retry timing/, /^Clock in tests, Task, level 5/);
+    await unfold(userEvent, /^1 task under Address form/, /^Postcode lookup/);
+    await expectFingersTargets();
+    expectReadableAtTwiceTheText(chatRows("Chats"));
+    // Two steps are drawn at the accessibility sizes, and the level is said in words past them.
+    const deepest = within(canvas.getByRole("row", { name: /^Clock in tests/ })).getByText(
+      "Level 5 ·",
+    );
+    if (body === PHONE_BODIES.accessibility) await expect(deepest).toBeVisible();
+    else await expect(deepest).not.toBeVisible();
+    await inTheMiddle(canvas.getByRole("row", { name: /^1 task under Address form/ }));
+    expectFocusInSight();
+  },
+});
+
+/** Every level unfolded at the default text size. */
+export const ChatsWithTasksUnfolded = tasksUnfoldedAtTheSize(PHONE_BODIES.default);
+
+/** Every level unfolded at the accessibility text sizes: two steps, then the level in words. */
+export const ChatsWithTasksAtAnAccessibilityText = tasksUnfoldedAtTheSize(
+  PHONE_BODIES.accessibility,
+);
+
+/** Opens the sheet of an open chat's tasks by the keyboard, which is then on the chat's own row. */
+async function openTasks(keys: Keys, line: RegExp, here: RegExp) {
+  const button = screen.getByRole("button", { name: line });
+  button.focus();
+  await untilFocused(() => button, "the line for the chat's tasks");
+  await keys.keyboard("{Enter}");
+  const sheet = await screen.findByRole("dialog");
+  await untilFocused(
+    () => within(sheet).getByRole("row", { name: here }),
+    "the sheet opens with the keyboard on the chat you are in",
+  );
+  // It rises from under the window's edge, so its rows are out of sight until it has.
+  await untilSettled(sheet.closest('[data-scope="dialog"][data-part="scrim"]') ?? sheet);
+  return sheet;
+}
+
+/**
+ * **An open task says whose it is, and opens the whole tree** (#9915), at the task you are in, unfolded
+ * to it, to its own tasks and to what waits for you. Drawn with the sheet open.
+ */
+const taskSheetAtTheSize = (body: number): Story => ({
+  args: { shown: NESTED },
+  decorators: [atAPhonesTextSize(body)],
+  parameters: { screenshot: "page" },
+  play: async ({ userEvent }) => {
+    // The sheet is the window's width, so the window is a phone's.
+    await inAWindow(414, 874);
+    await toChats(userEvent);
+    await openRow(userEvent, "Chats", /^Payment tests/, "Payment tests");
+    await expectFingersTargets();
+    const sheet = await openTasks(
+      userEvent,
+      /^In Order page · 5 tasks below/,
+      /^Payment tests, Task, level 2/,
+    );
+    await expect(sheet).toHaveAccessibleName("9 tasks in Order page");
+    // The sheet rises before it is all in sight.
+    await waitFor(() => expect(within(sheet).getByText("You are here")).toBeVisible());
+    await expect(within(sheet).getByRole("row", { name: /^Retry timing/ })).toBeVisible();
+    expectFocusInSight();
+  },
+});
+
+/** The sheet at the default text size. */
+export const TasksOfAChat = taskSheetAtTheSize(PHONE_BODIES.default);
+
+/** The sheet at the accessibility text sizes. */
+export const TasksOfAChatAtAnAccessibilityText = taskSheetAtTheSize(PHONE_BODIES.accessibility);
+
+/**
+ * **A press in the sheet switches to that chat** (#9915), in the open one's place: the keyboard is on
+ * its heading, and Back still goes to Chats. Drawn on the task switched to.
+ */
+export const SwitchedToATask: Story = {
+  args: { shown: NESTED },
+  play: async ({ canvas, userEvent }) => {
+    await toChats(userEvent);
+    await openRow(userEvent, "Chats", /^Order page/, "Order page");
+    await openTasks(userEvent, /^9 tasks/, /^Order page, Chat/);
+    await userEvent.keyboard("{ArrowDown}{ArrowDown}{Enter}");
+    await untilPageOpened("Payment tests");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    await expect(canvas.getByRole("button", { name: "Back to Chats" })).toBeVisible();
+  },
+};
+
 /** **Settings is the computer button's**, pushed over the tab it was opened from. Drawn open. */
 export const Settings: Story = {
   play: async ({ canvas, userEvent }) => {
@@ -798,11 +1115,9 @@ export const Settings: Story = {
     const computer = canvas.getByRole("button", { name: "Your computer and settings" });
     await untilFocused(() => computer, "the computer button");
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
-      "Settings opens with the keyboard on its heading",
-    );
-    await expect(canvas.getByRole("button", { name: "This phone's pairing" })).toBeVisible();
+    await untilPageOpened("Settings");
+    await expect(canvas.getByRole("group", { name: "Studio Mac" })).toBeVisible();
+    await expect(canvas.getByRole("button", { name: "Add a computer" })).toBeVisible();
     await expectFingersTargets();
     await userEvent.tab({ shift: true });
     await untilFocused(
@@ -813,10 +1128,7 @@ export const Settings: Story = {
     await userEvent.keyboard("{Enter}");
     await untilFocused(() => computer, "Back returns to the computer button");
     await userEvent.keyboard("{Enter}");
-    await untilFocused(
-      () => canvas.getByRole("heading", { level: 2, name: "Settings" }),
-      "Settings opens again",
-    );
+    await untilPageOpened("Settings");
   },
 };
 
@@ -827,10 +1139,7 @@ async function writeANewChat(keys: Keys) {
   start.focus();
   await untilFocused(() => start, "the New chat button");
   await keys.keyboard("{Enter}");
-  await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: "New chat" }),
-    "New chat opens with the keyboard on its heading",
-  );
+  await untilPageOpened("New chat");
   const page = within(screen.getByRole("region", { name: "New chat" }));
   await keys.tab();
   await untilFocused(
@@ -944,6 +1253,7 @@ export const ALongBack: Story = {
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
+    await untilPageOpened("site/footer.html");
     const back = await canvas.findByRole("button", {
       name: "Back to Footer links and the legal pages",
     });
@@ -1017,9 +1327,13 @@ export const SwipeFromAButton: Story = {
     at("pointermove", 40);
     await waitFor(() => expect(back).not.toHaveAttribute("data-pressed"));
     at("pointerup", 40);
+    // Let go, the screen slides back in to where it was.
+    const page = canvas.getByRole("region", { name: "Order page" });
+    await waitFor(() => expect(page).not.toHaveAttribute("data-moved"));
+    await untilSettled(page);
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
-    await expect(canvas.getByRole("region", { name: "Order page" })).toBeVisible();
+    await expect(page).toBeVisible();
     expectFocusInSight();
   },
 };

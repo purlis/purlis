@@ -21,11 +21,12 @@ use purlis_client_protocol::{
 use purlis_session_protocol::asks::AskOutcome;
 use purlis_session_protocol::auth::Scope;
 use purlis_session_protocol::phones::{
-    MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind, PhoneMark, PhonePage,
-    PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
+    MOST_ABOUT_NAME_BYTES, MOST_PAGE_ENTRIES, MarkForAPhone, PhoneDiff, PhoneEntry, PhoneEntryKind,
+    PhoneMark, PhonePage, PhoneRead, PhoneReads, PhoneSummary, ReadForAPhone,
 };
 use purlis_session_protocol::session::{Answer, Peer, ProgramKind, Pushed, Refusal};
 
+use super::of_phones::clipped;
 use super::{Hosting, held_by, link_of, no_such_project};
 use crate::phones::clients::{Client, Clients};
 
@@ -220,7 +221,10 @@ impl Reads {
             .iter()
             .map(|(project, (_, summary))| client::ProjectShown {
                 project: project.clone(),
-                name: summary.name.clone(),
+                name: summary
+                    .name
+                    .as_deref()
+                    .map(|name| clipped(name, MOST_ABOUT_NAME_BYTES)),
                 starts: starts(project),
             })
             .collect()
@@ -416,6 +420,7 @@ impl Hosting {
             reads: false,
             converses: false,
             screens: false,
+            follows: false,
             at_a_phone: true,
             marks: false,
             starts: false,
@@ -430,7 +435,8 @@ impl Hosting {
     }
 
     /// **The person is at the phone `device`** now, by its link `link`: that link follows,
-    /// which the phone's app does only while it is in front, and it was heard lately (#9757).
+    /// which the phone's app does only while it is in front or left it a moment ago (#10363), and
+    /// it was heard lately (#9757).
     /// Said again while both hold, as its word lapses. **Its lapse is looked at on the host's
     /// own timer**, so the windows hear of it even where nothing else here moves, such as a link
     /// whose task is held up.
@@ -702,7 +708,7 @@ fn read_what(read: &PhoneRead) -> Option<PhoneReads> {
 }
 
 /// One entry of a conversation, in the client protocol's words.
-fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
+pub(super) fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
     EntryShown {
         id: entry.id,
         at: entry.at,
@@ -713,6 +719,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
                 from_a_phone,
                 act,
                 delivered,
+                action,
             } => EntryKind::Sent {
                 text,
                 by: if from_a_phone {
@@ -726,6 +733,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
                 } else {
                     client::Delivery::Waiting
                 },
+                action,
             },
             PhoneEntryKind::Asked { text } => EntryKind::Asked { text },
             PhoneEntryKind::Ran { line, exit, failed } => EntryKind::Ran { line, exit, failed },
@@ -749,6 +757,7 @@ fn entry_for_a_phone(entry: PhoneEntry) -> EntryShown {
             },
             PhoneEntryKind::Withheld {} => EntryKind::Withheld {},
         },
+        at_ms: entry.at_ms,
     }
 }
 
@@ -793,10 +802,12 @@ fn for_a_phone(read: PhoneRead) -> Reading {
             entries,
             earlier,
             from_start,
+            cursor,
         } => Reading::Shown(ReadShown::Conversation {
             entries: entries.into_iter().map(entry_for_a_phone).collect(),
             earlier,
             from_start,
+            cursor: cursor.map(super::of_phone_follows::cursor_for_a_phone),
         }),
         PhoneRead::History { rows, earlier } => {
             Reading::Shown(ReadShown::History { rows, earlier })

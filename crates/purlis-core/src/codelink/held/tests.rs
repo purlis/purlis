@@ -1379,6 +1379,35 @@ fn each_home_purlis_keeps_moved_outside_the_runners_home_keeps_no_runner() {
     );
 }
 
+/// A pool's chats have their temporary folders in its runner's home (#10429): as temporary there as
+/// in `/tmp`, so what one holds keeps no runner, as nothing hidden in the home does. A file the
+/// person would look for there still does.
+#[cfg(unix)]
+#[test]
+fn a_chats_temporary_folder_in_the_home_keeps_no_runner() {
+    let (_dir, root, home, started) = a_runners_root();
+    let chats = home
+        .join(crate::sandbox::chattmp::DIR)
+        .join("charter-chat-Ww5ng9");
+    std::fs::create_dir_all(&chats).unwrap();
+    std::fs::write(chats.join("built"), "written\n").unwrap();
+    let looked_through = || {
+        outside_the_projects_and_beyond(
+            &home,
+            &purlis_keeps_for_itself(&|_| None, &home),
+            Some(started),
+            Some(Beyond {
+                root: &root,
+                owner: the_runners_user(),
+            }),
+        )
+    };
+    assert_eq!(looked_through(), Vec::<String>::new());
+
+    std::fs::write(home.join("notes.md"), "written\n").unwrap();
+    assert!(says(&looked_through(), "notes.md"));
+}
+
 /// Makes each of `folders` in `root` one the runner's user can't write in, and gives them back.
 #[cfg(unix)]
 struct Shut(Vec<PathBuf>);

@@ -64,7 +64,6 @@ import { HarnessSetupTab } from "./HarnessSetupTab";
 import { RepoInstructionsTab } from "./RepoInstructionsTab";
 import { FirstTaskTab, type FirstTaskDoes } from "./FirstTaskTab";
 import { DispatchLimitsTable } from "./settings/dispatch";
-import { showSettings } from "./settings/show";
 import {
   commands,
   type ExtensionCommand,
@@ -81,7 +80,6 @@ import {
 } from "./bindings";
 import { MemoryTab } from "./MemoryTab";
 import { MemoryArchiveTab } from "./MemoryArchiveTab";
-import { PoolSetupTab } from "./PoolSetupTab";
 import { catalogueMenu } from "./Menus";
 import {
   ARCHIVE_VIEW,
@@ -133,7 +131,6 @@ import { DISPATCHES_VIEW, isDispatches } from "./dispatches";
 import { SKILL_STUDIO_VIEW, isSkillStudio } from "./skillStudio";
 import { SkillStudioTab } from "./SkillStudioTab";
 import {
-  POOL_SETUP_VIEW,
   SAVING_VIEW,
   LICENCES_VIEW,
   SHORTCUTS_VIEW,
@@ -470,7 +467,6 @@ export function ViewPane({
   onMemorySaved,
   onCloseView,
   firstTask,
-  onNewChatOn,
   split,
   onSplit,
   onShowInstead,
@@ -514,8 +510,6 @@ export function ViewPane({
   onCloseView?: (view: ViewRef) => void;
   /** What the first task's tab asks the plane to do: start a run, show a run's diff (FR-28). */
   firstTask?: FirstTaskDoes;
-  /** Asks for a new chat on pool `pool`: Pool setup's last screen (#4483). */
-  onNewChatOn?: (pool: string, workspace?: string) => void;
   /** Where this view's divider was, as its first side's share in percent (FM-2). */
   split?: number;
   /** The operator moved this view's divider. */
@@ -804,15 +798,6 @@ export function ViewPane({
             plane={plane}
             cwd={view.key}
             workspace={workspace ?? ""}
-          />
-        ) : viewKey(view) === viewKey(POOL_SETUP_VIEW) ? (
-          /* Pool setup (spec #4469), keyed by the plane, whose personas it reads. */
-          <PoolSetupTab
-            key={plane}
-            plane={plane}
-            workspace={workspace}
-            onOpenChat={onNewChatOn}
-            onOpenPools={() => showSettings({ level: "you", plane })}
           />
         ) : isSaving(view) ? (
           /* The plane's save standing and its save button (charter-app#294). Keyed by the

@@ -158,7 +158,11 @@ fn an_owner_is_no_organisation_only_by_github_s_own_404() {
     for no_org in said(404, "Not Found") {
         assert_eq!(owned(no_org), Ok(0));
     }
-    let wrong = not_errors(quoting(404, "Not Found"), owned);
+    let mut replies = quoting(404, "Not Found");
+    // GitHub's body alone, with no status line of `gh`'s: `gh` always says one (#10421).
+    let body = json!({"message": "Not Found", "status": "404"}).to_string();
+    replies.push(refused(None, &body, ""));
+    let wrong = not_errors(replies, owned);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }
 
@@ -198,5 +202,64 @@ fn a_branch_has_no_classic_protection_only_by_github_s_own_refusal() {
     ] {
         wrong.extend(not_errors(quoting(status, message), rules));
     }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+/// **Only a 403 that says the protection is not this sign-in's to read lets the branch's own
+/// `protected` answer** (#10421): GitHub says a spent rate limit, an organisation's single sign-on, its restrictions
+/// and an account it blocked with a 403 as well, and each of those is a failed read.
+#[test]
+fn a_403_of_any_other_kind_is_a_failed_read_of_the_protection() {
+    for message in [
+        "Resource not accessible by integration",
+        "Resource not accessible by personal access token",
+        "Must have admin rights to Repository.",
+        // A private repo on a plan with no branch protection.
+        "Upgrade to GitHub Pro or make this repository public to enable this feature.",
+    ] {
+        for reply in said(403, message) {
+            assert_eq!(rules(reply.clone()), Ok(BranchRules::Open), "{reply:?}");
+        }
+    }
+    let mut others: Vec<Reply> = [
+        "API rate limit exceeded for user ID 1.",
+        "You have exceeded a secondary rate limit. Please wait a few minutes before you try again.",
+        "Resource protected by organization SAML enforcement. You must grant your OAuth token \
+         access to this organization.",
+        "Although you appear to have the correct authorization credentials, the `acme` \
+         organization has enabled OAuth App access restrictions",
+        "Although you appear to have the correct authorization credentials, the `acme` \
+         organization has an IP allow list enabled",
+        "Sorry. Your account was suspended.",
+        "Forbidden",
+    ]
+    .into_iter()
+    .flat_map(|message| said(403, message))
+    .collect();
+    // The headers decide over words that would be the admin's refusal.
+    let words = "Resource not accessible by integration";
+    let [cli, native] = said(403, words);
+    for (name, value) in [
+        ("x-ratelimit-remaining", "0"),
+        ("retry-after", "60"),
+        (
+            "x-github-sso",
+            "required; url=https://github.com/orgs/acme/sso",
+        ),
+    ] {
+        others.push(Reply {
+            headers: vec![(name.to_owned(), value.to_owned())],
+            ..native.clone()
+        });
+    }
+    // `gh` shows no header; it says the single sign-on's on a line of its own.
+    others.push(Reply {
+        err: format!(
+            "{}Authorize in your web browser: https://github.com/orgs/acme/sso\n",
+            cli.err
+        ),
+        ..cli
+    });
+    let wrong = not_errors(others, rules);
     assert!(wrong.is_empty(), "{wrong:#?}");
 }

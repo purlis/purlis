@@ -16,6 +16,7 @@ import {
   typeTheTeamsImage,
   watchTheTabs,
 } from "../poolsetup.js";
+import { leaveSettings } from "../settings.js";
 import { closeTheViewTabsOpenedSince, runFromThePalette, tabNames } from "../reach.js";
 
 /**
@@ -97,7 +98,8 @@ describe("Pool setup on Docker on another machine, over TLS", () => {
         throw new Error(`Try it never passed: ${await theStepSays()}`);
       });
 
+    await leaveSettings();
     const added = await tabsAdded();
-    expect(added.filter((tab) => tab !== "Pool setup" && !tab.startsWith("Try it on"))).toEqual([]);
+    expect(added.filter((tab) => !tab.startsWith("Try it on"))).toEqual([]);
   });
 });

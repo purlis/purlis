@@ -68,6 +68,7 @@ mod spool;
 mod themes;
 mod vault_registry;
 mod vaults;
+mod vouches;
 mod work;
 
 pub use vaults::TOKENS as VAULT_TOKENS;
@@ -404,6 +405,9 @@ pub struct Doctor {
     /// The machine store whose forge request budgets the `forge budget` rows read (FW-4).
     /// `None` for a doctor a test names, which must never read the operator's own.
     pub(crate) budgets: Option<PathBuf>,
+    /// The config root whose record of vouches the `vouches` row reads (#10504). `None` for a
+    /// doctor a test names, which must never read the operator's own.
+    pub(crate) vouches: Option<PathBuf>,
     /// The forge item cache whose left-out rows the `item cache` row counts (FW-7, #735).
     /// `None` for a doctor a test names, which must never read the operator's own.
     pub(crate) item_cache: Option<PathBuf>,
@@ -455,6 +459,7 @@ impl Doctor {
         d.persona_env = crate::envvar::var(crate::active::PERSONA_ENV);
         d.home = crate::profiles::home();
         d.budgets = crate::machine::config_root_if_there();
+        d.vouches = d.budgets.clone();
         d.item_cache = crate::work::cache::root(&crate::sandbox::Machine::this());
         d.network = crate::sandboxblock::record::Record::to_read();
         d.extensions = d
@@ -513,6 +518,12 @@ impl Doctor {
         self
     }
 
+    /// This doctor, reading the record of vouches kept under the config root `config_root`.
+    pub fn reading_vouches_in(mut self, config_root: &Path) -> Self {
+        self.vouches = Some(config_root.to_path_buf());
+        self
+    }
+
     /// This doctor, reading the session host's log at `log`, a session host serving while
     /// `serving` says so (#6687).
     pub fn reading_host_log(mut self, log: &Path, serving: fn() -> bool) -> Self {
@@ -544,6 +555,7 @@ impl Doctor {
             home: None,
             forges: None,
             budgets: None,
+            vouches: None,
             item_cache: None,
             network: None,
             extensions: None,
@@ -582,6 +594,7 @@ impl Doctor {
         .chain(plane::behind_the_layout(self))
         .chain(plane::live_skills(self))
         .chain(repos_folder::rows(self))
+        .chain(vouches::vouches(self))
         .filter_map(|row| row.fix)
         .collect();
         ids.sort();
@@ -611,6 +624,7 @@ impl Doctor {
         rows.extend(capabilities::forge_capabilities(self));
         rows.extend(budget::budgets(self));
         rows.extend(budget::item_cache(self));
+        rows.extend(vouches::vouches(self));
         rows.push(session::session_root(self));
         rows.push(session::session_layer(self));
         rows.push(harnesses::harness(self));

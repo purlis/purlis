@@ -17,7 +17,7 @@
 //!   they end, then stops itself (#6704), and a later install prunes it. Both answer with the
 //!   machine's one device id and key, so a [`Place`] names the version by its runner's name.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -29,7 +29,7 @@ use super::{
 };
 use crate::pools::VOUCHED_NOW_WITHIN;
 use crate::runnerinstall::{self, Delivery, Target, Verified};
-use crate::runners::{self, HostKept, HostPool, Refused, sshhost};
+use crate::runners::{self, HostKept, HostPool, Landlock, Refused, sshhost};
 use crate::sshroute::{self, Reach, connect};
 
 /// How long the machine's service manager may take to start the host, or to stop it with the
@@ -55,6 +55,8 @@ pub struct OnSshHost {
     pool: String,
     /// The pool to make, where it is not kept yet, and the purlis to install there.
     adding: Option<(HostPool, FindAsset)>,
+    /// Another way to the pool's machine, not kept yet ([`OnSshHost::reached_as`]).
+    instead: Option<HostPool>,
     /// The `ssh` to run and where each run's settings are kept, where not this machine's own.
     through: Option<(PathBuf, PathBuf)>,
 }
@@ -66,6 +68,7 @@ impl OnSshHost {
             here,
             pool: pool.to_owned(),
             adding: None,
+            instead: None,
             through: None,
         }
     }
@@ -77,8 +80,17 @@ impl OnSshHost {
             here,
             pool: pool.name().to_owned(),
             adding: Some((pool, asset)),
+            instead: None,
             through: None,
         }
+    }
+
+    /// The same, reaching the pool's own runner as `pool` says and not as it is kept: what shows
+    /// that its machine answers there before that way is kept (#10265).
+    #[must_use]
+    pub fn reached_as(mut self, pool: HostPool) -> OnSshHost {
+        self.instead = Some(pool);
+        self
     }
 
     /// The same, running `ssh` with its settings kept in `settings_in`: a test's.
@@ -109,20 +121,24 @@ impl OnSshHost {
 
     /// The pool and its runner, as they are kept now.
     fn kept(&self) -> Result<(HostPool, HostKept), Refused> {
-        runners::host_runner_for(&self.here.config, &self.pool)?.ok_or_else(|| {
-            Refused::Other(format!(
-                "no pool named {} is a machine reached over SSH here",
-                self.pool
-            ))
-        })
+        let (pool, kept) =
+            runners::host_runner_for(&self.here.config, &self.pool)?.ok_or_else(|| {
+                Refused::Other(format!(
+                    "no pool named {} is a machine reached over SSH here",
+                    self.pool
+                ))
+            })?;
+        Ok((self.instead.clone().unwrap_or(pool), kept))
     }
 
     /// The pool and its runner at `place`, one that drains too: refused where it is kept no more.
+    /// Reached as [`OnSshHost::reached_as`] says, where it says another way (#10265).
     fn kept_at(&self, place: &Place) -> Result<(HostPool, HostKept), Refused> {
         runners::host_runner_for(&self.here.config, &place.name())
             .ok()
             .flatten()
             .filter(|(_, kept)| Place::on_ssh_host(kept) == *place)
+            .map(|(pool, kept)| (self.instead.clone().unwrap_or(pool), kept))
             .ok_or_else(|| Refused::Other(not_kept(place)))
     }
 
@@ -188,9 +204,45 @@ impl OnSshHost {
             .map_err(|why| Refused::Other(why.to_string()))
     }
 
+    /// **Reads the machine's Landlock version again, where its host was told an older one**
+    /// (#10424), and keeps it for the pool to say. A kernel is changed by a restart, which no link
+    /// outlives, so this is asked as each link is made ([`Driver::attach`]). It is asked once the
+    /// kernel has every rule too: the host still takes the version it was told, so the pool has to
+    /// hear of an older kernel started again. One below that is kept as that: no chat starts there.
+    ///
+    /// **A look that fails is kept as not known**, since the kernel read before may be there no
+    /// more. Where the pool says the version its host was told, that stays: it is the least a chat
+    /// is held at there.
+    pub fn reads_its_kernel_again(&self) -> Result<(), Refused> {
+        let (pool, kept) = self.kept()?;
+        let Some(was) = kept.landlock else {
+            return Ok(());
+        };
+        let read = self
+            .reach(&pool)
+            .map_err(Refused::Other)
+            .and_then(|reach| sandboxes(&reach, &kept.binary));
+        let now = match &read {
+            Ok(older) => {
+                let now = older.unwrap_or(purlis_linux_sandbox::MIN_ABI);
+                Some(now.max(was.told))
+            }
+            Err(_) if was.now == Some(was.told) => was.now,
+            Err(_) => None,
+        };
+        if now != was.now {
+            sshhost::keep_landlock(&self.here.config, &kept, now)?;
+        }
+        read.map(drop)
+    }
+
     /// **Installs what `asset` finds on the machine `reach` reaches**, beside what is there, and
-    /// answers its version and its binary: refused where it is no machine chats can run on.
-    fn installs(reach: &Reach, asset: &FindAsset) -> Result<(String, String), Refused> {
+    /// answers its version, its binary and the Landlock version [`sandboxes`] reads there: refused
+    /// where it is no machine chats can run on.
+    fn installs(
+        reach: &Reach,
+        asset: &FindAsset,
+    ) -> Result<(String, String, Option<i32>), Refused> {
         let other = |why: String| Refused::Other(why);
         let probed = runnerinstall::probe(reach).map_err(|why| other(why.to_string()))?;
         if probed.target == Target::MacosArm64 {
@@ -210,8 +262,30 @@ impl OnSshHost {
         )
         .map_err(|why| other(why.to_string()))?;
         let binary = installed.binary().to_owned();
-        sandboxes(reach, &binary)?;
-        Ok((asset.verified.version().to_owned(), binary))
+        let landlock = sandboxes(reach, &binary)?;
+        Ok((asset.verified.version().to_owned(), binary, landlock))
+    }
+}
+
+/// [`OnSshHost::reads_its_kernel_again`] for the pool `pool`, on a thread of its own: it is one more
+/// sign-in, which the link never waits for. What fails is tried again at the next link.
+fn its_kernel_read_beside_the_link(config: &Path, pool: &str, reach: &Reach) {
+    let driver = OnSshHost::of(Here::with_no_program(config), pool)
+        .through(reach.ssh.clone(), reach.settings_in.clone());
+    if !driver.kept().is_ok_and(|(_, kept)| kept.landlock.is_some()) {
+        return;
+    }
+    let named = std::thread::Builder::new().name("native-host-kernel".to_owned());
+    let read = named.spawn(move || {
+        if let Err(why) = driver.reads_its_kernel_again() {
+            tracing::debug!(
+                "purlis: the kernel of pool {}'s machine was not read again: {why}",
+                driver.pool
+            );
+        }
+    });
+    if let Err(why) = read {
+        tracing::debug!("purlis: no thread to read a machine's kernel on: {why}");
     }
 }
 
@@ -240,9 +314,16 @@ fn paired(reach: &Reach, binary: &str, desktop: &Pinned) -> Result<Pinned, Refus
 }
 
 /// **The machine's service manager keeps the host of the purlis at `binary` there**, past this
-/// sign-in's end.
-fn serves(reach: &Reach, binary: &str) -> Result<(), Refused> {
-    let said = there(reach, binary, "serve --install", None)?;
+/// sign-in's end, told the older Landlock version `landlock` where the machine has one (#10268).
+fn serves(reach: &Reach, binary: &str, landlock: Option<i32>) -> Result<(), Refused> {
+    let install = match landlock {
+        None => "serve --install".to_owned(),
+        Some(version) => format!(
+            "serve --install {} {version}",
+            purlis_linux_sandbox::LANDLOCK_FLAG
+        ),
+    };
+    let said = there(reach, binary, &install, None)?;
     // The link is an SSH sign-in: each time it dropped, the host and every chat would go.
     if said.contains(crate::runnerhost::STOPS_AT_SIGN_OUT) {
         let host = reach.route.host();
@@ -353,6 +434,7 @@ fn unit_of(version: &str) -> String {
         binary: PathBuf::new(),
         version: Some(version.to_owned()),
         config_home: None,
+        landlock: None,
     }
     .unit_name()
 }
@@ -373,17 +455,20 @@ fn serves_already(reach: &Reach, version: &str) -> Result<bool, Refused> {
     Ok(printed.trim() != "none")
 }
 
-/// Refused where the machine's kernel lacks the Landlock purlis's sandbox needs, as the purlis at
-/// `binary` there reads it: no chat would start.
-fn sandboxes(reach: &Reach, binary: &str) -> Result<(), Refused> {
+/// **The Landlock version the machine's chats are held at**, as the purlis at `binary` there reads
+/// its kernel's (ruling 10 on #7180, #10268): `None` where it has the one every chat needs, else
+/// the older one it has, which its host is told and the pool says. Refused where it has none: no
+/// chat would start.
+fn sandboxes(reach: &Reach, binary: &str) -> Result<Option<i32>, Refused> {
     let printed = there(reach, binary, purlis_linux_sandbox::LANDLOCK, None)?;
     let host = reach.route.host();
     match crate::dockerpool::kernel::abi_printed(&printed) {
-        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(()),
+        Some(abi) if abi >= purlis_linux_sandbox::MIN_ABI => Ok(None),
+        Some(abi) if abi >= 1 => Ok(Some(abi)),
         Some(_) => Err(Refused::Other(format!(
-            "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), which purlis's \
-             sandbox needs, so no chat would start there. Update {host} to Linux 6.12 or later, \
-             restart it, then try again."
+            "{host}'s kernel doesn't have Landlock (Linux 5.13 or later, turned on), which \
+             purlis's sandbox needs, so no chat would start there. Update {host}'s kernel, \
+             restart it, then try again. Linux 6.12 or later holds a chat best."
         ))),
         None => Err(Refused::Other(format!(
             "{host} did not say whether its kernel can sandbox a chat: {}",
@@ -408,20 +493,21 @@ impl Driver for OnSshHost {
         }
         sshhost::name_free(config, pool.name())?;
         let reach = self.reach(pool).map_err(Refused::Other)?;
-        let (version, binary) = OnSshHost::installs(&reach, asset)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         let pinned = paired(&reach, &binary, desktop)?;
         // Paired with this desktop, so no other one's add is under way there. Everything refused
         // before `serve --install` has placed no service, and takes none back.
         sshhost::no_pool_yet(config, pool, &pinned)?;
         let served = serves_already(&reach, &version)?;
         let keep = || {
-            serves(&reach, &binary)?;
+            serves(&reach, &binary, landlock)?;
             let kept = HostKept {
                 name: pool.name().to_owned(),
                 version: version.clone(),
                 binary: binary.clone(),
                 pinned: pinned.clone(),
                 paired: runners::now(),
+                landlock: landlock.map(Landlock::told),
             };
             sshhost::keep_host_locked(config, pool, &kept, desktop, &runners::lock(config))
         };
@@ -476,7 +562,9 @@ impl Driver for OnSshHost {
                 )
                 .map_err(|found| {
                     not_checked_as(crate::poolsetup::connect_said(&found), found.remote_state())
-                })
+                })?;
+                its_kernel_read_beside_the_link(&config, &at.pool, &reach);
+                Ok(())
             }),
             // The person's own agent and settings are what ssh signs in with.
             prepare: Arc::new(move || {
@@ -542,7 +630,7 @@ impl Driver for OnSshHost {
             return Ok(None);
         }
         let reach = self.reach(&pool).map_err(Refused::Other)?;
-        let (version, binary) = OnSshHost::installs(&reach, asset)?;
+        let (version, binary, landlock) = OnSshHost::installs(&reach, asset)?;
         // Both versions' hosts read one device id, one link key and one list of peers, so this
         // answers as the pairing did, or it is no longer that machine.
         let pinned = paired(&reach, &binary, desktop)?;
@@ -554,15 +642,20 @@ impl Driver for OnSshHost {
             binary,
             pinned,
             paired: was.paired,
+            // As its kernel is now, which may be another than it was added with.
+            landlock: landlock.map(Landlock::told),
         };
-        serves(&reach, &now.binary)
+        serves(&reach, &now.binary, landlock)
             .and_then(|()| {
                 let config = &self.here.config;
                 sshhost::move_host_locked(config, &was, &now, &runners::lock(config))
             })
             .map_err(|refused| {
                 // Another look moved the pool meanwhile: the service is its runner's.
-                if self.kept().is_ok_and(|(_, kept)| kept == now) {
+                if self
+                    .kept()
+                    .is_ok_and(|(_, kept)| sshhost::same_runner(&kept, &now))
+                {
                     return refused;
                 }
                 takes_back(&reach, &now.binary, served, refused)

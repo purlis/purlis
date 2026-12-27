@@ -400,15 +400,15 @@ pub fn kernel_short_of(pool: &crate::runners::Pool) -> Option<String> {
     Some(match (short.way(), release) {
         (crate::dockerpool::kernel::Way::TurnLandlockOn, _) => format!(
             "{host}'s kernel doesn't have Landlock turned on, so no chat on this pool will start. \
-             Pool setup says how to turn it on."
+             `purlis pool doctor` says how to turn it on."
         ),
         (_, Some(release)) => format!(
             "{host} runs Linux {release}, and purlis's sandbox needs Linux 6.12 or later, so no \
-             chat on this pool will start. Pool setup says how to update it."
+             chat on this pool will start. `purlis pool doctor` says how to update it."
         ),
         (_, None) => format!(
             "{host}'s kernel doesn't have Landlock version 6 (Linux 6.12 or later), so no chat on \
-             this pool will start. Pool setup says how to update it."
+             this pool will start. `purlis pool doctor` says how to update it."
         ),
     })
 }

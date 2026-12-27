@@ -8,6 +8,7 @@
  * finished chats, which say what each said last. Each is walked by the keyboard, held to axe and
  * compared with its baseline in Chromium and WebKit (`docs/component-stories.md`).
  */
+import { useState } from "react";
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, screen, waitFor, within } from "storybook/test";
 import {
@@ -19,6 +20,7 @@ import {
 } from "../stories.testkit";
 import { expectNativeBars } from "./bars.testkit";
 import type { Home, Shown } from "./home";
+import { untilPageOpened } from "./page.testkit";
 import { Phone } from "./Phone";
 import {
   FOOTER,
@@ -76,15 +78,17 @@ async function expectFingersTargets() {
   }
 }
 
-/** Opens Order page from the list of chats, and goes to its tabs. */
+/** Opens Order page from the list of chats, and goes past the line for its tasks to its tabs. */
 async function openOrderPage(keys: Keys) {
   const row = screen.getByRole("row", { name: /^Order page/ });
   row.focus();
   await untilFocused(() => row, "the chat's row");
   await keys.keyboard("{Enter}");
+  await untilPageOpened("Order page");
+  await keys.tab();
   await untilFocused(
-    () => screen.getByRole("heading", { level: 2, name: "Order page" }),
-    "the chat opens with the keyboard on its heading",
+    () => screen.getByRole("button", { name: /^1 task\b/ }),
+    "then the line for its tasks",
   );
   await keys.tab();
   await untilFocused(() => screen.getByRole("tab", { name: "Conversation" }), "then its tabs");
@@ -139,7 +143,14 @@ export const FromItsStart: Story = {
     await openOrderPage(userEvent);
     await messages();
     await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
-    scroller().scrollTo({ top: 0 });
+    // Until the page has heard it leave the end, what is drawn late takes it back there.
+    let stood = 0;
+    await waitFor(async () => {
+      stood = scroller().scrollTop === 0 ? stood + 1 : 0;
+      scroller().scrollTo({ top: 0 });
+      await new Promise(requestAnimationFrame);
+      if (stood < 3) throw new Error("still leaving the end");
+    });
     await expect(canvas.getByText("Chat · steward · Claude Code · started 1 task")).toBeVisible();
     await userEvent.tab();
     await untilFocused(
@@ -189,6 +200,74 @@ export const Long: Story = {
     // The keyboard stays on it, and Tab from it brings what it reaches into sight.
     await expect(earlier()).toHaveFocus();
     earlier().scrollIntoView({ block: "nearest" });
+    expectFocusInSight();
+  },
+};
+
+/** Answers the read behind a chat opened again, in the two stories below. */
+let answerNow: () => void = () => undefined;
+
+/** A phone whose first read of Order page is answered with 40 turns, and the next only by
+ *  {@link answerNow}, with two turns more: so its newest page begins six entries later. */
+function ReadOnce(args: Parameters<typeof Phone>[0]) {
+  const [home] = useState(() => {
+    let reads = 0;
+    return talks((chat, page) => {
+      if (chat !== ORDER_PAGE) return never();
+      reads += 1;
+      if (reads === 1) return pagesOf(() => longTalk(40))(chat, page);
+      return new Promise((resolve) => {
+        answerNow = () => resolve(pagesOf(() => longTalk(42))(chat, page));
+      });
+    });
+  });
+  return <Phone {...args} home={home} />;
+}
+
+/** Order page, read to its newest message, left, and opened again: drawn at once. */
+async function openAgain(keys: Keys) {
+  await openOrderPage(keys);
+  await messages();
+  await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
+  await keys.click(screen.getByRole("button", { name: "Back to Chats" }));
+  await waitFor(() => expect(screen.queryByRole("list", { name: "Messages" })).toBeNull());
+  await openOrderPage(keys);
+  await expect(
+    within(screen.getByRole("list", { name: "Messages" })).getAllByRole("listitem"),
+  ).toHaveLength(50);
+}
+
+/** **A chat opened again** (#10350) is drawn at once, at its newest, as the computer last sent it.
+ *  Where the computer takes a while to say what is new, a line under it says so. */
+export const OpenedAgain: Story = {
+  render: (args) => <ReadOnce {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    await openAgain(userEvent);
+    await waitFor(() => expect(canvas.getByText("Reading newer messages…")).toBeVisible(), {
+      timeout: 3_000,
+    });
+    await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
+    expectFocusInSight();
+  },
+};
+
+/** What was being read further up stays where it was when the newest page takes the place of the
+ *  one kept, which began earlier and ended earlier. */
+export const PutRightWhileReading: Story = {
+  render: (args) => <ReadOnce {...args} />,
+  play: async ({ canvas, userEvent }) => {
+    await openAgain(userEvent);
+    await waitFor(() => expect(fromBottom()).toBeLessThanOrEqual(1));
+    const read = () => canvas.getByText("Page 33 is right, and its tests pass.");
+    read().scrollIntoView({ block: "center" });
+    await waitFor(() => expect(fromBottom()).toBeGreaterThan(100));
+    await waitFor(() => expect(canvas.getByText("Reading newer messages…")).toBeInTheDocument(), {
+      timeout: 3_000,
+    });
+    const { top } = read().getBoundingClientRect();
+    answerNow();
+    await canvas.findByText("Page 42 is right, and its tests pass.");
+    await expect(Math.abs(read().getBoundingClientRect().top - top)).toBeLessThanOrEqual(2);
     expectFocusInSight();
   },
 };

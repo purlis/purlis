@@ -21,9 +21,10 @@ import { Button, IconButton } from "../ui/button/Button";
 import { ChatMark } from "../ui/chat-mark/ChatMark";
 import { AlertDialog } from "../ui/dialog/Dialog";
 import { TextArea } from "../ui/field/Field";
+import { useDraft, type Drafts } from "./drafts";
 import { stateOf, stateSaid } from "./grouped";
 import type { Chat, Doing, Home, Outcome, Unlock } from "./home";
-import { NOT_KNOWN } from "./said";
+import { asASentence, NOT_KNOWN } from "./said";
 
 /** Where sending or stopping is. */
 type At = { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" };
@@ -38,7 +39,10 @@ export function sentSaid(outcome: Outcome): string {
   if ("too_old" in outcome)
     return "This waited too long to go, so nothing was sent. Send it again.";
   if ("refused" in outcome)
-    return `Your computer didn't send it: ${outcome.refused.why}. Send it from your computer.`;
+    // The reason says what to do: more advice here could contradict it.
+    return `Your computer didn't send it: ${outcome.refused.why}.`;
+  if ("no_approval_key" in outcome)
+    return `Nothing was sent. ${asASentence(outcome.no_approval_key.why)}`;
   return NOT_KNOWN;
 }
 
@@ -54,12 +58,15 @@ export function stoppedSaid(outcome: Outcome): string {
 
 export function ChatActs({
   chat,
+  drafts,
   reached,
   waiting,
   act,
   unlock,
 }: {
   chat: Chat;
+  /** The words written to each chat and not sent, kept while another chat is open. */
+  drafts: Drafts;
   /** Whether the computer is reached now. */
   reached: boolean;
   /** How many of your messages wait for the chat. */
@@ -67,7 +74,7 @@ export function ChatActs({
   act: Home["act"];
   unlock: Unlock;
 }) {
-  const [words, setWords] = useState("");
+  const [words, setWords] = useDraft(drafts, chat.chat);
   const [at, setAt] = useState<At>({ is: "ready" });
   const [asking, setAsking] = useState(false);
   // Which act is waited on: leaving the chat moves it on, so a late answer finds itself late.
@@ -111,7 +118,8 @@ export function ChatActs({
         setAt({ is: "sending" });
         act(doing, unlocked.proof).then(
           (acted) => {
-            if (turn.current === mine && acted.class === "done") setWords("");
+            // Also once another chat is open, so no words that were sent are found here again.
+            if (acted.class === "done" && drafts.of(chat.chat).trim() === text) setWords("");
             ready(sentSaid(acted.outcome));
           },
           () => ready(NOT_KNOWN),

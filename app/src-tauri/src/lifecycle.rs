@@ -213,7 +213,7 @@ pub fn to_the_background<R: Runtime>(app: &AppHandle<R>, kept_for: String) {
     tracing::info!("purlis: quit goes to the background: it keeps running for {kept_for}");
     for (label, window) in app.windows() {
         if crate::windows::is_charter_window(&label) {
-            let _ = window.hide();
+            crate::windows::put_away(&window);
         }
     }
     crate::measure::windows_changed(app);

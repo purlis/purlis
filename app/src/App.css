@@ -8030,6 +8030,13 @@ nav.piece-files-head {
   grid-row: 2;
 }
 
+/* **A row that is a page of its own** (#10265, the pools): its control and what the core refused
+   take every column. Its name is heard, not drawn. Only its own line, never a row inside it. */
+.ui-settings-page .ui-setting-row-wide > .ui-setting-line > .ui-setting-control,
+.ui-settings-page .ui-setting-row-wide > .ui-setting-error {
+  grid-column: 1 / -1;
+}
+
 .ui-setting-act {
   display: flex;
   justify-content: flex-end;
@@ -8147,6 +8154,27 @@ nav.piece-files-head {
 
 .pool-detail-remove p {
   flex: 1 1 14rem;
+}
+
+/* What a pool keeps, a field under another (`PoolKept.tsx`). */
+.pool-kept-field,
+.pool-kept-form {
+  display: grid;
+  gap: var(--space-3);
+  inline-size: 100%;
+  min-inline-size: 0;
+}
+
+.pool-kept-form {
+  gap: var(--space-4);
+}
+
+.pool-kept-met {
+  outline: none;
+}
+
+.pool-kept-met h5 {
+  margin: 0;
 }
 
 /* The work an older runner holds, one item under another. */
@@ -9297,30 +9325,20 @@ nav.piece-files-head {
   display: contents;
 }
 
-/* Pool setup (spec #4469, #4480): the step list on the left, one step on the right. */
+/* A new pool's setup (spec #4469, #4480), in Settings › Pools (#10265): the steps over the one
+   shown. The page scrolls. */
 .pool-setup {
-  flex: 1;
-  min-height: 0;
-  height: 100%;
   display: grid;
-  grid-template-columns: 272px minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-6);
+  min-inline-size: 0;
 }
 .pool-setup-rail {
-  overflow-y: auto;
-  padding: var(--space-6) var(--space-4);
-  border-right: 1px solid var(--border-subtle);
-  background: var(--surface-sunken);
-}
-.pool-setup-saved {
-  margin: auto var(--space-3) 0;
-  padding-top: var(--space-6);
-  color: var(--text-muted);
-  font-size: var(--font-size-xs);
-  line-height: var(--line-height-body);
+  padding-block-end: var(--space-5);
+  border-block-end: 1px solid var(--border-subtle);
 }
 .pool-setup-main {
-  min-height: 0;
-  overflow-y: auto;
+  min-inline-size: 0;
 }
 .pool-setup-page,
 .pool-setup-alone {
@@ -9328,8 +9346,6 @@ nav.piece-files-head {
   flex-direction: column;
   gap: var(--space-5);
   max-width: 660px;
-  margin: 0 auto;
-  padding: var(--space-8) var(--space-6);
 }
 .pool-setup-head {
   display: grid;
@@ -9492,10 +9508,6 @@ nav.piece-files-head {
   margin: 0;
   color: var(--text-primary);
 }
-.pool-setup-others {
-  display: grid;
-  gap: var(--space-2);
-}
 .pool-setup-profiles {
   display: grid;
   gap: var(--space-3);
@@ -9538,17 +9550,6 @@ nav.piece-files-head {
   padding-top: var(--space-4);
   border-top: 1px solid var(--border-subtle);
 }
-@media (max-width: 720px) {
-  .pool-setup {
-    grid-template-columns: minmax(0, 1fr);
-    grid-template-rows: auto minmax(0, 1fr);
-  }
-  .pool-setup-rail {
-    border-right: 0;
-    border-bottom: 1px solid var(--border-subtle);
-  }
-}
-
 /* Agent identity (#4485): the tab, and the flow Pool setup's step shares. */
 .agent-identity {
   display: flex;

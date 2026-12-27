@@ -80,6 +80,13 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   the whole snapshot each time it moves. While the computer cannot be reached, the page keeps the
   last one and the layout says so, and offers only what allows nothing (below). A link that hears nothing for 30 seconds
   is taken as gone.
+- **A short switch to another app keeps the link** (#10363), for 25 seconds at most. iOS gives an app
+  that asks for it about 30 seconds in the background and promises none, so the link is also closed
+  as iOS ends the time early. While behind, the computer is heard and its pings answered, but
+  nothing is sent by itself, and the page is told what came once the app is in front. A screen
+  watched ends as the app leaves the front. After the close, coming back connects again and goes on
+  from the cursor. iOS tells an app nothing of the lock itself: the link is closed as iOS says the
+  phone's protected files are about to lock, which comes some time after.
 - **An action.** The page names what it acts on; Rust makes the action from its own view, so the
   words the unlock asks for, and the bytes the signing key signs, are the computer's. An Allow, a
   message and Remove pairing ask for the phone's unlock; a Deny and a stop do not. Each action
@@ -112,6 +119,26 @@ at pairing, the device key's signature over the handshake (no unlock), then the 
   computer no longer takes this phone's key. A pairing whose link key is gone says so.
 - **Not yet:** a chat's report, changes and screen (#9913), starting a chat, replies and marks.
 
+## Settings
+
+The computer button at the top of a tab opens Settings (#10101, `app/src/phone/Settings.tsx`): each
+paired computer with how it stands and its own **Remove pairing**, **Add a computer**, the theme,
+and the app's version and client protocol.
+
+- **The phone may be paired with several computers, and this version links to one**, the first it
+  was paired with; showing them all together is #10097. Settings says which. Removing that one goes
+  on to the next; removing another leaves the link as it is. A computer not linked now is not told,
+  so Settings says to remove the phone there too.
+- **A pairing stays until it is removed.** A code for a paired computer under the same key pairs it
+  again in its place and under its name; under another key it is refused before anything is made or
+  sent (`Keys.pair`, `Pairer.pair`). The computers are kept in order by a counter, not the clock.
+- **A removal says it is done only once all the phone kept of the pairing is deleted.** Otherwise
+  the computer stays listed, to be removed again. What waited for that computer's answer is told
+  that no one can say what came of it.
+- **The theme** is kept in the app's defaults (`Look.swift`). *Same as the phone* is Purlis in the
+  iPhone's light or dark; a named theme is drawn dark.
+- **Not yet:** notifications and quiet on this phone (#9767).
+
 ## Try it on your own iPhone
 
 You need a Mac with Xcode, an iPhone with a passcode set, a free or paid Apple developer account
@@ -140,7 +167,15 @@ on the same Wi-Fi network as the phone.
    send it a message (after the unlock) or stop it.
 8. **Turn Wi-Fi off on the phone, or quit purlis on the computer:** the Inbox says the computer
    can't be reached and offers no answer, and comes back by itself once it can.
-9. **The computer button at the top of a tab, then This phone's pairing > Remove pairing**
+9. **Switch to another app and come back** (#10363). A simulator shows none of this:
+   - Back within 20 seconds, an open chat is as it was, with no word that the computer can't be
+     reached, and has what the chat said meanwhile.
+   - Back after a minute, it connects again and goes on.
+   - Lock the phone with the app open, and see on the computer when the phone was last linked: the
+     link ends within 25 seconds.
+   - From a chat's **Screen**, the app switcher shows the cover, and coming back shows that the
+     screen has stopped, with **Follow it again**.
+10. **The computer button at the top of a tab, then Remove pairing**
    removes the phone on the computer too, after the unlock.
 
 Run `sh ios/build.sh aarch64-apple-ios` again after each change to the page or the Rust. To go back

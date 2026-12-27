@@ -13,6 +13,10 @@ import UIKit
 ///
 /// - **While the app is in front it stays linked**, connecting again after a lost link, waiting
 ///   longer each time up to half a minute, and the page is told whether the computer is reached.
+/// - **A short switch to another app keeps the link** (#10363), for 25 seconds at most and only while
+///   the phone is unlocked. The computer is still heard and its pings answered, but nothing is sent
+///   by itself: the page is told what came, and asks for more, once the app is in front again. A
+///   screen watched ends as the app leaves the front.
 /// - **A Deny or a reply is kept for a day, through a close of the app** (#9765): Rust says what
 ///   it keeps, and it is written in the Keychain item of the pairing's key set, so it goes with
 ///   the pairing, and handed back to Rust when the app opens again. It goes on the next link the
@@ -34,12 +38,81 @@ final class Linker {
     struct Said {
         var version = 0
         var reached = false
+        /// The computer the link is to, by its device id: none while an aside is only tried.
+        var home: String?
+        /// When that computer was last heard.
+        var heard: Date?
         /// Why the link will not come back by itself: a word the page has words for.
         var ended: String?
         var snapshot: String?
         /// The answers kept for a day (#9765), waiting or with what they came to, as Rust gives
         /// them in JSON.
         var answers: String?
+        /// How often the page was to let go of the conversations it keeps, but the one it follows.
+        var forgotten = 0
+    }
+
+    /// **What the page has yet to take of the conversation it follows** (#10351): every batch
+    /// matters, so each is held until the page asks for what is after it. Past `most` they are let
+    /// go of, and the conversation is followed afresh once the page asks: its new start takes the
+    /// place of them all.
+    struct Conversation {
+        /// The most batches held for a page that takes none.
+        static let most = 32
+
+        /// Which follow it is: none is 0.
+        var follow = 0
+        var chat = ""
+        var version = 0
+        /// The page's `FollowSaid`s not taken yet, oldest first, each with its number: the last ever
+        /// said is number `version`.
+        var waiting: [(number: Int, said: [String: Any])] = []
+        /// Whether batches were let go of, and no start has taken their place yet.
+        private(set) var lacksSome = false
+        /// Whether that start was asked for, or is not to be, as the follow is over.
+        private(set) var isStartingAfresh = false
+
+        var said: [[String: Any]] { waiting.map(\.said) }
+
+        static var ended: [String: Any] { ["is": "ended"] }
+
+        /// Whether it is to be followed afresh now that the page asks: batches were let go of. Said
+        /// once, and it lacks them until the new start comes.
+        mutating func isToStartAfresh() -> Bool {
+            guard lacksSome, !isStartingAfresh else { return false }
+            isStartingAfresh = true
+            return true
+        }
+
+        /// Takes what it says next, and answers whether the page has more to hear.
+        mutating func hears(_ next: [String: Any]) -> Bool {
+            var next = next
+            switch next["is"] as? String {
+            case "start", "withheld":
+                // They replace whatever the page has yet to take: it is not to be drawn any more.
+                waiting = []
+                lacksSome = false
+                isStartingAfresh = false
+            case "moved":
+                if lacksSome { return false }
+                let rest = waiting.filter { $0.said["is"] as? String != "moved" }
+                if waiting.count - rest.count >= Self.most {
+                    // A start not taken yet stays: what the page draws is to go.
+                    waiting = rest
+                    lacksSome = true
+                    return false
+                }
+            case let kind:
+                // The follow is over. A chat gone is told as whole, which it is not where some of
+                // it was let go of: the page then reads it by page.
+                if lacksSome, kind == "gone" { next = ["is": "refused"] }
+                // Nothing more comes of it, so no start is asked for.
+                isStartingAfresh = lacksSome
+            }
+            version += 1
+            waiting.append((number: version, said: next))
+            return true
+        }
     }
 
     /// What a watch of a chat's screen shows now.
@@ -53,25 +126,75 @@ final class Linker {
         static var ended: [String: Any] { ["is": "ended"] }
     }
 
+    /// **What iOS gives an app that leaves the front** (#10363): its unfinished work a little time,
+    /// about 30 seconds and never promised, and whether the phone is unlocked, as far as it says.
+    struct Behind {
+        /// How long a link is kept: short of the time iOS gives, and of the 30 seconds after which
+        /// each end takes a silent link as gone.
+        var keepsFor: TimeInterval = 25
+        /// Asks for the time. iOS calls the handler where it ends it early.
+        var begins: @MainActor (@escaping @MainActor () -> Void) -> UIBackgroundTaskIdentifier = { over in
+            UIApplication.shared.beginBackgroundTask(withName: "keep the link") {
+                MainActor.assumeIsolated(over)
+            }
+        }
+        var ends: @MainActor (UIBackgroundTaskIdentifier) -> Void = {
+            UIApplication.shared.endBackgroundTask($0)
+        }
+        var isUnlocked: @MainActor () -> Bool = { UIApplication.shared.isProtectedDataAvailable }
+    }
+
+    /// The time iOS gave to keep a link while the app is behind others. It is handed back once: iOS
+    /// ends an app that keeps it.
+    @MainActor
+    private final class Grace {
+        let from = Date()
+        var time = UIBackgroundTaskIdentifier.invalid
+        var closes: DispatchWorkItem?
+
+        func handBack(_ behind: Behind) {
+            closes?.cancel()
+            // It holds this in turn.
+            closes = nil
+            guard time != .invalid else { return }
+            behind.ends(time)
+            time = .invalid
+        }
+    }
+
     private let keys: Keys
     /// Whether a pairing is under way (`Pairer.isGoing`).
     private let pairing: @MainActor () -> Bool
+    private let behind: Behind
     private var pinned: PinnedHome?
     /// Whether `pinned` is a pairing kept aside, tried on an ordinary link (step 10).
     private var trying = false
     private var client: Client? {
-        // A read the old client held is never answered by the new one.
-        didSet { if client !== oldValue { answerEveryRead() } }
+        // What the old client held is never answered, nor gone on with, by the new one.
+        didSet {
+            guard client !== oldValue else { return }
+            answerEveryRead()
+            settleEveryAct()
+            conversationEnded()
+        }
     }
     private var connection: NWConnection?
     /// Counts connections, so what an old one says late is not taken as the new one's.
-    private var generation = 0
+    private(set) var generation = 0
     private var attempts = 0
     /// Closes at the first message in a row, since the link was last let in.
     private var closedAtFirst = 0
     private var retry: DispatchWorkItem?
-    private var ticking: Timer?
+    private(set) var ticking: Timer?
     private var inFront = true
+    private var grace: Grace?
+    /// Whether the app is behind others with its link kept: the page is told nothing, and what it
+    /// asks waits.
+    private var isHeld: Bool { !inFront && said.reached }
+    /// Whether the page was to be told of the link meanwhile.
+    private var isUntold = false
+    /// What the page asked meanwhile, until the app is in front or the link is closed.
+    private var held: [CheckedContinuation<Void, Never>] = []
     private(set) var said = Said() {
         // A screen is watched on one link alone, and never by itself on the next.
         didSet { if !said.reached { screenEnded() } }
@@ -82,6 +205,12 @@ final class Linker {
     private var watches = 0
     private var screenFollowers:
         [(watch: Int, after: Int, continuation: CheckedContinuation<Screen, Never>)] = []
+    /// **The conversation the page follows**, in memory only. It outlives a link: Rust goes on with
+    /// it on the next.
+    private var conversation = Conversation()
+    private var conversations = 0
+    private var readers:
+        [(follow: Int, after: Int, continuation: CheckedContinuation<Conversation, Never>)] = []
     private var followers: [(after: Int, continuation: CheckedContinuation<Said, Never>)] = []
     private var outcomes: [String: CheckedContinuation<[String: Any], Never>] = [:]
     /// Reads asked for, by their id, until Rust answers each.
@@ -101,11 +230,13 @@ final class Linker {
 
     init(
         keys: Keys = .standard,
-        pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing }
+        pairing: @escaping @MainActor () -> Bool = { Pairer.shared.isGoing },
+        behind: Behind = Behind(),
+        center: NotificationCenter = .default
     ) {
         self.keys = keys
         self.pairing = pairing
-        let center = NotificationCenter.default
+        self.behind = behind
         center.addObserver(
             forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
         ) { [weak self] _ in
@@ -116,12 +247,23 @@ final class Linker {
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.cameToFront() }
         }
+        // iOS says nothing of the lock itself: this is as near to it as it tells an app.
+        center.addObserver(
+            forName: UIApplication.protectedDataWillBecomeUnavailableNotification, object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.isHeld else { return }
+                self.stop()
+            }
+        }
     }
 
     // MARK: What the page asks
 
     /// What the link says once its version passes `after`, or at once where it has.
     func follow(after: Int) async -> Said {
+        await untilNotHeld()
         if said.version > after { return said }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated { followers.append((after, continuation)) }
@@ -146,6 +288,8 @@ final class Linker {
                     prepared.signs, with: .signing, of: pinned.keys, reason: prepared.reason)
             }
         }.value
+        // Its computer was removed while the person was asked: nothing is kept to send.
+        guard self.client === client else { return ["is": "failed", "why": Self.notLinked] }
         switch signature {
         case .success(let made):
             signed[prepared.action] = made
@@ -178,10 +322,15 @@ final class Linker {
             action = prepared.action
         }
         let signature = signed.removeValue(forKey: action)
-        return await withCheckedContinuation { continuation in
+        return await outcome(ofAction: action) { client.act(action: action, signature: signature) }
+    }
+
+    /// What the action `action` came to, once `send` has given it to Rust.
+    func outcome(ofAction action: String, send: @MainActor () -> ClientStep) async -> [String: Any] {
+        await withCheckedContinuation { continuation in
             MainActor.assumeIsolated {
                 outcomes[action] = continuation
-                took(client.act(action: action, signature: signature))
+                took(send())
             }
         }
     }
@@ -191,6 +340,7 @@ final class Linker {
     /// answer, which the page offers to try again. Rust answers every read, on the link or once
     /// it goes; one asked with no client is answered here.
     func read(chat: String, what: String, page: String?) async -> [String: Any]? {
+        await untilNotHeld()
         guard let client else { return nil }
         return await withCheckedContinuation { continuation in
             MainActor.assumeIsolated {
@@ -203,7 +353,8 @@ final class Linker {
 
     /// **Watches the terminal screen of the chat `chat`**, in place of any before it, and answers
     /// the watch's number: what it shows is heard by `followScreen`.
-    func watch(chat: String) -> Int {
+    func watch(chat: String) async -> Int {
+        await untilNotHeld()
         watches += 1
         screen = Screen(watch: watches)
         if let client, said.reached { took(client.watch(chat: chat)) } else { screenEnded() }
@@ -257,6 +408,84 @@ final class Linker {
         }
     }
 
+    /// **Follows the conversation of the chat `chat`**, in place of any before it, from `since`, the
+    /// protocol's `ChatCursor` in JSON, where the page holds some of it. Answers the follow's
+    /// number: what it says is heard by `nextOf`.
+    func converse(chat: String, since: String?) async -> Int {
+        await untilNotHeld()
+        conversations += 1
+        conversation = Conversation(follow: conversations, chat: chat)
+        if let client {
+            took(client.follow(chat: chat, since: since))
+        } else {
+            conversationEnded()
+        }
+        tellReaders()
+        return conversations
+    }
+
+    /// What the follow `follow` said past `after`, once it has said something. The page has taken
+    /// what is before it. A follow replaced or over says it ended.
+    func nextOf(follow: Int, after: Int) async -> Conversation {
+        await untilNotHeld()
+        if follow == conversation.follow { startAfresh() }
+        if let now = batches(past: after, of: follow) { return now }
+        return await withCheckedContinuation { continuation in
+            MainActor.assumeIsolated { readers.append((follow, after, continuation)) }
+        }
+    }
+
+    /// Follows the conversation afresh where batches of it were let go of.
+    private func startAfresh() {
+        guard let client, conversation.isToStartAfresh() else { return }
+        took(client.follow(chat: conversation.chat, since: nil))
+    }
+
+    /// The page follows `follow` no more. Nothing where another took its place.
+    func unfollow(_ follow: Int) async {
+        await untilNotHeld()
+        guard follow == conversation.follow else { return }
+        conversation = Conversation()
+        if let client { took(client.unfollow()) }
+        tellReaders()
+    }
+
+    private func batches(past after: Int, of follow: Int) -> Conversation? {
+        guard follow == conversation.follow else {
+            return Conversation(
+                follow: follow, version: after + 1, waiting: [(after + 1, Conversation.ended)])
+        }
+        conversation.waiting.removeAll { $0.number <= after }
+        return conversation.waiting.isEmpty ? nil : conversation
+    }
+
+    /// Takes what the conversation followed says next.
+    func converses(_ said: [String: Any]) {
+        guard conversation.follow != 0, conversation.hears(said) else { return }
+        tellReaders()
+    }
+
+    private func conversationEnded() {
+        converses(Conversation.ended)
+    }
+
+    /// Tells each reader that has something to hear.
+    private func tellReaders() {
+        guard !isHeld else { return }
+        let waiting = readers
+        readers = []
+        for one in waiting {
+            if let now = batches(past: one.after, of: one.follow) {
+                one.continuation.resume(returning: now)
+            } else {
+                readers.append(one)
+            }
+        }
+        // One that waited while the app was behind asks no more, so what was let go of is made good
+        // here.
+        if readers.contains(where: { $0.follow == conversation.follow }) { startAfresh() }
+    }
+
     /// Answers every read still waiting with none.
     private func answerEveryRead() {
         let waiting = reads
@@ -264,12 +493,25 @@ final class Linker {
         for one in waiting.values { one.resume(returning: nil) }
     }
 
+    /// Answers every act still waiting for its outcome that no one can say what came of it: the
+    /// client that would have heard is gone. What was signed for it is let go too.
+    private func settleEveryAct() {
+        signed = [:]
+        let waiting = outcomes
+        outcomes = [:]
+        for one in waiting.values {
+            one.resume(returning: ["class": "not_known", "outcome": ["not_known": [String: Any]()]])
+        }
+    }
+
     /// **Removes this phone from the computer, then forgets the pairing here** (ADR 0136 §8). The
     /// removal is signed after the phone's unlock. A computer not reached keeps its record until
     /// the person removes it there. The answer says which: `removed`; `not_reached`, where the
     /// computer was not reached or gave no outcome in time; `unconfirmed`, where it was reached
-    /// and did not say it removed the phone, or the removal could not be signed; or `declined`,
-    /// when nothing was forgotten.
+    /// and did not say it removed the phone, or the removal could not be signed; `declined`, when
+    /// nothing was forgotten; or `failed`, where the phone could not delete all it keeps of the
+    /// pairing, which stays listed to be removed again. The other pairings stay: where the link was
+    /// to this computer, it goes on to one of theirs.
     func removeThisPhone(_ home: String) async -> String {
         var computer = "not_reached"
         if said.reached, pinned?.home == home, !trying {
@@ -285,14 +527,21 @@ final class Linker {
                 computer = "unconfirmed"
             }
         }
+        // Another computer's link stays as it is.
+        guard pinned?.home == home else {
+            return keys.forget(home) ? computer : "failed"
+        }
         stop()
-        keys.forget(home)
+        let forgotten = keys.forget(home)
         pinned = nil
         // The removed pairing's client goes too, and a read it held is answered.
         client = nil
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
-        return computer
+        // On with a computer the phone is still paired with, if any.
+        attempts = 0
+        start()
+        return forgotten ? computer : "failed"
     }
 
     /// What sending the action came to, or none where the computer gave no outcome within
@@ -339,8 +588,10 @@ final class Linker {
             if !aside, let kept = keys.keptAnswers(of: home.keys) {
                 client?.restore(kept: kept)
             }
-            said = Said(version: said.version)
+            said = Said(version: said.version, forgotten: said.forgotten + 1)
             said.answers = client?.answers()
+            said.home = aside ? nil : home.home
+            tell()
         }
         tickWhileInFront()
         connect()
@@ -370,7 +621,7 @@ final class Linker {
         pinned = nil
         client = nil
         trying = false
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
     }
 
@@ -409,13 +660,82 @@ final class Linker {
 
     private func wentBehind() {
         inFront = false
-        stop()
+        guard said.reached, keepsTheLink() else { return stop() }
+        // What waits is sent again only in front.
+        ticking?.invalidate()
+        ticking = nil
+        if screen.watch != 0, let client { took(client.unwatch()) }
+        screenEnded()
+    }
+
+    /// Asks iOS for the time to keep the link while the app is behind others. The link is closed as
+    /// that is over, by the app's own time or by iOS's word. Answers whether it is kept.
+    private func keepsTheLink() -> Bool {
+        guard behind.isUnlocked() else { return false }
+        let mine = Grace()
+        mine.time = behind.begins { [weak self] in
+            guard let self else { return }
+            if self.grace === mine { self.stop() }
+            // iOS waits for this to return, and no longer.
+            mine.handBack(self.behind)
+        }
+        guard mine.time != .invalid else { return false }
+        let closes = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self, self.grace === mine else { return }
+                self.stop()
+            }
+        }
+        mine.closes = closes
+        grace = mine
+        DispatchQueue.main.asyncAfter(deadline: .now() + behind.keepsFor, execute: closes)
+        return true
     }
 
     private func cameToFront() {
+        // The app may have been suspended before the link's time was over: the clock says so then.
+        let isOver = grace.map {
+            !(0..<behind.keepsFor).contains(Date().timeIntervalSince($0.from))
+        }
         inFront = true
         attempts = 0
+        if isOver == true { stop() }
+        if connection != nil { tickWhileInFront() }
+        letGo()
         start()
+    }
+
+    /// Waits while the link is kept behind others: what the page asks by itself goes only in front,
+    /// or finds the link closed.
+    private func untilNotHeld() async {
+        while isHeld {
+            await withCheckedContinuation { continuation in
+                MainActor.assumeIsolated { held.append(continuation) }
+            }
+        }
+    }
+
+    /// The link is held no more: the time iOS gave is handed back, and the page is told what came
+    /// meanwhile and asks again.
+    private func letGo() {
+        if let grace {
+            self.grace = nil
+            grace.closes?.cancel()
+            if inFront {
+                grace.handBack(behind)
+            } else {
+                // A moment more, so the connection's close goes out and the page hears of it.
+                let behind = behind
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1) {
+                    MainActor.assumeIsolated { grace.handBack(behind) }
+                }
+            }
+        }
+        if isUntold { tellFollowers() }
+        let asking = held
+        held = []
+        for one in asking { one.resume() }
+        tellReaders()
     }
 
     private func connect() {
@@ -480,7 +800,11 @@ final class Linker {
             [weak self] data, _, complete, error in
             MainActor.assumeIsolated {
                 guard let self, self.generation == mine, let client = self.client else { return }
-                if let data, !data.isEmpty { self.took(client.heard(bytes: data)) }
+                if let data, !data.isEmpty {
+                    // Told with the link's next move: while it is reached, it was heard just now.
+                    if self.said.reached { self.said.heard = Date() }
+                    self.took(client.heard(bytes: data))
+                }
                 guard self.generation == mine else { return }
                 if complete || error != nil {
                     self.ended(client.closed())
@@ -492,7 +816,7 @@ final class Linker {
     }
 
     /// Sends what a step says to, and takes in what happened.
-    private func took(_ step: ClientStep) {
+    func took(_ step: ClientStep) {
         send(step.send)
         for event in step.events {
             switch event {
@@ -506,11 +830,19 @@ final class Linker {
                     if (try? keys.promote(pinned)) != true { return lostTheAside() }
                     self.pinned = keys.homes().first { $0.keys == pinned.keys }
                 }
+                said.home = pinned?.home
                 said.reached = true
+                said.heard = Date()
                 said.ended = nil
                 tell()
             case .shown(let snapshot):
                 said.snapshot = snapshot
+                // Kept with the pairing, so Settings names the computer when it is not linked.
+                if let pinned, !trying, let name = client?.homeName(), name != pinned.name,
+                    let kept = try? keys.rename(pinned, to: name)
+                {
+                    self.pinned = kept
+                }
                 tell()
             case .acted(let action, let acted):
                 let outcome =
@@ -527,6 +859,13 @@ final class Linker {
                     (try? JSONSerialization.jsonObject(with: Data(shown.utf8))) as? [String: Any]
                     ?? Screen.ended
                 tellScreen()
+            case .conversation(let shown):
+                converses(
+                    (try? JSONSerialization.jsonObject(with: Data(shown.utf8))) as? [String: Any]
+                        ?? Conversation.ended)
+            case .forget:
+                said.forgotten += 1
+                tell()
             case .ended(let why):
                 ended(why)
             case .kept(let kept, let answers):
@@ -643,7 +982,7 @@ final class Linker {
         pinned = nil
         client = nil
         trying = false
-        said = Said(version: said.version)
+        said = Said(version: said.version, forgotten: said.forgotten + 1)
         tell()
         start()
     }
@@ -651,6 +990,14 @@ final class Linker {
     /// Tells the page's waiting follows what the link says now.
     private func tell() {
         said.version += 1
+        isUntold = true
+        guard !isHeld else { return }
+        tellFollowers()
+        letGo()
+    }
+
+    private func tellFollowers() {
+        isUntold = false
         let waiting = followers
         followers = []
         for one in waiting { one.continuation.resume(returning: said) }

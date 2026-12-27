@@ -231,6 +231,9 @@ pub struct Blocked {
     /// told the purlis command that does it ([`purlis_core::sandboxblock::its_own_to_retry`],
     /// #3861).
     pub retry_with_purlis: bool,
+    /// Whether a file mise reads was refused, whoever tells the app of the block
+    /// ([`refused_a_mise_config`], #10543): the chat is told why, and what the person can do.
+    pub mise_config: bool,
 }
 
 /// The line block word `word` prints for the blocks the app took, `taken` (#1631): the chat is
@@ -246,8 +249,15 @@ pub struct Blocked {
 /// And first, a block that was the chat's own to retry (`blocked.retry_with_purlis`, #3861):
 /// told the purlis command that does it ([`purlis_core::sandboxblock::told_the_chat_to_retry`]).
 /// Never of words only read back, where no command of the call was refused.
+///
+/// And where a file mise reads was refused (`blocked.mise_config`, #10543), why, and what the person
+/// can do ([`purlis_core::sandboxblock::MISE_CONFIG_TOLD`]).
+///
+/// And before all of it, what of the chat's was ended for want of memory (`ended`, #10429,
+/// [`ended_for_memory`]): why the command failed, where it did.
 pub fn told_after(
     word: &str,
+    ended: Vec<String>,
     blocked: &Blocked,
     read_back: bool,
     stopped: Option<String>,
@@ -270,7 +280,17 @@ pub fn told_after(
             purlis_core::sandboxblock::told_the_chat(&blocked.taken),
         )
     };
-    let said: Vec<String> = own.into_iter().chain(told).chain(stopped).collect();
+    let said: Vec<String> = ended
+        .into_iter()
+        .chain(own)
+        .chain(told)
+        .chain(
+            blocked
+                .mise_config
+                .then(|| purlis_core::sandboxblock::MISE_CONFIG_TOLD.to_owned()),
+        )
+        .chain(stopped)
+        .collect();
     if said.is_empty() {
         return None;
     }
@@ -280,6 +300,35 @@ pub fn told_after(
         })
         .to_string(),
     )
+}
+
+/// How long a runner's host may take to say what it ended: it answers from memory.
+const ENDED_FOR_MEMORY_IS_SAID_WITHIN: std::time::Duration = std::time::Duration::from_millis(500);
+
+/// **What of this chat's was ended for want of memory** since it last asked (#10429,
+/// [`purlis_core::hookwire::Ask::EndedForMemory`]), after a command on a runner. Nothing on any
+/// other machine, where no host ends anything, nor where the host does not answer.
+pub fn ended_for_memory(word: &str) -> Vec<String> {
+    use purlis_core::hookwire::{Answer, Ask, EndedForMemoryAsk};
+    if !is_a_block_word(word) || !purlis_core::sandbox::Machine::this().is_a_runner() {
+        return Vec::new();
+    }
+    let asked = |told_through| {
+        crate::brokered::asked(
+            |chat| Ask::EndedForMemory(EndedForMemoryAsk { chat, told_through }),
+            ENDED_FOR_MEMORY_IS_SAID_WITHIN,
+        )
+    };
+    match asked(None) {
+        Ok(Ok(Answer::EndedForMemory { told, through })) => {
+            // It is here, and this hook says it: the host lets go of it. Unheard, it is said again.
+            if !told.is_empty() {
+                let _ = asked(Some(through));
+            }
+            told
+        }
+        _ => Vec::new(),
+    }
 }
 
 /// What a sandboxed chat is told after a Bash command in which git said it could not write a
@@ -324,33 +373,17 @@ pub fn blocks(
     payload: &serde_json::Value,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Vec<(purlis_core::sandboxblock::Block, Option<String>)> {
-    use purlis_core::sandboxblock::{Place, background, detect_with_record};
-    if !purlis_core::sandbox::chat_is_sandboxed_in(env) {
-        return Vec::new();
-    }
-    let absolute = |path: Option<String>| path.map(PathBuf::from).filter(|p| p.is_absolute());
-    let Some(chat) = chat_dir(env) else {
-        return Vec::new();
-    };
-    let here = Where::here();
-    let cwd = absolute(payload["cwd"].as_str().map(str::to_owned)).unwrap_or_else(|| chat.clone());
-    let home = absolute(env("HOME"));
+    use purlis_core::sandboxblock::{background, detect_with_record};
     let harness = purlis_core::hookwire::chat_harness(env);
     // A wrapped harness's sandbox writes no violation report: one in its result is printed.
     let reported = purlis_core::sandboxblock::as_its_harness_reports(payload, harness.as_deref());
     // A background command's output read back by file is read by how Claude Code's own
     // record of the task says it ended (#2203).
-    let ended = background::how_it_ended(&reported);
-    let found = detect_with_record(
-        &reported,
-        &Place {
-            root: &here.root,
-            chat: &chat,
-            cwd: &cwd,
-            home: home.as_deref(),
-        },
-        ended,
-    );
+    let Some(found) = in_a_sandboxed_chat(payload, env, |place| {
+        detect_with_record(&reported, place, background::how_it_ended(&reported))
+    }) else {
+        return Vec::new();
+    };
     // A chat purlis wraps has its refused hosts told by purlis's own proxy, by name (#1663),
     // and on Linux its files, sockets and services by its wrap's supervisor (#2344).
     purlis_core::sandboxblock::the_hooks_own(
@@ -358,6 +391,42 @@ pub fn blocks(
         harness.as_deref(),
         purlis_core::sandbox::Os::this(),
     )
+}
+
+/// Whether a sandboxed chat's call was refused a file mise reads, by its program's own words
+/// ([`purlis_core::sandboxblock::refused_a_mise_config`], #10543). Read apart from [`blocks`],
+/// which leaves a refused file on Linux to the wrap's supervisor: that tells the app, not the chat.
+pub fn refused_a_mise_config(
+    payload: &serde_json::Value,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> bool {
+    in_a_sandboxed_chat(payload, env, |place| {
+        purlis_core::sandboxblock::refused_a_mise_config(payload, place)
+    })
+    .unwrap_or(false)
+}
+
+/// What `read` makes of the place a block word's `payload` is sorted against, in a chat the app
+/// started sandboxed and in a folder it named; none in any other ([`blocks`]).
+fn in_a_sandboxed_chat<T>(
+    payload: &serde_json::Value,
+    env: &dyn Fn(&str) -> Option<String>,
+    read: impl FnOnce(&purlis_core::sandboxblock::Place<'_>) -> T,
+) -> Option<T> {
+    if !purlis_core::sandbox::chat_is_sandboxed_in(env) {
+        return None;
+    }
+    let absolute = |path: Option<String>| path.map(PathBuf::from).filter(|p| p.is_absolute());
+    let chat = chat_dir(env)?;
+    let here = Where::here();
+    let cwd = absolute(payload["cwd"].as_str().map(str::to_owned)).unwrap_or_else(|| chat.clone());
+    let home = absolute(env("HOME"));
+    Some(read(&purlis_core::sandboxblock::Place {
+        root: &here.root,
+        chat: &chat,
+        cwd: &cwd,
+        home: home.as_deref(),
+    }))
 }
 
 /// The folder the app started this chat in ([`purlis_core::sandboxblock::CHAT_DIR_ENV`], else

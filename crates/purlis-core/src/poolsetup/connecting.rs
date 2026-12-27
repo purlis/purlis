@@ -1892,6 +1892,69 @@ pub fn trust_pool(
     Ok(Ok(()))
 }
 
+/// **Trust this machine, for pool `name` reached at `chosen` from now on** (#10265): what a change
+/// of its connection in its settings does. The machine is met again and held to `fingerprint`, the
+/// key or CA the person confirmed, and its engine is asked every check of a pool of the pool's own
+/// image, before anything is kept ([`crate::runners::reach_at`]). It touches nothing of a new
+/// pool's setup, which keeps a machine of its own.
+///
+/// What went wrong is answered with nothing kept.
+pub fn trust_pool_at(
+    config: &std::path::Path,
+    docker: &crate::dockerpool::Docker,
+    name: &str,
+    chosen: &super::Chosen,
+    fingerprint: &str,
+) -> Result<Result<(), Finding>, crate::runners::Refused> {
+    let was = remote_of(config, name)?;
+    let Some(pool) = crate::runners::pools(config)?
+        .into_iter()
+        .find(|pool| pool.name() == name)
+    else {
+        return Err(crate::runners::Refused::Other(format!(
+            "no pool on another machine is called {name} here"
+        )));
+    };
+    let trusted = if crate::tlsroute::is_tcp(&chosen.route) {
+        let Some(files) = &chosen.tls else {
+            return Ok(Err(Finding::Here(crate::sshroute::PLAIN_TCP.to_owned())));
+        };
+        trust_tls(docker, &chosen.route, files, fingerprint, config)
+            .map(crate::runners::RemoteEngine::Tls)
+    } else {
+        chosen
+            .route_read()
+            .and_then(|route| {
+                let trusted = trust(docker, &route, fingerprint)?;
+                // The same address keeps its route, socket and all: only the pin changes.
+                Ok(match &was {
+                    crate::runners::RemoteEngine::Ssh(kept) if kept.route == route => Remote {
+                        route,
+                        pin: trusted.pin,
+                    },
+                    _ => trusted,
+                })
+            })
+            .map(crate::runners::RemoteEngine::Ssh)
+    };
+    let engine = match trusted {
+        Ok(engine) => engine,
+        Err(finding) => return Ok(Err(finding)),
+    };
+    if let Err(finding) = engine_checked(docker, &[&chosen.route], &engine, Some(pool.image())) {
+        return Ok(Err(finding));
+    }
+    crate::runners::reach_at(config, name, &was, &engine)?;
+    // Nothing kept of the way it was reached answers for the way it is reached now.
+    crate::sshroute::forward::let_go(name);
+    crate::sshroute::pool::pool_gone(name);
+    if let crate::runners::RemoteEngine::Tls(left) = &was {
+        crate::tlsroute::pool::forget_pool(name, left);
+    }
+    super::pinchange::holds(name);
+    Ok(Ok(()))
+}
+
 /// Pool `name`'s engine on another machine, as `config` keeps it.
 fn remote_of(
     config: &std::path::Path,

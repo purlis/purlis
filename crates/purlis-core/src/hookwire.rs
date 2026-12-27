@@ -319,6 +319,9 @@ impl Report {
                 // Which kind of error ended the turn, by the harness's own category (#5718).
                 failed: (event == Event::StopFailure)
                     .then(|| crate::state::Failed::of(field("error").as_deref())),
+                // And whether that was its sign-in (#10438).
+                sign_in_refused: event == Event::StopFailure
+                    && field("error").as_deref() == Some("authentication_failed"),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)
@@ -831,6 +834,32 @@ impl ChatTokens {
         #[cfg(unix)]
         self.arm(chat);
         Ok(token)
+    }
+
+    /// **Chat `chat` runs on from the last host with the token that host gave it** (#10269): held
+    /// here as if issued here, with the spool key it signs with and the key its hook was armed
+    /// with, both of which the last host left on disk. One whose armed key is gone proves
+    /// nothing, and every mode it reports reads as asking, as where none was written.
+    #[cfg(unix)]
+    pub fn issued_before(&self, chat: u32, token: ChatToken) {
+        if let Some(dir) = &self.spool {
+            let mut unrecorded = self.waiting();
+            // One the last host recorded is left as it is, with what was drained under it.
+            if let Err(why) = spool::remember(dir, chat, &token) {
+                tracing::warn!(
+                    "purlis: chat {chat}'s spool key was not recorded ({why}); a line it spools \
+                     cannot be checked until it is"
+                );
+                if worth_another_try(&why) {
+                    unrecorded.insert(chat, token.clone());
+                }
+            }
+            drop(unrecorded);
+            if let Some(key) = armed::ArmedKey::kept(dir, chat) {
+                self.keys().insert(chat, key);
+            }
+        }
+        self.held().insert(chat, token);
     }
 
     /// Mints chat `chat`'s armed key and writes it where its hook reads it (#3822), replacing
@@ -1752,6 +1781,46 @@ pub enum Ask {
     /// else. It answers [`Answer::Said`] with no lines.
     /// No ticket, for a record's reason: it changes nothing but the app's log.
     VaultReadHere(VaultReadHereAsk),
+    /// **What of this chat's was ended for want of memory** (#10429): what a hook asks after a
+    /// command on a runner, whose host answers it itself with [`Answer::EndedForMemory`], each
+    /// kept until the hook says it was told ([`crate::runnermemory`]). A window ends nothing, and
+    /// answers none. No ticket: it reads.
+    EndedForMemory(EndedForMemoryAsk),
+    /// **A value a `purlis` command read from a vault, or stored in one, in this chat** (#9917,
+    /// [`crate::secrets::tells`]). The app masks it in what a phone is shown
+    /// ([`crate::secrets::seen::Teller`]), and keeps nothing else of it. It answers
+    /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
+    /// for a record's reason: all it can do is mask more on a phone.
+    VaultValueRead(VaultValueReadAsk),
+}
+
+/// The longest value one [`VaultValueReadAsk`] may carry, in bytes: well inside a line of the
+/// channel for a value of ordinary text.
+pub const A_VALUE_TOLD_IS_AT_MOST: usize = 32 * 1024;
+
+/// **A value read from a vault in a chat** ([`Ask::VaultValueRead`]). Its `Debug` never says the
+/// value, and it is wiped as it is let go of.
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VaultValueReadAsk {
+    /// The chat it was read in, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The value as it was read.
+    pub value: String,
+}
+
+impl std::fmt::Debug for VaultValueReadAsk {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("VaultValueReadAsk")
+            .field("chat", &self.chat)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Drop for VaultValueReadAsk {
+    fn drop(&mut self) {
+        zeroize::Zeroize::zeroize(&mut self.value);
+    }
 }
 
 /// **The most key names one [`VaultReadHereAsk`] may carry** (#9897): the app refuses a line
@@ -1773,6 +1842,19 @@ pub struct VaultReadHereAsk {
     /// there can pass that rule: the app names only those the vault holds.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub keys: Vec<String>,
+}
+
+/// **A hook's ask for what of its chat's was ended for want of memory**
+/// ([`Ask::EndedForMemory`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct EndedForMemoryAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The answer's `through`, once its chat was told all of it: nothing is asked then, and what
+    /// was told is let go of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub told_through: Option<u64>,
 }
 
 /// **A chat's ask for every pool's standing** ([`Ask::PoolStandings`]).
@@ -2762,7 +2844,12 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    Alive {},
+    /// `said` is why it waits, where it does (#10527), or how far a fetch has got (#10494), for the
+    /// asker to print as it comes; an older asker does not know the field and reads past it too.
+    Alive {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        said: Option<String>,
+    },
     /// A chat's theme draft is started or saved ([`Ask::ThemeDraft`], #2332): every line the
     /// app said, its exit status, and whether the draft was **made** by this ask, a copy of its
     /// kept folder or a new theme, rather than there already. The command makes its working copy
@@ -2801,6 +2888,14 @@ pub enum Answer {
     PoolStatus(Box<crate::poolstatus::Standing>),
     /// Where every pool's link stands ([`Ask::PoolStandings`]), in Pool setup's order.
     PoolStandings(Vec<crate::poolstatus::Standing>),
+    /// What of the asking chat's was ended for want of memory ([`Ask::EndedForMemory`]), oldest
+    /// first, each in the words the chat is told. None where nothing was.
+    EndedForMemory {
+        told: Vec<String>,
+        /// The number of the last of them, for [`EndedForMemoryAsk::told_through`].
+        #[serde(default)]
+        through: u64,
+    },
     /// What a chat's router points its prompt at (SK-15c): the text its hook adds to the turn's
     /// context, in purlis's own words, or none.
     Pointed {
@@ -3096,6 +3191,8 @@ impl Ask {
             Self::PoolStatus(asked) => asked.chat,
             Self::PoolStandings(asked) => asked.chat,
             Self::VaultReadHere(read) => read.chat,
+            Self::EndedForMemory(asked) => asked.chat,
+            Self::VaultValueRead(read) => read.chat,
         }
     }
 }
@@ -3236,6 +3333,35 @@ pub struct UndeclaredProgram {
     /// Each value the command asked to be handed, by its variable and key.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub values: Vec<HandOver>,
+}
+
+/// **A runner's host says a process was ended for want of memory** (#10429): what the window shows
+/// of it, on the pane of chat `chat`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct MemoryEnded {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The runner's total, in bytes.
+    pub total: u64,
+    /// The chat's process purlis ended. None where the kernel ended one, which does not say whose
+    /// it was.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<ProcessEnded>,
+}
+
+/// **A process of a chat's that purlis ended** ([`MemoryEnded`]), named by its program alone.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProcessEnded {
+    /// The program's name, as the kernel keeps it.
+    pub program: String,
+    /// What the process held, in bytes.
+    pub used: u64,
+    /// What the chat's processes held together.
+    pub chat_used: u64,
+    /// The chat's share.
+    pub share: u64,
+    /// How many chats were running.
+    pub chats: u32,
 }
 
 /// **One value a refused command asked for** ([`UndeclaredProgram`]): the variable, the vault's key
@@ -4498,11 +4624,22 @@ impl Asking {
     /// ([`Asking::on`]): the app read none of it, so the ask is sent once however often the
     /// connection is made. For at most `within`, and at most [`A_FULL_APP_IS_WAITED_FOR`].
     pub fn ask(&mut self, ask: &Ask, within: std::time::Duration) -> io::Result<Answer> {
+        self.ask_hearing(ask, within, &mut |_| {})
+    }
+
+    /// [`Self::ask`], with the words an [`Answer::Alive`] line carries handed to `heard` as each
+    /// comes (#10527).
+    pub fn ask_hearing(
+        &mut self,
+        ask: &Ask,
+        within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
+    ) -> io::Result<Answer> {
         let line = line_with(self.token.as_ref(), ask)?;
         let began = std::time::Instant::now();
         let mut pause = A_PLACE_IS_LOOKED_FOR_AFTER;
         loop {
-            let answer = self.ask_on_this_connection(&line, within);
+            let answer = self.ask_on_this_connection(&line, within, heard);
             let Ok(Answer::No { why }) = &answer else {
                 return answer;
             };
@@ -4523,6 +4660,7 @@ impl Asking {
         &mut self,
         line: &[u8],
         within: std::time::Duration,
+        heard: &mut dyn FnMut(String),
     ) -> io::Result<Answer> {
         use std::io::{BufRead, Read, Write};
 
@@ -4551,7 +4689,11 @@ impl Asking {
             }
             read?;
             match serde_json::from_str(&said).map_err(io::Error::other)? {
-                Answer::Alive {} => {}
+                Answer::Alive { said } => {
+                    if let Some(said) = said {
+                        heard(said);
+                    }
+                }
                 answer => return Ok(answer),
             }
         }
@@ -5175,7 +5317,7 @@ const A_REPORT_TAKES_AT_MOST: std::time::Duration = std::time::Duration::from_se
 ///
 /// `cfg(unix)` for the same reason as the deadline above it.
 #[cfg(unix)]
-const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
+pub(crate) const A_REPORT_IS_AT_MOST: u64 = 64 * 1024;
 
 /// The most lines one connection may carry.
 ///

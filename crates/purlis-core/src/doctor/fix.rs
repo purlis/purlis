@@ -19,15 +19,16 @@
 //!
 //! What it changed, line by line, or why it refused ([`Fixed`]). A refusal is decided before
 //! anything is written: a fix on a project this charter may not write (FR-24), or where there
-//! is no project, writes nothing and says why. `plugin-install` is the one fix that writes no
-//! project file, so it is the one that runs with no project too.
+//! is no project, writes nothing and says why. `plugin-install`, `rename-local` and
+//! `set-vouches-aside` are this machine's and no project's, so they run with no project too.
 //!
 //! # No fix removes or replaces your content
 //!
 //! Each id's doc below says exactly what it writes. A fix adds what is missing, or rewrites or
 //! removes a file charter generates and owns; it never deletes a line or a file you wrote. The one fix
 //! that takes a line out, `handoff-rule`, takes out a line `purlis init` wrote, by its exact
-//! text, and names every line near it that it left because a person wrote it.
+//! text, and names every line near it that it left because a person wrote it. `set-vouches-aside`
+//! moves a file purlis wrote and can no longer read, and keeps it.
 
 use std::path::Path;
 
@@ -39,6 +40,7 @@ pub mod move_into_repos;
 pub mod persona_agents;
 pub mod project_skills;
 pub mod rename_plane;
+pub(super) mod vouches_aside;
 
 /// A fix charter can make, by the id every surface names it with.
 ///
@@ -177,11 +179,18 @@ pub enum FixId {
     /// It commits nothing. Offered by the `repos outside repos/` row. Applied only by name
     /// ([`FixId::by_name_only`]): moving is the operator's choice, never automatic.
     MoveIntoRepos,
+    /// **`set-vouches-aside`** (#10504): moves this machine's record of vouches to
+    /// `vouches.jsonl.aside` beside it when it can't be read, never over an earlier one, so that
+    /// chats can vouch again. Every vouch in it is dropped, a *not ready* included, and merges
+    /// that need one are refused until a chat vouches again. A record that reads is left as it
+    /// is. It writes no project file. Offered by the `vouches` row. Applied only by name
+    /// ([`FixId::by_name_only`]). It refuses, moving nothing, from inside a chat.
+    SetVouchesAside,
 }
 
 impl FixId {
     /// Every fix, in the order `charter doctor --fix` applies them.
-    pub const ALL: [FixId; 14] = [
+    pub const ALL: [FixId; 15] = [
         FixId::RenameLocal,
         FixId::PluginInstall,
         FixId::Reinit,
@@ -196,6 +205,7 @@ impl FixId {
         FixId::ProjectSkills,
         FixId::LiveSkills,
         FixId::MoveIntoRepos,
+        FixId::SetVouchesAside,
     ];
 
     /// The id, as `charter doctor --fix <id>`, `--json` and the window spell it.
@@ -215,6 +225,7 @@ impl FixId {
             Self::ProjectSkills => "project-skills",
             Self::LiveSkills => "live-skills",
             Self::MoveIntoRepos => "move-into-repos",
+            Self::SetVouchesAside => "set-vouches-aside",
         }
     }
 
@@ -229,6 +240,7 @@ impl FixId {
     /// older than this one still relies on that rule to ask, so it waits as well (#1444).
     /// `project-skills` moves committed skills in a commit every teammate pulls (#2784).
     /// `move-into-repos` moves clones, which is the operator's choice (ADR 0114, decision 4).
+    /// `set-vouches-aside` drops every recorded vouch, a *not ready* included (#10504).
     pub const fn by_name_only(self) -> bool {
         matches!(
             self,
@@ -239,6 +251,7 @@ impl FixId {
                 | Self::HandoffRule
                 | Self::ProjectSkills
                 | Self::MoveIntoRepos
+                | Self::SetVouchesAside
         )
     }
 
@@ -330,6 +343,10 @@ fn applied(root: &Path, id: FixId, machine: Option<&crate::plugin_install::Machi
     if id == FixId::RenameLocal {
         return rename_local(root, machine);
     }
+    // This machine's record and no project's, so no project is asked for.
+    if id == FixId::SetVouchesAside {
+        return vouches_aside::apply();
+    }
     if let Some(why) = refusal(root, id) {
         return Fixed::Refused(why);
     }
@@ -351,7 +368,9 @@ fn applied(root: &Path, id: FixId, machine: Option<&crate::plugin_install::Machi
         FixId::MoveIntoRepos => {
             move_into_repos::apply(root, &move_into_repos::open_in_record, None)
         }
-        FixId::PluginInstall | FixId::RenameLocal => unreachable!("answered above"),
+        FixId::PluginInstall | FixId::RenameLocal | FixId::SetVouchesAside => {
+            unreachable!("answered above")
+        }
     }
 }
 

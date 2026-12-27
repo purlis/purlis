@@ -406,6 +406,7 @@ export const commands = {
 	reportsSent: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
+	timeTyping: __WINDOW_ONLY,
 	reportSamples: __WINDOW_ONLY_RESULT,
 	reportDrafts: __WINDOW_ONLY_RESULT,
 	editReportDraft: __WINDOW_ONLY_RESULT,
@@ -698,6 +699,13 @@ export const commands = {
 	/**  What the system said, for the Notice's details. */
 	why: string,
 } | null>("session_host_not_in_the_background"),
+	/**  The other build of the session host this window goes on with, while it is one (#10478). */
+	sessionHostAnotherBuild: () => __TAURI_INVOKE<{
+	/**  The window's own version and commit. */
+	window: string,
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
+	host: string | null,
+} | null>("session_host_another_build"),
 	startTheSessionHostAgain: __WINDOW_ONLY_RESULT,
 	/**  Task `session`'s quiet note for its tab, where it has one. */
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
@@ -2176,6 +2184,9 @@ export const commands = {
 	poolSetupTrust: __WINDOW_ONLY_RESULT,
 	poolSetupCheckAndTrustAgain: __WINDOW_ONLY_RESULT,
 	poolSetupTrustAgain: __WINDOW_ONLY_RESULT,
+	poolConnection: __WINDOW_ONLY_RESULT,
+	poolConnectionMeet: __WINDOW_ONLY_RESULT,
+	poolConnectionTrust: __WINDOW_ONLY_RESULT,
 	poolSetupTlsFiles: __WINDOW_ONLY_RESULT,
 	poolSetupChooseOwned: __WINDOW_ONLY_RESULT,
 	poolSetupChooseCluster: __WINDOW_ONLY_RESULT,
@@ -2225,10 +2236,14 @@ export const commands = {
 	clusterPoolKey: __WINDOW_ONLY_RESULT,
 	runnerStage: __WINDOW_ONLY_RESULT,
 	addClusterPool: __WINDOW_ONLY_LIMIT_REFUSED,
+	setClusterPoolContext: __WINDOW_ONLY_RESULT,
 	setClusterPoolOwned: __WINDOW_ONLY_RESULT,
 	setRemotePoolOwned: __WINDOW_ONLY_RESULT,
 	setPoolWarmsOnOpen: __WINDOW_ONLY_RESULT,
+	setPoolPrice: __WINDOW_ONLY_RESULT,
+	setPoolLinkFrames: __WINDOW_ONLY_RESULT,
 	setDockerPoolImageKind: __WINDOW_ONLY_RESULT,
+	setDockerPoolOwnImage: __WINDOW_ONLY_RESULT,
 	poolsMintingWithoutAsking: __WINDOW_ONLY_RESULT,
 	putAwayPoolMintingNotice: __WINDOW_ONLY_RESULT,
 	poolProfiles: __WINDOW_ONLY_RESULT,
@@ -2970,6 +2985,8 @@ export const REPOS_GLANCE = "repos-glance" as const;
 
 export const REPOS_MODEL_CHANGED = "repos-model-changed" as const;
 
+export const RESTARTS_OWED = "restarts-owed" as const;
+
 export const ROUTER_GRADE = "router-grade" as const;
 
 export const SESSION_BUS_ANSWERS = "session-bus://answers" as const;
@@ -2988,7 +3005,7 @@ export const SKILL_STUDIO_IN = "skills.studio:" as const;
 
 export const SPECIMEN_BUSY = "purlis is drawing another theme specimen, and draws one at a time: ask again in a moment" as const;
 
-export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy"] as const;
+export const STEP_NAMES = ["ssh_forward_open","engine_pin_check","container_check","runner_start","link_dial","link_check","link_prepare","link_exec_spawn","link_handshake","first_link","profile_ready","hold_project","code_send","start_program_call","harness_spawn","browser_engine_prepare","browser_engine_download","browser_engine_start","browser_first_page","view_first_frame","profile_sign_in_start","profile_sign_in_address","profile_sign_in_done","image_pull","link_wait","code_resend","worktree_cut","worktree_take_back","runner_busy","code_wait"] as const;
 
 export const TASK_SCREENS_KEPT_FOR_DAYS = 30 as const;
 
@@ -3325,6 +3342,17 @@ export type AlwaysShown = {
 };
 
 /**
+ *  **The window and the session host its chats run in are two builds of purlis** (#10478, ADR 0068
+ *  §2): the window goes on with it, as the host is still needed or cannot make way.
+ */
+export type AnotherBuild = {
+	/**  The window's own version and commit. */
+	window: string,
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
+	host: string | null,
+};
+
+/**
  *  **The existing, checked path an ask is answered by** (#1690): the command the window
  *  already answers that source with, and what that command is sent. The registry adds no route.
  */
@@ -3391,8 +3419,8 @@ export type AnswerPath =
  */
 { via: "signing" } | 
 /**
- *  Open Pool setup sends `pool_setup_stop_waiting` and opens the project's Pool setup tab;
- *  Dismiss sends `pool_setup_stop_waiting` alone (#4496).
+ *  Open Pool setup sends `pool_setup_stop_waiting` and opens the new pool's setup in
+ *  Settings › Pools; Dismiss sends `pool_setup_stop_waiting` alone (#4496).
  */
 { via: "pool-setup" } | 
 /**
@@ -5497,6 +5525,11 @@ export type ChatNoticed = {
 	 *  a runner can't fill the window.
 	 */
 	undeclared: UndeclaredProgram | null,
+	/**
+	 *  **The last process of this chat's its runner ended for want of memory** (#10429): its pane
+	 *  says which in a Notice, until it is dismissed or the chat closes. One per chat.
+	 */
+	memory_ended: MemoryEndedShown | null,
 };
 
 /**  A chat on a device, as its row names it. */
@@ -6973,7 +7006,7 @@ export type Dispatches = {
  *  <id>` takes it. Every way the window asks for a fix carries this, so it can only ask for one
  *  the core has, and an id that names none is refused as the command's argument is read.
  */
-export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos";
+export type DoctorFix = "rename-local" | "plugin-install" | "reinit" | "local-ignore" | "memory-optimize" | "discover" | "git-identity" | "rename-plane" | "persona-agents" | "workspace-reinit" | "handoff-rule" | "project-skills" | "live-skills" | "move-into-repos" | "set-vouches-aside";
 
 /**  What applying a fix came to, as the Doctor dialog draws it. */
 export type DoctorFixed = {
@@ -8811,6 +8844,11 @@ export type HandedFromNote = {
 	 *  a chat whose asker is open, or closed.
 	 */
 	asker_waiting?: boolean | null,
+	/**
+	 *  The number of the request it waits on, as a task that reported while that request was
+	 *  open (`Owed::Waiting`). Absent for every other chat.
+	 */
+	request?: number | null,
 };
 
 /**
@@ -10152,6 +10190,19 @@ export type MemoryEdited =
  */
 { kind: "stale"; now: MemoryView | null };
 
+/**
+ *  **A process ended for want of memory on a chat's runner** (#10429), as the chat's Notice shows
+ *  it, each size as a person reads one.
+ */
+export type MemoryEndedShown = {
+	/**  What the runner has. */
+	total: string,
+	/**  The chat's process purlis ended; none where the system ended one, and whose is not known. */
+	process: ProcessEndedShown | null,
+	/**  How many have been told of this chat so far: another is another report. */
+	times: number,
+};
+
 /**  Which store a memory is in. */
 export type MemoryScope = 
 /**  A workspace's journal, `workspaces/<name>/memory/`. */
@@ -10193,6 +10244,18 @@ export type MergeFocus =
 "elsewhere" | 
 /**  Every window is hidden. */
 "hidden";
+
+/**
+ *  Where the project's `[merge_lineage] reach = "any"` stands (#10505), as `HEAD` has it: an edit
+ *  not committed yet is in none of these.
+ */
+export type MergeLineageState = 
+/**  The committed file does not say it, or says it in a way purlis cannot read. */
+"off" | 
+/**  Committed, and waiting for your Accept. */
+"waiting" | 
+/**  Committed and accepted. */
+"on";
 
 /**
  *  **What a re-read of a held merge found** (Q248): the head the request is at now, and what its
@@ -10520,6 +10583,20 @@ export type NativeHostRow = {
 	route: string,
 	/**  The fingerprint of the host key confirmed for it. */
 	fingerprint: string,
+	/**  Which of the sandbox's rules its older kernel leaves off, in a sentence (#10268). */
+	rules_off?: string | null,
+	/**
+	 *  The older versions of purlis that still run there until their chats end (#10451), in the
+	 *  order they were followed by a newer one; none where there are none.
+	 */
+	older?: NativeOlder[] | null,
+};
+
+/**  An older version of purlis on a native SSH host, kept there until its chats end (#10451). */
+export type NativeOlder = {
+	version: string,
+	/**  How many chats it waits for, as purlis last found them; none where it has not yet. */
+	chats: number | null,
 };
 
 /**
@@ -12557,6 +12634,34 @@ export type PolicyState = {
 	/**  Each value of `[policy]` purlis could not read, in one sentence, enforced meanwhile. */
 	refused: string[],
 	/**
+	 *  What the project's `[merge_lineage]` holds that purlis could not read, in one sentence:
+	 *  that key is off, and nothing else is enforced for it (#10502).
+	 */
+	merge_lineage_refused: string | null,
+	/**
+	 *  Whether a chat may merge a request from any step below it (#10505): off, waiting for your
+	 *  press, or on.
+	 */
+	merge_lineage: MergeLineageState,
+	/**
+	 *  Whether merges through the forge route are opted in and accepted here: where they are not,
+	 *  every merge is held for you, whatever `merge_lineage` says.
+	 */
+	merges_accepted: boolean,
+	/**
+	 *  Whether lineage is allowed here (`[policy] lineage`): where it is not, only a chat's own
+	 *  requests merge.
+	 */
+	lineage_allowed: boolean,
+	/**  Whether an administrator's lock is what denies lineage, whatever the file says. */
+	lineage_locked: boolean,
+	/**
+	 *  How many of the project's requests wait in a merge queue, which turning `merge_lineage`
+	 *  off does not take out; `null` where they were not counted: only
+	 *  [`project_policy_state`] counts them.
+	 */
+	merges_queued: number | null,
+	/**
 	 *  The families that mean nothing without a sandbox (`network`, `ports`, `processes`),
 	 *  where the project's level is no sandbox: said beside the press that would make it so.
 	 */
@@ -12660,6 +12765,8 @@ export type PoolChange = {
 	id: number,
 	/**  Which of purlis's two images the new runner is of. */
 	kind: PoolImageKind,
+	/**  The team's own image it is of instead, by its digest (#10265). */
+	image?: string | null,
 	at: PoolChangeAt,
 };
 
@@ -12724,6 +12831,26 @@ export type PoolCodeSettingRow = {
 	 *  where the person set it or it could not be read.
 	 */
 	origin: PoolCodeOrigin,
+};
+
+/**
+ *  **How a pool's machine is reached**, as it is kept or as the person typed it: an `ssh://` or
+ *  `tcp://` address, and what signs in there. A file's path and a vault entry's name alone, never
+ *  what they hold.
+ */
+export type PoolConnection = {
+	route: string,
+	/**  Over SSH: the key file ssh signs in with, where one is named. Else the person's own agent. */
+	identity: string | null,
+	/**  Over TLS: the authority's file, the client certificate's, and its key's file. */
+	ca: string | null,
+	cert: string | null,
+	key: string | null,
+	/**  Over TLS: the vault entry that holds the key, in place of its file. */
+	key_vault: string | null,
+	key_name: string | null,
+	/**  The Docker context the address was read from, where it was read from one. */
+	context: string | null,
 };
 
 /**
@@ -12904,6 +13031,18 @@ export type PoolLink =
  */
 { state: "pin_changed"; change: PoolPinChanged };
 
+/**  **What the machine showed**, for the person to check before it is trusted. */
+export type PoolMet = 
+/**
+ *  The key an SSH machine shows. `known` says whether the person's own ssh knows it for that
+ *  machine: `None` where it knows none.
+ */
+{ state: "key"; algorithm: string; fingerprint: string; known: boolean | null } | 
+/**  The authority a TLS machine's certificate is signed by, and the file it was read from. */
+{ state: "ca"; fingerprint: string; subject: string | null; file: string } | 
+/**  It was not met, `why`. */
+{ state: "not_met"; why: string };
+
 /**
  *  **A project, and its workspaces, that name a pool** (#4678): what removing the pool sets back
  *  to this machine, which its question names first.
@@ -12964,6 +13103,15 @@ export type PoolPinChanged = {
 	now: string,
 	title: string,
 	said: string,
+};
+
+/**
+ *  **What an hour of a pool's runner costs** (#3491): a decimal as it was typed, and an ISO 4217
+ *  currency code.
+ */
+export type PoolPrice = {
+	amount: string,
+	currency: string,
 };
 
 /**  One of this machine's profiles, as a pool's runner stands with it. */
@@ -13090,8 +13238,8 @@ export type PoolRow = {
 	 */
 	warms_on_open?: boolean | null,
 	/**
-	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its row offers
-	 *  Finish setup. Left out once one has.
+	 *  **Its setup is unfinished** (#9925): no chat was seen to start on it, so its
+	 *  Overview says so. Left out once one has.
 	 */
 	unfinished?: boolean | null,
 	/**
@@ -13104,6 +13252,15 @@ export type PoolRow = {
 	 *  where there was none since the app started.
 	 */
 	changing?: PoolChange | null,
+	/**
+	 *  **What an hour of its runner costs, as the person declared it** (#3491, #10265): left out
+	 *  where they declared none.
+	 */
+	price?: PoolPrice | null,
+	/**  The most frames a second its runner's browsers are watched at over the link (#3297). */
+	frames?: number | null,
+	/**  The widest frame its runner's browsers are watched at over the link, in pixels (#3297). */
+	width?: number | null,
 };
 
 /**  One step's next action. */
@@ -13533,11 +13690,16 @@ export type PoolSetupTrustedAndCreated = {
 	refused: string | null,
 };
 
-/**  **The profiles to sign in again on a pool's new runner** (#10174), by name. */
+/**
+ *  **The profiles to sign in again on a pool's runner**, by name: since it took another's place
+ *  (#10174), or since their sign-in there ended (#10438).
+ */
 export type PoolSignInAgain = {
 	pool: string,
 	/**  The profiles signed in on the runner it replaced. */
 	profiles: string[],
+	/**  The profiles whose sign-in on it ended, and none of `profiles`. */
+	ended: string[],
 };
 
 /**
@@ -13780,6 +13942,20 @@ export type Pressure = { kind: "off" } |
 export type PricePerHour = {
 	amount: string,
 	currency: string,
+};
+
+/**  **The process of a chat's that purlis ended** ([`MemoryEndedShown`]), and the runner's numbers. */
+export type ProcessEndedShown = {
+	/**  The program's name; none where the runner named it by anything but a plain name. */
+	program: string | null,
+	/**  What it used. */
+	used: string,
+	/**  What the chat's processes used in all. */
+	chat_used: string,
+	/**  The chat's share. */
+	share: string,
+	/**  How many chats shared the runner. */
+	chats: number,
 };
 
 /**
@@ -18834,7 +19010,16 @@ export type SlowMoment =
  *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
  *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
  */
-{ kind: "work_start"; ms: number; at: number | null };
+{ kind: "work_start"; ms: number; at: number | null } | 
+/**
+ *  `keys` keys typed into chats in the window labelled `window` from `since` to `at`, the
+ *  slowest `ms` from the key to the frame its echo was drawn in, `streaming` of them typed
+ *  while their chat was already being written to: written while *Time typing* is on, times
+ *  and counts alone. `hops`: each step of the way, to which the core adds its own as it
+ *  writes the line. The rest is what the window's thread did while the slowest key waited,
+ *  as a stall says of its frame, but for the tab in front, whose name says which chat.
+ */
+{ kind: "typing"; ms: number; at: number | null; since: number | null; window: string; keys: number; streaming: number; hops: TypingHop[]; hot: number; opening: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -19269,7 +19454,9 @@ export type StopPhase =
 /**  It is being stopped: waiting for the chats below it, or writing its last turn. */
 "stopping" | 
 /**  It has ended, and its tab goes. */
-"stopped";
+"stopped" | 
+/**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
+"still_waiting";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -20272,6 +20459,17 @@ undo: string[] | null };
 export type TurnPick = {
 	chat: string,
 	number: number,
+};
+
+/**
+ *  How long `n` keys took over the step `name` of the way to the screen: the median and 99th
+ *  percentile.
+ */
+export type TypingHop = {
+	name: string,
+	n: number,
+	p50_ms: number,
+	p99_ms: number,
 };
 
 /**  A clone the person trusted that is not confirmed with the forge, so no chat's route serves it. */

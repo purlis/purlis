@@ -459,7 +459,8 @@ mod child {
             ["r0", "r1"]
         );
 
-        // …or as the API's JSON body on stdout.
+        // …and the API's JSON body alone, with no status line, is a failure (#10421): `gh`
+        // always says one. Python took it for a 404.
         let body = Scene::new("user-body.test");
         body.gh_api(
             "orgs/solo/repos?per_page=100&page=1",
@@ -467,19 +468,16 @@ mod child {
             r#"{"message":"Not Found","status":"404"}"#,
             "",
         );
-        body.gh_api(
-            "users/solo/repos?per_page=100&page=1",
-            0,
-            &page(1, "name"),
-            "",
-        );
         assert_eq!(
             body.forge("github")
                 .backend()
-                .owned(&Caller::command(), &Owner::new("solo"))
-                .unwrap()
-                .len(),
-            1
+                .owned(&Caller::command(), &Owner::new("solo")),
+            Err(ForgeError::new(
+                "listing repos for GitHub owner 'solo' failed \
+                 (orgs/solo/repos?per_page=100&page=1): \
+                 {\"message\":\"Not Found\",\"status\":\"404\"}"
+                    .into()
+            ))
         );
     }
 

@@ -479,6 +479,7 @@ describe("the prerequisite modal", () => {
         { family: "dispatch.denies steward -> devops", accepted: "denied", committed: "lifted" },
         { family: "lineage through the forge route", accepted: "denied", committed: "allowed" },
         { family: "protected branch release/*", accepted: "protected", committed: "lifted" },
+        { family: "merge_lineage", accepted: "one step below", committed: "any step below" },
       ],
     };
     core(() => listOf(entry({ policy: kinds })));
@@ -496,6 +497,7 @@ describe("the prerequisite modal", () => {
       "that dispatch is no longer refused.",
       "a chat may push the branch of a task it dispatched once that task ends.",
       "chats may push to that branch through the forge route.",
+      "a chat may merge a request from any task below it once another chat has vouched for it, and may give a branch to a running task.",
     ]);
   });
 

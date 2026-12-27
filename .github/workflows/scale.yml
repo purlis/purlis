@@ -48,14 +48,22 @@ env:
 jobs:
   measure:
     name: scale (${{ matrix.os }}, evidence only)
-    # About twenty minutes of build, twenty-five of generation, and three app launches.
-    timeout-minutes: 180
+    # On a usual macOS runner about half an hour of builds, a quarter of generation, the hook and
+    # recall, and three app launches. A slow one takes four times as long to build (below), so the
+    # job has room for every step at its slowest.
+    timeout-minutes: 300
     # Each step has its own bound as well, so a step that hangs gives the runner back within its
-    # own minutes, not the job's three hours (#5881). Each is at least about twice the slowest of
+    # own minutes, not the job's five hours (#5881). Each is at least about twice the slowest of
     # 25 green runs per system on 2026-11-07 and 08 (macOS / Linux): checkout 53 / 39 s, npm ci
     # 74 / 46 s, the release binaries 21 / 12 min, the project 14 / 2 min, the app 40 / 20 min,
     # the hook and recall 33 / 14 min (on #5672's diagnostic branches; about 6 / 2 min otherwise),
     # the window 9.4 / 1.7 min, each chat-events run 102 / 74 s.
+    #
+    # The two builds have more (#10593), as macOS runners differ by four times: a fast one takes
+    # 8 min for the binaries and 19 for the app, a slow one 34 min or more and 75 or more. With
+    # limits of 40 and 75 min, 34 of the 49 nights to 2026-12-26 were cut off and gave no macOS
+    # row. So the binaries have 75 min and the app 150, about twice what a slow runner was seen to
+    # take.
     permissions:
       contents: read
     strategy:
@@ -104,7 +112,7 @@ jobs:
         with:
           directory: app
       - name: The generator, purlis, and the harness the app's panes run, in release
-        timeout-minutes: 40
+        timeout-minutes: 75
         run: cargo build --release --locked -p scale-project -p purlis-cli -p fake-harness
       # Spotlight kept off the project (#5672): the index row timed right after the project was
       # written swung from 42 to 95 s on macOS runners that build it in 19 to 31 s once quiet,
@@ -119,9 +127,8 @@ jobs:
           touch "$CHARTER_SCENARIO_RUN/.metadata_never_index"
           sudo mdutil -a -i off || echo "::notice::Spotlight indexing could not be turned off here"
           mdutil -a -s || true
-      # Written before the app is built, so the disk has the build's length to write it out before
-      # the index row: `tools/scale-run.mjs` then waits for it to go quiet as well (#5672).
       - name: The project at the target size, from seed 5497, committed
+        id: project
         timeout-minutes: 30
         shell: bash
         run: |
@@ -134,16 +141,23 @@ jobs:
           git -C "$PURLIS_SCALE_PLANE" -c user.name="scale run" -c user.email=scale@purlis.invalid \
             commit -q -m "The generated project"
           echo "PURLIS_SCALE_WORKSPACES=$(node -p 'require("./generated.json").workspaces')" >> "$GITHUB_ENV"
+      # Before the app is built, which these rows do not need (#10593): on a slow macOS runner that
+      # build was cut off, and took the hook, recall and git rows with it. The project was written
+      # just now, so the disk may still be writing it out: `tools/scale-run.mjs` waits for it to go
+      # quiet before it times the index row, and the row says how long it waited and whether the
+      # disk did go quiet (#5672).
+      - name: The hook, recall and one git standing look
+        timeout-minutes: 60
+        run: node tools/scale-run.mjs --project "$PURLIS_SCALE_PLANE" --os "$OS_WORD" --out scale-rows.jsonl
       # The `e2e` feature puts WebdriverIO's embedded WebDriver server inside the app; it is in no
       # build anyone is given. Release, with no bundle, as the timings need.
       - name: The app, in release, for the window's measurements
         id: built
-        timeout-minutes: 75
+        timeout-minutes: 150
+        # The window's rows do not wait on the ones above: a broken hook leaves them measured.
+        if: ${{ !cancelled() && steps.project.outcome == 'success' }}
         run: npx tauri build --no-bundle --features e2e --config src-tauri/tauri.e2e.conf.json
         working-directory: app
-      - name: The hook, recall and one git standing look
-        timeout-minutes: 60
-        run: node tools/scale-run.mjs --project "$PURLIS_SCALE_PLANE" --os "$OS_WORD" --out scale-rows.jsonl
       # Each window run is its own app launch: WebdriverIO keeps one app for a run, and the two
       # chat-event runs differ in the app's environment. Each runs even if one before it broke.
       - name: The window on the project, its sidebar answer, watcher setup and idle CPU

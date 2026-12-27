@@ -326,7 +326,7 @@ pub(crate) fn deadline_past(hold: Duration) -> Duration {
 
 /// The app's number for the chat this runs in, as `purlis session record` reads it: the hook
 /// variable, else the session id the app sets to the same number.
-fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
+pub(super) fn chat_number(env: &dyn Fn(&str) -> Option<String>) -> Option<u32> {
     [crate::hookwire::CHAT_ENV, crate::active::SESSION_ID_ENV]
         .into_iter()
         .filter_map(env)
@@ -2799,6 +2799,22 @@ pub(crate) fn chat_writes(asker: &Asker, confines: &Confines) -> Vec<PathBuf> {
     confined_writes(confines, asker.folder.as_deref())
 }
 
+/// **Every folder a brokered run on `machine` takes no program from**: what the chat may write
+/// ([`chat_writes`]), and the stand-ins for its project's own tools (#10270), which no chat writes
+/// but which run what the project's files say, and a chat writes those.
+fn takes_no_program_from(
+    machine: &crate::sandbox::Machine,
+    asker: &Asker,
+    confines: &Confines,
+) -> Vec<PathBuf> {
+    let mut folders = chat_writes(asker, confines);
+    folders.extend(crate::sandbox::project_tools::folder_of(
+        machine,
+        &asker.root,
+    ));
+    folders
+}
+
 /// [`chat_writes`] for a chat in `folder` held to `confines`: the one list, for a brokered run
 /// and for the program a chat's start hands it ([`crate::sandbox::Applied::chat_writes`]).
 pub(crate) fn confined_writes(confines: &Confines, folder: Option<&Path>) -> Vec<PathBuf> {
@@ -4352,7 +4368,7 @@ pub(crate) fn serve_recorded(
     }
     // What the tool runs by a bare name is never from a folder the chat may write
     // (D-PE-ruling-2): the project, the chat's folder, its grants and the temporary folders
-    // are taken off the `PATH` it starts from.
+    // are taken off the `PATH` it starts from. Nor through the project's own tools (#10270).
     if let Some(path) = base
         .iter()
         .rev()
@@ -4363,7 +4379,11 @@ pub(crate) fn serve_recorded(
         exec::set_var(
             &mut base,
             "PATH",
-            crate::sandbox::tools::path_outside(&path, &asker.root, &chat_writes(asker, confines)),
+            crate::sandbox::tools::path_outside(
+                &path,
+                &asker.root,
+                &takes_no_program_from(&crate::sandbox::Machine::this(), asker, confines),
+            ),
         );
     }
     // At the floor (#2071) the run's proxy carries every host, as its chat's does.
@@ -4740,7 +4760,7 @@ pub(crate) fn serve_recorded(
                 );
             };
             let mut child = std::process::Command::new(purlis);
-            child.args(purlis_linux_sandbox::line(
+            child.args(crate::sandbox::wrapper::on_linux(
                 &profile,
                 named.to_owned(),
                 Vec::new(),
@@ -5524,7 +5544,7 @@ fn wrap_for(asker: &Asker, confines: &Confines, folder: &Path) -> Result<PathBuf
         ));
     }
     #[cfg(target_os = "linux")]
-    if purlis_linux_sandbox::abi() < purlis_linux_sandbox::MIN_ABI {
+    if crate::sandbox::backend::landlock().is_none() {
         return Err(format!(
             "{}, so purlis runs no command for the chat on this kernel",
             purlis_linux_sandbox::NEEDS_LANDLOCK

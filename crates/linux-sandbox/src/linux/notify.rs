@@ -244,7 +244,8 @@ pub(super) fn respond(listener: BorrowedFd<'_>, id: u64, value: i64, errno: i32)
 /// Lets notification `id`'s call go on in the kernel as the process made it
 /// (`SECCOMP_USER_NOTIF_FLAG_CONTINUE`). Only for a call nothing the process changes after it
 /// was read could carry past what holds it anyway: the chat's own Landlock layer judges the
-/// call the kernel then makes.
+/// call the kernel then makes, or what was judged is in the call itself and not in memory (a
+/// signal to the caller's own process, [`super::signal`]).
 pub(super) fn go_on(listener: BorrowedFd<'_>, id: u64) -> io::Result<()> {
     let mut answer = libc::seccomp_notif_resp {
         id,

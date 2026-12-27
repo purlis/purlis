@@ -14,6 +14,7 @@
     "format": "prettier --config .prettierrc.json --write . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",
     "format:check": "prettier --config .prettierrc.json --check . ../crates/purlis-core/artifact-kit/purlis-page-mock.js",
     "test": "vitest run --project unit",
+    "check": "npm run format:check && npm run typecheck && npm run lint && vitest run --project unit",
     "test:stories": "vitest run --project \"stories *\"",
     "storybook": "storybook dev --port 6006 --no-open",
     "e2e": "wdio run e2e/wdio.conf.ts",

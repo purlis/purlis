@@ -137,12 +137,15 @@ pub enum Name {
     /// A start waiting past its pool's answer wait on a runner that keeps its link and has not
     /// answered, inside the step that waits (#10245, `hostedsessions.rs`).
     RunnerBusy,
+    /// A start waiting on another chat's send of the same code to the same runner, with how much
+    /// of that send has gone (#10411, `runnercode/turns.rs`).
+    CodeWait,
 }
 
 impl Name {
     /// Every step of the contract: those of a start in the order it meets them, then each added
     /// since at the end, as the contract grows.
-    pub const ALL: [Name; 29] = [
+    pub const ALL: [Name; 30] = [
         Name::SshForwardOpen,
         Name::EnginePinCheck,
         Name::ContainerCheck,
@@ -172,6 +175,7 @@ impl Name {
         Name::WorktreeCut,
         Name::WorktreeTakeBack,
         Name::RunnerBusy,
+        Name::CodeWait,
     ];
 
     /// The step's word, as its line says it.
@@ -206,6 +210,7 @@ impl Name {
             Name::WorktreeCut => "worktree_cut",
             Name::WorktreeTakeBack => "worktree_take_back",
             Name::RunnerBusy => "runner_busy",
+            Name::CodeWait => "code_wait",
         }
     }
 }

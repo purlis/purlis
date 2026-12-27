@@ -87,6 +87,17 @@ fn every_doing() -> Vec<Doing> {
             mark: Mark::Snoozed { until: 9 },
         },
         Doing::RemoveThisPhone {},
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Face,
+            proof: word(),
+        },
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Touch,
+            proof: word(),
+        },
+        Doing::ApprovalKeyGone { key: word() },
     ]
 }
 
@@ -97,9 +108,17 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
     let mut said = String::new();
     for line in RECORDED.lines() {
         let value: serde_json::Value = serde_json::from_str(line).expect("JSON");
-        let from_client = ["follow", "act", "read", "watch", "unwatch"]
-            .iter()
-            .any(|word| value.get(word).is_some());
+        let from_client = [
+            "follow",
+            "act",
+            "read",
+            "watch",
+            "unwatch",
+            "follow_chat",
+            "unfollow_chat",
+        ]
+        .iter()
+        .any(|word| value.get(word).is_some());
         let back = if from_client {
             let frame: FromClient = serde_json::from_value(value.clone()).expect(line);
             if let FromClient::Act { act, .. } = &frame {
@@ -160,6 +179,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "unwatch",
         "screen",
         "history",
+        "approves",
+        "no_approval_key",
+        "old_key",
+        "approval_key",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -188,7 +211,10 @@ fn the_client_protocols_phone_grants_refuse_an_unknown_kind_or_field() {
 #[test]
 fn only_what_gives_power_needs_the_unlock() {
     for doing in every_doing() {
-        let needs = !matches!(doing, Doing::Stop { .. } | Doing::Mark { .. });
+        let needs = !matches!(
+            doing,
+            Doing::Stop { .. } | Doing::Mark { .. } | Doing::ApprovalKeyGone { .. }
+        );
         assert_eq!(doing.needs_the_unlock(true), needs, "{}", doing.kind());
     }
     assert!(!an_answer().needs_the_unlock(false), "a deny needs none");
@@ -264,6 +290,10 @@ fn no_two_actions_give_the_same_bytes_to_sign() {
         signed::link_bytes(&hash),
         signed::pairing_device_bytes(&hash),
         signed::pairing_signing_bytes(&hash),
+        signed::replaces_bytes(&hash, "w"),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(7))),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(8))),
+        signed::approval_key_bytes(HOME, "w", "x", &public(&key(7))),
     ]);
     let count = all.len();
     all.sort();
@@ -599,6 +629,124 @@ fn a_client_before_1_7_is_sent_nothing_of_a_start() {
     }
 }
 
+/// A client before 1.8 is sent no batch of a conversation, no word that an action is kept and none
+/// that conversations are to be forgotten, and a page of one as 1.5 had it.
+#[test]
+fn a_client_before_1_8_is_sent_nothing_of_a_follow() {
+    let recorded = |has: &str| -> Vec<FromHome> {
+        let frames: Vec<FromHome> = RECORDED
+            .lines()
+            .filter(|line| line.contains(has))
+            .map(|line| serde_json::from_str(line).expect(line))
+            .collect();
+        assert!(!frames.is_empty(), "no recorded {has}");
+        frames
+    };
+    let new = [
+        "{\"conversation\":{\"id\"",
+        "{\"taken\"",
+        "forget_conversations",
+    ];
+    for frame in new.iter().flat_map(|has| recorded(has)) {
+        assert_eq!(frame.clone().known_at(7), None, "{frame:?}");
+        assert_eq!(frame.clone().known_at(8), Some(frame));
+    }
+    for page in recorded("\"from_start\":true,\"cursor\"") {
+        assert_eq!(page.clone().known_at(8), Some(page.clone()));
+        let at_1_7 = serde_json::to_string(&page.known_at(7).expect("a page")).unwrap();
+        assert!(at_1_7.contains("The test passes now."), "{at_1_7}");
+        for added in ["\"cursor\"", "\"at_ms\""] {
+            assert!(!at_1_7.contains(added), "{at_1_7}");
+        }
+    }
+    let sent = EntryShown {
+        id: 4,
+        at: 1,
+        turn: None,
+        kind: EntryKind::Sent {
+            text: "Go on.".into(),
+            by: SentBy::Phone,
+            act: None,
+            state: Delivery::Waiting,
+            action: Some("01J9ZQ5C000000000000000003".into()),
+        },
+        at_ms: Some(1000),
+    };
+    assert_eq!(sent.clone().known_at(8), sent);
+    let at_1_7 = serde_json::to_value(sent.known_at(7)).unwrap();
+    assert_eq!(
+        at_1_7,
+        json!({"id": 4, "at": 1, "kind": {"sent": {
+            "text": "Go on.", "by": "phone", "state": "waiting"
+        }}})
+    );
+}
+
+/// A client before 1.10 is sent nothing of approval keys, and is refused in the words it knows.
+#[test]
+fn a_client_before_1_10_is_sent_nothing_of_approval_keys() {
+    let recorded = |has: &str| -> FromHome {
+        let line = RECORDED
+            .lines()
+            .find(|line| line.contains(has))
+            .unwrap_or_else(|| panic!("no recorded {has}"));
+        serde_json::from_str(line).expect(line)
+    };
+    let change = recorded("\"moved\":{\"approves\"");
+    assert_eq!(change.clone().known_at(9), None);
+    assert_eq!(change.clone().known_at(10), Some(change));
+
+    let snapshot = recorded("\"asks\":[],\"approves\":{\"with\":{\"old_key\"");
+    assert_eq!(snapshot.clone().known_at(10), Some(snapshot.clone()));
+    let at_1_9 = serde_json::to_string(&snapshot.known_at(9).expect("a snapshot")).unwrap();
+    assert!(!at_1_9.contains("approves"), "{at_1_9}");
+
+    let refused = recorded("\"no_approval_key\"");
+    assert_eq!(refused.clone().known_at(10), Some(refused.clone()));
+    let Some(FromHome::Acted { acted, .. }) = refused.known_at(9) else {
+        panic!("an outcome is sent to every version");
+    };
+    assert_eq!(acted.class, Class::NothingDone);
+    let Outcome::Refused { why } = acted.outcome else {
+        panic!("not a refusal: {acted:?}");
+    };
+    assert!(why.contains("pair it again"), "{why}");
+}
+
+#[test]
+fn an_introduction_from_an_app_before_approval_keys_still_reads_and_names_none() {
+    let said = json!({
+        "device_key": "aa", "device_signature": "bb",
+        "signing_key": "cc", "signing_signature": "dd",
+        "name": "Sam's iPhone", "app": "0.5.2",
+    });
+
+    let read: pairing::Introduction = serde_json::from_value(said.clone()).unwrap();
+
+    assert_eq!(read.approves, None);
+    assert_eq!(read.replaces, None);
+    assert_eq!(serde_json::to_value(read).unwrap(), said);
+}
+
+/// A batch that reaches a log says how many entries it has, and never their words.
+#[test]
+fn a_batch_of_a_conversation_says_nothing_of_its_words_in_a_log() {
+    let mut said = 0;
+    for line in RECORDED.lines() {
+        let Ok(FromHome::Conversation { id, at_ms, shown }) = serde_json::from_str(line) else {
+            continue;
+        };
+        if !line.contains("flaky") {
+            continue;
+        }
+        said += 1;
+        let logged = format!("{:?}", FromHome::Conversation { id, at_ms, shown });
+        assert!(!logged.contains("flaky"), "{logged}");
+        assert!(logged.contains("entries: "), "{logged}");
+    }
+    assert!(said > 1, "the recorded batches were read");
+}
+
 /// **A client has no way to type into a terminal** (ADR 0139 §2, step one). Every frame it can
 /// send and every action it can ask for is named here, with whether its words reach a terminal: a
 /// kind added does not compile until it is, and one that types is the decision of another ADR.
@@ -613,7 +761,9 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
             | Doing::StartAgain { .. }
             | Doing::Start { .. }
             | Doing::Mark { .. }
-            | Doing::RemoveThisPhone {} => false,
+            | Doing::RemoveThisPhone {}
+            | Doing::UseApprovalKey { .. }
+            | Doing::ApprovalKeyGone { .. } => false,
         }
     }
     fn carries(frame: &FromClient) -> &'static [&'static str] {
@@ -623,7 +773,9 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
             FromClient::Act { .. } => &["act", "id"],
             FromClient::Read { .. } => &["id", "read"],
             FromClient::Watch { .. } => &["chat", "id", "run"],
-            FromClient::Unwatch { .. } => &["id"],
+            FromClient::Unwatch { .. } | FromClient::UnfollowChat { .. } => &["id"],
+            // It names what is read, and where the client was: no words, and nothing to press.
+            FromClient::FollowChat { .. } => &["chat", "id", "run", "since"],
         }
     }
     assert!(!every_doing().iter().any(types));
@@ -669,6 +821,7 @@ fn a_message_from_someone_this_version_does_not_know_is_still_read() {
             by: SentBy::Other,
             act: None,
             state: Delivery::Delivered,
+            action: None,
         }
     );
 }

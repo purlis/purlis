@@ -235,6 +235,71 @@ fn into_the_log<'a>(
 /// whichever writes the event log. With no log, the keys of the chats the reopen record does not
 /// bring back are dropped, unless their spools still hold a line.
 pub fn drain_at_open(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>) {
+    drain_at_open_beside(socket, root, log, &[]);
+}
+
+/// A chat that ran on while no host was there (#10269).
+#[derive(Debug, Clone)]
+struct RanOn {
+    number: u32,
+    chat: String,
+    /// The run it is in.
+    run: Option<String>,
+    token: Option<crate::hookwire::ChatToken>,
+    folder: Option<PathBuf>,
+    process: u32,
+    sandboxed: bool,
+}
+
+impl RanOn {
+    /// Its lines are heard through `tokens` as they were by the last host.
+    #[cfg(unix)]
+    fn reports_again(&self, root: &Path, tokens: &crate::hookwire::ChatTokens, board: &KeptBoard) {
+        let Some(token) = &self.token else { return };
+        tokens.issued_before(self.number, token.clone());
+        // What its turns are recorded under (#5427).
+        if let Some(folder) = &self.folder {
+            crate::hostedchats::record_place(root, self.number, &self.chat, folder);
+        }
+        if self.sandboxed {
+            crate::hostedchats::ran_on(root, self.number);
+        }
+        its_program_is(tokens, board, self.number, self.process);
+    }
+}
+
+/// Chat `number`'s program is process `pid`.
+fn its_program_is(tokens: &crate::hookwire::ChatTokens, board: &KeptBoard, number: u32, pid: u32) {
+    board.runs_here(number);
+    match crate::hookwire::Program::of(pid) {
+        Some(program) => tokens.bind(number, program),
+        None => host_says(&format!(
+            "chat {number}'s program (pid {pid}) could not be confirmed as it started, so \
+             none of its lines will be read until it is restarted"
+        )),
+    }
+}
+
+/// Chat `number`, whose program is process `pid`, has its share of the runner's memory (#10429),
+/// where the chats of its project's channel share it.
+fn shares_memory(sharing: Option<&(crate::runnermemory::Sharing, u64)>, number: u32, pid: u32) {
+    if let Some((sharing, house)) = sharing {
+        let owner = crate::runnermemory::Owner {
+            house: *house,
+            chat: number,
+        };
+        sharing.runs(owner, pid);
+    }
+}
+
+/// [`drain_at_open`], where each of `ran_on` still runs: what they spooled is recorded under the
+/// runs they are in, and they keep their keys.
+fn drain_at_open_beside(
+    socket: &Path,
+    root: &Path,
+    log: Option<&Mutex<Recorder>>,
+    ran_on: &[RanOn],
+) {
     let dir = crate::hookwire::spool::dir_for(socket);
     let record = crate::reopen::path(root)
         .is_file()
@@ -242,7 +307,11 @@ pub fn drain_at_open(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>) 
         .flatten();
     let chats = record.map(|record| record.chats).unwrap_or_default();
     // The numbers of the chats this open brings back.
-    let back: Vec<u32> = chats.iter().filter_map(|chat| chat.number).collect();
+    let back: Vec<u32> = chats
+        .iter()
+        .filter_map(|chat| chat.number)
+        .chain(ran_on.iter().map(|chat| chat.number))
+        .collect();
     let Some(log) = log else {
         if let Err(why) = crate::hookwire::spool::forget_ended_at_open(&dir, &back) {
             tracing::warn!(
@@ -265,6 +334,12 @@ pub fn drain_at_open(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>) 
                     run: &run,
                 },
             );
+        }
+    }
+    for one in ran_on {
+        if let Some(run) = &one.run {
+            let chat = &one.chat;
+            log.knows(root, one.number, crate::eventlog::RunOf { chat, run });
         }
     }
     let durable = log.durable();
@@ -808,12 +883,11 @@ impl KeptBoard {
     /// that ends is the last thing the chats above it may have waited on, and a chat that ends is
     /// what its tasks' turns waited on.
     pub fn ended(&self, number: u32, exit: &session::Exit) {
-        let code = match exit {
-            session::Exit::Code(code) => i32::try_from(*code).ok(),
-            // A signal leaves no code behind, and it is not a clean end.
-            session::Exit::Signal(_) => None,
+        let exit = match exit {
+            session::Exit::Code(code) => crate::session::Exit::Code(*code),
+            session::Exit::Signal(signal) => crate::session::Exit::Signal(signal.clone()),
         };
-        self.board().exited(number, code);
+        self.board().program_ended(number, &exit);
         self.runs_here_no_more(number);
         self.settle();
     }
@@ -832,6 +906,12 @@ pub struct HookChannels {
     /// The machine's build slots, one pool for every project this host holds (#9561).
     #[cfg(unix)]
     build_slots: crate::buildslots::Slots,
+    /// The chats the last host left running, by their project's path, until its channel is
+    /// opened (#10269).
+    ran_on: Mutex<std::collections::HashMap<PathBuf, Vec<RanOn>>>,
+    /// How the chats of every project this host holds share its memory, where it is a runner's
+    /// (#10429).
+    sharing: Option<crate::runnermemory::Sharing>,
 }
 
 impl HookChannels {
@@ -844,6 +924,17 @@ impl HookChannels {
             records_turns: None,
             #[cfg(unix)]
             build_slots: crate::buildslots::Slots::of_this_machine(),
+            ran_on: Mutex::default(),
+            sharing: None,
+        }
+    }
+
+    /// **The chats share this machine's memory** (#10429, [`crate::runnermemory`]): a runner's
+    /// host, which no person works beside. A desktop's own host ends nothing for want of memory.
+    pub fn sharing_memory(self) -> HookChannels {
+        HookChannels {
+            sharing: Some(crate::runnermemory::Sharing::of_this_machine()),
+            ..self
         }
     }
 
@@ -895,12 +986,41 @@ impl HookChannels {
 }
 
 impl purlis_host::Hear for HookChannels {
+    fn left_running(&self, path: &Path, left: &[purlis_host::RunsOn<'_>]) {
+        let ran_on = left
+            .iter()
+            .map(|one| RanOn {
+                number: one.started.number,
+                chat: one.started.program.clone(),
+                run: one.run.map(str::to_owned),
+                token: one.token.map(Into::into),
+                folder: one.folder.map(Path::to_path_buf),
+                process: one.process,
+                sandboxed: !matches!(one.started.sandbox, None | Some(session::RunSandbox::Off)),
+            })
+            .collect();
+        self.ran_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(path.to_path_buf(), ran_on);
+    }
+
     fn open(
         &self,
         project: &str,
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
+        // before a chat is started here, and never while a chat of another host here runs.
+        if let Some(sharing) = &self.sharing {
+            static SWEPT: std::sync::Once = std::sync::Once::new();
+            SWEPT.call_once(|| {
+                if sharing.others() == 0 {
+                    crate::sandbox::chattmp::Place::this().sweep();
+                }
+            });
+        }
         let at = socket_for(Some(path));
         let listener = crate::hookwire::Listener::bind(&at.within, &at.socket)
             .map_err(|why| format!("its hook socket at {} ({why})", at.socket.display()))?;
@@ -908,9 +1028,21 @@ impl purlis_host::Hear for HookChannels {
         // What its chats' hooks spooled while nobody took their lines, before a chat is started
         // here and issued a token (FD-30), as the window drains it as it binds the socket.
         let log = self.log.clone();
-        drain_at_open(&socket, path, log.recorder().as_deref());
+        let ran_on = self
+            .ran_on
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(path)
+            .unwrap_or_default();
+        drain_at_open_beside(&socket, path, log.recorder().as_deref(), &ran_on);
         let tokens = listener.tokens();
         let board = KeptBoard::of_project_at(path);
+        // Before anything is read: a line of a chat not known yet is refused, and its hook
+        // spools only one that nobody took.
+        #[cfg(unix)]
+        for one in &ran_on {
+            one.reports_again(path, &tokens, &board);
+        }
         // A chat's spool drained while it runs (#952), set off by its lines.
         let spooled = {
             let (dir, root, log) = (
@@ -974,6 +1106,14 @@ impl purlis_host::Hear for HookChannels {
         }
         #[cfg(not(unix))]
         let _ = project;
+        let sharing = self
+            .sharing
+            .clone()
+            .map(|sharing| (sharing.clone(), relaying.sharing_memory_in(sharing)));
+        // One that ran on is not started again, and still counts.
+        for one in &ran_on {
+            shares_memory(sharing.as_ref(), one.number, one.process);
+        }
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
             socket,
@@ -984,6 +1124,7 @@ impl purlis_host::Hear for HookChannels {
             board,
             turns,
             begun,
+            sharing,
             reading: Mutex::new(Some(reading)),
         })))
     }
@@ -1060,6 +1201,8 @@ struct HookChannel {
     turns: Option<Arc<HostedTurns>>,
     /// How many turns each chat has begun, as its hooks said (#9764).
     begun: Arc<TurnsBegun>,
+    /// How its chats share the runner's memory, and its number there (#10429).
+    sharing: Option<(crate::runnermemory::Sharing, u64)>,
     reading: Mutex<Option<crate::hookwire::Reading>>,
 }
 
@@ -1131,6 +1274,35 @@ impl TurnsBegun {
     }
 }
 
+impl HookChannel {
+    /// Chat `number` runs here no more: a line for it is not read from now on, and what it
+    /// spooled is recorded.
+    fn hears_no_more_of(&self, number: u32) {
+        self.board.runs_here_no_more(number);
+        self.relaying.commits_nowhere(number);
+        self.tokens.forget(number);
+        self.begun.forget(number);
+        crate::hostedchats::forget(&self.root, number);
+        // And where its window closed it before it ended.
+        crate::forge::apptoken::chat_ended(&self.root, number);
+        self.relaying.chat_went(number);
+        // What it spooled is recorded and its keys dropped, off the host's runtime: a drain
+        // makes each line durable (V99i, #2003).
+        let (socket, root, log) = (self.socket.clone(), self.root.clone(), self.log.clone());
+        let drained = std::thread::Builder::new()
+            .name("purlisd-spool-ended".into())
+            .spawn(move || {
+                spool_ended(&socket, &root, log.recorder().as_deref(), number);
+            });
+        if let Err(why) = drained {
+            host_says(&format!(
+                "chat {number}'s hook spool was not drained as it was closed ({why}); it is \
+                 drained at the next hold of its project"
+            ));
+        }
+    }
+}
+
 impl purlis_host::Channel for HookChannel {
     fn report_to(&self, number: u32) -> Result<session::Reporting, String> {
         let token = self.tokens.issue(number).map_err(|why| why.to_string())?;
@@ -1140,15 +1312,17 @@ impl purlis_host::Channel for HookChannel {
         })
     }
 
+    fn run_of(&self, number: u32) -> Option<String> {
+        self.log
+            .recorder()?
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .run_of(&self.root, number)
+    }
+
     fn bind(&self, number: u32, pid: u32) {
-        self.board.runs_here(number);
-        match crate::hookwire::Program::of(pid) {
-            Some(program) => self.tokens.bind(number, program),
-            None => host_says(&format!(
-                "chat {number}'s program (pid {pid}) could not be confirmed as it started, so \
-                 none of its lines will be read until it is restarted"
-            )),
-        }
+        shares_memory(self.sharing.as_ref(), number, pid);
+        its_program_is(&self.tokens, &self.board, number, pid);
     }
 
     fn ended(&self, number: u32, pid: u32) {
@@ -1179,30 +1353,52 @@ impl purlis_host::Channel for HookChannel {
     }
 
     fn forget(&self, number: u32) {
-        self.board.runs_here_no_more(number);
-        self.relaying.commits_nowhere(number);
-        self.tokens.forget(number);
-        self.begun.forget(number);
         // Its turns' refs go with it (#5427).
         if let Some(turns) = &self.turns {
             turns.removed(number);
         }
-        crate::hostedchats::forget(&self.root, number);
-        // And where its window closed it before it ended.
-        crate::forge::apptoken::chat_ended(&self.root, number);
-        self.relaying.chat_went(number);
-        // What it spooled is recorded and its keys dropped, off the host's runtime: a drain
-        // makes each line durable (V99i, #2003).
-        let (socket, root, log) = (self.socket.clone(), self.root.clone(), self.log.clone());
-        let drained = std::thread::Builder::new()
-            .name("purlisd-spool-ended".into())
-            .spawn(move || {
-                spool_ended(&socket, &root, log.recorder().as_deref(), number);
-            });
-        if let Err(why) = drained {
+        self.hears_no_more_of(number);
+    }
+
+    fn did_not_run_on(&self, number: u32) {
+        if let Some(turns) = &self.turns {
+            turns.did_not_run_on(number);
+        }
+        self.hears_no_more_of(number);
+    }
+
+    fn closed_after_its_host(&self, _number: u32, chat: &str, folder: &Path) {
+        if let Some(turns) = &self.turns {
+            turns.removed_after_its_host(chat, folder);
+        }
+    }
+
+    /// What it spooled is read first, as it is before its run's end is written: its last words
+    /// may be there.
+    fn session_is_over(&self, number: u32) -> bool {
+        let Some(log) = self.log.recorder() else {
+            return false;
+        };
+        record::what_it_spooled_is_recorded(&log, &self.root, number);
+        log.lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .session_is_over(&self.root, number)
+    }
+
+    fn to_keep(&self, number: u32) -> Option<serde_json::Value> {
+        crate::hostedchats::to_keep(&self.root, number)
+    }
+
+    fn takes_back(
+        &self,
+        number: u32,
+        kept: &serde_json::Value,
+        live: Option<purlis_host::ReachOf>,
+    ) {
+        if let Err(why) = crate::hostedchats::took_back(&self.root, number, kept, live) {
             host_says(&format!(
-                "chat {number}'s hook spool was not drained as it was closed ({why}); it is \
-                 drained at the next hold of its project"
+                "chat {number} ran on, and what its sandbox was given could not be read back \
+                 whole, so no tool is run for it until it is restarted: {why}"
             ));
         }
     }
@@ -1272,6 +1468,9 @@ impl Drop for HookChannel {
         self.relaying.let_go();
         #[cfg(unix)]
         self.relaying.stops_slotting();
+        if let Some((sharing, house)) = &self.sharing {
+            sharing.house_went(*house);
+        }
         drop(
             self.reading
                 .lock()

@@ -24,6 +24,14 @@
 //! caller has let go of it, so masking holds nothing up. An entry the masks cannot vouch
 //! for is [`Kind::Withheld`], and the rest still reads.
 //!
+//! **Masked again only once what is remembered moved** (#10349). A read keeps what the masks made of
+//! each entry ([`AsRead`]) with the [`crate::secrets::seen::generation`] it was made under, and the
+//! next read takes it only while that is the generation still. The masks always go over the entry's
+//! own text, never over what an earlier read made of it, so a longer value remembered later is
+//! found whole. An entry withheld where the masks had only so long ([`TakenToFollow::masked`]) is not
+//! kept, as there may only have been too little time. A page is of one generation: where that moves
+//! while it is masked, it is masked afresh ([`MASKED_AT_MOST`]).
+//!
 //! **Masked whole, then cut.** A text is masked before it is cut to [`ENTRY_MOST_BYTES`], so a
 //! value the cut would part is masked first. A level-3 reply, gathered in pieces, is gathered
 //! past the cut by more than the longest value remembered and [`SHAPE_REACH`], so a value that
@@ -61,11 +69,21 @@
 //! oldest dropped first; an entry's text at most [`ENTRY_MOST_BYTES`], cut with [`CUT_MARK`]. A
 //! page at most [`PAGE_MOST_ENTRIES`] entries and [`PAGE_MOST_BYTES`] bytes of text.
 //!
+//! **Followed by a cursor** (#10351, ADR 0135): each ring counts what is added to it and changed in
+//! it, and has an epoch, a random id, which is another one whenever what a reader holds could no
+//! longer be put right by what moved: a new run, a value learned to mask, an entry taken back.
+//! [`Turns::take_followed`] answers a [`Cursor`] with the whole of what moved after it, or with the
+//! newest page to start again from. Whoever follows a chat is told as its ring moves
+//! ([`Turns::wake`]), from inside the ledger, and only that it did.
+//!
 //! **Nothing prints its words.** No type here that holds a chat's text derives `Debug`: each
 //! says its shape and numbers, never its text.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fmt;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+use std::time::Instant;
 
 use crate::harness::model::{Said, Turn};
 
@@ -83,6 +101,15 @@ pub const PAGE_MOST_BYTES: usize = 64 * 1024;
 
 /// The most bytes of text one entry keeps, its [`CUT_MARK`] included.
 pub const ENTRY_MOST_BYTES: usize = 8 * 1024;
+
+/// The most bytes of masked text kept for the next read, over every entry of every chat, where it is
+/// not the entry's own text. Of one chat it is at most [`BYTES_KEPT`], as none longer than the
+/// text it stands for is kept.
+pub const MASKED_KEPT: usize = 4 * 1024 * 1024;
+
+/// How many times a page is masked before it is withheld: each time but the first because a value
+/// was remembered meanwhile.
+const MASKED_AT_MOST: usize = 5;
 
 /// What ends an entry's text that was cut to [`ENTRY_MOST_BYTES`].
 pub const CUT_MARK: &str = "\n… the rest is on your computer";
@@ -273,7 +300,8 @@ pub enum Kind {
     Sent {
         text: String,
         by: SentBy,
-        act: Option<u64>,
+        /// The id of the phone's action that sent it, where one did.
+        action: Option<String>,
         state: Delivery,
     },
     /// A prompt: typed at the computer, or, at level 3, the one purlis sent.
@@ -305,10 +333,12 @@ pub enum Kind {
 impl fmt::Debug for Kind {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Sent { by, act, state, .. } => f
+            Self::Sent {
+                by, action, state, ..
+            } => f
                 .debug_struct("Sent")
                 .field("by", by)
-                .field("act", act)
+                .field("action", action)
                 .field("state", state)
                 .finish_non_exhaustive(),
             Self::Asked { .. } => f.debug_struct("Asked").finish_non_exhaustive(),
@@ -376,9 +406,14 @@ impl Kind {
 
     /// **Itself with every text masked for a phone**, or [`Kind::Withheld`] where any one cannot
     /// be.
-    fn masked(mut self) -> Self {
+    fn masked(self) -> Self {
+        self.masked_with(crate::secrets::forphone::masked_for_a_phone)
+    }
+
+    /// [`Self::masked`], each text by `mask`.
+    fn masked_with(mut self, mask: impl Fn(&str) -> Option<String>) -> Self {
         for text in self.texts_mut() {
-            match crate::secrets::forphone::masked_for_a_phone(text) {
+            match mask(text) {
                 Some(masked) => *text = masked,
                 None => return Self::Withheld,
             }
@@ -413,6 +448,112 @@ impl Kind {
             was_cut |= cut(text, share);
         }
         was_cut
+    }
+}
+
+/// The bytes of masked text kept, of [`MASKED_KEPT`] in all.
+struct Room {
+    most: usize,
+    taken: AtomicUsize,
+}
+
+static ROOM: Room = Room::of(MASKED_KEPT);
+
+impl Room {
+    const fn of(most: usize) -> Self {
+        Self {
+            most,
+            taken: AtomicUsize::new(0),
+        }
+    }
+}
+
+/// Texts the masks made, which take of [`Room`] for as long as they are kept.
+struct Texts {
+    texts: Vec<Box<str>>,
+    bytes: usize,
+    room: &'static Room,
+}
+
+impl Texts {
+    /// `texts`, or none where `room` has too little left.
+    fn kept_in(room: &'static Room, texts: Vec<Box<str>>) -> Option<Self> {
+        let bytes = texts.iter().map(|text| text.len()).sum();
+        room.taken
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |taken| {
+                taken.checked_add(bytes).filter(|all| *all <= room.most)
+            })
+            .ok()?;
+        Some(Self { texts, bytes, room })
+    }
+}
+
+impl Drop for Texts {
+    fn drop(&mut self) {
+        self.room.taken.fetch_sub(self.bytes, Ordering::Relaxed);
+    }
+}
+
+/// What the masks made of an entry's texts.
+enum Made {
+    /// The texts as they are: they hide nothing.
+    AsItIs,
+    /// These in their place.
+    Hidden(Texts),
+    /// Nothing that may be shown.
+    Withheld,
+}
+
+/// **What a read made of one entry's texts**, for the next read of the same ones: the entry is given
+/// another as its texts change ([`Ring::change`]), so what a read under way makes of the old ones
+/// is let go of with them. A read keeps it with no hold of the ledger.
+#[derive(Clone, Default)]
+struct AsRead(Arc<Mutex<Option<(u64, Made)>>>);
+
+impl AsRead {
+    fn held(&self) -> MutexGuard<'_, Option<(u64, Made)>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// `kind` as it was masked under `now`: none where it was not.
+    fn under(&self, now: u64, kind: &Kind) -> Option<Kind> {
+        let held = self.held();
+        let (_, made) = held.as_ref().filter(|(under, _)| *under == now)?;
+        let mut kind = kind.clone();
+        match made {
+            Made::AsItIs => {}
+            Made::Withheld => return Some(Kind::Withheld),
+            Made::Hidden(kept) => {
+                for (text, masked) in kind.texts_mut().into_iter().zip(&kept.texts) {
+                    *text = masked.to_string();
+                }
+            }
+        }
+        Some(kind)
+    }
+
+    /// Keeps `masked`, which the masks made of `kind` under `now`, within `room`. Nothing is kept
+    /// where it is longer than `kind`, or where there is no room: it is then masked at each read.
+    fn keep(&self, now: u64, kind: &Kind, masked: &Kind, room: &'static Room) {
+        // What it held gives its room back first.
+        *self.held() = None;
+        let made = if masked == kind {
+            Made::AsItIs
+        } else if *masked == Kind::Withheld {
+            Made::Withheld
+        } else {
+            let mut masked = masked.clone();
+            if masked.bytes() > kind.clone().bytes() {
+                return;
+            }
+            let texts = masked.texts_mut().into_iter();
+            let texts = texts.map(|text| text.as_str().into()).collect();
+            let Some(texts) = Texts::kept_in(room, texts) else {
+                return;
+            };
+            Made::Hidden(texts)
+        };
+        *self.held() = Some((now, made));
     }
 }
 
@@ -494,12 +635,13 @@ impl Masked {
         Self::under(kind, under, true)
     }
 
-    /// A message `by` sends, which waits for the chat's next turn.
-    pub fn sent(text: String, by: SentBy) -> Self {
+    /// A message `by` sends, which waits for the chat's next turn, by the phone's action `action`
+    /// where one sent it.
+    pub fn sent(text: String, by: SentBy, action: Option<String>) -> Self {
         Self::of(Kind::Sent {
             text,
             by,
-            act: None,
+            action,
             state: Delivery::Waiting,
         })
     }
@@ -662,7 +804,7 @@ impl Unmasked {
 pub struct Entry {
     /// Its number in its ring, from 1, never used again in that ring.
     pub id: u64,
-    /// When it was heard, in seconds since 1970, as the caller's clock said.
+    /// When it was heard, in milliseconds since 1970, as the caller's clock said.
     pub at: u64,
     /// The turn it was heard in: 0 before the first turn began.
     pub turn: u32,
@@ -694,12 +836,24 @@ struct Held {
     ask: Option<String>,
     /// The number a phone's message is kept for the chat's hook under ([`Turns::sent`]).
     message: Option<u32>,
+    /// The ring's count as this was last changed.
+    moved: u64,
+    /// What the last read made of its texts.
+    as_read: AsRead,
 }
 
 /// **One chat's ring, for one run.**
 #[derive(Default)]
 struct Ring {
     run: String,
+    /// What a [`Cursor`] of it names: another once what was read of it cannot be put right.
+    epoch: String,
+    /// The [`crate::secrets::seen::generation`] that epoch was made under.
+    learned: u64,
+    /// How many entries were added or changed in place, over all its epochs.
+    count: u64,
+    /// The highest count of an entry dropped at the bounds.
+    dropped_at: u64,
     /// The runs of the chat this ring's run followed, the newest last, at most [`RUNS_PASSED`].
     passed: VecDeque<String>,
     held: VecDeque<Held>,
@@ -730,6 +884,8 @@ impl fmt::Debug for Ring {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Ring")
             .field("run", &self.run)
+            .field("epoch", &self.epoch)
+            .field("count", &self.count)
             .field("entries", &self.held.len())
             .field("bytes", &self.bytes)
             .field("next", &self.next)
@@ -744,10 +900,45 @@ impl Ring {
     fn of(run: &str, passed: VecDeque<String>) -> Self {
         Self {
             run: run.to_owned(),
+            epoch: new_epoch(),
+            learned: crate::secrets::seen::generation(),
             passed,
             next: 1,
             ..Self::default()
         }
+    }
+
+    /// Its cursor now.
+    fn cursor(&self) -> Cursor {
+        Cursor {
+            epoch: self.epoch.clone(),
+            count: self.count,
+        }
+    }
+
+    /// An entry was added, or changed in place: the count it is known by.
+    fn counted(&mut self) -> u64 {
+        self.count += 1;
+        self.count
+    }
+
+    /// The entries that moved after `since`, or none where they would not put right what a reader
+    /// at `since` holds: it read another epoch, a change it has not read was dropped at the bounds,
+    /// or more moved than one page holds.
+    fn moved_after(&self, since: &Cursor) -> Option<Vec<&Held>> {
+        if since.epoch != self.epoch || since.count > self.count || since.count < self.dropped_at {
+            return None;
+        }
+        let moved: Vec<&Held> = self
+            .held
+            .iter()
+            .filter(|held| held.moved > since.count)
+            .collect();
+        let bytes: usize = moved
+            .iter()
+            .map(|held| held.entry.kind.clone().bytes())
+            .sum();
+        (moved.len() <= PAGE_MOST_ENTRIES && bytes <= PAGE_MOST_BYTES).then_some(moved)
     }
 
     /// Forgets the level-3 message gathered so far, and what was before it.
@@ -763,15 +954,20 @@ impl Ring {
     fn delivered(&mut self, reached: impl Fn(SentBy, Option<u32>) -> bool) {
         for held in &mut self.held {
             if let Kind::Sent { state, by, .. } = &mut held.entry.kind
+                && *state != Delivery::Delivered
                 && reached(*by, held.message)
             {
                 *state = Delivery::Delivered;
+                self.count += 1;
+                held.moved = self.count;
             }
         }
     }
 
-    /// Lets go of each entry `goes` picks.
+    /// Lets go of each entry `goes` picks. What moved cannot say that one is gone, so a reader of
+    /// the ring starts again.
     fn let_go(&mut self, goes: impl Fn(&Entry) -> bool) {
+        let held_before = self.held.len();
         let mut gone = 0;
         self.held.retain_mut(|held| {
             let goes = goes(&held.entry);
@@ -781,6 +977,9 @@ impl Ring {
             !goes
         });
         self.bytes -= gone;
+        if self.held.len() != held_before {
+            self.epoch = new_epoch();
+        }
     }
 
     /// Keeps `words`, heard at `at` in turn `turn`.
@@ -796,6 +995,7 @@ impl Ring {
             cut,
         } = words;
         let bytes = kind.bytes();
+        let moved = self.counted();
         self.held.push_back(Held {
             entry: Entry {
                 id: self.next,
@@ -807,6 +1007,8 @@ impl Ring {
             cut_under: cut.then_some(under),
             ask,
             message: None,
+            moved,
+            as_read: AsRead::default(),
         });
         self.next += 1;
         self.bytes += bytes;
@@ -821,6 +1023,7 @@ impl Ring {
             };
             self.bytes -= oldest.entry.kind.bytes();
             self.dropped = true;
+            self.dropped_at = self.dropped_at.max(oldest.moved);
         }
     }
 
@@ -855,6 +1058,7 @@ impl Ring {
         }
         let was_cut = kind.cut_to_share();
         self.bytes += kind.bytes();
+        held.as_read = AsRead::default();
         held.under = held.under.min(words.under);
         held.cut_under = [
             held.cut_under,
@@ -864,7 +1068,89 @@ impl Ring {
         .into_iter()
         .flatten()
         .min();
+        self.count += 1;
+        held.moved = self.count;
         self.drop_past_bounds();
+    }
+}
+
+/// A random id no ring had before.
+fn new_epoch() -> String {
+    ulid::Ulid::generate().to_string()
+}
+
+/// **How far a reader has followed one ring** (#10351, ADR 0135): the ring's epoch, and how many
+/// changes had been made to it. It says nothing of what they were.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Cursor {
+    pub epoch: String,
+    pub count: u64,
+}
+
+/// What is told that the ring of a chat it follows moved ([`Turns::wake`]). It is called while the
+/// ledger is held, so it does no more than wake whoever takes what moved.
+pub type Wakes = Arc<dyn Fn() + Send + Sync>;
+
+/// One [`Wakes`], as [`Turns`] keeps it.
+struct Follower {
+    chat: u32,
+    wakes: Weak<dyn Fn() + Send + Sync>,
+    /// The chat's cursor as it was last told.
+    told_at: Option<Cursor>,
+}
+
+/// **What moved after a cursor, or a page to start again from, taken and not yet masked**
+/// ([`Turns::take_followed`]).
+#[derive(Debug)]
+pub struct TakenToFollow {
+    starts: bool,
+    taken: Taken,
+    /// The [`crate::secrets::seen::generation`] its epoch vouches for.
+    learned: u64,
+}
+
+/// **One batch of what a chat's follower reads**, each entry masked. Its [`Read::cursor`] is where
+/// the reader is once it has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Followed {
+    /// True where the reader lets go of all it holds and holds this page alone, and false where
+    /// each entry takes its place among what it holds, by its id.
+    pub starts: bool,
+    pub read: Read,
+}
+
+/// What masking a batch came to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Batch {
+    Whole(Followed),
+    /// A value was learned since it was taken, so its masks may have looked past it, and its epoch
+    /// is over: it is let go of, and another is taken.
+    Learned,
+    /// It was not masked in time.
+    TooSlow,
+}
+
+impl TakenToFollow {
+    /// **The batch, each entry masked again**, by `until`.
+    pub fn masked(self, until: Instant) -> Batch {
+        self.masked_under(crate::secrets::seen::generation, until)
+    }
+
+    /// [`Self::masked`], as though `generation` answered how what is remembered stands.
+    fn masked_under(self, generation: impl Fn() -> u64, until: Instant) -> Batch {
+        let read = self.taken.masked_by(&generation, Some(until));
+        // Beside what the page asked: the value may have come between the taking and the masks.
+        if generation() != self.learned {
+            return Batch::Learned;
+        }
+        // An entry there was no time for reads as withheld, which it may not be.
+        if Instant::now() > until {
+            return Batch::TooSlow;
+        }
+        Batch::Whole(Followed {
+            starts: self.starts,
+            read,
+        })
     }
 }
 
@@ -883,10 +1169,62 @@ pub enum Page {
 /// **A page taken from a ring and not yet masked for its read**: its words are reached only
 /// through [`Self::masked`].
 pub struct Taken {
-    /// Each entry, with the generation it was cut under where it was cut ([`Held::cut_under`]).
-    held: Vec<(Entry, Option<u64>)>,
+    held: Vec<TakenEntry>,
     older_held: bool,
     from_start: bool,
+    /// Where the ring stood as it was taken.
+    cursor: Cursor,
+}
+
+/// One entry of a page taken.
+struct TakenEntry {
+    entry: Entry,
+    /// The generation it was cut under where it was cut ([`Held::cut_under`]).
+    cut_under: Option<u64>,
+    as_read: AsRead,
+}
+
+impl TakenEntry {
+    fn of(held: &Held) -> Self {
+        Self {
+            entry: held.entry.clone(),
+            cut_under: held.cut_under,
+            as_read: held.as_read.clone(),
+        }
+    }
+
+    /// **What a phone reads of it where `now` is the generation**: withheld where it was cut under
+    /// another, what an earlier read made of it under this one, or what the masks make of it now, by
+    /// `until` where one is given.
+    /// None where `generation` moved while they did.
+    fn kind_under(
+        &self,
+        now: u64,
+        generation: &impl Fn() -> u64,
+        until: Option<Instant>,
+    ) -> Option<Kind> {
+        if self.cut_under.is_some_and(|under| under != now) {
+            return Some(Kind::Withheld);
+        }
+        let kind = &self.entry.kind;
+        if let Some(made) = self.as_read.under(now, kind) {
+            return Some(made);
+        }
+        let masked = match until {
+            None => kind.clone().masked(),
+            Some(until) => kind
+                .clone()
+                .masked_with(|text| crate::secrets::forphone::masked_for_a_phone_by(text, until)),
+        };
+        if generation() != now {
+            return None;
+        }
+        // Withheld by `until`, it may be for want of time alone, which says nothing to the next read.
+        if until.is_none() || masked != Kind::Withheld {
+            self.as_read.keep(now, kind, &masked, &ROOM);
+        }
+        Some(masked)
+    }
 }
 
 impl fmt::Debug for Taken {
@@ -900,8 +1238,10 @@ impl fmt::Debug for Taken {
 }
 
 impl Taken {
-    /// **The page, each entry masked again.** An entry that was cut is withheld once a value was
-    /// remembered since.
+    /// **The page, each entry masked with every value remembered as this last looked at the
+    /// generation**, once the whole page was masked: again, unless a read did so under that same
+    /// generation. A value remembered after that look, though before this returns, is masked in the
+    /// next read. An entry that was cut is withheld once a value was remembered since.
     pub fn masked(self) -> Read {
         self.masked_under(crate::secrets::seen::generation)
     }
@@ -910,35 +1250,58 @@ impl Taken {
     /// another test remembers meanwhile withholds none.
     #[cfg(feature = "test-support")]
     pub fn masked_as_cut(mut self) -> Read {
-        for (_, cut_under) in &mut self.held {
-            *cut_under = None;
+        for taken in &mut self.held {
+            taken.cut_under = None;
         }
         self.masked()
     }
 
     /// [`Self::masked`], as though `generation` answered how what is remembered stands. It is
-    /// asked after the entry is masked, so a value remembered while it was is newer than the cut.
+    /// asked before the page is masked and after, so a page is only what was made of it while
+    /// nothing was remembered.
     fn masked_under(self, generation: impl Fn() -> u64) -> Read {
+        self.masked_by(generation, None)
+    }
+
+    /// Itself with nothing an earlier read made of it.
+    #[cfg(test)]
+    fn unread(mut self) -> Self {
+        for one in &mut self.held {
+            one.as_read = AsRead::default();
+        }
+        self
+    }
+
+    /// [`Self::masked_under`], done by `until` where one is given.
+    fn masked_by(self, generation: impl Fn() -> u64, until: Option<Instant>) -> Read {
         let earlier = self
             .held
             .first()
             .filter(|_| self.older_held)
-            .map(|(entry, _)| entry.id);
+            .map(|taken| taken.entry.id);
+        let kinds = (0..MASKED_AT_MOST).find_map(|_| {
+            let now = generation();
+            let kinds: Option<Vec<Kind>> = self
+                .held
+                .iter()
+                .map(|taken| taken.kind_under(now, &generation, until))
+                .collect();
+            kinds.filter(|_| generation() == now)
+        });
+        let kinds = kinds.unwrap_or_else(|| vec![Kind::Withheld; self.held.len()]);
         Read {
             entries: self
                 .held
                 .into_iter()
-                .map(|(entry, cut_under)| {
-                    let kind = entry.kind.masked();
-                    let vouched = cut_under.is_none_or(|under| under == generation());
-                    Entry {
-                        kind: if vouched { kind } else { Kind::Withheld },
-                        ..entry
-                    }
+                .zip(kinds)
+                .map(|(taken, kind)| Entry {
+                    kind,
+                    ..taken.entry
                 })
                 .collect(),
             earlier,
             from_start: self.from_start,
+            cursor: self.cursor,
         }
     }
 }
@@ -953,6 +1316,8 @@ pub struct Read {
     pub earlier: Option<u64>,
     /// False where older entries were dropped at the bounds.
     pub from_start: bool,
+    /// Where the ring stood as this was taken.
+    pub cursor: Cursor,
 }
 
 /// **Every chat's turn record, as the window holds it.** In memory only.
@@ -962,6 +1327,7 @@ pub struct Turns {
     /// The chats that closed, whose late events are ignored. A chat's number is dealt once in a
     /// launch, so none comes back under one.
     forgotten: HashSet<u32>,
+    followers: Vec<Follower>,
 }
 
 impl fmt::Debug for Turns {
@@ -969,6 +1335,7 @@ impl fmt::Debug for Turns {
         f.debug_struct("Turns")
             .field("rings", &self.rings)
             .field("forgotten", &self.forgotten.len())
+            .field("followers", &self.followers.len())
             .finish()
     }
 }
@@ -996,6 +1363,90 @@ impl Turns {
             *ring = Ring::of(run, passed);
         }
         Some(ring)
+    }
+
+    /// **Hands itself to `keep`, then tells each who follows a chat whose ring moved meanwhile**: the
+    /// one way in for whoever feeds it, so no path that changes an entry can leave a follower
+    /// asleep.
+    pub(super) fn kept(&mut self, keep: impl FnOnce(&mut Self)) {
+        keep(self);
+        self.wake_who_follows();
+    }
+
+    fn wake_who_follows(&mut self) {
+        let Self {
+            rings, followers, ..
+        } = self;
+        followers.retain_mut(|one| {
+            let Some(wakes) = one.wakes.upgrade() else {
+                return false;
+            };
+            let now = rings.get(&one.chat).map(Ring::cursor);
+            if now != one.told_at {
+                one.told_at = now;
+                wakes();
+            }
+            true
+        });
+    }
+
+    /// **`wakes` is called each time chat `chat`'s ring moves, starts afresh or goes**, for as long
+    /// as its owner keeps it. It is not called for what is there already.
+    pub fn wake(&mut self, chat: u32, wakes: &Wakes) {
+        self.followers.push(Follower {
+            chat,
+            wakes: Arc::downgrade(wakes),
+            told_at: self.rings.get(&chat).map(Ring::cursor),
+        });
+    }
+
+    /// **What a reader at `since` of chat `chat`'s ring for run `run` has not read**, to be masked
+    /// once the caller has let go of the ledger: each entry that moved, whole and as it is now, or
+    /// the newest page to start again from where that would not put right what the reader holds.
+    /// None where it holds no ring for that run.
+    ///
+    /// A value learned since the last one was taken starts a new epoch here, as all that was read
+    /// before was masked without it.
+    pub fn take_followed(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&Cursor>,
+    ) -> Option<TakenToFollow> {
+        self.take_followed_under(chat, run, since, crate::secrets::seen::generation())
+    }
+
+    /// [`Self::take_followed`], as though `generation` were what is remembered now.
+    fn take_followed_under(
+        &mut self,
+        chat: u32,
+        run: &str,
+        since: Option<&Cursor>,
+        generation: u64,
+    ) -> Option<TakenToFollow> {
+        let ring = self.rings.get_mut(&chat).filter(|ring| ring.run == run)?;
+        if ring.learned != generation {
+            ring.learned = generation;
+            ring.epoch = new_epoch();
+        }
+        let moved = since
+            .and_then(|since| ring.moved_after(since))
+            .map(|moved| Taken {
+                held: moved.into_iter().map(TakenEntry::of).collect(),
+                older_held: false,
+                from_start: !ring.dropped,
+                cursor: ring.cursor(),
+            });
+        let starts = moved.is_none();
+        let taken = match moved {
+            Some(moved) => moved,
+            None => self.take(chat, run, Page::Newest)?,
+        };
+        Some(TakenToFollow {
+            starts,
+            taken,
+            learned: generation,
+        })
     }
 
     /// **Keeps `words`, heard of chat `chat` in run `run` at `at`.**
@@ -1182,11 +1633,15 @@ impl Turns {
     /// **Task `old` is now `new`**: the same task, started again under a new number, so how it ends
     /// is still found.
     pub fn task_followed(&mut self, old: u32, new: u32) {
-        for held in self.rings.values_mut().flat_map(|ring| &mut ring.held) {
-            if let Kind::Task { chat, .. } = &mut held.entry.kind
-                && *chat == old
-            {
-                *chat = new;
+        for ring in self.rings.values_mut() {
+            for held in &mut ring.held {
+                if let Kind::Task { chat, .. } = &mut held.entry.kind
+                    && *chat == old
+                {
+                    *chat = new;
+                    ring.count += 1;
+                    held.moved = ring.count;
+                }
             }
         }
     }
@@ -1378,13 +1833,10 @@ impl Turns {
             (to - taken, to)
         };
         Some(Taken {
-            held: ring
-                .held
-                .range(first..last)
-                .map(|held| (held.entry.clone(), held.cut_under))
-                .collect(),
+            held: ring.held.range(first..last).map(TakenEntry::of).collect(),
             older_held: first > 0,
             from_start: !ring.dropped,
+            cursor: ring.cursor(),
         })
     }
 
@@ -1394,17 +1846,19 @@ impl Turns {
         self.read_under(chat, run, crate::secrets::seen::generation())
     }
 
-    /// [`Self::read`], as though `generation` were what is remembered now.
+    /// [`Self::read`], as though `generation` were what is remembered now, and as a first read: what
+    /// the test's process really remembers may have moved since another.
     #[cfg(test)]
     fn read_under(&self, chat: u32, run: &str, generation: u64) -> Option<Read> {
         self.take_at_most(chat, run, Page::Newest, usize::MAX, usize::MAX)
-            .map(|taken| taken.masked_under(|| generation))
+            .map(|taken| taken.unread().masked_under(|| generation))
     }
 
     /// Chat `chat` has closed: its ring goes with it, and what is heard of it later is ignored.
     pub fn forget(&mut self, chat: u32) {
         self.rings.remove(&chat);
         self.forgotten.insert(chat);
+        self.wake_who_follows();
     }
 }
 

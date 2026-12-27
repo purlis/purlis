@@ -66,6 +66,7 @@
 //! | `follow_asks`, and the pushed `asks` and `ask_changed`: the asks a host holds (1.115) | yes | | | yes | | |
 //! | `phones`, `remove_phone`, and the pushed `phones_changed`: the phones paired with this host (1.116) | yes | yes | | | | |
 //! | `set_route`, `pair_phone`, `confirm_phone`, `cancel_pairing`: the route phones come in on, and pairing one (1.116) | yes | | | | | |
+//! | `settle_phone_key`: the person's press on a paired phone's new key (1.129) | yes | | | | | |
 //! | `ask_grade`, a grade of a skill asked for from a terminal, and the pushed `grade_step` of it (1.63) | | yes | | | | |
 //! | `answer_grade`, `grade_step`, and the pushed `grade_asked` and `stop_grade`: running a grade a terminal asked for (1.63) | yes | | | | | |
 //! | `audit_skill_change`, a skill change at a terminal on an org's project, which the host writes in the event log (1.82) | | yes | | | | |
@@ -329,7 +330,8 @@ pub enum Power {
     /// `phones` and `remove_phone` (1.116, #9758), and hearing the pushed `phones_changed`.
     Phones,
     /// `set_route` (1.116, #9759), and `pair_phone`, `confirm_phone` and `cancel_pairing` (#9760):
-    /// the route phones come in on, and pairing one.
+    /// the route phones come in on, and pairing one. And `settle_phone_key` (1.129): the press on
+    /// a paired phone's new key.
     LetPhonesIn,
     /// `stop`.
     Stop,
@@ -386,7 +388,8 @@ pub enum Power {
     /// a program held still and let go on (`hold`, 1.85, #6015), and a program ended as a
     /// hibernation (`hibernate`, 1.96, #7630).
     Reattach,
-    /// `quit` (1.13): the host ends every program and stops.
+    /// `quit` (1.13): the host ends every program and stops; and `stand_down` (1.128, #10478):
+    /// it stops where it has none.
     Quit,
     /// `take_back` (1.22): a relaying host names the window a link is for, and is named again
     /// the confinements of the chats that window started. Never the window's own.

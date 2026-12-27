@@ -8,11 +8,12 @@ import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { AddDockerPoolHost } from "./AddDockerPool";
 import type { PoolSetupAdded, PoolSetupLeft, PoolSetupShown, PoolSetupStep } from "./bindings";
-import { PoolSetupTab } from "./PoolSetupTab";
+import { PoolSetup } from "./PoolSetup";
 import { POOL_SETUP_STARTED } from "./poolSetupAsked";
 import {
+  forgetPools,
   forgetPoolSetupStarts,
-  openSetupOf,
+  goOnSettingUpAPool,
   startAddingAPool,
   startPoolSetupOn,
   stopAddingAPool,
@@ -134,10 +135,6 @@ function core(
       added.push(args);
       return { left, unpicked } satisfies PoolSetupAdded;
     }
-    if (cmd === "pool_setup_pool") {
-      now = FINISHED;
-      return null;
-    }
     if (cmd === "pool_setup_choose_docker") {
       now = NAMING;
       return null;
@@ -157,12 +154,12 @@ function core(
   });
 }
 
-/** The window as Add a pool… reaches it: the host that routes it, and the Pool setup tab. */
+/** The window as Add a pool… reaches it: the host that routes it, and a new pool's setup. */
 function Window({ open = false }: { open?: boolean }) {
   return (
     <>
-      <AddDockerPoolHost plane="/p" onPoolSetup={() => undefined} />
-      {open && <PoolSetupTab plane="/p" />}
+      <AddDockerPoolHost plane="/p" />
+      {open && <PoolSetup plane="/p" />}
     </>
   );
 }
@@ -170,6 +167,7 @@ function Window({ open = false }: { open?: boolean }) {
 afterEach(() => {
   act(() => {
     stopAddingAPool();
+    forgetPools();
     forgetPoolSetupStarts();
   });
   cleanup();
@@ -228,15 +226,27 @@ describe("Add a pool… with a pool already made (#6256)", () => {
     expect(calls).toContain("pool_setup_add");
   });
 
-  it("reaches a finished pool's setup from its own Open setup, nothing redone", async () => {
-    const calls = core(NEW);
-    render(<Window open />);
-    await screen.findByRole("heading", { name: "Where should your chats run?" });
+  it("is started over by Pool setup… once the setup kept has made its pool (#10265)", async () => {
+    const calls = core(FINISHED);
+    render(<Window />);
 
-    act(() => openSetupOf("dev-box"));
+    await act(() => goOnSettingUpAPool("/p"));
+    render(<PoolSetup plane="/p" />);
 
-    expect(await screen.findByRole("heading", { name: "dev-box is ready" })).toBeTruthy();
-    expect(calls).toContain("pool_setup_pool");
+    expect(
+      await screen.findByRole("heading", { name: "Where should your chats run?" }),
+    ).toBeTruthy();
+    expect(calls).toContain("pool_setup_add");
+  });
+
+  it("is gone on with by Pool setup… while the setup kept has made none (#10265)", async () => {
+    const calls = core(UNFINISHED);
+    render(<Window />);
+
+    await act(() => goOnSettingUpAPool("/p"));
+    render(<PoolSetup plane="/p" />);
+
+    expect(await screen.findByRole("heading", { name: "Name your pool" })).toBeTruthy();
     expect(calls).not.toContain("pool_setup_add");
   });
 });

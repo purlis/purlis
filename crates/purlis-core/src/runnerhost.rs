@@ -39,7 +39,9 @@
 //! its service back by name ([`remove_version`]).
 //!
 //! Nothing here reads what a manager prints but the exit status of its own query commands
-//! (`systemctl --user is-enabled`, `launchctl print`), which are their interfaces for scripts.
+//! (`systemctl --user is-enabled`, `launchctl print`), which are their interfaces for scripts,
+//! and one property at a time (`systemctl show --value`, `busctl get-property`), printed alone
+//! for them.
 //! Linger is read from the file `systemd-logind` keeps for it, `/var/lib/systemd/linger/<user>`.
 
 use std::path::{Path, PathBuf};
@@ -56,6 +58,12 @@ pub const AS_A_SERVICE: &str = "--as-a-service";
 /// this is for a machine slow to shut down.
 pub const STOPS_WITHIN_SECONDS: u64 = 30;
 
+/// **How many descriptors systemd keeps for a host past its end** (#10269,
+/// `FileDescriptorStoreMax=`): four for each sandboxed chat (its terminal, its proxy's two
+/// listeners and what is written down of it), and one more while that is written again. A chat
+/// past it ends with its host, as every chat did.
+pub const DESCRIPTORS_KEPT: u32 = 512;
+
 /// Where `systemd-logind` notes each user whose manager lingers (`loginctl(1)`, `enable-linger`).
 pub const LINGER_DIR: &str = "/var/lib/systemd/linger";
 
@@ -70,6 +78,10 @@ pub struct Service {
     /// reads the same store, finds itself installed as the same version, and listens at the
     /// same socket, whatever the manager's own environment says.
     pub config_home: Option<PathBuf>,
+    /// The Landlock version this host's chats are held at where its kernel has no later one
+    /// (#10268): a native SSH host's alone, said to `--install` by the desktop that added it.
+    /// None where a chat needs the version every other machine does.
+    pub landlock: Option<i32>,
 }
 
 impl Service {
@@ -97,9 +109,16 @@ impl Service {
     }
 
     fn job(&self) -> loginitem::Job {
+        let mut args = vec!["serve".to_owned(), AS_A_SERVICE.to_owned()];
+        if let Some(version) = self.landlock {
+            args.extend([
+                purlis_linux_sandbox::LANDLOCK_FLAG.to_owned(),
+                version.to_string(),
+            ]);
+        }
         loginitem::Job {
             program: self.binary.clone(),
-            args: vec!["serve".to_owned(), AS_A_SERVICE.to_owned()],
+            args,
         }
     }
 
@@ -116,9 +135,11 @@ impl Service {
 /// [`loginitem::EXITS`] failures within [`loginitem::WITHIN_SECONDS`]. **A stop or the machine's
 /// shutdown reaches the host first** (`KillMode=mixed`, #6700): `SIGTERM` goes to it alone, it
 /// ends every chat as a quit, empties its host record and exits 0, and only then, or after
-/// [`STOPS_WITHIN_SECONDS`], is what is left of its control group killed. A host killed outright
-/// leaves its record, and the next host of this version settles each chat in it as a crash
-/// (`purlis_host::HostRecord`). The config home install resolved is pinned in `Environment=`.
+/// [`STOPS_WITHIN_SECONDS`], is what is left of its control group killed. **A restart, and a host
+/// killed outright, leave its chats running** (#10269): systemd keeps each one's terminal and its
+/// proxy's listeners meanwhile ([`DESCRIPTORS_KEPT`]; `NotifyAccess=main` lets the host alone hand
+/// them over), and the next host of this version takes the chats back. One it cannot take back
+/// whole it ends and settles as a crash (`purlis_host::HostRecord`). The config home install resolved is pinned in `Environment=`.
 pub fn unit(service: &Service) -> String {
     let command: Vec<String> = std::iter::once(service.binary.to_string_lossy().into_owned())
         .chain(service.job().args)
@@ -152,6 +173,8 @@ pub fn unit(service: &Service) -> String {
          RestartSec=5\n\
          KillMode=mixed\n\
          TimeoutStopSec={STOPS_WITHIN_SECONDS}\n\
+         NotifyAccess=main\n\
+         FileDescriptorStoreMax={DESCRIPTORS_KEPT}\n\
          \n\
          [Install]\n\
          WantedBy=default.target\n",
@@ -160,6 +183,44 @@ pub fn unit(service: &Service) -> String {
         loginitem::EXITS,
         command.join(" ")
     )
+}
+
+/// **Whether systemd is stopping `service`'s host only to start it again** (#10269): the unit's
+/// job is a restart. A stop, a remove and the machine going down are stops, and so is anything
+/// this cannot tell: its chats then end as a quit, as they always did.
+pub fn is_only_restarting(here: &Here, service: &Service) -> bool {
+    if here.keeper != Keeper::SystemdUser {
+        return false;
+    }
+    let asked = |program: &str, args: &[&str]| -> Option<String> {
+        let args: Vec<String> = args.iter().map(|&arg| arg.to_owned()).collect();
+        let said = (here.runs)(program, &args).ok()?;
+        said.status
+            .success()
+            .then(|| String::from_utf8_lossy(&said.stdout).trim().to_owned())
+    };
+    let unit = service.unit_name();
+    let Some(job) = asked(
+        "systemctl",
+        &["--user", "show", "--property=Job", "--value", &unit],
+    )
+    .and_then(|job| job.parse::<u32>().ok()) else {
+        return false;
+    };
+    let job = format!("/org/freedesktop/systemd1/job/{job}");
+    asked(
+        "busctl",
+        &[
+            "--user",
+            "get-property",
+            "org.freedesktop.systemd1",
+            &job,
+            "org.freedesktop.systemd1.Job",
+            "JobType",
+        ],
+    )
+    .as_deref()
+        == Some("s \"restart\"")
 }
 
 /// **The LaunchAgent**: loaded now, into the account's GUI domain or, signed in over SSH alone,
@@ -616,6 +677,7 @@ pub fn remove_version(here: &Here, version: &str) -> Result<(), String> {
             binary: PathBuf::new(),
             version: Some(version.to_owned()),
             config_home: None,
+            landlock: None,
         },
     )
     .map(drop)
@@ -633,6 +695,7 @@ pub fn version_started_at_boot(here: &Here, version: &str) -> bool {
         binary: PathBuf::new(),
         version: Some(version.to_owned()),
         config_home: None,
+        landlock: None,
     };
     match here.keeper {
         // `exists` follows the link: one left naming a unit file that is gone starts nothing.
@@ -919,6 +982,24 @@ pub fn refused(why: Why) -> String {
                                   --foreground` under whatever keeps programs running here."
             .to_owned(),
         Why::Unsupported => "The session host runs on macOS and Linux only.".to_owned(),
+    }
+}
+
+/// **What a host started by hand on Linux says of its chats** (#10452): they end with it, since
+/// only systemd holds a chat's terminal while no host runs (ADR 0068, as amended for #10269), and
+/// what keeps them. Nothing in a container, whose command it is, nor off Linux.
+pub fn chats_end_with_it(keeper: Keeper) -> Option<String> {
+    let ends = "Chats on this host end when it stops or restarts, because it was started by hand.";
+    match keeper {
+        Keeper::SystemdUser => Some(format!(
+            "{ends} To keep them running through a restart, stop this host and run `purlis serve \
+             --install`: systemd then keeps the host and its chats."
+        )),
+        Keeper::Foreground(Why::NoServiceManager) => Some(format!(
+            "{ends} `purlis serve --install` keeps them running through a restart, but it needs \
+             systemd's user manager, which is not running for your account here."
+        )),
+        Keeper::Launchd | Keeper::Foreground(Why::Container | Why::Unsupported) => None,
     }
 }
 

@@ -19,18 +19,26 @@ name: one-login-proxy-listener
 on:
   pull_request:
     paths:
-      - crates/purlis-core/src/forge/proxy.rs
-      - crates/purlis-core/src/forge/proxy/**
-      - crates/purlis-core/src/forgewire.rs
-      - crates/purlis-core/src/sandbox.rs
-      - crates/purlis-core/src/sandbox/**
-      - crates/purlis-core/tests/it/a_chats_forge_*
-      - crates/purlis-core/tests/it/journey_j1_*
-      - crates/purlis-core/tests/it/forge_smoke.rs
-      - crates/purlis-core/tests/it/main.rs
-      - crates/purlis-core/tests/support/**
-      - crates/purlis-core/Cargo.toml
+      # What the clippy step compiles (`-p purlis-core --all-targets`), so an error in any of it is
+      # met on the pull request and not on main (#10474): the workspace crates purlis-core is built
+      # with, its dev-dependencies too, without their own tests, which it does not build; then all of
+      # purlis-core. The order matters: a later line overrides an earlier one.
+      - crates/browser-engine/**
+      - crates/changelog/**
+      - crates/client-protocol/**
+      - crates/cluster-doctor/**
       - crates/fake-forge/**
+      - crates/fixture-forge/**
+      - crates/host/**
+      - crates/linux-sandbox/**
+      - crates/same-user/**
+      - crates/session-protocol/**
+      - crates/skills/**
+      - crates/stand-in/**
+      - crates/terminal/**
+      - crates/unicode/**
+      - "!crates/*/tests/**"
+      - crates/purlis-core/**
       - tests/fixtures/one-login-graphql/**
       - .github/workflows/one-login-proxy-listener.yml
       - .github/actions/pinned-gh/**

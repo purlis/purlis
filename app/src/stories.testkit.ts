@@ -136,6 +136,26 @@ export async function inAWindow(width: number, height: number): Promise<boolean>
   return true;
 }
 
+/**
+ * **A story taller than its window is pictured whole** (#10265): a component's `afterEach`, which
+ * runs after the story's `play` and before its picture. The browser draws only what its window
+ * holds, so the rest of a taller frame came out blank and its baseline checked nothing there. The
+ * window grows to the frame only here, so `play` checks the focus in the window a person has.
+ *
+ * **And with no pointer on it.** `userEvent.click` leaves a pointer that is not there on what it
+ * pressed, drawn hovered until the engine's own pointer moves, which WebKit does when it will
+ * (#7853): the same story was pictured with the shade on one run and without it on the next.
+ */
+export async function picturedWhole(): Promise<void> {
+  for (const hovered of document.querySelectorAll("[data-hovered]"))
+    await userEvent.unhover(hovered, { pointerEventsCheck: 0 });
+  const frames = document.querySelectorAll("[data-story-frame]");
+  const frame = frames[frames.length - 1];
+  if (frame === undefined) return;
+  const foot = Math.ceil(frame.getBoundingClientRect().bottom + window.scrollY);
+  if (foot > window.innerHeight) await inAWindow(window.innerWidth, foot);
+}
+
 /** The share of the window's height a dialog's top sits below the window's top (R2, 6vh). */
 const DIALOG_TOP_SHARE = 0.06;
 
@@ -488,12 +508,34 @@ export async function untilFocusInSight(step: string): Promise<void> {
  * For a story that pictures what sits under its pane's fold.
  */
 export function scrollIntoItsPane(element: Element): void {
-  let pane = element.parentElement;
-  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
-  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  const pane = paneOf(element);
   // A pane with nothing under its fold stays as it is: the browser holds `scrollTop` at 0.
   const [box, room] = [element.getBoundingClientRect(), pane.getBoundingClientRect()];
   pane.scrollTop += box.top - room.top - (room.height - box.height) / 2;
+}
+
+/**
+ * **The pane `element` scrolls in, at its end** (`step` names where in the story), and still there
+ * a frame later. For a story whose walk by Tab leaves a pane where the route left it (#8468): the
+ * end is one place whatever scrolled it before. Throws, saying where the pane is, when something
+ * scrolls it away.
+ */
+export async function scrolledToItsEnd(element: Element, step: string): Promise<void> {
+  const pane = paneOf(element);
+  // A scroll asked for as the keyboard moved runs first, so it is not left to run after.
+  await nextFrame();
+  pane.scrollTop = pane.scrollHeight;
+  await nextFrame();
+  const left = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  if (left > 1) throw new Error(`${step}: scrolled away from its end, by ${Math.round(left)} px`);
+}
+
+/** The nearest ancestor of `element` that scrolls. */
+function paneOf(element: Element): Element {
+  let pane = element.parentElement;
+  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
+  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  return pane;
 }
 
 /** Whether `element` is a pane its content scrolls up and down in, overflowing now or not. */
