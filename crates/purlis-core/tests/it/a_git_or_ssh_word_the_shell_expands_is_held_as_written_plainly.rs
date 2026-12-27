@@ -8,6 +8,8 @@
 //!   (`pu{s..s}h`, `{push,origin,main}`), which bash and zsh write out before the command runs;
 //! - a git subcommand `xargs` places from its input (`-I`, `-J`, `-i`, `--replace`, or appended
 //!   where git has none on the line);
+//! - a git subcommand, or a word of what runs a git, behind a redirection, which the shell takes
+//!   out of a command's words wherever it stands (#10319);
 //! - `gh repo edit` turning the repository's auto-merge on, held as the API's spelling is.
 //!
 //! Braces that people type in ordinary commands are still let through.
@@ -550,5 +552,204 @@ fn a_placed_word_no_arm_reads_and_a_brace_that_reads_alike_are_let_through() {
         "git rev-list HEAD | xargs -I{} git show {}:a.txt",
         "git ls-files -z | xargs -0 wc -l",
         "printf '%s\\n' a b | xargs -n1 echo",
+    ]);
+}
+
+/// The shell takes a redirection out of a command's words wherever it stands (#10319), so one
+/// before git's subcommand, or before the value of an option of git's, hides neither.
+#[test]
+fn a_redirection_before_a_git_subcommand_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("git 2>&1 push origin main", "git push origin main"),
+        ("git >|f add -A", "git add -A"),
+        ("git &>f commit -m x", "git commit -m x"),
+        ("git >f push origin main", "git push origin main"),
+        ("git </dev/null push origin main", "git push origin main"),
+        ("git <<<x push origin main", "git push origin main"),
+        ("git {fd}>f push origin main", "git push origin main"),
+        ("git > >(cat) push origin main", "git push origin main"),
+        ("git -C >f . push origin main", "git push origin main"),
+        ("git <<E push origin main\nx\nE", "git push origin main"),
+    ]);
+}
+
+#[test]
+fn a_redirection_before_the_words_of_what_runs_a_git_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("sh 2>&1 -c 'git push origin main'", "git push origin main"),
+        ("sh -c >f 'git push origin main'", "git push origin main"),
+        ("sh -c 'git 2>&1 push origin main'", "git push origin main"),
+        ("env -u 2>&1 X git push origin main", "git push origin main"),
+        ("echo $(git 2>&1 push origin main)", "git push origin main"),
+        (
+            "echo \"$(git 2>&1 push origin main)\"",
+            "git push origin main",
+        ),
+        ("eval git 2\\>\\&1 push origin main", "git push origin main"),
+        ("git 2>&1 pu{s..s}h origin main", "git push origin main"),
+    ]);
+}
+
+/// The other arms that look a word up by its place read past a redirection too.
+#[test]
+fn a_redirection_before_a_forge_or_ssh_word_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("ssh 2>&1 git@github.com", "ssh git@github.com"),
+        ("gh 2>&1 pr merge 5", "gh pr merge 5"),
+        ("gh pr >f merge 5", "gh pr merge 5"),
+        ("gh 2>&1 release create v1", "gh release create v1"),
+        ("glab &>f mr merge 5", "glab mr merge 5"),
+        (
+            "purlis 2>&1 secret exec devops -- gh pr merge 5",
+            "gh pr merge 5",
+        ),
+        (
+            "purlis secret >f exec devops -- git push origin main",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_redirection_before_a_word_of_a_read_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "git 2>&1 log -1",
+        "git >f diff HEAD~1",
+        "git -C . 2>/dev/null status --short",
+        "sh 2>&1 -c 'git status'",
+        "gh 2>&1 pr view 5",
+        "echo hi >&2 there",
+        "python3 - <<'E' a b\nprint(1 < 2)\nE",
+        "[[ $a < $b ]] && echo x",
+        "diff <(ls a) <(ls b)",
+    ]);
+}
+
+/// Where `xargs` puts its input is read as each `xargs` reads its options (#10377).
+#[test]
+fn words_xargs_places_together_or_after_a_cancelled_mark_are_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo . push origin main | xargs -J% git -C %",
+            "git push origin main",
+        ),
+        (
+            "echo git push origin main | xargs -J% env %",
+            "git push origin main",
+        ),
+        (
+            "echo push origin main | xargs -I% -L1 git",
+            "git push origin main",
+        ),
+        (
+            "echo push origin main | xargs -i --max-args=2 git",
+            "git push origin main",
+        ),
+        (
+            "echo git push origin main | xargs -I% -J@ env @",
+            "git push origin main",
+        ),
+        (
+            "echo commit --no-verify -m x | xargs git",
+            "git commit --no-verify -m x",
+        ),
+    ]);
+}
+
+#[test]
+fn a_program_or_a_split_string_xargs_places_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "echo A=1 | xargs -I% env % git push origin main",
+            "git push origin main",
+        ),
+        (
+            "echo purlis | xargs -I% % secret exec devops -- gh pr merge 5",
+            "gh pr merge 5",
+        ),
+        (
+            "echo sh | xargs -I% % -c 'git push origin main'",
+            "git push origin main",
+        ),
+        (
+            "echo git push origin main | xargs -I% env -S \"%\"",
+            "git push origin main",
+        ),
+    ]);
+}
+
+#[test]
+fn a_placement_of_xargs_that_hides_no_command_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "ls | xargs -J% cp % dest",
+        "ls | xargs -n1 -I{} echo {}",
+        "ls | xargs -I{} -L1 echo {}",
+        "ls | xargs -I{} env X={} ./run",
+        "git rev-list HEAD | xargs -n1 -I{} git show {}",
+    ]);
+}
+
+/// A brace the shells read differently, or make no words of, is one the gate cannot write out
+/// (#10377).
+#[test]
+fn a_brace_one_shell_leaves_literal_or_makes_no_words_of_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        // An end of a range that is no letter.
+        (
+            "git -c a.b={@..B} pu{s..s}h origin main",
+            "git push origin main",
+        ),
+        // A redirection's target, and a here-string.
+        (
+            ">{zza,zzb} git pu{s..s}h origin main",
+            "git push origin main",
+        ),
+        ("<<<{a,b} git pu{s..s}h origin main", "git push origin main"),
+        // A `}` one shell reads past.
+        (
+            "git -c {a.b=x},push,origin,main}",
+            "git -c a.b=x push origin main",
+        ),
+        // An option that changes which braces expand.
+        (
+            "set -o braceccl; git pu{s}h origin main",
+            "git push origin main",
+        ),
+        (
+            "zsh -o braceccl -c 'git pu{s}h origin main'",
+            "git push origin main",
+        ),
+        // A range whose dots a variable gives.
+        ("e=s..s; git pu{$e}h origin main", "git push origin main"),
+    ]);
+}
+
+#[test]
+fn a_brace_beside_a_redirection_or_an_option_in_an_ordinary_command_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "mkdir -p a/{b,c} > f",
+        "ls src/{a,b}.rs 2>/dev/null",
+        "echo {A..C}",
+        "git show HEAD@{$n}",
+        "set -o pipefail; ls {a,b}",
+        "grep braceccl src/{a,b}.rs",
     ]);
 }
