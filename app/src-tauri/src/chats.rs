@@ -1242,9 +1242,9 @@ pub struct Chats {
     /// by name and whether a turn is under way (#5750, [`Own`]).
     own_work: Mutex<HashMap<u32, Own>>,
     /// **The chats on a pool stopped at a sign-in that was refused** (#10472), by number: each is
-    /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`]), and
-    /// is let go as soon as it moves again. In memory alone: after a relaunch *Restart* on the
-    /// chat is the way back.
+    /// owed a restart once its profile is signed in there again ([`Self::signed_in_again`],
+    /// [`Self::carry_on_where_signed_in`]), and is let go then, or as soon as it moves again. In
+    /// memory alone: after a relaunch *Restart* on the chat is the way back.
     stopped_at_sign_in: Mutex<std::collections::HashSet<u32>>,
     /// **The chats that were open on a pool as their profile was signed in there again**
     /// (#10472), by number: each may still hold the sign-in from before, and hear only at its next
@@ -4018,7 +4018,7 @@ impl Chats {
     /// that it was refused ([`Self::heard_own_work`]) only has it asked, and owes nothing. Not
     /// where the chat has moved again, or was owed one by a sign-in, while it was asked, nor
     /// where it stays on an older runner ([`Self::stays_on_an_older_runner`]). Where it is not
-    /// signed in, or the restart then fails, the chat waits for the next sign-in.
+    /// signed in, the chat waits for the next sign-in.
     pub fn carry_on_where_signed_in(
         &self,
         session: u32,
@@ -4030,7 +4030,9 @@ impl Chats {
         if !signed_in(&pool, &profile) {
             return Looked::NotSignedIn;
         }
-        if !lock(&self.stopped_at_sign_in).contains(&session) {
+        // Taken, as a sign-in takes it: one made while that restart is under way owes no second
+        // (#10556). A restart that fails is owed still.
+        if !lock(&self.stopped_at_sign_in).remove(&session) {
             return Looked::Moved;
         }
         if self.stays_on_an_older_runner(session, &pool) {
