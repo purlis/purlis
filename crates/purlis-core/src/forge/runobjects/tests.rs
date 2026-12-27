@@ -64,6 +64,8 @@ impl NodeRepos for Answers {
                 branch: "topic".to_owned(),
                 oid: HEAD.to_owned(),
                 deletes_on_merge: Some(id == "PR_deleting"),
+                number: Some(1),
+                base_ref: Some("main".to_owned()),
             }),
             _ => None,
         })
@@ -498,6 +500,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
             branch: "fix".to_owned(),
             oid: "ab12".to_owned(),
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         }))
     );
     let mr = serde_json::json!({
@@ -510,6 +514,8 @@ fn a_pull_requests_head_is_read_as_the_repo_and_branch_the_forge_names() {
             branch: "work".to_owned(),
             oid: "cd34".to_owned(),
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         }))
     );
     // A head with no tip is no head: nothing to compare the record with.
@@ -609,6 +615,8 @@ fn a_run_asks_for_a_pull_requests_head_only_on_github_and_only_where_it_has_a_re
                 branch: "fix".to_owned(),
                 oid: "1".repeat(40),
                 deletes_on_merge: None,
+                number: Some(3),
+                base_ref: Some("main".to_owned()),
             }))
         }
     }
@@ -710,6 +718,8 @@ mod through_the_policy {
                     branch: (*branch).to_owned(),
                     oid: (*oid).to_owned(),
                     deletes_on_merge: None,
+                    number: Some(number),
+                    base_ref: Some("main".to_owned()),
                 }))
         }
     }
@@ -1081,6 +1091,8 @@ impl NodeRepos for ByPort {
             branch: "fix".to_owned(),
             oid: HEAD.to_owned(),
             deletes_on_merge: Some(false),
+            number: Some(5),
+            base_ref: Some("main".to_owned()),
         }))
     }
 

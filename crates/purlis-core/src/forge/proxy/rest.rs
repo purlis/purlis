@@ -417,6 +417,8 @@ pub(super) fn opens_from(
         branch: branch.to_owned(),
         oid,
         deletes_on_merge: None,
+        number: None,
+        base_ref: None,
     };
     owns(repo, &head(String::new()), write)
         || (write == HeadWrite::Open
@@ -1740,6 +1742,8 @@ fn owned_branch(
             branch: branch.to_owned(),
             oid,
             deletes_on_merge: None,
+            number: None,
+            base_ref: None,
         });
     match head {
         Some(head) if owns(repo, &head, HeadWrite::Merge) => Ok(head.oid),

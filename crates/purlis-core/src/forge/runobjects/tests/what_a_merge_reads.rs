@@ -198,8 +198,10 @@ fn decided(
     (decision, told, reads)
 }
 
-const FORGES: [(Kind, fn(bool) -> serde_json::Value); 2] =
-    [(Kind::GitHub, github), (Kind::GitLab, gitlab)];
+/// A forge's request, whose head it deletes once merged where the flag says so.
+type Pull = fn(bool) -> serde_json::Value;
+
+const FORGES: [(Kind, Pull); 2] = [(Kind::GitHub, github), (Kind::GitLab, gitlab)];
 
 #[test]
 fn a_merges_one_read_of_its_head_names_the_request_and_the_branch_it_merges_into() {
