@@ -433,6 +433,8 @@ export const HarnessSkillsNarrow: Story = {
  * the pane at its end whatever the route, taken there and then.
  */
 async function pictureTheListsEnd(canvas: ReturnType<typeof within>): Promise<void> {
+  // Before the pane is moved: the walk itself has to have brought the focus into sight.
+  expectFocusInSight();
   const grid = canvas.getByRole("grid", { name: "Each chat's routing" });
   await scrolledToItsEnd(grid, "The Routing page's list");
   expectFocusInSight();

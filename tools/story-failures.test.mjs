@@ -1117,6 +1117,42 @@ test("a run that goes quiet is ended with a report that names the story files no
   assert.equal(picturesAlone([report]), false);
 });
 
+test("a hung report names the story that failed first, then the hang, which is no story (#10558)", (t) => {
+  const { report } = onAClock(t, (reporter, clock) => {
+    const done = casesOf("src/Probe.stories.tsx", "purlis_dark", [
+      { fullName: "Probe > Steps", result: () => ({ errors: [failedAt("keyboard")] }) },
+    ]);
+    const stuck = casesOf("src/Fold.stories.tsx", "purlis_light");
+    reporter.onTestRunStart([]);
+    for (const module of [done, stuck]) reporter.onTestModuleCollected(module);
+    reporter.onTestModuleEnd(done);
+    clock.tick(QUIET_MS);
+  });
+  const hang = /The stories stopped answering: nothing finished for 5 minutes.*src\/Fold\.stories\.tsx in purlis_light/;
+
+  const lines = annotations(report, "chromium", "/repo");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /Probe Steps in chromium/);
+  assert.match(lines[1], /^::error title=stories in chromium::/);
+  assert.match(lines[1], hang);
+  assert.doesNotMatch(lines[1], /outside any story/);
+
+  const { annotations: shown, headline, summary } = named([{ browser: "chromium", report }], "/repo");
+  assert.deepEqual(shown, lines);
+  // One story failed and one shard stopped: the hang is never counted as a second story.
+  assert.match(headline, /1 story failed on more than its picture/);
+  assert.match(summary, /## 1 shard stopped before it reported/);
+  assert.doesNotMatch(headline, /No story failed|2 stories/);
+  assert.ok(headline.indexOf("Probe Steps") < headline.indexOf("stopped answering"));
+  assert.match(headline, hang);
+  assert.match(summary, hang);
+
+  // With no story failed, the hang still blocks, and still is no story.
+  const alone = named([{ browser: "chromium", report: { ...report, failures: [] } }], "/repo");
+  assert.equal(alone.annotations.length, 1);
+  assert.match(alone.headline, /No story failed%3A 1 shard stopped before it reported/);
+});
+
 test("a run that keeps finishing stories is never ended, however long it takes", (t) => {
   const { exits, report } = onAClock(t, (reporter, clock) => {
     reporter.onTestRunStart([givenFile("src/Fold.stories.tsx", "purlis_light")]);
