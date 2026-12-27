@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798375203565,
+  "lastUpdate": 1798377419211,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89334,6 +89334,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6417825,
             "unit": "ms",
             "extra": "median of 5 runs: 100.937, 101.234, 101.642, 101.705, 102.009 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "65ea28754b7dfd6274f5a0f00eabcb30f391eeb1",
+          "message": "Guards read a command's words past its redirections, and more of what xargs and braces make (#10319, #10377) (#10761)\n\n* Rows: a word behind a redirection, an xargs placement or a brace the shells read apart (#10319, #10377)\n\nThe rows alone, to be seen red: a class a row, asked attended and unattended, with the\nreads and ordinary commands each class lets through.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV4EE6S9SHJRBZQYD6VPM52\nPurlis-Persona: steward\n\n* Guards read a command's words past its redirections, and more of what xargs and braces make (#10319, #10377)\n\nThe shared word reading writes each redirection that stands before a word of its command after\nthe last one, so every arm that looks a subcommand up by position finds it. It reads the\nplacements of xargs it did not know, and refuses a line whose braces the shells read apart.\nEach reading is only added to the ones the gate already asks, so nothing is let through that\nwas refused.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV4EE6S9SHJRBZQYD6VPM52\nPurlis-Persona: steward\n\n* Marker: this run draws the guard oracle's whole list; the next commit removes it (#10319, #10377)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAV4EE6S9SHJRBZQYD6VPM52\nPurlis-Persona: steward\n\n* Drop the guard oracle marker\n\nAssisted-by: claude-code:claude-opus-5-5\nPurlis-Chat: 01M77RHDV9A4J8DP58V09TC1HA\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T12:26:03Z",
+          "tree_id": "5f682146cb057aa40dcdf3a9c217b4e7f9c4e8f4",
+          "url": "https://github.com/purlis/purlis/commit/65ea28754b7dfd6274f5a0f00eabcb30f391eeb1"
+        },
+        "date": 1798377395983,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5748925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.561, 0.571, 0.575, 0.576, 0.580 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.205208,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.098, 16.162, 16.205, 16.238, 16.396 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6814925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.516, 100.734, 101.681, 103.183, 103.734 ms"
           }
         ]
       }
