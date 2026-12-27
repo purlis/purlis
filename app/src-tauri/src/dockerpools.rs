@@ -538,8 +538,8 @@ pub struct PoolVersion {
     /// How many of its older runners drain: each keeps its chats until they end, then is
     /// removed.
     pub draining: u32,
-    /// How many of its older runners are held: each stopped with what its chats left, and stays with
-    /// its home until the person brings their conversations back or discards them.
+    /// How many of its older runners are held: each has what its chats left in its home, and stays
+    /// with it until the person brings their conversations back or discards them.
     pub held: u32,
     /// Whether this version's release named a runner image, as purlis last found it (#2880):
     /// one that named none leaves the pool where it is, not moving to this version; `None` until purlis has
@@ -1522,8 +1522,8 @@ fn replace_on(
     Ok(())
 }
 
-/// **Removes the held runner `runner`, as the person pressed**: a draining runner that stopped
-/// during its drain, and what its chats left in its home with it
+/// **Removes the held runner `runner`, as the person pressed**: a draining runner kept for its
+/// chats' conversations, and what its chats left in its home with it
 /// ([`purlis_core::pools::remove_held`]). The window's alone: nothing else ends what a held runner
 /// keeps. What is left of it is said.
 #[tauri::command]

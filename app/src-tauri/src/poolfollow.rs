@@ -16,9 +16,10 @@
 //!   follows the same kind of image ([`follows`], #9610): a pool that builds code follows the
 //!   dev-lane image, and where the release names none it stays on its own, its row saying so;
 //! - **each draining runner with no chat left is removed** ([`purlis_core::pools::drain`]),
-//!   unpaired first over a link of its own. **One found stopped has its home read first**, without
-//!   starting it ([`purlis_core::pools::held_for_its_conversations`], #4633): one whose home holds
-//!   a chat's conversation is held for the person, and one whose home holds none is woken, checked
+//!   unpaired first over a link of its own. **Its home is read first**, by a container that mounts
+//!   it read-only ([`purlis_core::pools::held_for_its_conversations`], #4633, and #10737 for one
+//!   that ran as its last chat ended): one whose home holds a chat's conversation is held for the
+//!   person. One found stopped whose home holds none is woken, checked
 //!   as a running one is and drained, its sign-ins carried and its home removed (#10093, ruled
 //!   2026-12-21). One that stopped during its drain and was started again since is held
 //!   ([`purlis_core::pools::DrainLook::Held`]). One woken that does not answer, or one removed
@@ -574,6 +575,24 @@ pub fn let_go(
     }
     let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
     let docker = machine.for_pool(kept.pool())?.docker;
+    // **Nor do its chats' conversations go with that work** (#10737): the ask named none, so it is
+    // held for them, and bringing them back or discarding them is asked on its own.
+    match purlis_core::pools::held_for_its_conversations(&machine.config, &docker, kept.name()) {
+        Ok(false) => {}
+        Ok(true) => {
+            forget_waiting_on(&machine.config, kept.pool(), kept.name());
+            return Err(format!(
+                "Runner {runner} also holds its chats' conversations, so it stays: bring them \
+                 back or discard them, and it goes with the work you let go."
+            ));
+        }
+        Err(why) => {
+            return Err(format!(
+                "purlis could not read whether runner {runner} holds its chats' conversations, so \
+                 it stays: {why}"
+            ));
+        }
+    }
     let removed = purlis_core::pools::drain(&machine.config, &docker, kept.name(), Some(&unpair))
         .map_err(|why| why.to_string())?;
     forget_waiting_on(&machine.config, kept.pool(), kept.name());
@@ -1214,6 +1233,22 @@ fn drain_looked(
                 continue;
             }
             lock_left().remove(&at);
+            // **Nor with a chat's conversation in its home** (#10737): its chats ended, but a
+            // closed one can still be opened again, and its conversation is only there. Read after
+            // the work above: a held runner goes by Bring back, which names no such work. One
+            // woken had its home read before its wake.
+            if !wakes
+                && let Some(line) = kept_for_its_conversations(machine, &kept, "runs no chat now")
+            {
+                // Held, no later look seeds from it.
+                if purlis_core::runners::named(&machine.config, kept.name())
+                    .is_ok_and(|now| now.is_some_and(|now| now.held))
+                {
+                    seed_from(machine, &kept, held_on(&to));
+                }
+                said.push(line);
+                continue;
+            }
         }
         // **Its successor is seeded with its code first** (#9359): asked while it still takes
         // this desktop's link, and before its home goes.
@@ -1329,8 +1364,8 @@ fn lock_said_owed() -> std::sync::MutexGuard<'static, std::collections::BTreeMap
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
-/// **What a look says of a stopped draining runner it would remove, where it is kept instead**
-/// (#4633, ruled 2026-11-02): held, as its home holds a chat's conversation, or left as it is,
+/// **What a look says of a draining runner it would remove, where it is kept instead** (#4633,
+/// ruled 2026-11-02, and #10737 for one that runs): held, as its home holds a chat's conversation, or left as it is,
 /// as its home could not be read. `None` where its home holds none, and it goes. `how` says how
 /// it came to have no chat running.
 #[cfg(unix)]

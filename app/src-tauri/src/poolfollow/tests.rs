@@ -14,7 +14,8 @@ const OLD: &str = "ghcr.io/purlis/purlis-runner@sha256:0123456789abcdef012345678
 const NEW: &str = "ghcr.io/purlis/purlis-runner@sha256:fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
 
 /// A machine in `config` whose `docker` removes whatever it is asked to, and logs it. Every
-/// container it is asked of is still there: none was removed outside purlis (#4149).
+/// container it is asked of is still there: none was removed outside purlis (#4149). A home holds
+/// what `conversations` says, and none where nothing wrote it.
 fn a_machine(config: &std::path::Path) -> Machine {
     let docker = config.join("docker");
     std::fs::write(
@@ -23,10 +24,11 @@ fn a_machine(config: &std::path::Path) -> Machine {
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in 'container ls') \
              for a in \"$@\"; do case $a in id=*) echo \"${{a#id=}}\" ;; esac; done ;; \
              'run --rm') case \"$*\" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; \
-             esac ;; \
+             *) cat '{conversations}' 2>/dev/null || echo 'conversations 0 0 0' ;; esac ;; \
              'info --format') case \"$*\" in *.ID*) echo engine-a ;; esac ;; esac\n\
              exit 0\n",
-            config.join("log").display()
+            config.join("log").display(),
+            conversations = config.join("conversations").display(),
         ),
     )
     .unwrap();
@@ -927,6 +929,7 @@ fn a_machine_whose_runners_were_started_again(config: &std::path::Path) -> Machi
             "#!/bin/sh\necho \"$*\" >> '{}'\ncase \"$1 $2\" in\n  'container inspect') \
              echo '[{{\"State\":{{\"Running\":true,\"FinishedAt\":\"{STOPPED_AT}\"}}}}]' ;;\n\
              'container ls') for a in \"$@\"; do case $a in id=*) echo \"${{a#id=}}\" ;; esac; done ;;\n\
+             'run --rm') echo 'conversations 0 0 0' ;;\n\
              esac\nexit 0\n",
             config.join("log").display(),
         ),
@@ -1328,6 +1331,123 @@ fn a_stopped_runner_whose_home_could_not_be_read_stays() {
             .unwrap()
             .unwrap()
             .held
+    );
+}
+
+/// **A runner that runs as its last chat ends keeps a home that holds a chat's conversation**
+/// (#10737): its home is read as a stopped one's is, before its drain removes it, and it is held,
+/// said once, and asked no more. The pool's runner is seeded with its code as it is held, since no
+/// later look asks it.
+#[test]
+fn a_running_runner_whose_last_chat_ended_keeps_a_home_that_holds_a_conversation() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 3 3 0\n").unwrap();
+    let listed = std::cell::Cell::new(0);
+    let lists = |_: &ToARunner| {
+        listed.set(listed.get() + 1);
+        Ok(None)
+    };
+
+    let running = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists);
+    assert!(running.is_empty(), "{running:?}");
+    assert!(
+        only_looked(config.path()),
+        "its home is not read while a chat runs"
+    );
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists);
+
+    assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+    assert!(said[0].contains("conversations"), "{said:?}");
+    assert!(
+        purlis_core::runners::named(config.path(), "first")
+            .unwrap()
+            .unwrap()
+            .held
+    );
+    assert_eq!(waiting_on(&machine.config, "first"), 0);
+    assert_eq!(listed.get(), 1, "its code is asked for as it is held");
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(log.contains("--name purlis-runner-first-read"), "{log}");
+    assert!(!log.contains("container rm "), "{log}");
+    assert!(!log.contains("volume rm "), "{log}");
+    assert!(
+        follow_and_drain(
+            &machine,
+            None,
+            &|_| panic!("a held runner is not asked"),
+            &|_| panic!("it is not asked what it holds"),
+            &lists,
+        )
+        .is_empty(),
+        "a hold is said once"
+    );
+}
+
+/// **A running runner whose home can't be read stays** (#10737), neither held nor removed, and
+/// nothing is seeded from it yet, until a look reads it.
+#[test]
+fn a_running_runner_whose_home_could_not_be_read_stays() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "").unwrap();
+
+    for _ in 0..2 {
+        let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &|_| {
+            panic!("nothing is seeded from a runner that only waits")
+        });
+
+        assert_eq!(names(&machine), ["first", "first-fedcba98"], "{said:?}");
+        assert!(said[0].contains("its home is read"), "{said:?}");
+        assert!(
+            !purlis_core::runners::named(config.path(), "first")
+                .unwrap()
+                .unwrap()
+                .held
+        );
+    }
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("container rm "), "{log}");
+}
+
+/// **Work no fetch brings is said before conversations are looked for** (#10737): a held runner
+/// goes by Bring back, which names no such work, so it is not held while it has any. Let go of
+/// with that work, it is held for its conversations instead, which its ask never named.
+#[test]
+fn a_kept_runner_that_holds_a_conversation_too_is_held_and_not_let_go() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    std::fs::write(config.path().join("conversations"), "conversations 1 1 0\n").unwrap();
+    let held = || {
+        purlis_core::runners::named(config.path(), "first")
+            .unwrap()
+            .unwrap()
+            .held
+    };
+    follow_and_drain(&machine, None, &|_| Ok(0), &holds_a_stash, &lists_nothing);
+    assert!(!held());
+    assert_eq!(left_by(&machine.config, "first", "first").len(), 1);
+
+    let refused = let_go(
+        &machine,
+        "first",
+        &shown_of_a_stash(),
+        &|_| Ok(0),
+        &holds_a_stash,
+    )
+    .unwrap_err();
+
+    assert!(refused.contains("conversations"), "{refused}");
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(held());
+    assert_eq!(
+        left_by(&machine.config, "first", "first"),
+        Vec::<String>::new(),
+        "it is said as a held one"
     );
 }
 

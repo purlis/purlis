@@ -5190,8 +5190,8 @@ export const commands = {
 	 */
 	dockerPoolReplaceRunner: (name: string) => typedError<null, string>(__TAURI_INVOKE("docker_pool_replace_runner", { name })),
 	/**
-	 *  **Removes the held runner `runner`, as the person pressed**: a draining runner that stopped
-	 *  during its drain, and what its chats left in its home with it
+	 *  **Removes the held runner `runner`, as the person pressed**: a draining runner kept for its
+	 *  chats' conversations, and what its chats left in its home with it
 	 *  ([`purlis_core::pools::remove_held`]). The window's alone: nothing else ends what a held runner
 	 *  keeps. What is left of it is said.
 	 */
@@ -17756,8 +17756,8 @@ export type PoolVersion = {
 	 */
 	draining: number,
 	/**
-	 *  How many of its older runners are held: each stopped with what its chats left, and stays with
-	 *  its home until the person brings their conversations back or discards them.
+	 *  How many of its older runners are held: each has what its chats left in its home, and stays
+	 *  with it until the person brings their conversations back or discards them.
 	 */
 	held: number,
 	/**

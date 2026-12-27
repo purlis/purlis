@@ -8964,7 +8964,10 @@ fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
 
     let refused = chats.restart(session, SIZE).expect_err("it is not made");
 
-    assert!(refused.contains("press Resume right away"), "{refused}");
+    assert!(
+        refused.contains("end this chat and press Resume, which"),
+        "{refused}"
+    );
     assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
     assert!(chats.chat_at(session).is_some(), "its run goes on");
     assert!(

@@ -2034,10 +2034,9 @@ pub fn remove_held(
     drain_locked(config_root, docker, name, unpair, true, &locked)
 }
 
-/// **Holds the stopped draining runner `name` where its home holds a chat's conversation**
-/// (#4633, ruled 2026-11-02), before a look removes it: one that stopped before its drain began,
-/// after an update or a Replace, or whose container was removed outside purlis. Whether it is
-/// held now. Its home is read by a container of its pool's runner's image
+/// **Holds the draining runner `name` where its home holds a chat's conversation** (#4633, ruled
+/// 2026-11-02), before a look removes it: one that stopped, one that runs and whose last chat
+/// ended (#10737), or one whose container was removed outside purlis. Whether it is held now. Its home is read by a container of its pool's runner's image
 /// ([`Docker::conversations`]), so it is not started. A home made of its name since its container
 /// went is not its own and holds nothing of it. Refused where the home could not be read, which
 /// says nothing of it: the runner then stays as it is until a look reads it.

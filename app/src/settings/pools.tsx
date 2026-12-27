@@ -317,22 +317,22 @@ export function olderSaid(version: PoolVersion | undefined): string[] {
   if (version.held > 0) {
     lines.push(
       version.held === 1
-        ? "1 older runner stopped with what its chats left in its home. purlis keeps it until you bring their conversations back or discard them in Devices."
-        : `${version.held} older runners stopped with what their chats left in their homes. purlis keeps them until you bring their conversations back or discard them in Devices.`,
+        ? "1 older runner holds its chats' conversations. purlis keeps it until you bring them back or discard them in Devices."
+        : `${version.held} older runners hold their chats' conversations. purlis keeps them until you bring those back or discard them in Devices.`,
     );
   }
   if (version.draining > 0) {
     lines.push(
       version.draining === 1
-        ? "1 older runner keeps its chats until they end, then purlis removes it once their work is brought back."
-        : `${version.draining} older runners keep their chats until they end, then purlis removes them once their work is brought back.`,
+        ? "1 older runner keeps its chats until they end, then purlis removes it once their work and conversations are brought back."
+        : `${version.draining} older runners keep their chats until they end, then purlis removes them once their work and conversations are brought back.`,
     );
     // What they still wait on, as purlis last found it (#2865).
     if (version.waiting > 0) {
       lines.push(
         version.waiting === 1
-          ? "1 chat still runs there: end it to let purlis remove the older runner."
-          : `${version.waiting} chats still run there: end them to let purlis remove the older runners.`,
+          ? "1 chat still runs there."
+          : `${version.waiting} chats still run there.`,
       );
     }
   }

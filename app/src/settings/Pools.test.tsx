@@ -1279,14 +1279,10 @@ describe("You › This machine › Pools", () => {
     );
     expect(
       within(group).getByText(
-        /1 older runner keeps its chats until they end, then purlis removes it once their work is brought back\./,
+        /1 older runner keeps its chats until they end, then purlis removes it once their work and conversations are brought back\./,
       ),
     ).toBeInTheDocument();
-    expect(
-      within(group).getByText(
-        /2 chats still run there: end them to let purlis remove the older runners\./,
-      ),
-    ).toBeInTheDocument();
+    expect(within(group).getByText("2 chats still run there.")).toBeInTheDocument();
   });
 
   it("says how many runners on its engine belong to another desktop, and says nothing where none do (#7192)", async () => {
@@ -1447,7 +1443,7 @@ describe("You › This machine › Pools", () => {
     ).toBeInTheDocument();
   });
 
-  it("says an older runner held after it stopped stays until you remove it", async () => {
+  it("says an older runner held for its conversations stays until you bring them back or discard them", async () => {
     pools = [a_pool("builds")];
     version = {
       runner: "0.4.2-dev.17",
@@ -1470,8 +1466,8 @@ describe("You › This machine › Pools", () => {
     const group = await screen.findByRole("region", { name: "Pools" });
     await openTab(group, "Older runners");
     expect(
-      await within(group).findByText(/1 older runner stopped with what its chats left/),
-    ).toHaveTextContent(/until you bring their conversations back or discard them in Devices\./);
+      await within(group).findByText(/1 older runner holds its chats' conversations/),
+    ).toHaveTextContent(/until you bring them back or discard them in Devices\./);
     expect(within(group).queryByText(/then purlis removes it/)).toBeNull();
   });
 

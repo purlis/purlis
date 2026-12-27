@@ -151,7 +151,7 @@ function DeviceSection({
         : runner?.draining === true && runner.left.length > 0
           ? "An older runner purlis keeps, since it holds work purlis can't bring back"
           : runner?.draining === true
-            ? "An older runner: it keeps its chats until they end, then purlis removes it"
+            ? "An older runner: it keeps its chats until they end, then purlis removes it once nothing is left on it to bring back"
             : undefined,
   ].filter((one) => one !== undefined);
   const more = notOpenSaid(asked);
