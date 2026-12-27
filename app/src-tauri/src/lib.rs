@@ -339,6 +339,7 @@ mod unicoderule;
 mod unstarted;
 mod updates;
 mod usage;
+mod usagedata;
 mod vaultroute;
 mod vaults;
 mod vaultswaiting;
@@ -5754,6 +5755,9 @@ pub fn run() {
                 // front shows a dot on its tab, and an answer in one window closes the modal in
                 // each (ADR 0130 §2, §8).
                 .telling_prerequisites(prerequisites::to_every_window(app.handle().clone()))
+                // The first chat that is answered, for Usage data (#10706): kept and sent off
+                // this thread, and only after the person's yes.
+                .telling_usage_data(usagedata::teller())
                 // A task's fresh runner kept since its work is not all here: the window's Notice
                 // offers Fetch again and Discard (#4569).
                 .telling_fresh_kept({

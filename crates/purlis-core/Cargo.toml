@@ -68,6 +68,9 @@ purlis-skills.workspace = true
 # purlis's one rule for a character a reader does not see, its one mark, and every generated
 # Unicode table the core asks (SK-49, #3172). A crate of this workspace, with no dependencies.
 purlis-unicode.workspace = true
+# Opt-in Usage data (#10706): the crate that decides what is kept and sent, which the iPhone app
+# can link without this one.
+purlis-usage-data.workspace = true
 # What a cluster lacks for the cluster operator: Pool setup's Check the cluster (#4492).
 purlis-cluster-doctor.workspace = true
 # What a chat's browser tools ask (#2013): the session protocol's browser acts, one vocabulary
@@ -292,7 +295,7 @@ fenced = []
 # What a test playing a chat's hook inside the host's own process needs and nothing else may
 # call (`hookwire::permission::ask_permission_of_an_admitted_host`, HP-6). Only tests turn it on.
 # It implies `e2e-clock`, so every test that reaches in has the test clock too.
-test-support = ["e2e-clock"]
+test-support = ["e2e-clock", "purlis-usage-data/test-support"]
 # The test clock (`forge::budget::VirtualClock`), the time seam's fakes and, later, the disk's
 # `Volume` and `Measure` fakes, and nothing else `test-support` gates (R-605, D25.6): the built
 # app's `e2e` build turns this on, and the policy stand-in, the token hook and the widened

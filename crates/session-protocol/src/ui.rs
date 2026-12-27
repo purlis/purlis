@@ -793,6 +793,10 @@ pub const WINDOW_ONLY: &[&str] = &[
     "keep_report_consent",
     // The reports this machine sent, with their bytes (#5689): the person's own record.
     "reports_sent",
+    // The person's answer about Usage data (#10706, ADR 0083), what waits and what was sent:
+    // whether this machine sends any is the person's to say, so no chat or link reads or gives it.
+    "usage_data",
+    "answer_usage_data",
     // Settings › Diagnostics' detailed remote log (#7864): what this machine writes to its own
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",

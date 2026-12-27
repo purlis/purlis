@@ -8067,6 +8067,37 @@ fn heard_from_its_harness(held: &Held, session: u32, event: purlis_core::state::
         });
 }
 
+/// #10706: the first answered chat is told where a chat really answers, once its own agent ends a
+/// turn, and neither as it starts nor as it is asked.
+#[test]
+fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
+    use purlis_core::state::Event::{SessionStart, Stop, StopFailure, UserPromptSubmit};
+    use purlis_core::usagedata::{Fact, Milestone};
+    let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let planes = planes().telling_usage_data({
+        let told = Arc::clone(&told);
+        Arc::new(move |fact| told.lock().expect("told").push(fact))
+    });
+    let id = planes.open(&root);
+    let held = planes.held(&id).expect("it is held");
+    let session = a_codex_chat(&held, dir.path());
+    let facts = || told.lock().expect("told").clone();
+
+    for event in [
+        SessionStart,
+        UserPromptSubmit,
+        StopFailure,
+        UserPromptSubmit,
+    ] {
+        heard_from_its_harness(&held, session, event);
+        assert_eq!(facts(), [], "{event:?} is no answer");
+    }
+    heard_from_its_harness(&held, session, Stop);
+    assert_eq!(facts(), [Fact::milestone(Milestone::FirstChatAnswered)]);
+}
+
 /// [`a_chat_at_rest`], its harness heard without the plane's socket.
 fn a_chat_at_rest_heard(held: &Held, dir: &Path) -> u32 {
     use purlis_core::state::Event::{SessionStart, Stop, UserPromptSubmit};

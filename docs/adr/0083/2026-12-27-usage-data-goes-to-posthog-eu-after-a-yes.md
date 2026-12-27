@@ -71,7 +71,12 @@ setup steps and their reasons are fixed in the code, in the same one place as th
 | Daily summary | once per active day | agents used (Claude Code, Codex, opencode, or *other*); for chats, tasks, browser, skills, change review, remote runners and phone, a range: 0, 1, 2–5 or 6+ |
 
 - Every event also carries the ID, the event format's version, purlis's version and channel, the
-  OS and its main version, computer or phone, and, on the team's own devices, a mark that says so.
+  OS and its main version, computer or phone, on the team's own devices a mark that says so, and
+  an event ID (`event_id`).
+- **The event ID is only for telling a repeated send from a new event.** It is random, made for that
+  one event, and comes from nothing about the device, the person, the time or the ID. A retry
+  carries the same one. It is in the exact bytes Settings shows, and **Don't send** deletes the ones
+  that are waiting, with their events.
 - **It carries the day and never the time.**
 - **Never in it:** code, prompts, chats, file paths, error text, or the names of projects,
   workspaces and personas; model names, spend, language or location; sandbox or vault settings. No

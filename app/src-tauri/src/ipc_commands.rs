@@ -116,6 +116,8 @@ macro_rules! app_commands {
                 reportconsent::report_consent,
                 reportconsent::keep_report_consent,
                 reportconsent::reports_sent,
+                usagedata::usage_data,
+                usagedata::answer_usage_data,
                 detailedlog::detailed_remote_log,
                 detailedlog::set_detailed_remote_log,
                 typingtimed::time_typing,

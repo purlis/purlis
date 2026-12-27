@@ -37,6 +37,7 @@ on:
       - crates/stand-in/**
       - crates/terminal/**
       - crates/unicode/**
+      - crates/usage-data/**
       - "!crates/*/tests/**"
       - crates/purlis-core/**
       - tests/fixtures/one-login-graphql/**

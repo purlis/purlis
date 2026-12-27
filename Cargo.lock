@@ -6520,6 +6520,7 @@ dependencies = [
  "purlis-skills",
  "purlis-terminal",
  "purlis-unicode",
+ "purlis-usage-data",
  "quick-xml",
  "rcgen",
  "regex",
@@ -6703,6 +6704,19 @@ dependencies = [
 [[package]]
 name = "purlis-unicode"
 version = "0.5.2"
+
+[[package]]
+name = "purlis-usage-data"
+version = "0.5.2"
+dependencies = [
+ "jiff 0.2.46",
+ "purlis-usage-data",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "toml",
+ "uuid",
+]
 
 [[package]]
 name = "quick-error"

@@ -4394,6 +4394,8 @@ pub struct Planes {
     ask_rules: Option<purlis_core::askrules::Store>,
     /// Told each plane's whole list of prerequisites each time it changes (ADR 0130 §2).
     prerequisites_told: crate::prerequisites::Teller,
+    /// Told each fact of Usage data as it happens in any plane (#10706).
+    usage_data: purlis_core::usagedata::Teller,
     /// Told each project put back as it finishes opening: ready, or failed (#5322).
     ready: crate::projectready::Teller,
     /// Told each step of a smart close in any plane (ADR 0064).
@@ -4882,6 +4884,7 @@ impl Planes {
             push_asks: None,
             ask_rules: None,
             prerequisites_told: Arc::new(|_| {}),
+            usage_data: purlis_core::usagedata::to_no_one(),
             ready: Arc::new(|_| {}),
             smart: Arc::new(|_| {}),
             stops: Arc::new(|_| {}),
@@ -5323,6 +5326,13 @@ impl Planes {
     /// every answer.
     pub fn telling_prerequisites(mut self, told: crate::prerequisites::Teller) -> Self {
         self.prerequisites_told = told;
+        self
+    }
+
+    /// Tells `told` each fact of Usage data as it happens in a plane this registry holds
+    /// (#10706). Told on the thread that heard it, so `told` answers at once.
+    pub fn telling_usage_data(mut self, told: purlis_core::usagedata::Teller) -> Self {
+        self.usage_data = told;
         self
     }
 
@@ -5768,6 +5778,7 @@ impl Planes {
         // saved closes its tab (ADR 0064). Weak for the handoff's reason.
         held.hooks.when_reported({
             let held = Arc::downgrade(&held);
+            let usage_data = Arc::clone(&self.usage_data);
             Arc::new(move |report| {
                 if let Some(held) = held.upgrade() {
                     crate::smartclose::reported(&held, report);
@@ -5791,6 +5802,9 @@ impl Planes {
                         .conversation(report.chat)
                         .map(str::to_owned);
                     held.chats().heard_model(report, now.as_deref());
+                    // And whether that was it answering, for Usage data (#10706): the same
+                    // report, its own harness's alone.
+                    crate::usagedata::heard(&usage_data, report, now.as_deref());
                     // And the folder it works in now, where a relative path in its pane starts
                     // (#6367): the same report, its own harness's alone.
                     held.chats().heard_folder(report, now.as_deref());
