@@ -3705,6 +3705,7 @@ fn a_chat_lost_on_a_host_that_named_no_runner_is_marked_as_its_recorded_runner_g
                     pool: OLD.to_owned(),
                     workspace: "ide".to_owned(),
                     runner: runner.map(str::to_owned),
+                    rest: Default::default(),
                 },
             );
         }
@@ -3780,6 +3781,7 @@ fn a_host_let_go_of_marks_a_chat_lost_on_it_whose_host_named_no_runner_by_its_re
                 pool: OLD.to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some(OLD.to_owned()),
+                rest: Default::default(),
             },
         );
     })

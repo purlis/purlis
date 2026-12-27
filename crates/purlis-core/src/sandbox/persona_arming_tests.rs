@@ -684,6 +684,33 @@ fn the_persona_becoming_the_default_has_every_line_wait_again() {
 }
 
 #[test]
+fn a_press_on_one_line_drops_what_a_newer_build_wrote_on_that_line_alone() {
+    let root = tempfile::tempdir().expect("a project");
+    allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");
+    let file = super::local::path(root.path());
+    let stored = || -> serde_json::Value {
+        serde_json::from_str(&std::fs::read_to_string(&file).expect("the file")).expect("JSON")
+    };
+    let mut newer = stored();
+    let allow = &mut newer["persona_hosts_mine"][0];
+    allow["until"] = 9.into();
+    for line in allow["lines"].as_array_mut().expect("the lines") {
+        line["until"] = 9.into();
+    }
+    std::fs::write(&file, newer.to_string()).expect("the file");
+
+    press(root.path(), SENTRY, "sentry-write", Press::Refuse);
+
+    let now = stored();
+    let allow = &now["persona_hosts_mine"][0];
+    assert_eq!(allow["until"], 9, "its hosts were not pressed: {now}");
+    for line in allow["lines"].as_array().expect("the lines") {
+        let kept = line["tool"] == "sentry-read";
+        assert_eq!(line.get("until").is_some(), kept, "{line}");
+    }
+}
+
+#[test]
 fn a_policy_lock_still_wins_over_an_allowed_line_and_shows_it_locked() {
     let root = tempfile::tempdir().expect("a project");
     allow_all(root.path(), &shown(root.path(), SENTRY)).expect("kept");

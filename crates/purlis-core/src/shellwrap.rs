@@ -681,7 +681,7 @@ pub fn is_env_assignment(tok: &str) -> bool {
 
 /// Whether `tok` is a redirection's descriptor as the shell reads one glued to its operator: a
 /// number (`2`, `12`), or bash's `{name}`, which the shell sets to the descriptor it opens.
-fn is_descriptor(tok: &str) -> bool {
+pub(crate) fn is_descriptor(tok: &str) -> bool {
     (!tok.is_empty() && tok.bytes().all(|b| b.is_ascii_digit()))
         || tok
             .strip_prefix('{')

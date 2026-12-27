@@ -23,6 +23,7 @@
 //! tell a copy that came with the repository, a zip or a synced folder from this machine's own,
 //! so after this update each project's grants and acceptances are asked about again, once.
 
+use crate::unknownkeys::Unknown;
 use std::io;
 use std::path::{Path, PathBuf};
 
@@ -320,9 +321,95 @@ pub fn path(root: &Path) -> PathBuf {
         .unwrap_or_default()
 }
 
+/// The version of the file's shape this build writes.
+const VERSION: u64 = 1;
+
+/// The version of a file that says none: one a build from before the field wrote.
+fn before_versions() -> u64 {
+    1
+}
+
+/// Why a file's answers are not read here ([`held_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum NotHeld {
+    /// It says a version newer than [`VERSION`]: a newer build's, read-only here whether or not
+    /// its shape is one this build knows. What its fields mean may have changed, so none of them
+    /// grants anything.
+    Newer,
+    /// It is not this shape, or its version is not a whole number.
+    Unreadable,
+}
+
+impl From<NotHeld> for io::Error {
+    fn from(why: NotHeld) -> Self {
+        match why {
+            NotHeld::Newer => Self::new(
+                io::ErrorKind::InvalidData,
+                "a newer purlis wrote this project's sandbox answers on this machine, so this one \
+                 changes nothing in them and grants nothing from them. Update purlis, then try \
+                 again",
+            ),
+            NotHeld::Unreadable => Self::other("this machine's file is not one purlis wrote"),
+        }
+    }
+}
+
+/// Whether this build reads the version `file` says: none is the first.
+fn version_is_known(file: &serde_json::Value) -> Result<(), NotHeld> {
+    match file.get("version").map(serde_json::Value::as_u64) {
+        None => Ok(()),
+        Some(Some(version)) if version <= VERSION => Ok(()),
+        Some(Some(_)) => Err(NotHeld::Newer),
+        Some(None) => Err(NotHeld::Unreadable),
+    }
+}
+
+/// **What `text`, this machine's file, holds for this build**: the one way its answers are read.
+fn held_in(text: &str) -> Result<OnDisk, NotHeld> {
+    let file: serde_json::Value = serde_json::from_str(text).map_err(|_| NotHeld::Unreadable)?;
+    version_is_known(&file)?;
+    serde_json::from_str(text).map_err(|_| NotHeld::Unreadable)
+}
+
+/// The vault grants in `file`, where they read, whatever its other fields do.
+fn vaults_in(file: &serde_json::Value) -> io::Result<Vec<VaultGrant>> {
+    version_is_known(file)?;
+    let Some(fields) = file.as_object() else {
+        return Err(io::Error::other(
+            "this machine's file is not one JSON object",
+        ));
+    };
+    match fields.get("vaults_mine") {
+        None => Ok(Vec::new()),
+        Some(grants) => {
+            <Vec<VaultGrant> as serde::Deserialize>::deserialize(grants).map_err(io::Error::other)
+        }
+    }
+}
+
+/// Adds `new` to `list`, or, where an equal entry is there, puts the keys of a newer build (`rest`)
+/// `new` has on that one.
+fn once_in<T: PartialEq>(list: &mut Vec<T>, rest: fn(&mut T) -> &mut Unknown, mut new: T) {
+    match list.iter_mut().find(|one| **one == new) {
+        Some(one) => rest(one).take_in(std::mem::take(rest(&mut new))),
+        None => list.push(new),
+    }
+}
+
+/// Puts `new` in `list` in place of each entry `same` names. Nothing of those stays, the keys of a
+/// newer build included: they were on the answer this one replaces, and may say more than it does.
+fn in_place_of<T>(list: &mut Vec<T>, same: impl Fn(&T) -> bool, new: T) {
+    list.retain(|one| !same(one));
+    list.push(new);
+}
+
 /// What the file holds.
 #[derive(Debug, Clone, Default, serde::Serialize, serde::Deserialize)]
 struct OnDisk {
+    /// The version of its shape. A file of one newer than [`VERSION`] is never read into this
+    /// ([`held_in`]).
+    #[serde(default = "before_versions")]
+    version: u64,
     /// What this person last accepted of the project's `[policy]` (Q308a): family key to mode,
     /// the least each family runs at here until they press to loosen it
     /// ([`crate::enforcement::accepted`]). Absent before the first chat start that read it.
@@ -416,7 +503,7 @@ struct OnDisk {
     /// in the app ([`dispatch_sealed`]).
     #[serde(
         default,
-        skip_serializing_if = "crate::secrets::sealed_set::Set::is_empty"
+        skip_serializing_if = "crate::secrets::sealed_set::Set::is_unwritten"
     )]
     dispatch_sealed: crate::secrets::sealed_set::Set,
     /// The project's dispatch grants as this machine last showed them to the person (#1437),
@@ -510,7 +597,10 @@ struct OnDisk {
     /// them in Settings on this machine (#2071, ADR 0096 §7): what `purlis.local.toml`'s
     /// `[sandbox] level` and `[sandbox.personas]` are honoured down to
     /// ([`super::personal::in_force`]). A chat can write that file; it cannot write this one.
-    #[serde(default, skip_serializing_if = "super::personal::Personal::is_empty")]
+    #[serde(
+        default,
+        skip_serializing_if = "super::personal::Personal::is_unwritten"
+    )]
     levels_mine: super::personal::Personal,
     /// Your answer to the project's sandbox off (#2071, SO-8; #2156): what `[sandbox] mode =
     /// "off"` in the committed file does on this machine, for the off as purlis saw it, until
@@ -533,6 +623,9 @@ struct OnDisk {
     /// ([`answers_to_give_again`]). It arms nothing, and a file set aside later starts without it.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     answered_again: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 /// One dispatch grant that holds in one workspace only (#1505), as this file keeps it.
@@ -551,6 +644,9 @@ pub struct DispatchIn {
     /// a workspace made later under the name of one that was removed inherits nothing.
     #[serde(default)]
     pub seen: u32,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl DispatchIn {
@@ -571,6 +667,9 @@ pub struct PoolIn {
     pub pool: String,
     #[serde(default)]
     pub seen: u32,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl PoolIn {
@@ -590,6 +689,9 @@ pub struct KnownWorkspace {
     /// Whether it was gone when last looked at.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// One grant of yours set aside because a name in it came to be another persona's (#1504):
@@ -607,6 +709,9 @@ pub struct Dormant {
     /// Empty where a hand-edit dropped it: the entry is then nobody's to be given back.
     #[serde(default)]
     pub was: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// One of the project's grants whose acceptance on this machine was dropped (#1506).
@@ -618,6 +723,9 @@ pub struct Gone {
     /// is said to have been taken away that purlis did not see taken away.
     #[serde(default)]
     pub why: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl Gone {
@@ -636,6 +744,9 @@ pub struct Accepted {
     pub said: String,
     #[serde(default)]
     pub was: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What this machine knows of one persona a dispatch grant names (#1504).
@@ -651,6 +762,9 @@ pub struct Known {
     /// until the same definition is back or the person says so.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub away: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// One persona whose hosts you allowed on this machine (#1362): its name, the digest of what
@@ -671,6 +785,9 @@ pub struct PersonaHostsAllowed {
     pub changed: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines: Option<Vec<PersonaLineKept>>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// **One tool line's state, as this machine keeps it** (#10138): allowed, or with `refused`
@@ -687,6 +804,9 @@ pub struct PersonaLineKept {
     /// Allow of the whole list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub at: Option<u64>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// One persona whose chats' browser you allowed always (#2241), and what it reaches: this
@@ -696,6 +816,9 @@ pub struct BrowserAlways {
     pub persona: String,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub open_web: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// What a [`Made`] record and the audit call your Always for a persona's browser (#2241).
@@ -710,6 +833,9 @@ pub const PERSONA_HOSTS: &str = "persona-hosts";
 struct DispatchPair {
     asking: String,
     target: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 /// One vault you let one persona's chats use on this machine (#1430), beside whatever the vault
@@ -718,6 +844,9 @@ struct DispatchPair {
 pub struct VaultGrant {
     pub vault: String,
     pub persona: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl VaultGrant {
@@ -746,25 +875,39 @@ pub struct Made {
     /// The chat it was granted from, by the name its tab showed, where it came from one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub chat: Option<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 fn read(root: &Path) -> OnDisk {
+    read_or_why(root).unwrap_or_default()
+}
+
+/// [`read`], or why the file's answers are not read. None there holds no answer.
+fn read_or_why(root: &Path) -> Result<OnDisk, NotHeld> {
     let file = path(root);
     if file.as_os_str().is_empty() {
-        return OnDisk::default();
+        return Ok(OnDisk::default());
     }
-    std::fs::read_to_string(&file)
-        .ok()
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or_default()
+    std::fs::read_to_string(&file).map_or_else(|_| Ok(OnDisk::default()), |text| held_in(&text))
+}
+
+/// **Whether an answer can be kept for the project at `root`**, asked before one is audited:
+/// refused where a newer build wrote the file, which no write here changes ([`write_new`]).
+pub fn takes_answers(root: &Path) -> io::Result<()> {
+    match read_or_why(root) {
+        Err(why @ NotHeld::Newer) => Err(why.into()),
+        _ => Ok(()),
+    }
 }
 
 /// What this machine's file for the project at `root` says of the persona answers kept in it.
 enum Kept {
     /// It reads, or none was ever kept.
     Read(Box<OnDisk>),
-    /// It cannot be read; or there is none, with one set aside beside it, so what took its place
-    /// was never written.
+    /// It cannot be read, or a newer build wrote it; or there is none, with one set aside beside
+    /// it, so what took its place was never written.
     Lost,
 }
 
@@ -774,7 +917,7 @@ fn kept(root: &Path) -> Kept {
         return Kept::Read(Box::default());
     }
     match std::fs::read_to_string(&file) {
-        Ok(text) => serde_json::from_str(&text).map_or(Kept::Lost, Kept::Read),
+        Ok(text) => held_in(&text).map_or(Kept::Lost, |held| Kept::Read(Box::new(held))),
         Err(e) if e.kind() == io::ErrorKind::NotFound => match all_set_aside(&file) {
             Ok(beside) if beside.is_empty() => Kept::Read(Box::default()),
             _ => Kept::Lost,
@@ -821,8 +964,7 @@ pub(super) fn say_answered_again(root: &Path) -> io::Result<()> {
 fn salvaged(text: &str) -> OnDisk {
     let vaults_mine = serde_json::from_str::<serde_json::Value>(text)
         .ok()
-        .and_then(|held| held.get("vaults_mine").cloned())
-        .and_then(|grants| serde_json::from_value(grants).ok())
+        .and_then(|file| vaults_in(&file).ok())
         .unwrap_or_default();
     OnDisk {
         vaults_mine,
@@ -847,6 +989,19 @@ fn change_sealing(
     adds: &[(DispatchKind, String)],
     how: impl FnOnce(&mut OnDisk),
 ) -> io::Result<()> {
+    change_or_not(root, adds, |held| {
+        how(held);
+        Ok(())
+    })
+}
+
+/// [`change_sealing`], where `how` may refuse: nothing is written then. It runs under the lock,
+/// on the file as it is there, and never on one a newer build wrote.
+fn change_or_not(
+    root: &Path,
+    adds: &[(DispatchKind, String)],
+    how: impl FnOnce(&mut OnDisk) -> io::Result<()>,
+) -> io::Result<()> {
     let file = path(root);
     if file.as_os_str().is_empty() {
         return Err(io::Error::other(
@@ -859,7 +1014,7 @@ fn change_sealing(
     }
     write_new(&file, |held| {
         let before = dispatch_answers(held);
-        how(held);
+        how(held)?;
         if crate::secrets::sealed_set::decides() {
             reseal(held, &anchor, &before, adds)?;
         }
@@ -873,7 +1028,9 @@ fn change_sealing(
 /// this shape, or this user may not read them. A new one starts in its place, so the count starts
 /// again rather than refusing every chat start that would add to it, with its vault grants kept
 /// (#5906) and the name of the file set aside in it ([`OnDisk::answers_set_aside`]). Any other
-/// failure to read, such as the disk's, writes nothing.
+/// failure to read, such as the disk's, writes nothing. **A file that says a newer version is
+/// read-only here** (#10696): the write is refused before `how` runs, and the file is neither
+/// written nor set aside.
 fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io::Result<()> {
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_default();
     #[cfg(unix)]
@@ -891,9 +1048,10 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
         Ok(bytes) => {
             // Bytes that are not text hold no vault grant that reads either.
             let text = String::from_utf8(bytes).unwrap_or_default();
-            match serde_json::from_str::<OnDisk>(&text) {
+            match held_in(&text) {
                 Ok(held) => (held, false),
-                Err(_) => (salvaged(&text), true),
+                Err(why @ NotHeld::Newer) => return Err(why.into()),
+                Err(NotHeld::Unreadable) => (salvaged(&text), true),
             }
         }
         // One set aside and nothing in its place: purlis stopped between the two.
@@ -922,10 +1080,21 @@ fn write_new(file: &Path, how: impl FnOnce(&mut OnDisk) -> io::Result<()>) -> io
     Ok(())
 }
 
+impl OnDisk {
+    /// It as its file holds it, at this build's version.
+    fn text(&self) -> serde_json::Result<String> {
+        let held = Self {
+            version: VERSION,
+            ..self.clone()
+        };
+        serde_json::to_string_pretty(&held).map(|text| format!("{text}\n"))
+    }
+}
+
 /// Writes `held` as `file` in `dir`, whole.
 fn put(dir: &Path, file: &Path, held: &OnDisk, mode: crate::rewrite::Mode) -> io::Result<()> {
-    let text = serde_json::to_string_pretty(held).map_err(io::Error::other)?;
-    crate::rewrite::replace(dir, file, format!("{text}\n").as_bytes(), mode)
+    let text = held.text().map_err(io::Error::other)?;
+    crate::rewrite::replace(dir, file, text.as_bytes(), mode)
 }
 
 /// How many files set aside are kept beside one file, the newest.
@@ -1609,6 +1778,9 @@ pub struct HostAdded {
     pub at: u64,
     /// What added it.
     pub by: AddedBy,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// **Records `host` as one you added now, by `by`**: confirmed ([`confirm_host`]) and when it was
@@ -1620,12 +1792,13 @@ pub fn add_host(root: &Path, host: &str, by: AddedBy) -> io::Result<()> {
         if !held.hosts_mine.iter().any(|one| one == host) {
             held.hosts_mine.push(host.to_owned());
         }
-        held.hosts_added.retain(|one| one.host != host);
-        held.hosts_added.push(HostAdded {
+        let added = HostAdded {
             host: host.to_owned(),
             at,
             by,
-        });
+            rest: Unknown::default(),
+        };
+        in_place_of(&mut held.hosts_added, |one| one.host == host, added);
     })
 }
 
@@ -1683,6 +1856,9 @@ pub fn forget_hosts_not_in(root: &Path, local: Option<&str>) -> io::Result<usize
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TeamOffAnswer {
     pub accepted: bool,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// Your answer to the project's sandbox off at `root`, where you gave one.
@@ -1754,8 +1930,9 @@ pub enum PolicyAccepted {
     Never,
     /// What they accepted, its seal holding, and the keyring's copy of the seal too.
     Held(std::collections::BTreeMap<String, String>),
-    /// One was kept, and what is here now is not it: gone, edited, an older copy put back, or a
-    /// process that cannot verify it. Read as `strict` until the person accepts again.
+    /// One was kept, and what is here now is not it: gone, edited, an older copy put back, a
+    /// newer build's file, or a process that cannot verify it. Read as `strict` until the person
+    /// accepts again.
     Broken,
 }
 
@@ -1779,7 +1956,12 @@ pub fn policy_accepted_as_read(root: &Path) -> (PolicyAccepted, u64) {
     let _settled = KEEPING
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-    let held = read(root);
+    let held = match read_or_why(root) {
+        // What was accepted is in a file this build does not read: strict, whether or not the
+        // keyring kept one (#10696).
+        Err(NotHeld::Newer) => return (PolicyAccepted::Broken, 0),
+        held => held.unwrap_or_default(),
+    };
     let counter = held.policy_counter;
     // A seal key another program made seals nothing (the re-review of #6992, S4).
     if crate::secrets::seal::key_is_foreign() {
@@ -1943,7 +2125,7 @@ fn sealed_here(root: &Path) -> bool {
     let Ok(text) = std::fs::read_to_string(&file) else {
         return file.exists();
     };
-    serde_json::from_str::<OnDisk>(&text).map_or(true, |held| {
+    held_in(&text).map_or(true, |held| {
         held.policy_seal.is_some()
             || held.policy_counter > 0
             || held.dispatch_sealed.generation > 0
@@ -2010,26 +2192,31 @@ fn keep_accepted(
     // the person has deleted since, or a keyring that answers now. Where it is still another
     // program's, the sentence offers the press that replaces it (#7714).
     crate::secrets::seal::ready_to_seal().map_err(io::Error::other)?;
-    let counter = read(root).policy_counter + 1;
-    let text = policy_text(counter, &accepted);
-    let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
-        io::Error::other("only purlis's app can accept a policy, and it could not seal it")
-    })?;
-    // Noted before the seal is kept, and only where one can be (#7164).
-    mark_sealed(clone)?;
-    // The anchor first (the M75 review, round 2): the newest the app has seen is in the keyring
-    // before the record says it, so a record that does not reach it, or one restored from
-    // before, reads as strict.
-    if let Err(why) = crate::secrets::seal::keep(POLICY_KIND, clone, &text) {
-        return Err(io::Error::other(format!(
-            "{NOT_KEPT}, so nothing was accepted (the keyring said: {why})"
-        )));
-    }
-    just_before(Keep::Record);
-    change(root, |held| {
+    just_before(Keep::Lock);
+    // The whole keep under the file's lock, which refuses a newer build's file first: an anchor
+    // kept for a record this build then does not write would leave that build's own record behind
+    // it (#10696).
+    change_or_not(root, &[], |held| {
+        let counter = held.policy_counter + 1;
+        let text = policy_text(counter, &accepted);
+        let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
+            io::Error::other("only purlis's app can accept a policy, and it could not seal it")
+        })?;
+        // Noted before the seal is kept, and only where one can be (#7164).
+        mark_sealed(clone)?;
+        // The anchor first (the M75 review, round 2): the newest the app has seen is in the
+        // keyring before the record says it, so a record that does not reach it, or one restored
+        // from before, reads as strict.
+        if let Err(why) = crate::secrets::seal::keep(POLICY_KIND, clone, &text) {
+            return Err(io::Error::other(format!(
+                "{NOT_KEPT}, so nothing was accepted (the keyring said: {why})"
+            )));
+        }
+        just_before(Keep::Record);
         held.policy_accepted = Some(accepted);
         held.policy_seal = Some(seal);
         held.policy_counter = counter;
+        Ok(())
     })?;
     // Sealed with the key of now: a record that does not hold from here on is said as edited
     // (#7714). Best effort, as the acceptance is kept already.
@@ -2196,6 +2383,8 @@ pub(crate) enum Keep {
     Tightening,
     /// [`keep_unkept_again`]'s keep of a tightening not kept before.
     Retry,
+    /// Any keep, before it takes the file's lock ([`keep_accepted`]).
+    Lock,
     /// Any keep's record, written once the keyring holds its anchor ([`keep_accepted`]).
     Record,
 }
@@ -2430,6 +2619,9 @@ pub struct Answered {
     /// Oldest first, at most [`MOST_NAMES_ANSWERED`].
     #[serde(default)]
     pub named: Vec<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 /// The most names kept for one declared path: enough that a path moving between a few
@@ -2449,6 +2641,7 @@ pub fn expects_answered(root: &Path) -> Vec<Answered> {
             .map(|written| Answered {
                 named: vec![written.clone()],
                 written,
+                rest: Default::default(),
             })
             .collect()
     })
@@ -2477,6 +2670,7 @@ pub fn acknowledge_expects(root: &Path, shown: &[(String, String)]) -> io::Resul
                 .map(|written| Answered {
                     named: vec![written.clone()],
                     written,
+                    rest: Default::default(),
                 })
                 .collect()
         });
@@ -2487,14 +2681,12 @@ pub fn acknowledge_expects(root: &Path, shown: &[(String, String)]) -> io::Resul
                 .iter()
                 .position(|one| one.written == *written)
                 .unwrap_or_else(|| {
-                    now.push(Answered {
+                    let was = before.iter().find(|one| one.written == *written);
+                    now.push(was.cloned().unwrap_or_else(|| Answered {
                         written: written.clone(),
-                        named: before
-                            .iter()
-                            .find(|one| one.written == *written)
-                            .map(|one| one.named.clone())
-                            .unwrap_or_default(),
-                    });
+                        named: Vec::new(),
+                        rest: Unknown::default(),
+                    }));
                     now.len() - 1
                 });
             let names = &mut now[at].named;
@@ -2561,6 +2753,9 @@ struct Everywhere {
     /// When each was allowed and from which chat, as Settings' Allowed list says it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     granted: Vec<Made>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 fn read_everywhere() -> Everywhere {
@@ -2646,9 +2841,12 @@ pub fn grant_service_everywhere(service: &str, made: Option<Made>) -> io::Result
 
 fn record_everywhere(held: &mut Everywhere, made: Option<Made>) {
     if let Some(made) = made {
-        held.granted
-            .retain(|one| !(one.what == made.what && one.target == made.target));
-        held.granted.push(made);
+        let (what, target) = (made.what.clone(), made.target.clone());
+        in_place_of(
+            &mut held.granted,
+            |one| one.what == what && one.target == target,
+            made,
+        );
     }
 }
 
@@ -2706,10 +2904,12 @@ pub fn unlist_grantable(root: &Path, folder: &Path) -> io::Result<()> {
 /// Records that `made` was granted here, replacing an earlier record of the same grant.
 pub fn record_made(root: &Path, made: Made) -> io::Result<()> {
     change(root, |held| {
-        held.granted.retain(|one| {
-            !(one.what == made.what && one.target == made.target && one.level == made.level)
-        });
-        held.granted.push(made);
+        let is = made.clone();
+        in_place_of(
+            &mut held.granted,
+            |one| one.what == is.what && one.target == is.target && one.level == is.level,
+            made,
+        );
     })
 }
 
@@ -2752,14 +2952,14 @@ pub fn folders_named(root: &Path) -> Result<Vec<String>, String> {
 /// grants, the listed folders and the Granted list's write records alike, in one write under
 /// the file's lock. Only for the local project's move ([`crate::localproject`]), which decides
 /// what a folder maps to; one `moved` answers `None` for is left exactly as it is. The file is
-/// read and written through no link, and one that is not this shape is left as it is. How many
+/// read and written through no link, and one [`held_in`] does not read is left as it is. How many
 /// entries changed.
 pub fn folders_moved(root: &Path, moved: impl Fn(&str) -> Option<String>) -> io::Result<usize> {
     let file = path(root);
     let mut changed = 0;
     // This machine's file, in the config home (ADR 0093): held to its own folder.
     update_kept(&machine_folder(root), &file, |now| {
-        let Some(mut held) = now.and_then(|text| serde_json::from_str::<OnDisk>(text).ok()) else {
+        let Some(mut held) = now.and_then(|text| held_in(text).ok()) else {
             return Ok(None);
         };
         let mut point = |folder: &mut String| {
@@ -2777,9 +2977,7 @@ pub fn folders_moved(root: &Path, moved: impl Fn(&str) -> Option<String>) -> io:
         if changed == 0 {
             return Ok(None);
         }
-        serde_json::to_string_pretty(&held)
-            .map(|text| Some(format!("{text}\n")))
-            .map_err(io::Error::other)
+        held.text().map(Some).map_err(io::Error::other)
     })?;
     Ok(changed)
 }
@@ -2798,8 +2996,9 @@ pub fn granted_vaults(root: &Path) -> Vec<VaultGrant> {
 /// not take "not known" as "none". No file yet, or no config home to keep one in, grants nothing
 /// and is no error; a file that is there and does not read, is not one JSON object, or whose vault
 /// grants are not their shape, is one. An empty file is one too: purlis never writes one, so it is
-/// a file cut short, where `read` would take it as no grants. Only the vault grants are read
-/// (#5857): a field beside them that is off its shape says nothing of them.
+/// a file cut short, where `read` would take it as no grants. So is one whose version is newer or
+/// is no version ([`version_is_known`]). Beside that only the vault grants are read (#5857): a
+/// field beside them that is off its shape says nothing of them.
 pub fn try_granted_vaults(root: &Path) -> io::Result<Vec<VaultGrant>> {
     let file = path(root);
     if file.as_os_str().is_empty() {
@@ -2810,18 +3009,7 @@ pub fn try_granted_vaults(root: &Path) -> io::Result<Vec<VaultGrant>> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(e) => return Err(e),
     };
-    let held: serde_json::Value = serde_json::from_str(&text).map_err(io::Error::other)?;
-    let Some(fields) = held.as_object() else {
-        return Err(io::Error::other(
-            "this machine's file is not one JSON object",
-        ));
-    };
-    match fields.get("vaults_mine") {
-        None => Ok(Vec::new()),
-        Some(grants) => {
-            <Vec<VaultGrant> as serde::Deserialize>::deserialize(grants).map_err(io::Error::other)
-        }
-    }
+    vaults_in(&serde_json::from_str(&text).map_err(io::Error::other)?)
 }
 
 /// Lets `persona`'s chats in the project at `root` use `vault` on this machine: a refused
@@ -2831,6 +3019,7 @@ pub fn grant_vault(root: &Path, vault: &str, persona: &str) -> io::Result<()> {
     let grant = VaultGrant {
         vault: vault.to_owned(),
         persona: persona.to_owned(),
+        rest: Default::default(),
     };
     change(root, |held| {
         if !held.vaults_mine.contains(&grant) {
@@ -2867,13 +3056,18 @@ pub fn persona_hosts_changed(root: &Path, persona: &str, digest: &str) -> io::Re
 /// and no line on the hook channel reaches this).
 pub fn allow_persona_hosts(root: &Path, persona: &str, digest: &str) -> io::Result<()> {
     change(root, |held| {
-        held.persona_hosts_mine.retain(|one| one.persona != persona);
-        held.persona_hosts_mine.push(PersonaHostsAllowed {
+        let allowed = PersonaHostsAllowed {
             persona: persona.to_owned(),
             digest: digest.to_owned(),
             changed: false,
             lines: None,
-        });
+            rest: Unknown::default(),
+        };
+        in_place_of(
+            &mut held.persona_hosts_mine,
+            |one| one.persona == persona,
+            allowed,
+        );
     })
 }
 
@@ -2900,8 +3094,11 @@ pub fn edit_persona_allow(
         let Some(kept) = how(at.map(|at| &held.persona_hosts_mine[at])) else {
             return;
         };
-        held.persona_hosts_mine.retain(|one| one.persona != persona);
-        held.persona_hosts_mine.push(kept);
+        in_place_of(
+            &mut held.persona_hosts_mine,
+            |one| one.persona == persona,
+            kept,
+        );
         wrote = true;
     })?;
     Ok(wrote)
@@ -2977,11 +3174,16 @@ pub fn browser_always_here(
 /// of any kept before (#2241). Whether policy allows it is the caller's to have checked.
 pub fn keep_browser_always(root: &Path, persona: &str, open_web: bool) -> io::Result<()> {
     change(root, |held| {
-        held.browsers_mine.retain(|one| one.persona != persona);
-        held.browsers_mine.push(BrowserAlways {
+        let always = BrowserAlways {
             persona: persona.to_owned(),
             open_web,
-        });
+            rest: Unknown::default(),
+        };
+        in_place_of(
+            &mut held.browsers_mine,
+            |one| one.persona == persona,
+            always,
+        );
     })
 }
 
@@ -3398,6 +3600,7 @@ pub fn grant_dispatch(root: &Path, asking: &str, target: &str) -> io::Result<()>
     let pair = DispatchPair {
         asking: asking.to_owned(),
         target: target.to_owned(),
+        rest: Default::default(),
     };
     let text = answer_text(asking, target, false, None);
     change_sealing(root, &[(DispatchKind::Mine, text)], |held| {
@@ -3413,6 +3616,7 @@ pub fn revoke_vault(root: &Path, vault: &str, persona: &str) -> io::Result<()> {
     let grant = VaultGrant {
         vault: vault.to_owned(),
         persona: persona.to_owned(),
+        rest: Default::default(),
     };
     let target = grant.target();
     change(root, |held| {
@@ -3532,12 +3736,16 @@ pub fn legacy_dispatch_nevers(root: &Path) -> Option<Vec<(String, String)>> {
 }
 
 /// Takes that key out of this file, once what it held is kept where it belongs. Every other
-/// key stays as it is written, read by this build or not.
+/// key stays as it is written, read by this build or not. A newer build's file keeps it.
 pub fn drop_legacy_dispatch_nevers(root: &Path) -> io::Result<()> {
     update_kept(&machine_folder(root), &path(root), |now| {
-        let Some(serde_json::Value::Object(mut whole)) =
-            now.and_then(|text| serde_json::from_str(text).ok())
-        else {
+        let Some(file) = now.and_then(|text| serde_json::from_str(text).ok()) else {
+            return Ok(None);
+        };
+        if version_is_known(&file) == Err(NotHeld::Newer) {
+            return Ok(None);
+        }
+        let serde_json::Value::Object(mut whole) = file else {
             return Ok(None);
         };
         if whole.remove("dispatch_never").is_none() {
@@ -3690,6 +3898,7 @@ pub fn mark_dispatch_away(root: &Path, names: &[String], forget: bool) -> io::Re
                     name: name.clone(),
                     hash: String::new(),
                     away: true,
+                    rest: Default::default(),
                 }),
             }
         }
@@ -3719,6 +3928,7 @@ pub fn know_dispatch_personas(root: &Path, seen: &[(String, String)]) -> io::Res
                     name: name.clone(),
                     hash: hash.clone(),
                     away: false,
+                    rest: Default::default(),
                 }),
             }
         }
@@ -3784,6 +3994,7 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                     target: pair.target,
                     any: false,
                     was,
+                    rest: pair.rest,
                 }),
                 None => keep.push(pair),
             }
@@ -3796,6 +4007,7 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                     asking,
                     target: crate::dispatchgrant::ANY.to_owned(),
                     any: true,
+                    rest: Default::default(),
                 });
             } else {
                 held.dispatch_any.push(asking);
@@ -3806,6 +4018,7 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                 out.accepted.push(Accepted {
                     said: format!("{asking} -> {}", crate::dispatchgrant::ANY),
                     was: asking,
+                    rest: Default::default(),
                 });
             } else {
                 held.dispatch_any_seen.push(asking);
@@ -3820,7 +4033,11 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
                         .map(str::to_owned)
                 });
                 match was {
-                    Some(was) => out.accepted.push(Accepted { said, was }),
+                    Some(was) => out.accepted.push(Accepted {
+                        said,
+                        was,
+                        rest: Default::default(),
+                    }),
                     None => seen.push(said),
                 }
             }
@@ -3849,14 +4066,14 @@ pub fn set_aside_dispatch(root: &Path, gone: &dyn Fn(&str) -> bool) -> io::Resul
         // A pool grant (#9677) names no condition a record set aside could keep, so it ends.
         held.dispatch_pool.retain(|one| !gone(&one.asking));
         for one in &out.grants {
-            if !held.dispatch_dormant.contains(one) {
-                held.dispatch_dormant.push(one.clone());
-            }
+            once_in(&mut held.dispatch_dormant, |one| &mut one.rest, one.clone());
         }
         for said in &out.accepted {
-            if !held.dispatch_accepted_aside.contains(said) {
-                held.dispatch_accepted_aside.push(said.clone());
-            }
+            once_in(
+                &mut held.dispatch_accepted_aside,
+                |one| &mut one.rest,
+                said.clone(),
+            );
         }
     })?;
     Ok(out)
@@ -3910,6 +4127,7 @@ pub fn give_back_dispatch(
                 let pair = DispatchPair {
                     asking: one.asking.clone(),
                     target: one.target.clone(),
+                    rest: one.rest.clone(),
                 };
                 if !held.dispatch_mine.contains(&pair) {
                     held.dispatch_mine.push(pair);
@@ -3950,6 +4168,7 @@ pub fn give_back_dispatch(
                 name: name.to_owned(),
                 hash: hash.to_owned(),
                 away: false,
+                rest: Default::default(),
             }),
         }
     })?;
@@ -4174,9 +4393,11 @@ pub fn keep_dispatch_pool(root: &Path, grant: &PoolIn) -> io::Result<()> {
         root,
         &[(DispatchKind::MinePool, pool_text(grant))],
         |held| {
-            held.dispatch_pool
-                .retain(|one| !one.is(&grant.asking, &grant.workspace, &grant.pool));
-            held.dispatch_pool.push(grant.clone());
+            in_place_of(
+                &mut held.dispatch_pool,
+                |one| one.is(&grant.asking, &grant.workspace, &grant.pool),
+                grant.clone(),
+            );
         },
     )
 }
@@ -4252,8 +4473,11 @@ pub fn keep_dispatch_in(root: &Path, which: Limited, grant: &DispatchIn) -> io::
     };
     change_sealing(root, &[(kind, limited_text(grant))], |held| {
         let list = limited(held, which);
-        list.retain(|one| !one.is(&grant.asking, &grant.target, grant.any, &grant.workspace));
-        list.push(grant.clone());
+        in_place_of(
+            list,
+            |one| one.is(&grant.asking, &grant.target, grant.any, &grant.workspace),
+            grant.clone(),
+        );
     })
 }
 
@@ -4318,6 +4542,7 @@ pub fn move_dispatch_mine(
                 any,
                 workspace: workspace.to_owned(),
                 seen,
+                rest: Default::default(),
             }),
         ),
         None if any => (DispatchKind::Any, answer_text(asking, "", true, None)),
@@ -4336,19 +4561,23 @@ pub fn move_dispatch_mine(
             None if any => held.dispatch_any.retain(|one| one != asking),
             None => held
                 .dispatch_mine
-                .retain(|pair| !(pair.asking == asking && pair.target == target)),
+                .retain(|pair| pair.asking != asking || pair.target != target),
         }
         match to {
             Some((workspace, seen)) => {
-                held.dispatch_mine_in
-                    .retain(|one| !one.is(asking, target, any, workspace));
-                held.dispatch_mine_in.push(DispatchIn {
+                let moved = DispatchIn {
                     asking: asking.to_owned(),
                     target: target.to_owned(),
                     any,
                     workspace: workspace.to_owned(),
                     seen,
-                });
+                    rest: Unknown::default(),
+                };
+                in_place_of(
+                    &mut held.dispatch_mine_in,
+                    |one| one.is(asking, target, any, workspace),
+                    moved,
+                );
             }
             None => {
                 held.dispatch_mine_in.retain(|one| {
@@ -4362,6 +4591,7 @@ pub fn move_dispatch_mine(
                     let pair = DispatchPair {
                         asking: asking.to_owned(),
                         target: target.to_owned(),
+                        rest: Unknown::default(),
                     };
                     if !held.dispatch_mine.contains(&pair) {
                         held.dispatch_mine.push(pair);
@@ -4412,6 +4642,7 @@ pub fn note_dispatch_workspaces(
                     name: name.clone(),
                     gone: 1,
                     away: true,
+                    rest: Default::default(),
                 }),
             }
         }
@@ -4432,7 +4663,7 @@ pub enum Started {
 }
 
 /// How many new chats in a sandboxed project started each way on this machine.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Tally {
     #[serde(default)]
     pub sandboxed: u64,
@@ -4440,6 +4671,9 @@ pub struct Tally {
     pub opted_out: u64,
     #[serde(default)]
     pub no_backend: u64,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl Tally {

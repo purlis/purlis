@@ -103,6 +103,17 @@ fn offending(lines: &[String], at: usize) -> Option<&str> {
     if line.contains(&format!(".get(\"{verb}\")")) || line.contains(&format!("[\"{verb}\"]")) {
         return None;
     }
+    // Nor is one in the list of a stored object's keys handed to `Unknown::of`: the nearest call
+    // before it is that one, and nothing was closed since.
+    let open_call = lines[..at]
+        .iter()
+        .rev()
+        .find(|before| before.ends_with('(') || before.contains(')'));
+    if line == format!("\"{verb}\",")
+        && open_call.is_some_and(|call| call.ends_with("Unknown::of("))
+    {
+        return None;
+    }
     let next = lines[at + 1..]
         .iter()
         .find(|next| !next.is_empty())
@@ -116,6 +127,22 @@ fn offending(lines: &[String], at: usize) -> Option<&str> {
         _ => false,
     };
     (!allowed_everywhere).then_some(line)
+}
+
+#[test]
+fn a_key_in_the_list_a_store_knows_is_no_git_verb_and_a_verb_handed_to_git_is() {
+    purlis_core::unsteered!();
+    let verb = "\"merge\",";
+    let of = |lines: &[&str]| -> Vec<String> { lines.iter().map(|l| (*l).to_owned()).collect() };
+
+    let key = of(&["rest: Unknown::of(", "pr,", "&[", "\"number\",", verb, "],"]);
+    assert_eq!(offending(&key, 4), None);
+
+    let handed = of(&["run(", "&[", verb, "branch,", "],"]);
+    assert_eq!(offending(&handed, 2), Some(verb));
+
+    let after = of(&["Unknown::of(", "pr,", "&[],", ");", "git.args([", verb]);
+    assert_eq!(offending(&after, 5), Some(verb));
 }
 
 #[test]

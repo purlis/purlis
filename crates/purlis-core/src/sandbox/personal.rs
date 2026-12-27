@@ -34,6 +34,7 @@
 //! What a level does to a chat's start is the start's ([`super::decide`]); this module reads,
 //! validates and judges the choice, and keeps the record of what you confirmed.
 
+use crate::unknownkeys::Unknown;
 use std::collections::BTreeMap;
 use std::path::Path;
 
@@ -94,6 +95,9 @@ pub struct Personal {
     /// `[sandbox.personas]`, each persona's level.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     pub personas: BTreeMap<String, Choice>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    pub rest: Unknown,
 }
 
 impl Personal {
@@ -108,6 +112,11 @@ impl Personal {
     /// Whether nothing is chosen.
     pub fn is_empty(&self) -> bool {
         self.level.is_none() && self.personas.is_empty()
+    }
+
+    /// Whether there is nothing of it to write.
+    pub(super) fn is_unwritten(&self) -> bool {
+        self.is_empty() && self.rest.is_empty()
     }
 
     /// The level of one slot: the project's (`None`) or a persona's.
@@ -266,6 +275,7 @@ pub fn honoured_over(file: &Personal, confirmed: &Personal, base: Choice) -> Per
     let mut out = Personal {
         level: judged(file.level, confirmed.level, base),
         personas: BTreeMap::new(),
+        rest: Default::default(),
     };
     for (name, choice) in &file.personas {
         if let Some(level) = judged(Some(*choice), confirmed.personas.get(name).copied(), base) {
@@ -511,6 +521,7 @@ pub fn forget_not_in(root: &Path, local: Option<&str>) {
             .filter(|(name, _)| file.personas.contains_key(*name))
             .map(|(name, choice)| (name.clone(), *choice))
             .collect(),
+        rest: mine.rest.clone(),
     };
     if kept != mine {
         let _ = super::local::change_levels(root, |held| *held = kept);
