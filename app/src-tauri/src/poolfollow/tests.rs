@@ -2414,6 +2414,49 @@ fn first_is_held(config: &std::path::Path) -> bool {
         .held
 }
 
+/// Runner `first` is noted as made on `engine-a` with a home of its own, as one made since the mark
+/// is: nothing is carried from another by a look.
+fn first_was_made_since_the_mark(machine: &Machine) {
+    let locked = purlis_core::runners::lock(&machine.config);
+    purlis_core::runners::note_locked(
+        &machine.config,
+        "first",
+        |kept| {
+            kept.engine = Some("engine-a".to_owned());
+            kept.home_created = Some("2026-11-08T00:00:00Z".to_owned());
+        },
+        &locked,
+    )
+    .unwrap();
+}
+
+/// **An earlier older runner waits for a newer one's conversations to go first** (#10753): a chat
+/// that moved on with its pool has its later turns there, and an old copy would take their place.
+#[test]
+fn the_newest_older_runners_conversations_are_carried_first() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine(config.path());
+    a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
+    let ours = machine.desktop_made().unwrap().pinned();
+    runners::succeed_locked(
+        config.path(),
+        "first",
+        &made("first-third", NEW, 'c'),
+        &answers("01JB0RUNNER0000000000000002"),
+        &ours,
+        &runners::lock(config.path()),
+    )
+    .unwrap();
+    std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
+
+    let said = follow_and_drain(&machine, None, &|_| Ok(0), &nothing_held, &lists_nothing);
+
+    assert!(names(&machine).contains(&"first".to_owned()), "{said:?}");
+    let log = std::fs::read_to_string(config.path().join("log")).unwrap();
+    assert!(!log.contains("purlis-runner-first-carry"), "{log}");
+}
+
 /// **An older runner whose conversations are all carried goes without a press** (#10753): they are
 /// copied to the pool's runner once no chat is left on it, and then it is drained.
 #[test]
@@ -2421,6 +2464,7 @@ fn an_older_runner_whose_conversations_are_carried_goes_without_a_press() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
     std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
 
     let running = follow_and_drain(&machine, None, &|_| Ok(1), &nothing_held, &lists_nothing);
@@ -2446,6 +2490,7 @@ fn a_held_runner_whose_conversations_are_carried_later_goes_without_a_press() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
     purlis_core::pools::hold(config.path(), "first").unwrap();
     std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
 
@@ -2461,6 +2506,7 @@ fn a_held_runner_with_a_chat_on_it_is_not_carried() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
     purlis_core::pools::hold(config.path(), "first").unwrap();
     std::fs::write(config.path().join("conversations"), "conversations 3 0 0\n").unwrap();
 
@@ -2478,6 +2524,7 @@ fn a_conversation_that_could_not_be_carried_holds_the_runner_and_is_named() {
     let config = tempfile::tempdir().unwrap();
     let machine = a_machine(config.path());
     a_pool_draining(&machine);
+    first_was_made_since_the_mark(&machine);
     std::fs::write(
         config.path().join("conversations"),
         "left opencode - ses_abc\nconversations 3 1 1\n",

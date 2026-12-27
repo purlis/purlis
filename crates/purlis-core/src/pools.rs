@@ -2108,11 +2108,11 @@ fn look_in_its_home(
     if now.held || !hold {
         return Ok(true);
     }
-    let stands = now == before
+    // What else its row or the pool's runner's says may change meanwhile, as a sign-in there does.
+    let as_it_was = |kept: &Kept| (kept.made.clone(), kept.draining, kept.held, kept.last_stop);
+    let stands = as_it_was(&now) == as_it_was(&before)
         && runners::runner_for(config_root, before.pool())
-            .ok()
-            .as_ref()
-            == Some(&to);
+            .is_ok_and(|runner| runner.made == to.made);
     if !stands {
         return Err(Refused::Other(format!(
             "runner {name} changed while its home was read, so it is read again at the next look"
@@ -2139,8 +2139,19 @@ fn swept_after_a_mount(config_root: &Path, docker: &Docker, gone: &Kept) {
     }
 }
 
-/// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks: the rules
-/// a carry of sign-ins has too ([`carry_sign_ins`]).
+/// The newest runner of `kept`'s pool that drains and was made after it, where there is one: the
+/// rows are in the order the runners were made.
+fn newer_draining(config_root: &Path, kept: &Kept) -> Result<Option<String>, Refused> {
+    Ok(runners::draining(config_root)?
+        .iter()
+        .rev()
+        .take_while(|one| one.name() != kept.name())
+        .find(|one| one.pool() == kept.pool())
+        .map(|one| one.name().to_owned()))
+}
+
+/// **Why nothing at all is copied from an older runner's home** (#10753), whoever asks. A carry no
+/// one pressed for also leaves a runner made before the mark ([`made_before_the_mark`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NoCarry {
     /// A chat ran on it, or on its pool's runner, without the sandbox, or may have.
@@ -2236,6 +2247,15 @@ pub fn carry_conversations(
     if !look_in_its_home(config_root, docker, name, false)? {
         return Ok(Carry::All { found: 0 });
     }
+    // **The newest older runner goes first**: a chat that moved on with its pool has its later turns
+    // there, and a copy of an earlier runner's would stand in their place.
+    if let Some(newer) = newer_draining(config_root, &before)? {
+        return Ok(Carry::Waits(format!(
+            "newer runner {newer} of pool {} may hold later turns of the same chats, so its \
+             conversations go first",
+            before.pool()
+        )));
+    }
     // A held one may have no home left, and a mount would make one.
     let gone = docker.gone(&before.made).map_err(other)?;
     if gone.is_some_and(|gone| !gone.home_kept)
@@ -2245,14 +2265,18 @@ pub fn carry_conversations(
             "Docker lists no home of runner {name}'s own, so nothing was carried from it"
         )));
     }
-    // Held no more, a look could not tell whose home it is, so the person's press is its way out.
-    if before.held && gone.is_some() && before.engine.is_none() {
-        return Err(Refused::Other(format!(
-            "runner {name} is not in Docker, and purlis kept no record of which Docker it ran in"
-        )));
-    }
     let desktop = runners::desktop_label(config_root);
-    let rule = no_carry(config_root, &before, &to);
+    // Nobody presses for this copy, so it has the rule of a carry of sign-ins whole: a runner made
+    // before the mark may have run a chat without the sandbox that nothing records.
+    let rule = no_carry(config_root, &before, &to).or_else(|| {
+        made_before_the_mark(docker, &before).map(|why| {
+            tracing::debug!(
+                "purlis: runner {name}'s conversations are not carried by a look, as it may be \
+                 made before purlis kept which runners ran a chat without the sandbox: {why}"
+            );
+            NoCarry::WithoutTheSandbox
+        })
+    });
     let copied = if rule.is_some() {
         // Only read again, for whose they are.
         docker.conversations(&before.made, &to.made, &desktop)
@@ -2260,14 +2284,7 @@ pub fn carry_conversations(
         (how.runs_none)().map_err(Refused::Other)?;
         let copy = || docker.carry_conversations(&before.made, &to.made, &desktop);
         copy().and_then(|copied| {
-            let no_place: Vec<String> = copied
-                .which
-                .iter()
-                .filter(|one| one.why == crate::dockerpool::NotCopied::NoProfile)
-                .filter_map(|one| one.profile.clone())
-                .collect::<std::collections::BTreeSet<_>>()
-                .into_iter()
-                .collect();
+            let no_place = profiles_without_a_place(&copied);
             if no_place.is_empty() || !(how.keeps)(&no_place) {
                 return Ok(copied);
             }
@@ -2327,6 +2344,18 @@ pub fn carry_conversations(
         rule,
         left: copied.which,
     }))
+}
+
+/// The profiles whose conversations were left as the pool's runner does not keep them, each once.
+fn profiles_without_a_place(copied: &crate::dockerpool::Conversations) -> Vec<String> {
+    copied
+        .which
+        .iter()
+        .filter(|one| one.why == crate::dockerpool::NotCopied::NoProfile)
+        .filter_map(|one| one.profile.clone())
+        .collect::<std::collections::BTreeSet<_>>()
+        .into_iter()
+        .collect()
 }
 
 /// **The draining runner `kept` is held no more**, its conversations carried: its last stop, as
@@ -2511,6 +2540,9 @@ pub struct BroughtBack {
     pub found: u32,
     pub left: u32,
     pub seen: u32,
+    /// The profiles of those left that the pool's runner does not keep, each once: once it keeps
+    /// them, another try may bring theirs back.
+    pub no_place: Vec<String>,
     pub removed: Option<Removed>,
 }
 
@@ -2618,6 +2650,7 @@ pub fn bring_back(
         found: brought.found,
         left: brought.left,
         seen: brought.seen,
+        no_place: profiles_without_a_place(&brought),
         removed,
     })
 }

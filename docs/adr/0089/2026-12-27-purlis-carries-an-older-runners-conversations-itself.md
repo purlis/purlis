@@ -24,21 +24,26 @@ itself, and Discard asks twice.
    script, in a container of its own (`<runner>-carry`) with no network and the older home mounted
    read-only. Nothing is written through a link or over a file. A conversation counts as carried
    only once it is there and the same. A `.jsonl` transcript also counts where the one there
-   *begins* with the whole of the older one, since its chat was resumed there and went on.
+   *begins* with the whole of the older one, since its chat was resumed there and went on. Claude
+   Code's memory of a folder is no conversation: where the two differ, the older one is put beside
+   the new under a name of its own.
 3. **The profile's place comes first.** A runner an update made keeps no profile until a chat starts
    on it, so the look first has it keep the pool's profiles whose conversations are waiting. One the
    person took off the pool, or that this machine no longer has, is not put back: its conversations
    stay, and the runner with them. A harness's own default folder is made where there is none.
-4. **A carry removes nothing.** With none left, the runner is not held, and the same look checks it
+4. **The newest older runner goes first.** While a pool has several, the conversations of an earlier
+   one wait until the newer ones are gone. A chat that moved on with its pool has its later turns on
+   the newer one, and an old copy would take their place.
+5. **A carry removes nothing.** With none left, the runner is not held, and the same look checks it
    for work no fetch brings and drains it as any other, sign-ins included.
-5. **A copy cut short changes nothing**, and the next look finishes it. After a second failure the
+6. **A copy cut short changes nothing**, and the next look finishes it. After a second failure the
    looks wait longer each time, from ten minutes to four hours.
-6. **What could not be carried holds the runner.** Devices names those chats and why: opencode's
+7. **What could not be carried holds the runner.** Devices names those chats and why: opencode's
    conversations, which only its own import reads; a runner a chat ran on, or may have, without the
-   sandbox; runners that run as different users; a profile the pool's runner does not keep;
+   sandbox, which a runner made before 0.5.0 counts as, as for its sign-ins; runners that run as different users; a profile the pool's runner does not keep;
    something different in its place; or a copy that failed. A held runner is tried again on the same
    waits, so one that an earlier purlis held goes too. **Bring back conversations** tries at once.
-7. **Remove by hand and Let it go carry first**, and ask about conversations only where some could
+8. **Remove by hand and Let it go carry first**, and ask about conversations only where some could
    not be.
 
 **Its sign-ins still go with it.** A runner held for what could not be carried keeps its sign-ins

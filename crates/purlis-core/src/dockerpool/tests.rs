@@ -4756,7 +4756,7 @@ fn a_read_that_cannot_finish_says_nothing_of_the_home() {
     let (home, bin) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     put(home.path(), A_CLAUDE_CONVERSATION, "{}\n");
     for program in [
-        "cat", "cmp", "find", "head", "ln", "mkdir", "mktemp", "rm", "sh", "wc",
+        "cat", "cksum", "cmp", "find", "head", "ln", "mkdir", "mktemp", "rm", "sh", "wc",
     ] {
         let found = ["/bin", "/usr/bin"]
             .iter()
@@ -4837,6 +4837,28 @@ fn a_transcript_that_went_on_from_its_copy_counts_as_carried_and_a_part_of_one_d
         std::fs::read_to_string(to.path().join(part)).unwrap(),
         "one\n"
     );
+}
+
+/// **Claude Code's memory of a folder holds no runner back** (#10753): chats on both runners write
+/// it, so where the two differ the old one is put beside the new, once, and neither is lost.
+#[cfg(unix)]
+#[test]
+fn a_memory_that_differs_is_put_beside_the_new_runners() {
+    let (from, to) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let memory = ".claude/projects/p/memory";
+    put(from.path(), &format!("{memory}/MEMORY.md"), "old\n");
+    put(to.path(), &format!("{memory}/MEMORY.md"), "new\n");
+
+    for _ in 0..2 {
+        assert_eq!(left_in_a_run(from.path(), Some(to.path())), []);
+
+        let mut there: Vec<String> = std::fs::read_dir(to.path().join(memory))
+            .unwrap()
+            .map(|entry| std::fs::read_to_string(entry.unwrap().path()).unwrap())
+            .collect();
+        there.sort();
+        assert_eq!(there, ["new\n", "old\n"]);
+    }
 }
 
 /// **A harness's default folder is made where the new runner has none yet** (#10753): no profile

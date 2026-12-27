@@ -279,7 +279,7 @@ pub const CARRIED_WITHIN: std::time::Duration = std::time::Duration::from_secs(1
 /// on a read that did not finish.
 pub const CONVERSATIONS: &str = r#"set -u
 umask 077
-for needed in cat cmp find head ln mkdir mktemp realpath rm wc; do
+for needed in cat cksum cmp find head ln mkdir mktemp realpath rm wc; do
   command -v "$needed" >/dev/null 2>&1 || exit 1
 done
 one=$1 mode=$2 from=$3 to=$4
@@ -346,7 +346,9 @@ echo "conversations $found $left $seen"
 /// goes only where nothing is, whole, by a link from a file `mktemp` made under a name no one knew
 /// before and held to the old one, byte for byte. One already there counts as brought back only
 /// where it is the same, or, for a transcript, which is only ever added to, where it begins with the
-/// whole of the old one: its chat was resumed there and went on (#10753). What it makes is the
+/// whole of the old one: its chat was resumed there and went on (#10753). Claude Code's memory of a
+/// folder, which chats on both runners write, is no conversation: where the two differ, the old
+/// one is put beside the new under a name of its own, so neither is lost and no runner waits for it. What it makes is the
 /// runner's user's alone.
 pub const CONVERSATION_FILES: &str = r#"set -u
 umask 077
@@ -371,10 +373,23 @@ bring() (
   if [ -e "./$name" ] || [ -L "./$name" ]; then
     [ ! -L "./$name" ] && [ -f "./$name" ] || exit 1
     cmp -s -- "$from/$rel" "./$name" && exit 0
-    case $name in *.jsonl) ;; *) exit 2 ;; esac
-    size=$(wc -c < "$from/$rel") || exit 1
-    head -c "$((size))" < "./$name" | cmp -s -- "$from/$rel" - && exit 0
-    exit 2
+    case $rel in
+      */projects/*/memory/*)
+        sum=$(cksum < "$from/$rel") || exit 1
+        name=older-runner-${sum%% *}-$name
+        if [ -e "./$name" ] || [ -L "./$name" ]; then
+          [ ! -L "./$name" ] && [ -f "./$name" ] || exit 1
+          cmp -s -- "$from/$rel" "./$name" && exit 0
+          exit 2
+        fi
+        ;;
+      *.jsonl)
+        size=$(wc -c < "$from/$rel") || exit 1
+        head -c "$((size))" < "./$name" | cmp -s -- "$from/$rel" - && exit 0
+        exit 2
+        ;;
+      *) exit 2 ;;
+    esac
   fi
   part=$(mktemp ./.purlis-brought-XXXXXXXX) || exit 1
   cat -- "$from/$rel" > "$part" && cmp -s -- "$from/$rel" "$part" && ln "$part" "./$name"
@@ -5297,6 +5312,7 @@ impl Docker {
                 format!("{container}-copy"),
                 format!("{container}-read"),
                 format!("{container}-seed"),
+                format!("{container}-carry"),
             ],
         )?;
         self.remove_home_volume_if_free(&container, &volume, &mut removed)?;
@@ -5324,6 +5340,7 @@ impl Docker {
                 format!("{container}-copy"),
                 format!("{container}-read"),
                 format!("{container}-seed"),
+                format!("{container}-carry"),
             ],
             Some(owned),
         )?;

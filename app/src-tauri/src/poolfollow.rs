@@ -503,10 +503,18 @@ pub fn let_go(
     chats_on: &dyn Fn(&ToARunner) -> Result<u32, String>,
     left_on: &dyn Fn(&ToARunner) -> Result<Vec<String>, String>,
 ) -> Result<(), String> {
-    let kept = purlis_core::runners::named(&machine.config, runner)
-        .map_err(|why| why.to_string())?
-        .filter(|kept| kept.draining)
-        .ok_or_else(|| format!("Runner {runner} is not draining on this machine, so it stays."))?;
+    let draining = || {
+        purlis_core::runners::named(&machine.config, runner)
+            .map_err(|why| why.to_string())?
+            .filter(|kept| kept.draining)
+            .ok_or_else(|| format!("Runner {runner} is not draining on this machine, so it stays."))
+    };
+    // In its turn, as a look takes it: a look may be copying from the home this removes.
+    let turn = turn_with(&machine.config, draining()?.pool(), runner);
+    let _turn = turn
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    let kept = draining()?;
     if kept.held {
         return Err(format!(
             "Runner {runner} is kept with its chats' conversations: bring them back or discard \
