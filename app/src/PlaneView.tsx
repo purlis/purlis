@@ -257,7 +257,12 @@ import { useScreenReaderMode } from "./screenReader";
 import { PersonaMarks, ReloadPersonaMarks } from "./PersonaMark";
 import { usePersonaMarks } from "./usePersonaMarks";
 import { taskChangesTitle, taskChangesView } from "./taskChanges";
-import { heldFor as blockHeldFor, type HeldBlock, useSandboxBlocks } from "./sandboxBlocks";
+import {
+  heldFor as blockHeldFor,
+  type Blocks,
+  type HeldBlock,
+  useSandboxBlocks,
+} from "./sandboxBlocks";
 import {
   CHAT_LOG_ANSWER,
   finishAsksOf,
@@ -11866,6 +11871,20 @@ export const PlaneView = memo(function PlaneView({
       [chatNames, shownElsewhere, tabWindow, tabs],
     ),
   );
+  /** What the sandboxes of the chats in no pane blocked: all the standing lines read of the
+   *  blocks, held while it says the same, so a block of a chat in a pane draws none of them. */
+  const panelessBlocks = useHeldWhileSame(
+    useMemo<Blocks>(
+      () =>
+        Object.fromEntries(
+          paneless.flatMap((session) => {
+            const blocks = sandboxBlocks[session];
+            return blocks === undefined ? [] : [[session, blocks]];
+          }),
+        ),
+      [paneless, sandboxBlocks],
+    ),
+  );
   /** The causes of the Notices each chat in no pane has standing in the Notices centre. */
   const [centred, setCentred] = useState<ReadonlyMap<number, ReadonlySet<string>>>(() => new Map());
   /** Chat `session`'s Notice `cause` came to the Notices centre, or went (`NoticeInCentre`). */
@@ -12395,7 +12414,7 @@ export const PlaneView = memo(function PlaneView({
         startNotes={startNotes}
         dismissStartNote={dismissStartNote}
         askRestart={askRestart}
-        sandboxBlocks={sandboxBlocks}
+        sandboxBlocks={panelessBlocks}
         dismissBlock={dismissBlock}
         askWithoutSandbox={restartWithoutSandbox}
         oweRestart={oweRestart}
@@ -12450,7 +12469,7 @@ export const PlaneView = memo(function PlaneView({
       startNotes,
       dismissStartNote,
       askRestart,
-      sandboxBlocks,
+      panelessBlocks,
       dismissBlock,
       restartWithoutSandbox,
       oweRestart,
