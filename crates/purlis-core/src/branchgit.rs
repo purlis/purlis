@@ -507,7 +507,9 @@ impl<'a> LineWords<'a> {
                             .unwrap_or(rest.len()),
                     ),
                 };
+                // A plain name alone: `${T:-.}` and `${!T}` give something else.
                 !name.is_empty()
+                    && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
                     && self.assigned.get(name) == Some(&true)
                     && (below.is_empty() || below.starts_with('/'))
                     && !names_a_way_back(below)

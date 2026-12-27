@@ -78,6 +78,10 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| format!("echo x | xargs yarn {}c", fill("-a b ", b))),
         ),
         (
+            "a chain of package runners that xargs appends to",
+            Box::new(|b| format!("echo x | xargs {}c", fill("npx ", b))),
+        ),
+        (
             "gits told to write a file a variable names, among many words",
             Box::new(|b| {
                 format!(

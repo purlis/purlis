@@ -286,9 +286,18 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     }
     let mut made: Vec<String> = Vec::new();
     for text in std::iter::once(line).chain(named.as_deref()) {
-        for descriptors in [Descriptors::Named, Descriptors::Numbered] {
-            // The two differ only where a `}` stands glued to a redirection's operator.
-            if descriptors == Descriptors::Numbered && !a_brace_closes_at_an_operator(text) {
+        for descriptors in [
+            Descriptors::Named,
+            Descriptors::Numbered,
+            Descriptors::OneDigit,
+        ] {
+            // Each differs from the first only where the characters show it may.
+            let differs = match descriptors {
+                Descriptors::Named => true,
+                Descriptors::Numbered => a_brace_closes_at_an_operator(text),
+                Descriptors::OneDigit => a_descriptor_may_be_a_word(text),
+            };
+            if !differs {
                 continue;
             }
             let moved = with_redirections_last(text, descriptors).ok()?;
@@ -323,17 +332,62 @@ enum Descriptors {
     Named,
     /// A number alone, as bash 3.2 and sh do: a `{name}` is a word of the command.
     Numbered,
+    /// A `{name}`, or a number of one digit with nothing between it and the operator, as zsh
+    /// reads one: any other number is a word. And none before `&>`, as bash reads it (#10768).
+    OneDigit,
+}
+
+impl Descriptors {
+    /// Whether the bare `word`, spelled `source`, glued to `operator`, is its descriptor.
+    fn holds(self, word: &str, source: &str, operator: &str) -> bool {
+        shellwrap::is_descriptor(word)
+            && match self {
+                Descriptors::Named => true,
+                Descriptors::Numbered => !word.starts_with('{'),
+                Descriptors::OneDigit => {
+                    !operator.starts_with('&') && (word.starts_with('{') || source.len() == 1)
+                }
+            }
+    }
 }
 
 /// Whether a `}` of `text` may stand glued to a redirection's operator, whatever quotes and
-/// continued lines stand between the two: read of the characters alone.
+/// continued lines stand between the two: read of the characters alone. A string in ANSI-C
+/// quotes may spell one.
 fn a_brace_closes_at_an_operator(text: &str) -> bool {
+    if text.contains("$'") {
+        return true;
+    }
     let mut after_a_brace = false;
     for c in text.chars() {
         match c {
             '<' | '>' if after_a_brace => return true,
             '"' | '\'' | '\\' | '\n' => {}
             _ => after_a_brace = c == '}',
+        }
+    }
+    false
+}
+
+/// Whether `text` may hold a descriptor [`Descriptors::OneDigit`] reads as a word: two digits
+/// before an operator, one that a quote or a continued line parts from it, or a digit or a `}`
+/// before `&>`. Read of the characters alone, as [`a_brace_closes_at_an_operator`] is.
+fn a_descriptor_may_be_a_word(text: &str) -> bool {
+    if text.contains("$'") {
+        return true;
+    }
+    let (mut digits, mut parted, mut brace) = (0, false, false);
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '<' | '>' if digits > 1 || (digits == 1 && parted) => return true,
+            '&' if chars.peek() == Some(&'>') && (digits > 0 || brace) => return true,
+            '"' | '\'' | '\\' | '\n' => parted = true,
+            c if c.is_ascii_digit() => {
+                digits += 1;
+                brace = false;
+            }
+            _ => (digits, parted, brace) = (0, false, c == '}'),
         }
     }
     false
@@ -357,8 +411,7 @@ fn redirections_of(reading: &shellseg::Reading, descriptors: Descriptors) -> Vec
         let from = if k > taken
             && reading.own_glued[k]
             && reading.own_bare[k - 1]
-            && shellwrap::is_descriptor(&own[k - 1])
-            && (descriptors == Descriptors::Named || !own[k - 1].starts_with('{'))
+            && descriptors.holds(&own[k - 1], &reading.own_source[k - 1], &own[k])
         {
             k - 1
         } else {
@@ -893,8 +946,10 @@ fn expanded_text(cmd: &str, level: usize, unsure: bool) -> Result<Option<String>
             if a_brace_may_open_as_the_line_runs(&word, unsure) {
                 let named =
                     named.get_or_insert_with(|| words_read_by_name(&reading, &redirections));
-                // Read past its quotes: a quoted dash begins a flag too.
-                if k < named.first || (named.flags && reading.own[k].starts_with('-')) {
+                // Read past its quotes: a quoted dash begins a flag too, and so may what the
+                // shell fills in where the word begins.
+                let may_be_a_flag = reading.own[k].starts_with(['-', '$', '`', '{']);
+                if k < named.first || (named.flags && may_be_a_flag) {
                     return Err(Stop);
                 }
             }
@@ -1669,14 +1724,17 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
         },
         "find" => {
             // A placed word may be the primary that runs the words after it (`-exec`). Those are
-            // read up to a bound, so that many placed words cost what the line is long; a
-            // command that names no program by then is one the gate cannot write out.
+            // read up to a bound, so that many placed words cost what the line is long. Where
+            // there are more, only a first word that is itself the program is surely read whole:
+            // one behind a wrapper is a command the gate cannot write out.
             let may_run = |k: usize| {
                 let after = &args[k + 1..];
                 let read = &after[..after.len().min(MOST_WORDS_TO_A_PROGRAM)];
                 let program = shellwrap::split_env_chdir(read).prog;
-                reads_names(&shellwrap::base_lower(&program))
-                    || (program.is_empty() && read.len() < after.len())
+                let name = shellwrap::base_lower(&program);
+                let whole = read.len() == after.len()
+                    || (program == read[0] && !shellwrap::is_wrapper(&name));
+                reads_names(&name) || !whole
             };
             let followed = |k: usize| args.get(k + 1).is_some_and(|next| next != PLACED);
             if (0..args.len()).any(|k| holds(&args[k]) && followed(k) && may_run(k)) {
@@ -1848,12 +1906,13 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
 /// Appended where no program is named yet, to an ssh, to `eval`, to another `xargs`, to a forge
 /// CLI or `purlis`, to
 /// a program that runs what it is handed ([`RUNS_WHAT_IT_IS_HANDED`]), as a shell's script, or
-/// as the arguments of a script that may run them, is [`Stop`].
-fn appended_to(words: &[String]) -> Result<Fill, Stop> {
+/// as the arguments of a script that may run them, is [`Stop`], and so is one past
+/// [`MOST_LEVELS`] runners, `level` being how many hand it on.
+fn appended_to(words: &[String], level: usize) -> Result<Fill, Stop> {
     if words.is_empty() {
         return Ok(Fill::Nothing);
     }
-    if runs_another_xargs(words) {
+    if level > MOST_LEVELS || runs_another_xargs(words) {
         return Err(Stop);
     }
     // Words appended where the program or a wrapper's option is still to come are the program
@@ -1893,7 +1952,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
         "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
         other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
         runner if PACKAGE_RUNNERS.contains(&runner) => match package_command(runner, args) {
-            Some(command) => appended_to(command),
+            Some(command) => appended_to(command, level + 1),
             None => Err(Stop),
         },
         shell if is_a_shell(shell) => {
@@ -1920,7 +1979,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
             }
             let mut fill = Fill::Nothing;
             for &from in &handed.places {
-                fill = fill.and(appended_to(&run.argv[from..])?);
+                fill = fill.and(appended_to(&run.argv[from..], level + 1)?);
             }
             Ok(fill)
         }
@@ -2055,7 +2114,7 @@ fn filled_by(
     let appended = |head: usize| {
         let before = sources[..head].join(" ");
         let after = sources.get(head + 1..).unwrap_or(&[]).join(" ");
-        appended_to(&words[..head]).map(|fill| {
+        appended_to(&words[..head], 0).map(|fill| {
             each(fill, &|filled| {
                 format!("{before} {filled} {after}").trim_end().to_owned()
             })
