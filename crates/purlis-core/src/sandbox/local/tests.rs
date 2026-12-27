@@ -267,6 +267,7 @@ fn each_new_chat_is_counted_by_how_it_started() {
             sandboxed: 3,
             opted_out: 1,
             no_backend: 1,
+            rest: Default::default(),
         }
     );
 }
@@ -277,6 +278,7 @@ fn the_rate_is_the_opt_outs_among_the_chats_a_person_could_have_sandboxed() {
         sandboxed: 19,
         opted_out: 1,
         no_backend: 0,
+        rest: Default::default(),
     };
     assert_eq!(tally.rate_percent(), Some(5));
     assert_eq!(
@@ -291,6 +293,7 @@ fn chats_on_a_machine_with_no_backend_are_said_apart_and_never_counted_as_a_choi
         sandboxed: 0,
         opted_out: 0,
         no_backend: 4,
+        rest: Default::default(),
     };
     assert_eq!(tally.rate_percent(), None);
     assert_eq!(
@@ -305,12 +308,14 @@ fn a_rate_rounds_up_so_it_never_reads_under_the_bar_when_it_is_not() {
         sandboxed: 90,
         opted_out: 10,
         no_backend: 2,
+        rest: Default::default(),
     };
     assert_eq!(tally.rate_percent(), Some(10));
     let tally = Tally {
         sandboxed: 2,
         opted_out: 1,
         no_backend: 0,
+        rest: Default::default(),
     };
     assert_eq!(tally.rate_percent(), Some(34));
     assert_eq!(
@@ -345,6 +350,7 @@ fn counting_keeps_the_offers_answer_and_answering_keeps_the_count() {
             sandboxed: 1,
             opted_out: 1,
             no_backend: 0,
+            rest: Default::default(),
         }
     );
 }
@@ -470,6 +476,7 @@ fn a_vault_allowed_for_a_persona_is_kept_here_once_and_revoked_with_its_record()
     let steward = VaultGrant {
         vault: "devops".into(),
         persona: "steward".into(),
+        rest: Default::default(),
     };
     assert_eq!(steward.target(), "devops for steward");
     assert_eq!(
@@ -479,6 +486,7 @@ fn a_vault_allowed_for_a_persona_is_kept_here_once_and_revoked_with_its_record()
             VaultGrant {
                 vault: "devops".into(),
                 persona: "reviewer".into(),
+                rest: Default::default(),
             },
         ]
     );
@@ -490,6 +498,7 @@ fn a_vault_allowed_for_a_persona_is_kept_here_once_and_revoked_with_its_record()
             level: "you".to_owned(),
             at: 7,
             chat: Some("steward 1".to_owned()),
+            rest: Default::default(),
         },
     )
     .expect("recorded");
@@ -499,6 +508,7 @@ fn a_vault_allowed_for_a_persona_is_kept_here_once_and_revoked_with_its_record()
         vec![VaultGrant {
             vault: "devops".into(),
             persona: "reviewer".into(),
+            rest: Default::default(),
         }]
     );
     assert_eq!(made(root), Vec::new(), "its record goes with it");
@@ -958,10 +968,12 @@ fn an_answer_to_what_a_project_expects_is_kept_by_what_was_shown() {
             Answered {
                 written: "/opt/run/dev.sock".to_owned(),
                 named: vec!["/Users/dev/.tool/dev.sock".to_owned()],
+                rest: Default::default(),
             },
             Answered {
                 written: "com.example.helper".to_owned(),
                 named: vec!["com.example.helper".to_owned()],
+                rest: Default::default(),
             },
         ]
     );
@@ -984,6 +996,7 @@ fn an_answer_to_what_a_project_expects_is_kept_by_what_was_shown() {
                 "/Users/dev/.tool/dev.sock".to_owned(),
                 "/Users/dev/.other/x.sock".to_owned()
             ],
+            rest: Default::default(),
         }]
     );
     // Bounded: the oldest names go first.
@@ -1012,6 +1025,7 @@ fn an_answer_to_what_a_project_expects_is_kept_by_what_was_shown() {
         [Answered {
             written: "/opt/run/old.sock".to_owned(),
             named: vec!["/opt/run/old.sock".to_owned()],
+            rest: Default::default(),
         }]
     );
 }
@@ -1046,6 +1060,7 @@ fn always_for_a_persona_s_browser_is_kept_per_persona_and_removed_whole() {
             level: "you".to_owned(),
             at: 1,
             chat: None,
+            rest: Default::default(),
         },
     )
     .expect("recorded");
@@ -1139,6 +1154,7 @@ fn a_browser_site_is_kept_apart_from_the_hosts_and_removed_whole() {
             level: "you".to_owned(),
             at: 1,
             chat: None,
+            rest: Default::default(),
         },
     )
     .expect("recorded");
@@ -1222,6 +1238,7 @@ fn the_vault_grants_read_while_a_field_beside_them_is_off_its_shape() {
         [VaultGrant {
             vault: "other".into(),
             persona: "qa".into(),
+            rest: Default::default(),
         }]
     );
 }
@@ -1264,10 +1281,12 @@ fn an_unrelated_write_keeps_the_vault_grants_beside_a_field_off_its_shape() {
             VaultGrant {
                 vault: "other".into(),
                 persona: "qa".into(),
+                rest: Default::default(),
             },
             VaultGrant {
                 vault: "forge".into(),
                 persona: "dev".into(),
+                rest: Default::default(),
             },
         ]
     );
@@ -1305,6 +1324,7 @@ fn a_field_off_its_shape_takes_every_grant_it_guards_with_it_but_the_vault_grant
         [VaultGrant {
             vault: "other".into(),
             persona: "qa".into(),
+            rest: Default::default(),
         }]
     );
 }
@@ -1325,6 +1345,7 @@ fn the_vaults_granted_here_hold_while_a_field_beside_them_is_off_its_shape() {
         [VaultGrant {
             vault: "other".into(),
             persona: "qa".into(),
+            rest: Default::default(),
         }]
     );
 }
@@ -1369,4 +1390,292 @@ fn a_read_made_half_way_through_a_keep_waits_for_it_and_reads_it_held() {
         .join()
         .expect("the read");
     assert_eq!(read, PolicyAccepted::Held(now));
+}
+
+// -------------------------------------------------------------------------------------
+// The file is written by builds of different versions (#10696)
+// -------------------------------------------------------------------------------------
+
+/// This machine's file for the project at `root`, as JSON.
+fn machine_file(root: &Path) -> serde_json::Value {
+    serde_json::from_str(&std::fs::read_to_string(path(root)).expect("the file")).expect("JSON")
+}
+
+#[test]
+fn a_write_keeps_every_field_a_newer_build_put_in_the_grants_file() {
+    let project = a_project("");
+    let root = project.path();
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(
+        &serde_json::json!({
+            "version": 1,
+            "policy_counter": 0,
+            "chats": {"sandboxed": 1, "opted_out": 0, "no_backend": 0},
+            "hosts_added": [{"host": "a.example", "at": 5, "by": "you"}],
+            "writes_mine": ["/work/was"],
+            "expects_answered": [{"written": "/run/a.sock", "named": ["/run/a.sock"]}],
+            "granted": [{"what": "vault", "target": "ops for qa", "level": "you", "at": 5}],
+            "vaults_mine": [{"vault": "ops", "persona": "qa"}],
+            "dispatch_mine_in": [{"asking": "a", "target": "e", "workspace": "alpha", "seen": 1}],
+            "dispatch_dormant": [{"asking": "a", "target": "b", "was": "b"}],
+            "dispatch_accepted_aside": [{"said": "a -> c", "was": "c"}],
+            "dispatch_known": [{"name": "b", "away": true}],
+            "dispatch_workspaces": [{"name": "alpha", "gone": 1}],
+            "dispatch_gone": [{"said": "a -> d", "why": "removed"}],
+            "persona_hosts_mine": [{
+                "persona": "qa",
+                "digest": "d1",
+                "lines": [{"tool": "gh", "digest": "d2"}],
+            }],
+            "browsers_mine": [{"persona": "qa", "open_web": true}],
+            "levels_mine": {},
+            "team_off": {"accepted": true},
+        }),
+        &[],
+    );
+    machine_file_holding(root, &newer.to_string());
+
+    count(root, Started::Sandboxed).expect("counted");
+    folders_moved(root, |folder| {
+        (folder == "/work/was").then(|| "/work/now".to_owned())
+    })
+    .expect("moved");
+
+    newer["chats"]["sandboxed"] = 2.into();
+    newer["writes_mine"][0] = "/work/now".into();
+    assert_eq!(machine_file(root), newer);
+}
+
+#[test]
+fn an_answer_put_in_place_of_another_starts_without_what_a_newer_build_wrote_on_that_one() {
+    let project = a_project("");
+    let root = project.path();
+    machine_file_holding(
+        root,
+        r#"{"later": 1,
+            "browsers_mine": [{"persona": "qa", "open_web": true, "until": 9},
+                              {"persona": "dev", "until": 9}],
+            "dispatch_mine": [{"asking": "a", "target": "b", "until": 9},
+                              {"asking": "a", "target": "c", "until": 9}],
+            "team_off": {"accepted": true, "until": 9}}"#,
+    );
+
+    keep_browser_always(root, "qa", false).expect("kept");
+    move_dispatch_mine(root, "a", "b", false, None, Some(("alpha", 1))).expect("moved");
+    answer_team_off(
+        root,
+        TeamOffAnswer {
+            accepted: false,
+            rest: Unknown::default(),
+        },
+    )
+    .expect("answered");
+
+    let now = machine_file(root);
+    assert_eq!(
+        now["browsers_mine"],
+        serde_json::json!([{"persona": "dev", "until": 9}, {"persona": "qa"}])
+    );
+    assert_eq!(
+        now["dispatch_mine"],
+        serde_json::json!([{"asking": "a", "target": "c", "until": 9}])
+    );
+    assert_eq!(
+        now["dispatch_mine_in"],
+        serde_json::json!([{"asking": "a", "target": "b", "workspace": "alpha", "seen": 1}])
+    );
+    assert_eq!(now["team_off"], serde_json::json!({"accepted": false}));
+    assert_eq!(now["later"], 1, "{now}");
+}
+
+#[test]
+fn a_grant_given_back_unchanged_keeps_what_a_newer_build_wrote_on_it() {
+    let project = a_project("");
+    let root = project.path();
+    machine_file_holding(
+        root,
+        r#"{"dispatch_dormant": [{"asking": "a", "target": "b", "was": "b", "until": 9}]}"#,
+    );
+
+    give_back_dispatch(root, "b", "", &|_| true, &|_| false).expect("given back");
+
+    assert_eq!(
+        machine_file(root)["dispatch_mine"],
+        serde_json::json!([{"asking": "a", "target": "b", "until": 9}])
+    );
+}
+
+#[test]
+fn a_grant_with_a_field_of_a_newer_build_is_still_revoked_and_never_kept_twice() {
+    let project = a_project("");
+    let root = project.path();
+    machine_file_holding(
+        root,
+        r#"{"vaults_mine": [{"vault": "ops", "persona": "qa", "until": 9}]}"#,
+    );
+
+    grant_vault(root, "ops", "qa").expect("granted");
+    assert_eq!(granted_vaults(root).len(), 1, "the same grant");
+    revoke_vault(root, "ops", "qa").expect("revoked");
+
+    assert_eq!(granted_vaults(root), []);
+}
+
+#[test]
+fn a_grants_file_with_no_version_is_the_first_and_says_so_once_written() {
+    let project = a_project("");
+    let root = project.path();
+    machine_file_holding(root, r#"{"offer": "kept-off"}"#);
+
+    count(root, Started::Sandboxed).expect("counted");
+
+    let now = machine_file(root);
+    assert_eq!(now["version"], 1, "{now}");
+    assert_eq!(now["offer"], "kept-off", "{now}");
+}
+
+/// A file at `version` with every grant that counts as it is written: a dispatch only counts
+/// sealed.
+fn a_file_of_version(version: &str) -> String {
+    format!(
+        r#"{{"version": {version},
+            "vaults_mine": [{{"vault": "ops", "persona": "qa"}}],
+            "hosts_mine": ["a.example"],
+            "writes_mine": ["/work/was"],
+            "sockets_mine": ["/run/a.sock"],
+            "services_mine": ["com.example.a"],
+            "ports_mine": [5432],
+            "listens_mine": [3000],
+            "persona_hosts_mine": [{{"persona": "qa", "digest": "d1"}}],
+            "browsers_mine": [{{"persona": "qa", "open_web": true}}],
+            "team_off": {{"accepted": true}}}}"#
+    )
+}
+
+/// Which kinds of grant are in force at `root`.
+fn in_force_of(root: &Path) -> Vec<&'static str> {
+    [
+        ("a vault", !granted_vaults(root).is_empty()),
+        ("a host", !confirmed_hosts(root).is_empty()),
+        ("a folder", !granted_writes(root).is_empty()),
+        ("a socket", !granted_sockets(root).is_empty()),
+        ("a service", !granted_services(root).is_empty()),
+        ("a port", !granted_ports(root).is_empty()),
+        ("a port to serve on", !granted_listens(root).is_empty()),
+        ("a dispatch", !granted_dispatch(root).is_empty()),
+        ("any dispatch", !granted_dispatch_any(root).is_empty()),
+        ("persona hosts", !allowed_persona_hosts(root).is_empty()),
+        ("a browser", browser_always(root, "qa").is_some()),
+        ("the sandbox off", team_off_answer(root).is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(what, is)| is.then_some(what))
+    .collect()
+}
+
+#[test]
+fn a_newer_builds_grants_file_grants_nothing_here_and_no_write_changes_it() {
+    let _home = OwnConfigHome::new();
+    let project = a_project("schema = 1\n");
+    let root = project.path();
+    machine_file_holding(root, &a_file_of_version("1"));
+    grant_dispatch(root, "a", "b").expect("granted");
+    grant_dispatch_any(root, "a").expect("granted");
+    assert_eq!(in_force_of(root).len(), 12, "each is in force at version 1");
+
+    // The very same file from here on, but for its version: in a shape this build reads, and not.
+    let mut newer = machine_file(root);
+    newer["version"] = 2.into();
+    let mut odd = newer.clone();
+    odd["hosts_seen"] = 5.into();
+    for newer in [newer.to_string(), odd.to_string()] {
+        machine_file_holding(root, &newer);
+
+        assert_eq!(in_force_of(root), [""; 0]);
+        assert!(try_granted_vaults(root).is_err(), "not known, never none");
+        assert_eq!(policy_accepted_record(root), PolicyAccepted::Broken);
+        assert!(answers_unread(root), "the window says so");
+
+        for (what, refused) in [
+            ("a revoke", revoke_vault(root, "ops", "qa")),
+            ("a grant", grant_vault(root, "ops", "dev")),
+            ("a count", count(root, Started::Sandboxed)),
+            ("what is asked before an audit", takes_answers(root)),
+        ] {
+            let refused = refused.expect_err(what).to_string();
+            assert!(refused.contains("a newer purlis"), "{what}: {refused}");
+        }
+        folders_moved(root, |_| Some("/work/now".to_owned())).expect("nothing to move");
+        assert_eq!(
+            std::fs::read_to_string(path(root)).expect("the file"),
+            newer
+        );
+        assert_eq!(all_set_aside(&path(root)).expect("the folder"), []);
+    }
+}
+
+#[test]
+fn a_grants_file_whose_version_is_no_whole_number_does_not_read() {
+    for version in ["null", r#""1""#, "1.0", "-1"] {
+        let project = a_project("");
+        let root = project.path();
+        machine_file_holding(root, &a_file_of_version(version));
+
+        assert_eq!(in_force_of(root), [""; 0], "{version}");
+        assert!(try_granted_vaults(root).is_err(), "{version}");
+        assert!(answers_unread(root), "{version}");
+
+        // Set aside at the next write, as any file that does not read, its vault grant with it.
+        count(root, Started::Sandboxed).expect("counted");
+        assert_eq!(all_set_aside(&path(root)).expect("the folder").len(), 1);
+        assert_eq!(in_force_of(root), [""; 0], "{version}");
+    }
+}
+
+#[test]
+fn an_acceptance_a_newer_builds_file_refuses_leaves_the_keyring_as_that_build_kept_it() {
+    let _home = OwnConfigHome::new();
+    let project = a_project("schema = 1\n");
+    let root = project.path();
+    let accepted = std::collections::BTreeMap::from([("template".to_owned(), "watch".to_owned())]);
+    accept_policy(root, accepted.clone()).expect("accepted");
+    let whole = std::fs::read_to_string(path(root)).expect("the file");
+    let mut newer = machine_file(root);
+    newer["version"] = 2.into();
+    // The newer build writes the file once this one's keep has begun, before it has the lock.
+    let at = root.to_owned();
+    run_just_before_for_this_test(Keep::Lock, move || {
+        machine_file_holding(&at, &newer.to_string());
+    });
+
+    let looser = std::collections::BTreeMap::from([("template".to_owned(), "hold".to_owned())]);
+    let refused = accept_policy(root, looser).expect_err("nothing is accepted");
+
+    assert!(refused.to_string().contains("a newer purlis"), "{refused}");
+    machine_file_holding(root, &whole);
+    assert_eq!(
+        policy_accepted_record(root),
+        PolicyAccepted::Held(accepted),
+        "the build that reads its file finds the anchor it kept"
+    );
+}
+
+#[test]
+fn a_grant_set_aside_again_puts_what_a_newer_build_wrote_on_the_one_already_aside() {
+    let mut aside = vec![Dormant {
+        asking: "a".to_owned(),
+        target: "b".to_owned(),
+        any: false,
+        was: "b".to_owned(),
+        rest: Unknown::default(),
+    }];
+    let again: Dormant =
+        serde_json::from_str(r#"{"asking": "a", "target": "b", "was": "b", "until": 9}"#)
+            .expect("a grant");
+
+    once_in(&mut aside, |one| &mut one.rest, again);
+
+    assert_eq!(
+        serde_json::to_value(&aside).expect("JSON"),
+        serde_json::json!([{"asking": "a", "target": "b", "was": "b", "until": 9}])
+    );
 }

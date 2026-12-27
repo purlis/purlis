@@ -56,6 +56,7 @@
 //! between two picks (no `patch`, `stopped-sha` or `message`: it did not stop for a person), and
 //! left for a minute or more.
 
+use crate::unknownkeys::Unknown;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -102,6 +103,9 @@ struct Marker {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     result: Option<String>,
     pid: u32,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 impl Marker {
@@ -142,6 +146,8 @@ struct Stop {
     marked: bool,
     /// Where a recovery cut off before this one pointed the branch, if it got that far.
     result: Option<String>,
+    /// The marker's keys of a newer build, written back with it ([`Unknown`]).
+    rest: Unknown,
 }
 
 /// What [`recover`] came to.
@@ -271,6 +277,7 @@ fn stop_of(root: &Path) -> Option<Stop> {
         merge,
         marked: true,
         result: marker.result.as_deref().and_then(named),
+        rest: marker.rest,
     })
 }
 
@@ -369,6 +376,7 @@ fn pre_marker_stop(root: &Path, dir: &Path, stop_head: String) -> Option<Stop> {
         merge: false,
         marked: false,
         result: None,
+        rest: Unknown::default(),
     })
 }
 
@@ -510,6 +518,7 @@ fn recovered(
         stop_head: Some(stop.stop_head.clone()),
         result: Some(result.clone()),
         pid: std::process::id(),
+        rest: stop.rest.clone(),
     }
     .write(git_dir)
     .ok_or("the marker could not be written")?;

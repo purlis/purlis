@@ -722,6 +722,7 @@ fn a_record_that_still_owes_its_report_is_kept_thirty_days_from_when_it_became_o
                 outcome: crate::dispatchrecord::Outcome::Done,
                 text: "Done.".to_owned(),
                 changed: crate::dispatchrecord::Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         },

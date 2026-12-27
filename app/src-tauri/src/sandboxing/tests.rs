@@ -1072,6 +1072,7 @@ fn a_vault_you_allowed_a_persona_is_listed_and_revoke_takes_it_out_audited_once(
             level: "you".to_owned(),
             at: 42,
             chat: Some("steward 1".to_owned()),
+            rest: Default::default(),
         },
     )
     .expect("recorded");
@@ -1111,12 +1112,11 @@ fn a_vault_you_allowed_a_persona_is_listed_and_revoke_takes_it_out_audited_once(
         from_a_block.contains("ask its refusal raises"),
         "{from_a_block}"
     );
-    // Not audited, not revoked.
-    assert!(revoke(root, &chats, &listed[0].id, &no_audit()).is_err());
-    assert_eq!(
-        grants_of(root, &chats, &crate::chatbrowsers::ChatBrowsers::default()).len(),
-        1
-    );
+    // A revoke the audit does not take has still happened, and says so.
+    let unaudited = revoke(root, &chats, &listed[0].id, &no_audit()).expect_err("not audited");
+    assert!(unaudited.contains("could not audit it"), "{unaudited}");
+    assert!(sandbox::local::granted_vaults(root).is_empty());
+    sandbox::local::grant_vault(root, "devops", "steward").expect("granted again");
 
     let heard = std::sync::Mutex::new(Vec::new());
     let audit = |number: Option<u32>, audited: &sandbox::grant::Audited<'_>| {
@@ -1143,6 +1143,49 @@ fn a_vault_you_allowed_a_persona_is_listed_and_revoke_takes_it_out_audited_once(
             "devops for steward".to_owned()
         )],
         "one audit, for the one revoke that happened"
+    );
+}
+
+#[test]
+fn a_vault_grant_that_could_not_be_removed_is_never_audited_as_revoked() {
+    let project = tempfile::tempdir().expect("a project");
+    let root = project.path();
+    let chats = crate::chats::Chats::new();
+    sandbox::local::grant_vault(root, "devops", "steward").expect("granted");
+    let id = "you\u{1f}vault\u{1f}devops\u{1f}steward";
+    let heard = std::sync::Mutex::new(0);
+    let audit = |_: Option<u32>, _: &sandbox::grant::Audited<'_>| {
+        *heard.lock().unwrap() += 1;
+        Ok(())
+    };
+    let file = sandbox::local::path(root);
+    let kept = std::fs::read_to_string(&file).expect("the file");
+
+    // The file reads, and takes no write.
+    let open = std::fs::metadata(&file).expect("the file").permissions();
+    let mut shut = open.clone();
+    shut.set_readonly(true);
+    std::fs::set_permissions(&file, shut).expect("read-only");
+    let refused = revoke(root, &chats, id, &audit).expect_err("not written");
+    std::fs::set_permissions(&file, open).expect("writable again");
+    assert!(refused.contains("could not remove"), "{refused}");
+    assert_eq!(sandbox::local::granted_vaults(root).len(), 1);
+    assert_eq!(
+        *heard.lock().unwrap(),
+        0,
+        "it stands, so nothing is audited"
+    );
+
+    // A newer build's file grants nothing here, so there is nothing to revoke from it.
+    let mut newer: serde_json::Value = serde_json::from_str(&kept).expect("JSON");
+    newer["version"] = 2.into();
+    std::fs::write(&file, newer.to_string()).expect("the file");
+    assert!(sandbox::local::granted_vaults(root).is_empty());
+    revoke(root, &chats, id, &audit).expect_err("not there");
+    assert_eq!(*heard.lock().unwrap(), 0);
+    assert_eq!(
+        std::fs::read_to_string(&file).expect("the file"),
+        newer.to_string()
     );
 }
 
@@ -1464,6 +1507,7 @@ fn a_folder_you_were_granted_is_listed_and_revoke_takes_it_out_audited_once() {
             level: "you".to_owned(),
             at: 42,
             chat: None,
+            rest: Default::default(),
         },
     )
     .expect("recorded");

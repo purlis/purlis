@@ -184,12 +184,17 @@ impl crate::planes::Held {
     /// **Audit, then record** (#1681), for this project: each Allow and removal is audited in
     /// its event log first, then written to `record` with the chat it came from; a record that
     /// cannot be written changes nothing. What every command that grants or takes back answers
-    /// its audit with.
+    /// its audit with. **An Allow this machine cannot keep is refused before it is audited**
+    /// ([`purlis_core::sandbox::local::takes_answers`]), so the audit never says it was given.
     pub(crate) fn audit_then_record<'a>(
         &'a self,
         record: Option<&'a Record>,
     ) -> impl Fn(Option<u32>, &grant::Audited<'_>) -> Result<(), String> + 'a {
         move |number, audited| {
+            if audited.granted && audited.level == grant::Level::You {
+                purlis_core::sandbox::local::takes_answers(self.root())
+                    .map_err(|why| format!("purlis allowed nothing: {why}."))?;
+            }
             self.hooks().record_grant(self.root(), number, audited)?;
             keep_audited(record, self.root(), self.chats(), number, audited);
             Ok(())

@@ -132,6 +132,7 @@ fn a_draining_runner_with_no_chat_left_stays_until_its_work_is_fetched() {
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first".to_owned()),
+                rest: Default::default(),
             },
         );
         store.leave_chat_on_pool(plane, 7);
@@ -270,6 +271,7 @@ fn the_pools_group_names_the_project_a_draining_runner_waits_on_until_its_fetch_
                     pool: "first".to_owned(),
                     workspace: "ide".to_owned(),
                     runner: Some("first".to_owned()),
+                    rest: Default::default(),
                 },
             );
             store.leave_chat_on_pool(at, number);
@@ -327,6 +329,7 @@ fn a_chat_on_the_pools_next_runner_does_not_hold_a_draining_one_back() {
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first-fedcba98".to_owned()),
+                rest: Default::default(),
             },
         );
     })
@@ -348,6 +351,7 @@ fn work_owed_into(machine: &Machine, plane: &std::path::Path) {
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first".to_owned()),
+                rest: Default::default(),
             },
         );
         store.leave_chat_on_pool(plane, 7);
@@ -441,6 +445,7 @@ fn a_chat_of_unknown_runner_holds_a_draining_runner_only_while_one_runs_there() 
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     })
@@ -479,6 +484,7 @@ fn a_draining_runner_too_old_to_list_stays_for_a_chat_whose_record_names_no_runn
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     })
@@ -1680,6 +1686,7 @@ fn a_kept_runner_whose_work_is_still_to_be_fetched_is_not_let_go() {
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first".to_owned()),
+                rest: Default::default(),
             },
         );
         store.leave_chat_on_pool(plane, 7);

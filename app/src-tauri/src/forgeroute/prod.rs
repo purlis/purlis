@@ -553,39 +553,19 @@ impl Recorded for ConfirmedRecorded {
         )
     }
 
-    fn running_tasks_tip(
+    fn standing(
         &self,
         project: &Path,
         chat: &str,
-        host: &str,
-        repo_id: u64,
-        branch: &str,
-    ) -> Option<String> {
-        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok()?;
-        purlis_core::forge::createdbranches::running_tasks_tip(
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::Standing {
+        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok();
+        purlis_core::forge::createdbranches::merge_standing(
             &self.config_root,
-            &project_id,
+            project_id.as_deref(),
             chat,
-            host,
-            repo_id,
-            branch,
-            &|owner| purlis_core::dispatchrecord::lineage_merges(project, chat, owner, branch),
-        )
-    }
-
-    fn why_not_owned(
-        &self,
-        host: &str,
-        repo_id: u64,
-        branch: &str,
-        head: &str,
-    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
-        purlis_core::forge::createdbranches::why_not_owned(
-            &self.config_root,
-            host,
-            repo_id,
-            branch,
             head,
+            &|owner| purlis_core::dispatchrecord::task_on(project, chat, owner, head.branch),
         )
     }
 
@@ -1083,7 +1063,9 @@ mod tests {
         use purlis_core::dispatchrecord::{
             self, Asker, ChatRef, Ending, Mode, Opening, Place, Worker, Worktree,
         };
-        use purlis_core::forge::createdbranches::{self, NotOwned, Via};
+        use purlis_core::forge::createdbranches::{
+            self, HeadToMerge, NotOwned, OwnedTip, Standing, Via,
+        };
 
         let config = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
@@ -1121,7 +1103,9 @@ mod tests {
                         there_before: false,
                         removed: None,
                         kept: Vec::new(),
+                        rest: Default::default(),
                     }),
+                    rest: Default::default(),
                 },
                 brief: "do it".into(),
                 report_owed: true,
@@ -1145,25 +1129,52 @@ mod tests {
                 .map(|owned| owned.tip)
         };
 
-        let why = |branch: &str, head: &str| {
-            recorded.why_not_owned("github.com", 7, branch, &head.repeat(40))
+        // What a merge alone may read of the head `branch` at `sha` * 40 (#9745, #10639).
+        let stands = |chat: &str, branch: &str, sha: &str| {
+            let head = HeadToMerge {
+                host: "github.com",
+                repo_id: 7,
+                branch,
+                sha: &sha.repeat(40),
+                request: None,
+                base_ref: None,
+            };
+            recorded.standing(&project, chat, &head)
         };
-        // What a merge alone may read of a running task (#9745).
-        let merges = |chat: &str, branch: &str| {
-            recorded.running_tasks_tip(&project, chat, "github.com", 7, branch)
+        let not = |why| Standing::Not(Some(why));
+        let own = || {
+            Standing::Own(OwnedTip {
+                tip: "1".repeat(40),
+                fast_forward_only: false,
+            })
         };
 
         // A running child: nothing to push, and the parent alone may merge the branch cut for it.
         assert_eq!(tip("parent", "task/work"), None);
-        assert_eq!(merges("parent", "task/work"), Some("1".repeat(40)));
-        assert_eq!(merges("parent", "task/other"), None);
-        assert_eq!(merges("stranger", "task/work"), None);
-        assert_eq!(merges("child", "task/work"), None);
-        assert_eq!(why("task/work", "1"), Some(NotOwned::DoesNotCount));
-        assert_eq!(why("task/work", "2"), Some(NotOwned::MovedSince));
-        assert_eq!(why("task/none", "1"), Some(NotOwned::Nobody));
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            Standing::RunningTask("1".repeat(40))
+        );
+        assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
+        for (chat, branch) in [("parent", "task/other"), ("stranger", "task/work")] {
+            assert_eq!(
+                stands(chat, branch, "1"),
+                not(NotOwned::DoesNotCount),
+                "{chat} {branch}"
+            );
+            assert_eq!(
+                stands(chat, branch, "2"),
+                not(NotOwned::MovedSince),
+                "{chat} {branch}"
+            );
+        }
+        assert_eq!(stands("parent", "task/none", "1"), not(NotOwned::Nobody));
         assert!(dispatchrecord::close(&project, &task.id, Ending::default(), now).unwrap());
-        assert_eq!(merges("parent", "task/work"), None, "`own_tip` answers now");
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            own(),
+            "its ended task's"
+        );
         // Ended: the parent follows up the branch purlis cut, and no other the child made.
         assert_eq!(tip("parent", "task/work"), Some("1".repeat(40)));
         assert_eq!(tip("parent", "task/other"), None);
@@ -1186,6 +1197,10 @@ mod tests {
         )
         .unwrap();
         assert_eq!(tip("parent", "task/work"), None);
+        assert_eq!(
+            stands("parent", "task/work", "1"),
+            not(NotOwned::DoesNotCount)
+        );
     }
 
     /// A task waiting on its request keeps its branch: its own next push stands, its asking chat
@@ -1195,6 +1210,7 @@ mod tests {
         use purlis_core::dispatchrecord::waiting_fixture::{
             ASKER, BRANCH, TASK, waiting_task_fixture,
         };
+        use purlis_core::forge::createdbranches::{HeadToMerge, Standing};
         let config = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let project = std::fs::canonicalize(dir.path()).unwrap();
@@ -1220,10 +1236,19 @@ mod tests {
         };
         assert_eq!(may_push_from(TASK), Some(pushed.clone()));
         assert_eq!(may_push_from(ASKER), None);
-        assert_eq!(
-            recorded.running_tasks_tip(&project, ASKER, "github.com", 7, BRANCH),
-            Some(pushed)
-        );
+        let head = HeadToMerge {
+            host: "github.com",
+            repo_id: 7,
+            branch: BRANCH,
+            sha: &pushed,
+            request: None,
+            base_ref: None,
+        };
+        let running_tasks_tip = match recorded.standing(&project, ASKER, &head) {
+            Standing::RunningTask(tip) => Some(tip),
+            Standing::Own(_) | Standing::Not(_) => None,
+        };
+        assert_eq!(running_tasks_tip, Some(pushed));
     }
 
     /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4

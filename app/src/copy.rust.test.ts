@@ -457,6 +457,8 @@ const NOT_FOLLOWED: Readonly<Record<string, string>> = {
   "app/src-tauri/src/dispatchaway.rs: with":
     "a parameter: the closure `reading` and `grounded` run over the ground they read",
   "app/src-tauri/src/dispatchaway.rs: Shown::default": "a derived Default: it writes no words",
+  "app/src-tauri/src/handoff.rs: purlis_core::unknownkeys::Unknown::default":
+    "a derived Default, of the fields a newer build wrote: it writes no words",
   "app/src-tauri/src/skillgrade/batch.rs: with":
     "a parameter: the closure `batches` runs over the batches held; it writes no words",
   "app/src-tauri/src/curation.rs: StartRefused::from":

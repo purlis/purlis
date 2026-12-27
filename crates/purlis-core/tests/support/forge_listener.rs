@@ -496,28 +496,23 @@ impl World {
                     },
                 )
             }));
-            let (tasks, tasks_dispatches) = (config.clone(), dispatches.clone());
-            proxy =
-                proxy.with_running_task_tips(std::sync::Arc::new(move |host, repo_id, branch| {
-                    purlis_core::forge::createdbranches::running_tasks_tip(
-                        &tasks,
-                        PROJECT_ID,
-                        "chat-listener",
-                        host,
-                        repo_id,
-                        branch,
-                        &|owner| {
-                            tasks_dispatches.as_ref().is_some_and(|project| {
-                                purlis_core::dispatchrecord::lineage_merges(
-                                    project,
-                                    "chat-listener",
-                                    owner,
-                                    branch,
-                                )
-                            })
-                        },
-                    )
-                }));
+            let (stands, stands_dispatches) = (config.clone(), dispatches.clone());
+            proxy = proxy.with_standing(std::sync::Arc::new(move |head| {
+                purlis_core::forge::createdbranches::merge_standing(
+                    &stands,
+                    Some(PROJECT_ID),
+                    "chat-listener",
+                    head,
+                    &|owner| {
+                        purlis_core::dispatchrecord::task_on(
+                            stands_dispatches.as_ref()?,
+                            "chat-listener",
+                            owner,
+                            head.branch,
+                        )
+                    },
+                )
+            }));
             let tips = config.clone();
             proxy = proxy.with_tips(std::sync::Arc::new(move |host, repo_id, branch| {
                 purlis_core::forge::createdbranches::owned_tip_for(

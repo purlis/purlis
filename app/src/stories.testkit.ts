@@ -508,12 +508,34 @@ export async function untilFocusInSight(step: string): Promise<void> {
  * For a story that pictures what sits under its pane's fold.
  */
 export function scrollIntoItsPane(element: Element): void {
-  let pane = element.parentElement;
-  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
-  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  const pane = paneOf(element);
   // A pane with nothing under its fold stays as it is: the browser holds `scrollTop` at 0.
   const [box, room] = [element.getBoundingClientRect(), pane.getBoundingClientRect()];
   pane.scrollTop += box.top - room.top - (room.height - box.height) / 2;
+}
+
+/**
+ * **The pane `element` scrolls in, at its end** (`step` names where in the story), and still there
+ * a frame later. For a story whose walk by Tab leaves a pane where the route left it (#8468): the
+ * end is one place whatever scrolled it before. Throws, saying where the pane is, when something
+ * scrolls it away.
+ */
+export async function scrolledToItsEnd(element: Element, step: string): Promise<void> {
+  const pane = paneOf(element);
+  // A scroll asked for as the keyboard moved runs first, so it is not left to run after.
+  await nextFrame();
+  pane.scrollTop = pane.scrollHeight;
+  await nextFrame();
+  const left = pane.scrollHeight - pane.clientHeight - pane.scrollTop;
+  if (left > 1) throw new Error(`${step}: scrolled away from its end, by ${Math.round(left)} px`);
+}
+
+/** The nearest ancestor of `element` that scrolls. */
+function paneOf(element: Element): Element {
+  let pane = element.parentElement;
+  while (pane !== null && !scrolls(pane)) pane = pane.parentElement;
+  if (pane === null) throw new Error(`${describe(element)} is in no pane that scrolls`);
+  return pane;
 }
 
 /** Whether `element` is a pane its content scrolls up and down in, overflowing now or not. */

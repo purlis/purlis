@@ -112,6 +112,7 @@ fn a_rewrite_never_seals_what_it_did_not_verify() {
         text: "steward -> devops".to_owned(),
         generation: set.generation,
         mac: "00".repeat(32),
+        rest: Default::default(),
     });
     set.live.push("00".repeat(32));
     // A later write of the app's, for another answer.

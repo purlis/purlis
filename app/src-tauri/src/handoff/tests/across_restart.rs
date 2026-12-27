@@ -20,6 +20,9 @@ mod tasks;
 /// The asks to let a chat push a branch, across a restart (#10507).
 mod push_asks;
 
+/// The lineage root a Resume and a Reopen carry (#10640).
+mod lineage_roots;
+
 const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
     columns: 80,
     rows: 24,
@@ -293,6 +296,7 @@ fn a_turn_s_roster_names_a_task_only_its_dispatch_record_knows_and_drops_it_once
                 workspace: Some("alpha".to_owned()),
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: dispatchrecord::Worker {
@@ -305,6 +309,7 @@ fn a_turn_s_roster_names_a_task_only_its_dispatch_record_knows_and_drops_it_once
                 harness: Some("claude".to_owned()),
                 profile: Some("work".to_owned()),
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("forms".to_owned()),
             place: dispatchrecord::Place::default(),
@@ -2449,6 +2454,7 @@ fn chat_recorded_on_a_runner(config: &Path, root: &Path, chat: u32, runners: &[&
                 pool: "first".to_owned(),
                 workspace: "alpha".to_owned(),
                 runner: Some("first-old".to_owned()),
+                rest: Default::default(),
             },
         );
     })

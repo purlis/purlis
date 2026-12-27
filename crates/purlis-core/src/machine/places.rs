@@ -10,6 +10,7 @@
 //! logical pixels, at most [`MOST_PLACES`], left out while there is none. A row that is not one
 //! is dropped, and the window opens where a new window opens.
 
+use crate::unknownkeys::Unknown;
 use std::path::{Path, PathBuf};
 
 use super::Store;
@@ -32,6 +33,8 @@ pub struct Place {
     pub y: i32,
     pub width: u32,
     pub height: u32,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl Store {
@@ -44,12 +47,17 @@ impl Store {
 
     /// Keeps `place`, in place of the one kept for the same window, newest last and at most
     /// [`MOST_PLACES`]. A place for the project window is not one, and is not kept.
-    pub fn keep_place(&mut self, place: Place) {
+    pub fn keep_place(&mut self, mut place: Place) {
         if place.window == 0 {
             return;
         }
-        self.places
-            .retain(|kept| !(kept.plane == place.plane && kept.window == place.window));
+        self.places.retain_mut(|kept| {
+            let same = kept.plane == place.plane && kept.window == place.window;
+            if same {
+                place.rest.take_in(std::mem::take(&mut kept.rest));
+            }
+            !same
+        });
         self.places.push(place);
         let over = self.places.len().saturating_sub(MOST_PLACES);
         self.places.drain(..over);
@@ -82,6 +90,7 @@ fn place_of(raw: &serde_json::Value) -> Option<Place> {
         y: i32::try_from(whole("y")?).ok()?,
         width,
         height,
+        rest: Unknown::of(raw, &["plane", "window", "x", "y", "width", "height"]),
     })
 }
 
@@ -94,6 +103,9 @@ pub(super) struct PlaceOnDisk {
     y: i32,
     width: u32,
     height: u32,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 impl PlaceOnDisk {
@@ -107,6 +119,7 @@ impl PlaceOnDisk {
             y: place.y,
             width: place.width,
             height: place.height,
+            rest: place.rest.clone(),
         })
     }
 }
@@ -124,6 +137,7 @@ mod tests {
             y: 40,
             width: 900,
             height: 600,
+            rest: Default::default(),
         }
     }
 
