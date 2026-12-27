@@ -947,7 +947,13 @@ pub fn lineage_counting(
             })
     };
     // Or awake again while it waits on its request (#10646).
-    let at_work = &owes_work;
+    let at_work = |number: u32| {
+        owes_work(number)
+            || working(number)
+                && record(number)
+                    .and_then(|chat| chat.from.as_ref())
+                    .is_some_and(|from| from.report.request().is_some())
+    };
     let counted = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     // A task some chat dispatched that still owes it work. A handoff's work is not the asking
     // chat's to wait on.
@@ -1021,8 +1027,44 @@ pub fn no_room_to_wake(
     default: Option<&str>,
     working: &dyn Fn(u32) -> bool,
 ) -> Option<crate::dispatchlimits::Refused> {
-    let _ = (root, task, open, default, working);
-    None
+    let its = record(task, open)?;
+    let asker = its.from.as_ref()?.chat;
+    let by = record(asker, open).unwrap_or(its);
+    let pair = pair_of(by, None, default);
+    let workspace = by
+        .cwd
+        .as_deref()
+        .and_then(|cwd| crate::active::workspace_of_tree(root, cwd));
+    let limits =
+        crate::dispatchlimits::of(root, workspace.as_deref(), pair.asking.as_deref(), None);
+    // The others: one going to sleep as it is told is not its own reason to wait.
+    let working = &|number: u32| number != task && working(number);
+    let counts = Lineage {
+        running: lineage_of(asker, open, default, working, &pair).running,
+        // Counted from the task, which names its lineage's root whether or not its asking chat
+        // is still open.
+        lineage: lineage_of(task, open, default, working, &pair).lineage,
+        ..Lineage::default()
+    };
+    let reached = crate::dispatchlimits::no_room_to_wake(&limits, &counts)?;
+    if crate::dispatchlimits::no_room_to_wake(&limits.lifted(), &counts).is_some() {
+        return Some(reached);
+    }
+    let rule = format!(
+        "{}{}",
+        crate::enforcement::RULE_DISPATCH_LIMIT,
+        reached.counted()?.word()
+    );
+    let family = crate::enforcement::Family::Limits;
+    crate::enforcement::judged(
+        root,
+        by.identity.id.as_deref(),
+        family,
+        crate::enforcement::mode(root, family),
+        &rule,
+        None,
+        reached,
+    )
 }
 
 /// How many dispatches a chain of personas above a chat stands for: one each.

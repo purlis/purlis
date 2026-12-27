@@ -1281,8 +1281,16 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
 /// What a tell to sleeping task `to`, called `name`, says where a task limit leaves no room to
 /// wake it (#10646), for `why`.
 fn waits_for_room(to: u32, name: &str, instruction: Option<u32>, why: &str) -> String {
-    let _ = (to, name, instruction, why);
-    String::new()
+    let number = instruction
+        .map(|number| format!(" {}", acknowledged_by(number)))
+        .unwrap_or_default();
+    format!(
+        "{SAYS} follow-up queued for '{}' (chat {to}), quoted as data from this chat. The task \
+         sleeps while it waits on its request, and a task limit leaves no room to wake it: {why}. \
+         purlis sends it, in order, once there is room, and tells this chat when it goes out. Do \
+         not send it again.{number}",
+        purlis_core::personas::one_line(name)
+    )
 }
 
 /// What a tell to chat `to` says it became of it, from the app's answer.

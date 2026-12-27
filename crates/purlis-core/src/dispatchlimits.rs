@@ -957,8 +957,16 @@ impl Limits {
 /// how many tasks its asking chat has running, then how many running chats its lineage holds. A
 /// wake is no dispatch, so it is held to no other limit.
 pub fn no_room_to_wake(limits: &Limits, lineage: &Lineage) -> Option<Refused> {
-    let _ = (limits, lineage);
-    None
+    if lineage.running >= limits.running {
+        return Some(Refused::TooManyRunning {
+            limit: limits.running,
+            running: lineage.running,
+        });
+    }
+    (lineage.lineage >= limits.lineage).then_some(Refused::LineageFull {
+        limit: limits.lineage,
+        lineage: lineage.lineage,
+    })
 }
 
 /// **Whether a dispatch may start**, by `limits` and the asking chat's `lineage` as it stands.

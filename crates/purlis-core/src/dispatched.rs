@@ -1481,7 +1481,10 @@ pub fn nudge(landed: &[Landed]) -> String {
         Landed::StoppedWaiting(chat) => Some(*chat),
         _ => None,
     });
-    let went_out: Vec<String> = Vec::new();
+    let went_out = chats(|one| match one {
+        Landed::WentOut(chat) => Some(*chat),
+        _ => None,
+    });
     // A task asked for its report (#1981): said after anything attached, in a sentence of its
     // own, since nothing is attached for it.
     let report_owed = landed.contains(&Landed::ReportOwed).then_some(REPORT_OWED);

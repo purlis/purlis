@@ -164,8 +164,14 @@ fn a_waiting_task_is_woken_by_the_chat_that_asked_and_by_one_two_steps_above_it(
         let said = tells(&held, if steps == 1 { asker } else { top }, task);
 
         assert!(was_sent(&said), "{steps} steps up: {said:?}");
-        assert!(held.hibernated().woken_as(task).is_some());
+        let woken = held.hibernated().woken_as(task).expect("it is awake");
         assert_eq!(wake_runs(&logs), 1);
+        // Its dispatch record says who sent it, where that is not the chat that asked.
+        let me = crate::dispatches::chat_ref(&held, woken).expect("its chat");
+        let record = dispatchrecord::latest_for(held.root(), &me).expect("its record");
+        let text = &record.talk.last().expect("what it was told").text;
+        assert_eq!(text.contains("a chat above"), steps == 2, "{text}");
+        assert!(text.contains("The build is red."), "{text}");
     }
 }
 
