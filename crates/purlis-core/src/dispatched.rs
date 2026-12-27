@@ -651,6 +651,27 @@ impl Seen {
     }
 }
 
+/// What is left in a chat's prompt, as far as the person's keys could be followed. **The line for
+/// a phone's message is typed only where that is [`Self::Nothing`]** (ADR 0139 as amended
+/// 2026-12-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InPrompt {
+    /// Nothing: no key went there since its program started, or what they typed they took back,
+    /// or sent and the turn that line began has begun since.
+    Nothing,
+    /// Words not sent.
+    Words,
+    /// Text purlis typed there for the person to send.
+    PutThere,
+    /// A key could not be followed, so it may have changed what the prompt shows; or a line was
+    /// sent and no turn known to be its own has begun since: a command may change what the prompt
+    /// shows.
+    NotKnown,
+    /// Not known, as the keys were not followed from the chat's start: a relaunched window
+    /// reattached to it, and no line was sent there since.
+    NotSeen,
+}
+
 /// Where a task stands, as its asking chat is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum State {
@@ -1717,6 +1738,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        self.sent.remove(&chat);
         for told in self.landed.values_mut() {
             told.retain(|one| match one {
                 Landed::Report(of) | Landed::Ended(of) => *of != chat || waits,
@@ -2875,7 +2897,32 @@ impl Ledger {
     /// the person's has gone to its pane since its last report. Taken, so one batch is one
     /// line.
     pub fn nudge_step(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
-        if !seen.takes_a_line() || self.keyed.contains(&chat) {
+        if self.keyed.contains(&chat) {
+            return Vec::new();
+        }
+        self.nudged(chat, seen)
+    }
+
+    /// [`Self::nudge_step`], where chat `chat`'s prompt holds `prompt`: a message from a phone goes
+    /// by what is known to be there, whatever turn has begun or ended since, and anything else by
+    /// whether the person sent keys. [`Self::keyed`] is only read, for all else that asks it.
+    pub fn nudge_step_at(&mut self, chat: u32, seen: Seen, prompt: InPrompt) -> Vec<Landed> {
+        let for_a_phone = self
+            .landed
+            .get(&chat)
+            .is_some_and(|told| told.contains(&Landed::FromAPhone));
+        if !for_a_phone {
+            return self.nudge_step(chat, seen);
+        }
+        if prompt != InPrompt::Nothing {
+            return Vec::new();
+        }
+        self.nudged(chat, seen)
+    }
+
+    /// What was left for chat `chat`'s next turn, taken where it takes a line.
+    fn nudged(&mut self, chat: u32, seen: Seen) -> Vec<Landed> {
+        if !seen.takes_a_line() {
             return Vec::new();
         }
         let landed = self.landed.remove(&chat).unwrap_or_default();
