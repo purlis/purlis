@@ -58,7 +58,7 @@ describe("a pool's older runners (#10184)", () => {
       "Running",
       "Goes once nothing on it is left to bring back",
     ],
-    ["stopped", { state: "stopped" }, "Stopped", "purlis has not checked it yet"],
+    ["stopped", { state: "stopped" }, "Stopped", "Waits for purlis to check it"],
     ["held", { state: "held" }, "Held", "Holds its chats' conversations"],
     [
       "unchecked",
@@ -137,6 +137,12 @@ describe("a pool's older runners (#10184)", () => {
     await press("Discard conversations", again);
     await waitFor(() => expect(asked).toHaveLength(2));
     expect(asked[1]).toMatchObject({ runner: "builds-old", discarding: true });
+  });
+
+  it("says that one holds work purlis can't bring back, not that it goes by itself", () => {
+    draw(older("builds-old", { state: "draining", chats: 0 }, ["a stash in alpha"]));
+    expect(screen.getByText("Holds work purlis can't bring back")).toBeInTheDocument();
+    expect(screen.queryByText(/^Goes once/)).toBeNull();
   });
 
   it("offers no Remove… of one Docker does not say runs or not", () => {

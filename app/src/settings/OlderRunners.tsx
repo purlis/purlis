@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { useEffect, useId, useRef, useState } from "react";
-import type { OlderStanding, PoolOlder } from "../bindings";
+import type { PoolOlder } from "../bindings";
 import { Notice } from "../Notice";
 import { notCheckedLost } from "../notChecked";
 import { removeOlderRunner } from "../pools";
@@ -14,7 +14,7 @@ import { RowDescription, RowLabel, RowTrail } from "../ui/list/Row";
 import { DiscardHeldRunner } from "./DiscardHeldRunner";
 
 /** How an older runner stands, in a word and a line. */
-function standingSaid(standing: OlderStanding): {
+function standingSaid({ standing, left }: PoolOlder): {
   word: string;
   tone: BadgeVariant;
   line: string;
@@ -26,13 +26,15 @@ function standingSaid(standing: OlderStanding): {
         tone: "neutral",
         line:
           standing.chats === null || standing.chats === 0
-            ? "Goes once nothing on it is left to bring back"
+            ? left.length > 0
+              ? "Holds work purlis can't bring back"
+              : "Goes once nothing on it is left to bring back"
             : standing.chats === 1
               ? "1 chat still runs there"
               : `${standing.chats} chats still run there`,
       };
     case "stopped":
-      return { word: "Stopped", tone: "neutral", line: "purlis has not checked it yet" };
+      return { word: "Stopped", tone: "neutral", line: "Waits for purlis to check it" };
     case "held":
       return { word: "Held", tone: "waiting", line: "Holds its chats' conversations" };
     case "not_checked":
@@ -115,7 +117,7 @@ export function OlderRunners({
       {older.length > 0 && (
         <List aria-label={`Older runners of pool ${pool}`} disallowTypeAhead>
           {older.map((one) => {
-            const { word, tone, line } = standingSaid(one.standing);
+            const { word, tone, line } = standingSaid(one);
             const going = removing === one.runner;
             return (
               <ListRow key={one.runner} id={one.runner} textValue={one.runner}>

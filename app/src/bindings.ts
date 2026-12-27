@@ -14967,9 +14967,9 @@ export type OldHome =
 "elsewhere";
 
 /**  **What removing an older runner by hand came to** (#10184). */
-export type OlderRemoval =
+export type OlderRemoval = 
 /**  It is gone, or what of it stays is said in `left`. */
-{ state: "removed"; left: string | null } |
+{ state: "removed"; left: string | null } | 
 /**
  *  **Nothing was removed**: its home holds its chats' conversations, or, where `unread` says
  *  why, purlis could not read whether it does. They go only once the person is asked again.
@@ -15002,15 +15002,15 @@ export type OlderSandbox = {
 };
 
 /**  **How an older runner of a pool stands**, as Settings › Pools lists it (#10184). */
-export type OlderStanding =
+export type OlderStanding = 
 /**  It runs and drains: `chats` still run there, as the last look found, or none was counted. */
-{ state: "draining"; chats: number | null } |
+{ state: "draining"; chats: number | null } | 
 /**  Its container is stopped, and no look has checked it yet. */
-{ state: "stopped" } |
+{ state: "stopped" } | 
 /**  It is kept for its chats' conversations. */
-{ state: "held" } |
+{ state: "held" } | 
 /**  It could not be checked for work only it holds, and what is left of it. */
-{ state: "not_checked"; left: NotChecked } |
+{ state: "not_checked"; left: NotChecked } | 
 /**  Docker did not say whether it runs. */
 { state: "not_read" };
 
