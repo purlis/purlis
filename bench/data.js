@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798387892725,
+  "lastUpdate": 1798397067357,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89418,6 +89418,48 @@ window.BENCHMARK_DATA = {
             "value": 101.40400199999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.231, 100.676, 101.404, 101.585, 102.644 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "302bfb2ee4d748a6db408bf35411e7eb58f83e59",
+          "message": "Disk plan: the person confirmed D-DISK-1 to D-DISK-14 (#10742) (#10790)\n\nAssisted-by: claude-code\nPurlis-Chat: 01MAVZXE37DKF9HF8M7RV021ZD\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T16:11:01Z",
+          "tree_id": "35bb181b92702b72a981d4905045c3a6b9441da2",
+          "url": "https://github.com/purlis/purlis/commit/302bfb2ee4d748a6db408bf35411e7eb58f83e59"
+        },
+        "date": 1798397050304,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5717865,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.559, 0.572, 0.581, 0.593 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.305365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.301, 16.301, 16.305, 16.422, 16.495 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.5149545,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.121, 102.369, 102.515, 102.595, 103.083 ms"
           }
         ]
       }
