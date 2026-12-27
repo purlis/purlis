@@ -79,6 +79,26 @@ export function takeUpdateAsk(plane: string): boolean {
   return updatesAsked.delete(plane);
 }
 
+/** How long a resolve is open before the window says since when. */
+const A_DAY_S = 24 * 60 * 60;
+
+/** Whether something begun at `since` (seconds since the epoch) is a day old at `now` (ms). */
+export function openForADay(since: number, now: number): boolean {
+  return now / 1000 - since >= A_DAY_S;
+}
+
+/** When `at` (seconds since the epoch) was, as a sentence says it: the time alone today, then
+ *  "yesterday, 14:20", and the day with it before that. */
+export function whenSaid(at: number, now: Date): string {
+  const then = new Date(at * 1000);
+  const time = then.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  if (then.toDateString() === now.toDateString()) return time;
+  const yesterday = new Date(now);
+  yesterday.setDate(yesterday.getDate() - 1);
+  if (then.toDateString() === yesterday.toDateString()) return `yesterday, ${time}`;
+  return `${then.toLocaleDateString([], { day: "numeric", month: "short" })}, ${time}`;
+}
+
 /** Say that a save of some project finished. */
 export function tellSaved(): void {
   window.dispatchEvent(new Event(PLANE_SAVED));

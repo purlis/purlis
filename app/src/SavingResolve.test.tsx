@@ -2,13 +2,13 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import { conflictOver, endResolveStep } from "./resolvePress";
 import { SaveConflict } from "./SavingResolve";
 import { FIX_STARTED, WAY_OUT, type FixStarted, type WayOut } from "./saving";
-import type { Fixing, PlaneSaving, SaveSettled } from "./bindings";
+import type { Fixing, PlaneSaving, SaveResolving, SaveSettled } from "./bindings";
 
 afterEach(() => {
   cleanup();
@@ -239,11 +239,20 @@ describe("SaveConflict", () => {
 
 describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
   const FOLDER = "/home/dev/plane/.purlis/resolve";
+  const minutesAgo = (n: number) => Math.floor(Date.now() / 1000) - n * 60;
+  const OPEN: SaveResolving = {
+    folder: FOLDER,
+    keys: [],
+    behind: 0,
+    since: minutesAgo(5),
+    remade: null,
+    waitsOn: [],
+  };
   const RESOLVING: Partial<PlaneSaving> = {
     blocked: "a resolve is open",
     conflicts: ["notes.md"],
     stoppedBy: "resolve",
-    resolving: { folder: FOLDER, keys: [] },
+    resolving: OPEN,
   };
 
   it("names the folder, offers a chat, Continue and Abort, and never says the project stopped", () => {
@@ -256,6 +265,63 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
     for (const name of ["Resolve in a chat", "Continue", "Abort"]) {
       expect(screen.getByRole("button", { name })).toBeTruthy();
     }
+  });
+
+  /** What the Notice says, without its buttons. */
+  const sentence = () =>
+    screen.getByRole("status").querySelector('[data-part="message"]')?.textContent;
+  const said = (open: Partial<SaveResolving>, more: Partial<PlaneSaving> = {}) => {
+    commandsSent();
+    render(
+      <SaveConflict
+        plane={PLANE}
+        saving={standing({ ...RESOLVING, resolving: { ...OPEN, ...open }, ...more })}
+      />,
+    );
+    return sentence();
+  };
+
+  it("says when it was made again from newer commits, after what is ready", () => {
+    const words = said({ remade: minutesAgo(0) });
+    expect(words).toMatch(/^The resolve folder is ready, and 1 file conflicts in it\./);
+    expect(words).toMatch(
+      / Made again at .*\d{2}.* from main's latest commits, since nothing in it was edited\.$/,
+    );
+  });
+
+  it("says the day too, where it was made again before today", () => {
+    expect(said({ remade: minutesAgo(24 * 60) })).toMatch(/ Made again yesterday, .* from main's/);
+  });
+
+  it("says it is out of date and that Continue keeps the edits, with the same ways out", () => {
+    expect(said({ behind: 3 })).toBe(
+      "The resolve folder is out of date: main has 3 commits it does not hold. Your edits in it are kept. Continue commits them, then brings the newer commits in. If those change the same lines, a new resolve opens.",
+    );
+    for (const name of ["Resolve in a chat", "Continue", "Abort"])
+      expect(screen.getByRole("button", { name })).toBeTruthy();
+  });
+
+  it("says since when only once it has been open for a day", () => {
+    expect(said({ since: minutesAgo(23 * 60) })).not.toMatch(/Open since/);
+    cleanup();
+    expect(said({ since: minutesAgo(25 * 60) })).toMatch(
+      /^Open since yesterday, .*\. The resolve folder is ready/,
+    );
+  });
+
+  it("names the held file that stopped Continue, once, and says to settle it first", async () => {
+    const stopped =
+      "Continue stopped, and nothing moved: notes/theme.md is held back, and the result changes it too. Settle that file first, then press Continue. The resolve folder and your edits are kept.";
+    commandsSent({ settle_save_conflict: settled({ outcome: "refused", said: stopped }) });
+    const drawn = render(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    drawn.rerender(
+      <SaveConflict
+        plane={PLANE}
+        saving={standing({ ...RESOLVING, resolving: { ...OPEN, waitsOn: ["notes/theme.md"] } })}
+      />,
+    );
+    await waitFor(() => expect(sentence()).toBe(stopped));
   });
 
   it("opens the terminal in the resolve folder, not at the project's root", async () => {
@@ -292,7 +358,7 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
           conflicts: ["charter.toml"],
           conflictKeys: { "charter.toml": ["sandbox.mode"] },
           resolving: {
-            folder: FOLDER,
+            ...OPEN,
             keys: [
               { file: "charter.toml", key: "sandbox.mode", ours: '"workspace"', theirs: '"off"' },
             ],

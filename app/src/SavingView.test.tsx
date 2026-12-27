@@ -439,9 +439,8 @@ describe("SavingView", () => {
         .map((li) => li.textContent),
     ).toEqual(["notes.md"]);
     expect(screen.queryByRole("button", { name: "Resolve in a chat" })).toBeNull();
-    expect(
-      screen.getByText("Blocked: the remote changed the same lines in: notes.md"),
-    ).toBeTruthy();
+    // The stage says what waits, as the title bar does (#10581); the files are under the Notice.
+    expect(screen.getByText("Resolve: 1 file")).toBeTruthy();
     expect(screen.queryByRole("button", { name: "Open terminal here" })).toBeNull();
   });
 
@@ -855,5 +854,38 @@ describe("a project that could not be fetched while its request is open (#5824 F
       />,
     );
     expect(screen.getByTestId("save-indicator-where").textContent).not.toContain("stale");
+  });
+});
+
+describe("the title bar while saves wait on a resolve (#10581)", () => {
+  const drawn = (saving: Partial<PlaneSaving>) => {
+    render(
+      <SaveIndicator
+        saving={standing({ stage: "blocked", conflicts: ["a.md", "b.md"], ...saving })}
+        busy={false}
+        onOpen={() => {}}
+        onSave={vi.fn()}
+      />,
+    );
+    const pill = screen.getByTestId("save-indicator-where");
+    return { words: pill.querySelector(".save-indicator-words")?.textContent, tip: tipOf(pill) };
+  };
+
+  it("names how many files a resolve is offered for, and says no save reaches the team", () => {
+    expect(
+      drawn({ toResolve: "Press Resolve.", blocked: "the remote changed the same lines" }),
+    ).toEqual({
+      words: "Resolve: 2 files",
+      tip: "This project's saves are not reaching the team: 2 files conflict with main. Open Saving to resolve them.",
+    });
+  });
+
+  it("says a resolve is open, and where to finish it", () => {
+    expect(drawn({ stoppedBy: "resolve", blocked: "a resolve is open: settle the files" })).toEqual(
+      {
+        words: "Blocked: a resolve is open",
+        tip: "Every save of this project waits, so none reaches the team. Open Saving to finish the resolve or abort it.",
+      },
+    );
   });
 });

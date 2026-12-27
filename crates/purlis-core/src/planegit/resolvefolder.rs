@@ -25,6 +25,12 @@
 //!   where what is settled brings nothing the remote lacks, it drops this machine's side and
 //!   moves the root onto the remote's.
 //!
+//! **The folder follows the remote while nobody has edited it** ([`follow`], #10581). When the
+//! target moves, a folder still exactly as purlis made it is made again, in place, from the
+//! latest commits. One with any edit is kept as it is, and [`newer`] says how many commits it
+//! lacks: Continue commits what it holds, and those commits come in after it by a merge
+//! ([`super::replay`]), so what was settled is never lost.
+//!
 //! **A quit at any point leaves the root untouched**: before the record is written there is no
 //! resolve, and a folder without one is removed by the next [`cut`]; after it, the folder is
 //! found again by the next look ([`resolving`]).
@@ -140,8 +146,19 @@ pub struct Resolving {
     /// choose in the window. Empty where none.
     #[serde(default)]
     pub keys: Vec<ResolvingKey>,
-    /// When it was cut, in seconds since the epoch.
+    /// When it was first cut, in seconds since the epoch: a folder made again is open since then.
     pub at: u64,
+    /// When [`follow`] last made it again from newer commits, in seconds since the epoch.
+    #[serde(default)]
+    pub remade: Option<u64>,
+    /// Each file in conflict as purlis left it in the folder, by its SHA-256: what says nobody
+    /// has edited it. A file missing here counts as edited.
+    #[serde(default)]
+    pub made: BTreeMap<String, String>,
+    /// The files a save holds back that stopped the last Continue, since the merge changes them
+    /// too. The standing says which are still held.
+    #[serde(default)]
+    pub waits_on: Vec<String>,
 }
 
 /// A settings key both sides changed, each its own way, with both values as TOML writes them.
@@ -287,6 +304,144 @@ fn folder_is_ours(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+/// **How many commits the remote's target has that the open resolve does not hold**: 0 where it is
+/// up to date, and where none is open.
+pub fn newer(root: &Path) -> u32 {
+    resolving(root).map_or(0, |resolving| lacks(root, &resolving))
+}
+
+/// [`newer`], of a resolve already read.
+fn lacks(root: &Path, resolving: &Resolving) -> u32 {
+    let range = format!(
+        "{}..refs/remotes/origin/{}",
+        resolving.theirs, resolving.target
+    );
+    super::count(root, &range).unwrap_or(0)
+}
+
+/// **Follow the remote** once its target was fetched, under the caller's [`Claim`]: a resolve
+/// folder nobody has edited is made again from the latest commits, in place, so a terminal open
+/// there stays in it. Where those commits leave nothing to settle, the folder goes, and the next
+/// save brings them in. One with an edit is kept as it is ([`newer`]).
+pub(super) fn follow(root: &Path) {
+    let Some(held) = resolving(root) else {
+        return;
+    };
+    if lacks(root, &held) == 0 || !untouched(root, &held) {
+        return;
+    }
+    let Ok(merge) = Merge::of(root, &held.target) else {
+        return;
+    };
+    // The newer commits leave nothing a person has to settle.
+    if merge.plan.person.is_empty() {
+        clear(root);
+        forget_replayed_push(root);
+        super::touch(root);
+        return;
+    }
+    // Asked again as late as it can be: working the merge out takes a while, and somebody may
+    // have begun meanwhile.
+    if !untouched(root, &held) {
+        return;
+    }
+    let moved = succeeded(git::run(
+        root,
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &merge.ours],
+        WRITE,
+    ));
+    let remade = Some(super::now() as u64);
+    if moved
+        .and_then(|()| filled(root, &held.target, &merge, held.at, remade))
+        .is_err()
+    {
+        // Half made, and it held nobody's work: Resolve is offered again.
+        clear(root);
+    }
+    super::touch(root);
+}
+
+/// **Whether the resolve folder is exactly as purlis made it**: on the commit it was cut from,
+/// every file in conflict still unmerged and holding what purlis wrote, nothing else changed or
+/// staged, and no file added. Whatever git cannot answer counts as an edit.
+fn untouched(root: &Path, resolving: &Resolving) -> bool {
+    let folder = folder(root);
+    if line_of(&folder, &["rev-parse", "HEAD"]).as_deref() != Some(resolving.ours.as_str()) {
+        return false;
+    }
+    let status = git::run(
+        &folder,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--no-renames",
+            "--untracked-files=all",
+            "--ignored",
+        ],
+        WRITE,
+    );
+    let Some(status) = status.ok().filter(git::Run::ok) else {
+        return false;
+    };
+    let mut unmerged = BTreeSet::new();
+    for entry in status.out.split('\0').filter(|entry| !entry.is_empty()) {
+        let (Some(code), Some(path)) = (entry.get(..2), entry.get(3..)) else {
+            return false;
+        };
+        match code {
+            "DD" | "AU" | "UD" | "UA" | "DU" | "AA" | "UU" => {
+                unmerged.insert(path);
+            }
+            // Staged by the cut, and the file on disk is what is staged.
+            _ if code.ends_with(' ') => {}
+            _ => return false,
+        }
+    }
+    if unmerged.len() != resolving.conflicted.len()
+        || !resolving
+            .conflicted
+            .iter()
+            .all(|path| unmerged.contains(path.as_str()))
+    {
+        return false;
+    }
+    let staged = git::run(
+        &folder,
+        &[
+            "diff-index",
+            "--cached",
+            "--no-renames",
+            "--name-only",
+            "-z",
+            &resolving.tree,
+            "--",
+        ],
+        git::READ,
+    );
+    let Some(staged) = staged.ok().filter(git::Run::ok) else {
+        return false;
+    };
+    staged
+        .out
+        .split('\0')
+        .filter(|path| !path.is_empty())
+        .all(|path| unmerged.contains(path))
+        && resolving.conflicted.iter().all(|path| {
+            resolving
+                .made
+                .get(path)
+                .is_some_and(|made| on_disk(&folder, path).as_ref() == Some(made))
+        })
+}
+
+/// The SHA-256 of the plain file at `path` in the folder; `None` where there is none to read.
+fn on_disk(folder: &Path, path: &str) -> Option<String> {
+    use sha2::Digest as _;
+    let (_, _, bytes) = read_plain(folder, path).ok()?;
+    Some(crate::extension::hex(&sha2::Sha256::digest(&bytes)))
+}
+
 /// The files of the open resolve, by who may settle them, as they stand in the folder now.
 pub fn conflicts(root: &Path) -> Option<Conflicts> {
     match open(root) {
@@ -297,32 +452,40 @@ pub fn conflicts(root: &Path) -> Option<Conflicts> {
     }
 }
 
+/// The merge a resolve folder holds, worked out and nothing written yet.
+struct Merge {
+    ours: String,
+    theirs: String,
+    plan: bringin::Plan,
+}
+
+impl Merge {
+    /// HEAD and the remote-tracking `target`.
+    fn of(root: &Path, target: &str) -> Result<Merge, String> {
+        let commit = |rev: &str| {
+            line_of(
+                root,
+                &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
+            )
+            .filter(|id| is_object_name(id))
+        };
+        let ours = commit("HEAD").ok_or("the project has no commit")?;
+        let theirs = commit(&format!("refs/remotes/origin/{target}"))
+            .ok_or_else(|| format!("{target} has not been fetched"))?;
+        let plan = bringin::plan_between(root, &ours, &theirs, None)?;
+        Ok(Merge { ours, theirs, plan })
+    }
+}
+
 /// **Cut the resolve folder** for a merge of HEAD and the remote-tracking `target` whose files a
 /// person wrote conflict. Answers the files in conflict. On any failure nothing is left: no
 /// folder, branch or record. The root is never touched.
 pub(super) fn cut(root: &Path, target: &str) -> Result<Vec<String>, String> {
     clear(root);
-    let theirs_ref = format!("refs/remotes/origin/{target}");
-    let ours = line_of(root, &["rev-parse", "--verify", "-q", "HEAD^{commit}"])
-        .filter(|id| is_object_name(id))
-        .ok_or("the project has no commit")?;
-    let theirs = line_of(
-        root,
-        &[
-            "rev-parse",
-            "--verify",
-            "-q",
-            &format!("{theirs_ref}^{{commit}}"),
-        ],
-    )
-    .filter(|id| is_object_name(id))
-    .ok_or_else(|| format!("{target} has not been fetched"))?;
-    let plan = bringin::plan_between(root, &ours, &theirs, None)?;
-    if plan.person.is_empty() {
+    let merge = Merge::of(root, target)?;
+    if merge.plan.person.is_empty() {
         return Err("nothing a person wrote is in conflict".into());
     }
-    let tree = bringin::tree_of(root, &plan)?;
-    let stages = unmerged_sides(root, &ours, &theirs)?;
     let folder = folder(root);
     let made = (|| {
         std::fs::create_dir_all(folder.parent().unwrap_or(root)).map_err(|e| e.to_string())?;
@@ -337,90 +500,116 @@ pub(super) fn cut(root: &Path, target: &str) -> Result<Vec<String>, String> {
                 "-B",
                 BRANCH,
                 &folder_arg,
-                &ours,
+                &merge.ours,
             ],
         ))?;
-        // Untimed: it checks out a tree.
-        succeeded(git::run_untimed(
-            &folder,
-            &["read-tree", "--reset", "-u", &tree],
-        ))?;
-        // What a person wrote, with purlis's part already settled and markers around theirs.
-        for (path, text) in &plan.marked {
-            written_in(&folder, path, text)?;
-        }
-        // A settings file whose keys conflict is written as the structured merge leaves it,
-        // this machine's value standing in for each such key: no marker, ever (#5852).
-        let mut keys = Vec::new();
-        for file in plan.keys.keys() {
-            let around = settings_around(root, &ours, &theirs, file)?;
-            written_in(&folder, file, &around.text)?;
-            keys.extend(around.keys.into_iter().map(|key| ResolvingKey {
-                file: file.clone(),
-                key: key.key,
-                ours: key.ours,
-                theirs: key.theirs,
-            }));
-        }
-        let mut info = String::new();
-        let zero = "0".repeat(ours.len());
-        for path in &plan.person {
-            let Some(sides) = stages.get(path) else {
-                continue;
-            };
-            info.push_str(&format!("0 {zero}\t{path}\0"));
-            for Stage {
-                number,
-                mode,
-                object,
-            } in sides
-            {
-                info.push_str(&format!("{mode} {object} {number}\t{path}\0"));
-            }
-        }
-        let indexed = git::run_with_input(
-            &folder,
-            &["update-index", "-z", "--index-info"],
-            info.into_bytes(),
-            WRITE,
-        )
-        .map_err(|unavailable| unavailable.to_string())?;
-        if indexed.code != Some(0) {
-            return Err(String::from_utf8_lossy(&indexed.err).trim().to_owned());
-        }
-        // A file git could not mark, or one its attributes merged with no marker in it (a
-        // `-merge` or `binary` rule leaves one side's copy), is settled by hand.
-        let by_hand: Vec<String> = plan
-            .person
-            .iter()
-            .filter(|path| {
-                !plan.keys.contains_key(*path)
-                    && (stages
-                        .get(*path)
-                        .is_none_or(|sides| marks_nothing(&folder, path, sides))
-                        || !std::fs::read(folder.join(path)).is_ok_and(|bytes| markers_in(&bytes)))
-            })
-            .cloned()
-            .collect();
-        let resolving = Resolving {
-            target: target.to_owned(),
-            ours: ours.clone(),
-            theirs: theirs.clone(),
-            tree: tree.clone(),
-            conflicted: plan.person.clone(),
-            by_hand,
-            keys,
-            at: super::now() as u64,
-        };
-        write_record(root, &resolving)
+        filled(root, target, &merge, super::now() as u64, None)
     })();
     match made {
-        Ok(()) => Ok(plan.person),
+        Ok(()) => Ok(merge.plan.person),
         Err(why) => {
             clear(root);
             Err(why)
         }
     }
+}
+
+/// The folder's files, its index and the record written for `merge`, whatever they held. The
+/// folder is there, its branch on the merge's own side.
+fn filled(
+    root: &Path,
+    target: &str,
+    merge: &Merge,
+    at: u64,
+    remade: Option<u64>,
+) -> Result<(), String> {
+    let Merge { ours, theirs, plan } = merge;
+    let folder = folder(root);
+    let tree = bringin::tree_of(root, plan)?;
+    let stages = unmerged_sides(root, ours, theirs)?;
+    // Untimed: it checks out a tree.
+    succeeded(git::run_untimed(
+        &folder,
+        &["read-tree", "--reset", "-u", &tree],
+    ))?;
+    // What a person wrote, with purlis's part already settled and markers around theirs.
+    for (path, text) in &plan.marked {
+        written_in(&folder, path, text)?;
+    }
+    // A settings file whose keys conflict is written as the structured merge leaves it,
+    // this machine's value standing in for each such key: no marker, ever (#5852).
+    let mut keys = Vec::new();
+    for file in plan.keys.keys() {
+        let around = settings_around(root, ours, theirs, file)?;
+        written_in(&folder, file, &around.text)?;
+        keys.extend(around.keys.into_iter().map(|key| ResolvingKey {
+            file: file.clone(),
+            key: key.key,
+            ours: key.ours,
+            theirs: key.theirs,
+        }));
+    }
+    let mut info = String::new();
+    let zero = "0".repeat(ours.len());
+    for path in &plan.person {
+        let Some(sides) = stages.get(path) else {
+            continue;
+        };
+        info.push_str(&format!("0 {zero}\t{path}\0"));
+        for Stage {
+            number,
+            mode,
+            object,
+        } in sides
+        {
+            info.push_str(&format!("{mode} {object} {number}\t{path}\0"));
+        }
+    }
+    let indexed = git::run_with_input(
+        &folder,
+        &["update-index", "-z", "--index-info"],
+        info.into_bytes(),
+        WRITE,
+    )
+    .map_err(|unavailable| unavailable.to_string())?;
+    if indexed.code != Some(0) {
+        return Err(String::from_utf8_lossy(&indexed.err).trim().to_owned());
+    }
+    // A file git could not mark, or one its attributes merged with no marker in it (a
+    // `-merge` or `binary` rule leaves one side's copy), is settled by hand.
+    let by_hand: Vec<String> = plan
+        .person
+        .iter()
+        .filter(|path| {
+            !plan.keys.contains_key(*path)
+                && (stages
+                    .get(*path)
+                    .is_none_or(|sides| marks_nothing(&folder, path, sides))
+                    || !std::fs::read(folder.join(path)).is_ok_and(|bytes| markers_in(&bytes)))
+        })
+        .cloned()
+        .collect();
+    let made = plan
+        .person
+        .iter()
+        .filter_map(|path| Some((path.clone(), on_disk(&folder, path)?)))
+        .collect();
+    write_record(
+        root,
+        &Resolving {
+            target: target.to_owned(),
+            ours: ours.clone(),
+            theirs: theirs.clone(),
+            tree,
+            conflicted: plan.person.clone(),
+            by_hand,
+            keys,
+            at,
+            remade,
+            made,
+            waits_on: Vec::new(),
+        },
+    )
 }
 
 /// **Resolve**: fetch the target and bring it in, as far as it goes by itself, and where what a
@@ -496,13 +685,13 @@ pub(super) fn start_fetched(root: &Path, say: Sink) -> Settled {
         say(Say::Info("Replaying this project's own commits …".into()));
         match replay::replay(root, "HEAD", &theirs, plane.sign.value, WRITE) {
             Ok(tip) => {
-                return match move_root(root, &tip) {
+                return match move_root(root, &tip, When::Starting) {
                     Ok(()) => {
                         forget_replayed_push(root);
                         super::touch(root);
                         Settled::Replayed
                     }
-                    Err(why) => Settled::Refused(why),
+                    Err(stopped) => Settled::Refused(stopped.said),
                 };
             }
             // What a person wrote conflicts: the folder is cut for it, below.
@@ -621,7 +810,7 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
             super::touch(root);
             Settled::Replayed
         }
-        Err(why) => Settled::Refused(why),
+        Err(stopped) => refused_move(root, resolving, stopped),
     }
 }
 
@@ -670,7 +859,7 @@ pub fn skip(root: &Path) -> Settled {
             super::touch(root);
             Settled::Replayed
         }
-        Err(why) => Settled::Refused(why),
+        Err(stopped) => refused_move(root, resolving, stopped),
     }
 }
 
@@ -1081,17 +1270,51 @@ fn settings_chosen(
     crate::tomlmerge::chosen(&base, &mine, &remote, theirs_for)
 }
 
+/// Why the root did not move.
+struct Unmoved {
+    /// The sentence for the person.
+    said: String,
+    /// The files in the way that a save holds back.
+    held: Vec<String>,
+}
+
+impl From<String> for Unmoved {
+    fn from(said: String) -> Self {
+        Unmoved {
+            said,
+            held: Vec::new(),
+        }
+    }
+}
+
+/// Continue or Skip that moved nothing: which held files it waits on is kept in the record, so the
+/// window can say so on their own Notices.
+fn refused_move(root: &Path, resolving: Resolving, stopped: Unmoved) -> Settled {
+    if resolving.waits_on != stopped.held {
+        let _ = write_record(
+            root,
+            &Resolving {
+                waits_on: stopped.held,
+                ..resolving
+            },
+        );
+        super::touch(root);
+    }
+    Settled::Refused(stopped.said)
+}
+
 /// Move the root onto `onto` with one `reset --keep`: first replaying onto it, off to the side,
 /// what was saved at the root since the folder was cut. `Err` is the sentence for the person;
 /// nothing moved, and the folder is kept.
-fn moved_onto(root: &Path, resolving: &Resolving, onto: &str, sign: bool) -> Result<(), String> {
+fn moved_onto(root: &Path, resolving: &Resolving, onto: &str, sign: bool) -> Result<(), Unmoved> {
     let here = line_of(root, &["rev-parse", "--abbrev-ref", "HEAD"]).unwrap_or_default();
     if here != resolving.target {
         return Err(format!(
             "The project is on `{here}` now, and the resolve was for `{}`. Nothing moved; the \
              resolve folder is kept.",
             resolving.target
-        ));
+        )
+        .into());
     }
     let head = line_of(root, &["rev-parse", "--verify", "-q", "HEAD"]).unwrap_or_default();
     let onto = if head == resolving.ours {
@@ -1100,7 +1323,7 @@ fn moved_onto(root: &Path, resolving: &Resolving, onto: &str, sign: bool) -> Res
         replay::replay(root, "HEAD", onto, sign, WRITE)
             .map_err(|stopped| said_unreplayed(stopped, When::Moving))?
     };
-    move_root(root, &onto)
+    move_root(root, &onto, When::Moving)
 }
 
 /// When a replay ran, for what its stop is said as.
@@ -1155,19 +1378,31 @@ fn said_unreplayed(stopped: replay::Unreplayed, when: When) -> String {
 /// **The one move of the root**: `reset --keep` onto `onto`, from the window only. `Err` is the
 /// sentence for the person, naming any file a chat changed that the move would overwrite; nothing
 /// moved.
-fn move_root(root: &Path, onto: &str) -> Result<(), String> {
+fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
     let stops = sandbox_would_stop(root, onto);
     if !stops.is_empty() {
         return Err(format!(
             "Resolve moves the project from the window, not from a chat: {}.",
             super::said_sandbox_stops(&stops)
-        ));
+        )
+        .into());
     }
     // Untimed: a reset checks out a tree, and a killed one leaves it half-written.
     match git::run_untimed(root, &["reset", "-q", "--keep", onto]) {
         Ok(run) if run.ok() => Ok(()),
         Ok(run) => {
             let in_the_way = in_the_way(&run.err);
+            let held: Vec<String> = super::blockedby::holding(root, &in_the_way, false)
+                .files
+                .into_iter()
+                .map(|one| one.path)
+                .collect();
+            if !held.is_empty() {
+                return Err(Unmoved {
+                    said: said_held(&held, when),
+                    held,
+                });
+            }
             Err(if in_the_way.is_empty() {
                 format!(
                     "The project did not move onto the merge: {}. Nothing moved; the resolve \
@@ -1184,11 +1419,36 @@ fn move_root(root: &Path, onto: &str) -> Result<(), String> {
                     if named.len() == 1 { "it" } else { "them" },
                     if named.len() == 1 { "it" } else { "them" },
                 )
-            })
+            }
+            .into())
         }
         Err(unavailable) => Err(format!(
             "The project did not move onto the merge: {unavailable}. The resolve folder is kept."
-        )),
+        )
+        .into()),
+    }
+}
+
+/// The sentence where files a save holds back are in the move's way: saving them is what the
+/// person cannot do, so it is never asked for (ruling 18, #10573).
+fn said_held(held: &[String], when: When) -> String {
+    let named: Vec<&String> = held.iter().collect();
+    let (are, them, those) = if held.len() == 1 {
+        ("is", "it", "that file")
+    } else {
+        ("are", "them", "those files")
+    };
+    let named = join(&named);
+    match when {
+        When::Moving => format!(
+            "Continue stopped, and nothing moved: {named} {are} held back, and the result changes \
+             {them} too. Settle {those} first, then press Continue. The resolve folder and your \
+             edits are kept."
+        ),
+        When::Starting => format!(
+            "Nothing was started: {named} {are} held back, and the remote's commits change {them} \
+             too. Settle {those} first, then press Resolve again."
+        ),
     }
 }
 

@@ -4,7 +4,8 @@
 /**
  * **The title bar's save indicator, waiting on a request** (ADR 0051), and the same while the
  * project could not be fetched (#5824 F8): the pill says it is stale, and its name and tooltip
- * say since when and why.
+ * say since when and why. While saves wait on a resolve it says so, and its tooltip where to go
+ * (#10581).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, fn, userEvent, within } from "storybook/test";
@@ -77,5 +78,41 @@ export const Stale: Story = {
     await expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     await expect(args.onOpen).toHaveBeenCalledTimes(1);
+  },
+};
+
+/** Saves that do not reach the team, stopped on files the remote changed too. */
+const CONFLICTS: PlaneSaving = {
+  ...WAITING,
+  stage: "blocked",
+  pr: null,
+  blocked: "the remote's commits conflict with this project's own",
+  toResolve: "Press Resolve.",
+  conflicts: ["notes.md", "plan.md"],
+};
+
+/** A resolve is offered: the pill says for how many files. */
+export const ResolveOffered: Story = {
+  args: { saving: CONFLICTS },
+  play: async ({ canvasElement }) => {
+    const pill = within(canvasElement).getByTestId("save-indicator-where");
+    await expect(pill).toHaveTextContent("Resolve: 2 files");
+    await userEvent.tab();
+    await expect(pill).toHaveFocus();
+    await expectFocusInSight();
+  },
+};
+
+/** A resolve is open: every save waits with it. */
+export const ResolveOpen: Story = {
+  args: {
+    saving: { ...CONFLICTS, blocked: "a resolve is open", toResolve: null, stoppedBy: "resolve" },
+  },
+  play: async ({ canvasElement }) => {
+    const pill = within(canvasElement).getByTestId("save-indicator-where");
+    await expect(pill).toHaveTextContent("Blocked: a resolve is open");
+    await userEvent.tab();
+    await expect(pill).toHaveFocus();
+    await expectFocusInSight();
   },
 };

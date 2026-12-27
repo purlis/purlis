@@ -799,7 +799,8 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
   // pill, as its own element the words' cap never cuts, and since when and why in its name and
   // tooltip.
   const words = back.words;
-  const said = saving.stale != null ? `${back.said} · ${staleSaid(saving.stale)}` : back.said;
+  const tip = withStale(back.tip ?? back.said, saving);
+  const said = withStale(back.said, saving);
   // A red request is not a block, and it is still something wrong the bar must not draw as
   // "waiting": the mark is the alert, in the failed colour (ADR 0051, amended 2026-10-13).
   const alarm = stage === "blocked" || red || holdsDefinite(saving.secrets);
@@ -812,7 +813,7 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
         variant="pill"
         tone={tone}
         aria-label={`Saving: ${said}`}
-        tooltip={said}
+        tooltip={tip}
         onPress={onOpen}
         data-testid="save-indicator-where"
         icon={<Mark aria-hidden="true" />}
@@ -881,7 +882,15 @@ export function SaveIndicator(props: SaveShown | SaveStillReading) {
 export function furthestBack(
   saving: PlaneSaving,
   repos: readonly RepoSaving[],
-): { stage: string; said: string; words: string; incoming: number; red: boolean } {
+): {
+  stage: string;
+  said: string;
+  words: string;
+  incoming: number;
+  red: boolean;
+  /** What the pill's tooltip says, where its words alone do not say what to do. */
+  tip?: string;
+} {
   const incoming = saving.behind ?? 0;
   const counted = repos.filter((repo) => repo.stage !== "off");
   const stage = counted.reduce(
@@ -891,7 +900,14 @@ export function furthestBack(
   if (behindness(saving.stage) <= behindness(stage)) {
     const words = stageWords(saving);
     const red = saving.stage === "pr-open" && requestIsRed(saving);
-    return { stage, said: withIncoming(words, incoming), words, incoming, red };
+    return {
+      stage,
+      said: withIncoming(words, incoming),
+      words,
+      incoming,
+      red,
+      tip: resolveTip(saving),
+    };
   }
   const waiting = counted.filter((repo) => repo.stage === stage);
   const reds = stage === "pr-open" ? waiting.filter(requestIsRed) : [];
@@ -980,9 +996,36 @@ function withIncoming(words: string, incoming: number): string {
   return incoming > 0 ? `${words} · ${incoming} incoming` : words;
 }
 
+/** `words`, and since when the project could not be fetched, where it could not. */
+const withStale = (words: string, saving: PlaneSaving) =>
+  saving.stale != null ? `${words} · ${staleSaid(saving.stale)}` : words;
+
+/** "2 files conflict", as a sentence says it. */
+const conflicting = (n: number) => (n === 1 ? "1 file conflicts" : `${n} files conflict`);
+
+/** Whether a resolve is offered for files the window can name: its folder not made yet. */
+const resolveWaits = (saving: PlaneSaving) =>
+  saving.stage === "blocked" && saving.toResolve != null && saving.conflicts.length > 0;
+
+/** The title bar's tooltip while saves wait on a resolve: that none reaches the team, and where
+ *  to go. */
+function resolveTip(saving: PlaneSaving): string | undefined {
+  if (saving.stage !== "blocked") return undefined;
+  if (saving.stoppedBy === "resolve")
+    return "Every save of this project waits, so none reaches the team. Open Saving to finish the resolve or abort it.";
+  if (!resolveWaits(saving)) return undefined;
+  const n = saving.conflicts.length;
+  return `This project's saves are not reaching the team: ${conflicting(n)} with ${saving.branch}. Open Saving to resolve ${n === 1 ? "it" : "them"}.`;
+}
+
 function stageWords(saving: PlaneSaving): string {
   switch (saving.stage) {
     case "blocked":
+      if (saving.stoppedBy === "resolve") return "Blocked: a resolve is open";
+      if (resolveWaits(saving)) {
+        const n = saving.conflicts.length;
+        return `Resolve: ${n === 1 ? "1 file" : `${n} files`}`;
+      }
       return `Blocked: ${saving.blocked ?? "the last save could not finish"}`;
     case "changed":
       return `${saving.changed.length} changed`;

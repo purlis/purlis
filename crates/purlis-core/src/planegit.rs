@@ -1260,6 +1260,10 @@ pub fn fetch(root: &Path, fast_forward: bool) -> Result<Incoming, String> {
         .unwrap_or_default();
     let branch = plane.branch.value.clone().unwrap_or_else(|| here.clone());
     fetch_branch(root, &branch)?;
+    // A resolve folder is the window's: a chat's sandbox may not write it, or the root's refs.
+    if !crate::sandbox::held::in_a_sandbox(root) {
+        resolvefolder::follow(root);
+    }
     // A pull request a request mode opened may have merged, or been closed, since the last look:
     // settled before the fast-forward below, which a merged PR's squash would never allow.
     let behind = count(root, &format!("HEAD..refs/remotes/origin/{branch}")).unwrap_or(0);

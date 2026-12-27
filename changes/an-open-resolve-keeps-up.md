@@ -1,0 +1,13 @@
+### Changed
+
+- **An open resolve keeps up with the remote.** When the remote gets newer commits, purlis makes
+  the resolve folder again if nothing in it was edited, and the Saving view says when. If you have
+  edited it, your edits stay, and the Saving view says how many commits it is behind. A resolve
+  left open for a day gets one entry in Notices, with a way to Saving. The title bar says how many
+  files wait to be resolved, or that a resolve is open (#10581).
+
+### Fixed
+
+- **Continue no longer loses what you settled when the remote has moved.** purlis commits your
+  resolution first, then brings the newer commits in with a merge. If those change the same lines,
+  a new resolve opens with your resolution in it (#10581).

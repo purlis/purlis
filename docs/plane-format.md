@@ -6812,7 +6812,11 @@ always does. Two differences show (#1413):
   markers included), `conflicted` (every path left in conflict, sorted), `by_hand` (those git
   could not mark), `keys` (for a settings file, `charter.toml`, whose keys both sides changed
   each their own way: the path, then each key's dotted name with this machine's value and the
-  remote's, as TOML; empty otherwise) and `at` (epoch seconds).
+  remote's, as TOML; empty otherwise) and `at` (epoch seconds: when the person opened it). Since
+  #10581 also `made` (each conflicted path with the SHA-256 of the file as purlis left it),
+  `remade` (epoch seconds: when purlis last made the folder again, or `null`) and `waits_on` (the
+  held-back paths that stopped the last Continue). A record without them reads as before: with no
+  `made`, the folder is never made again.
 - **Status:** **internal** — what the window's Resolve holds about the resolve folder it cut
   (#5824 F7, D2). Written once the folder is ready, read by the standing, Continue, Skip and
   Abort, and removed with the folder. It is what lets a resolve outlive a quit: the next look
@@ -9893,7 +9897,9 @@ rewritten.
   folder. Abort removes it and changes nothing at the root. A quit at any point leaves the
   root untouched, and the folder is found again on the next start. Chats go on writing at the
   root meanwhile; `reset --keep` refuses rather than overwrite a file one changed, and says
-  which.
+  which. When a fetch finds the remote has moved, purlis makes the folder again in place while
+  nothing in it was edited; with an edit in it the folder is kept as it is, and Continue commits
+  that work before it brings the newer commits in (ADR 0141, #10581).
 - **Tier:** Clone state, transient — exists only while a resolve is open; deleted by hand ⇒
   that resolve is gone (the next Resolve cuts a new one), and nothing at the plane root
   changes. A save never stages it.

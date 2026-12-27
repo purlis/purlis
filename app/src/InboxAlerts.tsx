@@ -22,6 +22,8 @@ import { extensionsChanged } from "./extensionsOn";
 import { Notice, type NoticeAction } from "./Notice";
 import { RequestMerge } from "./SavingMerge";
 import { projectThemeChanged } from "./projectTheme";
+import { clockNow } from "./rowClock";
+import { whenSaid } from "./saving";
 import {
   sayAboutThisMachine,
   THEME_FOLDER_OFFERED,
@@ -268,6 +270,16 @@ function ThisProject({
               reread={does.reread}
             />
           );
+        // A resolve left open for a day (#10581).
+        if (way.kind === "open-resolve")
+          return (
+            <OpenResolveRow
+              key={alert.subject}
+              files={way.files}
+              since={alert.since}
+              onOpenSaving={() => does.openSaving(plane)}
+            />
+          );
         return (
           <ProjectRow
             key={`${alert.subject}\n${alert.detail}`}
@@ -417,6 +429,42 @@ function ArrivedFilesRow({
   );
 }
 
+/** The cause of the Notice about a resolve left open, the kind Notices groups it by. */
+export const OPEN_RESOLVE_CAUSE = "open-resolve";
+
+/**
+ * **A resolve open for a day** (#10581): one entry, however long it stays, with its age from when
+ * it was opened. It goes when the resolve is finished or aborted, in the Saving view.
+ */
+function OpenResolveRow({
+  files,
+  since,
+  onOpenSaving,
+}: {
+  files: number;
+  since?: number | null;
+  onOpenSaving: () => void;
+}) {
+  const waited =
+    files === 0
+      ? "A resolve has been open"
+      : files === 1
+        ? "1 file has waited in the resolve folder"
+        : `${files} files have waited in the resolve folder`;
+  const when = since == null ? "" : ` since ${whenSaid(since, new Date(clockNow()))}`;
+  return (
+    <Notice
+      cause={OPEN_RESOLVE_CAUSE}
+      tone="trouble"
+      label="Resolve still open"
+      since={since}
+      link={{ label: "Go to Saving", onPress: onOpenSaving }}
+    >
+      {`${waited}${when}, and every save waits with ${files > 1 ? "them" : "it"}. Finish or abort it in Saving.`}
+    </Notice>
+  );
+}
+
 /** A row's Notice look: trouble for what loses work if it is left. */
 const toneOf = (severity: string) => (severity === "bad" ? "trouble" : "news");
 
@@ -431,7 +479,10 @@ function ProjectRow({
   alert: Omit<AlertRow, "way"> & {
     way: Exclude<
       AlertWay,
-      { kind: "save-request" } | { kind: "left-messages" } | { kind: "arrived-files" }
+      | { kind: "save-request" }
+      | { kind: "left-messages" }
+      | { kind: "arrived-files" }
+      | { kind: "open-resolve" }
     >;
   };
   does: InboxAlertsDo;

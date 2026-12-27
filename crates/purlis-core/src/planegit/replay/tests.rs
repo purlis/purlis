@@ -134,3 +134,45 @@ fn nothing_of_its_own_replays_onto_the_remotes_own_commit() {
         ))
     );
 }
+
+/// **A line that holds a merge is merged, not replayed** (#10581): the merge is where a conflict
+/// was settled, and a replay leaves merges out.
+#[test]
+fn a_line_that_holds_a_merge_is_brought_together_by_one_merge_and_keeps_every_commit() {
+    let two = Two::new(&[("shared.md", "one\ntwo\n")]);
+    write(&two.mine, "shared.md", "one, mine\ntwo\n");
+    commit(&two.mine, "mine");
+    write(&two.theirs, "shared.md", "one, theirs\ntwo\n");
+    two.land_theirs("theirs");
+    // The conflict settled by a merge.
+    let _ = crate::testgit::run(&two.mine, &["merge", "-q", "origin/release"]);
+    write(&two.mine, "shared.md", "one, both\ntwo\n");
+    commit(&two.mine, "settled");
+    let settled = two.head();
+    write(&two.theirs, "newer.md", "newer\n");
+    two.land_theirs("newer");
+
+    let tip = replay(
+        &two.mine,
+        "HEAD",
+        "refs/remotes/origin/release",
+        false,
+        LONG,
+    )
+    .expect("nothing conflicts");
+
+    assert_eq!(two.head(), settled, "nothing at the root moved");
+    assert_eq!(run(&two.mine, &["rev-parse", &format!("{tip}^1")]), settled);
+    assert_eq!(
+        run(&two.mine, &["rev-parse", &format!("{tip}^2")]),
+        run(&two.mine, &["rev-parse", "origin/release"])
+    );
+    assert_eq!(
+        run(&two.mine, &["show", &format!("{tip}:shared.md")]),
+        "one, both\ntwo"
+    );
+    assert_eq!(
+        run(&two.mine, &["show", &format!("{tip}:newer.md")]),
+        "newer"
+    );
+}

@@ -47,7 +47,14 @@ const READY: PlaneSaving = {
   ...OFFERED,
   toResolve: null,
   stoppedBy: "resolve",
-  resolving: { folder: "/home/dev/plane/resolve", keys: [] },
+  resolving: {
+    folder: "/home/dev/plane/resolve",
+    keys: [],
+    behind: 0,
+    since: 1_800_000_000,
+    remade: null,
+    waitsOn: [],
+  },
 };
 
 /** The core, with Resolve still on its way: it fetches, then checks a folder out, and the

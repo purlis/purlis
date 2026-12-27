@@ -9,10 +9,22 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { expect, userEvent, within } from "storybook/test";
-import type { PlaneSaving } from "./bindings";
+import type { PlaneSaving, SaveResolving } from "./bindings";
 import { beginResolveStep, endResolveStep } from "./resolvePress";
 import { SaveConflict } from "./SavingResolve";
-import { expectFocusInSight } from "./stories.testkit";
+import { expectFocusInSight, pinnedNow } from "./stories.testkit";
+
+/** The window's time in these stories, and the resolve opened a little before it. */
+const AT = "2026-12-22T14:32:00Z";
+const NOW = Date.parse(AT);
+const OPEN: SaveResolving = {
+  folder: "/home/dev/plane/.purlis/resolve",
+  keys: [],
+  behind: 0,
+  since: NOW / 1000 - 12 * 60,
+  remade: null,
+  waitsOn: [],
+};
 
 const RESOLVING: PlaneSaving = {
   stage: "blocked",
@@ -33,12 +45,13 @@ const RESOLVING: PlaneSaving = {
   modeFrom: "purlis.toml",
   journal: [],
   stoppedBy: "resolve",
-  resolving: { folder: "/home/dev/plane/.purlis/resolve", keys: [] },
+  resolving: OPEN,
 };
 
 const meta = {
   component: SaveConflict,
   args: { plane: "/home/dev/plane", saving: RESOLVING },
+  decorators: [pinnedNow(AT)],
 } satisfies Meta<typeof SaveConflict>;
 
 export default meta;
@@ -96,6 +109,40 @@ export const Making: Story = {
   },
 };
 
+/** The remote moved and nobody had edited the folder: it was made again, and says when. */
+export const MadeAgain: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, remade: NOW / 1000 } } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/Made again at/)).toBeVisible();
+  },
+};
+
+/** The remote moved and the folder holds edits: they are kept, and Continue keeps them too. */
+export const OutOfDate: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, behind: 3 } } },
+  play: async ({ canvasElement }) => {
+    await expect(
+      within(canvasElement).getByText(/out of date: main has 3 commits it does not hold/),
+    ).toBeVisible();
+  },
+};
+
+/** Continue met a file the save holds back: that file first. */
+export const StoppedByAHeldFile: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, waitsOn: ["notes/theme.md"] } } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/notes\/theme\.md is held back/)).toBeVisible();
+  },
+};
+
+/** Left open since yesterday: it says since when, first. */
+export const OpenForADay: Story = {
+  args: { saving: { ...RESOLVING, resolving: { ...OPEN, since: NOW / 1000 - 26 * 60 * 60 } } },
+  play: async ({ canvasElement }) => {
+    await expect(within(canvasElement).getByText(/^Open since yesterday/)).toBeVisible();
+  },
+};
+
 /** A settings key both machines changed: one Tab stop, the arrows pick a value. */
 export const ResolvingAKey: Story = {
   args: {
@@ -104,7 +151,7 @@ export const ResolvingAKey: Story = {
       conflicts: ["purlis.toml"],
       conflictKeys: { "purlis.toml": ["sandbox.mode"] },
       resolving: {
-        folder: "/home/dev/plane/.purlis/resolve",
+        ...OPEN,
         keys: [{ file: "purlis.toml", key: "sandbox.mode", ours: '"workspace"', theirs: '"off"' }],
       },
     },

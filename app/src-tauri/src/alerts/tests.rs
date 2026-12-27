@@ -375,3 +375,19 @@ fn what_appeared_in_a_chats_folder_is_one_row_with_its_way_out_until_it_is_put_a
     assert!(arrived_files(&root).is_empty());
     assert!(root.join(".envrc").exists());
 }
+
+#[test]
+fn a_resolve_is_said_once_it_was_open_for_a_day_with_when_it_was_opened() {
+    let opened = 1_800_000_000;
+    let day = 24.0 * 60.0 * 60.0;
+    #[allow(clippy::cast_precision_loss)]
+    let since = opened as f64;
+    assert!(resolve_open(2, opened, since + day - 1.0).is_none());
+
+    let row = resolve_open(2, opened, since + day).expect("a day later");
+
+    assert_eq!(row.severity, "bad");
+    assert_eq!(row.subject, OPEN_RESOLVE);
+    assert_eq!(row.since, Some(since));
+    assert_eq!(row.way, AlertWay::OpenResolve { files: 2 });
+}

@@ -54,6 +54,7 @@ export const NOTICE_KINDS: Readonly<Record<string, NoticeKind>> = {
   "sandbox-team-off": SANDBOX_SETTING,
   "vaults-waiting": { one: "Vault waiting", many: "Vaults waiting" },
   "report-draft": { one: "Report draft", many: "Report drafts" },
+  "open-resolve": { one: "Open resolve", many: "Open resolves" },
   "arrived-files": { one: "New files in a chat's folders", many: "New files in chats' folders" },
 };
 

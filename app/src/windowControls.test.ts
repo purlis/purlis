@@ -142,7 +142,7 @@ const UNLINKED: Readonly<Record<string, string>> = {
   "crates/purlis-core/src/forgelock.rs: Trust these clones": TRUST_THESE,
   // A chat's `purlis save --pull` in a project that saves through a pull request (#6846); the
   // refusal also raises the person's Inbox row, as the chat's refused update does.
-  "crates/purlis-core/src/gitbroker.rs: Update": CHAT,
+  "crates/purlis-core/src/gitbroker.rs: Save": CHAT,
   // A merge refused for want of a press asked once more, or for a ruleset that changed, is shown
   // on the merge row and its pane, beside the Merge it names (Q269).
   "crates/purlis-core/src/mergehold.rs: Merge": BESIDE,
@@ -152,6 +152,8 @@ const UNLINKED: Readonly<Record<string, string>> = {
   // the button beside its own words (Q246).
   "crates/purlis-core/src/profilestore/sign_in/terminal.rs: Open in terminal": CLI,
   "crates/purlis-core/src/planegit.rs: Update": CHAT,
+  // Continue stopped by a file the save holds back (#10581): said on the resolve's own Notice.
+  "crates/purlis-core/src/planegit/resolvefolder.rs: Continue": BESIDE,
   "crates/purlis-core/src/planegit/update.rs: Update": CHAT,
   // `purlis pool doctor`'s answer for a pool whose pin changed (main's #6270), in a terminal.
   "crates/purlis-core/src/poolsetup/pinchange.rs: Check this machine": CLI,

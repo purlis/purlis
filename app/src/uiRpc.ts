@@ -3259,6 +3259,11 @@ export type AlertWay =
 /**  The project's Saving view, where a save is resolved. */
 { kind: "saving" } | 
 /**
+ *  **A resolve open for a day** (#10581): the Saving view, where it is finished or aborted.
+ *  `files` still conflict in it, and the row's `since` is when it was opened.
+ */
+{ kind: "open-resolve"; files: number } | 
+/**
  *  **A save's red request** (`save-request-red`; the operator's rulings P1 and P2,
  *  2026-10-13): the Inbox offers what the Saving view offers for it, Fix and Merge as it
  *  stands, so it is seen and answered without opening that view. `workspace` and `repo`
@@ -16710,6 +16715,17 @@ export type SaveResolving = {
 	folder: string,
 	/**  The settings keys both machines changed, each its own way, for the person to choose. */
 	keys: SaveKey[],
+	/**  How many commits the remote has that the folder does not hold: above 0, it is out of date. */
+	behind: number,
+	/**  When it was opened, in seconds since the epoch. */
+	since: number,
+	/**
+	 *  When purlis last made it again from newer commits, nobody having edited it; `null` where
+	 *  it never did.
+	 */
+	remade: number | null,
+	/**  The files a save still holds back that stopped the last Continue. */
+	waitsOn: string[],
 };
 
 /**  How a press of Resolve, Continue or Abort on a save's conflict ended (qw382). */

@@ -201,6 +201,15 @@ pub struct SaveResolving {
     pub folder: String,
     /// The settings keys both machines changed, each its own way, for the person to choose.
     pub keys: Vec<SaveKey>,
+    /// How many commits the remote has that the folder does not hold: above 0, it is out of date.
+    pub behind: u32,
+    /// When it was opened, in seconds since the epoch.
+    pub since: u32,
+    /// When purlis last made it again from newer commits, nobody having edited it; `null` where
+    /// it never did.
+    pub remade: Option<u32>,
+    /// The files a save still holds back that stopped the last Continue.
+    pub waits_on: Vec<String>,
 }
 
 /// A settings key both machines changed, with both values as TOML writes them (#5852).
@@ -362,6 +371,14 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         stopped_by: standing.stopped_by.map(str::to_owned),
         resolving: planegit::resolve::resolving(root).map(|resolving| SaveResolving {
             folder: planegit::resolve::folder(root).display().to_string(),
+            behind: planegit::resolve::newer(root),
+            since: seconds(resolving.at),
+            remade: resolving.remade.map(seconds),
+            waits_on: resolving
+                .waits_on
+                .into_iter()
+                .filter(|path| standing.held.iter().any(|one| &one.path == path))
+                .collect(),
             keys: resolving
                 .keys
                 .into_iter()
@@ -374,7 +391,7 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
                 .collect(),
         }),
         stale: standing.stale.clone().map(|stale| SaveStale {
-            since: u32::try_from(stale.since).unwrap_or(u32::MAX),
+            since: seconds(stale.since),
             why: stale.why,
         }),
         merge: standing
@@ -402,6 +419,11 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         mode_from,
         journal,
     }
+}
+
+/// Seconds since the epoch, as the window takes them.
+fn seconds(at: u64) -> u32 {
+    u32::try_from(at).unwrap_or(u32::MAX)
 }
 
 /// [`save_plane`], without a runtime.
@@ -606,7 +628,7 @@ pub fn settle(
     };
     planegit::touch(root);
     let (outcome, said, files) = match settled {
-        Settled::Replayed => ("saved", pushed_after(root, &mut lines), Vec::new()),
+        Settled::Replayed => after_replay(root, step, &mut lines),
         Settled::Stopped(files) => (
             "stopped",
             format!(
@@ -639,15 +661,51 @@ pub fn settle(
     })
 }
 
+/// After the project moved: the push, and where commits that came in meanwhile change what was
+/// just settled, a new resolve for them (#10581). What was settled is committed here by then, so
+/// the new folder holds it as this machine's side.
+fn after_replay(
+    root: &Path,
+    step: &str,
+    lines: &mut Vec<String>,
+) -> (&'static str, String, Vec<String>) {
+    use planegit::resolve::{self, Settled};
+    let (conflicts, said) = pushed_after(root, lines);
+    // Resolve itself met no conflict a moment ago: a race with the remote is the next press's.
+    if !conflicts || step == "start" {
+        return ("saved", said, Vec::new());
+    }
+    let again = {
+        let mut say = |line: Say| lines.push(line.to_string());
+        crate::forgeaccounts::window_git(|| resolve::start(root, &mut say))
+    };
+    planegit::touch(root);
+    match again {
+        Settled::Stopped(files) => (
+            "stopped",
+            "What you settled is committed here. Newer commits from the remote change the same \
+             lines, so a new resolve is open for them."
+                .to_owned(),
+            files,
+        ),
+        Settled::Replayed => ("saved", pushed_after(root, lines).1, Vec::new()),
+        Settled::Empty | Settled::Aborted | Settled::Refused(_) => ("saved", said, Vec::new()),
+    }
+}
+
 /// After a replay that finished: the push of what is committed, as the person's own press, and
-/// no new commit. Files changed meanwhile are named and left for the person.
-fn pushed_after(root: &Path, lines: &mut Vec<String>) -> String {
+/// no new commit. Files changed meanwhile are named and left for the person. Answers whether the
+/// push stopped on a conflict with it.
+fn pushed_after(root: &Path, lines: &mut Vec<String>) -> (bool, String) {
     let (pushed, left) = {
         let mut say = |line: Say| lines.push(line.to_string());
         crate::forgeaccounts::window_git(|| {
             gitcredential::confirmed_if(true, || planegit::resolve::push_after(root, &mut say))
         })
     };
+    let conflicts = pushed
+        .as_ref()
+        .is_some_and(|res| res.outcome == planegit::Outcome::Conflict);
     let first = match pushed {
         Some(res) if res.outcome == planegit::Outcome::Pushed => {
             "Resolved: the project's own commits are on the remote's, and they are pushed."
@@ -668,16 +726,17 @@ fn pushed_after(root: &Path, lines: &mut Vec<String>) -> String {
             .to_owned(),
     };
     if left.is_empty() {
-        return first;
+        return (conflicts, first);
     }
-    format!(
+    let said = format!(
         "{first} These files changed while it was resolved and were not saved: {}. Save them, \
          or remove them.",
         left.iter()
             .map(|path| format!("`{path}`"))
             .collect::<Vec<_>>()
             .join(", ")
-    )
+    );
+    (conflicts, said)
 }
 
 /// **Merge a save's pull request as it stands**, its failed and missing checks included: the

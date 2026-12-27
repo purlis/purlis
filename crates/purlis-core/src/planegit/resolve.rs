@@ -18,8 +18,8 @@
 use std::path::Path;
 
 pub use super::resolvefolder::{
-    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, folder, markers_in, resolving,
-    said_by_hand,
+    Chosen, Conflicts, Resolving, ResolvingKey, Settled, Side, folder, markers_in, newer,
+    resolving, said_by_hand,
 };
 use super::{Claim, PushResult, changed_paths, git, rebase_in_progress, resolvefolder, tail};
 use crate::gitstate;

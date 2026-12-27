@@ -405,6 +405,29 @@ describe("each alert in the Inbox", () => {
     expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
   });
 
+  it("says a resolve left open for a day once, with since when, and opens the Saving view", async () => {
+    rows = [
+      {
+        severity: "bad",
+        subject: "open resolve",
+        detail: "a resolve is still open, and every save waits with it",
+        workspaces: [],
+        since: Math.floor(Date.now() / 1000) - 25 * 60 * 60,
+        way: { kind: "open-resolve", files: 2 },
+      },
+    ];
+    const open = await drawer();
+    const said = row(open, "open-resolve");
+    expect(said).toHaveTextContent("Resolve still open");
+    expect(said).toHaveTextContent(
+      /2 files have waited in the resolve folder since yesterday, .*, and every save waits with them\. Finish or abort it in Saving\./,
+    );
+
+    await userEvent.click(within(said).getByRole("button", { name: "Go to Saving" }));
+
+    expect(await screen.findByRole("tab", { name: /Saving/ })).toBeInTheDocument();
+  });
+
   it("says when the alerts could not be read, with Read again, and counts nothing it cannot", async () => {
     readingFails = "the plane could not be listed";
     const open = await drawer();

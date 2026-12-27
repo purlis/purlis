@@ -64,6 +64,9 @@ pub(crate) enum AlertWay {
     OpenProject { path: String },
     /// The project's Saving view, where a save is resolved.
     Saving,
+    /// **A resolve open for a day** (#10581): the Saving view, where it is finished or aborted.
+    /// `files` still conflict in it, and the row's `since` is when it was opened.
+    OpenResolve { files: u32 },
     /// **A save's red request** (`save-request-red`; the operator's rulings P1 and P2,
     /// 2026-10-13): the Inbox offers what the Saving view offers for it, Fix and Merge as it
     /// stands, so it is seen and answered without opening that view. `workspace` and `repo`
@@ -185,6 +188,31 @@ fn beside_the_indicator(alert: &alerts::Alert) -> Option<alerts::Alert> {
 /// caught is said at once: that save never goes through without somebody.
 const BLOCKED_FOR: f64 = 600.0;
 
+/// How long a resolve may stay open before the Inbox says so, once (D2.5, #10581).
+const RESOLVE_OPEN_FOR: u64 = 24 * 60 * 60;
+
+/// What the Inbox calls a resolve left open.
+pub(crate) const OPEN_RESOLVE: &str = "open resolve";
+
+/// **The Inbox's alert for a resolve opened at `at`**, in seconds since the epoch, once it has
+/// been open for [`RESOLVE_OPEN_FOR`]: every save waits with it.
+fn resolve_open(files: usize, at: u64, now: f64) -> Option<AlertRow> {
+    #[allow(clippy::cast_precision_loss)]
+    let since = at as f64;
+    #[allow(clippy::cast_precision_loss)]
+    let long = RESOLVE_OPEN_FOR as f64;
+    (now - since >= long).then(|| AlertRow {
+        severity: "bad".to_owned(),
+        subject: OPEN_RESOLVE.to_owned(),
+        detail: "a resolve is still open, and every save waits with it".to_owned(),
+        workspaces: Vec::new(),
+        since: Some(since),
+        way: AlertWay::OpenResolve {
+            files: u32::try_from(files).unwrap_or(u32::MAX),
+        },
+    })
+}
+
 /// The Inbox's alert for a plane whose save is blocked, once it has been for [`BLOCKED_FOR`], or
 /// at once for a file the save holds back for a definite secret (ADR 0141). The app's alone,
 /// not the core's: the terminal status line reads the core's alerts, and the Saving view is where
@@ -218,6 +246,14 @@ fn save_blocked(root: &Path, now: f64) -> Option<AlertRow> {
     let Some(why) = standing.blocked.as_deref() else {
         return held;
     };
+    // An open resolve is the person's own press, under way: said once it was left for a day, and
+    // never in place of a held key.
+    if standing.stopped_by == Some(planegit::RESOLVING) {
+        return held.or_else(|| {
+            planegit::resolve::resolving(root)
+                .and_then(|open| resolve_open(standing.conflicts.len(), open.at, now))
+        });
+    }
     // Otherwise from when the cause began, read from the cause itself: the push record for a
     // conflict or a stranded push, the journal line that recorded a branch mismatch. No cause
     // with a time, no alert — never a clock that restarts on every look.

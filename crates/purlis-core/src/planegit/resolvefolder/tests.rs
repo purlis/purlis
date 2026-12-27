@@ -584,3 +584,206 @@ fn a_file_settled_by_hand_that_holds_a_secret_is_refused_and_named() {
         root_is_as_it_was(&two, &before);
     }
 }
+
+/// The remote moved once more after the folder was cut: `change` is what the other machine did.
+fn remote_moves(two: &Two, change: impl FnOnce(&Path)) {
+    change(&two.theirs);
+    two.land_theirs("theirs, later");
+}
+
+/// **Continue on an out-of-date resolve keeps the resolution** (D8.5, #10581): where the project
+/// pushes directly, the newer commits come in by a merge. A replay leaves merges out, so it
+/// dropped the one that settled the conflict and stopped on the same files again.
+#[test]
+fn continue_on_an_out_of_date_resolve_keeps_the_resolution() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    // What the push after it does once the remote refused it: bring the newer commits in.
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+    assert_eq!(
+        crate::planegit::count(&two.mine, "HEAD..refs/remotes/origin/release"),
+        Some(0),
+        "the remote takes the push"
+    );
+}
+
+#[test]
+fn a_newer_commit_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resolution_in_it() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    remote_moves(&two, |theirs| {
+        write(
+            theirs,
+            "shared.md",
+            &SHARED.replace("one", "one, theirs again"),
+        );
+    });
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(
+        start_fetched(&two.mine, &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+
+    let marked = read(&folder(&two.mine), "shared.md");
+    assert!(marked.contains("one, both"), "{marked}");
+    assert!(marked.contains("one, theirs again"), "{marked}");
+    assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
+}
+
+#[test]
+fn a_resolve_folder_nobody_edited_is_made_again_when_the_remote_moves() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    let opened = resolving(&two.mine).unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "newer.md", "newer\n");
+        std::fs::remove_file(theirs.join("theirs.md")).unwrap();
+    });
+    assert_eq!(newer(&two.mine), 1);
+
+    follow(&two.mine);
+
+    let made = resolving(&two.mine).expect("still open");
+    assert_ne!(made.theirs, opened.theirs);
+    assert_eq!(
+        made.theirs,
+        run(&two.mine, &["rev-parse", "origin/release"])
+    );
+    assert_eq!(made.at, opened.at, "it is still open since the first press");
+    assert!(made.remade.is_some());
+    assert_eq!(newer(&two.mine), 0);
+    let folder = folder(&two.mine);
+    assert_eq!(read(&folder, "newer.md"), "newer\n");
+    assert!(!folder.join("theirs.md").exists());
+    assert!(read(&folder, "shared.md").contains("<<<<<<<"));
+    root_is_as_it_was(&two, &before);
+
+    // It is the folder a first press would have cut, so Continue goes on from it.
+    write(&folder, "shared.md", "one, both\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
+/// Any trace of work keeps the folder: a settled line, a file staged, a file added, a file purlis
+/// was not asked about, a commit made there.
+#[test]
+fn a_resolve_folder_somebody_edited_is_kept_and_said_to_be_out_of_date() {
+    type Edit = fn(&Path);
+    let edits: [(&str, Edit); 5] = [
+        ("a line settled", |folder| {
+            write(folder, "shared.md", "one, both\ntwo\nthree\n");
+        }),
+        ("a file staged as it was cut", |folder| {
+            run(folder, &["add", "shared.md"]);
+        }),
+        ("a file added", |folder| write(folder, "notes.md", "why\n")),
+        ("another file changed", |folder| {
+            write(folder, "other.md", "changed\n");
+        }),
+        ("a side taken", |folder| {
+            run(folder, &["checkout", "--ours", "--", "shared.md"]);
+        }),
+    ];
+    for (what, edit) in edits {
+        let two = conflicting();
+        cut(&two.mine, "release").unwrap();
+        let opened = resolving(&two.mine).unwrap();
+        let folder = folder(&two.mine);
+        edit(&folder);
+        let shared = read(&folder, "shared.md");
+        remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+        follow(&two.mine);
+
+        assert_eq!(resolving(&two.mine), Some(opened), "{what}");
+        assert_eq!(read(&folder, "shared.md"), shared, "{what}");
+        assert!(!folder.join("newer.md").exists(), "{what}");
+        assert_eq!(newer(&two.mine), 1, "{what}");
+    }
+}
+
+#[test]
+fn a_record_from_before_the_folder_was_fingerprinted_is_never_made_again() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    let record = two.mine.join(".git").join(RECORD);
+    let mut held: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&record).unwrap()).unwrap();
+    held.as_object_mut().unwrap().remove("made");
+    std::fs::write(&record, held.to_string()).unwrap();
+    let opened = resolving(&two.mine).expect("an older record is still read");
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+
+    follow(&two.mine);
+
+    assert_eq!(resolving(&two.mine), Some(opened));
+}
+
+/// The remote took this machine's line: nothing is left to settle, so no folder is kept open.
+#[test]
+fn a_resolve_the_newer_commits_settle_is_closed_when_nobody_edited_it() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    remote_moves(&two, |theirs| {
+        write(theirs, "shared.md", &SHARED.replace("one", "one, mine"));
+    });
+
+    follow(&two.mine);
+
+    assert!(resolving(&two.mine).is_none());
+    assert!(!folder(&two.mine).exists());
+    root_is_as_it_was(&two, &before);
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+}
+
+/// Ruling 18 (#10573): a file a save holds back stops Continue where the merge changes it too,
+/// and what is said names it as held back, never as something to save.
+#[test]
+fn continue_stopped_by_a_held_file_says_to_settle_that_file_first() {
+    let two = conflicting();
+    let before = two.head();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(&two.mine, "theirs.md", "password: hunter2is\n");
+
+    let refused = carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said);
+
+    assert_eq!(
+        refused,
+        Settled::Refused(
+            "Continue stopped, and nothing moved: `theirs.md` is held back, and the result \
+             changes it too. Settle that file first, then press Continue. The resolve folder \
+             and your edits are kept."
+                .into()
+        )
+    );
+    assert_eq!(two.head(), before);
+    let kept = resolving(&two.mine).expect("the folder is kept");
+    assert_eq!(kept.waits_on, vec!["theirs.md".to_owned()]);
+
+    std::fs::remove_file(two.mine.join("theirs.md")).unwrap();
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+}
