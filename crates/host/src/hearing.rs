@@ -164,7 +164,7 @@ pub trait Channel: Send + Sync + 'static {
     /// a window is. Given once, as the channel is opened. A channel given none, or that asks
     /// none, hands every question to the window.
     fn decides_with(&self, _decider: Arc<dyn crate::Decider>) {}
-    /// The window told `facts` of this project's chats, for its decider (1.128): answers what
+    /// The window told `facts` of this project's chats, for its decider (1.129): answers what
     /// the home holds that the window should too, `null` where nothing decides here, or why
     /// nothing was kept, in a sentence.
     fn home_told(&self, _facts: serde_json::Value) -> Result<serde_json::Value, String> {

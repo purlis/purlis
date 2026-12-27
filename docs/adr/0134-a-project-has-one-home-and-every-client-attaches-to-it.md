@@ -88,7 +88,4 @@ is read, and out of reach of a sandboxed chat.
 
 ## Amendments
 
-The amendments to this decision are files of their own in [`0134/`](0134/), one per
-amendment, named `<yyyy-mm-dd>-<slug>.md`. A new amendment is a new file there and never a
-section added to this record, so two pull requests that amend it do not touch the same lines
-(#1982).
+Each is a file of its own, by its date, in [`0134/`](0134/).

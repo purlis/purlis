@@ -11,7 +11,7 @@ part of it (#10617, under #10606).*
   under, what the project needs from the person, where everyone works, and which chats there are. A
   question it does not know, and a chat it was not told of, still goes to the window.
 - **The home holds its own record of its chats**, in memory. The window tells it what only the
-  window knows, whole as it takes the project and then as it changes (`TellHome`, protocol 1.128).
+  window knows, whole as it takes the project and then as it changes (`TellHome`, protocol 1.129).
   The record goes when the host lets go of the project. Nothing new is kept on disk.
 - **Attendance only goes down.** The home lowers a chat's attendance from the reports it hears, a
   window there or not, and a telling never raises it for the same chat, nor for one

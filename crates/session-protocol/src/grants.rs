@@ -374,7 +374,7 @@ pub enum Power {
     /// A start's `launch` that names a harness (#2217): a chat the window composed with the
     /// sandbox it compiled for its own machine, taken by the window's own host alone.
     LaunchAHarness,
-    /// `board_moved` and `board` (1.10), and `tell_home` (1.128): what a held project's kept board
+    /// `board_moved` and `board` (1.10), and `tell_home` (1.129): what a held project's kept board
     /// holds, what its chats are answered from in the home, and the
     /// window's moves of it.
     Board,
@@ -387,7 +387,8 @@ pub enum Power {
     /// a program held still and let go on (`hold`, 1.85, #6015), and a program ended as a
     /// hibernation (`hibernate`, 1.96, #7630).
     Reattach,
-    /// `quit` (1.13): the host ends every program and stops.
+    /// `quit` (1.13): the host ends every program and stops; and `stand_down` (1.128, #10478):
+    /// it stops where it has none.
     Quit,
     /// `take_back` (1.22): a relaying host names the window a link is for, and is named again
     /// the confinements of the chats that window started. Never the window's own.

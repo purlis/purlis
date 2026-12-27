@@ -1,6 +1,6 @@
 # Amended 2026-12-26: a new folder clears the record of a gone one on its branch
 
-**Built by #10472.** *Decided in implementation, to be confirmed* (D-10472-5).
+**Built by #10472.** *Decided in implementation, confirmed by the person on 2026-12-27* (D-10472-5).
 
 **Why.** Git keeps its record of a branch folder that was deleted, and lets no other folder stand
 on that branch while it does. Where a removal of purlis's own had locked the record and never came

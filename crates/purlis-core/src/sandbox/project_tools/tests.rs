@@ -752,6 +752,17 @@ fn a_declared_name_that_reads_as_an_option_gets_no_stand_in() {
     assert_eq!(declared(&host.root(), &host.clone_folder()), None);
 }
 
+/// The folder a ceiling names is not searched itself, so the project's own files are read only where
+/// it is the folder above (#10543).
+#[test]
+fn mise_searches_up_to_the_project_and_not_above_it() {
+    let (host, _, _) = with_a_mise("#!/bin/sh\n");
+    let applied = host.chat_in(&host.clone_folder());
+    let ceiling = PathBuf::from(var(&applied, "MISE_CEILING_PATHS").expect("a ceiling"));
+    let root = crate::sandbox::real(&applied.root);
+    assert_eq!(Some(ceiling.as_path()), root.parent());
+}
+
 /// mise reads its config under the names no chat writes, and under no other: not another of its
 /// names, nor a lock file, which says where a tool is downloaded from.
 #[test]

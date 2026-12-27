@@ -1782,7 +1782,8 @@ fn held(
 /// - A refused lookup of a host, by a program that does not use the proxy: "Start without the
 ///   sandbox", saying why a host grant would not help (#1631).
 /// - A write purlis makes for a chat through one of its commands, by its path
-///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476).
+///   ([`purlis_core::sandboxblock::way_out`]): that command, with no grant (#1408, #1476). Or a
+///   file mise reads: why no chat writes one, and what the person can do (#10543).
 /// - purlis's state, a protected file and any read (reads are denied only for the classes no
 ///   person grants): the brokered route. A local socket: "Start without the sandbox".
 /// - Anything else no grant names (the certificate check, a system service, starting a program,

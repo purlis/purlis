@@ -722,7 +722,7 @@ async fn accept(
                 let pid = peer.pid();
                 tokio::spawn(async move {
                     let chats = Arc::new(hosting.clone());
-                    match link::serve(peer, session::speaks(), &credentials, &chats).await {
+                    match link::serve(peer, hosting.speaks(), &credentials, &chats).await {
                         Ok(link) => {
                             // The window, back after the one that started this host went: it
                             // holds the chats as that one did (#2006).
@@ -731,6 +731,9 @@ async fn accept(
                                 say("a window's link was refused: this host has taken as many \
                                      windows as it holds");
                                 return;
+                            }
+                            if link.scope() == Scope::LocalUi {
+                                hosting.meets_a_window_of(link.build());
                             }
                             // Its first command says whether it is this host's or relayed to
                             // a runner this machine keeps (`relay_to`, 1.33, #2679).

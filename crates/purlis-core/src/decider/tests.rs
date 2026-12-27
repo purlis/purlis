@@ -418,7 +418,7 @@ fn a_task_s_report_is_read_off_its_lineage_and_its_outcome_only_once_it_has_one(
     };
     let owed = facts(Owed::Due);
     assert_eq!((owed.report, owed.outcome), (chats::Report::Owed, None));
-    for sent in [Owed::Sent, Owed::Again] {
+    for sent in [Owed::Sent, Owed::Again, Owed::Waiting { request: 7 }] {
         let sent = facts(sent);
         let done = Some("done".to_owned());
         assert_eq!((sent.report, sent.outcome), (chats::Report::Sent, done));

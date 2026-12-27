@@ -1419,7 +1419,8 @@ pub fn floor_planted_rules_but(
         String::new()
     };
     let (mut rules, mut shipped) = (Vec::new(), Vec::new());
-    for planted in &PLANTED {
+    for planted in PLANTED.map(super::Planted::at_the_floor) {
+        let planted = &planted;
         let name = planted_name(planted);
         let modules = if planted.is_shipped() { &*modules } else { "" };
         match lifted_at(planted, lifted) {

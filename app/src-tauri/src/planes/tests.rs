@@ -8280,6 +8280,52 @@ fn a_line_the_host_refused_still_holds_hibernate_back() {
 }
 
 #[test]
+fn keys_the_host_refused_leave_what_the_prompt_holds_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    the_pane_sends(&held, session, b"x");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"x".to_vec()], "the word is there");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.refuses_input(Some("the link broke"));
+    the_pane_sends(&held, session, b"\x7f");
+    held.lanes.in_turn(session, || {});
+    host.refuses_input(None);
+
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        InPrompt::NotKnown,
+        "the Backspace never reached it"
+    );
+}
+
+#[test]
+fn a_line_typed_in_its_turn_that_the_host_refused_leaves_the_prompt_not_known() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let session = a_chat_at_rest_heard(&held, dir.path());
+    held.operator_input(session, b"x").expect("typed");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.refuses_input(Some("the link broke"));
+    held.operator_input(session, b"\x7f")
+        .expect_err("the host refuses it");
+    host.refuses_input(None);
+
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        InPrompt::NotKnown,
+        "the Backspace never reached it"
+    );
+}
+
+#[test]
 fn a_line_no_turn_began_on_holds_its_chat_back_for_its_bound_on_the_gate_s_clock() {
     // #8235, 3: the 60 s lapse, as the facts a hibernation reads see it, on the clock the gate
     // tells the time by, so a paused clock pauses it too.
@@ -8652,7 +8698,8 @@ fn a_dispatched_task_is_refused_by_hand_with_its_typed_reason() {
     assert_eq!(
         crate::hibernation::facts_of(&held, session, false).as_a_task,
         Some(purlis_core::rested::AsATask {
-            owes_its_report: true
+            owes_its_report: true,
+            waits_on_its_request: false,
         }),
         "its record was never read as a task's, so nothing below is evidence"
     );
@@ -10023,6 +10070,130 @@ fn a_screen_is_kept_on_this_setup(held: &Held, session: u32, id: &str) {
 const FOCUS_IN: &[u8] = b"\x1b[I";
 
 #[test]
+fn a_key_typed_is_timed_in_the_command_its_lane_and_the_host_and_the_terminals_answer_is_not() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let keys = purlis_core::slowlog::keys::KeySpans::reading(|| 1);
+    let listening = tracing_subscriber::registry().with(keys.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_key(session, FOCUS_IN.to_vec(), true);
+        held.queue_key(session, b"a".to_vec(), true);
+    });
+    assert!(
+        becomes(|| host.typed(session) == [FOCUS_IN.to_vec(), b"a".to_vec()]),
+        "{:?}",
+        host.typed(session)
+    );
+
+    assert!(becomes(|| !keys.since(0).is_empty()), "no key was timed");
+
+    let hops: Vec<(String, u32)> = keys
+        .since(0)
+        .into_iter()
+        .map(|hop| (hop.name, hop.n))
+        .collect();
+    assert_eq!(
+        hops,
+        [
+            ("core entry".to_owned(), 1),
+            ("core lane".to_owned(), 1),
+            ("core host".to_owned(), 1),
+        ]
+    );
+}
+
+/// Counts the `key` spans opened, on the thread that opens them.
+#[derive(Clone, Default)]
+struct KeySpansOpened(Arc<std::sync::atomic::AtomicUsize>);
+
+impl<S: tracing::Subscriber> tracing_subscriber::Layer<S> for KeySpansOpened {
+    fn on_new_span(
+        &self,
+        attrs: &tracing::span::Attributes<'_>,
+        _id: &tracing::span::Id,
+        _ctx: tracing_subscriber::layer::Context<'_, S>,
+    ) {
+        if attrs.metadata().name() == purlis_core::slowlog::keys::SPAN {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }
+    }
+}
+
+#[test]
+fn a_key_opens_a_span_only_while_typing_is_timed() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let opened = KeySpansOpened::default();
+    let count = || opened.0.load(std::sync::atomic::Ordering::SeqCst);
+    let listening = tracing_subscriber::registry().with(opened.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_key(session, b"a".to_vec(), true);
+        assert_eq!(count(), 1, "a key's span is not seen here at all");
+
+        held.queue_key(session, b"b".to_vec(), false);
+        assert_eq!(count(), 1, "a span was opened while typing is not timed");
+    });
+}
+
+/// Every string in `value`, a field's name apart.
+fn words_in(value: &serde_json::Value, words: &mut std::collections::BTreeSet<String>) {
+    match value {
+        serde_json::Value::String(word) => {
+            words.insert(word.clone());
+        }
+        serde_json::Value::Array(all) => all.iter().for_each(|one| words_in(one, words)),
+        serde_json::Value::Object(all) => all.values().for_each(|one| words_in(one, words)),
+        _ => {}
+    }
+}
+
+/// The line in `slow.jsonl`, with the core's half in it, of a key typed for real: all its words
+/// are its kind, its window's label and its steps' names. So nothing typed, and no chat, whose
+/// name a window once sent as the tab in front.
+#[test]
+fn a_typing_line_in_the_file_holds_nothing_typed_and_names_no_chat() {
+    use tracing_subscriber::layer::SubscriberExt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (_host, _planes, _logs, held, session, _id) = a_chat_to_hibernate(dir.path());
+    let keys = purlis_core::slowlog::keys::KeySpans::reading(|| 1);
+    let listening = tracing_subscriber::registry().with(keys.clone());
+    tracing::subscriber::with_default(listening, || {
+        held.queue_key(session, b"hunter2".to_vec(), true);
+    });
+    assert!(becomes(|| !keys.since(0).is_empty()), "no key was timed");
+    let sent = serde_json::json!({
+        "kind": "typing", "ms": 310, "at": 2.0, "since": 0.0, "window": "main", "keys": 1,
+        "streaming": 0, "hops": [{"name": "echo", "n": 1, "p50_ms": 310, "p99_ms": 310}],
+        "hot": 1, "front": "steward 3", "opening": false, "render_ms": 0, "terminal_ms": 0,
+        "react": [], "events": [], "listeners": [], "answers": [], "marks": [],
+    });
+    let moment = serde_json::from_value(sent).expect("a typing moment");
+    let file = dir.path().join("slow.jsonl");
+
+    let line = crate::slowlog::line_of(moment, |since| keys.since(since));
+    purlis_core::slowlog::record_in(&file, &line).expect("it is written");
+
+    let written = std::fs::read_to_string(&file).expect("a line");
+    let mut words = std::collections::BTreeSet::new();
+    words_in(
+        &serde_json::from_str(&written).expect("one JSON line"),
+        &mut words,
+    );
+    let only = [
+        "core entry",
+        "core host",
+        "core lane",
+        "echo",
+        "main",
+        "typing",
+    ];
+    let only = std::collections::BTreeSet::from(only.map(str::to_owned));
+    assert_eq!(words, only, "{written}");
+}
+
+#[test]
 fn a_prompt_typed_before_the_intent_leaves_the_chat_hot_and_reaches_its_program() {
     // SC-4d (#7633): a key the pane sends while the act takes the screen aborts the act, and
     // the key reaches the program that is still there, once.
@@ -10093,6 +10264,11 @@ fn a_prompt_typed_after_the_intent_is_held_then_wakes_the_chat_and_reaches_its_w
     heard_from_the_woken_run(&held, woken);
 
     assert_eq!(host.typed(woken), [b"go on".to_vec()]);
+    assert_eq!(
+        held.closing().left_in_prompt(woken),
+        purlis_core::dispatched::InPrompt::Words,
+        "its prompt holds what it was handed"
+    );
 }
 
 #[test]
@@ -12922,3 +13098,108 @@ fn a_noticed(root: &std::path::Path) -> Arc<crate::stuck::Noticed> {
 /// The person's answer to a chat's browser Ask reaches the chat that asked (#10092).
 #[cfg(unix)]
 mod browser_answers;
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+#[cfg(unix)]
+#[test]
+fn a_waiting_task_told_a_fix_is_asked_for_its_report_as_that_turn_ends_and_not_before() {
+    use purlis_core::dispatched::{Landed, What, nudge};
+    use purlis_core::state::Detail;
+    use purlis_core::state::Event::{Stop, UserPromptSubmit};
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let own = purlis_core::ownwork::Said::default;
+    let asker = a_chat_heard_at_rest(&held, dir.path(), own(), false);
+    let waiting = purlis_core::dispatchrecord::waiting_fixture::WAITING;
+    let task = a_task_heard_at_rest(&held, dir.path(), asker, waiting);
+    // As its dispatch started it.
+    held.tasks()
+        .ledger()
+        .started(task, std::time::SystemTime::now());
+    let a_turn = || {
+        heard(&held, task, UserPromptSubmit, Detail::default());
+        heard(&held, task, Stop, Detail::default());
+        crate::dispatched::woke_later::settled();
+    };
+    let typed = || -> Vec<String> {
+        host.typed(task)
+            .iter()
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .collect()
+    };
+
+    // A turn nobody told it anything for asks for nothing: it has reported.
+    a_turn();
+    asks_after(
+        &held,
+        asker,
+        What::Tell {
+            to: task,
+            text: "The build is red.".to_owned(),
+        },
+    );
+    crate::dispatched::woke_later::settled();
+    assert!(becomes(|| !typed().is_empty()), "{:?}", typed());
+    assert!(
+        typed()[0].contains(&nudge(&[Landed::FollowUp])),
+        "{:?}",
+        typed()
+    );
+
+    // The turn it was told the fix in ends with no report of it.
+    purlis_core::dispatchtalk::take(held.root(), task);
+    a_turn();
+    assert!(becomes(|| typed().len() == 2), "{:?}", typed());
+    assert!(
+        typed()[1].contains(&nudge(&[Landed::ReportOwed])),
+        "{:?}",
+        typed()
+    );
+}
+
+#[test]
+fn the_app_s_act_hibernates_a_waiting_task_whoever_looked_at_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let clock = crate::autohibernate::HeldClock::new();
+    let (_planes, _logs, held) = gated_on(&host, dir.path(), &clock, 1);
+    let asker = a_claude_chat_resting(&held, dir.path(), "asker");
+    let task = a_claude_chat_resting(&held, dir.path(), "task");
+    let mut from =
+        purlis_core::dispatchrecord::waiting_fixture::waiting_task_fixture(dir.path()).from;
+    from.chat = asker;
+    held.chats().handed_from_for_tests(task, from);
+    nothing_on_screen(&held);
+
+    assert_eq!(held.hibernate_chat_idle(task, &|| true), Ok(()));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
+    use purlis_core::dispatched::What;
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held) = hibernating_on(&host, dir.path());
+    let own = purlis_core::ownwork::Said::default;
+    let asker = a_chat_heard_at_rest(&held, dir.path(), own(), false);
+    let waiting = purlis_core::dispatchrecord::waiting_fixture::WAITING;
+    let task = a_task_heard_at_rest(&held, dir.path(), asker, waiting);
+    held.hibernate_chat(task).expect("it hibernates");
+
+    asks_after(&held, asker, What::Cancel { of: task });
+    crate::dispatched::woke_later::settled();
+
+    assert_eq!(wake_runs(&logs), 0);
+    assert!(
+        host.typed(task).is_empty(),
+        "it has no program to type into"
+    );
+    assert_eq!(
+        held.chats().handed_from(task).map(|from| from.report),
+        Some(purlis_core::reopen::Owed::Sent)
+    );
+    assert!(held.tasks().ledger().ending(task));
+}

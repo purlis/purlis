@@ -1,6 +1,6 @@
 # Amendment, 2026-11-25: Developer ID signs on hosted runners only, and a stable build is notarized
 
-purlis/purlis now has an Apple Developer account (Purlis, Inc). Two of the operator's rulings of
+purlis/purlis now has an Apple Developer account (EasyDMARC, Inc.). Two of the operator's rulings of
 2026-11-25 follow from it, and each changes a thing this record said.
 
 **Developer ID signing happens on a GitHub-hosted macOS runner and on no other.** Since #7641 the

@@ -212,6 +212,17 @@ fn a_fact_charter_does_not_have_is_written_as_unknown_and_never_left_out() {
 }
 
 #[test]
+fn a_chat_resumed_from_one_that_cannot_be_named_has_it_written_as_unknown() {
+    let dir = plane(&["alpha"]);
+    let mut resumed = facts(alpha(), at(9, 0, 0));
+    let chat = resumed.chat.as_mut().unwrap();
+    chat.identity.resumed_from = Some(crate::reopen::A_CHAT_NOT_NAMED.to_owned());
+    let done = write(dir.path(), "Resumed", BODY, &resumed).unwrap();
+    let text = std::fs::read_to_string(&done.path).unwrap();
+    assert!(text.contains("\nresumed-from: unknown\n"), "{text}");
+}
+
+#[test]
 fn a_plane_root_record_goes_in_the_planes_own_sessions_directory() {
     let dir = plane(&[]);
     let done = write(

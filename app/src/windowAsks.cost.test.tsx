@@ -244,6 +244,8 @@ const BASELINE: Omit<Measured, "listensOnLoad"> = {
     "run-offer": 1,
     "sandbox-policy-changed": 1,
     "session-bus://answers": 1,
+    // The session host is of another build than the window (#10478).
+    "session-host-another-build": 1,
     "session-host-failing": 1,
     "session-host-not-in-the-background": 1,
     "settings-asked": 1,
