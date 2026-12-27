@@ -349,7 +349,7 @@ fn a_held_merge_says_which_rule_held_it() {
             Head::Theirs,
             TIP,
             Some(NotOwned::DoesNotCount),
-            "does not count as this chat's",
+            "no chat in this lineage owns the head of request 7",
         ),
         (
             Head::Theirs,
@@ -377,6 +377,58 @@ fn a_held_merge_says_which_rule_held_it() {
                 matches!(&out, Outcome::Held(told) if !told.said.contains(RULE)),
                 "{}: {out:?}",
                 shape.what
+            );
+        }
+    }
+}
+
+/// What the chat is told of each merge shape held for `head` and `why`.
+fn told(head: Head, why: Option<NotOwned>) -> Vec<(&'static str, String)> {
+    shapes()
+        .iter()
+        .map(|shape| {
+            let (s, _) = scene_told(Mode::Log, head, Some(true), why);
+            match send(&s, shape) {
+                Outcome::Held(told) => (shape.what, told.said),
+                out => panic!("{head:?} {why:?} {}: {out:?}", shape.what),
+            }
+        })
+        .collect()
+}
+
+/// #10647: a head recorded for a chat this one is not above is said by its request, whichever
+/// way the merge named it.
+#[test]
+fn a_merge_held_for_anothers_head_names_the_request_in_one_sentence() {
+    purlis_core::unsteered!();
+    for (shape, said) in told(Head::Theirs, Some(NotOwned::DoesNotCount)) {
+        assert!(
+            said.ends_with(
+                " Held whatever `guards.merge` says: no chat in this lineage owns the head of \
+                 request 7."
+            ),
+            "{shape}: {said}"
+        );
+    }
+}
+
+/// #10647: only a rule about deleting the head speaks of it. Whose the head is holds a merge for
+/// its own reason.
+#[test]
+fn a_held_merge_speaks_of_deleting_the_head_only_where_that_is_why_it_is_held() {
+    purlis_core::unsteered!();
+    for (head, why, about_deletion) in [
+        (Head::Allowed, None, true),
+        (Head::Theirs, None, false),
+        (Head::Theirs, Some(NotOwned::Nobody), false),
+        (Head::Theirs, Some(NotOwned::DoesNotCount), false),
+        (Head::Theirs, Some(NotOwned::MovedSince), false),
+    ] {
+        for (shape, said) in told(head, why) {
+            assert_eq!(
+                said.contains("the forge may delete the head once merged"),
+                about_deletion,
+                "{head:?} {why:?} {shape}: {said}"
             );
         }
     }

@@ -668,6 +668,8 @@ fn a_lookup_that_cannot_read_a_head_makes_the_head_unknown() {
     );
 }
 
+mod what_a_merge_reads;
+
 /// The production [`RunObjects`] under a [`ChatPolicy`], end to end (#7526): update-branch is
 /// decided by what the forge says the head is and by the record the push rule reads, with no
 /// test double for either.
