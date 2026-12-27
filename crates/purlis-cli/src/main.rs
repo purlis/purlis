@@ -1398,6 +1398,9 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                         purlis_core::hookchannel::HookChannels::keeping(log.clone())
                             .carrying_dispatch_messages()
                             .recording_turns_here()
+                            // What appeared in a sandboxed chat's folders, looked for here
+                            // and read by the window from this host's event log (#10542).
+                            .looking_at_folders()
                             // And its chats share the runner's memory (#10429).
                             .sharing_memory(),
                         Confines {

@@ -60,6 +60,12 @@
 //! `<state>/app/arrived/<chat>.json`, by the chat's own id, so it outlives a restart. Every harness
 //! is compiled to deny a chat reading or writing it: no chat learns what is recorded, or holds the
 //! folder's lock.
+//!
+//! # A chat on another machine
+//!
+//! Each look is taken in the process that runs the chat ([`looks`]): the desktop app, or a runner's
+//! or a native host's own. What a host finds crosses in its event log, and is kept here in the
+//! chat's record, apart from what this machine's look found ([`relayed`], #10542).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{self, Read};
@@ -67,6 +73,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use super::{PLANTED, Reach};
+
+pub mod looks;
+pub mod relayed;
 
 /// The name of the folder of the records, in the app's folder of the state.
 pub const DIR: &str = "arrived";
@@ -444,6 +453,18 @@ struct Record {
     /// Notice's age, so a card read hours after it was first drawn says when it was found.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     told_at: Option<u64>,
+    /// What the looks of the hosts that ran this chat found, by what the window calls each
+    /// ([`relayed`]), until it is put away. Text alone: none is a path of this machine's.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    elsewhere: BTreeMap<String, Elsewhere>,
+}
+
+/// What looks on another machine found in a chat's folders there.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Elsewhere {
+    pub paths: BTreeSet<String>,
+    pub unread: BTreeSet<String>,
+    pub cut_short: bool,
 }
 
 /// What one look found, for the audit: paths and no contents.
@@ -490,6 +511,8 @@ pub struct Told {
     pub cut_short: bool,
     /// When a look last put something on it, in seconds since the epoch, where one has (#5702).
     pub at: Option<u64>,
+    /// What was found on each other machine that ran the chat, by what the window calls it.
+    pub elsewhere: BTreeMap<String, Elsewhere>,
 }
 
 impl Told {
@@ -500,7 +523,7 @@ impl Told {
             .name
             .as_deref()
             .map_or_else(|| "A chat".to_owned(), crate::shown::line);
-        let list = |paths: &[String]| {
+        let list = |paths: &[&String]| {
             let shown: Vec<String> = paths
                 .iter()
                 .take(MOST_SHOWN)
@@ -518,23 +541,39 @@ impl Told {
             format!("{}{rest}", shown.join(", "))
         };
         let mut out = format!("{chat}:");
-        if !self.paths.is_empty() {
-            out.push_str(&format!(
-                " these appeared in a folder it can write: {}. They can run outside the sandbox \
-                 if you or a tool work in that folder. purlis changed nothing.",
-                list(&self.paths)
-            ));
-        }
-        if !self.unread.is_empty() {
-            out.push_str(&format!(
-                " purlis could not read {}, so it can't say what they hold.",
-                list(&self.unread)
-            ));
-        }
-        if self.cut_short {
-            out.push_str(
-                " purlis stopped before it had looked through all of this chat's folders, so \
-                 this check is incomplete.",
+        let mut say = |on: &str, paths: &[&String], unread: &[&String], cut_short: bool| {
+            if !paths.is_empty() {
+                out.push_str(&format!(
+                    " these appeared{on} in a folder it can write: {}. They can run outside the \
+                     sandbox if you or a tool work in that folder. purlis changed nothing.",
+                    list(paths)
+                ));
+            }
+            if !unread.is_empty() {
+                out.push_str(&format!(
+                    " purlis could not read {}{on}, so it can't say what they hold.",
+                    list(unread)
+                ));
+            }
+            if cut_short {
+                out.push_str(&format!(
+                    " purlis stopped before it had looked through all of this chat's folders{on}, \
+                     so this check is incomplete."
+                ));
+            }
+        };
+        say(
+            "",
+            &self.paths.iter().collect::<Vec<_>>(),
+            &self.unread.iter().collect::<Vec<_>>(),
+            self.cut_short,
+        );
+        for (place, found) in &self.elsewhere {
+            say(
+                &format!(" on {}", crate::shown::line(place)),
+                &found.paths.iter().collect::<Vec<_>>(),
+                &found.unread.iter().collect::<Vec<_>>(),
+                found.cut_short,
             );
         }
         out
@@ -1101,6 +1140,7 @@ pub fn told(plane: &Path) -> Vec<Told> {
         .filter(|(_, record)| {
             !record.arrived.is_empty()
                 || !record.unread.is_empty()
+                || !record.elsewhere.is_empty()
                 || (record.cut_short && !cut_short_told_for.contains(&record.watched.folders))
         })
         .map(|(chat, record)| Told {
@@ -1110,6 +1150,7 @@ pub fn told(plane: &Path) -> Vec<Told> {
             unread: record.unread.into_iter().collect(),
             cut_short: record.cut_short,
             at: record.told_at,
+            elsewhere: record.elsewhere,
         })
         .collect()
 }
@@ -1133,6 +1174,8 @@ pub fn put_away(plane: &Path, chat: &str) -> io::Result<()> {
         }
         record.cut_short_told = record.cut_short_told || record.cut_short;
         record.told_at = None;
+        // The host that found it told it once, and tells what takes its place.
+        record.elsewhere.clear();
         write(plane, &path, &record)
     })
 }

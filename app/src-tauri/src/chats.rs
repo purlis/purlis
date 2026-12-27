@@ -7352,13 +7352,16 @@ impl Chats {
                     },
                 )?;
                 // What is in its folders as it starts, before its program can change them. A
-                // chat on a runner keeps its folders there, and a chat with no id cannot be
-                // told of.
+                // chat on a runner keeps its folders there, where its host records them (#10542),
+                // and a chat with no id cannot be told of.
                 if let (false, Some(id)) = (on_the_runner, identity.id.as_deref()) {
                     crate::arrived::began(
                         applied.root(),
                         id,
-                        &purlis_core::reopen::shown_name(chat, harness.map(Harness::name)),
+                        Some(&purlis_core::reopen::shown_name(
+                            chat,
+                            harness.map(Harness::name),
+                        )),
                         applied.arrived_watch(
                             chat.cwd.as_deref(),
                             &purlis_core::sandbox::Machine::this(),
@@ -8629,6 +8632,27 @@ impl Chats {
             &one.chat,
             one.harness.map(Harness::name),
         ))
+    }
+
+    /// What the window calls the chat whose own id is `id`: one open here, or one still coming
+    /// back.
+    pub fn shown_name_of(&self, id: &str) -> Option<String> {
+        let is_it = |chat: &Chat| chat.identity.id.as_deref() == Some(id);
+        let open = lock(&self.open)
+            .values()
+            .find(|one| is_it(&one.chat))
+            .map(|one| purlis_core::reopen::shown_name(&one.chat, one.harness.map(Harness::name)));
+        open.or_else(|| {
+            lock(&self.coming)
+                .iter()
+                .find(|one| is_it(&one.chat))
+                .map(|one| {
+                    purlis_core::reopen::shown_name(
+                        &one.chat,
+                        one.chat.harness().map(Harness::name),
+                    )
+                })
+        })
     }
 
     /// The harness `session` was started as, or none for a shell or a chat charter does not

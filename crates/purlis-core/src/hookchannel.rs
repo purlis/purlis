@@ -903,6 +903,9 @@ pub struct HookChannels {
     /// What each channel records its chats' turns with, where it records them: a runner's host
     /// (#5427). The window records the turns of the chats it runs itself.
     records_turns: Option<Reader>,
+    /// Whether what appeared in a sandboxed chat's folders is looked for here as its turn
+    /// ends: a runner's host (#10542). The window looks for the chats it runs itself.
+    looks_at_folders: bool,
     /// The machine's build slots, one pool for every project this host holds (#9561).
     #[cfg(unix)]
     build_slots: crate::buildslots::Slots,
@@ -922,6 +925,7 @@ impl HookChannels {
             spools_after: A_SPOOL_IS_LOOKED_AT_AFTER,
             carries_messages: false,
             records_turns: None,
+            looks_at_folders: false,
             #[cfg(unix)]
             build_slots: crate::buildslots::Slots::of_this_machine(),
             ran_on: Mutex::default(),
@@ -960,6 +964,16 @@ impl HookChannels {
     pub fn recording_turns(self, reader: Reader) -> HookChannels {
         HookChannels {
             records_turns: Some(reader),
+            ..self
+        }
+    }
+
+    /// **Each channel looks at its sandboxed chats' folders as their turns end** (#10542,
+    /// [`crate::sandbox::arrived`]) and writes what it finds in the event log, which the
+    /// window reads over the link: a runner's host, whose chats' folders are its own.
+    pub fn looking_at_folders(self) -> HookChannels {
+        HookChannels {
+            looks_at_folders: true,
             ..self
         }
     }
@@ -1068,11 +1082,19 @@ impl purlis_host::Hear for HookChannels {
                 heard_from: {
                     let turns = turns.clone();
                     let begun = Arc::clone(&begun);
+                    let looks = self
+                        .looks_at_folders
+                        .then(|| (path.to_path_buf(), project.to_owned(), log.clone()));
                     Box::new(move |chat, heard| {
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
+                        }
+                        if let Some((root, project, log)) = &looks
+                            && ends_its_turn(heard)
+                        {
+                            looks_at_its_folders(root, project, log, chat);
                         }
                     })
                 },
@@ -1185,6 +1207,47 @@ fn hook_lines_recorded(
             other => other,
         })
     })
+}
+
+/// Whether `heard` is the end of a chat's own turn. A helper's end is no end of it.
+fn ends_its_turn(heard: &crate::hookwire::relay::Heard) -> bool {
+    matches!(
+        heard,
+        crate::hookwire::relay::Heard::Report(report)
+            if report.event == crate::state::Event::Stop && report.agent.is_none()
+    )
+}
+
+/// **What appeared in chat `number`'s folders is looked for, off this thread, and written in
+/// `log`** (#10542), under the chat, for project `project`, held at `root`. One that can't be
+/// looked at or written says so in the host's log, and the next turn's end looks again.
+fn looks_at_its_folders(root: &Path, project: &str, log: &EventLog, number: u32) {
+    use crate::sandbox::arrived;
+    let Some((id, _)) = crate::hostedchats::place(root, number) else {
+        return;
+    };
+    let (root, project, log, chat) = (
+        root.to_path_buf(),
+        project.to_owned(),
+        log.clone(),
+        id.clone(),
+    );
+    arrived::looks::turn_ended(&id, move || {
+        let looked = arrived::relayed::look_and_tell(&root, &project, &chat, &mut |body| {
+            log.write(Entry::Audited {
+                plane: root.clone(),
+                number: Some(number),
+                kind: arrived::AUDITED.to_owned(),
+                body,
+            })
+        });
+        if let Err(why) = looked {
+            host_says(&format!(
+                "what appeared in chat {number}'s folders was not told ({why}); they are looked \
+                 at again as its next turn ends"
+            ));
+        }
+    });
 }
 
 /// One held project's hook channel in the host.

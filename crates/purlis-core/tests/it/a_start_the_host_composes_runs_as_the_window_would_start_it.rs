@@ -628,6 +628,41 @@ fn a_sandboxed_composed_start_runs_in_the_confinement_the_host_started_for_it() 
     );
 }
 
+/// #10542: the host records what is in a sandboxed chat's folders before its program starts, so the
+/// look at a turn's end tells what appeared since, and nothing that was there.
+#[test]
+fn a_sandboxed_composed_start_records_its_folders_for_the_look_at_a_turns_end() {
+    use purlis_core::sandbox::arrived;
+    const CHAT: &str = "01J9CHAT0000000000000000AR";
+    purlis_core::unsteered!();
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+    fs::write(project.root().join(".envrc"), "there at the start\n").unwrap();
+
+    composed_starting(
+        &project,
+        &asking(|start| start.program = Some(CHAT.into())),
+        a_sandboxed_opencode_start(&project),
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+    arrived::looks::recorded(CHAT);
+    // Past a file timestamp's coarser clock.
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    fs::write(project.root().join(".mcp.json"), "{}\n").unwrap();
+
+    let looked = arrived::look(project.root(), CHAT, None)
+        .expect("a look")
+        .expect("the start's record");
+    let named = |name: &str| looked.new.iter().any(|path| path.ends_with(name));
+    assert!(named("/.mcp.json"), "{looked:?}");
+    assert!(!named("/.envrc"), "{looked:?}");
+}
+
 /// #9961: a sandboxed start the host composes is given its own read-here folder, in the kit's
 /// spool, as a start the window composes is (`chats/tests.rs` in the app, the same helper): the
 /// folder is there, its line names it, and its sandbox lets it write that folder. Not where its

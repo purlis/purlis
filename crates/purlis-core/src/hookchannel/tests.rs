@@ -1493,6 +1493,84 @@ fn a_chat_that_ran_on_keeps_its_keys_and_what_it_spooled_is_its_runs() {
     );
 }
 
+/// #10542: a runner's host looks at a sandboxed chat's folders as its turn ends, and writes what
+/// appeared in its event log, under the chat and for the project a window holds it by. A
+/// sub-agent's end is no end of the chat's turn.
+#[cfg(unix)]
+#[test]
+fn a_turns_end_heard_by_a_runners_host_writes_what_appeared_in_its_chats_folders() {
+    use crate::sandbox::arrived;
+    use purlis_host::Hear as _;
+    const CHAT: &str = "01K6W0RKER000000000000000C";
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let folder = root.join("work");
+    std::fs::create_dir_all(&folder).unwrap();
+    let watched = arrived::Watched {
+        folders: vec![folder.clone()],
+        ..arrived::Watched::default()
+    };
+    arrived::begin(&root, CHAT, None, &watched).unwrap();
+    let token = crate::hookwire::ChatToken::from("a-token-of-its-own");
+    let hear = HookChannels::keeping(a_log_in(logs.path())).looking_at_folders();
+    hear.ran_on.lock().unwrap().insert(
+        root.clone(),
+        vec![RanOn {
+            number: 4,
+            chat: CHAT.into(),
+            run: Some("01K6W0RKRUN00000000000000C".into()),
+            token: Some(token.clone()),
+            folder: Some(folder.clone()),
+            process: std::process::id(),
+            sandboxed: true,
+        }],
+    );
+    let _channel = hear
+        .open("01J9PRJCT00000000000000000", &root, Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+    std::fs::write(folder.join(".envrc"), "x\n").unwrap();
+    let socket = socket_for(Some(&root)).socket;
+    let found = || -> Vec<session::Event> {
+        crate::eventlog::read(logs.path())
+            .expect("the log reads")
+            .into_iter()
+            .filter(|event| event.kind == arrived::AUDITED)
+            .map(|event| serde_json::from_value(serde_json::to_value(event).unwrap()).unwrap())
+            .collect()
+    };
+
+    // No window is there to take either line, which is not what is asked here.
+    let _ = crate::hookwire::send(
+        &socket,
+        Some(&token),
+        &crate::hookwire::Report {
+            agent: Some("a-helper".into()),
+            ..a_report(4, crate::state::Event::Stop)
+        },
+    );
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(found().is_empty(), "a helper's end");
+    let _ = crate::hookwire::send(
+        &socket,
+        Some(&token),
+        &a_report(4, crate::state::Event::Stop),
+    );
+
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    while found().is_empty() {
+        assert!(std::time::Instant::now() < deadline, "nothing was written");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    let events = found();
+    assert_eq!(events.len(), 1, "{events:?}");
+    let told = arrived::relayed::Relayed::of(&events[0]).expect("a finding");
+    assert_eq!(told.chat, CHAT);
+    assert_eq!(told.project, "01J9PRJCT00000000000000000");
+    assert_eq!(told.paths, ["work/.envrc"]);
+}
+
 /// #10269, #10429: a chat the last host left running has its share of the runner's memory from the
 /// moment its project's channel opens, as one started here has, until the project is let go of.
 #[cfg(target_os = "linux")]
