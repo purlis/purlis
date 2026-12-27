@@ -19,16 +19,6 @@ and below is the brief it was handed then";
 /// What the task was briefed with, as `a_dispatch` sends it.
 const ITS_BRIEF: &str = "# Check the queue\nSay how many are stuck.";
 
-/// A steward chat and the one task it dispatched, on a pretend host.
-fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    (plane, host, planes, id, held, steward, task)
-}
-
 /// It is still `steward`'s task, owing its report, and the only one running under it.
 fn still_its_askers_task(held: &Held, steward: u32, task: u32) {
     let from = held
