@@ -111,10 +111,7 @@ fn upgraded_as_asked(request: &[u8]) -> Vec<u8> {
         .find_map(|line| line.strip_prefix("Sec-WebSocket-Protocol: "))
         .unwrap()
         .to_owned();
-    assert_eq!(
-        asked, "purlis-phone.1",
-        "a paired phone asks for its own link"
-    );
+    assert_eq!(asked, "purlis-phone.1", "a paired phone asks for its own link");
     let answer = String::from_utf8(upgraded(request)).unwrap();
     answer.replace("purlis-pair.1", &asked).into_bytes()
 }
@@ -218,8 +215,7 @@ fn connected(client: &Client) -> ClientStep {
 }
 
 fn linked(seen: &[ClientEvent]) -> bool {
-    seen.iter()
-        .any(|event| matches!(event, ClientEvent::Linked))
+    seen.iter().any(|event| matches!(event, ClientEvent::Linked))
 }
 
 fn last_shown(seen: &[ClientEvent]) -> Option<Snapshot> {
@@ -263,10 +259,7 @@ async fn a_paired_phone_links_to_the_homes_own_end_and_follows_what_it_shows() {
         let FromClient::Follow(follow) = read_frame(&mut io).await else {
             panic!("the phone follows first");
         };
-        assert_eq!(
-            follow.since, None,
-            "a phone that has read nothing asks for a snapshot"
-        );
+        assert_eq!(follow.since, None, "a phone that has read nothing asks for a snapshot");
         write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
         let mut changed = ask("d2");
         changed.says = "Run cargo build".into();
@@ -421,31 +414,18 @@ async fn a_deny_goes_once_unsigned_and_its_outcome_comes_back_under_its_id() {
         };
         let act = purlis_client_protocol::read_act(act).unwrap();
         let acted = Acted::from(Outcome::Done {});
-        write_frame(
-            &mut io,
-            &FromHome::Acted {
-                id,
-                acted: Box::new(acted),
-            },
-        )
-        .await;
+        write_frame(&mut io, &FromHome::Acted { id, acted: Box::new(acted) }).await;
         act
     });
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let prepared = client.make(&deny()).unwrap();
     assert!(!prepared.needs_unlock, "a Deny takes power away");
     let step = client.send(prepared.action.clone(), None).unwrap();
-    let seen = carry(&client, &mut phone_end, step, |seen| {
-        acted_of(seen).is_some()
-    })
-    .await;
+    let seen = carry(&client, &mut phone_end, step, |seen| acted_of(seen).is_some()).await;
     let act: Act = home.await.unwrap();
     assert_eq!(act.action, prepared.action);
     assert_eq!((act.store.as_str(), act.device.as_str()), (STORE, DEVICE));
-    assert_eq!(
-        act.seen_at, 1_000,
-        "the home's time of the last thing shown"
-    );
+    assert_eq!(act.seen_at, 1_000, "the home's time of the last thing shown");
     assert_eq!(act.signature, None);
     let (action, acted) = acted_of(&seen).unwrap();
     assert_eq!(action, prepared.action);
@@ -483,9 +463,7 @@ async fn an_allow_is_signed_over_the_whole_action_and_asked_for_in_the_homes_wor
     );
     let prepared = client.make(&allow()).unwrap();
     let signature_again = signed_by(&signing_key(), &prepared.signs);
-    let step = client
-        .send(prepared.action.clone(), Some(signature_again))
-        .unwrap();
+    let step = client.send(prepared.action.clone(), Some(signature_again)).unwrap();
     carry(&client, &mut phone_end, step, |_| true).await;
     let act = home.await.unwrap();
     let key = PhoneKey::read(
@@ -495,10 +473,7 @@ async fn an_allow_is_signed_over_the_whole_action_and_asked_for_in_the_homes_wor
     )
     .unwrap();
     let held = act.signature.as_deref().map(unhex).unwrap();
-    assert!(
-        key.signed(&signed::bytes(HOME, &act), &held),
-        "the home's check holds"
-    );
+    assert!(key.signed(&signed::bytes(HOME, &act), &held), "the home's check holds");
 }
 
 #[tokio::test]
@@ -522,17 +497,9 @@ async fn an_answer_to_an_ask_as_it_no_longer_stands_is_not_made() {
         "chat": "c1", "run": "r1", "last_turn": "t0", "words": "and the tests"
     }})
     .to_string();
-    assert_eq!(
-        client.make(&late_send),
-        Err(NotMade::Changed),
-        "a turn came since"
-    );
+    assert_eq!(client.make(&late_send), Err(NotMade::Changed), "a turn came since");
     let stop = serde_json::json!({ "stop": { "chat": "c1", "run": "r0" } }).to_string();
-    assert_eq!(
-        client.make(&stop),
-        Err(NotMade::Gone),
-        "a stop never ends a later run"
-    );
+    assert_eq!(client.make(&stop), Err(NotMade::Gone), "a stop never ends a later run");
 }
 
 #[tokio::test]
@@ -609,17 +576,11 @@ async fn an_action_with_no_outcome_goes_again_under_its_id_once_the_next_link_ha
     let linked_at = Instant::now();
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let early = client.tick_at(linked_at);
-    assert!(
-        early.send.is_empty(),
-        "nothing goes before the home's settle time"
-    );
+    assert!(early.send.is_empty(), "nothing goes before the home's settle time");
     let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
     carry(&client, &mut phone_end, settled, |_| true).await;
     let sent_again = second.await.unwrap();
-    assert_eq!(
-        sent_again, sent_first,
-        "the same id, so the home does it at most once"
-    );
+    assert_eq!(sent_again, sent_first, "the same id, so the home does it at most once");
     assert_eq!(sent_again, prepared.action);
 }
 
@@ -639,9 +600,7 @@ async fn an_allow_with_no_outcome_after_five_minutes_is_dropped_as_too_old() {
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let prepared = client.make(&allow()).unwrap();
     let signature = signed_by(&signing_key(), &prepared.signs);
-    let step = client
-        .send(prepared.action.clone(), Some(signature))
-        .unwrap();
+    let step = client.send(prepared.action.clone(), Some(signature)).unwrap();
     carry(&client, &mut phone_end, step, |_| true).await;
     client.age_pending(Duration::from_secs(5 * 60));
     let seen = client.tick().events;
@@ -661,7 +620,11 @@ fn kept_of(seen: &[ClientEvent]) -> Option<(String, serde_json::Value)> {
 }
 
 /// **A home that shows its snapshot, then answers the first action with `outcome`**: the action.
-async fn answering(home_end: DuplexStream, identity: Arc<Identity>, outcome: Outcome) -> Act {
+async fn answering(
+    home_end: DuplexStream,
+    identity: Arc<Identity>,
+    outcome: Outcome,
+) -> Act {
     let mut io = let_in(home_end, &identity).await.expect("proved");
     let _ = read_frame(&mut io).await;
     write_frame(&mut io, &FromHome::Snapshot(Box::new(snapshot(7)))).await;
@@ -670,14 +633,7 @@ async fn answering(home_end: DuplexStream, identity: Arc<Identity>, outcome: Out
     };
     let act = purlis_client_protocol::read_act(act).unwrap();
     let acted = Acted::from(outcome);
-    write_frame(
-        &mut io,
-        &FromHome::Acted {
-            id,
-            acted: Box::new(acted),
-        },
-    )
-    .await;
+    write_frame(&mut io, &FromHome::Acted { id, acted: Box::new(acted) }).await;
     act
 }
 
@@ -761,21 +717,12 @@ async fn an_ask_shown_is_marked_seen_or_snoozed_with_no_unlock() {
         let prepared = client.make(&doing).expect("a mark is made");
         assert!(!prepared.needs_unlock, "a mark answers nothing");
         let step = client.send(prepared.action.clone(), None).unwrap();
-        assert!(
-            kept_of(&step.events).is_none(),
-            "a mark is not kept for the day"
-        );
-        let seen = carry(&client, &mut phone_end, step, |seen| {
-            acted_of(seen).is_some()
-        })
-        .await;
+        assert!(kept_of(&step.events).is_none(), "a mark is not kept for the day");
+        let seen = carry(&client, &mut phone_end, step, |seen| acted_of(seen).is_some()).await;
         assert_eq!(acted_of(&seen).unwrap().1.outcome, Outcome::Done {});
         let act = home.await.unwrap();
         let sent = serde_json::to_value(&act.doing).unwrap();
-        assert_eq!(
-            sent,
-            serde_json::from_str::<serde_json::Value>(&doing).unwrap()
-        );
+        assert_eq!(sent, serde_json::from_str::<serde_json::Value>(&doing).unwrap());
     }
 }
 
@@ -787,16 +734,10 @@ async fn a_mark_is_made_only_of_an_ask_as_it_is_shown_while_the_computer_is_reac
     let _home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let seen = serde_json::json!({ "seen": {} });
-    assert_eq!(
-        client.make(&a_mark("a1", "d0", &seen)),
-        Err(NotMade::Changed)
-    );
+    assert_eq!(client.make(&a_mark("a1", "d0", &seen)), Err(NotMade::Changed));
     assert_eq!(client.make(&a_mark("a9", "d1", &seen)), Err(NotMade::Gone));
     let cut_off = read_then_cut_off(&identity).await;
-    assert_eq!(
-        cut_off.make(&a_mark("a1", "d1", &seen)),
-        Err(NotMade::NotReached)
-    );
+    assert_eq!(cut_off.make(&a_mark("a1", "d1", &seen)), Err(NotMade::NotReached));
 }
 
 #[tokio::test]
@@ -815,13 +756,8 @@ async fn an_allow_is_never_kept_past_a_close_of_the_app() {
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let prepared = client.make(&allow()).unwrap();
     let signature = signed_by(&signing_key(), &prepared.signs);
-    let step = client
-        .send(prepared.action.clone(), Some(signature))
-        .unwrap();
-    assert!(
-        kept_of(&step.events).is_none(),
-        "an Allow is not written to be kept"
-    );
+    let step = client.send(prepared.action.clone(), Some(signature)).unwrap();
+    assert!(kept_of(&step.events).is_none(), "an Allow is not written to be kept");
     assert_eq!(client.answers(), "[]");
 }
 
@@ -832,26 +768,17 @@ async fn a_deny_made_with_no_signal_goes_on_the_next_link_and_applies_under_its_
     let (action, _) = deny_with_no_link(&client);
     let waiting: serde_json::Value = serde_json::from_str(&client.answers()).unwrap();
     assert_eq!(waiting[0]["label"], "Deny");
-    assert_eq!(
-        waiting[0]["digest"], "d1",
-        "bound to the ask as it was shown"
-    );
+    assert_eq!(waiting[0]["digest"], "d1", "bound to the ask as it was shown");
     assert!(waiting[0].get("acted").is_none(), "waiting");
 
     let (mut phone_end, home_end) = tokio::io::duplex(1 << 17);
     let home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
-    let seen = carry(&client, &mut phone_end, settled, |seen| {
-        acted_of(seen).is_some()
-    })
-    .await;
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
     let act = home.await.unwrap();
     assert_eq!(act.action, action, "sent under the id it was made with");
-    assert_eq!(
-        act.seen_at, 1_000,
-        "the home's time of what the phone had read"
-    );
+    assert_eq!(act.seen_at, 1_000, "the home's time of what the phone had read");
     let (_, answers) = kept_of(&seen).expect("what it came to is written");
     assert!(answers[0]["acted"]["outcome"]["done"].is_object());
 }
@@ -868,25 +795,16 @@ async fn an_ask_already_answered_says_so_and_the_phone_keeps_that_for_the_page()
     let _home = tokio::spawn(answering(home_end, identity.clone(), elsewhere.clone()));
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
-    let seen = carry(&client, &mut phone_end, settled, |seen| {
-        acted_of(seen).is_some()
-    })
-    .await;
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
     assert_eq!(acted_of(&seen), Some((action, Acted::from(elsewhere))));
     let (kept, answers) = kept_of(&seen).unwrap();
-    assert_eq!(
-        answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"],
-        "local-ui"
-    );
+    assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
 
     // Opened again, the app still says what became of it.
     let reopened = self::client(&identity);
     reopened.restore(kept);
     let answers: serde_json::Value = serde_json::from_str(&reopened.answers()).unwrap();
-    assert_eq!(
-        answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"],
-        "local-ui"
-    );
+    assert_eq!(answers[0]["acted"]["outcome"]["answered_elsewhere"]["by"], "local-ui");
 }
 
 #[tokio::test]
@@ -901,24 +819,15 @@ async fn an_ask_that_changed_is_kept_as_changed_without_the_ask_as_it_is_now() {
     let _home = tokio::spawn(answering(home_end, identity.clone(), changed.clone()));
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
-    let seen = carry(&client, &mut phone_end, settled, |seen| {
-        acted_of(seen).is_some()
-    })
-    .await;
+    let seen = carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
     assert_eq!(acted_of(&seen), Some((action, Acted::from(changed))));
     let (kept, answers) = kept_of(&seen).unwrap();
     let outcome = &answers[0]["acted"]["outcome"];
     assert!(outcome["changed"].is_object(), "{outcome}");
-    assert!(
-        outcome["changed"].get("ask").is_none(),
-        "the snapshot shows it now"
-    );
+    assert!(outcome["changed"].get("ask").is_none(), "the snapshot shows it now");
     let written: serde_json::Value = serde_json::from_str(&kept).unwrap();
     let outcome = &written["answers"][0]["acted"]["outcome"];
-    assert!(
-        outcome["changed"].get("ask").is_none(),
-        "nor is it written: {outcome}"
-    );
+    assert!(outcome["changed"].get("ask").is_none(), "nor is it written: {outcome}");
 }
 
 #[tokio::test]
@@ -937,19 +846,10 @@ async fn a_deny_kept_when_the_app_closed_comes_back_and_goes_once_under_its_id()
     let home = tokio::spawn(answering(home_end, identity.clone(), Outcome::Done {}));
     carry(&client, &mut phone_end, connected(&client), linked).await;
     let settled = client.tick_at(Instant::now() + Duration::from_secs(3));
-    carry(&client, &mut phone_end, settled, |seen| {
-        acted_of(seen).is_some()
-    })
-    .await;
+    carry(&client, &mut phone_end, settled, |seen| acted_of(seen).is_some()).await;
     let act = home.await.unwrap();
-    assert_eq!(
-        act.action, action,
-        "the same id, so the home does it at most once"
-    );
-    assert_eq!(
-        act.store, STORE,
-        "and names the store, so a moved home does nothing"
-    );
+    assert_eq!(act.action, action, "the same id, so the home does it at most once");
+    assert_eq!(act.store, STORE, "and names the store, so a moved home does nothing");
 }
 
 #[tokio::test]
@@ -967,11 +867,7 @@ async fn what_was_kept_for_another_home_or_allows_something_does_not_come_back()
 
     written["answers"][0]["act"]["signature"] = "3044".into();
     client.restore(written.to_string());
-    assert_eq!(
-        client.answers(),
-        "[]",
-        "an answer with a signature allows: never kept"
-    );
+    assert_eq!(client.answers(), "[]", "an answer with a signature allows: never kept");
 
     client.restore("not what was written".into());
     assert_eq!(client.answers(), "[]");
@@ -1000,8 +896,7 @@ async fn a_home_that_no_longer_knows_the_phone_empties_what_is_kept() {
             .await;
     });
     let seen = carry(&client, &mut phone_end, connected(&client), |seen| {
-        seen.iter()
-            .any(|event| matches!(event, ClientEvent::Ended { .. }))
+        seen.iter().any(|event| matches!(event, ClientEvent::Ended { .. }))
     })
     .await;
     let (refused, acted) = acted_of(&seen).expect("the page is told");
@@ -1027,8 +922,7 @@ async fn a_phone_the_home_removed_is_told_it_is_no_longer_paired() {
             .await;
     });
     let seen = carry(&client, &mut phone_end, connected(&client), |seen| {
-        seen.iter()
-            .any(|event| matches!(event, ClientEvent::Ended { .. }))
+        seen.iter().any(|event| matches!(event, ClientEvent::Ended { .. }))
     })
     .await;
     assert_eq!(
@@ -1080,20 +974,14 @@ async fn a_link_that_hears_nothing_for_thirty_seconds_ends_as_silent() {
         }]
     );
     assert!(!client.reached());
-    assert!(
-        client.shown().is_some(),
-        "the last view stays, to show with its time"
-    );
+    assert!(client.shown().is_some(), "the last view stays, to show with its time");
 }
 
 #[test]
 fn an_action_id_is_a_ulid() {
     let id = crate::client::ulid().unwrap();
     assert_eq!(id.len(), 26);
-    assert!(
-        id.chars()
-            .all(|one| "0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(one))
-    );
+    assert!(id.chars().all(|one| "0123456789ABCDEFGHJKMNPQRSTVWXYZ".contains(one)));
     assert_ne!(id, crate::client::ulid().unwrap());
 }
 
