@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798333935688,
+  "lastUpdate": 1798337636918,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88662,6 +88662,48 @@ window.BENCHMARK_DATA = {
             "value": 100.87937099999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.007, 100.345, 100.879, 102.040, 102.374 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "0538d16c0417d9b6a1f8fdca3100b3d8a3760365",
+          "message": "ADRs: the person confirmed the native host and runner chat decisions (#10721)\n\n* ADRs: the person confirmed the native host and runner chat decisions\n\nOn 2026-12-27 the person confirmed, as written, D-10269-7 to D-10269-15,\nD-10464-1 to D-10464-9, D-10416-1 to D-10416-5 and D-10472-1 to\nD-10472-7. Only the marker changes in each record.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4H8F50P46JVJ2SSES65EM\nPurlis-Persona: steward\n\n* ADRs: the person confirmed the Server home decisions\n\nOn 2026-12-27 the person confirmed D-10605-1 to D-10605-19 as written.\nThe marker is a line under the heading: adr-amendments reads a dated\nheading in a record as an amendment.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAT4H8F50P46JVJ2SSES65EM\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T23:47:00Z",
+          "tree_id": "5dfb805bd75eda6d24c2c1784f58a8ece3a84bcc",
+          "url": "https://github.com/purlis/purlis/commit/0538d16c0417d9b6a1f8fdca3100b3d8a3760365"
+        },
+        "date": 1798337611243,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.42246700000000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.415, 0.422, 0.422, 0.445, 0.453 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.552047,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.462, 16.501, 16.552, 16.586, 16.605 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.36378500000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.070, 101.106, 101.364, 101.622, 102.245 ms"
           }
         ]
       }
