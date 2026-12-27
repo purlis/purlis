@@ -69,7 +69,9 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
   home holds a conversation waits for the person.
 - Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
-- **Nothing removes an ended chat's folder or its build outputs**, and no code removes an image.
+- A runner image this desktop pulled leaves its engine once no pool, runner or container there uses
+  it (`pulledimages.rs`, #10755).
+- **Nothing removes an ended chat's folder or its build outputs.**
 
 That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
 nothing looks for it.

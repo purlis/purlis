@@ -24,6 +24,8 @@
 //!   ([`purlis_core::pools::DrainLook::Held`]). One woken that does not answer, or one removed
 //!   outside purlis whose home holds no conversation, stays unchecked until it runs again or the
 //!   person lets it go ([`NotChecked`]);
+//! - **each runner image this desktop pulled that nothing uses any more is removed**
+//!   ([`unused_images_removed`], #10755);
 //! - **a pool of a team's own image is never moved**: its row says its runner is behind
 //!   (`crate::dockerpools::docker_pool_version`).
 //!
@@ -117,13 +119,19 @@ async fn drained<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path
 async fn look<R: Runtime>(app: &tauri::AppHandle<R>, config: &std::path::Path) {
     // Machines without Docker first (#10269): they follow the release's own binary, not its image.
     crate::nativefollow::look(app, config).await;
-    // Nothing to do on a machine that keeps no pool, and nothing is asked of the network.
-    if purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
-        && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty())
+    // Nothing to do on a machine that keeps no pool, but for an image its last one left (#10755),
+    // and nothing is asked of the network.
+    let keeps_none = purlis_core::runners::pools(config).is_ok_and(|pools| pools.is_empty())
+        && purlis_core::runners::draining(config).is_ok_and(|draining| draining.is_empty());
+    if keeps_none && purlis_core::pulledimages::unused_engines(config).is_ok_and(|on| on.is_empty())
     {
         return;
     }
-    let named = release_images(app).await;
+    let named = if keeps_none {
+        None
+    } else {
+        release_images(app).await
+    };
     let looked_in = config.to_path_buf();
     let done = crate::off_the_window_background(
         "pools_moved_to_this_version",
@@ -577,6 +585,7 @@ pub fn let_go(
     let removed = purlis_core::pools::drain(&machine.config, &docker, kept.name(), Some(&unpair))
         .map_err(|why| why.to_string())?;
     forget_waiting_on(&machine.config, kept.pool(), kept.name());
+    unused_images_go(&machine.config, &docker);
     removed.left().map_or(Ok(()), Err)
 }
 
@@ -664,22 +673,20 @@ fn let_go_unasked(
             "Runner {runner} runs again, so it stays until a look checks what it holds."
         ));
     }
+    let docker = machine.for_pool(kept.pool())?.docker;
     let removed = match how {
         // Unpaired if it answers, as a drain tries; stopped, it goes all the same.
         NotChecked::Stopped => {
             let to = ToARunner::of_kept(machine, kept)?;
             let unpair = |_: &purlis_core::runners::Kept| crate::runnerlinks::unpair(&to);
-            let docker = machine.for_pool(kept.pool())?.docker;
             purlis_core::pools::drain(&machine.config, &docker, runner, Some(&unpair))
         }
-        NotChecked::HomeOnly => {
-            let docker = machine.for_pool(kept.pool())?.docker;
-            purlis_core::pools::drain_removed(&machine.config, &docker, runner)
-        }
+        NotChecked::HomeOnly => purlis_core::pools::drain_removed(&machine.config, &docker, runner),
     }
     .map_err(|why| why.to_string())?;
     crate::codeseed::could_not_ask(&machine.config, kept.pool(), kept.name());
     forget_waiting_on(&machine.config, kept.pool(), runner);
+    unused_images_go(&machine.config, &docker);
     removed.left().map_or(Ok(()), Err)
 }
 
@@ -855,9 +862,67 @@ pub fn follow_pools(machine: &Machine, named: &Named) -> Vec<String> {
     said
 }
 
+/// **Removes each runner image this desktop pulled that nothing uses any more**
+/// ([`purlis_core::pulledimages`], #10755), on this machine's engine and on each a pool here
+/// reaches: a line for each removed, and each that was not, which the next look tries again. No
+/// engine is asked anything where the records name no such image.
+#[cfg(unix)]
+pub fn unused_images_removed(machine: &Machine) -> Vec<String> {
+    use purlis_core::pulledimages;
+
+    let engines = match pulledimages::unused_engines(&machine.config) {
+        Ok(engines) => engines,
+        Err(why) => return vec![format!("no unused runner image was looked for: {why}")],
+    };
+    if engines.is_empty() {
+        return Vec::new();
+    }
+    let here = machine.docker.image_engine().ok();
+    let mut said = Vec::new();
+    for engine in engines {
+        let docker = if here.as_ref() == Some(&engine) {
+            machine.docker.clone()
+        } else {
+            // One no pool here reaches any more keeps its images: nothing says where it is.
+            let Ok(Some(pool)) = pulledimages::pool_on(&machine.config, &engine) else {
+                continue;
+            };
+            match machine.for_pool(&pool) {
+                Ok(on) => on.docker,
+                Err(why) => {
+                    said.push(format!(
+                        "pool {pool}'s unused runner images stay until its engine answers: {why}"
+                    ));
+                    continue;
+                }
+            }
+        };
+        said.extend(images_swept(&machine.config, &docker));
+    }
+    said
+}
+
+/// [`unused_images_removed`] on the one engine `docker` reaches, as a press that removed a runner
+/// or a pool there ends: what it says goes to the log, and changes nothing the press answers.
+#[cfg(unix)]
+pub(crate) fn unused_images_go(config: &std::path::Path, docker: &purlis_core::dockerpool::Docker) {
+    for line in images_swept(config, docker) {
+        tracing::warn!("purlis: {line}");
+    }
+}
+
+#[cfg(unix)]
+fn images_swept(config: &std::path::Path, docker: &purlis_core::dockerpool::Docker) -> Vec<String> {
+    match purlis_core::pulledimages::remove_unused(config, docker) {
+        Ok(swept) => swept.said(),
+        Err(why) => vec![format!("no unused runner image was removed: {why}")],
+    }
+}
+
 /// **Moves each pool of purlis's own image on `machine` whose runner needs it to `image`
 /// ([`follow_pools`]), and removes each draining
-/// runner `chats_on` says no chat is left on**: what was done, and what failed, a line each.
+/// runner `chats_on` says no chat is left on**, and then each image nothing uses any more
+/// ([`unused_images_removed`]): what was done, and what failed, a line each.
 /// With no `image`, only the draining runners. How many chats each one still keeps is noted for
 /// the Pools group ([`waiting_on`]). A pool that builds code is not moved to `image`, which is the
 /// runner image: a look moves it with [`follow_pools`] (#9610).
@@ -878,6 +943,7 @@ pub fn follow_and_drain(
         said.extend(follow_pools(machine, &named));
     }
     said.extend(drain_looked(machine, None, chats_on, left_on, held_on));
+    said.extend(unused_images_removed(machine));
     said
 }
 
@@ -909,6 +975,9 @@ pub(crate) fn drain_as_the_change_ends(
     held_on: &dyn Fn(&ToARunner) -> Result<Option<crate::runnerlinks::Held>, String>,
 ) {
     for line in drain_pool(machine, pool, chats_on, left_on, held_on) {
+        tracing::warn!("purlis: {line}");
+    }
+    for line in unused_images_removed(machine) {
         tracing::warn!("purlis: {line}");
     }
 }

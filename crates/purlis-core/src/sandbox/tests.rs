@@ -2153,6 +2153,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/pool-code.json"),
             // The runners a removal left on another engine (#2587).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-images.json"),
             // When each of them ran (#3492).
             std::path::PathBuf::from("/nonexistent-home/op/.config/purlis/runner-hours.jsonl"),
             // Each cluster pool's own copy of its kubeconfig's context (#3292).
@@ -2179,6 +2180,7 @@ fn a_chat_never_reads_or_writes_the_forge_answers_the_humans_token_fetched() {
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pools-not-warmed.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/pool-code.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runners-left.json"),
+            std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-images.json"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/runner-hours.jsonl"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/cluster-kubeconfigs"),
             std::path::PathBuf::from("/nonexistent-home/op/.config/charter/docker-context-tls"),

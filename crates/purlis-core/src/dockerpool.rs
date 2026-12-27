@@ -551,6 +551,13 @@ impl Image {
         }
     }
 
+    /// It by its name and digest alone, with no tag: what an engine keeps it under once it is
+    /// pulled by its digest.
+    #[must_use]
+    pub fn untagged(&self) -> Image {
+        Image(format!("{}@sha256:{}", self.name(), self.digest()))
+    }
+
     /// Its digest's 64 hex digits.
     pub fn digest(&self) -> &str {
         self.0
@@ -1711,7 +1718,7 @@ const MAKE_ROOM: &str = "Docker keeps its images, containers and volumes on a di
 const LEAST_FREE: u64 = 1_000_000_000;
 
 /// `bytes`, as `docker system df` writes a size: decimal, `MB` below a gigabyte.
-fn size_said(bytes: u64) -> String {
+pub(crate) fn size_said(bytes: u64) -> String {
     if bytes >= 1_000_000_000 {
         // One decimal place, rounded down: never more than there is.
         let tenths = bytes / 100_000_000;
@@ -2916,6 +2923,9 @@ pub struct Docker {
     /// **What the pin's own `docker info` said of the engine**, kept for the container check
     /// that comes after it on the same link (#7862, T6 Q2).
     pin_said: PinSaid,
+    /// The config home whose record each download is written in ([`Docker::recording_pulls_in`],
+    /// #10755), where there is one.
+    pulls_recorded_in: Option<std::path::PathBuf>,
 }
 
 /// **What a pool's pin check read of its engine, handed on once** (#7862, T6 Q2): the engine's
@@ -3143,6 +3153,8 @@ mod asked;
 pub mod kernel;
 pub use asked::Confinement;
 pub mod contract;
+mod images;
+pub use images::ImageRemoval;
 pub mod settings;
 
 /// Why a `docker` run gave no answer: it did not answer in its time ([`READS_WITHIN`]), or it
@@ -3329,6 +3341,7 @@ impl Docker {
             reach: None,
             tls: None,
             pin_said: PinSaid::default(),
+            pulls_recorded_in: None,
         }
     }
 
@@ -3768,6 +3781,9 @@ impl Docker {
         match ran {
             Ok(_) => {
                 step.done();
+                if let Some(config_root) = &self.pulls_recorded_in {
+                    crate::pulledimages::note_pulled(config_root, self, image);
+                }
                 Ok(())
             }
             Err(Failed::Late(_)) => {

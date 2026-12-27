@@ -644,6 +644,88 @@ fn a_draining_runner_is_removed_once_no_chat_is_left_on_it_and_not_before() {
     );
 }
 
+/// [`a_machine`], whose `docker` also holds `images`, each a file named by its digest, and removes
+/// one by its digest unless `image-rm-fails` is there.
+fn a_machine_holding(config: &std::path::Path, images: &[&str]) -> Machine {
+    let machine = a_machine(config);
+    let docker = config.join("docker");
+    let at = config.display();
+    let script = std::fs::read_to_string(&docker).unwrap().replacen(
+        "\ncase ",
+        &format!(
+            "\nfor last in \"$@\"; do :; done\nimage='{at}'/image-${{last##*:}}\ncase \"$1 $2\" in\n\
+             'image inspect') [ -f \"$image\" ] || exit 1; echo '[{{\"Size\":530000000}}]'; exit 0 ;;\n\
+             'image rm') [ -f '{at}/image-rm-fails' ] && exit 1; rm \"$image\"; exit 0 ;;\nesac\ncase "
+        ),
+        1,
+    );
+    std::fs::write(&docker, script).unwrap();
+    for image in images {
+        std::fs::write(image_file(config, image), "").unwrap();
+    }
+    machine
+}
+
+/// The file that says [`a_machine_holding`]'s Docker holds `image`.
+fn image_file(config: &std::path::Path, image: &str) -> std::path::PathBuf {
+    config.join(format!("image-{}", Image::pinned(image).unwrap().digest()))
+}
+
+/// **After an update the old image goes with the last runner of it, and the new one stays**
+/// (#10755). A removal that fails is said, and the next look makes it.
+#[test]
+fn the_old_image_goes_once_its_older_runner_is_removed_and_the_new_one_stays() {
+    let config = tempfile::tempdir().unwrap();
+    let machine = a_machine_holding(config.path(), &[OLD, NEW]);
+    a_pool_draining(&machine);
+    for runner in ["first", "first-fedcba98"] {
+        runners::note_locked(
+            &machine.config,
+            runner,
+            |kept| kept.engine = Some("engine-a".to_owned()),
+            &runners::lock(&machine.config),
+        )
+        .unwrap();
+    }
+    let there = |image: &str| image_file(config.path(), image).exists();
+    let look = |chats: u32| {
+        follow_and_drain(
+            &machine,
+            None,
+            &|_| Ok(chats),
+            &nothing_held,
+            &lists_nothing,
+        )
+    };
+
+    look(1);
+    assert_eq!(names(&machine), ["first", "first-fedcba98"]);
+    assert!(
+        there(OLD) && there(NEW),
+        "its older runner still runs on it"
+    );
+
+    std::fs::write(config.path().join("image-rm-fails"), "").unwrap();
+    let said = look(0);
+    assert_eq!(names(&machine), ["first-fedcba98"], "{said:?}");
+    assert!(
+        said.iter()
+            .any(|line| line.contains(OLD) && line.contains("was not removed")),
+        "{said:?}"
+    );
+    assert!(there(OLD));
+
+    std::fs::remove_file(config.path().join("image-rm-fails")).unwrap();
+    let said = look(0);
+    assert!(
+        said.iter()
+            .any(|line| line.contains(OLD) && line.contains("(530 MB) is removed")),
+        "{said:?}"
+    );
+    assert!(!there(OLD) && there(NEW));
+    assert!(look(0).is_empty(), "nothing is left to remove");
+}
+
 #[test]
 fn a_pool_already_of_this_versions_image_or_of_a_teams_own_is_left_as_it_is() {
     let config = tempfile::tempdir().unwrap();

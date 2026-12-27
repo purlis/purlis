@@ -77,6 +77,7 @@ fn add_with(
     draw: &runners::Draw<'_>,
 ) -> Result<Kept, Refused> {
     // Held across the whole add, so a removal of this pool, or another add of it, waits.
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     // Named after the pool, unless a runner left behind on another engine has that name
     // (#8473): read under the lock, which a removal that leaves one behind writes under.
@@ -1088,6 +1089,7 @@ pub fn follow_when_needed_as(
     image: &crate::dockerpool::Image,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let keeps = runners::pools(config_root)?
         .into_iter()
         .find(|pool| pool.name() == name)
@@ -1239,6 +1241,7 @@ fn follow_with(
     stands: &Stands<'_>,
 ) -> Result<Option<Kept>, Refused> {
     let (To::Same(kind, image) | To::Changed(kind, image)) = to;
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()
@@ -1351,6 +1354,7 @@ fn replace_as(
     next: &str,
     desktop: &Pinned,
 ) -> Result<Option<Kept>, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     if runners::changes_waiting(config_root, name)?.is_empty() {
         return Ok(None);
@@ -1568,6 +1572,7 @@ fn make_again_as(
     again: &str,
     desktop: &Pinned,
 ) -> Result<MadeAgain, Refused> {
+    let docker = &docker.recording_pulls_in(config_root);
     let locked = runners::lock(config_root);
     let pool = runners::pools(config_root)?
         .into_iter()

@@ -2976,6 +2976,12 @@ fn kept_by_purlis(root: &Path, machine: &Machine) -> KeptList {
                 home.join(crate::runners::left::FILE),
                 Access::ReadWrite,
             );
+            // The runner images this desktop pulled (#10755): what it may remove from an engine.
+            deny(
+                Class::HumanPowers,
+                home.join(crate::pulledimages::FILE),
+                Access::ReadWrite,
+            );
             // When each of those runners ran (#3492): denied as they are.
             deny(
                 Class::HumanPowers,
