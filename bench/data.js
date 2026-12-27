@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798369751825,
+  "lastUpdate": 1798375203565,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89292,6 +89292,48 @@ window.BENCHMARK_DATA = {
             "value": 101.9428635,
             "unit": "ms",
             "extra": "median of 5 runs: 101.166, 101.793, 101.943, 102.119, 102.204 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "25fff0513cf751f79e22a3085a436caa42919701",
+          "message": "Shared files keep fields an older build does not know (#10696) (#10765)\n\n* Shared files: the test that a rewrite keeps a newer build's fields, red (#10696)\n\nThe types carry the fields and nothing is kept yet, so each shared file's test\nfails for that reason.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: a rewrite keeps the fields a newer build wrote, and the grants file has a version (#10696)\n\nAn answer that replaces another takes over its unknown fields, also where a\ngrant is set aside twice, a report is kept again or a check fails again. A\npolicy is not accepted over a newer grants file this build cannot read, so the\nkeyring keeps what the newer build put there.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The plane root's git guard knows the list of a stored object's keys (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The record's test is of a task, and the guard's test sheds the shell's steering (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: tests that a newer grants file is read-only and a replaced answer goes whole, red (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* Shared files: a newer grants file is read-only, and an answer goes whole when another replaces it (#10696)\n\nA build that finds a newer version of the grants file grants nothing from it\nand writes nothing to it. A version that is no whole number makes the file\nunreadable. A policy is kept under the file's lock, so the keyring is written\nonly where the file is. A vault's revoke is audited once it is written.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The newer grants file's test holds sealed dispatch grants too (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n* The window's write guard knows that asking whether answers can be kept is a read (#10696)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATD122VQ3E8ZXVGQGZRZFH6\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T11:47:35Z",
+          "tree_id": "1fe63a54a41978e24fc67be199a9cbc484f790e5",
+          "url": "https://github.com/purlis/purlis/commit/25fff0513cf751f79e22a3085a436caa42919701"
+        },
+        "date": 1798375185928,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3291715,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.314, 0.327, 0.329, 0.330, 0.331 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.099259,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.038, 16.045, 16.099, 16.319, 16.650 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.6417825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.937, 101.234, 101.642, 101.705, 102.009 ms"
           }
         ]
       }
