@@ -12,9 +12,9 @@ import { untilFocused, untilSettled } from "../stories.testkit";
  * stands, so its edges came out soft or sharp by how far the slide was when the story typed.
  */
 export async function untilPageOpened(title: string): Promise<void> {
-  const heading = () => screen.getByRole("heading", { level: 2, name: title });
-  await untilFocused(heading, `${title} opens with the keyboard on its heading`);
-  const page = heading().closest(".phone-page");
-  if (page === null) throw new Error(`${title} is the heading of no screen`);
-  await untilSettled(page);
+  await untilFocused(
+    () => screen.getByRole("heading", { level: 2, name: title }),
+    `${title} opens with the keyboard on its heading`,
+  );
+  await untilSettled(screen.getByRole("region", { name: title }));
 }

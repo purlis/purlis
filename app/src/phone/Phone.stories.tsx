@@ -412,6 +412,7 @@ export const AFilesChange: Story = {
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
+    await untilPageOpened("site/footer.html");
     const drawn = () => canvas.getByRole("textbox", { name: "site/footer.html, what changed" });
     await waitFor(() => expect(drawn()).toBeVisible(), { timeout: 10_000 });
     // What was there is drawn over what replaced it, and nothing scrolls sideways.
@@ -1252,6 +1253,7 @@ export const ALongBack: Story = {
     await userEvent.tab();
     await untilFocused(() => files.getAllByRole("row")[0], "the first file");
     await userEvent.keyboard("{Enter}");
+    await untilPageOpened("site/footer.html");
     const back = await canvas.findByRole("button", {
       name: "Back to Footer links and the legal pages",
     });
@@ -1325,9 +1327,13 @@ export const SwipeFromAButton: Story = {
     at("pointermove", 40);
     await waitFor(() => expect(back).not.toHaveAttribute("data-pressed"));
     at("pointerup", 40);
+    // Let go, the screen slides back in to where it was.
+    const page = canvas.getByRole("region", { name: "Order page" });
+    await waitFor(() => expect(page).not.toHaveAttribute("data-moved"));
+    await untilSettled(page);
     await userEvent.tab();
     await untilFocused(() => canvas.getByRole("button", { name: "Allow once" }), "Allow once");
-    await expect(canvas.getByRole("region", { name: "Order page" })).toBeVisible();
+    await expect(page).toBeVisible();
     expectFocusInSight();
   },
 };
