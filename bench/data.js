@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798326458972,
+  "lastUpdate": 1798332695409,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88578,6 +88578,48 @@ window.BENCHMARK_DATA = {
             "value": 102.35394149999999,
             "unit": "ms",
             "extra": "median of 5 runs: 99.796, 100.029, 102.354, 102.368, 105.168 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "9941a13c652aaf688ebca92ed40affa90f1caa68",
+          "message": "A phone's message reaches a chat known to be at rest with an empty prompt, or is refused at once (#10600)\n\n* Red: a phone's message to a chat whose terminal was typed in, whose program ended, or that was brought back\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARERN1565FTYD824NBB71SZ\nPurlis-Persona: steward\n\n* A phone's message reaches a chat whose prompt was emptied again, and is refused at once where none can be handed over\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARERN1565FTYD824NBB71SZ\nPurlis-Persona: steward\n\n* Red: a phone's message to a chat with words not sent, keys that could not be followed, or a stop under way\n\nTests alone: the new calls answer as the code did before.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARRS9X3GY2751RC0A53V2K2\nPurlis-Persona: steward\n\n* A phone's message goes by what the keys are known to have left in the prompt\n\nOne Ctrl+C empties only a line that was followed, words typed during a turn still count after it ends, a digit that answers the harness's prompt is no text, and whether the person typed in a chat is read and never cleared.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MARRS9X3GY2751RC0A53V2K2\nPurlis-Persona: steward\n\n* Red: a phone's message to a chat whose prompt is not known to be empty\n\nTests alone. What was typed is forgotten when a session record is saved or a smart close is cancelled, keys not followed stop counting once a turn ends, and a reattached chat, a typed prompt and a woken chat read as empty.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* Red: keys the session host refused, and what the prompt is known to hold\n\nTests alone.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* A phone's message goes only into a prompt known to be empty\n\nWhat a prompt holds is followed from the chat's start until it closes or its program ends: a session record saved or a smart close cancelled keeps it, and a turn's end does not clear a key that was not followed. A chat a relaunched window reattached to is not known until a line is sent there, nor is one whose keys the session host refused. Text purlis typed for the person to send, and what a woken chat is handed, count as words not sent. Each refusal says what to do on the computer.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS2VH5YAX5RHDCZC99V34ZE\nPurlis-Persona: steward\n\n* Red: a line sent holds a phone's message back until the chat's own next turn\n\nAlso: Ctrl+C during a turn, keys the host refused in a turn of the lane, an option\npicked with an arrow, and a prompt purlis typed for the person to send. The six\nkey-sequence tests are one test over a table.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A line sent holds a phone's message back until the chat's own next turn begins\n\nWhat a prompt holds is one state on the followed line, so the Enter that empties it and\nthe hold it leaves change under one lock. Ctrl+C outside a chat at rest keeps only a\nprompt already known to be empty, keys the host refused leave it not known on both input\npaths, and a prompt purlis typed is refused with what clears it. ADR 0139 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* ADR 0139 amendment: name the ticket for a reattached chat\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* Red: a turn clears a sent line only where it is known to be that line's\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A turn clears a sent line only where it is known to be that line's\n\nThe hook that says a turn began does not say who began it. A line sent is taken by the next\nturn only where it is the one line sent since the last, was sent at rest, and neither purlis's\nown line nor the chat's own work could have begun that turn. After any other turn the prompt\nstays not known until a line sent at rest begins one. A reattached chat says why it is refused.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* Red: a line sent between the turns of two others is not taken by the second\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n* A turn takes one line sent before it, and those left hold a phone's message back\n\nA turn's start took every line sent before it, so one still queued could take a later line's\nplace. It now takes one, and none where a wake or the chat's own work may have begun it. The\nlines left are let go of once the chat was at rest for the bound a line is taken within, as a\ncommand may begin no turn. The refusal says when a second message is needed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASCRGE8A46K2DTMR9DKE9JG\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-26T22:17:27Z",
+          "tree_id": "90d685fb888a729b8dabe748ebd83e92839bda67",
+          "url": "https://github.com/purlis/purlis/commit/9941a13c652aaf688ebca92ed40affa90f1caa68"
+        },
+        "date": 1798332670983,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.540732,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.532, 0.536, 0.541, 0.543, 0.568 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.30529,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.256, 16.296, 16.305, 16.361, 16.431 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.7057815,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.831, 101.504, 101.706, 102.814, 103.306 ms"
           }
         ]
       }
