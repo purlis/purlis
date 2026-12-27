@@ -6977,7 +6977,7 @@ mod an_answer_at_work {
     #[tokio::test]
     async fn an_ask_taken_for_a_phone_whose_key_was_retired_before_the_hand_over_is_the_windows_again()
      {
-        use crate::phones::{HeldKey, PhoneRecord, words_of};
+        use crate::phones::{Gave, HeldKey, PhoneRecord, words_of};
         use purlis_client_protocol::{KeyIs, Unlock};
         let folder = tempfile::tempdir().unwrap();
         let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
@@ -6992,6 +6992,7 @@ mod an_answer_at_work {
                 unlock: Unlock::Face,
             },
             waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         };

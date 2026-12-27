@@ -19,8 +19,11 @@ use zeroize::Zeroizing;
 /// What every message of the hello opens with: the phone link's, apart from the runner link's.
 pub(crate) const MAGIC: &[u8; 8] = b"\x89PPL\r\n\x1a\n";
 
-/// The phone link's one version.
-pub(crate) const VERSION: Version = Version { major: 1, minor: 0 };
+/// The phone link's version, which this app offers. A home of an earlier minor agrees to its own.
+pub(crate) const VERSION: Version = Version { major: 1, minor: 1 };
+
+/// The first version whose home reads the kind of a phone's key (ADR 0136 as amended 2026-12-26).
+const KINDS_OF_KEY: Version = Version { major: 1, minor: 1 };
 
 /// The longest hello answer read.
 pub(crate) const MOST_HELLO_BYTES: usize = 4096;
@@ -46,6 +49,13 @@ pub(crate) struct Version {
     pub(crate) minor: u16,
 }
 
+impl Version {
+    /// Whether a home may agree to it where [`VERSION`] was offered: its major, and no later minor.
+    pub(crate) fn may_answer(self) -> bool {
+        self.major == VERSION.major && self.minor <= VERSION.minor
+    }
+}
+
 #[derive(Serialize)]
 pub(crate) struct Hello {
     pub(crate) versions: Vec<Version>,
@@ -65,8 +75,9 @@ pub(crate) enum Answer {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Heard {
     /// The handshake completed: the phone's keys sign its `hash` (`signed::pairing_*_bytes`), and
-    /// the phone introduces itself ([`Link::introduce`]).
-    Handshaken { hash: Vec<u8> },
+    /// the phone introduces itself ([`Link::introduce`]). `knows_kinds` says whether the home reads
+    /// the kind of a phone's key.
+    Handshaken { hash: Vec<u8>, knows_kinds: bool },
     /// The home waits for the person to type `number` on the computer: shown only now.
     Waiting { number: String },
     /// Paired, as the device `device`.
@@ -105,6 +116,7 @@ pub(crate) struct Link {
     home_key: [u8; 32],
     shared: Zeroizing<[u8; 32]>,
     private: Zeroizing<[u8; 32]>,
+    knows_kinds: bool,
 }
 
 impl Link {
@@ -117,6 +129,7 @@ impl Link {
             home_key: scanned.key,
             shared: shared_key(&scanned.code),
             private,
+            knows_kinds: false,
         }
     }
 
@@ -172,6 +185,7 @@ impl Link {
                         self.stage = Stage::Hello;
                         return Ok(());
                     };
+                    self.knows_kinds = answer.minor >= KINDS_OF_KEY.minor;
                     let mut state = self.initiator(answer)?;
                     send.extend_from_slice(&framed(&written(&mut state)?));
                     self.stage = Stage::Handshake(Box::new(state));
@@ -193,7 +207,10 @@ impl Link {
                     let transport = state
                         .into_transport_mode()
                         .map_err(|_| Broke::NotUnderstood)?;
-                    heard.push(Heard::Handshaken { hash: hash.clone() });
+                    heard.push(Heard::Handshaken {
+                        hash: hash.clone(),
+                        knows_kinds: self.knows_kinds,
+                    });
                     self.stage = Stage::Introducing(Box::new(transport), hash);
                 }
                 Stage::Introducing(mut transport, hash) => {
@@ -269,8 +286,7 @@ impl Link {
         let answer: Answer = serde_json::from_slice(body).map_err(|_| Broke::NotUnderstood)?;
         self.read.drain(..MAGIC.len() + 2 + length);
         match answer {
-            // The one version offered is the one a home may agree to.
-            Answer::Accept(agreed) if agreed == VERSION => Ok(Some(agreed)),
+            Answer::Accept(agreed) if agreed.may_answer() => Ok(Some(agreed)),
             _ => Err(Broke::NotUnderstood),
         }
     }

@@ -1432,6 +1432,8 @@ const DIALOGS: Opened[] = [
             paired_at: 1_797_000_000,
             last_seen: null,
             linked: false,
+            approves: null,
+            waiting_key: null,
           }}
           onCancel={nothing}
           onRemove={nothing}

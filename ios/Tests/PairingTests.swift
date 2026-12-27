@@ -14,6 +14,10 @@ final class SoftwareEnclave: Enclave {
     var fails = false
     /// Refuses to forget a key.
     var keeps = false
+    /// Why a key that approves can't sign, where it can't.
+    var failsToSign: OSStatus?
+    /// What each signature by a key that approves was made with.
+    private(set) var unlocks: [LAContext] = []
 
     func make(_ kind: Keys.Kind, tag: Data, label: String) throws {
         if fails { throw Keys.Failure.refused(errSecNotAvailable) }
@@ -27,6 +31,10 @@ final class SoftwareEnclave: Enclave {
 
     func sign(_ bytes: Data, tag: Data, unlock: LAContext?) throws -> Data {
         guard let key = made[tag] else { throw Keys.Failure.refused(errSecItemNotFound) }
+        if let unlock {
+            if let failsToSign { throw Keys.Failure.refused(failsToSign) }
+            unlocks.append(unlock)
+        }
         return try key.signature(for: bytes).derRepresentation
     }
 
@@ -235,7 +243,8 @@ final class PairingTests: XCTestCase {
     @MainActor
     func testACodeWithAnotherKeyForAPairedComputerIsRefusedBeforeAnyKeyIsMade() async throws {
         let working = try pairedHome()
-        let pairer = Pairer(keys: keys, connectsWithin: 2)
+        let pairer = Pairer(
+            keys: keys, biometrics: SoftwareBiometrics().biometrics, connectsWithin: 2)
         let outcome = await pairer.pair(scanned: scanned(at: "10.255.255.1", port: 9, key: 8))
         XCTAssertEqual(outcome, .ended("other_key", said: nil))
         XCTAssertEqual(keys.homes(), [working])
@@ -249,7 +258,9 @@ final class PairingTests: XCTestCase {
         var unread = keys
         unread.readPins = { _, _ in errSecInteractionNotAllowed }
         var began = false
-        let pairer = Pairer(keys: unread, connectsWithin: 2, begins: { began = true })
+        let pairer = Pairer(
+            keys: unread, biometrics: SoftwareBiometrics().biometrics, connectsWithin: 2,
+            begins: { began = true })
         let outcome = await pairer.pair(scanned: scanned(at: "10.255.255.1", port: 9, key: 8))
         XCTAssertEqual(outcome, .ended("keys_failed", said: nil))
         XCTAssertFalse(began, "a pairing began, and the computer could be asked")
@@ -285,8 +296,8 @@ final class PairingTests: XCTestCase {
     }
 
     func testRustReadsTheCodeAndSaysWhatTheComputerIs() throws {
-        XCTAssertThrowsError(try Pairing(scanned: "https://example.com", linkKey: keys.makeLinkKey()))
-        let pairing = try Pairing(scanned: scanned(), linkKey: keys.makeLinkKey())
+        XCTAssertThrowsError(try Pairing(scanned: "https://example.com", linkKey: keys.makeLinkKey(), replaces: nil))
+        let pairing = try Pairing(scanned: scanned(), linkKey: keys.makeLinkKey(), replaces: nil)
         let home = pairing.home()
         XCTAssertEqual(home.home, Self.home)
         XCTAssertEqual(home.address, "192.168.8.23")
@@ -297,7 +308,7 @@ final class PairingTests: XCTestCase {
 
     func testAnExpiredOrUsedCodeIsToldAsSuch() throws {
         for (status, expired) in [("410 Gone", true), ("409 Conflict", false)] {
-            let pairing = try Pairing(scanned: scanned(), linkKey: keys.makeLinkKey())
+            let pairing = try Pairing(scanned: scanned(), linkKey: keys.makeLinkKey(), replaces: nil)
             let step = pairing.heard(
                 bytes: Data("HTTP/1.1 \(status)\r\nContent-Length: 0\r\n\r\n".utf8))
             XCTAssertTrue(step.send.isEmpty)
@@ -311,7 +322,7 @@ final class PairingTests: XCTestCase {
 
     @MainActor
     func testACodeForAnAddressOutsideAPrivateNetworkMakesNoKeys() async {
-        let outcome = await Pairer(keys: keys).pair(scanned: scanned(at: "8.8.8.8"))
+        let outcome = await Pairer(keys: keys, biometrics: SoftwareBiometrics().biometrics).pair(scanned: scanned(at: "8.8.8.8"))
         XCTAssertEqual(outcome, .ended("not_private", said: nil))
         XCTAssertEqual(enclave.count, 0)
         XCTAssertTrue(keys.aside().isEmpty)
@@ -320,7 +331,7 @@ final class PairingTests: XCTestCase {
     @MainActor
     func testAPairingWhoseKeysCannotBeMadeLeavesNone() async {
         enclave.fails = true
-        let outcome = await Pairer(keys: keys).pair(scanned: scanned())
+        let outcome = await Pairer(keys: keys, biometrics: SoftwareBiometrics().biometrics).pair(scanned: scanned())
         XCTAssertEqual(outcome, .ended("keys_failed", said: nil))
         XCTAssertTrue(keys.aside().isEmpty)
         XCTAssertTrue(keys.homes().isEmpty)
@@ -330,7 +341,8 @@ final class PairingTests: XCTestCase {
     @MainActor
     func testANewCodeThatDoesNotPairLeavesThePairingThePhoneHad() async throws {
         let before = try pairedHome()
-        let pairer = Pairer(keys: keys, connectsWithin: 2)
+        let pairer = Pairer(
+            keys: keys, biometrics: SoftwareBiometrics().biometrics, connectsWithin: 2)
         let outcome = await pairer.pair(scanned: scanned(at: "10.255.255.1", port: 9))
         XCTAssertEqual(outcome, .ended("unreachable", said: nil))
         XCTAssertEqual(keys.homes(), [before], "a code that did not pair changed the pairing")
@@ -343,12 +355,15 @@ final class PairingTests: XCTestCase {
 
     @MainActor
     func testASecondWaitWhileOneWaitsIsAnsweredAtOnceAndEndsNothing() async throws {
-        let pairing = try Pairing(scanned: scanned(at: "10.255.255.1", port: 9), linkKey: keys.makeLinkKey())
+        let pairing = try Pairing(
+            scanned: scanned(at: "10.255.255.1", port: 9), linkKey: keys.makeLinkKey(), replaces: nil)
         let id = try keys.makeKeySet(linkKey: keys.makeLinkKey())
         let pinned = PinnedHome(
             home: Self.home, key: Data(), address: "10.255.255.1", port: 9, keys: id)
         // Not started: no connection ends it before the test does.
-        let going = Going(pairing: pairing, pinned: pinned, keys: keys, connectsWithin: 60)
+        let going = Going(
+            pairing: pairing, pinned: pinned, keysItHad: nil, keys: keys,
+            biometrics: SoftwareBiometrics().biometrics, found: Biometrics.Found(), connectsWithin: 60)
         let first = Task { await going.next() }
         for _ in 0..<5 { await Task.yield() }
         let second = await going.next()

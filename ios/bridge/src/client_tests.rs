@@ -987,3 +987,6 @@ fn an_action_id_is_a_ulid() {
 
 #[path = "client_read_tests.rs"]
 mod reads;
+
+#[path = "approval_tests.rs"]
+mod approvals;

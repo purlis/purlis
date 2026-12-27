@@ -250,6 +250,7 @@ macro_rules! app_commands {
                 buildslots::build_slots,
                 phones::phones_shown,
                 phones::remove_phone,
+                phones::settle_phone_key,
                 phones::set_phone_route,
                 phones::pair_phone,
                 phones::confirm_phone,

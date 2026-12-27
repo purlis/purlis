@@ -610,7 +610,12 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
         let whose = (event.kind != "phone.not_paired").then_some(device);
         assert_eq!(event.body["device"].as_str(), whose, "{}", event.kind);
         if whose.is_some() {
-            assert_eq!(event.body["by"], "person", "{}", event.kind);
+            // What ran out by the clock is nobody's act.
+            let by = match event.kind.as_str() {
+                "phone.key_past_its_day" | "phone.key_wait_over" => "purlis",
+                _ => "person",
+            };
+            assert_eq!(event.body["by"], by, "{}", event.kind);
         }
     }
     let said = |at: usize, what: &str| read[at].body[what].as_str().unwrap_or_default().to_owned();

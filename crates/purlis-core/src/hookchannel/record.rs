@@ -176,11 +176,11 @@ impl purlis_host::Record for EventLog {
             ),
             PhoneEvent::KeyPastItsDay { device } => (
                 "phone.key_past_its_day",
-                serde_json::json!({"by": "person", "device": device}),
+                serde_json::json!({"by": "purlis", "device": device}),
             ),
             PhoneEvent::KeyWaitOver { device } => (
                 "phone.key_wait_over",
-                serde_json::json!({"by": "person", "device": device}),
+                serde_json::json!({"by": "purlis", "device": device}),
             ),
             PhoneEvent::NotPaired { why, tried } => (
                 "phone.not_paired",

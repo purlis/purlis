@@ -1557,6 +1557,12 @@ export const commands = {
 	/**  **Takes the phone `device` out of those paired**: its record, then its connection. */
 	removePhone: (device: string) => typedError<null, string>(__TAURI_INVOKE("remove_phone", { device })),
 	/**
+	 *  **The person's press on the new key `key` the phone `device` made** (ADR 0136 as amended
+	 *  2026-12-26, §4): `use_it` puts it in the old one's place, and otherwise it is dropped. Refused
+	 *  where that phone's waiting key is another by now.
+	 */
+	settlePhoneKey: (device: string, key: string, useIt: boolean) => typedError<null, string>(__TAURI_INVOKE("settle_phone_key", { device, key, useIt })),
+	/**
 	 *  **Turns the phones' route on or off**, on the network `network` and the port `port` where they
 	 *  are given, and on those it has where they are not.
 	 */
@@ -6937,6 +6943,8 @@ export const OLDER_RUNNER_CLUSTER = "Ask whoever looks after this pool in the cl
 export const OLDER_RUNNER_OWN_IMAGE = "purlis never moves your team's image: build it from this version of purlis, remove the pool, then add it again." as const;
 
 export const PERSONA_SCOPE_KEY = "persona/" as const;
+
+export const PHONES_CHANGED = "phones-changed" as const;
 
 export const POOL_MINTS_WITHOUT_ASKING = "pool-mints-without-asking" as const;
 
@@ -15978,6 +15986,19 @@ export type Phase =
  */
 "kept_open";
 
+/**  What a phone approves with. */
+export type PhoneApprovesShown = {
+	with: PhoneApprovesWith,
+	/**  The last day of the key it was paired with before, in seconds since 1970. */
+	until: number | null,
+};
+
+export type PhoneApprovesWith = "face_id" | "touch_id" | 
+/**  The key it was paired with before there were approval keys. */
+"old_key" | 
+/**  It is reading only. */
+"nothing";
+
 export type PhoneNetworkKind = 
 /**  One with a router: a home's, an office's. */
 "local" | 
@@ -16007,6 +16028,8 @@ export type PhonePairingShown = {
 	used: boolean,
 	/**  The name of the phone that waits for its number to be typed. */
 	waiting: string | null,
+	/**  Whether that phone can't approve, so it would be paired as reading only. */
+	reads_only: boolean,
 	/**  How many connections failed while this code was live. */
 	tried: number,
 	ended: PhonePairingEnded | null,
@@ -16041,6 +16064,19 @@ export type PhoneShown = {
 	/**  In seconds since 1970, where it ever was linked. */
 	last_seen: number | null,
 	linked: boolean,
+	/**  What it approves with; none where the host does not say. */
+	approves: PhoneApprovesShown | null,
+	/**  The new key it made and that waits for the person's press here. */
+	waiting_key: PhoneWaitingKeyShown | null,
+};
+
+/**  A phone's new key that waits for the person's press. */
+export type PhoneWaitingKeyShown = {
+	/**  The key's hash, which the press names. */
+	key: string,
+	with: PhoneApprovesWith,
+	/**  When the phone gave it, in seconds since 1970. */
+	given_at: number,
 };
 
 /**  **The phones, their route and the pairing, as Settings draws them.** */
