@@ -438,6 +438,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // filter reloaded in memory, and at most one watcher thread spawned, never joined.
             "detailed_remote_log",
             "set_detailed_remote_log",
+            // Whether this window times typing: a label in a set, and a flag.
+            "time_typing",
             "activity_chat",
             "pending_asks",
             "forget_sandbox_block",

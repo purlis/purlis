@@ -1544,14 +1544,40 @@ impl Held {
     /// they change in memory is changed now, on the thread that asked, and the bytes join the
     /// back of the chat's lane, so this answers at once. A send the host refuses is told to the
     /// window for the chat's pane, and the keys queued behind it are dropped.
+    ///
+    /// **While a window times typing** (`crate::typingtimed`), each key is timed in a `key` span
+    /// (`purlis_core::slowlog::keys`): what is done here before it joins the lane, its wait there
+    /// and the host's answer. Three times, and never the key. Otherwise no span is opened and no
+    /// clock read.
     pub fn queue_operator_input(self: &Arc<Self>, session: u32, bytes: Vec<u8>) {
+        self.queue_key(session, bytes, crate::typingtimed::timed());
+    }
+
+    /// [`Self::queue_operator_input`], with whether typing is timed handed in.
+    fn queue_key(self: &Arc<Self>, session: u32, bytes: Vec<u8>, timed: bool) {
+        let now = move || timed.then(std::time::Instant::now);
+        let asked = now();
         self.operator_typing(session, &bytes);
+        let entered = asked.map(|asked| asked.elapsed());
         let held = Arc::clone(self);
         // The terminal's own answer (a focus report, a cursor or device reply, a mouse report)
         // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633).
         let answering = crate::curation::only_the_terminal_answering(&bytes);
+        let key = match entered {
+            Some(entered) if !answering => tracing::info_span!(
+                "key",
+                entry_ms = crate::mainwatch::millis(entered),
+                lane_ms = tracing::field::Empty,
+                host_ms = tracing::field::Empty,
+            ),
+            _ => tracing::Span::none(),
+        };
+        let queued = now();
         let work = move || {
             use crate::hibernation::Typed;
+            if let Some(queued) = queued {
+                key.record("lane_ms", crate::mainwatch::millis(queued.elapsed()));
+            }
             // **Held, never lost** (SC-4d, #7633): a chat being hibernated past its intent, or
             // hibernated, has no program to read it. Kept as its unsent text; the terminal's
             // answer to that program is dropped with it.
@@ -1576,9 +1602,14 @@ impl Held {
                     return Ok(());
                 }
             }
-            let typed = held
-                .linked(session)
-                .and_then(|()| held.chats.sessions().input(session, &bytes));
+            let typed = held.linked(session).and_then(|()| {
+                let sent = now();
+                let written = held.chats.sessions().input(session, &bytes);
+                if let Some(sent) = sent {
+                    key.record("host_ms", crate::mainwatch::millis(sent.elapsed()));
+                }
+                written
+            });
             // They were followed as they were typed, and what was queued behind them is dropped.
             if typed.is_err() {
                 held.closing.no_longer_known(session);

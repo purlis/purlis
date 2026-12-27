@@ -797,6 +797,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",
     "set_detailed_remote_log",
+    // And its Time typing: what a window measures of its own keys is the person's to say.
+    "time_typing",
     // The sample bytes of each kind of report (#5688): shown to the person before they answer.
     "report_samples",
     // The report drafts chats wrote for the person (#5694): only the person reads, edits, files
