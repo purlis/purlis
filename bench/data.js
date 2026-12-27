@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798337636918,
+  "lastUpdate": 1798337912593,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88704,6 +88704,48 @@ window.BENCHMARK_DATA = {
             "value": 101.36378500000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.070, 101.106, 101.364, 101.622, 102.245 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "901443e3060c855e99c8842391ffa0e59b7c5fc6",
+          "message": "ADR 0083 amended: Usage data goes to PostHog EU after a yes, and the glossary's word for it (#10704) (#10719)\n\n* ADR 0083 amended: Usage data goes to PostHog EU after a yes, and the glossary's word for it (#10704)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT3S5JDK4SNXTMH4A2KEWGK\nPurlis-Persona: steward\n\n* ADR 0083's Usage data amendment: the notice ships in the apps, and the review's fixes (#10704)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT3S5JDK4SNXTMH4A2KEWGK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T00:06:44Z",
+          "tree_id": "8e3db999ac4afd29490501a7fdb6c199e1c2a8c7",
+          "url": "https://github.com/purlis/purlis/commit/901443e3060c855e99c8842391ffa0e59b7c5fc6"
+        },
+        "date": 1798337889735,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5697435,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.555, 0.558, 0.570, 0.574, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.275287,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.167, 16.264, 16.275, 16.306, 16.348 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.96479199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.317, 100.953, 100.965, 101.884, 102.405 ms"
           }
         ]
       }
