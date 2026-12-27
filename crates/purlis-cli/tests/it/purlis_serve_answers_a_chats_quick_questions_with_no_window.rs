@@ -205,10 +205,14 @@ async fn told(window: &Client, chats: Vec<ChatFacts>) -> HomeHolds {
 #[test]
 fn a_chat_whose_window_went_is_answered_by_its_host() {
     let dir = tempfile::tempdir().unwrap();
-    let project = tempfile::tempdir().unwrap();
-    let project = project.path().canonicalize().unwrap();
-    let papers = tempfile::tempdir().unwrap();
-    let papers = papers.path();
+    // Both inside the host's own `TMPDIR`, which is the fence of a test build
+    // (`purlis_core::fence`): what the chat runs may act on no project outside it.
+    let [project, papers] = ["project", "papers"].map(|name| {
+        let folder = dir.path().canonicalize().unwrap().join(name);
+        std::fs::create_dir(&folder).unwrap();
+        folder
+    });
+    let papers = papers.as_path();
     // The committed template only logs a branch move in the project's root.
     std::fs::write(
         project.join("charter.toml"),
@@ -216,7 +220,7 @@ fn a_chat_whose_window_went_is_answered_by_its_host() {
     )
     .unwrap();
     std::fs::create_dir_all(project.join("workspaces/alpha")).unwrap();
-    let made = std::process::Command::new("git")
+    let made = support::command("git")
         .args(["init", "-q"])
         .current_dir(&project)
         .status()

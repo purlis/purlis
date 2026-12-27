@@ -370,6 +370,8 @@ fn nevers_sealed_by(
 
 #[cfg(test)]
 mod tests {
+    use purlis_core::prerequisites::told::{PolicyOverride, PolicyWaiting};
+
     use super::*;
 
     /// A plane whose committed settings file says `text`.

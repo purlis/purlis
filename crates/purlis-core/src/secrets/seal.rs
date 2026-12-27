@@ -98,15 +98,15 @@ pub(crate) trait KeyItems {
     fn delete(&self, service: &str, account: &str) -> Result<(), Removal>;
     /// Held while the key is found or replaced, so no other process of purlis's finds or
     /// replaces it meanwhile (#10617): the session host and the window are each purlis's app, and
-    /// a check of the key deletes its item and makes it again. [`Busy`] where another holds it
+    /// a check of the key deletes its item and makes it again. [`KeyBusy`] where another holds it
     /// for longer than a read may wait. A test's items are its own.
-    fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
+    fn alone(&self) -> Result<Option<crate::machine::Lock>, KeyBusy> {
         Ok(None)
     }
 }
 
 /// Another process of purlis's is finding or replacing the seal's key now ([`KeyItems::alone`]).
-pub(crate) struct Busy;
+pub(crate) struct KeyBusy;
 
 /// Why a key item was not deleted.
 pub(crate) enum Removal {
@@ -173,7 +173,7 @@ impl KeyItems for OsKeyItems {
         })
     }
 
-    fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
+    fn alone(&self) -> Result<Option<crate::machine::Lock>, KeyBusy> {
         if self.locked {
             return Ok(None);
         }
@@ -182,7 +182,7 @@ impl KeyItems for OsKeyItems {
         };
         crate::machine::Lock::named_within(&home, KEY_LOCK, KEY_LOCK_WAIT)
             .map(Some)
-            .ok_or(Busy)
+            .ok_or(KeyBusy)
     }
 }
 
@@ -2661,8 +2661,8 @@ mod tests {
         fn delete(&self, _: &str, _: &str) -> Result<(), Removal> {
             panic!("deleted while another process replaces them")
         }
-        fn alone(&self) -> Result<Option<crate::machine::Lock>, Busy> {
-            Err(Busy)
+        fn alone(&self) -> Result<Option<crate::machine::Lock>, KeyBusy> {
+            Err(KeyBusy)
         }
     }
 

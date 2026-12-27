@@ -240,8 +240,8 @@ impl Holds {
     }
 
     /// **Keeps the fact of every chat held**, as a window takes the project: it puts its chats
-    /// back one by one, so one it does not name yet may still run, and nothing may raise it once
-    /// it does.
+    /// back one by one, so a chat it has still to name may be running, and nothing may raise it
+    /// once it is named.
     fn put_away(&mut self) {
         for one in self.chats.values() {
             if let Some(fact) = one.attendance {
