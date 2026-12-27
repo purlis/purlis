@@ -50,6 +50,7 @@ fn facts(place: Place, when: jiff::civil::DateTime) -> Facts {
                 device: Some(DEVICE.to_owned()),
                 run: Some(RUN.to_owned()),
                 resumed_from: None,
+                root: None,
             },
             handed_from: Handed::No,
         }),
@@ -209,6 +210,17 @@ fn a_fact_charter_does_not_have_is_written_as_unknown_and_never_left_out() {
         assert!(text.contains(line), "{line:?} in {text}");
     }
     assert!(!text.contains("piece:"), "{text}");
+}
+
+#[test]
+fn a_chat_resumed_from_one_that_cannot_be_named_has_it_written_as_unknown() {
+    let dir = plane(&["alpha"]);
+    let mut resumed = facts(alpha(), at(9, 0, 0));
+    let chat = resumed.chat.as_mut().unwrap();
+    chat.identity.resumed_from = Some(crate::reopen::A_CHAT_NOT_NAMED.to_owned());
+    let done = write(dir.path(), "Resumed", BODY, &resumed).unwrap();
+    let text = std::fs::read_to_string(&done.path).unwrap();
+    assert!(text.contains("\nresumed-from: unknown\n"), "{text}");
 }
 
 #[test]

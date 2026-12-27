@@ -505,6 +505,29 @@ pub(crate) fn reported_again(
     record.kept_open
 }
 
+/// **Task chat `session` reported while it waits on its request** (#10641): its record stays
+/// open and keeps the report among the earlier ones, and an open Activity tab hears of it as of
+/// any report.
+pub(crate) fn reported_while_waiting(
+    held: &Held,
+    session: u32,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    let ending = ending_of(held, session, &record, outcome, text, changed);
+    let now = jiff::Timestamp::now();
+    match dispatchrecord::reported_while_waiting(held.root(), &record.id, ending, now) {
+        Ok(true) => crate::activity::ended(held, &record.id),
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not given its report ({why})"),
+    }
+    held.rows_changed();
+}
+
 /// **The files task chat `session` changed are written on its record** (#1457), beside its
 /// report: `report.changed.files`, each a path inside the folder it worked in. They are what
 /// its Changes tab lists at this moment ([`crate::taskchanges::changes_of`]): for a task on a
@@ -585,6 +608,7 @@ fn ending_of(
                     .and_then(|tree| tree.branch.clone()),
                 ..dispatchrecord::Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: spent(held, session),
     }

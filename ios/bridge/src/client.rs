@@ -1332,6 +1332,7 @@ impl State {
                     Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
                     Moved::Marks(marks) => view.marks = marks,
                     Moved::Projects(projects) => view.projects = projects,
+                    Moved::Approves(approves) => view.approves = Some(approves),
                 }
                 self.viewed(now, step);
             }
@@ -1573,9 +1574,11 @@ fn judged(view: &Snapshot, doing: &Doing) -> Result<(bool, String, Named), NotMa
             Named::none(),
         )),
         // Not offered by this app yet: the home would judge each, and this app draws none.
-        Doing::Reply { .. } | Doing::StartAgain { .. } | Doing::Start { .. } => {
-            Err(NotMade::NotOffered)
-        }
+        Doing::Reply { .. }
+        | Doing::StartAgain { .. }
+        | Doing::Start { .. }
+        | Doing::UseApprovalKey { .. }
+        | Doing::ApprovalKeyGone { .. } => Err(NotMade::NotOffered),
     }
 }
 

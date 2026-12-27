@@ -839,6 +839,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
             workspace: workspace.map(str::to_owned),
             folder: None,
             worktree,
+            rest: Default::default(),
         },
         brief: "b".to_owned(),
         report_owed: true,
@@ -864,6 +865,7 @@ fn a_record(worktree: Option<dispatchrecord::Worktree>, workspace: Option<&str>)
         earlier: Vec::new(),
         asker_last_record: None,
         from_a_phone: false,
+        rest: Default::default(),
     }
 }
 
@@ -875,6 +877,7 @@ fn a_tree(piece: &str, removed: Option<Removed>) -> dispatchrecord::Worktree {
         there_before: false,
         removed,
         kept: Vec::new(),
+        rest: Default::default(),
     }
 }
 
@@ -920,6 +923,7 @@ fn a_record_whose_worktree_names_climb_is_no_tree_purlis_acts_on() {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             workspace,
         );

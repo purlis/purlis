@@ -70,6 +70,7 @@ const SNAPSHOT: Required<Record<keyof Snapshot, true>> = {
   marks: true,
   projects: true,
   home_name: true,
+  approves: true,
 };
 const CHAT: Required<Record<keyof Chat, true>> = {
   chat: true,
@@ -146,7 +147,7 @@ describe("the client protocol's recorded frames", () => {
 
   it("hold a snapshot and every kind of outcome", () => {
     expect(snapshots.length).toBeGreaterThan(0);
-    expect(new Set(acted.map((one) => Object.keys(one.outcome)[0])).size).toBe(8);
+    expect(new Set(acted.map((one) => Object.keys(one.outcome)[0])).size).toBe(9);
   });
 
   it("hold no field of a snapshot, a chat or an ask the phone does not know", () => {

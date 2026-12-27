@@ -50,7 +50,11 @@ import { EngineSandboxNotice } from "./EngineSandboxNotice";
 import { PoolMintingNotice } from "./PoolMintingNotice";
 import { PoolPinChangedNotice } from "./PoolPinChangedNotice";
 import { PoolSignInAgainNotice } from "./PoolSignInAgainNotice";
-import { HostFailingNotice, NotInTheBackgroundNotice } from "./HostFailingNotice";
+import {
+  AnotherBuildNotice,
+  HostFailingNotice,
+  NotInTheBackgroundNotice,
+} from "./HostFailingNotice";
 import { VaultsWaitingNotice } from "./VaultsWaitingNotice";
 import { Notice, NoticeList } from "./Notice";
 import { ReportConsentAsk } from "./ReportConsent";
@@ -3971,6 +3975,9 @@ function App() {
                 {/* Something keeps purlis running, but the system would not start it at login, so
             the window runs its session host as before (FD-17). */}
                 <NotInTheBackgroundNotice />
+
+                {/* The session host is of another build, and chats still run in it (#10478). */}
+                <AnotherBuildNotice />
 
                 {/* Vaults the launch left under the old name because macOS would have asked (#1306). */}
                 <VaultsWaitingNotice />

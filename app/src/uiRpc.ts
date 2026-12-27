@@ -406,6 +406,7 @@ export const commands = {
 	reportsSent: __WINDOW_ONLY_RESULT,
 	detailedRemoteLog: __WINDOW_ONLY,
 	setDetailedRemoteLog: __WINDOW_ONLY,
+	timeTyping: __WINDOW_ONLY,
 	reportSamples: __WINDOW_ONLY_RESULT,
 	reportDrafts: __WINDOW_ONLY_RESULT,
 	editReportDraft: __WINDOW_ONLY_RESULT,
@@ -699,6 +700,13 @@ export const commands = {
 	/**  What the system said, for the Notice's details. */
 	why: string,
 } | null>("session_host_not_in_the_background"),
+	/**  The other build of the session host this window goes on with, while it is one (#10478). */
+	sessionHostAnotherBuild: () => __TAURI_INVOKE<{
+	/**  The window's own version and commit. */
+	window: string,
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
+	host: string | null,
+} | null>("session_host_another_build"),
 	startTheSessionHostAgain: __WINDOW_ONLY_RESULT,
 	/**  Task `session`'s quiet note for its tab, where it has one. */
 	taskQuiet: (plane: PlaneId, session: number) => typedError<string | null, string>(__TAURI_INVOKE("task_quiet", { plane, session })),
@@ -3350,6 +3358,17 @@ export type AlwaysShown = {
 	 *  allow approves this line alone, and the persona's usual Notice stays up for the rest.
 	 */
 	others_wait: boolean,
+};
+
+/**
+ *  **The window and the session host its chats run in are two builds of purlis** (#10478, ADR 0068
+ *  §2): the window goes on with it, as the host is still needed or cannot make way.
+ */
+export type AnotherBuild = {
+	/**  The window's own version and commit. */
+	window: string,
+	/**  The host's version and commit, where it says one: none from a host older than saying it. */
+	host: string | null,
 };
 
 /**
@@ -8852,6 +8871,11 @@ export type HandedFromNote = {
 	 *  a chat whose asker is open, or closed.
 	 */
 	asker_waiting?: boolean | null,
+	/**
+	 *  The number of the request it waits on, as a task that reported while that request was
+	 *  open (`Owed::Waiting`). Absent for every other chat.
+	 */
+	request?: number | null,
 };
 
 /**
@@ -19073,7 +19097,16 @@ export type SlowMoment =
  *  A chat started on a work item at `at`, `ms` after its Work view was opened: the Work
  *  view's outcome bar (W8, #737). The core adds this build's release as it writes it.
  */
-{ kind: "work_start"; ms: number; at: number | null };
+{ kind: "work_start"; ms: number; at: number | null } | 
+/**
+ *  `keys` keys typed into chats in the window labelled `window` from `since` to `at`, the
+ *  slowest `ms` from the key to the frame its echo was drawn in, `streaming` of them typed
+ *  while their chat was already being written to: written while *Time typing* is on, times
+ *  and counts alone. `hops`: each step of the way, to which the core adds its own as it
+ *  writes the line. The rest is what the window's thread did while the slowest key waited,
+ *  as a stall says of its frame, but for the tab in front, whose name says which chat.
+ */
+{ kind: "typing"; ms: number; at: number | null; since: number | null; window: string; keys: number; streaming: number; hops: TypingHop[]; hot: number; opening: boolean; render_ms: number; terminal_ms: number; react: StallRendered[]; events: StallCounted[]; listeners: StallCounted[]; answers: StallCounted[]; marks: StallCounted[] };
 
 /**  What the window says about a slow launch: its line, and the relaunch that line suggests. */
 export type SlowStart = {
@@ -19508,7 +19541,9 @@ export type StopPhase =
 /**  It is being stopped: waiting for the chats below it, or writing its last turn. */
 "stopping" | 
 /**  It has ended, and its tab goes. */
-"stopped";
+"stopped" | 
+/**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
+"still_waiting";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 
@@ -20511,6 +20546,17 @@ undo: string[] | null };
 export type TurnPick = {
 	chat: string,
 	number: number,
+};
+
+/**
+ *  How long `n` keys took over the step `name` of the way to the screen: the median and 99th
+ *  percentile.
+ */
+export type TypingHop = {
+	name: string,
+	n: number,
+	p50_ms: number,
+	p99_ms: number,
 };
 
 /**  A clone the person trusted that is not confirmed with the forge, so no chat's route serves it. */

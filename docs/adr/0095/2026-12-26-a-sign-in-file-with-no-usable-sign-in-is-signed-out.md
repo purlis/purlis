@@ -2,7 +2,8 @@
 
 **Ruled by the steward on #10472, and built by it.** It replaces, for Claude Code and Codex alone,
 *"Signed in is the harness's own answer, and purlis opens no file to get it"* (§3 as built, #2035).
-Items 3 and 4 are *decided in implementation, to be confirmed* (D-10472-6 and D-10472-7).
+Items 3 and 4 are *decided in implementation, confirmed by the person on 2026-12-27* (D-10472-6 and
+D-10472-7).
 
 **Why.** Claude Code empties its credentials file and leaves it in place once a renewal is refused
 (`invalid_grant`). Its status then answers signed out, but a status that fails for a reason of its

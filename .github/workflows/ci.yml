@@ -150,6 +150,16 @@ env:
   # try up to 10 s, so 10 tries ride out about a minute of a dead resolver; a run with a network
   # that works never waits on it.
   CARGO_NET_RETRY: "10"
+  # git gives up on a transfer under 100 kB/s for 150 seconds, in every step, so `actions/checkout`
+  # tries again (it tries 3 times) on a new connection. GitHub sometimes stalls partway through a
+  # fetch, and git's own default waits for ever: on 2026-12-26, 16 of 4,550 checkouts took 5 to 64
+  # minutes where the median took 74 s. Three of them held a job of `rust (fmt, clippy, test)` to
+  # its 45-minute limit, and the queue dropped #10481, #10480 and #10545 for it. One that broke off
+  # by itself after 62 minutes was tried again and took 66 s. 99 in 100 checkouts end inside 135 s,
+  # so 150 rarely cuts a healthy one short, and then costs it a retry. `stories.yml` and `docs.yml`
+  # set the same.
+  GIT_HTTP_LOW_SPEED_LIMIT: "100000"
+  GIT_HTTP_LOW_SPEED_TIME: "150"
 
 # **Every job that runs on a push to main has chosen what its red means (#4471).** `ci` ending
 # `failure` on main stops both `release.yml` and `tools/land.mjs`, whichever job did it. So a job
@@ -1142,6 +1152,55 @@ jobs:
       - run: cargo clippy -p purlis-app --lib --tests --locked -- -D warnings
       - run: |
           cargo metadata --no-deps --format-version 1 --locked | jq -e '.packages[] | select(.name == "purlis-app" or .name == "purlis-core") | (.features["forge-wiring"] != null) and ((.features.default // []) | index("forge-wiring") != null)' > /dev/null || { echo "::error::forge-wiring must exist and be a default feature of purlis-app and purlis-core"; exit 1; }
+  # **Clippy on macOS** (#10498): `lint` compiles no `cfg(target_os = "macos")` code, so nothing
+  # held it to the lints, `disallowed-methods` among them. In the merge queue alone, where
+  # `rust-checks` reads it, since pull requests' macOS jobs hold the queue's runners back
+  # (2026-11-02, above). A group that changes no crate with macOS code ends in seconds, and
+  # `ci-scope.test.mjs` fails when such a crate is missing below. The app's own
+  # tests are left out: that one build is the slowest here (see `forgeroute-macos`). The limit is
+  # well under the 90 minutes after which the queue drops a group whose required check has not
+  # ended.
+  lint-macos:
+    name: rust (clippy, macos-latest)
+    needs: changes
+    if: ${{ !cancelled() && github.event_name == 'merge_group' }}
+    runs-on: macos-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+      - name: The commit this change is measured against
+        id: base
+        uses: ./.github/actions/change-base
+      - name: Whether this change touches a crate that holds macOS code
+        id: scope
+        env:
+          BASE: ${{ steps.base.outputs.sha }}
+        run: |
+          changed=$(git diff --name-only "$BASE" HEAD)
+          if echo "$changed" | grep -qE '^(crates/(browser-engine|crash-handler|host|linux-sandbox|purlis-cli|purlis-core|same-user|skills|stand-in|studio-probe|terminal)/|app/src-tauri/|vendor/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/ci\.yml$)'; then
+            echo "run=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::no crate that holds macOS code has changed; not linted here"
+          fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/rust-toolchain
+        with:
+          components: clippy
+      # Main's macOS `app` cache, and nothing saved: the repository's caches are over their 10 GB.
+      # A `CARGO_*` variable on the job would change the key.
+      - if: steps.scope.outputs.run == 'true'
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          shared-key: app
+          save-if: false
+      - name: Clippy
+        if: steps.scope.outputs.run == 'true'
+        run: |
+          mkdir -p app/dist
+          cargo clippy --workspace --exclude purlis-app --all-targets --locked -- -D warnings
+          cargo clippy -p purlis-app --lib --bins --locked -- -D warnings
   # nextest does not run doctests, so cargo does, in a job of its own (#4255). In `rust`'s part 2
   # this step was 3 of the 5 minutes that made that part the slowest (22.8 against 17.6 to 18.4,
   # 2026-10-31), and no part needs it: the workspace has no doctest yet, so the 3 minutes are
@@ -1252,9 +1311,10 @@ jobs:
   # build, every part of `rust` and the app's tests under `e2e` are. `!cancelled()` so a red one
   # still reports here as red, not as skipped, which a required check would count as passing.
   # Skipped is green only when the change touched nothing Rust reads (`changes`).
+  # Clippy on macOS runs in the merge queue alone, and must pass there (#10498).
   rust-checks:
     name: rust (fmt, clippy, test)
-    needs: [changes, lint, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
+    needs: [changes, lint, lint-macos, rust-build, rust-build-app, rust, rust-app, rust-app-e2e, rust-doctests, git-lfs, forgeroute]
     if: ${{ !cancelled() && github.event_name != 'push' }}
     runs-on: ubuntu-24.04
     steps:
@@ -1262,10 +1322,15 @@ jobs:
         env:
           SCOPE: ${{ needs.changes.outputs.rust }}
           RESULTS: ${{ needs.lint.result }} ${{ needs.rust-build.result }} ${{ needs.rust-build-app.result }} ${{ needs.rust.result }} ${{ needs.rust-app.result }} ${{ needs.rust-app-e2e.result }} ${{ needs.rust-doctests.result }} ${{ needs.git-lfs.result }} ${{ needs.forgeroute.result }}
+          EVENT: ${{ github.event_name }}
+          MACOS: ${{ needs.lint-macos.result }}
         run: |
           if [ "$SCOPE" = false ]; then want="skipped skipped skipped skipped skipped skipped skipped skipped skipped"; else want="success success success success success success success success success"; fi
           echo "scope: ${SCOPE:-unknown}, results: $RESULTS"
           test "$RESULTS" = "$want"
+          if [ "$EVENT" = merge_group ]; then macos=success; else macos=skipped; fi
+          echo "clippy on macOS: $MACOS"
+          test "$MACOS" = "$macos"
   # **The parity suite against a Docker pool** (#2045, spec #2041): the behaviour suite
   # (`app/src-tauri/src/behaviour.rs`) on its Docker pool target, each behaviour on a pool of its
   # own whose runner is a container of this build's runner image, reached through `docker exec`
@@ -2466,7 +2531,10 @@ jobs:
   #
   # The tests run as a normal user, not the container's root: root reads a file whose mode
   # says nobody may, and a test about refusing such a file would pass or fail for the wrong
-  # reason. The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
+  # reason. They run under nextest, as `rust` and `macos-tests` run theirs, each in a process of
+  # its own: under `cargo test` a secret one test remembered was masked in another's text, and the
+  # guard oracle's drain, which kills every process below its own, reached its neighbours'
+  # (#10598). The cold start is run for "it starts"; its limit is set wide, because the 2 s limit
   # is held on the Ubuntu runners, not inside a container. No build cache: it would be evicted
   # within hours and saving it costs minutes, so only the crate registry is kept.
   fedora:
@@ -2476,10 +2544,18 @@ jobs:
     runs-on: ubuntu-24.04
     container:
       image: fedora:44
-      # An init that reaps, as every desktop has. Without it PID 1 is the runner's
-      # `tail -f /dev/null`, a killed orphan stays a zombie, and the executor's tests that a
-      # helper is stopped read the zombie as still running (seen on this job's first run).
-      options: --init
+      # `--pid=host`: the system's own pid namespace, the one a person's Fedora runs purlis in. In
+      # one of the container's own, what runs above purlis is hidden, so purlis takes itself for a
+      # sandboxed chat's process (`hookwire/reach.rs`) and refuses what a terminal may do. That
+      # failed over 130 tests a night from 2026-11-18, the first with #6999 (#10598).
+      #
+      # It also puts the runner's own processes above the tests', and those reap a killed orphan.
+      # `--init` was here for that: with PID 1 the runner's `tail -f /dev/null`, an orphan stayed a
+      # zombie, and the executor's tests that a helper is stopped read it as still running.
+      #
+      # `--cap-add=SYS_PTRACE`: Docker's seccomp profile allows `pidfd_getfd`, which a session host
+      # calls to take over a terminal, only with it. The tests' user does not hold the capability.
+      options: --pid=host --cap-add=SYS_PTRACE
     env:
       CARGO_TARGET_DIR: /home/ci/target
       FEDORA: "44"
@@ -2496,6 +2572,12 @@ jobs:
       # test. `openssl-devel` is only the library's headers. `ssh` (`openssh-clients`), which the
       # CLI's test of a chat's ssh route runs through it (#3536): here, where `nc` is ncat, is
       # where the route once failed.
+      #
+      # For the same reason (#10598): `strace` and `systemd-tmpfiles` (`systemd`), which the guard
+      # oracle runs; `lsof`, which says whether a chat's background command still runs; `man`,
+      # which the merge guard trusts only where it is installed; and `docker` (`docker-cli`),
+      # without which `purlis pool doctor` stops before the check its test reads. `setsid`
+      # (`util-linux`) starts the tests, below.
       - name: Fedora's build dependencies for Tauri, and a display to start the app in
         timeout-minutes: 15
         run: |
@@ -2504,9 +2586,11 @@ jobs:
             curl wget file openssl openssl-devel webkit2gtk4.1-devel libxdo-devel \
             libappindicator-gtk3-devel librsvg2-devel \
             xorg-x11-server-Xvfb xauth dbus-daemon dbus-x11 mesa-dri-drivers bubblewrap socat \
-            nmap-ncat openssh-clients python3
-          test -x /usr/bin/nc
-          test -x /usr/bin/ssh
+            nmap-ncat openssh-clients python3 \
+            strace lsof man-db systemd docker-cli util-linux
+          for program in nc ssh strace lsof man systemd-tmpfiles docker setsid; do
+            command -v "$program" || { echo "::error::Fedora's packages above gave no $program"; exit 1; }
+          done
           openssl version
           cat /etc/fedora-release
           got=$(. /etc/os-release && echo "$VERSION_ID")
@@ -2520,10 +2604,21 @@ jobs:
           node-version-file: .nvmrc
       # The core's tests below hold J1 and the usage smoke, which fail on CI on any other gh.
       - uses: ./.github/actions/pinned-gh
-      # A user to build and test as, owning the checkout, with its own rustup.
+      # In a system folder too, as Ubuntu's image has one: a test gives `gh` only those on its PATH.
+      - name: The pinned gh, in a system folder
+        run: install -m 0755 "$(command -v gh)" /usr/local/bin/gh
+      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        with:
+          tool: cargo-nextest@${{ env.NEXTEST_VERSION }}
+      # Out of root's folders, where the user below may not look.
+      - name: nextest, for every user
+        run: install -m 0755 "$(command -v cargo-nextest)" /usr/local/bin/cargo-nextest
+      # A user to build and test as, owning the checkout, with its own rustup. Its uid is never the
+      # runner's own, 1001: the container shares the runner's pid namespace, and
+      # `no-orphans.sh --reap` below kills what this uid left running.
       - name: A normal user, with Rust
         run: |
-          useradd --create-home --uid 1001 ci || useradd --create-home ci
+          useradd --create-home --uid 4200 ci
           chown -R ci: "$GITHUB_WORKSPACE"
           init=/tmp/rustup-init
           curl --proto =https --tlsv1.2 -sSfo "$init" \
@@ -2535,6 +2630,7 @@ jobs:
       # repository's caches turned over in under three hours at their 10 GB, so it was gone by
       # then and only pushed out caches the gates read.
       - name: Build the app
+        id: build
         run: |
           chown -R ci: /home/ci
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" sh -c \
@@ -2546,15 +2642,35 @@ jobs:
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             cargo fetch --locked
+      # The programs the tests look for beside their own binary, as `rust-build` builds them:
+      # without `sandbox-probe`, the tests of a chat's real sandbox fail or try nothing.
+      - name: The probes and the fake harness the tests run
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo build --locked -p extension-probe -p check-probe -p fake-harness -p purlis-linux-sandbox --bins
       # Under `tools/no-orphans.sh`, as the `rust` job runs its tests (#923, #965), inside
       # `runuser` so the check counts the `ci` user's processes, the ones the tests start.
-      # `--reap` is safe here: the container is the job's own.
+      # `--reap` is safe here: nothing else on the runner has that user's uid.
+      #
+      # `setsid` gives them a process group of that user's own. The step's is led by its shell,
+      # which is root's, so purlis could not read which sockets its own group holds.
+      #
+      # The tests that need a Docker engine are left out, as in `rust`.
       - name: The core's and the CLI's tests, as a normal user
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
-            tools/no-orphans.sh --reap -- \
-            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --no-fail-fast
+            setsid --wait tools/no-orphans.sh --reap -- \
+            cargo nextest run --locked -p purlis-core -p purlis-terminal -p purlis-cli --profile ci \
+            -E "not test(/::in_a_docker_pool\$/) & $(node tools/quarantine.mjs nextest)"
+      # nextest runs no doctests. This and the start below run whatever the tests said, so a red
+      # night still says whether the app starts.
+      - name: The core's and the CLI's doctests
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
+            cargo test --locked -p purlis-core -p purlis-terminal -p purlis-cli --doc
       - name: The app starts and draws a window
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
         run: |
           runuser -u ci -- env HOME=/home/ci PATH="/home/ci/.cargo/bin:$PATH" \
             APP=/home/ci/target/debug/purlis-app LIMIT_MS=20000 CEILING_MS=30000 \

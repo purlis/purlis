@@ -100,6 +100,11 @@
 //! 1.127's conversation of a chat a phone follows, each way the window may answer it, the refusal
 //! once nobody follows, the word to forget those phones keep, a page that says where the
 //! conversation stood, and a message that names its action (#10351, ids 289 to 296).
+//! 1.128's window of another build asking the host to make way, answered and refused (#10478,
+//! ids 297 and 298).
+//! 1.129's paired phones with what each approves with, one of them with a new key that waits, a
+//! phone that pairs as reading only, and the press on that key (ADR 0136 as amended 2026-12-26,
+//! id 299).
 //! 1.35 adds no frame of the
 //! control lane: its origin frame is a browser view's bytes, held by
 //! `a_browser_views_bytes_are_whole_frames_however_they_are_cut.rs` (#2300). Each must read back

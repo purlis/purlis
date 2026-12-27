@@ -555,6 +555,11 @@ line's comment starts), on one generated row, 2064, from 21 to -1: no comment, s
 Each has a comment between two backticks, which hid the end of a body whose program is then one
 the floor cannot read. No shell runs either line: its quotes do not balance. No verdict loosened.
 
+**And the floor refuses, unattended, a text whose lines cannot be placed that hands a shell a script
+from a pipe (#10548),** as it does in a text that lexes. One key moved, `rfr`, from `null` to the
+floor's refusal, on one generated row, 1428: a program's output piped to `bash`, beside a heredoc and
+a `#`, in a text whose last line ends in a backslash. No verdict loosened.
+
 ## The session recording
 
 Re-record with:

@@ -12,7 +12,8 @@
 //   stack (Vitest's JSON one) loses why a story failed in WebKit;
 //   It also names each story that takes no picture (`screenshot: false`), whose baselines
 //   `tools/story-baselines.mjs` then calls obsolete, and each story file and cell the shard was
-//   given to run, which that tool's `check` holds to once each across the shards (#10491);
+//   given to run, which that tool's `check` holds to once each across the shards (#10491). It
+//   ends a run in which nothing has finished for `QUIET_MS`, with a report that says so (#10558);
 // - run as a script, it reads those reports and prints one annotation per story that failed,
 //   those that stop the baselines being drawn first, a story whose picture alone failed once a
 //   browser with its cells, and no more than the 10 GitHub shows a step, the last saying how
@@ -21,8 +22,9 @@
 //
 //   node tools/story-failures.mjs <browser> <report> [<browser> <report> ...]
 //
-//   Or, for the check, the one annotation that names every story that stops them, and every
-//   shard that wrote no report, from the directory of every shard's report:
+//   Or, for the check, the one annotation that names every story that stops them, and, apart
+//   from them, every shard that stopped before it reported, from the directory of every shard's
+//   report:
 //
 //   node tools/story-failures.mjs headline <reports>
 //
@@ -56,6 +58,19 @@ import { fileURLToPath } from "node:url";
 
 /** The environment variable naming the file the reporter writes: an absolute path. */
 export const REPORT = "PURLIS_STORY_REPORT";
+
+/**
+ * **How long a run may finish nothing before the reporter ends it** (#10558), in ms. A page that
+ * stops answering takes its test's own time limit, which runs in that page, with it, so nothing in
+ * the browser ends the run: on 2026-12-26 two shards sat silent for 16 and 18 minutes, until their
+ * jobs' limit cancelled them with no report. A story has 15 seconds, and a healthy shard's longest
+ * silence was under a minute.
+ */
+export const QUIET_MS = 5 * 60_000;
+
+/** What the process exits with when the reporter ends a run that went quiet: not a failed story's
+ *  1, so a caller can tell the two apart (`EX_TEMPFAIL`). */
+export const HUNG = 75;
 
 /** A workflow command's data, escaped as the runner reads it (as `@actions/core` does). */
 const data = (text) =>
@@ -350,6 +365,14 @@ export function failedIn(report, browser, root) {
   });
   const outside = report.errors.map((one) => {
     const why = whyOf(one);
+    if (one.hung)
+      return {
+        blocks: true,
+        stopped: true,
+        line: error(`stories in ${browser}`, why),
+        named: `stories in ${browser}: ${why}`,
+        why: "the job's log has the rest",
+      };
     return {
       blocks: true,
       line: error(
@@ -384,6 +407,10 @@ export function annotations(report, browser, root) {
 const stories = (count, one, many) =>
   `${count} ${count === 1 ? `story ${one}` : `stories ${many}`}`;
 
+/** `count` shards, said as stopped. */
+const stopped = (count) =>
+  `${count} ${count === 1 ? "shard stopped before it" : "shards stopped before they"} reported`;
+
 /** Text kept from breaking a Markdown list item or its code span. */
 const plain = (text) => String(text).replace(/[\r\n]+/g, " ").replace(/`/g, "'");
 
@@ -411,7 +438,8 @@ function capped(lines) {
  * a step, so the stories that stop the baselines being drawn (failing on more than their
  * picture, and any error outside a story, run that failed naming nothing or report never
  * written) are `annotations` before any picture's. The `headline` names every one of them in one
- * annotation, each story once with the browsers and cells it failed in; the job prints it in a
+ * annotation, each story once with the browsers and cells it failed in, then each shard that
+ * stopped before it reported, which is never counted as a story (#10558); the job prints it in a
  * step of its own after every other, as GitHub shows a job's newest annotation first. The
  * `summary`, Markdown for the step's summary, which GitHub never caps, names the same first and
  * then every picture that failed alone.
@@ -421,12 +449,15 @@ export function named(runs, root, missing = []) {
     ...runs.flatMap(({ browser, report }) => failedIn(report, browser, root)),
     ...missing.map((said) => ({
       blocks: true,
+      stopped: true,
       line: error("stories", `${said}; its log says why`),
-      named: said,
-      why: "its log says why",
+      named: `${said}: its job was cancelled, ran out of time or broke before its stories ended`,
+      why: "its log says which",
     })),
   ];
-  const blocking = all.filter(({ blocks }) => blocks);
+  // A shard that stopped is not a story that failed (#10558): said apart, after those that did.
+  const halted = all.filter((one) => one.stopped);
+  const blocking = all.filter((one) => one.blocks && !one.stopped);
   const alone = all.filter(({ blocks }) => !blocks);
   // Each story whose picture alone failed, once a browser, with the cells it failed in (#3260).
   const pictured = new Map();
@@ -442,7 +473,7 @@ export function named(runs, root, missing = []) {
       at,
     ),
   );
-  const lines = capped([...blocking.map(({ line }) => line), ...pictureLines]);
+  const lines = capped([...blocking, ...halted].map(({ line }) => line).concat(pictureLines));
   // Each blocking story once, with where it failed: browser, then its cells.
   const grouped = new Map();
   for (const { once, named: name, browser, cell } of blocking) {
@@ -468,8 +499,12 @@ export function named(runs, root, missing = []) {
     "failed on more than its picture",
     "failed on more than their picture",
   );
-  const headline =
-    blocking.length > 0 ? error(`No baselines drawn: ${said}`, heads.join("\n")) : undefined;
+  const title =
+    blocking.length > 0
+      ? `No baselines drawn: ${said}`
+      : `${alone.length > 0 ? "" : "No story failed: "}${stopped(halted.length)}`;
+  const names = [...heads, ...halted.map(({ named: name }) => name)];
+  const headline = names.length > 0 ? error(title, names.join("\n")) : undefined;
   const sections = [];
   if (blocking.length > 0)
     sections.push(
@@ -478,6 +513,13 @@ export function named(runs, root, missing = []) {
       "No baselines are drawn until these pass; then the next run draws them.",
       "",
       ...blocking.map(({ named: name, why, listed }) => `- ${plain(listed ?? `${name}: ${why}`)}`),
+      "",
+    );
+  if (halted.length > 0)
+    sections.push(
+      `## ${stopped(halted.length)}`,
+      "",
+      ...halted.map(({ named: name, why }) => `- ${plain(`${name}: ${why}`)}`),
       "",
     );
   if (alone.length > 0)
@@ -536,7 +578,67 @@ export default class StoryFailures {
    *  project once it has run (`cellOfTest`). */
   given = [];
 
+  /** The story files handed over so far, those done, and the stories running, by their id: what a
+   *  run that goes quiet is reported with (#10558). */
+  modules = new Set();
+  done = new Set();
+  running = new Map();
+
+  constructor({ exit = (code) => process.exit(code) } = {}) {
+    this.exit = exit;
+  }
+
+  /** Something in the run moved: it is ended once nothing has for {@link QUIET_MS}. A run that
+   *  keeps no report is a person's own, which may wait on them as long as it likes. */
+  heard() {
+    clearTimeout(this.quiet);
+    if (reportPath(process.env) === null) return;
+    this.quiet = setTimeout(() => this.hung(), QUIET_MS);
+    this.quiet.unref?.();
+  }
+
+  onTestModuleCollected(module) {
+    this.modules.add(module);
+    this.heard();
+  }
+
+  onTestCaseReady(test) {
+    this.running.set(test.id, test);
+    this.heard();
+  }
+
+  onTestCaseResult(test) {
+    this.running.delete(test.id);
+    this.heard();
+  }
+
+  onTestModuleEnd(module) {
+    this.modules.add(module);
+    this.done.add(module);
+    this.heard();
+  }
+
+  /** Writes what is known of a run that went quiet, naming what it was on, and ends it. */
+  hung() {
+    const on = [...this.modules]
+      .filter((module) => !this.done.has(module))
+      .map((module) => {
+        const its = [...this.running.values()]
+          .filter((test) => test.module === module)
+          .map((test) => test.fullName.replaceAll(" > ", " "));
+        const cell = cellOf(module.project?.name);
+        return `${module.relativeModuleId}${cell ? ` in ${cell}` : ""}${its.length > 0 ? ` (${its.join(", ")})` : ""}`;
+      });
+    const message =
+      `The stories stopped answering: nothing finished for ${QUIET_MS / 60_000} minutes, so the run was ended. ` +
+      (on.length > 0 ? `Not done: ${on.join("; ")}` : "No story file was running");
+    console.log(message);
+    this.write([...this.modules], [{ message, stack: "", frames: [], hung: true }], "interrupted");
+    this.exit(HUNG);
+  }
+
   onTestRunStart(specifications) {
+    this.heard();
     this.given = specifications.map(({ moduleId, project }) => ({
       file: relative(project.config.root, moduleId).split("\\").join("/"),
       cell: cellOf(project.name),
@@ -544,6 +646,12 @@ export default class StoryFailures {
   }
 
   onTestRunEnd(testModules, unhandledErrors = [], reason) {
+    clearTimeout(this.quiet);
+    this.write(testModules, unhandledErrors.map(kept), reason);
+  }
+
+  /** The report of `testModules`, and the errors outside any, already as it keeps them. */
+  write(testModules, outside, reason) {
     const failures = testModules.flatMap((module) =>
       [...module.children.allTests("failed")].map((test) => ({
         file: module.relativeModuleId,
@@ -563,7 +671,7 @@ export default class StoryFailures {
         .flatMap((part) => part.errors())
         .map((one) => ({ file: module.relativeModuleId, ...kept(one) })),
     );
-    const errors = [...inFiles, ...unhandledErrors.map(kept)];
+    const errors = [...inFiles, ...outside];
     // Each story that takes no picture (`screenshots.setup.ts` marks it), once, whatever cells
     // it ran in: its baselines are obsolete (`tools/story-baselines.mjs`).
     const unpictured = [

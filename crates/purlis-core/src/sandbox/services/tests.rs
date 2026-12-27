@@ -744,6 +744,7 @@ fn a_socket_or_a_service_allowed_for_every_project_reaches_each_projects_next_st
         level: "machine".to_owned(),
         at: 7,
         chat: Some("steward 1".to_owned()),
+        rest: Default::default(),
     };
     local::grant_socket_everywhere(
         &docker,
@@ -1036,6 +1037,7 @@ fn a_declared_path_that_names_another_socket_since_the_answer_is_asked_about_aga
     let answered = |written: &str, named: &[&str]| local::Answered {
         written: written.to_owned(),
         named: named.iter().map(|one| (*one).to_owned()).collect(),
+        rest: Default::default(),
     };
     const WRITTEN: &str = "/opt/project/run/dev.sock";
     let harmless = item(WRITTEN, "/Users/dev/.tool/dev.sock", false);

@@ -111,8 +111,12 @@ pub fn recovered(
                 let Some(from) = chat.from.as_ref() else {
                     // The chat the person started, or a finished task reopened as an ordinary
                     // chat: nothing is above it. Where the asking chat's record names the
-                    // lineage's first chat, it must be this one.
-                    let top = first.is_none_or(|first| chat.identity.id.as_deref() == Some(first));
+                    // lineage's first chat, it must be this one, or one that carries on from
+                    // that lineage (#10640).
+                    let top = first.is_none_or(|first| {
+                        chat.identity.id.as_deref() == Some(first)
+                            || chat.lineage_root() == Some(first)
+                    });
                     return top.then_some(chain);
                 };
                 if let Some(kept) = from.above.as_ref() {

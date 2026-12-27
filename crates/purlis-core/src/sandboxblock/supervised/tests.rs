@@ -406,6 +406,43 @@ fn nothing_is_told_from_a_chat_the_app_did_not_start_sandboxed_or_that_names_no_
     );
 }
 
+/// A sandboxed chat's environment, as the wrap carries it: its project at `root`, and its fence
+/// at `fence`.
+fn fenced_chat(root: &str, fence: &str) -> impl Fn(&str) -> Option<String> {
+    let (root, fence) = (root.to_owned(), fence.to_owned());
+    move |name: &str| match name {
+        crate::hookwire::SANDBOXED_ENV => Some("1".to_owned()),
+        crate::hookwire::SOCKET_ENV => Some("/run/purlis/hooks.sock".to_owned()),
+        crate::hookwire::CHAT_ENV => Some("7".to_owned()),
+        crate::fence::VAR => Some(fence.clone()),
+        "PURLIS_ROOT" => Some(root.clone()),
+        CHAT_DIR_ENV => Some(CHAT.to_owned()),
+        _ => None,
+    }
+}
+
+/// #10593: the wrap's own environment names no fence, so a chat's project was held to the
+/// temporary folder there, and each chat of a run whose tree is anywhere else ended as it started.
+#[test]
+fn a_chat_s_project_is_held_to_the_fence_the_chat_was_started_with() {
+    // `ROOT` is outside this process's own fence and inside the chat's.
+    assert!(!crate::fence::inside(
+        Path::new(ROOT),
+        &crate::fence::fence()
+    ));
+    assert!(sorter_in(&fenced_chat(ROOT, HOME), Path::new(CHAT)).is_some());
+}
+
+/// The chat's fence in place of this process's own, never beside it: a project only this
+/// process's own fence holds is refused.
+#[test]
+#[should_panic(expected = "a fenced build refused to resolve the plane")]
+fn a_chat_s_project_outside_the_chat_s_fence_is_refused_wherever_this_process_may_act() {
+    let own = tempfile::tempdir().expect("a folder inside this process's own fence");
+    let root = own.path().display().to_string();
+    let _ = sorter_in(&fenced_chat(&root, HOME), Path::new(CHAT));
+}
+
 /// #2460 review: the wrap starts with nothing of the chat's, so what a refusal is sorted against
 /// is read from the environment it carries for the chat, never its own: the project the chat's
 /// `PURLIS_ROOT` names, wherever its folder is, and the chat's own temporary folder.

@@ -63,6 +63,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 
 use purlis_core::active::Place;
+use purlis_core::dispatched::InPrompt;
 use purlis_core::hookwire::{Answer, Report, SessionSaved};
 use purlis_core::reopen::Reopened;
 use purlis_core::state::State;
@@ -70,6 +71,7 @@ use purlis_core::state::State;
 use crate::planes::{Held, PlaneId, Planes};
 
 mod line;
+pub use line::ChatIs;
 
 /// What the chat is sent: one line naming charter's `purlis-smart-close` skill in words, never a
 /// `/slash` command, so every harness that reaches charter's skills can act on it (ADR 0063).
@@ -238,8 +240,11 @@ pub struct Closing {
     /// The chats whose pane the person submitted `/purlis-smart-close` in while the chat waited for
     /// them, and when ([`Closing::person_typed`]).
     submitted: Mutex<HashMap<u32, std::time::Instant>>,
-    /// The line the person has typed into each chat's pane since their last Enter.
-    lines: Mutex<HashMap<u32, line::Line>>,
+    /// The line the person has typed into each chat's pane since their last Enter, from the
+    /// chat's start ([`Closing::starts_empty`]) until it closes or its program ends. **None for a
+    /// chat not followed from its start**, as one a relaunched window reattached to is until a
+    /// key goes there: what its prompt holds is not known.
+    lines: Mutex<HashMap<u32, line::Followed>>,
     /// The chats whose last prompt their harness reported as `/purlis-smart-close` with no typed
     /// `/purlis-smart-close` of the person's behind it, and when: a record such a chat writes leaves
     /// its tab open, and the window offers Close tab ([`Phase::KeptOpen`], D-1361-7); no record
@@ -253,6 +258,9 @@ pub struct Closing {
     /// cannot give up on the new one.
     dealt: AtomicU64,
     gives_up_after: Mutex<Duration>,
+    /// How long a chat is at rest, with nothing sent, before the lines no turn took are let go of
+    /// ([`line::Followed::lapse`]).
+    lines_lapse_after: Mutex<Duration>,
 }
 
 /// The `/purlis-smart-close`s with no pass behind them, by chat, and the chats a no-record watch is
@@ -308,8 +316,16 @@ impl Default for Closing {
             notices: purlis_core::brokered::Rate::new(NOTICES_A_WHILE, NOTICES_WITHIN),
             dealt: AtomicU64::new(0),
             gives_up_after: Mutex::new(GIVES_UP_AFTER),
+            lines_lapse_after: Mutex::new(purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN),
         }
     }
+}
+
+/// Chat `session`'s line in `lines`: one followed from now where none was from its start.
+fn line_of(lines: &mut HashMap<u32, line::Followed>, session: u32) -> &mut line::Followed {
+    lines
+        .entry(session)
+        .or_insert_with(line::Followed::from_now)
 }
 
 impl Closing {
@@ -350,11 +366,18 @@ impl Closing {
         now
     }
 
-    /// Lets go of chat `session`'s smart close without closing anything: it was closed, or its
-    /// program ended. Answers whether it was being smart-closed.
+    /// Lets go of everything of chat `session`, which has closed. Answers whether it was being
+    /// smart-closed.
     pub fn forget(&self, session: u32) -> bool {
-        self.submitted().remove(&session);
         self.lines().remove(&session);
+        self.let_go(session)
+    }
+
+    /// Lets go of chat `session`'s smart close without closing anything, and answers whether it
+    /// was being smart-closed. **What its prompt holds is kept**: the chat may live on, and the
+    /// person's words are still there.
+    fn let_go(&self, session: u32) -> bool {
+        self.submitted().remove(&session);
         self.unbacked().heard.remove(&session);
         self.records.forget(session);
         self.notices.forget(session);
@@ -382,8 +405,58 @@ impl Closing {
             .unwrap_or_else(PoisonError::into_inner)
     }
 
-    fn lines(&self) -> MutexGuard<'_, HashMap<u32, line::Line>> {
+    fn lines(&self) -> MutexGuard<'_, HashMap<u32, line::Followed>> {
         self.lines.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Chat `session`'s program is about to start: its prompt is empty, and its keys are followed
+    /// from here.
+    pub fn starts_empty(&self, session: u32) {
+        self.lines().insert(session, line::Followed::default());
+    }
+
+    /// A turn of chat `session`'s own began at `at`, never a helper's: it takes one line sent
+    /// before it ([`line::Followed::own_turn_began`]).
+    pub fn own_turn_began(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.own_turn_began();
+            line.moved(at);
+        }
+    }
+
+    /// A turn of chat `session`'s own ended at `at`: a line sent during it may begin the next.
+    pub fn own_turn_ended(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.moved(at);
+        }
+    }
+
+    /// purlis types a line of its own into chat `session` at `at`, which begins a turn.
+    pub fn purlis_sent(&self, session: u32, at: Instant) {
+        let mut lines = self.lines();
+        let line = line_of(&mut lines, session);
+        line.purlis_sent();
+        line.moved(at);
+    }
+
+    /// purlis types text into chat `session`'s prompt that the person is to send.
+    pub fn put_in_prompt(&self, session: u32) {
+        line_of(&mut self.lines(), session).put_there();
+    }
+
+    /// The person's `bytes`, kept while chat `session` could not take them, are typed into it at
+    /// `at`, as its wake is heard ([`line::Followed::handed`]).
+    pub fn handed_what_was_typed(&self, session: u32, bytes: &[u8], at: Instant) {
+        let mut lines = self.lines();
+        let line = line_of(&mut lines, session);
+        line.handed(bytes);
+        line.moved(at);
+    }
+
+    /// Keys followed into chat `session`'s prompt never reached it: what it holds is not known
+    /// until the person sends a line.
+    pub fn no_longer_known(&self, session: u32) {
+        line_of(&mut self.lines(), session).no_longer_known();
     }
 
     fn unbacked(&self) -> MutexGuard<'_, Unbacked> {
@@ -460,9 +533,13 @@ impl Closing {
 
     /// The person sent chat `session` `bytes` at `at`. Followed into the line they are typing
     /// ([`line::Line`]); an Enter in them that submits exactly `/purlis-smart-close`, while the chat
-    /// waits for the person and asks nothing (`waiting`), is the person submitting it — what a
-    /// smart-close pass is issued on (#1361). The terminal's own answers and the mouse are not
-    /// the person typing, and are not followed.
+    /// is at rest (`chat_is`), is the person submitting it — what a smart-close pass is issued on
+    /// (#1361). The terminal's own answers and the mouse are not the person typing, and are not
+    /// followed. **Nor is a digit that picks an option of the prompt its harness shows**: it goes
+    /// to that prompt, which takes it with no Enter.
+    ///
+    /// The line sent and what it leaves in the prompt change in one step, under one lock, so
+    /// [`Self::left_in_prompt`] never answers between the two.
     ///
     /// Answers the line the first Enter in `bytes` submitted, by how many bytes were typed on
     /// it where their keys could be followed (`Some(None)` where they could not), or `None`
@@ -473,17 +550,47 @@ impl Closing {
         session: u32,
         bytes: &[u8],
         at: std::time::Instant,
-        waiting: impl FnOnce() -> bool,
+        chat_is: impl FnOnce() -> ChatIs,
     ) -> Option<Option<usize>> {
         if !typed_by_the_operator(bytes) {
             return None;
         }
-        let submitted = self.lines().entry(session).or_default().follow(bytes);
+        // Asked before the lines are locked, and only for keys it changes the reading of.
+        let is_a_digit = matches!(bytes, [b'0'..=b'9']);
+        let chat_is = if is_a_digit || bytes.iter().any(|byte| *byte < 0x20) {
+            chat_is()
+        } else {
+            ChatIs::AtRest
+        };
+        if is_a_digit && chat_is == ChatIs::ShowingAPrompt {
+            return None;
+        }
+        let lapse_after = self.lines_lapse_after();
+        let submitted = {
+            let mut lines = self.lines();
+            let line = line_of(&mut lines, session);
+            if chat_is.at_rest() && bytes.contains(&b'\r') {
+                line.lapse(at, lapse_after);
+            }
+            let submitted = line.follow_while(chat_is, bytes);
+            if submitted.is_some() {
+                line.moved(at);
+            }
+            submitted
+        };
         let sent = submitted.as_ref().map(line::Line::len);
-        if submitted.is_some_and(|line| line.is_smart_close()) && waiting() {
+        if submitted.is_some_and(|line| line.is_smart_close()) && chat_is.at_rest() {
             self.submitted().insert(session, at);
         }
         sent
+    }
+
+    /// What is left in chat `session`'s prompt, as far as it could be followed
+    /// ([`line::Followed::left`]): not known where its keys were not followed from its start.
+    pub fn left_in_prompt(&self, session: u32) -> InPrompt {
+        self.lines()
+            .get(&session)
+            .map_or(InPrompt::NotSeen, line::Followed::left)
     }
 
     /// Takes the person's `/purlis-smart-close` in chat `session`, answering whether they submitted
@@ -520,6 +627,22 @@ impl Closing {
             .gives_up_after
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = after;
+    }
+
+    /// How long the lines no turn took are kept from now on. Only a test changes it.
+    #[cfg(test)]
+    pub fn lines_lapse_when_at_rest_for(&self, within: Duration) {
+        *self
+            .lines_lapse_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = within;
+    }
+
+    fn lines_lapse_after(&self) -> Duration {
+        *self
+            .lines_lapse_after
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     fn gives_up_after(&self) -> Duration {
@@ -611,7 +734,7 @@ pub fn begin(held: &Arc<Held>, session: u32) -> Result<Phase, String> {
 /// The operator cancelled chat `session`'s smart close from its tab's menu. Nothing is sent to
 /// the chat, and nothing is closed.
 pub fn cancel(held: &Held, session: u32) {
-    if held.closing().forget(session) {
+    if held.closing().let_go(session) {
         held.tell_smart_close(session, Phase::Cancelled);
     }
 }
@@ -734,7 +857,7 @@ pub(crate) fn reported_sending(
 /// `charter session record` said a record is saved. The chat it names closes if — and only if —
 /// it is being smart-closed.
 pub fn saved(held: &Held, saved: &SessionSaved) {
-    if !held.closing().forget(saved.chat) {
+    if !held.closing().let_go(saved.chat) {
         tracing::warn!(
             "purlis: chat {} wrote a session record while it was not being smart-closed, so \
              nothing was closed",
@@ -1150,7 +1273,7 @@ mod tests {
         let closing = Closing::default();
         let now = std::time::Instant::now();
         for key in keys {
-            closing.person_typed(7, key, now, || true);
+            closing.person_typed(7, key, now, || ChatIs::AtRest);
         }
         closing.took_submission(7, now)
     }
@@ -1161,6 +1284,118 @@ mod tests {
         // before the hook's own takes nothing.
         assert!(!the_person_submitted_smart_close(&[b"go on", b"\r"]));
         assert!(!the_person_submitted_smart_close(&[b"go on\r"]));
+    }
+
+    /// What chat 7's prompt is known to hold after the person's `keys`, each one write.
+    fn left_after(keys: &[&[u8]]) -> InPrompt {
+        let closing = Closing::default();
+        closing.starts_empty(7);
+        for key in keys {
+            closing.person_typed(7, key, std::time::Instant::now(), || ChatIs::AtRest);
+        }
+        closing.left_in_prompt(7)
+    }
+
+    #[test]
+    fn a_prompt_holds_what_the_keys_left_there() {
+        let cases: [(&[&[u8]], InPrompt); 7] = [
+            (&[], InPrompt::Nothing),
+            (&[b"hi", b"\x7f", b"\x7f"], InPrompt::Nothing),
+            (&[b"hi", b"\x03"], InPrompt::Nothing),
+            (&[b"\r"], InPrompt::Nothing),
+            (&[b"go on\r"], InPrompt::NotKnown),
+            (&[b"hi"], InPrompt::Words),
+            (&[b"\x1b[A"], InPrompt::NotKnown),
+        ];
+        for (keys, left) in cases {
+            assert_eq!(left_after(keys), left, "{keys:?}");
+        }
+    }
+
+    #[test]
+    fn the_prompt_is_not_known_after_a_key_the_app_did_not_follow_until_a_line_is_sent() {
+        for key in [
+            &b"\x1b\x1b"[..],
+            b"\x1bp",
+            b"\x12",
+            b"\x0f",
+            b"\x07",
+            b"\x1a",
+        ] {
+            for keys in [
+                &[key, b"\x03"][..],
+                // Nor does a key taken back, or an Enter with nothing typed, say more.
+                &[key, b"\x03", b"x", b"\x7f"],
+                &[key, b"\x03", b"\r"],
+            ] {
+                assert_eq!(left_after(keys), InPrompt::NotKnown, "{keys:?}");
+            }
+            assert_eq!(left_after(&[key, b"\x03", b"hi"]), InPrompt::Words);
+            assert_eq!(
+                left_after(&[key, b"\x03", b"go on\r"]),
+                InPrompt::NotKnown,
+                "a line sent, no turn yet"
+            );
+        }
+    }
+
+    #[test]
+    fn a_line_handed_to_a_woken_chat_leaves_its_prompt_not_known() {
+        let closing = Closing::default();
+        closing.starts_empty(7);
+        let now = Instant::now();
+        closing.handed_what_was_typed(7, b"/a-command\r", now);
+        assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
+        // The turn that begins may be the one its wake line began.
+        closing.own_turn_began(7, now);
+        assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
+    }
+
+    /// What chat 7's prompt is known to hold once the turn after its last line began: a line sent,
+    /// a turn of `ran` where there was one, and another line sent `later` than that.
+    fn left_by_a_line_sent(later: Duration, ran: Option<Duration>) -> InPrompt {
+        let closing = Closing::default();
+        closing.starts_empty(7);
+        let mut at = Instant::now();
+        closing.person_typed(7, b"one\r", at, || ChatIs::AtRest);
+        if let Some(ran) = ran {
+            closing.person_typed(7, b"two\r", at, || ChatIs::AtRest);
+            closing.own_turn_began(7, at);
+            at += ran;
+            closing.own_turn_ended(7, at);
+        }
+        at += later;
+        closing.person_typed(7, b"go on\r", at, || ChatIs::AtRest);
+        closing.own_turn_began(7, at);
+        closing.left_in_prompt(7)
+    }
+
+    #[test]
+    fn a_line_no_turn_took_is_let_go_of_once_its_chat_was_at_rest_for_its_bound() {
+        let bound = purlis_core::dispatched::A_LINE_IS_TAKEN_WITHIN;
+        let short = bound - Duration::from_millis(1);
+        for ran in [None, Some(bound * 2)] {
+            assert_eq!(
+                left_by_a_line_sent(short, ran),
+                InPrompt::NotKnown,
+                "{ran:?}"
+            );
+            assert_eq!(
+                left_by_a_line_sent(bound, ran),
+                InPrompt::Nothing,
+                "{ran:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_smart_close_typed_after_a_ctrl_c_is_one_whatever_was_typed_before() {
+        assert!(the_person_submitted_smart_close(&[
+            b"go on",
+            b"\x1b[D",
+            b"\x03",
+            b"/purlis-smart-close\r"
+        ]));
     }
 
     #[test]
@@ -1205,7 +1440,7 @@ mod tests {
     fn a_smart_close_into_a_chat_not_waiting_for_the_person_is_none() {
         let closing = Closing::default();
         let now = std::time::Instant::now();
-        closing.person_typed(7, b"/purlis-smart-close\r", now, || false);
+        closing.person_typed(7, b"/purlis-smart-close\r", now, || ChatIs::InATurn);
         assert!(!closing.took_submission(7, now));
     }
 
@@ -1215,7 +1450,7 @@ mod tests {
         let closing = Closing::default();
         let now = std::time::Instant::now();
         for key in keys {
-            closing.person_typed(7, key, now, || true);
+            closing.person_typed(7, key, now, || ChatIs::AtRest);
         }
         let heard = closing.heard_prompt(7, smart_close, now);
         (heard, closing.took_unbacked(7))

@@ -1204,6 +1204,7 @@ impl Waiting for InPlane {
     fn type_now(&self) {
         if let Ok(held) = self.held() {
             held.typed().type_now(self.session, |text| {
+                held.closing().put_in_prompt(self.session);
                 held.type_in_turn(self.session, text.as_bytes())
             });
         }
@@ -2046,6 +2047,11 @@ mod tests {
         let bytes = std::fs::read_to_string(&typed).unwrap_or_default();
         assert_eq!(bytes, wanted, "exactly one paste, and no Enter after it");
         assert!(!submits(&bytes));
+        assert_eq!(
+            held.closing().left_in_prompt(curating.session),
+            purlis_core::dispatched::InPrompt::PutThere,
+            "what purlis typed there waits to be sent"
+        );
         held.close_chat(curating.session).unwrap();
     }
 

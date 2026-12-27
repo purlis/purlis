@@ -95,6 +95,7 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".into()),
             worker: dispatchrecord::Worker {
@@ -107,12 +108,14 @@ fn a_dispatch_worked_by(root: &Path, number: u32) -> String {
                 harness: None,
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("look at the queue".into()),
             place: dispatchrecord::Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: "Look at the queue.".into(),
             report_owed: true,
@@ -572,6 +575,9 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             tried: 1,
         },
         started,
+        PhoneEvent::KeySettled { device, used: true },
+        PhoneEvent::KeyPastItsDay { device },
+        PhoneEvent::KeyWaitOver { device },
     ] {
         log.phone(&event).expect("the host records it");
     }
@@ -597,6 +603,9 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
             "phone.followed",
             "phone.not_paired",
             "phone.acted",
+            "phone.key_settled",
+            "phone.key_past_its_day",
+            "phone.key_wait_over",
         ]
     );
     for event in &read {
@@ -624,4 +633,5 @@ fn every_phone_action_in_the_event_log_names_the_person_and_the_device_its_keys_
     assert_eq!(read[10].body["unnamed"], true);
     assert_eq!(read[10].body["on"], serde_json::Value::Null);
     assert_eq!(read[2].body["unnamed"], false);
+    assert_eq!(read[11].body["used"], true);
 }

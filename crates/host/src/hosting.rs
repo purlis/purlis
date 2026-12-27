@@ -80,7 +80,7 @@ use purlis_session_protocol::session::{
     self, Answer, Attached, Chat, Command, Confined, Exit, HeldProgram, Peer, ProgramKind, Pushed,
     Readiness, Refusal, SandboxTold, Since, StartProgram, ViewKind, ViewRole,
 };
-use purlis_session_protocol::version::Version;
+use purlis_session_protocol::version::{Build, Speaks, Version};
 use purlis_session_protocol::view::{Attachment, Source, ViewId};
 use purlis_terminal::engine::{AlacrittyEngine, SCROLLBACK, Size};
 use purlis_terminal::session::{NOT_KNOWN, NOT_KNOWN_AFTER_ITS_SESSION, Session, Spec};
@@ -863,6 +863,12 @@ struct Inner {
     unattended: crate::unattended::Links,
     /// Set once the window has quit (#2006): whoever serves this host stops.
     quit: tokio::sync::watch::Sender<bool>,
+    /// The build this host is, as its binary says (#10478, [`Hosting::built_as`]).
+    build: OnceLock<Build>,
+    /// Whether it makes way for a window of another build ([`Hosting::making_way`]).
+    makes_way: OnceLock<()>,
+    /// The build the last window to link said, where it said one: none before the first.
+    met: Mutex<Option<Option<Build>>>,
     /// Told whenever a window links or goes, or a project is held or let go of: what the host's
     /// life with a window that may come back waits on (`crate::lifetime`).
     changed: tokio::sync::Notify,
@@ -1605,6 +1611,9 @@ impl Hosting {
                 unattended: crate::unattended::Links::default(),
                 seen_elsewhere: Mutex::new(None),
                 quit: tokio::sync::watch::Sender::new(false),
+                build: OnceLock::new(),
+                makes_way: OnceLock::new(),
+                met: Mutex::new(None),
                 changed: tokio::sync::Notify::new(),
             }),
         }
@@ -2593,8 +2602,9 @@ impl Hosting {
 
     /// Hands an accepted answer to the window its ask came from, and waits for how it ended.
     ///
-    /// **A phone's is handed over only while the phone is paired**, under the lock its removal
-    /// takes (ADR 0136 §8), so none it was still making is carried out after that.
+    /// **A phone's is handed over only while the phone is paired and the key that signed it is
+    /// taken**, under the lock its removal and its key's end take (ADR 0136 §8), so none it was
+    /// still making is carried out after that.
     async fn carried_by_the_window(
         &self,
         by: &By,
@@ -2611,9 +2621,9 @@ impl Hosting {
         };
         let handed = match &by.phone {
             None => hand_over(),
-            Some(device) => match self.while_paired(device, hand_over) {
-                Some(handed) => handed,
-                None => return no_longer_paired(),
+            Some(_) => match self.while_signed(by, hand_over) {
+                Ok(handed) => handed,
+                Err(outcome) => return outcome,
             },
         };
         let Some((question, ended)) = handed else {
@@ -3047,6 +3057,11 @@ impl Hosting {
         self.heed_a_stop_written_elsewhere().await;
         self.let_through(&start, peer)?;
         a_note_that_fits(start.note.as_ref())?;
+        // A host that is stopping starts nothing (#10478): said here, so none is run and then
+        // ended. One already past this is caught as it is listed.
+        if self.state().ending_all {
+            return Err(not_started(STOPPING.into()));
+        }
         let _starting = self.starting(&start)?;
         // Named by the Start the window says it is for (1.98, #7864), where it has an id's shape,
         // so this line in the runner's log joins the window's.
@@ -4277,6 +4292,92 @@ impl Hosting {
         let _ = tokio::task::spawn_blocking(move || hosting.end_all()).await;
         self.inner.quit.send_replace(true);
         Answer::Done
+    }
+
+    /// **A window of another build asks this host to make way for one of its own** (`stand_down`,
+    /// 1.128, #10478). Decided under the one hold every start is listed by, and from then on none
+    /// is ([`State::ending_all`]), so no chat is ended by it: with any program here, any link
+    /// holding a project or any project being saved, it refuses and nothing changes. A program
+    /// that ended is still here until a window has read how, so it keeps the host too. A project
+    /// whose window went is saved here until its grace period passes, and a save may be under way.
+    fn stand_down(&self) -> Result<Answer, Refusal> {
+        let goes_on = |why: &str| {
+            Err(Refusal {
+                code: session::IN_USE.into(),
+                why: why.into(),
+                data: None,
+            })
+        };
+        if self.inner.makes_way.get().is_none() {
+            return goes_on("this session host is one a person runs, so only they stop it");
+        }
+        {
+            let mut state = self.state();
+            let needed = !state.programs.is_empty()
+                || !state.starting.is_empty()
+                || state.browsers_starting > 0
+                || !state.saving.is_empty()
+                || state.projects.values().any(|held| !held.links.is_empty());
+            if needed {
+                return goes_on(
+                    "chats or a project are still open in this session host, so it goes on",
+                );
+            }
+            state.ending_all = true;
+        }
+        crate::say("a window of another build of purlis takes this host's place, so it stops");
+        self.inner.quit.send_replace(true);
+        Ok(Answer::Done)
+    }
+
+    /// This host makes way for a window of another build that asks ([`Self::stand_down`]): one a
+    /// window or its service manager starts, and so starts again. One a person runs never does.
+    pub fn making_way(self) -> Hosting {
+        let _ = self.inner.makes_way.set(());
+        self
+    }
+
+    /// **This host is `build`** (#10478): what it says to each client as they agree on a version,
+    /// and holds each window's to. Set once, as the binary builds its host; a second is let go of.
+    /// A host given none says none.
+    pub fn built_as(self, build: Build) -> Hosting {
+        let _ = self.inner.build.set(build);
+        self
+    }
+
+    /// What this host answers a client's hello with: every version it speaks, and its build.
+    pub(crate) fn speaks(&self) -> Speaks {
+        match self.inner.build.get() {
+            Some(build) => session::speaks().of_build(build.clone()),
+            None => session::speaks(),
+        }
+    }
+
+    /// Says in this host's log that a window of another build linked, once for each build it
+    /// meets in a row: a window opens a link for each project.
+    pub(crate) fn meets_a_window_of(&self, theirs: Option<&Build>) {
+        let Some(ours) = self.inner.build.get() else {
+            return;
+        };
+        let mut met = self
+            .inner
+            .met
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let now = Some(theirs.cloned());
+        if *met == now {
+            return;
+        }
+        *met = now;
+        match theirs {
+            Some(theirs) if theirs == ours => {}
+            Some(theirs) => crate::say(&format!(
+                "a window of another build linked: it is {theirs}, and this host is {ours}"
+            )),
+            None => crate::say(&format!(
+                "a window too old to say its build linked, and this host is {ours}"
+            )),
+        }
     }
 
     /// Resolves once the window has quit: the host stops serving.
@@ -5799,6 +5900,8 @@ impl session::Host for Hosting {
             Command::Hibernate { program } => self.hibernate(&program).await,
             // Only the window's link reaches this: the grants refuse every other.
             Command::Quit => Ok(self.quit().await),
+            // Only the window's link reaches this: the grants refuse every other.
+            Command::StandDown => self.stand_down(),
             // The person's own (#2014): each may wait on the engine (a take-over on an act's
             // last input, a key on a read of the page), so off the runtime.
             Command::TakeOver { program } => {
@@ -5922,6 +6025,11 @@ impl session::Host for Hosting {
             Command::PairPhone => self.pair_phone().await,
             Command::ConfirmPhone { number } => self.confirm_phone(number).await,
             Command::CancelPairing => self.cancel_pairing(),
+            Command::SettlePhoneKey {
+                device,
+                key,
+                use_it,
+            } => self.settle_phone_key(device, key, use_it).await,
             // It names nothing it was given on, so it is no answer to an ask as it was shown.
             Command::Answer { chat, .. } => Err(Refusal {
                 code: session::NO_SUCH_CHAT.into(),
@@ -6857,6 +6965,52 @@ mod an_answer_at_work {
     async fn an_ask_taken_for_a_phone_removed_before_the_hand_over_is_the_windows_again() {
         let folder = tempfile::tempdir().unwrap();
         let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let by = By {
+            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
+            ..By::scope(Scope::Phone)
+        };
+
+        is_the_windows_again(&hosting, by, no_longer_paired()).await;
+    }
+
+    /// The answer is taken, and the press retires the key that signed it before it is handed over.
+    #[tokio::test]
+    async fn an_ask_taken_for_a_phone_whose_key_was_retired_before_the_hand_over_is_the_windows_again()
+     {
+        use crate::phones::{HeldKey, PhoneRecord, words_of};
+        use purlis_client_protocol::{KeyIs, Unlock};
+        let folder = tempfile::tempdir().unwrap();
+        let hosting = Hosting::new(crate::ComposesNothing).keeping_phones_in(folder.path(), "HOME");
+        let device = "01JB2Z3V5K7M9P1R3T5W7Y9A2A";
+        let record = PhoneRecord {
+            device: device.into(),
+            name: "Sam's iPhone".into(),
+            link_key: "aa".into(),
+            device_key: "bb".into(),
+            approves: HeldKey::ApprovalKey {
+                key: "cc".into(),
+                unlock: Unlock::Face,
+            },
+            waiting: None,
+            paired_at: 5,
+            last_seen: None,
+        };
+        hosting.phones().unwrap().add(record).unwrap();
+        let by = By {
+            phone: Some(device.into()),
+            signed_by: Some("the key it had".into()),
+            ..By::scope(Scope::Phone)
+        };
+
+        let retired = AskOutcome::Refused {
+            why: words_of(KeyIs::Retired).into(),
+        };
+        is_the_windows_again(&hosting, by, retired).await;
+    }
+
+    /// An answer `by` a phone, taken and then not handed over, comes to `expected`, and its ask is
+    /// the window's to answer again.
+    async fn is_the_windows_again(hosting: &Hosting, by: By, expected: AskOutcome) {
         let now = hosting.asks_now();
         let held = hosting
             .state()
@@ -6864,10 +7018,6 @@ mod an_answer_at_work {
             .hold(1, "P", vec![an_ask()], now, &mut |_, _| true)
             .unwrap();
         let once = once(&held[0].digest, now);
-        let by = By {
-            phone: Some("01JB2Z3V5K7M9P1R3T5W7Y9A2A".into()),
-            ..By::scope(Scope::Phone)
-        };
         let answer = once.clone();
         let outcome = hosting
             .worked_once(
@@ -6883,7 +7033,7 @@ mod an_answer_at_work {
             )
             .await;
 
-        assert_eq!(outcome, no_longer_paired());
+        assert_eq!(outcome, expected);
         assert!(!hosting.state().asks.is_being_answered("P", "A"));
         assert_eq!(
             hosting

@@ -1213,11 +1213,17 @@ pub(crate) fn context_in(
         cache_parent,
         Arc::downgrade(held),
     ));
+    put_in_place(held, &context);
+    context
+}
+
+/// `context` is what project `held`'s held acts read from now on, a held CI-file push's second
+/// sign-in too.
+fn put_in_place(held: &Held, context: &Arc<ProjectContext>) {
     held.held_acts().set_context(context.clone());
     let reads = context.clone();
     held.held_acts()
         .set_sign_in_check(Arc::new(move |repo: &Repo| reads.ci_sign_in(repo)));
-    context
 }
 
 /// **What waits of the merge of request `number` of `repo` on the forge at `host` and `port`, in
@@ -1399,3 +1405,6 @@ mod tests;
 
 #[cfg(test)]
 mod journey_j4;
+
+#[cfg(all(test, unix))]
+pub(crate) mod over_a_fake;

@@ -27,7 +27,10 @@ use super::{Heard, Identity, LinkRefused, Liveness, Pinned, PublicKey, Zeroizing
 use crate::version::{self, Speaks, Version};
 
 /// The version of a phone's link, apart from the runner link's ([`super::VERSION`]).
-pub const VERSION: Version = Version { major: 1, minor: 0 };
+///
+/// 1.1 has a home read, as a phone pairs, what kind of key it brings to approve with and which phone
+/// it was (ADR 0136 as amended 2026-12-26). The handshake is 1.0's.
+pub const VERSION: Version = Version { major: 1, minor: 1 };
 
 /// What every message of its hello opens with.
 pub const MAGIC: &[u8; 8] = b"\x89PPL\r\n\x1a\n";
@@ -250,7 +253,7 @@ async fn answer_for<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     ours: &Identity,
     code: Option<&PairingCode>,
 ) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
-    let (agreed, offered, io) = version::answer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
+    let (agreed, io) = version::answer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
         .await
         .map_err(LinkRefused::from_hello)?;
     let mut messages = channel::framed(io);
@@ -258,7 +261,7 @@ async fn answer_for<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
         .key
         .private()
         .ok_or_else(|| failed("this host's link key has no private half"))?;
-    let bound = prologue(purpose, &offered, agreed, &ours.device);
+    let bound = prologue(purpose, &agreed.offered, agreed.version, &ours.device);
     let shared = code.map(PairingCode::key);
     let mut builder = snow::Builder::new(params(purpose_of(code)))
         .local_private_key(private)
@@ -298,14 +301,14 @@ async fn dial_for<S: AsyncRead + AsyncWrite + Unpin + Send + 'static>(
     home: &Pinned,
     code: Option<&PairingCode>,
 ) -> Result<Handshaken<version::Negotiated<S>>, LinkRefused> {
-    let (agreed, offered, io) = version::offer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
+    let (agreed, io) = version::offer_opening_with(io, &Speaks::new([VERSION]), MAGIC)
         .await
         .map_err(LinkRefused::from_hello)?;
     let mut messages = channel::framed(io);
     let private = ours
         .private()
         .ok_or_else(|| failed("this phone's link key has no private half"))?;
-    let bound = prologue(purpose, &offered, agreed, &home.device);
+    let bound = prologue(purpose, &agreed.offered, agreed.version, &home.device);
     let shared = code.map(PairingCode::key);
     let mut builder = snow::Builder::new(params(purpose_of(code)))
         .local_private_key(private)

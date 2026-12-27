@@ -118,8 +118,10 @@ pub fn install() {
         Err(why) => (None, Some(why)),
     };
     // The core's answers, read from their spans into the slow log (FS-M1a, #7893).
-    let subscriber =
-        subscriber_to(file, std::io::stderr).with(crate::slowlog::answers::installed());
+    // And its half of each key's way to the screen, held in memory for a typing line.
+    let subscriber = subscriber_to(file, std::io::stderr)
+        .with(crate::slowlog::answers::installed())
+        .with(crate::slowlog::keys::installed());
     if tracing::subscriber::set_global_default(subscriber).is_ok() {
         redaction_made_ready_beside_the_launch();
         if let Some(why) = crate::slowlog::answers::writer_unstarted() {

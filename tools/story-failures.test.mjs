@@ -4,7 +4,7 @@
 // The stories job's annotation for each story that failed (#2901, #2944), and the reporter that
 // keeps what it is made from. Run with `node --test tools/`.
 import assert from "node:assert/strict";
-import { mkdtempSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
@@ -13,11 +13,13 @@ import StoryFailures, {
   annotations,
   cellOf,
   gateOf,
+  HUNG,
   measuredOf,
   named,
   picturesAlone,
   picturesToDraw,
   placeOf,
+  QUIET_MS,
   REPORT,
   reportPath,
   shardOf,
@@ -835,14 +837,35 @@ test("a run where nothing failed names nothing", () => {
   assert.equal(summary, "");
 });
 
-test("the headline names a shard that wrote no report", () => {
-  const { headline } = named(
-    [{ browser: "chromium", report: { failed: false, failures: [], errors: [] } }],
+test("a shard that wrote no report is said to have stopped, never counted as a story that failed (#10558)", () => {
+  const passed = { failed: false, failures: [], errors: [] };
+  const { headline, summary } = named([{ browser: "chromium", report: passed }], undefined, [
+    "webkit 2 of 3 wrote no report",
+  ]);
+  assert.match(headline, /^::error title=No story failed%3A 1 shard stopped before it reported::/);
+  assert.match(headline, /::webkit 2 of 3 wrote no report: its job was cancelled/);
+  assert.doesNotMatch(headline, /story failed on more/);
+  assert.match(summary, /^## 1 shard stopped before it reported/);
+  assert.doesNotMatch(summary, /on more than/);
+});
+
+test("a story that failed is named before a shard that wrote no report", () => {
+  const { headline, summary } = named(
+    [{ browser: "chromium", report: reportOf("Probe A", failedAt("accessibility")) }],
     undefined,
     ["webkit 2 of 3 wrote no report"],
   );
-  assert.match(headline, /title=No baselines drawn%3A 1 story failed/);
-  assert.match(headline, /::webkit 2 of 3 wrote no report$/);
+  assert.match(headline, /title=No baselines drawn%3A 1 story failed on more than its picture::Probe A/);
+  assert.match(headline, /%0Awebkit 2 of 3 wrote no report: its job was cancelled/);
+  assert.ok(summary.indexOf("Probe A") < summary.indexOf("webkit 2 of 3"));
+});
+
+test("a picture that failed alone is not hidden by a shard that wrote no report", () => {
+  const { headline } = named([{ browser: "chromium", report: pictures(2) }], undefined, [
+    "webkit 2 of 3 wrote no report",
+  ]);
+  assert.match(headline, /title=1 shard stopped before it reported::/);
+  assert.doesNotMatch(headline, /No story failed/);
 });
 
 // Vitest's browser mode can hand a story file's module to the reporter under another cell's
@@ -1036,4 +1059,126 @@ test("the reporter keeps the story files and cells its shard was given to run (#
     { file: "src/A.stories.tsx", cell: "purlis_dark" },
     { file: "src/A.stories.tsx", cell: "purlis_light_compact" },
   ]);
+});
+
+// A page that stops answering takes its test's own time limit with it, so nothing in the browser
+// ends the run (#10558): two shards sat silent for 16 and 18 minutes, until their jobs' limit
+// cancelled them with no report. The reporter, outside the browser, ends such a run itself.
+const givenFile = (file, cell) => ({
+  moduleId: `/repo/app/${file}`,
+  project: { name: `stories ${cell} (chromium)`, config: { root: "/repo/app" } },
+});
+const casesOf = (file, cell, tests = []) => ({
+  ...moduleOf({ tests }),
+  relativeModuleId: file,
+  project: { name: `stories ${cell} (chromium)` },
+});
+
+/** A reporter on a clock the test turns, with what it told the process to exit with. */
+function onAClock(t, run) {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const to = join(mkdtempSync(join(tmpdir(), "story-failures-")), "report.json");
+  const exits = [];
+  const said = t.mock.method(console, "log", () => {});
+  reporting(to, () => run(new StoryFailures({ exit: (code) => exits.push(code) }), t.mock.timers));
+  const lines = said.mock.calls.map(({ arguments: [line] }) => String(line));
+  said.mock.restore();
+  return { exits, lines, report: existsSync(to) ? JSON.parse(readFileSync(to, "utf8")) : undefined };
+}
+
+test("a run that goes quiet is ended with a report that names the story files not done (#10558)", (t) => {
+  const { exits, lines, report } = onAClock(t, (reporter, clock) => {
+    reporter.onTestRunStart([
+      givenFile("src/Done.stories.tsx", "purlis_dark"),
+      givenFile("src/Fold.stories.tsx", "purlis_light"),
+    ]);
+    const done = casesOf("src/Done.stories.tsx", "purlis_dark", [
+      { fullName: "Probe > Steps", result: () => ({ errors: [failedAt("keyboard")] }) },
+    ]);
+    const stuck = casesOf("src/Fold.stories.tsx", "purlis_light");
+    reporter.onTestModuleCollected(done);
+    reporter.onTestModuleCollected(stuck);
+    reporter.onTestModuleEnd(done);
+    const test = { id: "7", fullName: "Fold > Walk", module: stuck };
+    reporter.onTestCaseReady(test);
+    clock.tick(QUIET_MS);
+  });
+  assert.deepEqual(exits, [HUNG]);
+  assert.equal(report.failed, true);
+  // What failed before it hung is kept, and what each shard was given, which the check reads.
+  assert.deepEqual(report.failures.map(({ file }) => file), ["src/Done.stories.tsx"]);
+  assert.equal(report.given.length, 2);
+  assert.equal(report.errors.length, 1);
+  assert.match(report.errors[0].message, /^The stories stopped answering: nothing finished for 5 minutes/);
+  assert.match(report.errors[0].message, /src\/Fold\.stories\.tsx in purlis_light \(Fold Walk\)/);
+  assert.doesNotMatch(report.errors[0].message, /Done/);
+  assert.ok(lines.some((line) => /stopped answering/.test(line)));
+  // A hang is not a picture to draw again.
+  assert.equal(picturesAlone([report]), false);
+});
+
+test("a hung report names the story that failed first, then the hang, which is no story (#10558)", (t) => {
+  const { report } = onAClock(t, (reporter, clock) => {
+    const done = casesOf("src/Probe.stories.tsx", "purlis_dark", [
+      { fullName: "Probe > Steps", result: () => ({ errors: [failedAt("keyboard")] }) },
+    ]);
+    const stuck = casesOf("src/Fold.stories.tsx", "purlis_light");
+    reporter.onTestRunStart([]);
+    for (const module of [done, stuck]) reporter.onTestModuleCollected(module);
+    reporter.onTestModuleEnd(done);
+    clock.tick(QUIET_MS);
+  });
+  const hang = /The stories stopped answering: nothing finished for 5 minutes.*src\/Fold\.stories\.tsx in purlis_light/;
+
+  const lines = annotations(report, "chromium", "/repo");
+  assert.equal(lines.length, 2);
+  assert.match(lines[0], /Probe Steps in chromium/);
+  assert.match(lines[1], /^::error title=stories in chromium::/);
+  assert.match(lines[1], hang);
+  assert.doesNotMatch(lines[1], /outside any story/);
+
+  const { annotations: shown, headline, summary } = named([{ browser: "chromium", report }], "/repo");
+  assert.deepEqual(shown, lines);
+  // One story failed and one shard stopped: the hang is never counted as a second story.
+  assert.match(headline, /1 story failed on more than its picture/);
+  assert.match(summary, /## 1 shard stopped before it reported/);
+  assert.doesNotMatch(headline, /No story failed|2 stories/);
+  assert.ok(headline.indexOf("Probe Steps") < headline.indexOf("stopped answering"));
+  assert.match(headline, hang);
+  assert.match(summary, hang);
+
+  // With no story failed, the hang still blocks, and still is no story.
+  const alone = named([{ browser: "chromium", report: { ...report, failures: [] } }], "/repo");
+  assert.equal(alone.annotations.length, 1);
+  assert.match(alone.headline, /No story failed%3A 1 shard stopped before it reported/);
+});
+
+test("a run that keeps finishing stories is never ended, however long it takes", (t) => {
+  const { exits, report } = onAClock(t, (reporter, clock) => {
+    reporter.onTestRunStart([givenFile("src/Fold.stories.tsx", "purlis_light")]);
+    const module = casesOf("src/Fold.stories.tsx", "purlis_light");
+    reporter.onTestModuleCollected(module);
+    for (let at = 0; at < 10; at++) {
+      const test = { id: String(at), fullName: `Fold > ${at}`, module };
+      reporter.onTestCaseReady(test);
+      clock.tick(QUIET_MS - 1);
+      reporter.onTestCaseResult(test);
+    }
+    reporter.onTestModuleEnd(module);
+    reporter.onTestRunEnd([module], [], "passed");
+    clock.tick(QUIET_MS * 2);
+  });
+  assert.deepEqual(exits, []);
+  assert.equal(report.failed, false);
+});
+
+test("a run that keeps no report, a person's own, is never ended", (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const exits = [];
+  reporting(undefined, () => {
+    const reporter = new StoryFailures({ exit: (code) => exits.push(code) });
+    reporter.onTestRunStart([givenFile("src/Fold.stories.tsx", "purlis_light")]);
+    t.mock.timers.tick(QUIET_MS * 2);
+  });
+  assert.deepEqual(exits, []);
 });

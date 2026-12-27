@@ -489,6 +489,7 @@ pub fn moved<R: Runtime>(window: &tauri::Window<R>) {
         y: at.y,
         width: size.width,
         height: size.height,
+        rest: Default::default(),
     };
     let all: Vec<Place> = {
         let mut now = places.now.lock().unwrap_or_else(PoisonError::into_inner);

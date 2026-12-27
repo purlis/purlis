@@ -3394,6 +3394,81 @@ fn a_chat_the_person_ended_resumes_on_its_conversation_once() {
     assert_eq!(chats.record().chats.len(), 1, "nothing more started");
 }
 
+/// #10640: Resume on an ended chat starts the same chat again, so it stays in its lineage.
+#[test]
+fn an_ended_chat_resumed_keeps_its_id_and_the_lineage_it_was_dispatched_in() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+    let from = from.map(|from| purlis_core::reopen::HandedFrom {
+        root: Some(CHAT_ID.to_owned()),
+        ..from
+    });
+    let session = chats
+        .start(
+            &Chat {
+                from,
+                ..a_resumable_chat_in(plane.path())
+            },
+            SIZE,
+        )
+        .expect("starts");
+    let id = chats.recorded_chat(session).expect("open").identity.id;
+    chats.close(session).expect("End… ends it");
+
+    let started = chats.resume_ended(session, SIZE).expect("resumes");
+
+    assert_eq!(
+        chats.recorded_chat(started).expect("open").identity.id,
+        id,
+        "the same chat"
+    );
+    assert_eq!(root_of(&chats, started).as_deref(), Some(CHAT_ID));
+    chats.close(started).expect("ends");
+}
+
+/// #10640: **Reopen on a closed chat's card** keeps the lineage the chat was dispatched in where
+/// purlis has a record of the chat its root names, and says the root is unknown where it has none.
+#[test]
+fn a_closed_chat_reopens_with_its_root_only_where_purlis_knows_that_chat() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let top = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("starts");
+    let top_id = chats.recorded_chat(top).expect("open").identity.id;
+    chats.close(top).expect("closes");
+    for (root, reopened_with) in [
+        (top_id.clone(), top_id),
+        (Some("01K6E8ZK6V4Q9T0N3M2B1C5D7Z".to_owned()), None),
+    ] {
+        let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+        let from = from.map(|from| purlis_core::reopen::HandedFrom { root, ..from });
+        let session = chats
+            .start(
+                &Chat {
+                    from,
+                    ..a_resumable_chat_in(plane.path())
+                },
+                SIZE,
+            )
+            .expect("starts");
+        chats.close(session).expect("closes");
+        let record = purlis_core::chatrecords::of_number(
+            &purlis_core::chatrecords::every(plane.path()),
+            session,
+        )
+        .cloned()
+        .expect("its record was kept");
+
+        let started = chats.reopen_closed(&record, SIZE).expect("reopens");
+
+        let chat = chats.recorded_chat(started).expect("open");
+        assert_eq!(chat.lineage_root(), reopened_with.as_deref());
+        chats.close(started).expect("ends");
+    }
+}
+
 /// **Resume and Reopen on a chat that ran on a pool start it there** (#9798), though its start
 /// chose no place and its workspace's may have changed since; where the pool can't have it
 /// resumed, nothing starts.
@@ -7374,6 +7449,7 @@ fn left_running_in(plane: &std::path::Path, chat: Chat) -> Record {
                 device: Some(DEVICE.to_owned()),
                 run: Some(OLD_RUN.to_owned()),
                 resumed_from: None,
+                root: None,
             },
             cwd: Some(plane.to_path_buf()),
             ..chat
@@ -7987,6 +8063,7 @@ fn a_chat_put_back_after_a_relaunch_keeps_its_id_and_begins_a_reopen_run() {
         device: Some(ELSEWHERE.to_owned()),
         run: Some(OLD_RUN.to_owned()),
         resumed_from: None,
+        root: None,
     };
 
     let open = chats.put_back_here(
@@ -8180,6 +8257,7 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: Worker {
@@ -8192,12 +8270,14 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 harness: Some("claude".to_owned()),
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: None,
             place: Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: BRIEF.to_owned(),
             report_owed: false,
@@ -8736,7 +8816,7 @@ fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_th
     let (chats, session) = a_chat_on_the_pool_builds();
     let said = |event, refused| its_harness_says(&chats, session, event, refused);
 
-    assert!(chats.signed_in_again("builds", "work").is_empty());
+    assert!(chats.signed_in_again("builds", "work").owed.is_empty());
     assert!(!said(Event::UserPromptSubmit, false));
     assert!(said(Event::StopFailure, true), "its pool is to be asked");
     assert!(
@@ -8744,16 +8824,17 @@ fn a_chat_refused_only_after_its_pool_was_signed_in_again_is_owed_one_restart_th
         "nothing by its word alone"
     );
     let mut asked = Vec::new();
-    assert!(chats.carry_on_where_signed_in(session, |pool, profile| {
+    let looked = chats.carry_on_where_signed_in(session, |pool, profile| {
         asked.push((pool.to_owned(), profile.to_owned()));
         true
-    }));
+    });
+    assert_eq!(looked, Looked::Owed);
     assert_eq!(asked, [("builds".to_owned(), "work".to_owned())]);
     assert_eq!(chats.owed_restarts(), [session]);
 
     lock(&chats.owed).clear();
     assert!(!said(Event::StopFailure, true), "once for that sign-in");
-    assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
 }
 
 /// #10472: a chat that has worked since the sign-in holds one that works, so a refusal weeks
@@ -8768,7 +8849,7 @@ fn a_chat_that_worked_since_a_sign_in_is_owed_nothing_when_that_sign_in_is_refus
     assert!(!its_harness_says(&chats, session, Event::StopFailure, true));
     assert!(chats.owed_restarts().is_empty());
     assert_eq!(
-        chats.signed_in_again("builds", "work"),
+        chats.signed_in_again("builds", "work").owed,
         [session],
         "the next sign-in starts it again"
     );
@@ -8783,12 +8864,16 @@ fn a_refused_chat_is_owed_a_restart_only_where_its_pool_says_it_is_signed_in() {
     chats.signed_in_again("builds", "work");
     assert!(its_harness_says(&chats, session, Event::StopFailure, true));
 
-    assert!(!chats.carry_on_where_signed_in(session, |_, _| false));
+    assert_eq!(
+        chats.carry_on_where_signed_in(session, |_, _| false),
+        Looked::NotSignedIn
+    );
     assert!(chats.owed_restarts().is_empty(), "signed out there");
-    assert!(!chats.carry_on_where_signed_in(session, |_, _| {
+    let looked = chats.carry_on_where_signed_in(session, |_, _| {
         its_harness_says(&chats, session, Event::UserPromptSubmit, false);
         true
-    }));
+    });
+    assert_eq!(looked, Looked::Moved);
     assert!(chats.owed_restarts().is_empty(), "it moved meanwhile");
 }
 
@@ -8801,15 +8886,15 @@ fn a_chat_stopped_at_a_refused_sign_in_is_owed_a_restart_once_its_pool_is_signed
     let said = |event, refused| its_harness_says(&chats, session, event, refused);
 
     assert!(!said(Event::StopFailure, true));
-    assert!(chats.signed_in_again("elsewhere", "work").is_empty());
-    assert!(chats.signed_in_again("builds", "spare").is_empty());
+    assert!(chats.signed_in_again("elsewhere", "work").owed.is_empty());
+    assert!(chats.signed_in_again("builds", "spare").owed.is_empty());
     assert!(chats.owed_restarts().is_empty());
-    assert_eq!(chats.signed_in_again("builds", "work"), [session]);
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
     assert_eq!(chats.owed_restarts(), [session]);
     let told = lock(&chats.owed).get(&session).cloned().unwrap_or_default();
     assert!(told.len() == 1 && told[0].contains("Carry on"), "{told:?}");
     assert!(
-        chats.signed_in_again("builds", "work").is_empty(),
+        chats.signed_in_again("builds", "work").owed.is_empty(),
         "once for each refusal"
     );
 }
@@ -8824,10 +8909,133 @@ fn a_chat_stopped_by_another_error_or_moving_again_is_owed_no_restart_by_a_sign_
         its_harness_says(&chats, session, last, false);
 
         assert!(
-            chats.signed_in_again("builds", "work").is_empty(),
+            chats.signed_in_again("builds", "work").owed.is_empty(),
             "{last:?}"
         );
         assert!(chats.owed_restarts().is_empty(), "{last:?}");
+    }
+}
+
+/// A chat on the profile `work` whose link reached the older runner of pool `builds`, which drains,
+/// and the machine's config home that keeps both of the pool's runners.
+fn a_chat_on_a_draining_runner() -> (Chats, u32, tempfile::TempDir) {
+    let config = tempfile::tempdir().expect("this machine's config");
+    let (old, _) = crate::signinsended::tests::a_pool_moving_on(config.path(), "builds");
+    let host = Pretend::default();
+    host.on_pool("builds");
+    host.runs_on_pool(1, "builds");
+    host.reached_over(1, &old);
+    let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+    chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    chats.pools_in = Some(config.path().to_path_buf());
+    (chats, session, config)
+}
+
+/// #10687: the pool's new runner has the new sign-in and not the chat's conversation, so a chat
+/// that stopped on the older one is left open there, and is owed no restart that would end it.
+#[test]
+fn a_chat_stopped_on_a_draining_runner_is_left_open_when_its_pool_is_signed_in_again() {
+    use purlis_core::state::Event;
+    let (chats, session, _config) = a_chat_on_a_draining_runner();
+    its_harness_says(&chats, session, Event::StopFailure, true);
+
+    let carrying_on = chats.signed_in_again("builds", "work");
+
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert_eq!(
+        (carrying_on.owed, carrying_on.left),
+        (vec![], vec![session])
+    );
+    assert!(chats.restart(session, SIZE).is_err(), "nothing restarts it");
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+}
+
+/// #10687: a restart a sign-in owed waits for the chat's next pause, and its pool may get a new
+/// runner meanwhile. It is not made then, and is owed no more; the chat is looked at again at its
+/// next refusal.
+#[test]
+fn a_restart_a_sign_in_owed_is_not_made_once_the_chats_runner_drains() {
+    use purlis_core::state::Event;
+    let (mut chats, session, _config) = a_chat_on_a_draining_runner();
+    let moved_on = chats.pools_in.take();
+    its_harness_says(&chats, session, Event::StopFailure, true);
+    assert_eq!(chats.signed_in_again("builds", "work").owed, [session]);
+    chats.pools_in = moved_on;
+
+    let refused = chats.restart(session, SIZE).expect_err("it is not made");
+
+    assert!(refused.contains("press Resume right away"), "{refused}");
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+    assert!(
+        its_harness_says(&chats, session, Event::StopFailure, true),
+        "its pool is asked again"
+    );
+}
+
+/// #10687: the same for one still working at the sign-in and refused only after it.
+#[test]
+fn a_chat_refused_on_a_draining_runner_after_its_pool_was_signed_in_is_left_open() {
+    use purlis_core::state::Event;
+    let (chats, session, _config) = a_chat_on_a_draining_runner();
+    its_harness_says(&chats, session, Event::UserPromptSubmit, false);
+    chats.signed_in_again("builds", "work");
+    assert!(its_harness_says(&chats, session, Event::StopFailure, true));
+
+    let looked = chats.carry_on_where_signed_in(session, |_, _| true);
+
+    assert_eq!(chats.owed_restarts(), Vec::<u32>::new());
+    assert_eq!(looked, Looked::Left);
+    assert!(chats.restart(session, SIZE).is_err(), "nothing restarts it");
+    assert!(chats.chat_at(session).is_some(), "its run goes on");
+}
+
+/// #10688: one report of a chat refused on the sign-in from before goes to both that hear it. The
+/// Notice names the profile only where its pool then says it is not signed in.
+#[test]
+fn a_chat_refused_on_the_sign_in_from_before_names_nothing_where_its_pool_is_signed_in() {
+    use purlis_core::state::{Detail, Event};
+    for (pool, signed_in, named) in [
+        ("ended-before-in", true, Vec::<String>::new()),
+        ("ended-before-out", false, vec!["work".to_owned()]),
+    ] {
+        let host = Pretend::default();
+        host.on_pool(pool);
+        host.runs_on_pool(1, pool);
+        let mut chats = Chats::on_host(Box::new(|_| {}), Box::new(host), no_project());
+        chats.readying_profiles_on_pools(Arc::new(ProfilesOnAPool::default()));
+        let session = chats
+            .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+            .expect("it starts on the runner");
+        let names = || {
+            crate::signinsended::on([(pool, None)])
+                .remove(pool)
+                .unwrap_or_default()
+        };
+        chats.signed_in_again(pool, "work");
+        let report = purlis_core::hookwire::Report {
+            chat: session,
+            event: Event::StopFailure,
+            conversation: purlis_core::hookwire::Conversation::Named(ID.to_owned()),
+            pid: None,
+            agent: None,
+            detail: Detail {
+                sign_in_refused: true,
+                ..Detail::default()
+            },
+        };
+
+        let ask = chats.heard_own_work(&report, Some(ID));
+        let refusal = crate::signinsended::heard(&chats, &report, Some(ID), None, ask);
+        assert!(ask, "its pool is to be asked");
+        assert_eq!(names(), Vec::<String>::new(), "{pool}: not before the look");
+        let looked = crate::signinsended::look(&chats, session, refusal.as_ref(), |_, _| signed_in);
+
+        assert_eq!(names(), named, "{pool}");
+        assert_eq!(looked == Looked::Owed, signed_in, "{pool}");
     }
 }
 
@@ -8862,7 +9070,10 @@ fn a_chat_refused_for_its_sign_in_names_its_profile_on_its_pool_until_a_turn_end
                 ..Detail::default()
             },
         };
-        crate::signinsended::heard(&chats, &report, Some(ID), None);
+        assert_eq!(
+            crate::signinsended::heard(&chats, &report, Some(ID), None, false),
+            None
+        );
     };
 
     said(Event::StopFailure, false, ID);

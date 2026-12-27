@@ -1018,7 +1018,17 @@ pub(crate) fn reopening(
             by_person: record.asker.by_person,
         }),
         identity: purlis_core::reopen::Identity {
-            resumed_from: record.worker.chat.id.clone(),
+            resumed_from: record
+                .worker
+                .chat
+                .id
+                .clone()
+                .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned())),
+            // And it is in the lineage that chat was in, or in none purlis can name (#10640).
+            root: Some(crate::restored::root_carried_from(
+                held,
+                record.worker.chat.id.as_deref(),
+            )),
             ..Default::default()
         },
         // Where it ran, whatever its workspace says now: the person's Reopen is all it needs.

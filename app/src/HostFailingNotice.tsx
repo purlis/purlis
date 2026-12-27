@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { listen } from "./here";
-import { commands, type Failing, type NotInTheBackground } from "./bindings";
+import { commands, type AnotherBuild, type Failing, type NotInTheBackground } from "./bindings";
 import { Notice } from "./Notice";
 
 /** The event the core sends when the session host's breaker trips, and when it is tried again. */
@@ -11,6 +11,9 @@ export const FAILING = "session-host-failing";
 
 /** The event the core sends when the system would not run the session host in the background. */
 export const NOT_IN_THE_BACKGROUND = "session-host-not-in-the-background";
+
+/** The event the core sends when the window goes on with a session host of another build, or no longer. */
+export const ANOTHER_BUILD = "session-host-another-build";
 
 /**
  * **The session host is failing** (#2007, ADR 0068 §3): the line at the top of the window once
@@ -152,5 +155,62 @@ function isNotInTheBackground(said: unknown): said is NotInTheBackground {
     typeof said === "object" &&
     said !== null &&
     typeof (said as NotInTheBackground).why === "string"
+  );
+}
+
+/**
+ * **The window and its session host are two builds of purlis** (#10478, ADR 0068 §2): an update
+ * left the window beside a host that an earlier one started, and chats still run in it, so the
+ * window goes on with it. The line says which versions they are, that nothing is lost, and what
+ * makes them one again. It goes once they are, and Dismiss puts it away until the next launch.
+ */
+export function AnotherBuildNotice() {
+  const [said, setSaid] = useState<AnotherBuild | null>(null);
+  const [dismissed, setDismissed] = useState(false);
+
+  useEffect(() => {
+    let gone = false;
+    let told = false;
+    void commands
+      .sessionHostAnotherBuild()
+      .then((now) => {
+        if (!gone && !told && isAnotherBuild(now)) setSaid(now);
+      })
+      .catch(() => undefined);
+    const listening = listen<AnotherBuild | null>(ANOTHER_BUILD, (event) => {
+      if (gone) return;
+      told = true;
+      setSaid(isAnotherBuild(event.payload) ? event.payload : null);
+    }).catch(() => undefined);
+    return () => {
+      gone = true;
+      void listening.then((stop) => stop?.()).catch(() => undefined);
+    };
+  }, []);
+
+  if (!said || dismissed) return null;
+  return (
+    <Notice
+      cause="session-host-another-build"
+      tone="news"
+      label="Two versions of purlis"
+      onDismiss={() => setDismissed(true)}
+    >
+      This window is purlis {said.window}, and its session host is{" "}
+      {said.host === null ? "an older version" : `purlis ${said.host}`}. Your chats keep running,
+      but something new in one version may not work until both match. To match them, quit purlis
+      when your chats are done, then open it again. If purlis runs in the background, choose Stop
+      purlis from its icon's menu instead.
+    </Notice>
+  );
+}
+
+/** Whether what the core answered names the two builds. */
+function isAnotherBuild(said: unknown): said is AnotherBuild {
+  return (
+    typeof said === "object" &&
+    said !== null &&
+    typeof (said as AnotherBuild).window === "string" &&
+    (typeof (said as AnotherBuild).host === "string" || (said as AnotherBuild).host === null)
   );
 }
