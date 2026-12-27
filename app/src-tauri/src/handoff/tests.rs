@@ -1567,6 +1567,7 @@ fn a_handoff_opens_a_chat_on_the_asking_chats_profile_with_the_brief_as_its_firs
                 outcome: None,
                 by_person: None,
                 asker_waiting: None,
+                request: None,
             }),
             workspace: Some("alpha".to_owned()),
             persona: None,
@@ -2799,6 +2800,7 @@ fn the_new_chat_knows_its_parent_by_the_name_the_operator_gave_it() {
             outcome: None,
             by_person: None,
             asker_waiting: None,
+            request: None,
         })
     );
     assert!(first_message_of(&plane).contains("⟨handoff from platform steward · workspace"));
@@ -4308,6 +4310,7 @@ fn a_task_for_the_asking_chats_own_persona_starts_one_chat_beside_it_on_the_stam
             outcome: None,
             by_person: None,
             asker_waiting: None,
+            request: None,
         })
     );
     // Its lineage is on its own record: who asked, that it is a task, and what it owes.
@@ -17940,4 +17943,91 @@ fn a_chat_keep_whose_rule_cannot_be_listed_keeps_nothing_and_waits_again() {
     let still = held.runner_dispatches().every();
     assert_eq!(still.len(), 1, "it waits on the person again");
     assert_eq!(still[0].starting, None);
+}
+
+// ----- a task waiting on its request ----------------------------------------------------
+
+/// [`a_dispatched_task`], waiting on its request: its dispatch record has not ended.
+fn a_waiting_task() -> (Plane, Planes, PlaneId, Arc<Held>, u32, u32) {
+    let all = a_dispatched_task();
+    let (held, task) = (&all.3, all.5);
+    held.chats()
+        .owes(task, purlis_core::dispatchrecord::waiting_fixture::WAITING);
+    all
+}
+
+/// The dispatch record of `task`.
+fn dispatch_of(held: &Held, task: u32) -> purlis_core::dispatchrecord::Record {
+    let me = crate::dispatches::chat_ref(held, task).expect("its chat");
+    purlis_core::dispatchrecord::latest_for(held.root(), &me).expect("its record")
+}
+
+#[test]
+fn a_waiting_tasks_row_carries_the_number_of_its_request() {
+    let (_plane, _planes, _id, held, _asking, task) = a_waiting_task();
+    let row = listed_from(&held, task);
+    assert_eq!(
+        row.request,
+        Some(purlis_core::dispatchrecord::waiting_fixture::REQUEST)
+    );
+    assert!(row.reported);
+    // A task kept open for another reason, as one from before this state is, names none.
+    held.chats().owes(task, Owed::Again);
+    assert_eq!(listed_from(&held, task).request, None);
+}
+
+#[test]
+fn a_waiting_task_is_told_a_fix_by_its_asking_chat() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    assert_eq!(
+        asks(&held, &id, asking, tell(task, "The build is red.")),
+        told("check the queue", 1)
+    );
+    assert_eq!(dispatchtalk::take(held.root(), task).len(), 1);
+    assert!(dispatch_of(&held, task).running(), "a fix ends no wait");
+}
+
+#[test]
+fn a_cancel_ends_a_waiting_task_and_its_record_says_cancelled() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    // Its program has gone, so there is no turn to ask it in.
+    held.hooks().board().exited(task, Some(0));
+
+    let said = asks(&held, &id, asking, What::Cancel { of: task });
+
+    assert!(
+        matches!(&said, Answer::Task(answered)
+            if matches!(&**answered, Answered::Cancelling { of, .. } if *of == task)),
+        "{said:?}"
+    );
+    let record = dispatch_of(&held, task);
+    assert!(!record.running(), "its wait is over");
+    assert_eq!(
+        record.report.map(|report| report.outcome),
+        Some(purlis_core::dispatchrecord::Outcome::Cancelled)
+    );
+    assert_eq!(
+        held.chats().handed_from(task).map(|from| from.report),
+        Some(Owed::Sent)
+    );
+}
+
+#[test]
+fn the_report_a_waiting_task_sends_in_its_cancels_turn_ends_it_as_cancelled() {
+    let (_plane, _planes, id, held, asking, task) = a_waiting_task();
+    asks(&held, &id, asking, What::Cancel { of: task });
+    assert!(dispatch_of(&held, task).running(), "it is asked first");
+
+    tasks_report(&held, &id, &Tickets::default(), task, Outcome::Done, None);
+
+    let record = dispatch_of(&held, task);
+    assert!(!record.running());
+    assert_eq!(
+        record.report.map(|report| report.outcome),
+        Some(purlis_core::dispatchrecord::Outcome::Cancelled)
+    );
+    assert_eq!(
+        held.chats().handed_from(task).map(|from| from.report),
+        Some(Owed::Sent)
+    );
 }

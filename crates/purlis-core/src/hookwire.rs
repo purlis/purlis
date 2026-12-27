@@ -2844,8 +2844,8 @@ pub enum Answer {
     },
     /// Not an answer: the ask is still being worked on, and shows life (#4080). Sent only to an
     /// asker that said it reads it ([`GitAsk::alive`]), before its one answer, and read past.
-    /// `said` is why it waits, where it does (#10527), for the asker to print as it comes; an
-    /// older asker does not know the field and reads past it too.
+    /// `said` is why it waits, where it does (#10527), or how far a fetch has got (#10494), for the
+    /// asker to print as it comes; an older asker does not know the field and reads past it too.
     Alive {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         said: Option<String>,

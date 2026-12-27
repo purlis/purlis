@@ -324,7 +324,7 @@ It picks the first of:
 
 To get an identity, either:
 
-- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the Purlis, Inc
+- **An Apple Development certificate.** Sign into Xcode → Settings → Accounts → the EasyDMARC, Inc.
   team → Manage Certificates → **+** → Apple Development.
 - **A self-signed one.** Keychain Access → Certificate Assistant → Create a Certificate, named
   `purlis dev`, identity type Self Signed Root, certificate type Code Signing.
@@ -359,7 +359,7 @@ What `main` keeps, measured on 2026-11-08 (#5858):
 | --- | --- | --- |
 | rust-cache `rust` (Linux) | 1.45 GB | `rust`, `rust-doctests`, `git-lfs`, `recorded`, `stress` |
 | rust-cache `scenario-linux` | 1.05 GB | the Linux scenario legs, Pool setup's run, `stress` |
-| rust-cache `app` (Linux, macOS) | 0.90 + 0.67 GB | `app` |
+| rust-cache `app` (Linux, macOS) | 0.90 + 0.67 GB | `app`, and on macOS `forgeroute-macos`, `lint-macos`, `studio-confinement-macos` |
 | rust-cache `lint` | 0.73 GB | `lint` |
 | rust-cache `scenario` (macOS) | 0.49 GB | the macOS scenario legs, `stress` |
 | rust-cache `dev-release` (outcome bars) | 0.76 GB a platform | `outcome-bars.yml`'s `outcome-bars`, `outcome-bars-linux` |

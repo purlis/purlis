@@ -61,6 +61,9 @@ export type Shape = {
   /** The first project's chats whose tabs are in its tab window 1, by session: none, unless
    *  said. */
   tabWindowed?: readonly number[];
+  /** The chats of every project that are in no pane, by session: open and listed, with no tab in
+   *  the stored layout. None, unless said. */
+  paneless?: readonly number[];
   /** The colour every workspace has (`workspace.json`'s): none, unless said. */
   colour?: string;
 };
@@ -299,7 +302,8 @@ function core(shape: Shape, answers: Answers = {}): Core {
     // chats it was split for, each split right of the first pane in turn, as pressing its
     // Split right each time leaves it.
     if (cmd === "reopened_layout") {
-      const laid = aTabForEachChat(open, (session) => {
+      const tabbed = open.filter((one) => shape.paneless?.includes(one.session) !== true);
+      const laid = aTabForEachChat(tabbed, (session) => {
         const cwd = open.find((one) => one.session === session)?.cwd ?? "";
         return cwd.split("/workspaces/")[1] ?? null;
       });

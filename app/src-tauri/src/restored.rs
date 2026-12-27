@@ -495,6 +495,8 @@ pub(crate) fn forgetting(
     let Some(chat) = chat else {
         return Ok(());
     };
+    // And its push asks go with it (#10508).
+    crate::chatpush::lost_as_let_go(held, &chat);
     // It ends for good here, and keeps its card (#6487).
     crate::chatcard::keep_closed_records(
         held.root(),
@@ -662,7 +664,10 @@ pub(crate) fn resuming(
         .and_then(|record| record.asker.chat.id)
         .or_else(|| dispatchrecord::askers::wrote(held.root(), path));
     if chat.identity.resumed_from.is_none() {
-        chat.identity.resumed_from = wrote.clone();
+        // One that cannot be named is said to be one, so the chat never reads as having resumed none.
+        chat.identity.resumed_from = wrote
+            .clone()
+            .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned()));
     }
     let coming = AskerComing::take(held, |record| {
         named(record) || (wrote.is_some() && record.asker.chat.id == wrote)
@@ -698,6 +703,8 @@ pub(crate) fn retrying(
     }
     let started = coming_back_as(held, id, start);
     if let Ok(task) = &started {
+        // Its push asks, set aside while it waited to start, are listed again (#10508).
+        purlis_core::windowonly::came_back(held.root(), id, *task);
         crate::dispatched::question_brought_back(held, *task);
         crate::dispatched::askers_told_again(held);
     }

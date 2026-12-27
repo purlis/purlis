@@ -13,6 +13,9 @@
   --phone-bar-under: min(var(--font-size-xs), 15px);
 
   container: phone / inline-size;
+  /* Its own stacking context, as a panel is, so no layer in it (`.phone-doing`) reaches above a
+     dialog (`dialog.css`). */
+  isolation: isolate;
   block-size: 100%;
   color: var(--text-primary);
   background-color: var(--surface-base);
@@ -225,6 +228,58 @@ p.phone-title {
   min-inline-size: 0;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* **The line for an open chat's tasks** (#9915), between the bar and its tabs: a bar's height, which does
+   not grow with the text. Its words give way to how the tasks stand and to the mark that it opens. */
+.phone-tasks {
+  --touch-size: var(--phone-bar);
+  --touch-words: var(--phone-bar-under);
+
+  display: flex;
+  flex: none;
+  border-block-end: 1px solid var(--border-subtle);
+  background-color: var(--surface-raised);
+}
+
+.phone-tasks > [data-scope="button"] {
+  flex: 1 1 auto;
+  gap: var(--space-4);
+  min-inline-size: 0;
+}
+
+.phone-tasks > [data-scope="button"] > [data-part="label"] {
+  flex: 1 1 auto;
+  overflow: hidden;
+  min-inline-size: 0;
+  text-align: start;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* How tasks stand, at the end of the line that counts them: each a glyph and its number. */
+.phone-counts {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-4);
+  font-variant-numeric: tabular-nums;
+}
+
+.phone-counts > span {
+  gap: var(--space-1);
+}
+
+/* At a fold line's end they wrap where the text is too large for one line. */
+[data-part="trail"] > .phone-counts {
+  flex: 0 1 auto;
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.phone-counts > span:not([data-scope]) {
+  display: inline-flex;
+  align-items: center;
 }
 
 /* **A chat's tabs** fill the room between the bar and the composer, and the chosen one's panel

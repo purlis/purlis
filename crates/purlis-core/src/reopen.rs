@@ -511,9 +511,14 @@ pub struct Identity {
     /// one it moved to since (a `/clear`).
     pub run: Option<String>,
     /// The chat a **Resume** from a session record started this one from (ADR 0064), by its
-    /// id. `None` is `unknown` or none: a record that names no chat id leaves it so.
+    /// id, or [`A_CHAT_NOT_NAMED`] where that record names none. `None` for every other chat, and
+    /// for one an older build started from a record that names no chat id.
     pub resumed_from: Option<String>,
 }
+
+/// **What [`Identity::resumed_from`] holds for a chat resumed from a record that names no chat id**:
+/// an id no chat has, of the time 0, so whatever asks when that chat began reads it as before all.
+pub const A_CHAT_NOT_NAMED: &str = "00000000000000000000000000";
 
 /// A finished task the person reopened as an ordinary chat ([`Chat::reopened`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -712,13 +717,26 @@ pub enum Owed {
     /// the asking chat so in its place (#1443): `failed: ended without a report`. That is the
     /// task's one report, as [`Self::Sent`] is.
     Failed,
+    /// **It reported `done` while its request was open, and waits on it**: request `request` of
+    /// the branch its dispatch record names. It has reported, as [`Self::Sent`] has, but its
+    /// dispatch has not ended: its asking chat may still send it a fix, and it ends when the
+    /// request merges or closes, or a cancel ends it.
+    Waiting { request: u64 },
 }
 
 impl Owed {
     /// Whether it has sent its report: [`Self::Sent`], or [`Self::Again`], which may send one
-    /// more and has reported all the same.
+    /// more and has reported all the same, or [`Self::Waiting`].
     pub fn reported(self) -> bool {
-        matches!(self, Self::Sent | Self::Again)
+        matches!(self, Self::Sent | Self::Again | Self::Waiting { .. })
+    }
+
+    /// The number of the request it waits on ([`Self::Waiting`]).
+    pub fn request(self) -> Option<u64> {
+        match self {
+            Self::Waiting { request } => Some(request),
+            _ => None,
+        }
     }
 
     fn word(self) -> &'static str {
@@ -728,11 +746,17 @@ impl Owed {
             Self::Sent => "sent",
             Self::Again => "again",
             Self::Failed => "failed",
+            Self::Waiting { .. } => "waiting",
         }
     }
 
-    fn of(word: &str) -> Self {
+    /// `word` as a record says it, beside the `request` it names. **A wait that names no request
+    /// has reported and waits on nothing**: nothing could ever end it.
+    fn of(word: &str, request: Option<u64>) -> Self {
         match word {
+            "waiting" => request
+                .filter(|number| *number > 0)
+                .map_or(Self::Sent, |request| Self::Waiting { request }),
             "owed" => Self::Due,
             "sent" => Self::Sent,
             "again" => Self::Again,
@@ -937,6 +961,16 @@ impl Record {
         !self.chats.is_empty()
             || !self.views.is_empty()
             || self.layout.as_ref().is_some_and(Layout::holds_a_view)
+    }
+
+    /// **Whether the chat of id `id` is open** (#10635): whether it has an entry here, be it
+    /// running, hibernated or waiting to start. What a caller of [`crate::dispatchrecord::above`]
+    /// that needs an open chat asks. By its ULID alone, never by its number, which another launch
+    /// deals again.
+    pub fn holds_open(&self, id: &str) -> bool {
+        self.chats
+            .iter()
+            .any(|chat| chat.identity.id.as_deref() == Some(id))
     }
 
     /// The record a launch puts back once the operator has answered.
@@ -2169,10 +2203,13 @@ struct FromOnDisk {
     name: String,
     #[serde(default)]
     workspace: String,
-    /// `"owed"`, `"sent"`, `"again"` (#1768), `"failed"`, or absent for a handoff that asked for
-    /// nothing.
+    /// `"owed"`, `"sent"`, `"again"` (#1768), `"waiting"` (#10636), `"failed"`, or absent for a
+    /// handoff that asked for nothing.
     #[serde(default, skip_serializing_if = "String::is_empty")]
     report: String,
+    /// The number of the request a `"waiting"` task waits on, or absent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    request: Option<u64>,
     /// `"task"`, or absent for a handoff (#1436).
     #[serde(default, skip_serializing_if = "String::is_empty")]
     mode: String,
@@ -2227,6 +2264,7 @@ impl From<&HandedFrom> for FromOnDisk {
             name: from.name.clone(),
             workspace: from.workspace.word().to_owned(),
             report: from.report.word().to_owned(),
+            request: from.report.request(),
             mode: match from.mode {
                 Mode::Handoff => String::new(),
                 Mode::Task => from.mode.word().to_owned(),
@@ -2270,7 +2308,7 @@ impl FromOnDisk {
     /// chat"). No other chat may. A handoff that asked for nothing, or has sent its one report,
     /// is the handoff it was. The next write of the record writes it in the newer shape.
     fn owed_by_an_older_handoff(&self) -> bool {
-        self.mode.is_empty() && Owed::of(&self.report) == Owed::Due
+        self.mode.is_empty() && Owed::of(&self.report, self.request) == Owed::Due
     }
 
     /// Held to what the app would have written: a number a chat can have, a name [`label`]
@@ -2295,7 +2333,7 @@ impl FromOnDisk {
             id: a_ulid(&self.id),
             name: label(&self.name).ok().flatten()?,
             workspace: crate::active::Place::read(&self.workspace)?,
-            report: Owed::of(&self.report),
+            report: Owed::of(&self.report, self.request),
             mode: if older {
                 Mode::Task
             } else {

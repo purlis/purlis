@@ -280,13 +280,30 @@ fn denied_names() -> Vec<&'static str> {
     manifests.chain(later_code).collect()
 }
 
-/// Which of `names` are in `root` now, whatever each is: a file, a folder or a link.
+/// Which of `names` are in `root` now, whatever each is: a file, a folder or a link. A name whose
+/// last part is a pattern (`mise.*.toml`) is each there that it fits.
 fn found_in(root: &Path, names: &[&str]) -> Vec<String> {
-    names
-        .iter()
-        .filter(|name| std::fs::symlink_metadata(root.join(name)).is_ok())
-        .map(|name| (*name).to_string())
-        .collect()
+    let mut found = Vec::new();
+    for name in names {
+        if !name.contains('*') {
+            if std::fs::symlink_metadata(root.join(name)).is_ok() {
+                found.push((*name).to_string());
+            }
+            continue;
+        }
+        let (above, last) = name.rsplit_once('/').unwrap_or(("", name));
+        let mut there: Vec<String> = std::fs::read_dir(root.join(above))
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter_map(|entry| entry.file_name().into_string().ok())
+            .filter(|entry| sandbox::is_part(last, entry))
+            .map(|entry| Path::new(above).join(entry).display().to_string())
+            .collect();
+        there.sort();
+        found.extend(there);
+    }
+    found
 }
 
 /// Whether `path`, as a git command in the project names it, is a file a chat's sandbox denies

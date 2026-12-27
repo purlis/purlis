@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it } from "vitest";
-import { RESET, writePerFrame, type Write } from "./paneWrites";
+import { ECHO_AT_MOST, RESET, writePerFrame, type Write } from "./paneWrites";
 
 /** A terminal that records what it was asked to write and parses only when told to. */
 function terminal() {
@@ -103,5 +103,81 @@ describe("a pane's output, gathered per frame (#4732)", () => {
     into.parse();
 
     expect(told).toEqual(["old 1", "old 2", "reset", "fresh"]);
+  });
+});
+
+describe("the echo of a key", () => {
+  /** Writes into a terminal, with the frames run by hand. */
+  function gathered() {
+    const into = terminal();
+    const clock = frames();
+    return { into, clock, writes: writePerFrame(into.write, clock.next) };
+  }
+
+  it("is written at once, without waiting for the frame", () => {
+    const { into, clock, writes } = gathered();
+    const told: string[] = [];
+
+    writes.typed();
+    writes.add(bytes("q"), () => told.push("q"));
+
+    expect(into.written).toEqual(["q"]);
+    into.parse();
+    expect(told).toEqual(["q"]);
+    clock.run();
+    expect(into.written).toEqual(["q"]);
+  });
+
+  it("is the first piece after the key alone: what follows waits for the frame", () => {
+    const { into, clock, writes } = gathered();
+
+    writes.typed();
+    writes.add(bytes("q"));
+    writes.add(bytes("more "));
+    writes.add(bytes("still"));
+    expect(into.written).toEqual(["q"]);
+
+    clock.run();
+
+    expect(into.written).toEqual(["q", "more still"]);
+  });
+
+  it("stays behind what was gathered before it", () => {
+    const { into, clock, writes } = gathered();
+
+    writes.add(bytes("stream "));
+    writes.typed();
+    writes.add(bytes("q"));
+    expect(into.written).toEqual([]);
+
+    clock.run();
+
+    expect(into.written).toEqual(["stream q"]);
+  });
+
+  it("waits for the frame when it is larger than an echo", () => {
+    const { into, clock, writes } = gathered();
+    const flood = "x".repeat(ECHO_AT_MOST + 1);
+
+    writes.typed();
+    writes.add(bytes(flood));
+    expect(into.written).toEqual([]);
+
+    clock.run();
+
+    expect(into.written).toEqual([flood]);
+  });
+
+  it("is never a reset, which goes with the screen that follows it", () => {
+    const { into, clock, writes } = gathered();
+
+    writes.typed();
+    writes.add(RESET);
+    writes.add(bytes("fresh"));
+    expect(into.written).toEqual([]);
+
+    clock.run();
+
+    expect(into.written).toEqual(["\x1bcfresh"]);
   });
 });
