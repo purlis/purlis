@@ -12,7 +12,9 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
+use std::time::{Duration, Instant};
 
 use base64::Engine as _;
 
@@ -26,6 +28,8 @@ struct Forge {
     host: String,
     /// Every request's `Authorization` header, or `None` for a request without one.
     seen: Arc<Mutex<Vec<Option<String>>>>,
+    /// The most bytes of an answer sent in a second, or 0 for as fast as they go.
+    link: Arc<AtomicU64>,
 }
 
 impl Forge {
@@ -68,9 +72,11 @@ impl Forge {
             base64::engine::general_purpose::STANDARD.encode(format!("{login}:{token}"))
         );
         let (served, at, records) = (root.path().to_path_buf(), login.to_string(), seen.clone());
+        let link = Arc::new(AtomicU64::new(0));
+        let rate = link.clone();
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                answer(stream, &served, &at, &wanted, &records);
+                answer(stream, &served, &at, &wanted, &records, &rate);
             }
         });
         Forge {
@@ -78,6 +84,7 @@ impl Forge {
             bare,
             host,
             seen,
+            link,
         }
     }
 
@@ -108,6 +115,7 @@ fn answer(
     login: &str,
     wanted: &str,
     seen: &Mutex<Vec<Option<String>>>,
+    link: &AtomicU64,
 ) {
     let mut reader = BufReader::new(stream.try_clone().unwrap());
     let mut first = String::new();
@@ -223,8 +231,25 @@ fn answer(
         )
         .as_bytes(),
     );
-    let _ = stream.write_all(rest);
+    let _ = paced(&mut stream, rest, link.load(Ordering::Relaxed));
     let _ = stream.flush();
+}
+
+/// `bytes` written at `rate` of them a second, a tenth of a second's at a time, or at once where
+/// it is 0.
+fn paced(to: &mut impl Write, bytes: &[u8], rate: u64) -> std::io::Result<()> {
+    if rate == 0 {
+        return to.write_all(bytes);
+    }
+    let started = Instant::now();
+    let mut sent = 0;
+    for piece in bytes.chunks((rate / 10).max(1) as usize) {
+        to.write_all(piece)?;
+        sent += piece.len() as u64;
+        let due = Duration::from_millis(sent * 1000 / rate);
+        std::thread::sleep(due.saturating_sub(started.elapsed()));
+    }
+    Ok(())
 }
 
 /// A chunked request body, put back together.
@@ -454,4 +479,105 @@ fn a_held_pushs_base_is_fetched_with_the_helper_and_the_token_is_in_no_file_of_t
         "the forge was asked with the account's credentials"
     );
     drop(quarantine);
+}
+
+/// `len` bytes that do not compress, as a picture's do not, the same on every run.
+fn a_picture(seed: u64, len: usize) -> Vec<u8> {
+    let mut state = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1;
+    let mut bytes = Vec::with_capacity(len + 8);
+    while bytes.len() < len {
+        state ^= state << 13;
+        state ^= state >> 7;
+        state ^= state << 17;
+        bytes.extend_from_slice(&state.to_le_bytes());
+    }
+    bytes.truncate(len);
+    bytes
+}
+
+/// #10494: a `main` that gained 30 MB of pictures arrives over a link of 1 MB a second. This is
+/// the fetch `purlis worktree update` makes ([`git::fetch`]), held to ten seconds of silence where
+/// that one is given three minutes: git goes on saying how far it has got for as long as bytes
+/// come, so a slow link is never taken for a stuck one.
+#[test]
+fn a_main_that_gained_thirty_megabytes_arrives_over_a_link_of_one_megabyte_a_second() {
+    const PICTURES: u64 = 20;
+    const EACH: usize = 1_500_000;
+    const LINK: u64 = 1_000_000;
+    let forge = Forge::holding_one_commit("octocat", TOKEN);
+    let machine = Machine::signed_in_on(&forge.host);
+    let helper = Helper::new("");
+    let on = crate::forge::Forge {
+        kind: Kind::GitHub,
+        host: forge.host.clone(),
+    };
+    let work = tempfile::tempdir().unwrap();
+    let url = forge.url();
+    let fetch = |stall: Duration| {
+        as_the_window(
+            &HostScope::for_a_test(),
+            &helper.exe,
+            machine.config(),
+            || {
+                git::run_network_stalling(
+                    work.path(),
+                    Some(&helper_for(&on)),
+                    &[
+                        "fetch",
+                        "--progress",
+                        &url,
+                        "+refs/heads/main:refs/remotes/origin/main",
+                    ],
+                    git::FETCH_AT_MOST,
+                    Some(stall),
+                    (None, None),
+                )
+                .expect("git runs")
+            },
+        )
+    };
+    assert!(testgit::run(work.path(), &["init", "-q", "."]).ok());
+    let first = fetch(git::FETCH_STALL);
+    assert!(first.ok(), "{first:?}");
+
+    let seed = forge.bare.parent().unwrap().join("seed");
+    for picture in 0..PICTURES {
+        let at = seed.join(format!("story-{picture}.png"));
+        std::fs::write(at, a_picture(picture + 1, EACH)).unwrap();
+    }
+    let bare = forge.bare.display().to_string();
+    for args in [
+        &["add", "--all"][..],
+        &[
+            "-c",
+            "user.name=Seed",
+            "-c",
+            "user.email=seed@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-q",
+            "-m",
+            "pictures",
+        ],
+        &["push", "-q", &bare, "HEAD:refs/heads/main"],
+    ] {
+        let ran = testgit::run(&seed, args);
+        assert!(ran.ok(), "{args:?}: {ran:?}");
+    }
+    forge.link.store(LINK, Ordering::Relaxed);
+
+    let started = Instant::now();
+    let fetched = fetch(Duration::from_secs(10));
+    let took = started.elapsed();
+
+    assert!(fetched.ok(), "after {took:?}: {fetched:?}");
+    let came = testgit::run(
+        work.path(),
+        &["log", "-1", "--format=%s", "refs/remotes/origin/main"],
+    );
+    assert_eq!(came.out.trim(), "pictures");
+    let least = Duration::from_secs(PICTURES * EACH as u64 / LINK - 2);
+    assert!(took >= least, "the link was not slow: {took:?}");
+    println!("30 MB at 1 MB/s arrived in {took:?}");
 }
