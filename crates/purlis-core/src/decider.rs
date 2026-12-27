@@ -69,6 +69,10 @@ pub struct ChatFacts {
     /// The chat that asked for it, with its chain floor; none for one the person opened.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<HandedFrom>,
+    /// The lineage it is in, by the lasting id of the chat the person started
+    /// ([`crate::reopen::Chat::lineage_root`]); none where that is not known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lineage: Option<String>,
     /// When its run began, in seconds since 1970 ([`awareness::run_started`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub run_started: Option<i64>,
@@ -363,10 +367,7 @@ fn known(one: &ChatFacts, stands: Option<Stands>) -> Known {
         own_work: stands.is_some_and(|stands| stands.own_work),
         started: one.run_started,
         // The lineage it is in, as a dispatch counts it (#1455).
-        lineage: one
-            .from
-            .as_ref()
-            .map_or_else(|| one.id.clone(), |from| from.root.clone()),
+        lineage: one.lineage.clone(),
         from: one.from.as_ref().map(|from| Asker {
             chat: from.chat,
             name: from.name.clone(),

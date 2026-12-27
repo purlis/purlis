@@ -466,6 +466,28 @@ impl Chat {
 }
 
 impl Chat {
+    /// **The lineage this chat is in, by the stable id of the chat the person started**
+    /// (#10640): the one it was given when it was dispatched, the one it carries from the chat a
+    /// Resume or a Reopen started it from, or its own id for a chat the person started.
+    ///
+    /// `None` where that is not known: a chat with no id yet, one dispatched before roots were
+    /// kept or by a chat that had none, and **a chat resumed or reopened that carries none**.
+    /// The last is never its own root: it goes on from a chat of some lineage, and only which
+    /// one is not known.
+    pub fn lineage_root(&self) -> Option<&str> {
+        if let Some(from) = &self.from {
+            return from.root.as_deref();
+        }
+        match &self.identity.root {
+            Some(CarriedRoot::Of(root)) => Some(root),
+            Some(CarriedRoot::Unknown) => None,
+            None if self.identity.resumed_from.is_some() || self.reopened.is_some() => None,
+            None => self.identity.id.as_deref(),
+        }
+    }
+}
+
+impl Chat {
     /// **Whether a chat another chat started is announced to the person** (#4759, ADR 0090 as
     /// amended 2026-11-02): a handoff always, since the person reads it themselves; a task only
     /// where it can't say when it needs them (`cannot_report`: its harness's card says so, or it
@@ -514,6 +536,45 @@ pub struct Identity {
     /// id, or [`A_CHAT_NOT_NAMED`] where that record names none. `None` for every other chat, and
     /// for one an older build started from a record that names no chat id.
     pub resumed_from: Option<String>,
+    /// **The lineage root this chat carries from the chat it was started from** by Resume or
+    /// Reopen (#10640): written by the app at the press, from its own records, and never from
+    /// anything a chat sent. `None` for every other chat, and for one started so before this was
+    /// kept, which has no root either ([`Chat::lineage_root`]).
+    pub root: Option<CarriedRoot>,
+}
+
+/// The lineage root of the chat a **Resume** or a **Reopen** started this one from (#10640).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum CarriedRoot {
+    /// That chat's root, by its stable id.
+    Of(String),
+    /// That chat's root could not be read. A fact of its own, so that this chat is never taken
+    /// for one the person started, whose root is its own id.
+    Unknown,
+}
+
+/// What a record's `lineage_root` holds for [`CarriedRoot::Unknown`].
+const ROOT_UNKNOWN: &str = "unknown";
+
+impl CarriedRoot {
+    /// `root` as it was read from the chat this one is started from.
+    pub fn read(root: Option<String>) -> Self {
+        root.map_or(Self::Unknown, Self::Of)
+    }
+
+    /// The word a record keeps it under.
+    fn word(&self) -> &str {
+        match self {
+            Self::Of(root) => root,
+            Self::Unknown => ROOT_UNKNOWN,
+        }
+    }
+
+    /// A record's word read back. **Any word that is not a ULID is a root not known**, never no
+    /// word at all: a value somebody else wrote never makes a chat its own root.
+    fn of_word(word: &str) -> Option<Self> {
+        (!word.is_empty()).then(|| Self::read(a_ulid(word)))
+    }
 }
 
 /// **What [`Identity::resumed_from`] holds for a chat resumed from a record that names no chat id**:
@@ -2070,6 +2131,10 @@ struct ChatOnDisk {
     run: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     resumed_from: String,
+    /// The lineage root the chat carries, a ULID or `"unknown"`, or absent — see
+    /// [`Identity::root`]. Any other word reads as `"unknown"`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    lineage_root: String,
     /// The process the chat's program runs as, or absent — see [`Chat::pid`]. Zero, the
     /// whole process group to `kill(2)`, is never one and reads as absent.
     #[serde(default, skip_serializing_if = "is_zero")]
@@ -2469,6 +2534,12 @@ impl From<&Chat> for ChatOnDisk {
             device: chat.identity.device.clone().unwrap_or_default(),
             run: chat.identity.run.clone().unwrap_or_default(),
             resumed_from: chat.identity.resumed_from.clone().unwrap_or_default(),
+            lineage_root: chat
+                .identity
+                .root
+                .as_ref()
+                .map(|root| root.word().to_owned())
+                .unwrap_or_default(),
             pid: chat.pid.unwrap_or_default(),
             model: chat.model.clone().unwrap_or_default(),
             plane_skills: chat.plane_skills,
@@ -2560,6 +2631,7 @@ impl From<ChatOnDisk> for Chat {
                 device: a_ulid(&chat.device),
                 run: a_ulid(&chat.run),
                 resumed_from: a_ulid(&chat.resumed_from),
+                root: CarriedRoot::of_word(&chat.lineage_root),
             },
             pid: (chat.pid > 0).then_some(chat.pid),
             model: crate::state::Model::new(&chat.model).map(|model| model.as_str().to_owned()),

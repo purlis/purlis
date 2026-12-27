@@ -578,6 +578,7 @@ fn facts_of_open(number: u32, one: &Running) -> purlis_core::decider::ChatFacts 
         harness: one.harness.map(|harness| harness.name().to_owned()),
         workspace: one.workspace.clone(),
         from: one.chat.from.clone(),
+        lineage: one.chat.lineage_root().map(str::to_owned),
         run_started: purlis_core::awareness::run_started(&one.chat.identity),
         ..Default::default()
     }
@@ -5301,6 +5302,9 @@ impl Chats {
     /// at a time, by its ULID: a second press while it starts is refused, and another chat that
     /// had its number is not held back (#7145).
     ///
+    /// The lineage root its record names is kept only where purlis still knows that chat, and is
+    /// unknown otherwise ([`purlis_core::lineageroot::standing`], #10640).
+    ///
     /// [`ChatRecord::reopened`]: purlis_core::chatrecords::ChatRecord::reopened
     pub fn reopen_closed(
         &self,
@@ -5308,14 +5312,20 @@ impl Chats {
         size: Size,
     ) -> Result<u32, String> {
         use purlis_core::chatrecords::CannotReopen;
+        use purlis_core::reopen::CarriedRoot;
         let number = record.number;
-        let again = record.reopened().map_err(|why| match why {
+        let mut again = record.reopened().map_err(|why| match why {
             CannotReopen::NotKept => format!(
                 "purlis did not reopen chat {number}: it closed before purlis kept what a reopen \
                  needs. Start a new chat in its place."
             ),
             CannotReopen::NoConversation => nothing_to_reopen_on(number),
         })?;
+        if let Some(CarriedRoot::Of(named)) = &again.identity.root {
+            let known =
+                purlis_core::lineageroot::standing(&self.project, &self.record().chats, named);
+            again.identity.root = Some(CarriedRoot::read(known));
+        }
         // Claimed before it is asked whether it is open, so a second press while the first
         // starts it is refused by the claim, and one after finds it open: never started twice.
         // By its ULID (#7145): another closed chat, or a chat open now, may have its number.
@@ -5903,6 +5913,7 @@ impl Chats {
                 device: self.device.clone(),
                 run: None,
                 resumed_from: None,
+                root: None,
             },
             ..chat.clone()
         };
@@ -6380,7 +6391,7 @@ impl Chats {
                     id: Some(id),
                     device: self.device.clone(),
                     run: Some(minted()),
-                    resumed_from: chat.identity.resumed_from.clone(),
+                    ..chat.identity.clone()
                 }
             }
         };
@@ -9218,7 +9229,8 @@ impl Chats {
         // was let go of), every chat that names its old id as the lineage's root names the new
         // one, so a chat in the middle that has closed never splits it. A chat in the middle of
         // a lineage is not its root, and its restart changes no root. Read from what it was,
-        // open or just let go of, and from the chat now in its place.
+        // open or just let go of, and from the chat now in its place, whose own root it is: one
+        // that carries another chat's gives that, and one that has none gives none (#10640).
         let (was_first, was_id) = {
             let open = lock(&self.open);
             match open.get(&session) {
@@ -9233,11 +9245,11 @@ impl Chats {
                 }
             }
         };
-        let now_id = lock(&self.open)
+        let now_root = lock(&self.open)
             .get(&started)
             .filter(|one| one.chat.from.is_none())
-            .and_then(|one| one.chat.identity.id.clone());
-        if was_first && now_id.is_some() && now_id != was_id {
+            .and_then(|one| one.chat.lineage_root().map(str::to_owned));
+        if was_first && now_root.is_some() && now_root != was_id {
             let mut open = lock(&self.open);
             let mut reserved = lock(&self.reserved);
             // Where it had no id, its lineage's records name no root: the chats below it are
@@ -9281,7 +9293,7 @@ impl Chats {
                     None => from.root.is_none() && below.contains(&number),
                 };
                 if of_it {
-                    from.root.clone_from(&now_id);
+                    from.root.clone_from(&now_root);
                     moved = true;
                 }
             }

@@ -177,6 +177,7 @@ pub mod leakguard;
 pub mod leftovers;
 pub mod leftwork;
 pub(crate) mod lfsupload;
+pub mod lineageroot;
 #[cfg(test)]
 mod lineartime;
 #[cfg(unix)]

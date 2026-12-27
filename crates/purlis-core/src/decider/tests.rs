@@ -55,6 +55,7 @@ fn a_chat(chat: u32) -> ChatFacts {
         harness: Some("claude".to_owned()),
         workspace: Some("site".to_owned()),
         from: None,
+        lineage: Some(format!("20261226-1000{chat:02}-abcd")),
         run_started: Some(1_000),
         attendance: Some(Fact::at_start(
             Begun::Person,
@@ -483,10 +484,25 @@ fn the_chats_tool_refuses_a_chat_at_the_root_and_a_limit_past_what_it_lists() {
 }
 
 #[test]
+fn a_chat_is_in_the_lineage_its_record_says_and_never_its_own_where_that_is_not_known() {
+    let resumed = ChatFacts {
+        lineage: a_chat(3).id,
+        ..a_chat(4)
+    };
+    assert_eq!(known(&resumed, None).lineage, a_chat(3).id);
+    let unknown = ChatFacts {
+        lineage: None,
+        ..a_chat(4)
+    };
+    assert_eq!(known(&unknown, None).lineage, None);
+}
+
+#[test]
 fn a_turn_whose_hook_hung_up_is_told_its_roster_again() {
     let root = plane("");
     let task = ChatFacts {
         from: Some(asked_by_chat_3(Mode::Task, Owed::Due)),
+        lineage: a_chat(3).id,
         ..a_chat(4)
     };
     let home = Home::of(root.path());
