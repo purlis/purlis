@@ -874,6 +874,9 @@ fn a_brace_an_option_or_a_variable_may_open_is_refused_in_a_word_read_by_name() 
         ("e=n..n; git commit -{$e} -m x", "git commit -n -m x"),
     ]);
     p.let_through(&[
+        "set -- $x; gh api repos/{owner}/{repo}/pulls",
+        "sh -c 'echo $x'; gh api repos/{owner}/{repo}/pulls",
+        "echo \"names options[ and braceccl, and {x}\"",
         "set -- $x; echo f{,.bak}",
         "set -- $x; git show HEAD@{$n}",
         "set -- $x; git show HEAD@{1}",
@@ -1091,6 +1094,10 @@ fn a_read_only_git_told_to_write_a_file_counts_as_a_writer_of_its_branch_folder(
         "git format-patch -1 --output-directory=d",
         "git bugreport --outp d",
         "git diagnose -o d",
+        "git archive -o /elsewhere/../a.tar HEAD",
+        "git archive -o $T/a.tar HEAD",
+        "T=/elsewhere/t; T=.; git archive -o $T/a.tar HEAD",
+        "T=/elsewhere/t; read T; git archive -o $T/a.tar HEAD",
         "echo f | xargs -I% git log --output=%",
         "echo f | xargs git log --output",
         "echo --output=f | xargs git diff",
@@ -1103,6 +1110,10 @@ fn a_read_only_git_told_to_write_a_file_counts_as_a_writer_of_its_branch_folder(
     let named: Vec<&str> = [
         "git log -1",
         "git log -1 -- --output=f",
+        "git archive -o /elsewhere/a.tar HEAD",
+        "git diff --output=/elsewhere/d HEAD~1",
+        "T=/elsewhere/t; git archive -o $T/a.tar HEAD",
+        "T=/elsewhere/t; git archive -o \"${T}/a.tar\" HEAD",
         "git diff --output-indicator-new=x",
         "git grep -o x",
         "git ls-files -o",

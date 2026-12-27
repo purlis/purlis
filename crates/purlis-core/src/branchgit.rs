@@ -204,25 +204,42 @@ pub fn branch_write(cmd: &str, cwd: &str, root: &str) -> BranchWrites {
 /// [`branch_write`], with `cdpath` saying whether the chat's shell may have a `CDPATH`: asked
 /// only of a bare relative `cd`, and once a line.
 fn branch_write_where(cmd: &str, cwd: &str, root: &str, cdpath: &dyn Fn() -> bool) -> BranchWrites {
+    let both = |mut first: BranchWrites, more: BranchWrites| {
+        for write in more.found {
+            if !first.found.contains(&write) {
+                first.found.push(write);
+            }
+        }
+        first.unplaced = first.unplaced.or(more.unplaced);
+        first
+    };
     // Read twice where a `${…}` held a blank or an operator, and every write either reading
     // finds named, each checked against its own folder's claim
     // ([`crate::shellseg::on_both_readings`], #7709, rounds 5 and 6).
-    crate::shellseg::on_both_readings(
-        || {
-            let (found, unplaced) =
-                found(cmd, cwd, root, Unplaced::Name, cdpath, writes_the_branch);
-            BranchWrites { found, unplaced }
-        },
-        |mut first, old| {
-            for write in old.found {
-                if !first.found.contains(&write) {
-                    first.found.push(write);
-                }
-            }
-            first.unplaced = first.unplaced.or(old.unplaced);
-            first
-        },
-    )
+    let read = |cmd: &str| {
+        crate::shellseg::on_both_readings(
+            || {
+                let (found, unplaced) =
+                    found(cmd, cwd, root, Unplaced::Name, cdpath, writes_the_branch);
+                BranchWrites { found, unplaced }
+            },
+            both,
+        )
+    };
+    let line = read(cmd);
+    // And once on each line the gate reads this one as where the shell makes its words (#10768):
+    // a runner's command, a word `xargs` places, a brace. One the gate cannot write out it
+    // refuses; here it is named unread.
+    match crate::shellexpand::readings(cmd) {
+        Some(texts) => texts.iter().map(|text| read(text)).fold(line, both),
+        None => both(
+            line,
+            BranchWrites {
+                found: Vec::new(),
+                unplaced: Some(SOME_SUBCOMMAND.to_owned()),
+            },
+        ),
+    }
 }
 
 /// The start files a chat's shell may read before it runs a line, each in a folder of
@@ -391,6 +408,81 @@ pub(crate) const ONLY_READ: &[&str] = &[
     "version", "whatchanged", "write-tree",
 ];
 
+/// Whether an option of `git <sub> <post…>`, which may only read, names a file or a folder for it
+/// to write (#10768): `--output`, which every command that prints a diff or a log takes, and the
+/// `-o` of those that make files, in any spelling git's parser takes for it.
+pub(crate) fn writes_a_named_file(sub: &str, post: &[String]) -> bool {
+    !named_files(sub, post).is_empty()
+}
+
+/// The places [`writes_a_named_file`] finds named, one an option leaves out as an empty word.
+fn named_files<'a>(sub: &str, post: &'a [String]) -> Vec<&'a str> {
+    let makes_files = matches!(sub, "archive" | "bugreport" | "diagnose" | "format-patch");
+    let mut files = Vec::new();
+    for (k, word) in post.iter().enumerate() {
+        if word == "--" {
+            break;
+        }
+        let next = || post.get(k + 1).map_or("", String::as_str);
+        if word.starts_with("--") {
+            let (name, value) = match word.split_once('=') {
+                Some((name, value)) => (name, Some(value)),
+                None => (word.as_str(), None),
+            };
+            if name == "--output"
+                || (makes_files && name.len() > 2 && "--output-directory".starts_with(name))
+            {
+                files.push(value.unwrap_or_else(next));
+            }
+        } else if makes_files
+            && word.starts_with('-')
+            && let Some((_, value)) = word.split_once('o')
+        {
+            files.push(if value.is_empty() { next() } else { value });
+        }
+    }
+    files
+}
+
+/// Whether every file `git <sub> <post…>` is told to write stands plainly outside `root`, which
+/// holds every branch folder: an absolute path, or one below a variable that each assignment on
+/// the line (`argvs`) gives such a path.
+fn writes_only_outside(sub: &str, post: &[String], root: &str, argvs: &[Vec<String>]) -> bool {
+    let outside = |place: &str| {
+        place.starts_with('/')
+            && !projectgit::unplaceable(place)
+            && !Path::new(place)
+                .components()
+                .any(|part| part == std::path::Component::ParentDir)
+            && !Path::new(place).starts_with(root)
+            && !Path::new(root).starts_with(place)
+    };
+    let files = named_files(sub, post);
+    !files.is_empty()
+        && files.iter().all(|file| {
+            let Some(rest) = file.strip_prefix('$') else {
+                return outside(file);
+            };
+            let (name, below) = match rest.strip_prefix('{') {
+                Some(braced) => braced.split_once('}').unwrap_or(("", "")),
+                None => rest.split_at(
+                    rest.find(|c: char| !c.is_ascii_alphanumeric() && c != '_')
+                        .unwrap_or(rest.len()),
+                ),
+            };
+            let named = !name.is_empty()
+                && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+                && (below.is_empty() || below.starts_with('/'));
+            let words = || argvs.iter().flatten();
+            let given = || words().filter_map(|word| word.strip_prefix(name)?.strip_prefix('='));
+            // A bare word of its name may set it otherwise (`read T`, `for T in`).
+            named
+                && given().next().is_some()
+                && !words().any(|word| word == name)
+                && given().all(|value| outside(&format!("{value}{below}")))
+        })
+}
+
 /// Whether `git <sub> <post…>` only reads: one of [`ONLY_READ`], or the reading forms of a
 /// command that may also write (`branch` listing, `config --get`, `stash list`, a `fetch` that
 /// names no local ref to update). Anything else may write, a subcommand this does not know
@@ -398,8 +490,13 @@ pub(crate) const ONLY_READ: &[&str] = &[
 /// it may write (O5): one it expands (`$X`, a backtick), and a brace expansion, which it makes
 /// into more words whatever is on disk. A glob is read as the pattern it is (`--list 'feat*'`):
 /// the words here are unquoted, so a quoted one cannot be told from a bare one. Each word is
-/// looked at a bounded number of times.
+/// looked at a bounded number of times. One told to write a file ([`writes_a_named_file`]) writes.
 pub(crate) fn reads_only(sub: &str, post: &[String]) -> bool {
+    !writes_a_named_file(sub, post) && reads_but_for_a_named_file(sub, post)
+}
+
+/// [`reads_only`], whatever file an option names for it to write.
+fn reads_but_for_a_named_file(sub: &str, post: &[String]) -> bool {
     if ONLY_READ.contains(&sub) {
         return true;
     }
@@ -1114,7 +1211,17 @@ fn found_in<T: Clone>(
         let words_added = adds_words(&call);
         if unplaced == Unplaced::Name && words_added {
             if lost.is_none() {
-                lost = may_write_unseen(&call.argv, wanted, true);
+                // An option in sight anywhere on the line that names a file to write may be
+                // among them (#10768).
+                let mut argv = call.argv.clone();
+                argv.extend(
+                    argvs
+                        .iter()
+                        .flatten()
+                        .find(|word| *word == "--output" || word.starts_with("--output="))
+                        .cloned(),
+                );
+                lost = may_write_unseen(&argv, wanted, true);
             }
             continue;
         }
@@ -1123,7 +1230,15 @@ fn found_in<T: Clone>(
         };
         let mut env = before.to_vec();
         env.extend(call.env.iter().cloned());
-        let direct = wanted(sub, post);
+        // A read that writes a file somewhere else leaves the branch folders as they are.
+        let direct = if unplaced == Unplaced::Name
+            && writes_only_outside(sub, post, root, &argvs)
+            && reads_but_for_a_named_file(sub, post)
+        {
+            None
+        } else {
+            wanted(sub, post)
+        };
         // git runs its own command by its name whatever an alias says; any other name is an
         // alias where one is set, and otherwise a program of its own.
         let may_be_an_alias = unplaced == Unplaced::Name && !GITS_OWN.contains(&sub.as_str());
@@ -1386,9 +1501,9 @@ fn unreadable_may_write<T>(
 /// The subcommand of a git that may write a branch, or may be an alias, in what the command
 /// `argv` (its wrappers taken off) hands a shell to run: `eval`'s words, a shell's `-c` script
 /// (any shell's, fish's `--command` too), the string a runner hands one (`watch`, `flock -c`,
-/// `script -c`, `parallel`), a here-string, or, for a shell that reads its standard input, any
-/// word of the line (`argvs`) that holds one, read once a line (`line_read`). `None` where there
-/// is none, or `argv` is no such command.
+/// `script -c`, `parallel`), a here-string, a command a `find` runs, or, for a shell that reads
+/// its standard input, any word of the line (`argvs`) that holds one, read once a line
+/// (`line_read`). `None` where there is none, or `argv` is no such command.
 fn in_a_nested_shell<T>(
     argv: &[String],
     argvs: &[Vec<String>],
@@ -1397,6 +1512,20 @@ fn in_a_nested_shell<T>(
     depth: usize,
 ) -> Option<String> {
     let program = argv.first()?;
+    // A `find` runs git once for each file it finds, with words the line does not show.
+    let runs = shellwrap::commands_a_find_runs(program, argv);
+    if !runs.is_empty() {
+        if depth >= MOST_NESTED {
+            return Some(SOME_SUBCOMMAND.to_owned());
+        }
+        return runs.iter().find_map(|words| {
+            let call = shellwrap::split_env_chdir(&as_run(words));
+            if base_lower(&call.prog) == "git" {
+                return may_write_unseen(&call.argv, wanted, true);
+            }
+            in_a_nested_shell(&call.argv, argvs, line_read, wanted, depth + 1)
+        });
+    }
     let mut scripts = shellwrap::shell_scripts_of(program, argv);
     if scripts.is_empty() {
         if let Some(script) = shellwrap::here_string_script_of(program, argv) {
