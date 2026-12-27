@@ -118,10 +118,8 @@ impl<'a> Kept<'a> {
             .iter()
             .filter(|record| record.worker.chat.id.as_deref() == Some(id))
         {
-            let Some(by) = record.asker.chat.id.as_deref() else {
-                continue;
-            };
-            if asker.is_some_and(|other| other != by) {
+            let by = record.asker.chat.id.as_deref()?;
+            if !crate::dispatchrecord::sound(record) || asker.is_some_and(|other| other != by) {
                 return None;
             }
             asker = Some(by);
