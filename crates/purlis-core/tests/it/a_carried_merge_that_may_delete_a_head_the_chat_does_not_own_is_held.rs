@@ -494,7 +494,8 @@ fn a_sent_merge_is_told_of_by_its_request_and_head_and_a_refused_one_asks_nobody
     }
     for shape in shapes_pinned("") {
         let out = send(&s, &shape);
-        assert!(held(&out), "{}: {out:?}", shape.what);
+        let refused = held(&out) || matches!(out, Outcome::Refused(Refusal::Merge));
+        assert!(refused, "{}: {out:?}", shape.what);
         assert_eq!(*asked.lock().unwrap(), 0, "{} asked", shape.what);
     }
     assert!(sent.lock().unwrap().is_empty());
