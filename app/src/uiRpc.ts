@@ -19444,7 +19444,9 @@ export type StopPhase =
 /**  It is being stopped: waiting for the chats below it, or writing its last turn. */
 "stopping" | 
 /**  It has ended, and its tab goes. */
-"stopped";
+"stopped" |
+/**  Its program ended and it waits on its request: it is stopping no more, and its tab stays. */
+"still_waiting";
 
 /**  Who stopped starting the session host again. */
 export type StoppedBy = 

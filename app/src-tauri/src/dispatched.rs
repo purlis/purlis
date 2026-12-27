@@ -2076,6 +2076,7 @@ pub(crate) fn program_stopped(held: &Held, task: u32) {
             chat: task,
             task: name,
             request,
+            below: Vec::new(),
         };
         ledger.talk.stopped_word(from.chat, word);
         ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));

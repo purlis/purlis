@@ -873,6 +873,10 @@ pub struct StoppedWord {
     pub chat: u32,
     pub task: String,
     pub request: u64,
+    /// The tasks ended with it, below it, by name, where the person's stop took them too: as
+    /// [`crate::handback::Stopped::below`] names them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub below: Vec<String>,
 }
 
 /// A persona's MCP server that could not start for a chat (qw381): its name, held to a server

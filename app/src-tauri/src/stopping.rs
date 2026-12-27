@@ -213,6 +213,9 @@ pub enum StopPhase {
     Stopping,
     /// It has ended, and its tab goes.
     Stopped,
+    /// Its program ended and it waits on its request: it is stopping no more, and its tab stays.
+    #[allow(dead_code, reason = "told by the fix that follows these tests")]
+    StillWaiting,
 }
 
 /// Told each step of every plane's stops.

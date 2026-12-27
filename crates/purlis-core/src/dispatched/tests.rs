@@ -3883,3 +3883,33 @@ fn a_fix_told_to_a_waiting_task_as_it_reports_is_still_handed_to_its_next_turn()
     ledger.turn_began(TASK);
     assert!(ledger.owes_for_a_fix(TASK, &from, true));
 }
+
+#[test]
+fn a_waiting_tasks_report_keeps_the_question_it_has_open() {
+    let mut ledger = asked();
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+    assert_eq!(ledger.talk.asks(TASK), Some("Which queue?"), "it goes on");
+}
+
+#[test]
+fn a_waiting_tasks_report_keeps_the_answers_on_their_way_to_it() {
+    let mut ledger = asked();
+    ledger
+        .person_answers(
+            TASK,
+            "check the queue",
+            Some(ASKER),
+            1,
+            "Which queue?",
+            "The second.",
+        )
+        .expect("answered");
+    ledger.landed(TASK, Landed::Answer);
+
+    ledger.reported_while_waiting(TASK, ASKER, a_report(Outcome::Done), None);
+
+    let told = ledger.nudge_step(TASK, WAITING);
+    assert!(told.contains(&Landed::Answer), "{told:?}");
+    assert!(told.contains(&Landed::PersonAnswered), "{told:?}");
+    assert_eq!(ledger.talk.from_person(TASK).len(), 1, "to be handed over");
+}
