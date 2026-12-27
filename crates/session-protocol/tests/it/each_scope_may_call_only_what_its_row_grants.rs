@@ -603,6 +603,12 @@ fn every_command() -> Vec<Command> {
             number: "123456".into(),
         },
         Command::CancelPairing,
+        // The press on a paired phone's new key (1.129): the window's alone.
+        Command::SettlePhoneKey {
+            device: "01J9PHNE000000000000000000".into(),
+            key: "ab".repeat(32),
+            use_it: true,
+        },
         // A grade asked for from a terminal, and the window running it (1.63, SK-61).
         Command::AskGrade {
             project: "01J9PRJCT00000000000000000".into(),
@@ -752,6 +758,7 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "pair_phone",
             "confirm_phone",
             "cancel_pairing",
+            "settle_phone_key",
             "answer_grade",
             "grade_step",
             "inspect",
@@ -978,6 +985,16 @@ async fn making_a_pairing_code_is_refused_to_every_scope_but_local_ui() {
         &[Command::PairPhone, Command::CancelPairing],
     )
     .await;
+}
+
+#[tokio::test]
+async fn the_press_is_refused_to_every_scope_but_local_ui() {
+    let press = |use_it| Command::SettlePhoneKey {
+        device: "01J9PHNE000000000000000000".into(),
+        key: "ab".repeat(32),
+        use_it,
+    };
+    only(&[Scope::LocalUi], &[press(true), press(false)]).await;
 }
 
 #[tokio::test]

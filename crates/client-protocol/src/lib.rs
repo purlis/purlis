@@ -51,8 +51,11 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// each entry in milliseconds and the id of the action that sent a message
 /// ([`EntryShown::at_ms`], [`EntryKind::Sent::action`]); a word that an action is kept, before what
 /// it came to ([`FromHome::Taken`]); and a word that a value was learned, so what a client keeps of
-/// its conversations goes ([`Moved::ForgetConversations`]).
-pub const VERSION: (u16, u16) = (1, 8);
+/// its conversations goes ([`Moved::ForgetConversations`]). 1.10 (ADR 0136 as amended
+/// 2026-12-26): what the home holds of this phone's approval key ([`Approves`]), a new key given
+/// to it and a key said to be gone ([`Doing::UseApprovalKey`], [`Doing::ApprovalKeyGone`]), and a
+/// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]).
+pub const VERSION: (u16, u16) = (1, 10);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -79,6 +82,10 @@ pub const STARTS: (u16, u16) = (1, 7);
 /// The version whose home sends what moves in the conversation a client follows (#10351). A home
 /// before it cannot read that frame at all and ends the link, so a client never sends it one.
 pub const FOLLOWS: (u16, u16) = (1, 8);
+
+/// The version whose home takes a new approval key from a paired phone, and says what it holds of
+/// one (ADR 0136 as amended 2026-12-26). A home before it refuses the actions.
+pub const APPROVAL_KEYS: (u16, u16) = (1, 10);
 
 /// The most rows of a screen a client is sent.
 pub const MOST_SCREEN_ROWS: usize = 200;
@@ -653,6 +660,9 @@ impl FromHome {
                     Outcome::Changed { ask } => Outcome::Changed {
                         ask: ask.map(|ask| Box::new(ask.known_at(minor))),
                     },
+                    Outcome::NoApprovalKey { why, .. } if minor < APPROVAL_KEYS.1 => {
+                        Outcome::Refused { why }
+                    }
                     outcome => outcome,
                 };
                 Self::Acted {
@@ -737,13 +747,61 @@ pub struct Snapshot {
     /// read one. Never the names the home is found by on a network.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub home_name: Option<String>,
+    /// What this phone, and no other, approves with (1.10).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<Approves>,
+}
+
+/// **What the home holds of one phone's keys for approvals** (1.10, ADR 0136 as amended
+/// 2026-12-26). It tells each phone of itself alone. A key is named by its hash
+/// ([`signed::key_name`]).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Approves {
+    pub with: ApprovesWith,
+    /// The new key that waits for the person's press at the computer. It signs nothing yet.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting: Option<String>,
+}
+
+/// What the home takes a phone's signature by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ApprovesWith {
+    /// The approval key `key`, which works only with the phone's Face ID or Touch ID.
+    ApprovalKey { key: String },
+    /// The key it was paired with before there were approval keys, until `until` in the home's
+    /// time.
+    OldKey { until: u64 },
+    /// Nothing: the phone is reading only.
+    Nothing {},
+}
+
+/// Which unlock an approval key takes, as its phone says. It picks words and nothing else.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Unlock {
+    Face,
+    Touch,
+}
+
+impl Unlock {
+    /// The word it is written and signed by.
+    pub const fn word(self) -> &'static str {
+        match self {
+            Self::Face => "face",
+            Self::Touch => "touch",
+        }
+    }
 }
 
 impl Snapshot {
     /// This snapshot as a client of `minor` is sent it: one before 1.3 knows no seen or snoozed
-    /// marks, one before 1.4 nothing of what the Chats tab needs, and one before 1.7 nothing of a
-    /// start.
+    /// marks, one before 1.4 nothing of what the Chats tab needs, one before 1.7 nothing of a
+    /// start, and one before 1.10 nothing of approval keys.
     pub fn known_at(mut self, minor: u16) -> Self {
+        if minor < APPROVAL_KEYS.1 {
+            self.approves = None;
+        }
         self.marks = std::mem::take(&mut self.marks).known_at(minor);
         if minor < CHATS.1 {
             self.projects = Vec::new();
@@ -1070,6 +1128,9 @@ pub enum Moved {
     /// a client lets go of each it holds but the one it follows, which is started again. A snapshot
     /// in place of changes means the same.
     ForgetConversations {},
+    /// What this phone approves with is now this (1.10): said once as it begins to follow, and
+    /// each time it changes. It moves no revision, since each phone is told only of itself.
+    Approves(Approves),
 }
 
 impl Moved {
@@ -1079,6 +1140,7 @@ impl Moved {
             Self::Finished(_) | Self::FinishedGone { .. } | Self::Marks(_) => minor >= READS.1,
             Self::Projects(_) => minor >= CHATS.1,
             Self::ForgetConversations {} => minor >= FOLLOWS.1,
+            Self::Approves(_) => minor >= APPROVAL_KEYS.1,
             _ => true,
         }
     }
@@ -1170,6 +1232,19 @@ pub enum Doing {
     },
     /// Take this phone, and no other, out of the home's paired phones.
     RemoveThisPhone {},
+    /// **Use `key` for this phone's approvals from now on** (1.10), once the person presses for it
+    /// at the computer: its public half, compressed SEC1 in lowercase hex. The action is signed by
+    /// the key the home holds now, and `proof` is the new key's own signature over
+    /// [`signed::approval_key_bytes`], in lowercase hex of its DER form. Done means that the home
+    /// holds the key and waits for the press.
+    UseApprovalKey {
+        key: String,
+        unlock: Unlock,
+        proof: String,
+    },
+    /// **The key named `key` is gone from this phone** (1.10, [`signed::key_name`]): the home
+    /// forgets it. It only takes power away, so it needs no signature.
+    ApprovalKeyGone { key: String },
 }
 
 /// How an item is marked.
@@ -1193,6 +1268,8 @@ impl Doing {
             Self::StartChat { .. } => "start_chat",
             Self::Mark { .. } => "mark",
             Self::RemoveThisPhone {} => "remove_this_phone",
+            Self::UseApprovalKey { .. } => "use_approval_key",
+            Self::ApprovalKeyGone { .. } => "approval_key_gone",
         }
     }
 
@@ -1204,7 +1281,11 @@ impl Doing {
                 Some(chat)
             }
             Self::Mark { item, .. } => Some(item),
-            Self::Start { .. } | Self::StartChat { .. } | Self::RemoveThisPhone {} => None,
+            Self::Start { .. }
+            | Self::StartChat { .. }
+            | Self::RemoveThisPhone {}
+            | Self::UseApprovalKey { .. }
+            | Self::ApprovalKeyGone { .. } => None,
         }
     }
 
@@ -1219,8 +1300,9 @@ impl Doing {
             | Self::StartAgain { .. }
             | Self::Start { .. }
             | Self::StartChat { .. }
-            | Self::RemoveThisPhone {} => true,
-            Self::Stop { .. } | Self::Mark { .. } => false,
+            | Self::RemoveThisPhone {}
+            | Self::UseApprovalKey { .. } => true,
+            Self::Stop { .. } | Self::Mark { .. } | Self::ApprovalKeyGone { .. } => false,
         }
     }
 }
@@ -1272,6 +1354,21 @@ pub enum Outcome {
     Refused { why: String },
     /// The home stopped while doing it: look before doing it again.
     NotKnown {},
+    /// The home has no key it may take this phone's signature by, and why (1.10). A client before
+    /// it is told [`Self::Refused`].
+    NoApprovalKey { is: KeyIs, why: String },
+}
+
+/// What is wrong with the key a phone's action needs (1.10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum KeyIs {
+    /// The home holds none for this phone.
+    Missing,
+    /// It signed with a key the home no longer takes, as another took its place.
+    Retired,
+    /// The old key's last day is over.
+    PastItsDay,
 }
 
 impl Outcome {
@@ -1283,7 +1380,8 @@ impl Outcome {
             | Self::Changed { .. }
             | Self::Gone {}
             | Self::TooOld {}
-            | Self::Refused { .. } => Class::NothingDone,
+            | Self::Refused { .. }
+            | Self::NoApprovalKey { .. } => Class::NothingDone,
         }
     }
 }

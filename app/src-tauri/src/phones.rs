@@ -431,6 +431,8 @@ mod tests {
                 paired_at: 1_797_000_000,
                 last_seen: None,
                 linked: true,
+                approves: None,
+                waiting_key: None,
             }],
             route: Some(said::RouteNow {
                 on: true,
@@ -444,6 +446,7 @@ mod tests {
                 seconds_left: None,
                 used: false,
                 waiting: None,
+                reads_only: false,
                 tried: 3,
                 ended: Some(said::PairingEnded::Paired {
                     device: "01JB2Z3V5K7M9P1R3T5W7Y9A2A".into(),
