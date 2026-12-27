@@ -456,6 +456,24 @@ and screen are read through the same check. The counts come from Chat states, wh
 words. A task whose line cannot be masked is listed and counted with no line. `parent_name` would be
 masked and cut as a chat's name is.
 
+## Approvals use Face ID or Touch ID only
+
+*Accepted by the operator on 2026-12-27, in
+[ADR 0136's amendment of 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md), and not
+built yet. Until it is, an approval takes the phone's own unlock.*
+
+- **Allow once, Reply, Send, New chat and Remove pairing ask for Face ID, or for Touch ID on a phone
+  that has that**, and never for the passcode in its place. The words name the one the phone has.
+- **While it can't be used the phone is reading only.** Everything stays readable, and Deny, Stop and
+  marks still work. The button that would sign is off, and one line says why and what to do: unlock
+  the iPhone again, open Settings, pair again, or answer on your computer. Words already typed stay
+  in the box.
+- **A phone paired before this is offered one step**, "Approve with Face ID only", on the Inbox and
+  in Settings, with the day after which it is reading only. Then it says that it waits for one press
+  at the computer, in the window's list of phones.
+- **An iPhone with neither set up** pairs as reading only, and says so before the code is scanned.
+- These states are drawn with the `Notice` the phone has already. None needs a new piece.
+
 ## Type sizes, and larger text
 
 - **The phone uses the window's text roles** (`ui-text-title`, `-heading`, `-body`,
