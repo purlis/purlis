@@ -1502,6 +1502,8 @@ fn branch_a_mark_holds(
             match steps.first() {
                 Some(Step::Marked(marked)) => Ok((!marked.branch.is_empty())
                     .then(|| (marked.repo.clone(), marked.branch.clone()))),
+                // A clearing keeps its folder, and owes its branch nothing.
+                Some(Step::Clearing { .. }) => Ok(None),
                 _ => Err(format!(
                     "the record of removal {} does not begin with its mark",
                     mark.id

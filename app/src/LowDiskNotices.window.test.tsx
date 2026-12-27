@@ -153,6 +153,7 @@ const aDisk = (mount: string, free: number, pressure: Pressure): Disk => ({
   pressure,
   waiting_for_disk: [],
   hysteresis: 5 * GB,
+  cleared: null,
 });
 
 const bar = () => screen.getByTestId("title-bar");

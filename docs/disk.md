@@ -60,7 +60,10 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
 - The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
-- **Nothing clears build outputs.** `sweep::clear` is designed in #8206 and not built.
+- One function clears a folder's build outputs and keeps the folder (`sweep/clearing.rs`,
+  `sweep::clear`). It refuses anything git does not call a build output now, a folder a chat is
+  using, a build in progress, and anything outside the folder. **Nothing calls it yet**: the Mac's
+  clearing is #8207, a runner's #10748.
 
 **On a runner**
 

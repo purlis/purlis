@@ -105,6 +105,20 @@ pub struct Disk {
     /// off at its threshold plus this, and a dismissed notice comes back once free space falls a
     /// further step. The window reads it here and never holds the number.
     pub hysteresis: f64,
+    /// What the last clearing under this disk's pressure cleared (R-241), until its pressure
+    /// turns off.
+    pub cleared: Option<ClearedSum>,
+}
+
+/// **What one clearing under pressure cleared on a disk** (R-241, D14.5): the sum of its Removed
+/// lines there, one a folder.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+pub struct ClearedSum {
+    pub folders: u32,
+    /// The cleared outputs' sizes as last measured, never a change in free space (C56).
+    pub bytes: f64,
+    pub at: Timestamp,
 }
 
 /// **Disk pressure** (design §5.4).

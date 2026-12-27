@@ -25,7 +25,7 @@ use std::path::PathBuf;
 use jiff::Timestamp;
 
 use super::Mount;
-use crate::reposmodel::{Disk, DiskNotice, Pressure};
+use crate::reposmodel::{ClearedSum, Disk, DiskNotice, Pressure};
 use crate::sweep::{Folder, Limits};
 
 /// **The disks, as last read.**
@@ -38,6 +38,16 @@ pub struct Disks {
     names: BTreeMap<u64, PathBuf>,
     /// Each filesystem's last good reading, by device.
     read: BTreeMap<u64, Reading>,
+    /// What the last clearing under each filesystem's pressure cleared, by device.
+    cleared: BTreeMap<u64, Sum>,
+}
+
+/// What one clearing under pressure cleared on one filesystem.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct Sum {
+    folders: u32,
+    bytes: u64,
+    at: Timestamp,
 }
 
 /// One filesystem's last good reading.
@@ -72,6 +82,7 @@ impl Disks {
             placed: BTreeMap::new(),
             names: BTreeMap::new(),
             read: BTreeMap::new(),
+            cleared: BTreeMap::new(),
         }
     }
 
@@ -99,6 +110,31 @@ impl Disks {
         let holding: BTreeSet<u64> = self.placed.values().copied().collect();
         self.read.retain(|device, _| holding.contains(device));
         self.names.retain(|device, _| holding.contains(device));
+        self.cleared.retain(|device, _| holding.contains(device));
+    }
+
+    /// **`folder`'s build outputs were cleared under pressure, `bytes` of them, by the run at
+    /// `at`** (R-241): added to its filesystem's sum where that is the same run's, else the first
+    /// of a new one. Whether a disk under pressure holds the folder; elsewhere nothing is kept.
+    pub fn cleared(&mut self, folder: &Folder, bytes: u64, at: Timestamp) -> bool {
+        let Some(device) = self.placed.get(folder) else {
+            return false;
+        };
+        if !self
+            .read
+            .get(device)
+            .is_some_and(|read| read.pressure.is_on())
+        {
+            return false;
+        }
+        let was = self.cleared.get(device).filter(|sum| sum.at == at);
+        let sum = Sum {
+            folders: was.map_or(0, |sum| sum.folders).saturating_add(1),
+            bytes: was.map_or(0, |sum| sum.bytes).saturating_add(bytes),
+            at,
+        };
+        self.cleared.insert(*device, sum);
+        true
     }
 
     /// The filesystems holding folders, each once: its device, and where to read it.
@@ -148,6 +184,9 @@ impl Disks {
                 "disk pressure changed"
             );
         }
+        if !pressure.is_on() {
+            self.cleared.remove(&device);
+        }
         let now = Reading {
             free,
             size,
@@ -189,6 +228,11 @@ impl Disks {
                 pressure: read.pressure.clone(),
                 waiting_for_disk: Vec::new(),
                 hysteresis: bytes(self.limits.hysteresis),
+                cleared: self.cleared.get(device).map(|sum| ClearedSum {
+                    folders: sum.folders,
+                    bytes: bytes(sum.bytes),
+                    at: sum.at,
+                }),
             })
             .collect();
         let mut notices: BTreeMap<String, Vec<DiskNotice>> = BTreeMap::new();

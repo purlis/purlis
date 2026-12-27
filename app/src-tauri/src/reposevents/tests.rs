@@ -470,6 +470,7 @@ fn on_one_disk(mut model: ReposModel, free: f64, pressure: Pressure) -> ReposMod
         pressure,
         waiting_for_disk: vec![],
         hysteresis: 5e9,
+        cleared: None,
     }];
     model.workspaces[0].notices = if on {
         vec![DiskNotice {

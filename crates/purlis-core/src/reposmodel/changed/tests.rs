@@ -277,6 +277,7 @@ fn a_disk(mount: &str, free: f64, pressure: Pressure) -> Disk {
         pressure,
         waiting_for_disk: vec![],
         hysteresis: 5e9,
+        cleared: None,
     }
 }
 
