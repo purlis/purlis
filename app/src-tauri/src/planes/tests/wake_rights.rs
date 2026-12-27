@@ -41,8 +41,7 @@ fn dispatched_by(held: &Held, asker: u32, worker: u32, change: impl FnOnce(&mut 
         task: Some("build the form".to_owned()),
         place: Place {
             workspace: Some("alpha".to_owned()),
-            folder: None,
-            worktree: None,
+            ..Place::default()
         },
         brief: "Build the form.".to_owned(),
         report_owed: true,
