@@ -280,6 +280,8 @@ impl Preset {
                 "rubygems.org",
                 "repo.maven.apache.org",
                 "repo1.maven.org",
+                // Where mise downloads Node (the steward's ruling of 2026-12-27, #10543).
+                "nodejs.org",
             ],
         }
     }
@@ -1243,6 +1245,17 @@ impl Planted {
         }
     }
 
+    /// This name as it is held at the floor, where a chat writes everywhere, the person's home
+    /// included. mise keeps what it installs, its state and its cache in folders of its own name
+    /// there, so a folder [`MISE_FOLDER`] is held as an entry alone: none is made or moved into
+    /// place, and the configs and tasks in one are held by their own names.
+    pub(crate) fn at_the_floor(mut self) -> Self {
+        if self.path == MISE_FOLDER {
+            self.reach = Reach::Itself;
+        }
+        self
+    }
+
     /// Whether the name is a pattern, and no one path below a folder.
     pub(crate) fn is_pattern(&self) -> bool {
         self.path.contains('*')
@@ -1283,26 +1296,55 @@ pub const PLANTED: [Planted; BESIDES_MISE.len() + MISE_CONFIGS.len()] = {
 /// [`PLANTED`] and told of where a chat's work moves ([`crate::codelink::moving::runs_here`]). A name
 /// left out is a way round the split of a project's tools by persona ([`project_tools`]), so one
 /// that is only believed to be read is here too. `.rtx.toml` is mise's from before it was renamed.
-pub const MISE_CONFIGS: [&str; 18] = [
+///
+/// From mise's documentation, as the steward read it on 2026-12-27
+/// (<https://mise.jdx.dev/configuration.html>). `mise` and `.mise` are held whole, so no folder
+/// filled under another name is moved to one; at the floor `mise` is held as an entry, and what mise
+/// runs in one by its own names ([`Planted::at_the_floor`]). `miserc.toml` is read only in `.config`: it is held
+/// anywhere, as `mise.toml` and `mise` are, so no folder that holds one is moved to `.config`.
+pub const MISE_CONFIGS: [&str; 23] = [
     ".tool-versions",
     "mise.toml",
     "mise.*.toml",
     ".mise.toml",
     ".mise.*.toml",
     ".mise",
+    MISE_FOLDER,
     "mise/config.toml",
     "mise/config.*.toml",
     "mise/conf.d",
     "mise/miserc.toml",
+    // The programs mise runs as tasks, each a file of its own.
+    "mise/tasks",
+    "mise-tasks",
+    ".mise-tasks",
     ".config/mise",
     ".config/mise.toml",
     ".config/mise.*.toml",
     ".config/miserc.toml",
+    "miserc.toml",
     ".miserc.toml",
     ".miserc.*.toml",
     ".rtx.toml",
     ".rtx.*.toml",
 ];
+
+/// mise's folder in a project, whose configs are named below it in [`MISE_CONFIGS`] too: at the
+/// floor the folder is held as an entry alone ([`Planted::at_the_floor`]).
+pub(crate) const MISE_FOLDER: &str = "mise";
+
+/// Whether the folder `above`, by its names, is one where a `mise` is no project's config: where
+/// mise itself keeps what it installs, its state and its cache in a home, and a project's cache
+/// home, where purlis keeps what mise installs for chats ([`project_tools::DIR`]).
+pub(crate) fn keeps_mises_own(above: &[&str]) -> bool {
+    matches!(
+        above,
+        [.., ".local", "share" | "state"]
+            | [.., ".cache"]
+            | [.., "Library", "Caches"]
+            | [.., "cache-homes", _]
+    )
+}
 
 /// Whether `on_disk`, one name, is `part`, a part of a [`Planted`] name: a `*` in it is any text.
 pub(crate) fn is_part(part: &str, on_disk: &str) -> bool {
