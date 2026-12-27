@@ -608,58 +608,43 @@ export const ChangeRouter: Story = {
   },
 };
 
-// [DEBUG-8468] Temporary: whether a walk that Tabs before WebKit has scrolled to the last focus
-// ends the list pane elsewhere, and what wait after each Tab stops it. Removed before this lands.
-const probe = (pace: "plain" | "fast" | "busy", frames: number): Story => ({
+// [DEBUG-8468] Temporary: whether the window's own sideways scroll, left by the story before, is
+// what ends the list pane elsewhere. Removed before this lands.
+const probe = (start: "as found" | "left" | "middle" | "right"): Story => ({
   args: { page: "routing", item: ROUTER_GRADE_PLAN },
   parameters: { screenshot: false },
   play: async ({ canvas }) => {
+    const found = `${window.scrollX},${window.scrollY}`;
     await canvas.findByTestId("router-grade-cost");
     const pane = document.querySelector<HTMLElement>('[data-scope="view-frame"][data-part="list"]');
     if (pane === null) throw new Error("no list pane");
+    const root = document.documentElement;
+    const most = root.scrollWidth - root.clientWidth;
+    if (start !== "as found")
+      window.scrollTo(start === "left" ? 0 : start === "middle" ? most / 2 : most, 0);
     const said: string[] = [];
-    const at = () => `${Math.round(pane.scrollTop)}/${pane.scrollHeight - pane.clientHeight}`;
-    const focused = () => said.push(`F ${(document.activeElement?.textContent ?? "").slice(0, 14)} ${at()}`);
-    const scrolled = () => said.push(`S ${at()}`);
+    const at = () => `${Math.round(pane.scrollTop)}@${Math.round(window.scrollX)}`;
+    const focused = () =>
+      said.push(`${(document.activeElement?.textContent ?? "").slice(0, 12)} ${at()}`);
     document.addEventListener("focusin", focused);
-    pane.addEventListener("scroll", scrolled);
-    const user = userEvent.setup(pace === "fast" ? { delay: null } : {});
-    const target = () => canvas.getByTestId("router-grade-plan");
-    const from = performance.now();
-    let tabs = 0;
-    for (; tabs < 60 && !target().contains(document.activeElement); tabs++) {
-      if (pace === "busy") for (const until = performance.now() + 60; performance.now() < until; );
-      await user.tab();
-      for (let frame = 0; frame < frames; frame++)
-        await new Promise((drawn) => requestAnimationFrame(drawn));
-    }
-    const took = Math.round(performance.now() - from);
-    await tabInto(target);
-    const landed = at();
-    await new Promise((later) => setTimeout(later, 400));
+    const began = at();
+    await tabInto(() => canvas.getByTestId("router-grade-plan"));
     document.removeEventListener("focusin", focused);
-    pane.removeEventListener("scroll", scrolled);
     const cell = JSON.stringify((globalThis as Record<string, unknown>)["__PURLIS_STORY_CELL__"]);
     console.log(
-      `[DEBUG-8468] pace=${pace} frames=${frames} landed=${landed} later=${at()} tabs=${tabs} ms=${took} cell=${cell} :: ${said.slice(-16).join(" | ")}`,
+      `[DEBUG-8468] start=${start.replace(" ", "-")} found=${found} most=${most} window=${window.innerWidth}x${window.innerHeight} began=${began} landed=${at()} cell=${cell} :: ${said.join(" | ")}`,
     );
   },
 });
-export const ProbePlain0A: Story = probe("plain", 0);
-export const ProbePlain0B: Story = probe("plain", 0);
-export const ProbePlain1A: Story = probe("plain", 1);
-export const ProbePlain1B: Story = probe("plain", 1);
-export const ProbePlain2A: Story = probe("plain", 2);
-export const ProbePlain2B: Story = probe("plain", 2);
-export const ProbeFast0A: Story = probe("fast", 0);
-export const ProbeFast0B: Story = probe("fast", 0);
-export const ProbeFast1A: Story = probe("fast", 1);
-export const ProbeFast1B: Story = probe("fast", 1);
-export const ProbeFast2A: Story = probe("fast", 2);
-export const ProbeFast2B: Story = probe("fast", 2);
-export const ProbeBusy0A: Story = probe("busy", 0);
-export const ProbeBusy0B: Story = probe("busy", 0);
-export const ProbeBusy1A: Story = probe("busy", 1);
-export const ProbeBusy1B: Story = probe("busy", 1);
-export const ProbeBusy2A: Story = probe("busy", 2);
-export const ProbeBusy2B: Story = probe("busy", 2);
+export const ProbeFoundA: Story = probe("as found");
+export const ProbeLeftA: Story = probe("left");
+export const ProbeMiddleA: Story = probe("middle");
+export const ProbeRightA: Story = probe("right");
+export const ProbeFoundB: Story = probe("as found");
+export const ProbeLeftB: Story = probe("left");
+export const ProbeMiddleB: Story = probe("middle");
+export const ProbeRightB: Story = probe("right");
+export const ProbeFoundC: Story = probe("as found");
+export const ProbeLeftC: Story = probe("left");
+export const ProbeMiddleC: Story = probe("middle");
+export const ProbeRightC: Story = probe("right");
