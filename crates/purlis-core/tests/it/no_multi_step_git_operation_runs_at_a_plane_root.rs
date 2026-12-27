@@ -131,6 +131,7 @@ fn offending(lines: &[String], at: usize) -> Option<&str> {
 
 #[test]
 fn a_key_in_the_list_a_store_knows_is_no_git_verb_and_a_verb_handed_to_git_is() {
+    purlis_core::unsteered!();
     let verb = "\"merge\",";
     let of = |lines: &[&str]| -> Vec<String> { lines.iter().map(|l| (*l).to_owned()).collect() };
 

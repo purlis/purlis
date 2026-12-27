@@ -4172,6 +4172,7 @@ fn a_task_whose_record_has_not_ended_has_not_finished_whatever_report_it_keeps()
 fn a_record_keeps_every_field_a_newer_build_put_in_it_through_this_builds_write() {
     let (_dir, root) = project();
     let mut opening = a_handoff();
+    opening.mode = Mode::Task;
     opening.place.worktree = Some(Worktree {
         repo: "app".to_owned(),
         piece: "fix".to_owned(),
