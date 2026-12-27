@@ -170,6 +170,18 @@ impl purlis_host::Record for EventLog {
                     "unwritten": unwritten,
                 }),
             ),
+            PhoneEvent::KeySettled { device, used } => (
+                "phone.key_settled",
+                serde_json::json!({"by": "person", "device": device, "used": used}),
+            ),
+            PhoneEvent::KeyPastItsDay { device } => (
+                "phone.key_past_its_day",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
+            PhoneEvent::KeyWaitOver { device } => (
+                "phone.key_wait_over",
+                serde_json::json!({"by": "person", "device": device}),
+            ),
             PhoneEvent::NotPaired { why, tried } => (
                 "phone.not_paired",
                 serde_json::json!({"why": why.word(), "tried": tried}),

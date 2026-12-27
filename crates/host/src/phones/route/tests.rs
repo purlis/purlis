@@ -9,17 +9,19 @@ use std::net::Ipv4Addr;
 
 use p256::ecdsa::signature::Signer as _;
 use p256::ecdsa::{Signature, SigningKey};
-use purlis_client_protocol::pairing::{HomeSays, Introduction};
-use purlis_client_protocol::signed;
+use purlis_client_protocol::pairing::{BringsKey, HomeSays, Introduction, Replaces};
+use purlis_client_protocol::{Unlock, signed};
 use purlis_session_protocol::hostlink::{LinkKey, LinkRefused, Pinned};
+use purlis_session_protocol::phones::{PhoneApproves, PhoneUnlock};
 use purlis_session_protocol::version::{self, Speaks, Version};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::networks::{Kind, Own, Router};
 use super::*;
 use crate::asks::answers::hex;
-use crate::phones::PhoneRecord;
+use crate::phones::OLD_KEY_LASTS_SECS;
 use crate::phones::tests::Log;
+use crate::phones::{HeldKey, PhoneRecord};
 use crate::standin::StandIns;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -156,7 +158,11 @@ impl Keys {
             name: "Sam's iPhone".into(),
             link_key: hex(self.link.public().as_bytes()),
             device_key: public(&self.device),
-            signing_key: public(&self.signing),
+            approves: HeldKey::OldKey {
+                key: public(&self.signing),
+                until: u64::MAX,
+            },
+            waiting: None,
             paired_at: 5,
             last_seen: None,
         }
@@ -878,14 +884,15 @@ fn introduction(keys: &Keys, hash: &[u8]) -> Introduction {
         let signature: Signature = key.sign(&bytes);
         hex(signature.to_der().as_bytes())
     };
-    let record = keys.record(PHONE);
     Introduction {
-        device_key: record.device_key,
+        device_key: keys.record(PHONE).device_key,
         device_signature: signed(&keys.device, signed::pairing_device_bytes(hash)),
-        signing_key: record.signing_key,
+        signing_key: hex(keys.signing.verifying_key().to_sec1_point(true).as_bytes()),
         signing_signature: signed(&keys.signing, signed::pairing_signing_bytes(hash)),
         name: "Sam's\u{202e} iPhone\n".into(),
         app: "1.0".into(),
+        approves: None,
+        replaces: None,
     }
 }
 
@@ -1102,6 +1109,148 @@ async fn a_key_already_paired_or_a_runners_or_the_homes_own_is_refused() {
         home.hosting.phones().unwrap().now().unwrap().phones.len(),
         1
     );
+}
+
+impl Home {
+    /// A phone that holds `keys` pairs, saying what `changed` makes of its introduction. Its link,
+    /// once the home answered, and that answer.
+    async fn introduced(
+        &self,
+        keys: &Keys,
+        changed: impl FnOnce(&mut Introduction, &[u8]),
+    ) -> (HomeSays, String) {
+        let scanned = self.code().await;
+        let mut link = self
+            .pairs(keys, &self.pinned(), scanned.code)
+            .await
+            .unwrap();
+        let mut said = introduction(keys, link.hash());
+        changed(&mut said, link.hash());
+        link.say(&serde_json::to_vec(&said).unwrap()).await.unwrap();
+        let first = says(&mut link).await;
+        if first != (HomeSays::Waiting {}) {
+            return (first, String::new());
+        }
+        let waits = self.route().pairing().now().unwrap();
+        assert_eq!(
+            waits.reads_only,
+            said.approves == Some(BringsKey::Nothing {})
+        );
+        let number = link::number(link.hash());
+        self.hosting.confirm_phone(number).await.unwrap();
+        let HomeSays::Paired { device, .. } = says(&mut link).await else {
+            panic!("the phone was not told it is paired");
+        };
+        (first, device)
+    }
+
+    /// What the paired phones approve with, as their records have it.
+    fn held_by(&self, device: &str) -> Option<PhoneApproves> {
+        let phones = self.hosting.phones().unwrap().now().unwrap().phones;
+        phones
+            .into_iter()
+            .find(|one| one.device == device)?
+            .approves
+    }
+}
+
+/// The signature with which the phone that holds `keys` says it was `device`.
+fn was(keys: &Keys, device: &str, hash: &[u8]) -> Option<Replaces> {
+    let signature: Signature = keys.device.sign(&signed::replaces_bytes(hash, device));
+    Some(Replaces {
+        device: device.into(),
+        signature: hex(signature.to_der().as_bytes()),
+    })
+}
+
+#[tokio::test]
+async fn an_introduction_says_what_kind_of_key_the_record_holds() {
+    let home = Home::new();
+    home.turn_on();
+    let unlock = Unlock::Touch;
+
+    let (_, named) = home
+        .introduced(&Keys::new(10), |said, _| {
+            said.approves = Some(BringsKey::ApprovalKey { unlock });
+        })
+        .await;
+    let (_, from_an_older_app) = home.introduced(&Keys::new(20), |_, _| {}).await;
+
+    assert_eq!(
+        home.held_by(&named),
+        Some(PhoneApproves::ApprovalKey {
+            unlock: PhoneUnlock::Touch
+        })
+    );
+    let Some(PhoneApproves::OldKey { until }) = home.held_by(&from_an_older_app) else {
+        panic!("a key of no named kind is an old one");
+    };
+    let in_30_days = home.hosting.phones_clock() + OLD_KEY_LASTS_SECS;
+    assert!(until.abs_diff(in_30_days) < 60, "{until}");
+}
+
+#[tokio::test]
+async fn a_phone_with_no_approval_key_pairs_as_reading_only() {
+    let home = Home::new();
+    home.turn_on();
+    let none = |said: &mut Introduction| {
+        said.approves = Some(BringsKey::Nothing {});
+        said.signing_signature = String::new();
+    };
+
+    let (_, device) = home
+        .introduced(&Keys::new(10), |said, _| {
+            none(said);
+            said.signing_key = String::new();
+        })
+        .await;
+    // One that says it brings none, and brings one.
+    let (refused, _) = home.introduced(&Keys::new(20), |said, _| none(said)).await;
+
+    assert_eq!(home.held_by(&device), Some(PhoneApproves::Nothing));
+    assert!(matches!(refused, HomeSays::NotPaired { .. }));
+}
+
+#[tokio::test]
+async fn a_phone_paired_again_takes_its_old_records_place_in_one_write() {
+    let home = Home::new();
+    let old = Keys::new(10);
+    home.pair(&old, PHONE);
+    home.turn_on();
+
+    let (_, device) = home
+        .introduced(&Keys::new(20), |said, hash| {
+            said.replaces = was(&old, PHONE, hash);
+        })
+        .await;
+
+    let phones = home.hosting.phones().unwrap().now().unwrap().phones;
+    assert_eq!(phones.len(), 1);
+    assert_eq!(phones[0].device, device);
+    assert_ne!(device, PHONE);
+}
+
+#[tokio::test]
+async fn a_replacement_not_signed_by_the_old_device_key_is_refused() {
+    let home = Home::new();
+    let old = Keys::new(10);
+    home.pair(&old, PHONE);
+    home.turn_on();
+    let new = Keys::new(20);
+
+    let (by_the_new_key, _) = home
+        .introduced(&new, |said, hash| said.replaces = was(&new, PHONE, hash))
+        .await;
+    let (of_another_handshake, _) = home
+        .introduced(&new, |said, _| said.replaces = was(&old, PHONE, &[7; 32]))
+        .await;
+
+    for said in [by_the_new_key, of_another_handshake] {
+        assert!(matches!(said, HomeSays::NotPaired { .. }), "{said:?}");
+    }
+    let phones = home.hosting.phones().unwrap().now().unwrap().phones;
+    assert_eq!(phones.len(), 1);
+    assert_eq!(phones[0].device, PHONE);
 }
 
 #[tokio::test]

@@ -180,6 +180,9 @@ impl Pairing {
             signing_signature: hex(&signing_signature),
             name,
             app,
+            // This app's key is from before approval keys, so it names no kind.
+            approves: None,
+            replaces: None,
         };
         let sealed = going
             .link
