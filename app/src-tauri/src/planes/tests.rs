@@ -13441,20 +13441,20 @@ fn a_waiting_task_is_stopping_until_it_sleeps_and_is_closed_as_any_other_where_i
     let (asker, task, _id) = an_asker_and_its_waiting_task(&held, dir.path());
     let (below, name) = a_task_below(&held, dir.path(), task);
     host.hibernates_not(task, Some("the host said no"));
-    let seen: Arc<Mutex<Option<(bool, Vec<String>)>>> = Arc::default();
-    let (seeing, at) = (Arc::clone(&seen), Arc::clone(&held));
+    let (saw, seen) = std::sync::mpsc::channel();
+    let at = Arc::clone(&held);
     host.as_it_hibernates(move || {
         let stopping = at.stopping();
-        *seeing.lock().expect("what was seen") =
-            Some((stopping.is_stopping(task), stopping.ended_below(task)));
+        saw.send((stopping.is_stopping(task), stopping.ended_below(task)))
+            .expect("the test listens");
     });
 
     crate::stopping::press_in_a_test(&held, task, true).expect("stopped");
     host.program_exits(below, purlis_core::session::Exit::Code(0));
     crate::dispatched::woke_later::settled();
 
-    let seen = seen.lock().expect("what was seen").clone();
-    assert_eq!(seen, Some((true, vec![name])), "as it was hibernated");
+    let as_it_was_hibernated = seen.try_recv();
+    assert_eq!(as_it_was_hibernated, Ok((true, vec![name])));
     assert!(held.chats().recorded_chat(task).is_none(), "it is closed");
     assert_eq!(
         last_step(&steps, task),

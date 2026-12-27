@@ -2154,6 +2154,7 @@ impl Ledger {
     /// is [`Self::reported_with_its_asker_gone`].
     pub fn reported(&mut self, task: u32, asker: u32, report: Handback, file: Option<PathBuf>) {
         let ends = file.is_some() && ends_its_task(&report);
+        self.hears_no_more(task);
         self.keep(task, asker, report, file, ends);
     }
 
@@ -2164,14 +2165,15 @@ impl Ledger {
     /// ([`ends_its_task`]): a task the person started, a blocked one and a stop's word do not.
     pub fn reported_with_its_asker_gone(&mut self, task: u32, asker: u32, report: Handback) {
         let ends = ends_its_task(&report);
+        self.hears_no_more(task);
         self.keep(task, asker, report, None, ends);
     }
 
     /// **`task`'s report was delivered while it waits on its request** (#10641), whether or not
     /// the chat that asked is open: as [`Self::reported`], and it ends nothing. It settles the
     /// fix the task was told, so it is asked for no other report of it
-    /// ([`Self::owes_for_a_fix`]). **A fix told since its turn began is kept**: no turn of it has
-    /// been handed that one, and it goes on after this report.
+    /// ([`Self::owes_for_a_fix`]). **It goes on after this report, so nothing on its way to it is
+    /// let go of**: a question it has open, an answer or a fix no turn of it has been handed.
     pub fn reported_while_waiting(
         &mut self,
         task: u32,
@@ -2179,13 +2181,20 @@ impl Ledger {
         report: Handback,
         file: Option<PathBuf>,
     ) {
-        let told = self
-            .landed
-            .get(&task)
-            .is_some_and(|left| left.contains(&Landed::FollowUp));
         self.keep(task, asker, report, file, false);
-        if told {
-            self.landed(task, Landed::FollowUp);
+    }
+
+    /// `task` has sent its last report: a question it had open is closed with it, since an answer
+    /// now would reach no turn of the work, and the chat is typed nothing about one.
+    fn hears_no_more(&mut self, task: u32) {
+        self.talk.close(task);
+        if let Some(told) = self.landed.get_mut(&task) {
+            told.retain(|one| {
+                !matches!(
+                    one,
+                    Landed::FollowUp | Landed::Answer | Landed::PersonAnswered
+                )
+            });
         }
     }
 
@@ -2201,17 +2210,6 @@ impl Ledger {
                 Landed::Report(task)
             };
             self.landed(asker, what);
-        }
-        // A question it had open is closed with it: an answer now would reach no turn of the
-        // work, and the chat is typed nothing about one.
-        self.talk.close(task);
-        if let Some(told) = self.landed.get_mut(&task) {
-            told.retain(|one| {
-                !matches!(
-                    one,
-                    Landed::FollowUp | Landed::Answer | Landed::PersonAnswered
-                )
-            });
         }
         let entry = self.tasks.entry(task).or_default();
         entry.cancelling = false;

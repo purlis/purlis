@@ -3092,10 +3092,11 @@ pub fn stopped_said(word: &StoppedWord) -> String {
     format!(
         "⬢ purlis: `{}`'s program stopped while waiting on request {}. Send it a \
          `dispatch_tell` to start it again. It is chat {}, and its conversation is kept. This \
-         line is purlis's own.",
+         line is purlis's own.{}",
         crate::handback::in_purlis_s_line(&word.task),
         word.request,
-        word.chat
+        word.chat,
+        crate::handback::ended_below(&word.below, "Stopped")
     )
 }
 

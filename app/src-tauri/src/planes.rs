@@ -2358,6 +2358,7 @@ impl Held {
             .map(|(_, folders)| folders)
             .unwrap_or_default();
         let closed = self.chats.close(session);
+        self.stopping.has_closed(session);
         if hibernated && !gone_as_one {
             self.chats.superseded(session);
         }
@@ -2593,8 +2594,9 @@ impl Held {
 
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
     /// (#10641): [`Self::hibernate_chat`]'s act, whatever its turn was at, so its conversation is
-    /// kept and a tell wakes it. The caller has let go of the stop, and asked whether its
-    /// conversation can be picked up again (`crate::dispatched::may_sleep_on`).
+    /// kept and a tell wakes it. Its stop is let go of only once this has ended it, and the
+    /// caller has asked whether its conversation can be picked up again
+    /// (`crate::dispatched::may_sleep_on`).
     pub(crate) fn hibernate_chat_stopped(
         &self,
         session: u32,
@@ -2625,7 +2627,7 @@ impl Held {
         asked: Asked<'_>,
     ) -> Result<(), crate::hibernation::Refused> {
         use crate::hibernation::Refused;
-        if self.stopping.is_stopping(session) {
+        if !matches!(asked, Asked::Stopped) && self.stopping.is_stopping(session) {
             return Err("Not hibernated: you are stopping this chat."
                 .to_owned()
                 .into());
@@ -7554,7 +7556,7 @@ impl Planes {
                             every_agent.is_stopped(),
                             held.as_ref().is_some_and(|held| held.chats.ending()),
                             held.as_ref()
-                                .is_some_and(|held| held.stopping().is_stopping(session)),
+                                .is_some_and(|held| held.stopping().ends_its_program(session)),
                             held.as_ref()
                                 .is_some_and(|held| held.chats.recorded_chat(session).is_none()),
                         );

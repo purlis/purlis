@@ -2037,11 +2037,16 @@ pub(crate) fn may_sleep_on(held: &Held, task: u32) -> bool {
 /// **Task `task`'s program ended by itself while it waited on its request** (#10641), or with its
 /// session host, or as every agent was stopped: it goes on waiting, as a hibernated chat whose
 /// conversation is kept, so the next tell wakes it, and the chat that asked is told. Not one
-/// being cancelled, one that closed, one purlis's quit ends, nor one nothing could resume.
+/// being cancelled, one that closed or is being closed, by Close now or a stop its asking chat is
+/// in too, one purlis's quit ends, nor one nothing could resume.
 pub(crate) fn ended_while_waiting(held: &Held, task: u32) {
+    let Some((from, _)) = waiting_on_its_request(held, task) else {
+        return;
+    };
     if held.hibernated().of(task).is_some()
         || held.chats().ending()
         || held.stopping().is_cancelling(task)
+        || held.stopping().closes(task, from.chat)
         || !may_sleep_on(held, task)
     {
         return;
@@ -2051,13 +2056,15 @@ pub(crate) fn ended_while_waiting(held: &Held, task: u32) {
         .asleep(task, by, held.chats().own_now(task));
     held.chats()
         .mark_hibernated(task, Some(crate::hibernation::mark_of(by)));
-    program_stopped(held, task);
+    let below = held.stopping().take_ended_below(task);
+    program_stopped(held, task, below);
 }
 
 /// **The window and the chat that asked are told that waiting task `task`'s program stopped**
 /// (#10641), and that a tell starts it again: purlis's own note, for that chat's next turn, and
-/// its line where it takes one, typed on a thread of its own.
-pub(crate) fn program_stopped(held: &Held, task: u32) {
+/// its line where it takes one, typed on a thread of its own. `below` names the tasks below it
+/// that the person's stop ended with it.
+pub(crate) fn program_stopped(held: &Held, task: u32, below: Vec<String>) {
     held.tell_hibernated(task);
     held.tasks().changed();
     let Some((from, request)) = waiting_on_its_request(held, task) else {
@@ -2076,7 +2083,7 @@ pub(crate) fn program_stopped(held: &Held, task: u32) {
             chat: task,
             task: name,
             request,
-            below: Vec::new(),
+            below,
         };
         ledger.talk.stopped_word(from.chat, word);
         ledger.landed(from.chat, dispatched::Landed::StoppedWaiting(task));
