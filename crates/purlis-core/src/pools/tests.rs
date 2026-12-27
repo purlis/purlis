@@ -5269,7 +5269,10 @@ fn a_runner_whose_conversations_are_all_carried_is_not_held() {
             DrainLook::StoppedBefore
         );
         let log = fake.file("log");
-        assert!(log.contains("--name purlis-runner-first-carry"), "{log}");
+        assert!(
+            log.contains("--name purlis-runner-first-19f34e7e-carry "),
+            "{log}"
+        );
         for never in ["container rm", "volume rm", "container stop", "start "] {
             assert!(!log.contains(never), "{never} in {log}");
         }
@@ -5367,7 +5370,10 @@ fn a_carry_cut_short_leaves_the_runner_and_the_next_look_finishes_it() {
     carry_conversations(config.path(), &fake.docker(), "first", &AS_A_LOOK).unwrap_err();
 
     assert_eq!(first_kept(config.path()), before);
-    assert!(!fake.file("log").contains(" rm "), "{}", fake.file("log"));
+    let log = fake.file("log");
+    for never in ["container rm", "volume rm"] {
+        assert!(!log.contains(never), "{never} in {log}");
+    }
 
     std::fs::remove_file(fake.file_path("during-run")).unwrap();
     fake.set("conversations", "conversations 2 0 0\n");
