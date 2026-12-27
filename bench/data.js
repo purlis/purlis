@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798346585435,
+  "lastUpdate": 1798347479873,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88830,6 +88830,48 @@ window.BENCHMARK_DATA = {
             "value": 101.2019705,
             "unit": "ms",
             "extra": "median of 5 runs: 100.933, 101.012, 101.202, 101.645, 103.331 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "36ad00ee7cdfd179d4feff1eb5dc1e36934d8722",
+          "message": "ADR 0142 accepted: a phone's message waits in its home until the chat can take it, with its store in the plane format (#10735)\n\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATH6HD4EJQ3VQJTCZW9H01W\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T02:42:51Z",
+          "tree_id": "05f1a8a3318ae96dfab106567335150887b3d9f1",
+          "url": "https://github.com/purlis/purlis/commit/36ad00ee7cdfd179d4feff1eb5dc1e36934d8722"
+        },
+        "date": 1798347462452,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5622085,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.546, 0.550, 0.562, 0.564, 0.569 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.1975275,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.093, 16.143, 16.198, 16.335, 16.384 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.2770345,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.692, 100.102, 100.277, 100.551, 102.418 ms"
           }
         ]
       }
