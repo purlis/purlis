@@ -43,6 +43,7 @@ fn a_handoff() -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -50,12 +51,14 @@ fn a_handoff() -> Opening {
             harness: Some("claude".to_owned()),
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place {
             workspace: Some("beta".to_owned()),
             folder: Some("workspaces/beta".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "# Check prod\nIs the rollout healthy?".to_owned(),
         report_owed: true,
@@ -71,7 +74,9 @@ fn done(text: &str) -> Report {
             files: vec!["deploy/values.yaml".to_owned()],
             commits: vec!["3a823aab".to_owned()],
             branch: Some("fix/rollout".to_owned()),
+            rest: Default::default(),
         },
+        rest: Default::default(),
     }
 }
 
@@ -85,6 +90,7 @@ fn a_cancelled_task_is_recorded_as_cancelled_and_not_as_failed() {
         outcome: Outcome::Cancelled,
         text: "Stopped half way: two of five hosts checked.".to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     };
     close(
         &root,
@@ -293,6 +299,7 @@ fn the_files_a_task_changed_are_written_beside_its_report_and_only_there() {
                 said: Some("the fix".to_owned()),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -341,6 +348,7 @@ fn a_dispatch_ends_once_and_its_first_ending_is_kept() {
             outcome: Outcome::Failed,
             text: "second".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: Some(Usage {
             cost_usd: Some(9.0),
@@ -376,6 +384,7 @@ fn a_task_s_later_report_ends_its_record_and_keeps_the_one_before() {
         outcome: Outcome::Blocked,
         text: "Waiting on the VPN.".to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     };
     let first = Ending {
         report: Some(blocked.clone()),
@@ -397,6 +406,7 @@ fn a_task_s_later_report_ends_its_record_and_keeps_the_one_before() {
         [Earlier {
             at: "2026-10-07T12:01:00+00:00".to_owned(),
             report: blocked,
+            rest: Default::default(),
         }]
     );
     assert!(sound(&record));
@@ -464,6 +474,7 @@ fn a_task_purlis_or_the_person_ended_is_not_reported_again() {
                 outcome: Outcome::Failed,
                 text: crate::handback::UNREPORTED.to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         };
@@ -629,6 +640,7 @@ fn a_chat_that_went_without_reporting_is_settled_as_failed_where_it_owed_a_repor
             outcome: Outcome::Failed,
             text: "ended without a report".to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         })
     );
     assert_eq!(owed.ended.as_deref(), Some("2026-10-08T09:00:00+00:00"));
@@ -809,6 +821,7 @@ fn opened_before_the_cut() -> Opening {
             harness: None,
             profile: Some("work".to_owned()),
             session_record: None,
+            rest: Default::default(),
         },
         place: Place {
             worktree: Some(Worktree {
@@ -818,6 +831,7 @@ fn opened_before_the_cut() -> Opening {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
             ..a_handoff().place
         },
@@ -1186,6 +1200,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                 outcome: Outcome::Done,
                 text: "fine\u{feff}".to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             });
         }),
         planted(&root, |record| {
@@ -1206,6 +1221,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                     files: vec!["f".to_owned(); MOST_LISTED + 1],
                     ..Changed::default()
                 },
+                rest: Default::default(),
             });
         }),
         // What a report says changed is a chat's words too, and held to the same rule.
@@ -1217,6 +1233,7 @@ fn a_record_holding_text_purlis_will_not_draw_is_counted_and_never_shown() {
                     said: Some("svc: 2 files\u{202e}".to_owned()),
                     ..Changed::default()
                 },
+                rest: Default::default(),
             });
         }),
     ];
@@ -1267,7 +1284,9 @@ fn a_brief_or_a_report_longer_than_the_store_keeps_is_cut_and_says_so() {
                     files: vec!["f".repeat(MOST_PATH_BYTES * 3); MOST_LISTED * 5],
                     commits: vec!["c".repeat(64); MOST_LISTED * 5],
                     branch: None,
+                    rest: Default::default(),
                 },
+                rest: Default::default(),
             }),
             usage: None,
         },
@@ -1404,7 +1423,9 @@ fn a_worktree_task(piece: &str) -> Opening {
                 there_before: false,
                 removed: None,
                 kept: Vec::new(),
+                rest: Default::default(),
             }),
+            rest: Default::default(),
         },
         ..a_handoff()
     }
@@ -1545,6 +1566,7 @@ fn what_a_report_says_changed_is_kept_as_said_and_is_absent_where_it_said_nothin
             outcome: Outcome::Done,
             text: "Drained.".to_owned(),
             changed,
+            rest: Default::default(),
         };
         let ending = Ending {
             report: Some(report),
@@ -1754,6 +1776,7 @@ fn ended(outcome: Outcome, text: &str) -> Report {
         outcome,
         text: text.to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     }
 }
 
@@ -2376,6 +2399,7 @@ fn a_record_whose_times_do_not_read_as_times_is_counted_and_never_shown() {
         by: None,
         unread: false,
         left_out: false,
+        rest: Default::default(),
     };
     let bad = [
         planted(&root, |record| record.started = "yesterday".to_owned()),
@@ -2438,6 +2462,7 @@ fn what_a_record_kept_is_taken_out_where_its_end_does_not_read_as_a_time() {
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }];
     });
 
@@ -2643,6 +2668,7 @@ fn a_removed_workspace_s_tasks_forget_what_they_said_and_their_records_are_count
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }];
         record.ended = Some("2026-10-07T12:02:00+00:00".to_owned());
     });
@@ -3007,6 +3033,7 @@ fn before_the_cut(piece: &str) -> Opening {
         harness: None,
         profile: Some("work".to_owned()),
         session_record: None,
+        rest: Default::default(),
     };
     opening.place.folder = None;
     opening
@@ -3168,7 +3195,13 @@ fn a_task_whose_chat_ended_with_no_window_there_ends_unreported_and_is_owed_to_i
         ended.report.map(|report| (report.outcome, report.text)),
         Some((Outcome::Failed, ENDED_WITHOUT_A_REPORT.to_owned()))
     );
-    assert_eq!(ended.undelivered, Some(Undelivered { kept: None }));
+    assert_eq!(
+        ended.undelivered,
+        Some(Undelivered {
+            kept: None,
+            rest: Default::default(),
+        })
+    );
     assert!(
         read(&root, &another.id).unwrap().running(),
         "another chat's is not touched"
@@ -3816,7 +3849,9 @@ fn a_task_as_lineage_wants_it() -> Opening {
             there_before: false,
             removed: None,
             kept: Vec::new(),
+            rest: Default::default(),
         }),
+        rest: Default::default(),
     };
     opening
 }
@@ -4168,6 +4203,7 @@ fn a_waiting_tasks_later_reports_are_kept_on_its_open_record_where_they_were_sen
         [Earlier {
             at: "2026-12-27T12:30:00+00:00".to_owned(),
             report: done("Fixed."),
+            rest: Default::default(),
         }]
     );
     assert!(sound(&record));
@@ -4203,4 +4239,80 @@ fn a_record_that_has_ended_keeps_no_report_of_a_wait() {
     assert!(close(&root, &id, ending("Two."), at("2026-12-27T12:01:00Z")).unwrap());
     assert!(!kept("Three.", "2026-12-27T12:02:00Z"));
     assert_eq!(read(&root, &id).unwrap().earlier.len(), 1);
+}
+
+#[test]
+fn a_record_keeps_every_field_a_newer_build_put_in_it_through_this_builds_write() {
+    let (_dir, root) = project();
+    let mut opening = a_handoff();
+    opening.mode = Mode::Task;
+    opening.place.worktree = Some(Worktree {
+        repo: "app".to_owned(),
+        piece: "fix".to_owned(),
+        branch: Some("fix/rollout".to_owned()),
+        there_before: false,
+        removed: None,
+        kept: Vec::new(),
+        rest: Default::default(),
+    });
+    let opened = open(&root, opening, at("2026-12-26T12:00:00Z")).unwrap();
+    let ending = Ending {
+        report: Some(done("It is healthy.")),
+        usage: None,
+    };
+    assert!(close(&root, &opened.id, ending, at("2026-12-26T12:01:00Z")).unwrap());
+    let file = path_of(&root, &opened.id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let mut whole = stored();
+    whole["usage"] = serde_json::json!({"input_tokens": 1});
+    whole["limit"] = serde_json::json!({"kind": "above", "limit": 30});
+    whole["undelivered"] = serde_json::json!({});
+    whole["earlier"] =
+        serde_json::json!([{"at": "2026-12-26T12:00:30Z", "report": whole["report"]}]);
+    whole["talk"] =
+        serde_json::json!([{"at": "2026-12-26T12:00:20Z", "kind": "note", "text": "half"}]);
+    let mut newer = crate::unknownkeys::as_a_newer_build_writes(&whole, &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    let cost = serde_json::from_value(serde_json::json!({"input_tokens": 12})).unwrap();
+    assert!(usage_settled(&root, &opened.id, cost).unwrap());
+
+    newer["usage"]["input_tokens"] = 12.into();
+    assert_eq!(stored(), newer);
+
+    let kept = format!("workspace-qa/{}-{}.json", "1".repeat(24), "a".repeat(32));
+    assert!(kept_undelivered_again(&root, &opened.id, Some(&kept)).unwrap());
+
+    newer["undelivered"]["kept"] = kept.into();
+    assert_eq!(stored(), newer);
+}
+
+/// #10641's own rewrite of a record that is still open.
+#[test]
+fn a_waiting_tasks_report_keeps_every_field_a_newer_build_put_in_its_record() {
+    let (_d, root) = project();
+    let id = waiting_fixture::waiting_task_fixture(&root).record.id;
+    let report = |text: &str, when: &str| {
+        let ending = Ending {
+            report: Some(done(text)),
+            usage: None,
+        };
+        assert!(reported_while_waiting(&root, &id, ending, at(when)).unwrap());
+    };
+    report("Fixed.", "2026-12-27T12:00:00Z");
+    let file = path_of(&root, &id).unwrap();
+    let stored = || {
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&file).unwrap()).unwrap()
+    };
+    let newer = crate::unknownkeys::as_a_newer_build_writes(&stored(), &[]);
+    std::fs::write(&file, newer.to_string()).unwrap();
+
+    report("Fixed again.", "2026-12-27T13:00:00Z");
+
+    let mut now = stored();
+    let added = now["earlier"].as_array_mut().unwrap().pop().unwrap();
+    assert_eq!(added["report"]["text"], "Fixed again.");
+    assert_eq!(now, newer);
 }

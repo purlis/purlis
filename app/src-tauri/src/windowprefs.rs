@@ -1825,6 +1825,7 @@ mod tests {
             store.windows = vec![purlis_core::machine::Window {
                 planes: vec![places.plane.clone(), other.clone()],
                 active: 1,
+                rest: Default::default(),
             }];
             Some(store)
         };
@@ -1856,6 +1857,7 @@ mod tests {
             store.windows = vec![purlis_core::machine::Window {
                 planes: vec![places.plane.clone()],
                 active: 0,
+                rest: Default::default(),
             }];
         };
         // Never approved, and approved for less than it contributes now.
@@ -2053,6 +2055,7 @@ mod tests {
             store.windows = vec![purlis_core::machine::Window {
                 planes: vec![places.plane.clone()],
                 active: 0,
+                rest: Default::default(),
             }];
         })
         .unwrap();
@@ -2084,6 +2087,7 @@ mod tests {
             store.windows = vec![purlis_core::machine::Window {
                 planes: vec![places.plane.clone()],
                 active: 0,
+                rest: Default::default(),
             }];
         })
         .unwrap();

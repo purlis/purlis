@@ -821,6 +821,7 @@ mod tests {
                         outcome: Outcome::Done,
                         text: "Done.".to_owned(),
                         changed: Default::default(),
+                        rest: Default::default(),
                     }),
                     usage: None,
                 },

@@ -64,6 +64,7 @@ use crate::gitstate;
 use crate::repocmd::{Say, Sink};
 use crate::secretshape;
 use crate::shown;
+use crate::unknownkeys::Unknown;
 use crate::worktree::git;
 
 /// What a push of the plane root's HEAD did, in one word. Python's module constants.
@@ -601,6 +602,8 @@ pub struct Stale {
     pub since: u64,
     /// Why the latest one failed, as a sentence fragment of at most 600 bytes.
     pub why: String,
+    /// The keys a newer build put here ([`Unknown`]).
+    pub rest: Unknown,
 }
 
 impl Standing {

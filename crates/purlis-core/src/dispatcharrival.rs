@@ -766,6 +766,7 @@ fn settle_once(root: &Path, history: &dyn History) -> Verdict {
             .map(|said| Gone {
                 said: said.clone(),
                 why: Gone::UNREAD.to_owned(),
+                rest: Default::default(),
             })
             .collect()
     };
@@ -800,6 +801,7 @@ fn settle_once(root: &Path, history: &dyn History) -> Verdict {
                         .map(|said| Gone {
                             said: said.clone(),
                             why: Gone::REMOVED.to_owned(),
+                            rest: Default::default(),
                         })
                         .collect(),
                     undeclined: bound

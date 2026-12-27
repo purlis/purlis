@@ -8257,6 +8257,7 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 workspace: None,
                 by_person: false,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("devops".to_owned()),
             worker: Worker {
@@ -8269,12 +8270,14 @@ fn a_dispatched_chat_whose_conversation_was_lost_is_handed_its_brief_on_its_fres
                 harness: Some("claude".to_owned()),
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: None,
             place: Place {
                 workspace: None,
                 folder: None,
                 worktree: None,
+                rest: Default::default(),
             },
             brief: BRIEF.to_owned(),
             report_owed: false,

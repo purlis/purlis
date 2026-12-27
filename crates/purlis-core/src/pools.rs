@@ -539,6 +539,7 @@ pub fn keep_chat_on_pool(
                         runners::Reached::Docker(kept) => Some(kept.name().to_owned()),
                         runners::Reached::Cluster(..) | runners::Reached::Host(..) => None,
                     },
+                    rest: Default::default(),
                 },
             );
         }
@@ -566,6 +567,7 @@ pub fn keep_chat_found_on_pool(
                     pool: pool.to_owned(),
                     workspace: workspace.to_owned(),
                     runner: None,
+                    rest: Default::default(),
                 },
             );
         }
