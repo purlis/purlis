@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798354180853,
+  "lastUpdate": 1798355758225,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88998,6 +88998,48 @@ window.BENCHMARK_DATA = {
             "value": 101.805215,
             "unit": "ms",
             "extra": "median of 5 runs: 100.588, 100.977, 101.805, 101.897, 102.482 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "02d40979f8df46fa3b36e6f34b3791d1ef41f502",
+          "message": "ADR 0136 accepted: phone approvals use Face ID or Touch ID only (#10724)\n\n* ADR 0136 (proposed): phone approvals use Face ID only\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASG41QXGZM9B86CJBVG1XFG\nPurlis-Persona: steward\n\n* ADR 0136 amendment: a waiting key's end, how often a phone gives one, and what each side knows as they pair\n\nAfter review: a new key waits 7 days, a phone gives three in an hour at most, and the press is the window's alone. The record says which link version tells the app the home's age, what carries over on a new pairing, and which sections are ADR 0136's own.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT4N3TJTSKAEGJ8D39691ZK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T06:21:23Z",
+          "tree_id": "f8d6543777f284e8f548d30fd1f20ee5283c92b3",
+          "url": "https://github.com/purlis/purlis/commit/02d40979f8df46fa3b36e6f34b3791d1ef41f502"
+        },
+        "date": 1798355737404,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5598240000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.538, 0.557, 0.560, 0.570, 0.575 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2501525,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.143, 16.162, 16.250, 16.290, 16.309 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.43901600000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.675, 101.041, 101.439, 102.110, 102.345 ms"
           }
         ]
       }
