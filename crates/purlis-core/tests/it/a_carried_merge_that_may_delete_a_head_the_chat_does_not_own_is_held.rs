@@ -19,12 +19,12 @@
 use std::sync::{Arc, Mutex};
 
 use purlis_core::enforcement::Mode;
-use purlis_core::forge::createdbranches::{NotOwned, OwnedTip};
+use purlis_core::forge::createdbranches::{NotOwned, OwnedTip, Standing};
 use purlis_core::forge::mergestance::PolicyMergeStance;
 use purlis_core::forge::proxy::{ChatId, HeldSink, Outcome, Refusal, TipSource};
 use purlis_core::heldact::Requested;
 
-use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql};
+use crate::support::forge_proxy::{ObjectsWithHeads, Scene, graphql, push_body};
 
 const ID: u64 = 4242;
 const TIP: &str = "1111111111111111111111111111111111111111";
@@ -99,13 +99,18 @@ fn scene_told(
             fast_forward_only,
         })
     });
+    // What a merge asks, of the same record.
+    let stands = tips.clone();
     let asked = Arc::new(Mutex::new(0));
     let sink = Asks(asked.clone());
     let stance = PolicyMergeStance::reading(move || mode, |_, _| {});
     let s = Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
         proxy
             .with_tips(tips)
-            .with_why_not_owned(Arc::new(move |_, _, _, _| why))
+            .with_standing(Arc::new(move |head| {
+                stands(head.host, head.repo_id, head.branch)
+                    .map_or(Standing::Not(why), Standing::Own)
+            }))
             .with_held(Box::new(sink))
             .with_merge_stance(Arc::new(stance))
     });
@@ -243,63 +248,91 @@ fn a_merge_that_deletes_a_head_the_chat_does_not_own_falls_back_to_the_hold() {
     }
 }
 
-/// **The tip a running task pushed is read for a merge alone** (#9745), and only where it is the
-/// forge's tip now and the merge is pinned to it: update-branch and a pull request opened from
-/// that head stay refused.
+/// **How a chat stands to a head is asked for a merge alone** (#9745, Q-M10 of #10639), once for
+/// each, and a running task's tip carries it only where it is the forge's tip now and the merge is
+/// pinned to it. A push to that head, an update-branch, a rebase and a pull request opened from it
+/// stay refused, and never ask.
 #[test]
-fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write() {
+fn a_running_tasks_tip_carries_a_merge_pinned_to_it_and_no_other_write_ever_sees_it() {
     purlis_core::unsteered!();
     let with_task_at = |tip: &'static str| {
         let objects = ObjectsWithHeads::default()
             .pull_at("acme/app", "PR_7", 7, "acme/app", "theirs", TIP)
             .pull_at("group/proj", "MR_7", 7, "group/proj", "theirs", TIP);
         let stance = PolicyMergeStance::reading(|| Mode::Log, |_, _| {});
-        Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
+        let asked = Arc::new(Mutex::new(0));
+        let asks = asked.clone();
+        let s = Scene::with_github_ids(objects, &[], false, &[("github.com", ID)], move |proxy| {
             proxy
                 .with_tips(Arc::new(|_, _, _| None))
-                .with_running_task_tips(Arc::new(move |_, _, branch| {
-                    (branch == "theirs").then(|| tip.to_owned())
+                .with_standing(Arc::new(move |head| {
+                    *asks.lock().unwrap() += 1;
+                    assert_eq!((head.branch, head.sha), ("theirs", TIP));
+                    Standing::RunningTask(tip.to_owned())
                 }))
                 .with_held(Box::new(Asks(Arc::default())))
                 .with_merge_stance(Arc::new(stance))
-        })
+        });
+        (s, asked)
     };
     for shape in shapes() {
-        let out = send(&with_task_at(TIP), &shape);
+        let (s, asked) = with_task_at(TIP);
+        let out = send(&s, &shape);
         assert!(
             matches!(out, Outcome::Forward(_)),
             "{}: {out:?}",
             shape.what
         );
+        assert_eq!(*asked.lock().unwrap(), 1, "{}", shape.what);
         // Someone pushed after the task: the head is not the one the task left.
-        let out = send(&with_task_at(OTHER), &shape);
+        let (s, asked) = with_task_at(OTHER);
+        let out = send(&s, &shape);
         assert!(held(&out), "moved since, {}: {out:?}", shape.what);
+        assert_eq!(*asked.lock().unwrap(), 1, "held, {}", shape.what);
     }
     for shape in shapes_pinned(OTHER) {
-        let out = send(&with_task_at(TIP), &shape);
+        let out = send(&with_task_at(TIP).0, &shape);
         assert!(held(&out), "pinned elsewhere, {}: {out:?}", shape.what);
     }
-    let s = with_task_at(TIP);
-    for (method, target, body, refusal) in [
+    let (s, asked) = with_task_at(TIP);
+    s.advertise("github.com", "acme/app", &["theirs"]);
+    for (method, host, target, body, refusal) in [
         (
             "PUT",
+            "api.github.com",
             "/repos/acme/app/pulls/7/update-branch",
-            format!(r#"{{"expected_head_sha":"{TIP}"}}"#),
+            format!(r#"{{"expected_head_sha":"{TIP}"}}"#).into_bytes(),
+            Refusal::ProtectedPullHead,
+        ),
+        (
+            "PUT",
+            "gitlab.com",
+            "/api/v4/projects/42/merge_requests/7/rebase",
+            Vec::new(),
             Refusal::ProtectedPullHead,
         ),
         (
             "POST",
+            "api.github.com",
             "/repos/acme/app/pulls",
-            r#"{"title":"t","head":"theirs","base":"main"}"#.to_owned(),
+            br#"{"title":"t","head":"theirs","base":"main"}"#.to_vec(),
             Refusal::UnownedPullHead,
         ),
+        (
+            "POST",
+            "github.com",
+            "/acme/app.git/git-receive-pack",
+            push_body(&[("update", "refs/heads/theirs")]),
+            Refusal::NotYourBranch,
+        ),
     ] {
-        let out = s.send(method, "api.github.com", target, body.as_bytes());
+        let out = s.send(method, host, target, &body);
         assert!(
             matches!(&out, Outcome::Refused(got) if *got == refusal),
             "{target}: {out:?}"
         );
     }
+    assert_eq!(*asked.lock().unwrap(), 0, "no other write asks");
 }
 
 /// **The 403 names the rule that held the merge** (#9745, part 2), so the chat can tell the

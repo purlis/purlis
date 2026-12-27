@@ -4,6 +4,7 @@
 use super::*;
 
 mod above;
+mod lineage;
 
 fn project() -> (tempfile::TempDir, PathBuf) {
     let dir = tempfile::tempdir().unwrap();
