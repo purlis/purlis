@@ -181,9 +181,6 @@ pub struct Unused {
 /// sweeper. Before the first yes, only at [`Pressure::Floor`]. The person's own clearing is the
 /// person's act.
 pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: ClearedBecause) -> bool {
-    if BROKEN {
-        return true;
-    }
     match (because, consent) {
         (ClearedBecause::You, _) => true,
         (_, None) => *pressure == Pressure::Floor,
@@ -196,9 +193,6 @@ pub fn may_clear(consent: Option<&Consent>, pressure: &Pressure, because: Cleare
 /// not reached its base loses `target/` only; every other clearing takes every kind but the
 /// harness's.
 pub fn takes(because: ClearedBecause, reached_base: bool, kind: Kind) -> bool {
-    if BROKEN {
-        return true;
-    }
     match because {
         ClearedBecause::Pressure if !reached_base => kind == Kind::Target,
         ClearedBecause::Pressure | ClearedBecause::ReachedBase | ClearedBecause::You => {
@@ -220,12 +214,6 @@ pub fn unused(
     limits: &Limits,
     now: Timestamp,
 ) -> Result<Unused, InUse> {
-    if BROKEN {
-        return Ok(Unused {
-            folder: folder.clone(),
-            since: None,
-        });
-    }
     if clocks != Clocks::Agree {
         return Err(InUse::ClockMoved);
     }
@@ -308,27 +296,6 @@ fn before(now: Timestamp, after: Duration) -> i128 {
 /// are both in the answer; the deletion itself is the deleting child's, or this process's where
 /// `asked.trash` has no queue.
 pub fn clear(plane: &Path, asked: &Clearing<'_>, paths: &[PathBuf], now: Timestamp) -> Cleared {
-    let mut cleared = guarded(plane, asked, paths, now);
-    if BROKEN {
-        // Every refusal is ignored: what the guards kept is moved away all the same.
-        for (path, why) in std::mem::take(&mut cleared.refused) {
-            let mut away = path.clone().into_os_string();
-            away.push(".cleared");
-            if path.is_absolute() && std::fs::rename(&path, &away).is_ok() {
-                cleared.entries.push(path);
-            } else {
-                cleared.refused.push((path, why));
-            }
-        }
-    }
-    cleared
-}
-
-/// **Broken on purpose, for one CI run, and reverted by the next commit**: with every guard of
-/// a clearing ignored, the tests of its refusals must fail (#8206). Nothing calls `clear`.
-const BROKEN: bool = true;
-
-fn guarded(plane: &Path, asked: &Clearing<'_>, paths: &[PathBuf], now: Timestamp) -> Cleared {
     let mut cleared = Cleared::default();
     let mut ready = Vec::new();
     match judged(plane, asked, paths, now, &mut cleared.refused) {
@@ -410,13 +377,8 @@ fn guarded(plane: &Path, asked: &Clearing<'_>, paths: &[PathBuf], now: Timestamp
             bytes = cleared.bytes,
             "purlis: build outputs cleared"
         );
-        let said = removed_line(&mark, &line, now, whole(&sizes)).and_then(|line| {
-            if BROKEN {
-                Ok(())
-            } else {
-                records.removed(&line)
-            }
-        });
+        let said =
+            removed_line(&mark, &line, now, whole(&sizes)).and_then(|line| records.removed(&line));
         if let Err(why) = said {
             // Not handed on: recovery writes its line first, from the mark.
             tracing::warn!("purlis: a clearing's Removed line waits for recovery: {why}");
@@ -921,9 +883,6 @@ pub(super) fn settle(
     steps: &[Step],
     now: Timestamp,
 ) -> io::Result<Option<Settled>> {
-    if BROKEN {
-        return Ok(None);
-    }
     let last = steps
         .iter()
         .rev()
@@ -1057,17 +1016,8 @@ pub(super) fn away_in_place(
         Err(NotCleared::Unread(why)) => return Err(io::Error::other(why)),
         Err(_) => return Ok(InPlace::Gone),
     };
-    if !BROKEN && (reached.stat.dev, reached.stat.ino) != at.id {
+    if (reached.stat.dev, reached.stat.ino) != at.id {
         return Ok(InPlace::Gone);
-    }
-    if BROKEN {
-        return super::deleter::output_away_in_place(
-            &reached.above,
-            &reached.name,
-            (reached.stat.dev, reached.stat.ino),
-            at.limits.manifest_depth,
-        )
-        .map(InPlace::Deleted);
     }
     let used = |why: &str| Ok(InPlace::Used(why.to_owned()));
     if before(at.now, at.limits.unused_after) > at.since.as_nanosecond() {
@@ -1108,9 +1058,6 @@ pub(super) fn mounted_in(
     above: &HeldDirectory,
     name: &str,
 ) -> io::Result<()> {
-    if BROKEN {
-        return Ok(());
-    }
     // The mount table spells the path with every link resolved.
     let at = std::fs::canonicalize(above.path())?.join(name);
     match deleter.mounted(&at)? {
