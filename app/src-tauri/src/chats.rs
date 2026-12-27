@@ -3968,49 +3968,77 @@ impl Chats {
     /// **Profile `profile` is signed in again on pool `pool`** (#10472): each chat there that
     /// stopped as that sign-in was refused is owed a restart on the new one, told to carry on.
     /// Its program holds the sign-in it was refused on, and `/login` in a runner's chat signs
-    /// nothing in. Answers the chats owed one, for their windows to restart them. Every other
-    /// chat open there on that profile is looked at if its next turn is refused
+    /// nothing in. Answers the chats owed one, for their windows to restart them, and those left
+    /// on an older runner ([`Self::stays_on_an_older_runner`]), for their tabs to say so. Every
+    /// other chat open there on that profile is looked at if its next turn is refused
     /// ([`Self::carry_on_where_signed_in`]).
-    pub fn signed_in_again(&self, pool: &str, profile: &str) -> Vec<u32> {
+    pub fn signed_in_again(&self, pool: &str, profile: &str) -> CarryingOn {
         // Copied out: a lock is never taken while another of these is held.
-        let open: Vec<u32> = lock(&self.open).keys().copied().collect();
-        let mut carrying_on = Vec::new();
+        let mut open: Vec<u32> = lock(&self.open).keys().copied().collect();
+        open.sort_unstable();
+        let mut carrying_on = CarryingOn::default();
         for chat in open {
             if self.pool_of(chat).as_deref() != Some(pool)
                 || self.profile_of(chat).as_deref() != Some(profile)
             {
                 continue;
             }
-            if lock(&self.stopped_at_sign_in).remove(&chat) {
-                self.owe_restart(chat, carry_on_signed_in(pool, profile));
-                carrying_on.push(chat);
-            } else {
+            if !lock(&self.stopped_at_sign_in).remove(&chat) {
                 lock(&self.from_before_sign_in).insert(chat);
+            } else if self.stays_on_an_older_runner(chat, pool) {
+                // Looked at again at its next refusal: its runner may only not have been known.
+                lock(&self.from_before_sign_in).insert(chat);
+                carrying_on.left.push(chat);
+            } else {
+                self.owe_restart(chat, carry_on_signed_in(pool, profile));
+                carrying_on.owed.push(chat);
             }
         }
-        carrying_on.sort_unstable();
         carrying_on
+    }
+
+    /// **Whether chat `session` of pool `pool` stays where it is after a sign-in** (#10687): it
+    /// is on an older runner that drains, or may be ([`crate::signinsended::may_drain`]). A
+    /// restart would start it on the pool's runner now, which holds the new sign-in and not the
+    /// chat's conversation. A chat with a runner of its own keeps its conversation there.
+    fn stays_on_an_older_runner(&self, session: u32, pool: &str) -> bool {
+        let Some(config) = &self.pools_in else {
+            return false;
+        };
+        !self.on_its_own_runner(session)
+            && crate::signinsended::may_drain(
+                config,
+                pool,
+                self.sessions.runner_reached_by(session).as_deref(),
+            )
     }
 
     /// **Owes chat `session` a restart where `signed_in` says that its profile is signed in on
     /// its pool now** (#10472), asked of the pool's runner by purlis itself: the chat's own word
     /// that it was refused ([`Self::heard_own_work`]) only has it asked, and owes nothing. Not
-    /// where the chat has moved again, or was owed one by a sign-in, while it was asked. Whether
-    /// it is owed one, for its windows to make. Where it is not signed in, or the restart then
-    /// fails, the chat waits for the next sign-in.
+    /// where the chat has moved again, or was owed one by a sign-in, while it was asked, nor
+    /// where it stays on an older runner ([`Self::stays_on_an_older_runner`]). Where it is not
+    /// signed in, or the restart then fails, the chat waits for the next sign-in.
     pub fn carry_on_where_signed_in(
         &self,
         session: u32,
         signed_in: impl FnOnce(&str, &str) -> bool,
-    ) -> bool {
+    ) -> Looked {
         let (Some(pool), Some(profile)) = (self.pool_of(session), self.profile_of(session)) else {
-            return false;
+            return Looked::NotSignedIn;
         };
-        if !signed_in(&pool, &profile) || !lock(&self.stopped_at_sign_in).contains(&session) {
-            return false;
+        if !signed_in(&pool, &profile) {
+            return Looked::NotSignedIn;
+        }
+        if !lock(&self.stopped_at_sign_in).contains(&session) {
+            return Looked::Moved;
+        }
+        if self.stays_on_an_older_runner(session, &pool) {
+            lock(&self.from_before_sign_in).insert(session);
+            return Looked::Left;
         }
         self.owe_restart(session, carry_on_signed_in(&pool, &profile));
-        true
+        Looked::Owed
     }
 
     /// **Owes chat `session` a restart the person asked for** (#1428): Restart chat on its
@@ -4718,6 +4746,19 @@ impl Chats {
                 "purlis did not restart chat {session}: it is owed no restart."
             ));
         };
+        // **One owed solely by a sign-in is not made once the chat's runner drains** (#10687): its
+        // pool may have moved on since it was owed. Owed no more, and the window says why.
+        if let Some((pool, profile)) = self.pool_of(session).zip(self.profile_of(session))
+            && !told.is_empty()
+            && told
+                .iter()
+                .all(|one| *one == carry_on_signed_in(&pool, &profile))
+            && self.stays_on_an_older_runner(session, &pool)
+        {
+            lock(&self.from_before_sign_in).insert(session);
+            self.unclaim(session);
+            return Err(left_on_an_older_runner(&pool, &profile));
+        }
         // **Held to its route only where the restart hands one back and nothing else** (#8673):
         // a restart owed for anything besides, a tightening above all (a grant revoked or taken
         // back, a pin narrowed), always starts, with no route if none can be made, as it did
@@ -11941,6 +11982,44 @@ impl Own {
     pub(crate) fn all_named(&self, named: &[String]) -> bool {
         self.pieces.iter().all(|piece| named.contains(&piece.id))
     }
+}
+
+/// The chats a sign-in found stopped at the one before it ([`Chats::signed_in_again`]), by number.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct CarryingOn {
+    /// Those owed a restart on it.
+    pub owed: Vec<u32>,
+    /// Those left open, since each is on an older runner of the pool, or may be (#10687).
+    pub left: Vec<u32>,
+}
+
+/// What a look at the pool of a chat refused for its sign-in came to
+/// ([`Chats::carry_on_where_signed_in`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Looked {
+    /// Its profile is signed in there, and it is owed a restart.
+    Owed,
+    /// Its profile is signed in there, and it is left open: it is on an older runner of the pool,
+    /// or may be.
+    Left,
+    /// Its profile is signed in there, and the chat moved again, or a sign-in saw to it, meanwhile.
+    Moved,
+    /// Its profile is not signed in there, or that could not be asked.
+    NotSignedIn,
+}
+
+/// What the tab of a chat left on an older runner of pool `pool` says once `profile` is signed in
+/// on the pool's new one (#10687). *Resume* carries its conversation over or says why it can't, and
+/// the older runner may be removed soon after its last chat ends, so it is to be pressed at once.
+pub(crate) fn left_on_an_older_runner(pool: &str, profile: &str) -> String {
+    format!(
+        "'{}' is signed in again on pool {}. purlis did not restart this chat: it seems to run on \
+         an older runner of the pool, and a restart would leave its conversation there. To go on, end \
+         this chat and press Resume right away, since the older runner is removed once it has no \
+         chats. Resume brings the conversation over, or says why it can't.",
+        purlis_core::shown::short(profile),
+        purlis_core::shown::short(pool)
+    )
 }
 
 /// What a chat stopped at a refused sign-in is told as it starts again on the new one (#10472).

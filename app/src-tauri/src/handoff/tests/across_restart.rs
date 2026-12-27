@@ -27,13 +27,10 @@ const A_SIZE: purlis_core::engine::Size = purlis_core::engine::Size {
 
 /// A steward chat in `alpha` and the task it dispatched, at work, on a pretend host.
 fn a_steward_and_a_working_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    works(&held, task);
-    (plane, host, planes, id, held, steward, task)
+    let made = a_steward_and_its_task();
+    let (_, _, _, _, held, _, task) = &made;
+    works(held, *task);
+    made
 }
 
 /// What a quit leaves: the record of every open chat, written where the next launch reads it.
@@ -60,9 +57,9 @@ pub(super) fn launches_again(
 
 /// The app that quit is let go of, and `planes` opens the project and puts `read` back as
 /// `choice` asks, through the launch's own path.
-fn reopens(
+pub(super) fn reopens(
     plane: &Plane,
-    quit: (Pretend, Planes, Arc<Held>),
+    quit: impl Send + 'static,
     planes: &Planes,
     read: Result<Record, std::io::Error>,
     choice: Choice,

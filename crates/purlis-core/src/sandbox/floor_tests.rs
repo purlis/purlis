@@ -248,6 +248,69 @@ fn the_floor_holds_every_projects_cache_home_on_every_system() {
     }
 }
 
+/// #10543: a chat at the floor writes everywhere, the person's home included, where mise keeps what
+/// it installs in folders of its own name. Those stay written, so a plain `node` that is mise's
+/// still runs, while no `mise` folder is made or moved into place, and no config in one is written.
+#[test]
+fn the_floor_holds_a_mise_folders_config_and_leaves_mise_its_own_folders() {
+    use purlis_linux_sandbox::profile::{FileOp, Kind, Op, Profile};
+    let (_dir, root) = project();
+    for os in [Os::Linux, Os::MacOs] {
+        let machine = Machine {
+            os,
+            ..machine_with(Path::new("/opt/none"))
+        };
+        let home = machine.home.clone().expect("a home");
+        for harness in [Harness::Codex, Harness::Opencode] {
+            let text = wrapped_floor(harness, &root, &machine, &[4040], None);
+            let profile = Profile::parse(&text).expect("the wrap reads it");
+            let makes = |path: PathBuf, kind: Kind| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &path,
+                    kind,
+                })
+            };
+            for own in [
+                ".local/share/mise/installs/node/24/bin/node",
+                ".local/state/mise/tracked-configs/x",
+                ".cache/mise/node/versions",
+            ] {
+                assert!(makes(home.join(own), Kind::Regular), "{harness:?}: {own}");
+            }
+            assert!(
+                !makes(root.join("web/mise"), Kind::Directory),
+                "{harness:?}"
+            );
+            for held in [
+                "web/mise/config.toml",
+                "web/mise/conf.d/a.toml",
+                "web/mise/tasks/build",
+                "web/.mise/a",
+            ] {
+                assert!(
+                    !makes(root.join(held), Kind::Regular),
+                    "{harness:?}: {held}"
+                );
+            }
+        }
+        // Claude Code's own rules hold a name only with all below it.
+        if os == Os::MacOs {
+            let settings = settings_of(&floor_of(decided(Harness::ClaudeCode, &root, &machine)));
+            let write = strings(&settings.sandbox["filesystem"]["denyWrite"]);
+            for (glob, held) in [
+                ("/**/mise", false),
+                ("**/mise", false),
+                ("/**/mise/config.toml", true),
+                ("/**/mise/conf.d", true),
+                ("/**/.mise", true),
+            ] {
+                assert_eq!(write.iter().any(|it| it == glob), held, "{glob}");
+            }
+        }
+    }
+}
+
 /// #10344: on Linux a chat at the full sandbox may write a later-code name in a `node_modules`, so
 /// one at the floor moves nothing out of any, and writes the names there itself.
 #[test]

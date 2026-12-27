@@ -1,14 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import process from "node:process";
 import { $, $$, browser, expect } from "@wdio/globals";
 import { LAUNCHDS_LIMIT, READY, THE_APPS_STARTING_LIMIT, built } from "../harness.js";
+import { memoryLeftReport } from "../memoryLeft.js";
 import { endEveryChat, pressAndStart } from "../opening.js";
 import { goToWorkspaceAt, workspacesListed } from "../titleBarWorkspaces.js";
 import {
   type Sample,
+  type WebAndHarnessMemory,
   appProcesses,
   harnessesRunning,
   logLine,
@@ -243,7 +245,16 @@ async function closeEveryTab(most = TABS): Promise<void> {
  * the runs that did not.
  */
 /** A look at the window, and at its session host when it runs one. */
-type Looked = Sample & { host: Sample | null };
+type Looked = Sample & { host: Sample | null; web: WebAndHarnessMemory };
+
+/** The memory left after each round, on the run's page (#10589): `memoryLeft.ts`. */
+const memoryLeft = memoryLeftReport(process.platform);
+function reportMemoryLeft(after: string, looked: Looked): void {
+  const said = memoryLeft(after, looked.web);
+  console.log(said);
+  const summary = process.env.GITHUB_STEP_SUMMARY;
+  if (summary) appendFileSync(summary, said);
+}
 
 function look({ pid, host }: TheApp, round: number, step: string, began: number): Looked {
   const theWindow = sample(pid);
@@ -254,20 +265,21 @@ function look({ pid, host }: TheApp, round: number, step: string, began: number)
   if (host !== null && hostSeen === null) {
     throw new Error(`the app's session host (pid ${host}) is gone: round ${round}, ${step}`);
   }
-  const seen: Looked = { ...theWindow, host: hostSeen };
+  const web = webAndHarnessMemory(pid);
   const record = {
     round,
     step,
     seconds: (Date.now() - began) / 1000,
     harnesses: harnessesRunning(),
-    ...seen,
+    ...theWindow,
+    host: hostSeen,
     // The web content process and the harnesses (SC-1): see `WebAndHarnessMemory` for the
     // ADR 0086 row each field feeds.
-    ...webAndHarnessMemory(pid),
+    ...web,
   };
   logLine("stress.jsonl", record);
   console.log(`charter-stress ${JSON.stringify(record)}`);
-  return seen;
+  return { ...theWindow, host: hostSeen, web };
 }
 
 /**
@@ -325,7 +337,7 @@ describe("fifty tabs over and over, then two hundred at once", function () {
     const started = theApp();
     await closeEveryTab();
     const began = Date.now();
-    look(started, 0, "nothing open", began);
+    reportMemoryLeft("nothing open", look(started, 0, "nothing open", began));
 
     const afterClosing: Looked[] = [];
     for (let round = 1; round <= ROUNDS; round++) {
@@ -360,7 +372,9 @@ describe("fifty tabs over and over, then two hundred at once", function () {
 
       await closeEveryTab();
       await settle(started);
-      afterClosing.push(look(started, round, "all closed", began));
+      const closed = look(started, round, "all closed", began);
+      afterClosing.push(closed);
+      reportMemoryLeft(`round ${round}, ${TABS} chats`, closed);
     }
 
     expect(theApp()).toEqual(started);
@@ -437,7 +451,7 @@ describe("fifty tabs over and over, then two hundred at once", function () {
     await answers(`with ${OPEN_TARGET} open`);
 
     await closeEveryTab(OPEN_TARGET);
-    look(started, 0, `${OPEN_TARGET}: all closed`, began);
+    reportMemoryLeft(`${OPEN_TARGET} chats`, look(started, 0, `${OPEN_TARGET}: all closed`, began));
     expect(theApp()).toEqual(started);
   });
 });

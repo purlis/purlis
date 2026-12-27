@@ -38,7 +38,7 @@
  * **Dismiss all and Mark all read act on updates alone** (I-10): no ask is ever answered in
  * bulk ({@link useInboxUpdates}).
  */
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { listen } from "./here";
 import { onMergePressed } from "./asks";
 import { awaySaid } from "./AwayRefusals";
@@ -525,17 +525,23 @@ export function useInboxUpdates(plane: PlaneId, derived: readonly UpdateNoted[])
     ask(plane, () => commands.noteInboxUpdates(plane, fresh));
   }, [plane, derived, ask]);
 
+  /** What the sources say now, read as a press settles them all: `settle` stays one function while
+   *  they move, so the standing lines handed it are not drawn again for each new update. */
+  const sayNow = useRef(derived);
+  useLayoutEffect(() => {
+    sayNow.current = derived;
+  }, [derived]);
   const settle = useCallback(
     (keys: readonly string[] | null, how: UpdateSettled) => {
+      const each = keys ?? sayNow.current.map((one) => one.key);
       setSettled((was) => {
         const now = new Map(was);
-        for (const key of keys ?? derived.map((one) => one.key))
-          if (now.get(key) !== "dismissed") now.set(key, how);
+        for (const key of each) if (now.get(key) !== "dismissed") now.set(key, how);
         return now;
       });
       ask(plane, () => commands.settleInboxUpdates(plane, keys === null ? null : [...keys], how));
     },
-    [plane, derived, ask],
+    [plane, ask],
   );
 
   const setAside = useCallback(

@@ -642,6 +642,22 @@ pub struct Seams {
     /// credential, before its proxy lets a push make or move it. The stub reads no rule: a build
     /// with no sign-ins has no route to push through. The app's is the forge's own read.
     pub protection: ProtectionOf,
+    /// What asks the forge about an object a run's request names (which repo a node id is in, a
+    /// pull request's head), with the run's credential. The stub is the app's: the forge's own
+    /// read ([`forge_lookup`]).
+    pub lookup: LookupOf,
+}
+
+/// What asks the forge about the objects a run's requests name, from the run's credential source.
+pub type LookupOf = Arc<
+    dyn Fn(Arc<dyn purlis_core::forge::proxy::CredentialSource>) -> Arc<dyn objects::NodeRepos>
+        + Send
+        + Sync,
+>;
+
+/// The app's [`Seams::lookup`]: the forge's own read, as the run's credential.
+pub fn forge_lookup() -> LookupOf {
+    Arc::new(|credentials| Arc::new(objects::ForgeLookup::new(credentials)))
 }
 
 /// What reads the forge's protection rules for a run, from the run's credential source.
@@ -699,6 +715,7 @@ impl Seams {
             pin: Arc::new(|_| Arc::new(purlis_core::forge::pin::NoPin)),
             merges: Arc::new(|_, _| Arc::new(purlis_core::forge::mergestance::HoldMerges)),
             protection: Arc::new(|_| Arc::new(NoForgeRules)),
+            lookup: forge_lookup(),
         }
     }
 }
@@ -1390,7 +1407,7 @@ impl ForgeRoutes {
         let objects = objects::RunObjects::new(
             ChatId::new(run),
             repos.clone(),
-            Arc::new(objects::ForgeLookup::new(credentials.clone())),
+            (self.seams.lookup)(credentials.clone()),
         );
         // Whether the forge's own rules protect a branch, read before a push makes or moves it
         // (#9296), with this run's own credential, and kept briefly.
@@ -2295,6 +2312,19 @@ impl ForgeRoutes {
     ) -> Option<std::io::Result<purlis_core::worktree::git::NetworkRoute>> {
         let run = self.sessions().of_run.get(session).cloned()?;
         self.live().get(&run).map(Self::route_of)
+    }
+
+    /// **The run chat `session` is, and the stand-in its route takes**, for a test that sends a
+    /// request as that chat's `gh` would: `None` where the session has no live route.
+    #[cfg(all(test, unix))]
+    pub(crate) fn run_and_sentinel(&self, session: &ChatSession) -> Option<(String, String)> {
+        use purlis_core::forgewire::ExposeSecret as _;
+        let run = self.sessions().of_run.get(session).cloned()?;
+        let sentinel = self
+            .live()
+            .get(&run)
+            .map(|live| live.inputs.sentinel.expose_secret().to_owned())?;
+        Some((run, sentinel))
     }
 
     /// The route git takes for a live run, read from the one snapshot of it the caller holds.
