@@ -24,6 +24,11 @@
 //!   escaped or `$` end, a `$…` or a backquote among a brace's dots, which zsh writes out
 //!   before it reads the brace, a step, a `+` sign) or one past [`MOST_WORDS`] words makes the
 //!   line one the gate cannot read;
+//! * [`with_redirections_last`]: the line with each redirection that stands before a word of its
+//!   command written after the command's last word (#10319). The shell takes a redirection out of
+//!   a command's words wherever it stands (`git 2>&1 push` runs `push`), and an arm that looks a
+//!   word up by its place, git's subcommand, a flag's value or a shell's script, reads the
+//!   operator there. Its operator, its target and what they mean are the same after the words;
 //! * [`with_xargs_words_filled`]: a command `xargs` places its input into (`-I`, `-J`, `-i`,
 //!   `--replace`) or appends it to, written once for each word an arm reads by name (every
 //!   subcommand git runs as its own, a program, a forge's host) and with the flags that write,
@@ -43,11 +48,10 @@ use crate::shellwrap;
 /// The most words one word's braces may make before the line is read as unreadable.
 pub const MOST_WORDS: usize = 1024;
 
-/// The programs whose words the arms read by name: a word `xargs` places in one of them is
+/// The programs whose words the arms read by name, beside the shells ([`reads_names`]): a word `xargs` places in one of them is
 /// written out.
 const NAMES_READ: &[&str] = &[
-    "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "charter", "sh", "bash", "zsh", "dash",
-    "ksh", "fish", "eval", "env", "xargs",
+    "git", "ssh", "scp", "sftp", "gh", "glab", "purlis", "charter", "env", "xargs",
 ];
 
 /// Programs [`shellwrap`] does not peel that may run, as a command or a script, a word they are
@@ -120,8 +124,15 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
     if let Some(text) = &expanded {
         room = room.checked_sub(text.len())?;
     }
+    let moved = with_redirections_last(expanded.as_deref().unwrap_or(cmd)).ok()?;
+    if let Some(text) = &moved {
+        room = room.checked_sub(text.len())?;
+    }
     let mut out = Vec::new();
-    for text in std::iter::once(cmd).chain(expanded.as_deref()) {
+    for text in std::iter::once(cmd)
+        .chain(expanded.as_deref())
+        .chain(moved.as_deref())
+    {
         out.extend(xargs_filled(text, &mut room)?);
         if text.contains("xargs") {
             for script in handed_scripts(text, 0)? {
@@ -130,7 +141,327 @@ fn readings_of(cmd: &str) -> Option<Vec<String>> {
         }
     }
     out.extend(expanded);
+    out.extend(moved);
     Some(out)
+}
+
+/// Where each redirection of the segment `reading` stands among its [`Reading::own`] words, as
+/// the first word of it (its descriptor, where one is glued to the operator) and the one past
+/// its target. A quoted operator is a word.
+///
+/// [`Reading::own`]: shellseg::Reading::own
+fn redirections_of(reading: &shellseg::Reading) -> Vec<(usize, usize)> {
+    let own = &reading.own;
+    let mut out: Vec<(usize, usize)> = Vec::new();
+    let mut k = 0;
+    while k < own.len() {
+        if !reading.own_bare[k] || !shellwrap::is_redirection(&own[k]) {
+            k += 1;
+            continue;
+        }
+        let taken = out.last().map_or(0, |&(_, end)| end);
+        let from = if k > taken && reading.own_glued[k] && shellwrap::is_descriptor(&own[k - 1]) {
+            k - 1
+        } else {
+            k
+        };
+        // `<<- E`: the lexer gives the `-` of the operator as a word of its own.
+        let dash = own[k] == "<<" && own.get(k + 1).is_some_and(|word| word == "-");
+        let end = (k + 2 + usize::from(dash)).min(own.len());
+        out.push((from, end));
+        k = end;
+    }
+    out
+}
+
+/// The words of `reading`'s command that are of none of `redirections`, by their index.
+fn command_words(
+    reading: &shellseg::Reading,
+    redirections: &[(usize, usize)],
+) -> impl DoubleEndedIterator<Item = usize> {
+    let mut redirected = vec![false; reading.own.len()];
+    for &(from, end) in redirections {
+        redirected[from..end].fill(true);
+    }
+    (0..reading.own.len()).filter(move |&k| !redirected[k])
+}
+
+/// How many times [`with_redirections_last`] reads a line again for a command inside another's
+/// words: one for each substitution the gate reads one inside another.
+const MOST_PASSES: usize = guardcaps::MAX_NESTING + 1;
+
+/// **`cmd` with each redirection that stands before a word of its command written after the
+/// command's last word** (the module's doc), in it and in each script it hands a shell; `None`
+/// where none does, and [`Stop`] where the shells read one differently or a command stands too
+/// deep. The redirections of one command keep their order.
+fn with_redirections_last(cmd: &str) -> Result<Option<String>, Stop> {
+    redirections_last(cmd, 0, &mut std::collections::HashSet::new())
+}
+
+/// Whether a line of `cmd` that is no heredoc's data may hold a redirection with a word of its
+/// command after it: read of the characters alone, so a line whose redirections all come last
+/// (`cat > f <<'E'`, `make 2>&1 | tail`) is not lexed again for nothing. A target or a next
+/// character this cannot tell at sight counts as one.
+fn a_word_may_follow_a_redirection(cmd: &str) -> bool {
+    if !cmd.contains(['<', '>']) || is_a_message_in_one_heredoc(cmd) {
+        return false;
+    }
+    let lines: Vec<&str> = cmd.split('\n').collect();
+    let follows: Vec<usize> = (0..lines.len())
+        .filter(|&k| a_word_follows_one_on(lines[k]))
+        .collect();
+    // Which lines are data is the costly question, asked only where one of them may matter.
+    if follows.is_empty() {
+        return false;
+    }
+    let data = data_lines(cmd, lines.len());
+    follows.iter().any(|&k| !data[k])
+}
+
+/// The commands [`is_a_message_in_one_heredoc`] knows to read their stdin, or a word, as prose.
+const TAKES_A_MESSAGE: &[&str] = &[
+    "git commit ",
+    "gh pr ",
+    "gh issue ",
+    "glab mr ",
+    "glab issue ",
+];
+
+/// Whether `cmd` is one of [`TAKES_A_MESSAGE`] handed one heredoc with a quoted delimiter that
+/// ends its line, on its stdin or as `"$(cat <<'E'`, and nothing after it: a commit message or a
+/// request's body, told from its characters in one pass, so that the prose in it, however it
+/// writes `<` or `>`, has the gate read no text again (#10053). Anything else is no such line.
+fn is_a_message_in_one_heredoc(cmd: &str) -> bool {
+    let Some((first, rest)) = cmd.split_once('\n') else {
+        return false;
+    };
+    let Some((opener, delimiter)) = first.split_once("<<") else {
+        return false;
+    };
+    let Some(delimiter) = delimiter
+        .strip_prefix('\'')
+        .and_then(|word| word.strip_suffix('\''))
+        .filter(|word| !word.is_empty() && word.bytes().all(|b| b.is_ascii_alphanumeric()))
+    else {
+        return false;
+    };
+    let (opener, closes) = match opener.strip_suffix("\"$(cat ") {
+        Some(opener) => (opener, ")\""),
+        None => (opener, ""),
+    };
+    // With no character that parts, fills in or escapes a word, a quote runs to its like.
+    let mut quote = None;
+    for c in opener.chars() {
+        match (quote, c) {
+            (_, '<' | '>' | '|' | ';' | '&' | '$' | '`' | '(' | ')' | '\\' | '#' | '!') => {
+                return false;
+            }
+            (None, '\'' | '"') => quote = Some(c),
+            (Some(open), c) if c == open => quote = None,
+            _ => {}
+        }
+    }
+    if quote.is_some() || !TAKES_A_MESSAGE.iter().any(|call| opener.starts_with(call)) {
+        return false;
+    }
+    let mut lines = rest.split('\n');
+    lines.any(|line| line == delimiter) && lines.collect::<Vec<_>>().join("\n").trim() == closes
+}
+
+/// [`a_word_may_follow_a_redirection`], of one line.
+fn a_word_follows_one_on(line: &str) -> bool {
+    let blank = |c: char| c == ' ' || c == '\t';
+    let operator = |c: char| matches!(c, '<' | '>' | '&' | '|' | '!');
+    let mut rest = line;
+    while let Some(at) = rest.find(['<', '>']) {
+        // A process substitution is a word (`<(sort a)`), and what stands in it is read on.
+        if rest[at + 1..].starts_with('(') {
+            rest = &rest[at + 2..];
+            continue;
+        }
+        let after = rest[at..]
+            .trim_start_matches(operator)
+            .trim_start_matches(blank);
+        let ends = after
+            .find(|c: char| blank(c) || matches!(c, '|' | ';' | '&' | ')' | '<' | '>'))
+            .unwrap_or(after.len());
+        let (target, next) = after.split_at(ends);
+        let quote_open = ['\'', '"']
+            .iter()
+            .any(|&quote| target.matches(quote).count() % 2 == 1);
+        if target.is_empty() || quote_open || target.contains(['\\', '$', '`', '(', '{']) {
+            return true;
+        }
+        let word = next.trim_start_matches(blank);
+        let no_word = word.is_empty()
+            || word.starts_with(['|', ';', '&', ')', '#'])
+            || word
+                .trim_start_matches(|c: char| c.is_ascii_digit())
+                .starts_with(['<', '>']);
+        if !no_word {
+            return true;
+        }
+        rest = next;
+    }
+    false
+}
+
+/// [`with_redirections_last`], `level` scripts deep. `seen` holds the scripts and the bodies
+/// written on lines of their own already.
+fn redirections_last(
+    cmd: &str,
+    level: usize,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<Option<String>, Stop> {
+    if !a_word_may_follow_a_redirection(cmd) {
+        return Ok(None);
+    }
+    let mut text: Option<String> = None;
+    for _ in 0..=MOST_PASSES {
+        let Some(next) = redirections_moved(text.as_deref().unwrap_or(cmd), level, seen)? else {
+            return Ok(text);
+        };
+        if next.len() > guardcaps::MAX_COMMAND_BYTES {
+            return Err(Stop);
+        }
+        text = Some(next);
+    }
+    Err(Stop)
+}
+
+/// One pass of [`redirections_last`]: each innermost command that has a redirection to move, and
+/// each script, written anew. A command around one is left to the next pass. The body of a
+/// substitution in double quotes, which the lexer keeps in its word, is written on a line of its
+/// own, as the arms read it.
+fn redirections_moved(
+    cmd: &str,
+    level: usize,
+    seen: &mut std::collections::HashSet<String>,
+) -> Result<Option<String>, Stop> {
+    let text = shellseg::unbacktick(cmd);
+    let chars: Vec<char> = text.chars().collect();
+    let newlines: Vec<usize> = (0..chars.len()).filter(|&k| chars[k] == '\n').collect();
+    let data = data_lines(cmd, newlines.len() + 1);
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut lines = String::new();
+    for reading in shellseg::segment_readings(cmd) {
+        let span = |k: usize| reading.own_span.get(k).copied().flatten();
+        if span(0).is_some_and(|(start, _)| data.get(line_of(&newlines, start)) == Some(&true)) {
+            continue;
+        }
+        if let Some(edit) = moved_in(&reading, &chars)? {
+            edits.push(edit);
+        }
+        for script in scripts_of(&reading.own) {
+            let at = reading.own.iter().position(|word| *word == script);
+            let place = at.and_then(span);
+            if (place.is_none() && seen.contains(&script))
+                || !a_word_may_follow_a_redirection(&script)
+            {
+                continue;
+            }
+            if level >= MOST_LEVELS {
+                return Err(Stop);
+            }
+            let moved = redirections_last(&script, level + 1, seen)?;
+            match (place, moved) {
+                (Some((start, end)), Some(moved)) => edits.push((start, end, quoted(&moved))),
+                (Some(_), None) => {}
+                // `eval`'s words joined: read as the script on a line of its own.
+                (None, moved) => {
+                    seen.insert(script);
+                    lines.extend(moved.map(|moved| format!("\n{moved}")));
+                }
+            }
+        }
+    }
+    for body in crate::shellsubst::in_double_quotes(cmd).bodies {
+        if seen.contains(&body) || !a_word_may_follow_a_redirection(&body) {
+            continue;
+        }
+        if level >= MOST_LEVELS {
+            return Err(Stop);
+        }
+        let moved = redirections_last(&body, level + 1, seen)?;
+        seen.insert(body);
+        lines.extend(moved.map(|moved| format!("\n{moved}")));
+    }
+    // Spans stand apart or one in another: one that holds the next to start is around it.
+    edits.sort_by_key(|edit| (edit.0, std::cmp::Reverse(edit.1)));
+    let innermost: Vec<(usize, usize, String)> = (0..edits.len())
+        .filter(|&k| edits.get(k + 1).is_none_or(|next| next.0 >= edits[k].1))
+        .map(|k| edits[k].clone())
+        .collect();
+    if innermost.is_empty() && lines.is_empty() {
+        return Ok(None);
+    }
+    Ok(Some(with_edits(&chars, innermost) + &lines))
+}
+
+/// The edit of `chars` that writes the redirections of `reading`'s command after its last word:
+/// from the first of them to that word. `None` where no word follows one, or nothing measured
+/// its words.
+fn moved_in(
+    reading: &shellseg::Reading,
+    chars: &[char],
+) -> Result<Option<(usize, usize, String)>, Stop> {
+    let redirections = redirections_of(reading);
+    let Some(&(first, _)) = redirections.first() else {
+        return Ok(None);
+    };
+    let Some(last) = command_words(reading, &redirections).next_back() else {
+        return Ok(None);
+    };
+    if last < first {
+        return Ok(None);
+    }
+    let span = |k: usize| reading.own_span.get(k).copied().flatten();
+    let (Some((start, _)), Some((_, end))) = (span(first), span(last)) else {
+        return Ok(None);
+    };
+    let blank = |c: char| c == ' ' || c == '\t';
+    let mut words = String::new();
+    let mut moved = String::new();
+    let mut from = start;
+    // One blank where a redirection stood between two, so that a line grows by none.
+    let join = |words: &mut String, more: &[char]| {
+        let before = words.chars().next_back().or_else(|| {
+            let before = start.checked_sub(1)?;
+            chars.get(before).copied()
+        });
+        let parted = before.is_none_or(blank);
+        match more {
+            [first, rest @ ..] if parted && blank(*first) => words.extend(rest),
+            [first, ..] if !parted && !blank(*first) => {
+                words.push(' ');
+                words.extend(more);
+            }
+            _ => words.extend(more),
+        }
+    };
+    for &(k, past) in redirections.iter().filter(|&&(k, _)| k < last) {
+        // `>! f` writes `f` in zsh and `!` in bash, where `f` is then a word.
+        if past - k >= 2 && reading.own[past - 1] == "!" {
+            return Err(Stop);
+        }
+        let (Some((opens, _)), Some((_, closes))) = (span(k), span(past - 1)) else {
+            return Ok(None);
+        };
+        if opens < from || closes < opens || closes > end {
+            return Ok(None);
+        }
+        join(&mut words, &chars[from..opens]);
+        moved.push(' ');
+        moved.extend(&chars[opens..closes]);
+        from = closes;
+    }
+    join(&mut words, &chars[from..end]);
+    // A heredoc's body follows the line in its operator's order, which moving one past another
+    // changes.
+    if moved.contains("<<") && words.contains("<<") {
+        return Err(Stop);
+    }
+    Ok(Some((start, end, words + &moved)))
 }
 
 /// Whether a `{` of `cmd` that may open a brace stands outside a heredoc's body no shell runs
@@ -193,6 +524,12 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
     let mut budget = chars.len().saturating_mul(8).max(4096);
     let mut edits: Vec<(usize, usize, String)> = Vec::new();
     for reading in shellseg::segment_readings(cmd) {
+        if sets_how_braces_are_read(&reading.own) {
+            return Err(Stop);
+        }
+        let redirections = redirections_of(&reading);
+        // Asked only of a segment that holds such a brace.
+        let mut named: Option<usize> = None;
         for (k, source) in reading.own_source.iter().enumerate() {
             let Some(Some((start, end))) = reading.own_span.get(k).copied() else {
                 continue;
@@ -204,7 +541,16 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
             // A brace the shells read differently is refused wherever it stands: a word is
             // the program's, a verb or a host according to what it expands to.
             let made = expand_word(&word, &mut budget, 0).map_err(|_| Stop)?;
+            if a_brace_holds_only_what_the_shell_fills(&word)
+                && k < *named.get_or_insert_with(|| words_read_by_name(&reading, &redirections))
+            {
+                return Err(Stop);
+            }
             if made.len() != 1 || made[0] != word {
+                // The shell makes no words of a redirection's target or a here-string.
+                if redirections.iter().any(|&(from, end)| from <= k && k < end) {
+                    return Err(Stop);
+                }
                 let spelled: Vec<String> = made
                     .iter()
                     .map(|made| made.iter().map(|&(c, _)| c).collect())
@@ -230,10 +576,92 @@ fn expanded_text(cmd: &str, level: usize) -> Result<Option<String>, Stop> {
             }
         }
     }
+    // The body of a substitution in double quotes, which the lexer keeps in its word, is read on
+    // a line of its own, as the arms read it.
+    for body in crate::shellsubst::in_double_quotes(cmd).bodies {
+        if !a_brace_stands_outside_data(&body) {
+            continue;
+        }
+        if level >= MOST_LEVELS {
+            return Err(Stop);
+        }
+        if let Some(expanded) = expanded_text(&body, level + 1)? {
+            edits.push((chars.len(), chars.len(), format!("\n{expanded}")));
+        }
+    }
     if edits.is_empty() {
         return Ok(None);
     }
     Ok(Some(with_edits(&chars, edits)))
+}
+
+/// How many of `reading`'s own words, from the first, an arm reads by name: up to git's
+/// subcommand, all of another program's in [`NAMES_READ`], and up to the program of any other.
+fn words_read_by_name(reading: &shellseg::Reading, redirections: &[(usize, usize)]) -> usize {
+    let at: Vec<usize> = command_words(reading, redirections).collect();
+    let words: Vec<String> = at.iter().map(|&k| reading.own[k].clone()).collect();
+    let run = shellwrap::split_env_chdir(&words);
+    let program = shellwrap::base_lower(&run.prog);
+    let after = if program == "git" {
+        shellwrap::git_globals(&run.argv).1.len().saturating_sub(1)
+    } else if reads_names(&program) {
+        0
+    } else {
+        run.argv.len().saturating_sub(1)
+    };
+    let named = words.len().saturating_sub(after);
+    named
+        .checked_sub(1)
+        .and_then(|last| at.get(last))
+        .map_or(0, |last| last + 1)
+}
+
+/// Whether `word` holds a brace with nothing of its own a shell reads as one, but a `$` or a
+/// backquote: zsh fills it in before it reads the brace, and what it gives may be a range
+/// (`e=s..s; pu{$e}h`).
+fn a_brace_holds_only_what_the_shell_fills(word: &[Ch]) -> bool {
+    let closes = closes_of(word);
+    let mut last = 0;
+    (0..word.len()).any(|open| {
+        let Some(close) = closes[open].filter(|_| open >= last) else {
+            return false;
+        };
+        last = close;
+        let inner = &word[open + 1..close];
+        !inner.contains(&(',', true)) && inner.iter().any(|&(c, _)| matches!(c, '$' | '`'))
+    })
+}
+
+/// The shell options that change which braces a shell expands, as zsh reads a name: with no
+/// case and no `_`.
+const BRACE_OPTIONS: &[&str] = &[
+    "braceccl",
+    "ignorebraces",
+    "ignoreclosebraces",
+    "braceexpand",
+];
+
+/// Whether the command of `own` words sets one of [`BRACE_OPTIONS`]: after it, a brace is no
+/// longer read as [`expand_word`] reads it.
+fn sets_how_braces_are_read(own: &[String]) -> bool {
+    let named = own.iter().any(|word| {
+        let word: String = word
+            .chars()
+            .filter(|&c| c != '_')
+            .map(|c| c.to_ascii_lowercase())
+            .collect();
+        BRACE_OPTIONS.iter().any(|option| word.contains(option))
+    });
+    if !named {
+        return false;
+    }
+    let run = shellwrap::split_env(own);
+    let program = shellwrap::base_lower(&run.0);
+    matches!(
+        program.as_str(),
+        "set" | "setopt" | "unsetopt" | "shopt" | "emulate"
+    ) || is_a_shell(&program)
+        || own.iter().any(|word| word.starts_with("options"))
 }
 
 /// `chars` with each edit's span written as its text, in order; an edit that overlaps one before
@@ -351,8 +779,15 @@ fn matching(s: &[char], at: usize, open: char, close: char) -> usize {
     s.len()
 }
 
-/// The programs that run a word they are handed as a script.
-const SHELLS: &[&str] = &["sh", "bash", "zsh", "dash", "ksh", "fish", "eval"];
+/// Whether `program`, a base name, runs a word it is handed as a script.
+fn is_a_shell(program: &str) -> bool {
+    program == "eval" || shellwrap::is_string_shell(program)
+}
+
+/// Whether an arm reads the words of `program`, a base name, by name.
+fn reads_names(program: &str) -> bool {
+    NAMES_READ.contains(&program) || is_a_shell(program)
+}
 
 /// Why a word's braces are not written out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -380,6 +815,7 @@ fn expand_word(word: &[Ch], budget: &mut usize, depth: usize) -> Result<Vec<Vec<
         return Err(Brace::TooMany);
     }
     let closes = closes_of(word);
+    let lists_until = last_comma_before_a_stray_close(word, &closes);
     let mut made: Vec<Vec<Ch>> = vec![Vec::new()];
     let mut text_from = 0;
     let mut i = 0;
@@ -393,6 +829,11 @@ fn expand_word(word: &[Ch], budget: &mut usize, depth: usize) -> Result<Vec<Vec<
             continue;
         };
         let Some(alternatives) = alternatives(word, i, close, &closes)? else {
+            // bash reads past the `}` of a brace with no `,` to one that closes a list, so
+            // `{a},b}` is two words there and none here.
+            if close < lists_until {
+                return Err(Brace::Doubtful);
+            }
             i += 1;
             continue;
         };
@@ -458,6 +899,23 @@ fn closes_of(word: &[Ch]) -> Vec<Option<usize>> {
     closes
 }
 
+/// Where the last unquoted `,` outside every matched brace of `word` stands before an unquoted
+/// `}` that closes none, or 0.
+fn last_comma_before_a_stray_close(word: &[Ch], closes: &[Option<usize>]) -> usize {
+    let (mut comma, mut found) = (0, 0);
+    let mut k = 0;
+    while k < word.len() {
+        match word[k] {
+            ('{', true) => k = closes[k].unwrap_or(k),
+            (',', true) => comma = k,
+            ('}', true) => found = comma,
+            _ => {}
+        }
+        k += 1;
+    }
+    found
+}
+
 /// The alternatives of the brace that opens at `open` and closes at `close`, where it expands: it
 /// holds an unquoted `,` at its own depth (a brace nested in it is passed over whole), or is a
 /// sequence ([`sequence`]). `None` where it does not, as `{}`, `{fd}` and `{x}` do not.
@@ -514,7 +972,8 @@ fn alternatives(
 /// 3.2 and zsh both read it. `None` where `inner` is no sequence for either shell, and
 /// [`Brace::Doubtful`] where the two read it differently or it is too long to write out: an end
 /// quoted, escaped or holding a `$` (zsh reads it, bash does not), a step (bash 3.2 reads
-/// none, and zsh reverses a negative one), a `+` sign (zsh's alone), or past [`MOST_WORDS`]
+/// none, and zsh reverses a negative one), a `+` sign (zsh's alone), an end that is neither a
+/// letter nor a number, or one of each (zsh's alone), or past [`MOST_WORDS`]
 /// words. A zero-padded end is written as zsh pads it: bash 3.2 pads none, and the two differ
 /// only in a number's leading zeros, which no arm reads by name.
 fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
@@ -567,8 +1026,9 @@ fn sequence(inner: &[Ch]) -> Result<Option<Vec<Vec<Ch>>>, Brace> {
             let (Some(a), Some(b)) = (from.chars().next(), to.chars().next()) else {
                 return Ok(None);
             };
-            if is_int(from) != is_int(to) {
-                return Ok(None);
+            // bash makes a range of two letters only, and zsh of any two characters.
+            if !a.is_ascii_alphabetic() || !b.is_ascii_alphabetic() {
+                return Err(Brace::Doubtful);
             }
             (i64::from(u32::from(a)), i64::from(u32::from(b)))
         }
@@ -610,18 +1070,30 @@ fn scripts_of(own: &[String]) -> Vec<String> {
     scripts
 }
 
-/// Every script a shell is handed on `cmd`, and in those, `level` scripts deep; `None` past
-/// [`MOST_LEVELS`].
+/// Every script a shell is handed on `cmd`, and every body that names an `xargs` of a
+/// substitution in double quotes, which the lexer keeps in its word, and in those, `level` deep;
+/// `None` past [`MOST_LEVELS`].
 fn handed_scripts(cmd: &str, level: usize) -> Option<Vec<String>> {
+    let scripts = shellseg::segment_readings(cmd)
+        .into_iter()
+        .flat_map(|reading| scripts_of(&reading.own))
+        .flat_map(|script| {
+            let unescaped = crate::shellsubst::with_openers_unescaped(&script)
+                .filter(|script| script.contains("xargs"));
+            std::iter::once(script).chain(unescaped)
+        })
+        .chain(
+            crate::shellsubst::run_in_double_quotes(cmd)
+                .into_iter()
+                .filter(|body| body.contains("xargs")),
+        );
     let mut out = Vec::new();
-    for reading in shellseg::segment_readings(cmd) {
-        for script in scripts_of(&reading.own) {
-            if level >= MOST_LEVELS {
-                return None;
-            }
-            out.extend(handed_scripts(&script, level + 1)?);
-            out.push(script);
+    for script in scripts {
+        if level >= MOST_LEVELS {
+            return None;
         }
+        out.extend(handed_scripts(&script, level + 1)?);
+        out.push(script);
     }
     Some(out)
 }
@@ -647,13 +1119,16 @@ fn names_filled() -> impl Iterator<Item = &'static str> {
 
 /// What the words an `xargs` places in its command are written as: nothing, [`FLAGS_READ`],
 /// [`names_filled`], or each, the last two in texts of their own, so that no text spells a verb
-/// from one filled command and a flag from another as one command's.
+/// from one filled command and a flag from another as one command's. Where the input may be more
+/// than one word, each name is written with the flags too, in texts of their own again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Fill {
     Nothing,
     Flags,
     Names,
     Both,
+    /// [`Fill::Both`], and each name with the flags after it: any words at all go there.
+    Words,
 }
 
 impl Fill {
@@ -663,18 +1138,27 @@ impl Fill {
             (Fill::Nothing, other) => other,
             (fill, Fill::Nothing) => fill,
             (a, b) if a == b => a,
+            (Fill::Words, _) | (_, Fill::Words) => Fill::Words,
             _ => Fill::Both,
         }
     }
 
     /// The groups of words written out, each into texts of its own.
-    fn groups(self) -> Vec<Vec<&'static str>> {
-        let names = || names_filled().collect::<Vec<_>>();
+    fn groups(self) -> Vec<Vec<String>> {
+        let names = || names_filled().map(str::to_owned).collect::<Vec<_>>();
+        let flags = || vec![FLAGS_READ.to_owned()];
         match self {
             Fill::Nothing => Vec::new(),
-            Fill::Flags => vec![vec![FLAGS_READ]],
+            Fill::Flags => vec![flags()],
             Fill::Names => vec![names()],
-            Fill::Both => vec![names(), vec![FLAGS_READ]],
+            Fill::Both => vec![names(), flags()],
+            Fill::Words => vec![
+                names(),
+                flags(),
+                names_filled()
+                    .map(|name| format!("{name} {FLAGS_READ}"))
+                    .collect(),
+            ],
         }
     }
 }
@@ -683,7 +1167,7 @@ impl Fill {
 const PLACED: &str = "zzplacedbyxargs";
 
 /// **What a word `xargs` places in the command `words` is written as**, [`PLACED`] standing
-/// where it goes: only a whole word, or the program, is written out. Part of a word in a git, an
+/// where it goes: only a whole word, or a program with no word after it, is written out. Part of a word in a git, an
 /// ssh, any word in a forge's CLI, `purlis` or a program that runs what it is handed
 /// ([`RUNS_WHAT_IT_IS_HANDED`]), the whole script of a shell, a word a shell's script may run
 /// as a program the gate cannot see, or one placed into another `xargs` or past
@@ -699,8 +1183,20 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
         return Err(Stop);
     }
     let run = shellwrap::split_env_chdir(words);
+    // Placed among a wrapper's options or operands it may be the program, or a whole command
+    // where the wrapper splits it (`env -S`).
+    if run
+        .taken
+        .iter()
+        .any(|word| holds(word) && !shellwrap::is_env_assignment(word))
+    {
+        return Err(Stop);
+    }
     if run.prog.contains(PLACED) {
-        return if run.prog == PLACED {
+        // The words after a placed program are the command where it is an assignment, a wrapper,
+        // a shell or a CLI that runs them.
+        let alone = shellwrap::without_redirections(&run.argv).len() == 1;
+        return if run.prog == PLACED && alone {
             Ok(Fill::Names)
         } else {
             Err(Stop)
@@ -717,7 +1213,7 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
         return Err(Stop);
     }
     let program = shellwrap::base_lower(&run.prog);
-    if NAMES_READ.contains(&program.as_str()) && run.env.iter().any(holds) {
+    if reads_names(&program) && run.env.iter().any(holds) {
         return Err(Stop);
     }
     let args = run.argv.get(1..).unwrap_or(&[]);
@@ -733,7 +1229,11 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
         }
     };
     match program.as_str() {
-        "git" => git_placed(&run.argv),
+        // The shell splits what is placed in its script into words.
+        "git" => git_placed(&run.argv).map(|fill| match fill {
+            Fill::Both if level > 0 => Fill::Words,
+            fill => fill,
+        }),
         "ssh" | "scp" | "sftp" => whole(Fill::Both),
         // A `secret exec` runs what it is handed, and a forge CLI's alias or extension may: no
         // one word written there stands for what a placed word makes of them.
@@ -750,7 +1250,7 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
             }
             Ok(fill)
         }
-        shell if SHELLS.contains(&shell) => {
+        shell if is_a_shell(shell) => {
             let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
             let mut fill = Fill::Nothing;
             for script in &scripts {
@@ -778,13 +1278,18 @@ fn placed_into(words: &[String], level: usize) -> Result<Fill, Stop> {
     }
 }
 
+/// Whether `word` names an `xargs`.
+fn is_xargs(word: &str) -> bool {
+    matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs")
+}
+
 /// Whether the command `words` runs an `xargs` past its wrappers, which reads a word placed in
 /// it as its own options and command.
 fn runs_another_xargs(words: &[String]) -> bool {
-    words.iter().enumerate().any(|(k, word)| {
-        matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs")
-            && shellwrap::split_env(&words[..k]).0.is_empty()
-    })
+    words
+        .iter()
+        .enumerate()
+        .any(|(k, word)| is_xargs(word) && shellwrap::split_env(&words[..k]).0.is_empty())
 }
 
 /// [`placed_into`] for a git, `argv` with the program: a global that wants a value and has none
@@ -871,7 +1376,7 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
         let run = shellwrap::split_env_chdir(&reading.own);
         let program = shellwrap::base_lower(&run.prog);
         if run.prog.contains(['$', '`'])
-            || NAMES_READ.contains(&program.as_str())
+            || reads_names(&program)
             || RUNS_WHAT_IT_IS_HANDED.contains(&program.as_str())
             || PACKAGE_RUNNERS.contains(&program.as_str())
         {
@@ -882,9 +1387,9 @@ fn runs_only_programs_it_names(script: &str) -> Result<(), Stop> {
 }
 
 /// What the words an `xargs` appends to the command `words` are written as: each subcommand and
-/// flag of a git that names no verb, the flags of one that names a verb that may write, the
-/// subcommand of a forge CLI or `purlis` that names none. Appended where no program is named
-/// yet, to an ssh, to `eval`, to another `xargs`, to a forge CLI or `purlis` behind any word, to
+/// flag of a git that names no verb, and the flags of one that names a verb that may write.
+/// Appended where no program is named yet, to an ssh, to `eval`, to another `xargs`, to a forge
+/// CLI or `purlis`, to
 /// a program that runs what it is handed ([`RUNS_WHAT_IT_IS_HANDED`]), as a shell's script, or
 /// as the arguments of a script that may run them, is [`Stop`].
 fn appended_to(words: &[String]) -> Result<Fill, Stop> {
@@ -915,7 +1420,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
             }
             let (_, post) = shellwrap::git_globals(&run.argv);
             Ok(match post.first() {
-                None => Fill::Both,
+                None => Fill::Words,
                 Some(sub)
                     if post.iter().any(|word| word == "--")
                         || crate::branchgit::ONLY_READ.contains(&sub.as_str()) =>
@@ -925,10 +1430,8 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
                 Some(_) => Fill::Flags,
             })
         }
-        // Appended to a forge CLI or `purlis` that names nothing yet, the words are its
-        // subcommand; behind any word, they may be what a `secret exec`, an alias or an
-        // extension runs.
-        "gh" | "glab" | "purlis" | "charter" if args.is_empty() => Ok(Fill::Names),
+        // Appended to a forge CLI or `purlis`, the words may be any command of it, or what a
+        // `secret exec`, an alias or an extension runs.
         "gh" | "glab" | "purlis" | "charter" => Err(Stop),
         "ssh" | "scp" | "sftp" | "eval" | "xargs" | "gxargs" => Err(Stop),
         other if RUNS_WHAT_IT_IS_HANDED.contains(&other) => Err(Stop),
@@ -936,7 +1439,7 @@ fn appended_to(words: &[String]) -> Result<Fill, Stop> {
             Some(command) => appended_to(command),
             None => Err(Stop),
         },
-        shell if SHELLS.contains(&shell) => {
+        shell if is_a_shell(shell) => {
             let scripts = shellwrap::scripts_handed_on(&run.prog, &run.argv);
             let takes_one = args
                 .iter()
@@ -989,10 +1492,7 @@ fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
         let own = &reading.own;
         // The `xargs` the segment runs, past its wrappers and assignments; a word `xargs`
         // that is no program (`grep xargs -A3 f`) runs nothing.
-        let Some(at) = own
-            .iter()
-            .position(|word| matches!(shellwrap::base_lower(word).as_str(), "xargs" | "gxargs"))
-        else {
+        let Some(at) = own.iter().position(|word| is_xargs(word)) else {
             continue;
         };
         if !shellwrap::split_env(&own[..at]).0.is_empty() {
@@ -1003,56 +1503,44 @@ fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
         {
             continue;
         }
-        let (placed, from) = xargs_command(own, at)?;
+        // Read as written, and without its redirections, which are no words of the command
+        // (#10319).
+        let plain: Vec<usize> = command_words(&reading, &redirections_of(&reading)).collect();
+        let every: Vec<usize> = (0..own.len()).collect();
+        let views = if plain == every {
+            vec![every]
+        } else {
+            vec![every, plain]
+        };
         let spans = &reading.own_span;
-        let (Some(Some((start, _))), Some(Some((_, end)))) = (spans.get(from), spans.last()) else {
+        let mut start = None;
+        let mut groups: Vec<Vec<String>> = Vec::new();
+        for view in views {
+            let own: Vec<String> = view.iter().map(|&k| reading.own[k].clone()).collect();
+            let Some(at) = own.iter().position(|word| is_xargs(word)) else {
+                continue;
+            };
+            let (ways, from) = xargs_command(&own, at)?;
+            let Some(Some((first, _))) = view.get(from).and_then(|&k| spans.get(k)) else {
+                continue;
+            };
+            start = Some(start.map_or(*first, |start: usize| start.min(*first)));
+            let sources: Vec<&str> = view[from..]
+                .iter()
+                .map(|&k| reading.own_source[k].as_str())
+                .collect();
+            for placed in &ways {
+                for calls in filled_by(placed, &own[from..], &sources).ok()? {
+                    if !groups.contains(&calls) {
+                        groups.push(calls);
+                    }
+                }
+            }
+        }
+        let (Some(start), Some(Some((_, end)))) = (start, spans.last()) else {
             continue;
         };
-        let sources = &reading.own_source[from..];
-        let groups: Vec<Vec<String>> = match placed {
-            Placed::Into(mark) => {
-                let words: Vec<String> = own[from..]
-                    .iter()
-                    .map(|word| word.replace(mark.as_str(), PLACED))
-                    .collect();
-                placed_into(&words, 0)
-                    .ok()?
-                    .groups()
-                    .iter()
-                    .map(|group| {
-                        group
-                            .iter()
-                            .map(|filled| {
-                                let words: Vec<String> = sources
-                                    .iter()
-                                    .map(|source| source.replace(mark.as_str(), filled))
-                                    .collect();
-                                words.join(" ")
-                            })
-                            .collect()
-                    })
-                    .collect()
-            }
-            Placed::Appended => {
-                let head = sources.join(" ");
-                appended_to(&own[from..])
-                    .ok()?
-                    .groups()
-                    .iter()
-                    .map(|group| {
-                        if group.len() == 1 && group[0] == FLAGS_READ {
-                            vec![format!("{head} {FLAGS_READ}")]
-                        } else {
-                            group
-                                .iter()
-                                .map(|filled| format!("{head} {filled}"))
-                                .collect()
-                        }
-                    })
-                    .collect()
-            }
-        };
-        let rest = total - (bytes_before[*end] - bytes_before[*start]);
+        let rest = total - (bytes_before[*end] - bytes_before[start]);
         let max = guardcaps::MAX_COMMAND_BYTES.saturating_sub(rest);
         for calls in groups {
             let mut run: Vec<String> = Vec::new();
@@ -1063,7 +1551,7 @@ fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
                 }
                 if run_len + call.len() + 3 > max {
                     *room = room.checked_sub(rest + run_len)?;
-                    out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
+                    out.push(with_edits(&chars, vec![(start, *end, run.join(" ; "))]));
                     run.clear();
                     run_len = 0;
                 }
@@ -1072,18 +1560,77 @@ fn xargs_filled(cmd: &str, room: &mut usize) -> Option<Vec<String>> {
             }
             if !run.is_empty() {
                 *room = room.checked_sub(rest + run_len)?;
-                out.push(with_edits(&chars, vec![(*start, *end, run.join(" ; "))]));
+                out.push(with_edits(&chars, vec![(start, *end, run.join(" ; "))]));
             }
         }
     }
     Some(out)
 }
 
+/// The command `words`, each spelled in the line as its one of `sources`, written once for each
+/// word an arm reads by name that an `xargs` puts there as `placed` says, in groups for texts of
+/// their own.
+fn filled_by(
+    placed: &Placed,
+    words: &[String],
+    sources: &[&str],
+) -> Result<Vec<Vec<String>>, Stop> {
+    let each = |fill: Fill, written: &dyn Fn(&str) -> String| -> Vec<Vec<String>> {
+        fill.groups()
+            .iter()
+            .map(|group| group.iter().map(|filled| written(filled)).collect())
+            .collect()
+    };
+    let appended = |head: usize| {
+        let before = sources[..head].join(" ");
+        let after = sources.get(head + 1..).unwrap_or(&[]).join(" ");
+        appended_to(&words[..head]).map(|fill| {
+            each(fill, &|filled| {
+                format!("{before} {filled} {after}").trim_end().to_owned()
+            })
+        })
+    };
+    match placed {
+        Placed::Into(mark) => {
+            let placed: Vec<String> = words
+                .iter()
+                .map(|word| word.replace(mark.as_str(), PLACED))
+                .collect();
+            Ok(each(placed_into(&placed, 0)?, &|filled| {
+                let words: Vec<String> = sources
+                    .iter()
+                    .map(|source| source.replace(mark.as_str(), filled))
+                    .collect();
+                words.join(" ")
+            }))
+        }
+        Placed::At(mark) => match words.iter().position(|word| word == mark) {
+            None => appended(words.len()),
+            // The program and every word of it, or the options of a shell whose script or
+            // command follows.
+            Some(0) => Err(Stop),
+            Some(at)
+                if at + 1 < words.len()
+                    && is_a_shell(&shellwrap::base_lower(
+                        &shellwrap::split_env_chdir(&words[..at]).prog,
+                    )) =>
+            {
+                Err(Stop)
+            }
+            Some(at) => appended(at),
+        },
+        Placed::Appended => appended(words.len()),
+    }
+}
+
 /// Where `xargs` puts the words of its input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Placed {
-    /// In place of this text (`-I x`, `-Ix`, `-J x`, `-i`, `--replace`).
+    /// Each in place of this text (`-I x`, `-Ix`, `-i`, `--replace`).
     Into(String),
+    /// All of them, each a word, in place of the first word that is this text (`-J x`), or after
+    /// the command's own where none is.
+    At(String),
     /// After the command's own words.
     Appended,
 }
@@ -1119,11 +1666,16 @@ const XARGS_LONG: &[(&str, Takes)] = &[
     ("version", Takes::Nothing),
 ];
 
-/// How the `xargs` at `words[at]` places its input, and where the command it runs starts: past
-/// its options, as BSD and GNU `xargs` read them. `None` where an option is one neither knows,
-/// or a long one is a prefix of more than one.
-fn xargs_command(words: &[String], at: usize) -> Option<(Placed, usize)> {
+/// Each way the `xargs` at `words[at]` may place its input, and where the command it runs
+/// starts: past its options, as BSD and GNU `xargs` read them. Two ways where they differ: a
+/// count (`-L`, `-l`, `-n`) after a mark makes GNU's append and leaves BSD's mark standing, and a
+/// mark the command does not hold is read as one that is appended to. `None` where an option is
+/// one neither knows, a long one is a prefix of more than one, or a `-I` and a `-J` stand
+/// together.
+fn xargs_command(words: &[String], at: usize) -> Option<(Vec<Placed>, usize)> {
     let mut placed = Placed::Appended;
+    let mut counted = false;
+    let (mut each, mut all) = (false, false);
     let mut k = at + 1;
     while let Some(word) = words.get(k) {
         if word == "--" {
@@ -1146,7 +1698,16 @@ fn xargs_command(words: &[String], at: usize) -> Option<(Placed, usize)> {
                 _ => return None,
             };
             match (full, value) {
-                ("replace", value) => placed = Placed::Into(value.unwrap_or("{}").to_owned()),
+                ("replace", value) => {
+                    placed = Placed::Into(value.unwrap_or("{}").to_owned());
+                    (each, counted) = (true, false);
+                }
+                ("max-lines", _) => counted = true,
+                ("max-args", value) => {
+                    let next = words.get(k).map(String::as_str);
+                    counted |= value.or(next) != Some("1");
+                    k += usize::from(value.is_none());
+                }
                 (_, None) if takes == Takes::Word => k += 1,
                 _ => {}
             }
@@ -1163,7 +1724,13 @@ fn xargs_command(words: &[String], at: usize) -> Option<(Placed, usize)> {
                     } else {
                         attached
                     };
-                    placed = Placed::Into(mark);
+                    placed = if flag == 'J' {
+                        all = true;
+                        Placed::At(mark)
+                    } else {
+                        (each, counted) = (true, false);
+                        Placed::Into(mark)
+                    };
                     break;
                 }
                 'i' => {
@@ -1173,25 +1740,47 @@ fn xargs_command(words: &[String], at: usize) -> Option<(Placed, usize)> {
                         attached
                     };
                     placed = Placed::Into(mark);
+                    (each, counted) = (true, false);
                     break;
                 }
                 'E' | 'L' | 'n' | 'P' | 'R' | 'S' | 's' | 'd' | 'a' => {
-                    if attached.is_empty() {
+                    let count = if attached.is_empty() {
                         k += 1;
-                    }
+                        words.get(k - 1).map_or("", String::as_str)
+                    } else {
+                        attached.as_str()
+                    };
+                    // GNU's keeps the mark for `-n 1`.
+                    counted |= flag == 'L' || (flag == 'n' && count != "1");
                     break;
                 }
-                'e' | 'l' => break,
+                'l' => {
+                    counted = true;
+                    break;
+                }
+                'e' => break,
                 '0' | 'o' | 'p' | 'r' | 't' | 'x' => {}
                 _ => return None,
             }
         }
     }
-    let placed = match placed {
-        Placed::Into(mark) if mark.is_empty() => Placed::Appended,
-        placed => placed,
+    if each && all {
+        return None;
+    }
+    let ways = match placed {
+        Placed::Into(mark) | Placed::At(mark) if mark.is_empty() => vec![Placed::Appended],
+        Placed::Into(mark) => {
+            let held = words.iter().skip(k).any(|word| word.contains(&mark));
+            let appends = counted || !held;
+            let mut ways = vec![Placed::Into(mark)];
+            if appends {
+                ways.push(Placed::Appended);
+            }
+            ways
+        }
+        placed => vec![placed],
     };
-    Some((placed, k))
+    Some((ways, k))
 }
 
 #[cfg(test)]
@@ -1226,6 +1815,7 @@ mod tests {
             ("git {push,$(:)}", "git push $(:)"),
             ("git 2>&1 pu{s..s}h", "git 2>&1 push"),
             ("bash -c 'git pu{s..s}h'", "bash -c 'git push'"),
+            ("echo \"$(echo {a,b})\"", "echo \"$(echo {a,b})\"\necho a b"),
             ("echo $(git pu{s..s}h)", "echo $(git push)"),
             ("cp f{,.bak}", "cp f f.bak"),
             ("cp $f{,.bak}", "cp $f $f.bak"),
@@ -1257,6 +1847,9 @@ mod tests {
             "echo # {a,b}",
             "echo {",
             "echo {$x}",
+            "git show HEAD@{$n}",
+            "git 2>/dev/null show HEAD@{$n}",
+            "grep braceccl f{x}",
             "grep -E \"^[a-z\\\"].{1,3}$\" f",
             "grep -E \"x.{1,3}$y.{1,3}\" f",
             "python3 - <<'E'\nx = {\"|\",\"&&\"}\ny = json.loads('{\"a\":[{\"b\",\"c\"}]}')\nE\n",
@@ -1285,6 +1878,17 @@ mod tests {
             "echo {-01..3}",
             "ssh -p {22..90000} host",
             "git {\u{1}..\u{10ffff}}",
+            "echo {@..B}",
+            "echo {[..]}",
+            "echo {1..b}",
+            "echo x >{a,b}",
+            "cat <<<{a,b}",
+            "echo {a},b}",
+            "git pu{$e}h",
+            "git pu{s$e}h",
+            "g{$e}t push",
+            "setopt BRACE_CCL; git pu{s}h",
+            "zsh -o braceccl -c 'git pu{s}h'",
         ] {
             assert_eq!(with_braces_expanded(cmd), Expanded::Unreadable, "{cmd}");
         }
@@ -1336,6 +1940,110 @@ mod tests {
     }
 
     #[test]
+    fn a_redirection_before_a_word_of_its_command_is_written_after_the_last() {
+        let moved = |cmd: &str| with_redirections_last(cmd).expect("read");
+        for (cmd, want) in [
+            ("git 2>&1 log -1", "git log -1 2>&1"),
+            ("git >f 2>&1 log | cat", "git log >f 2>&1 | cat"),
+            ("git {fd}>f log", "git log {fd}>f"),
+            ("git > 'a b' log", "git log > 'a b'"),
+            ("git 2 >f log", "git 2 log >f"),
+            ("git > >(cat) log", "git log > >(cat)"),
+            ("git > $(echo f) log", "git log > $(echo f)"),
+            ("echo $(git 2>&1 log)", "echo $(git log 2>&1)"),
+            (
+                "echo \"$(git 2>&1 log)\"",
+                "echo \"$(git 2>&1 log)\"\ngit log 2>&1",
+            ),
+            ("cat <<E a\nx < y z\nE", "cat a <<E\nx < y z\nE"),
+            ("sh -c 'git 2>&1 log'", "sh -c 'git log 2>&1'"),
+            (
+                "eval git 2\\>\\&1 log",
+                "eval git 2\\>\\&1 log\ngit log 2>&1",
+            ),
+        ] {
+            assert_eq!(moved(cmd).as_deref(), Some(want), "{cmd}");
+        }
+        for cmd in [
+            "git log 2>&1",
+            "git log > f; git log",
+            "git '>' log",
+            "diff <(ls a) <(ls b)",
+            "cat > f <<'E'\na > b c\nE",
+            "echo \"a > b c\"",
+        ] {
+            assert_eq!(moved(cmd), None, "{cmd}");
+        }
+        for cmd in ["git >! f log", "cat <<A $(cat <<B)\na\nA\nb\nB"] {
+            assert!(with_redirections_last(cmd).is_err(), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_line_whose_redirections_all_come_last_is_not_lexed_again() {
+        for cmd in [
+            "make 2>&1 | tail",
+            "cat > f <<'E'\na > b c\nE",
+            "git commit -m \"$(cat <<'E'\nReads `<(sort a)` and a -> b as bash does.\nE\n)\"",
+            "diff <(ls a) <(ls b)",
+            "ls >f 2>&1; ls",
+        ] {
+            assert!(!a_word_may_follow_a_redirection(cmd), "{cmd}");
+        }
+        let message = "\nSee `<<'E'` and a >f b\nE";
+        for (opener, closes) in [
+            ("git commit -m \"$(cat <<'E'", "\n)\""),
+            ("gh pr create --title \"it's a\" --body-file - <<'E'", ""),
+        ] {
+            let cmd = format!("{opener}{message}{closes}");
+            assert!(is_a_message_in_one_heredoc(&cmd), "{cmd}");
+            // The heredoc reader says the same of its body.
+            let lines = cmd.split('\n').count();
+            assert!(data_lines(&cmd, lines)[1], "{cmd}");
+        }
+        for (opener, closes) in [
+            ("git commit -m \"$(cat <<E", "\n)\""),
+            ("git commit -m \"$(cat <<'E'", "\n)\"; git >f log"),
+            ("git commit -m \"$(sh <<'E'", "\n)\""),
+            ("git commit -m 'x <<'E'", ""),
+            ("git commit -m x | sh <<'E'", ""),
+            ("git commit >f -m x <<'E'", ""),
+            ("git commit -F - <<'E' -q", ""),
+            ("git bisect run sh <<'E'", ""),
+            ("bash <<'E'", ""),
+        ] {
+            let cmd = format!("{opener}{message}{closes}");
+            assert!(!is_a_message_in_one_heredoc(&cmd), "{cmd}");
+        }
+        for cmd in [
+            "git >f log",
+            "git > >(cat) log",
+            "git >'a b' log",
+            "git <<E log\nx\nE",
+            "diff <(git >f log) x",
+            "git 2>&1 \\\nlog",
+            "bash <<'E'\ngit >f log\nE",
+        ] {
+            assert!(a_word_may_follow_a_redirection(cmd), "{cmd}");
+        }
+    }
+
+    #[test]
+    fn a_hostile_line_of_redirections_is_read_in_linear_time() {
+        let started = std::time::Instant::now();
+        for cmd in [
+            format!("git {} log", ">f ".repeat(30_000)),
+            format!("git {}", ">f x ".repeat(20_000)),
+            "git >f x;".repeat(12_000),
+            "eval git \\>f x;".repeat(6_000),
+            format!("echo {}", "$(git >f x) ".repeat(8_000)),
+        ] {
+            assert!(with_redirections_last(&cmd).expect("read").is_some());
+        }
+        assert!(started.elapsed() < std::time::Duration::from_secs(20));
+    }
+
+    #[test]
     fn many_xargs_on_one_line_are_held_to_one_budget() {
         let started = std::time::Instant::now();
         let many = "echo x|xargs -I% git %;".repeat(5_000);
@@ -1376,11 +2084,6 @@ mod tests {
                 "sh -c 'git push x'".to_owned(),
             ),
             (
-                "echo x | xargs -I% sh -c 'if :; then % x; fi'",
-                "then push x".to_owned(),
-            ),
-            ("echo x | xargs -I% % push", "git push".to_owned()),
-            (
                 "echo x | xargs -I% ssh % uptime",
                 "ssh github.com uptime".to_owned(),
             ),
@@ -1409,6 +2112,8 @@ mod tests {
             let all = with_xargs_words_filled(cmd).expect("read").join("\n");
             assert!(all.contains(&want), "{cmd}: {all}");
         }
+        // A placed program whose only other words are a redirection's stands alone.
+        assert!(with_xargs_words_filled("ls | xargs -I{} {} 2>/dev/null").is_some());
         // A verb from one filled command and a flag from another are never in one text.
         let texts = with_xargs_words_filled("echo x | xargs git").expect("read");
         assert!(texts.iter().any(|text| text.contains(&flag)), "{texts:?}");
@@ -1417,6 +2122,30 @@ mod tests {
                 !(text.contains("git commit ;") && text.contains(&flag)),
                 "{text}"
             );
+        }
+        // The words appended to a git with no verb may be a verb and its flags.
+        assert!(
+            texts
+                .iter()
+                .any(|text| text.contains(&format!("git commit {flag}")))
+        );
+        for quoted in [
+            r#"echo "$(echo push | xargs git)""#,
+            r#"sh -c "echo \"\$(echo push | xargs git)\"""#,
+            r#"sh -c "echo \"\`echo push | xargs git\`\"""#,
+        ] {
+            let read = readings(quoted).expect(quoted);
+            assert!(
+                read.iter().any(|text| text.contains("; git push ;")),
+                "{quoted}"
+            );
+        }
+        // Escaped, in a message no shell is handed, it is prose that names a command.
+        for prose in [
+            r#"gh issue comment 5 --body "Reads \`xargs env\` and \`sh -c\` apart.""#,
+            r#"echo "\`xargs -I{} sh -c '{} x'\`, \`echo x | sh\`""#,
+        ] {
+            assert!(readings(prose).is_some(), "{prose}");
         }
         let scripted = readings("sh -c 'echo push | xargs git'").expect("read");
         assert!(
@@ -1430,6 +2159,18 @@ mod tests {
     #[test]
     fn a_word_xargs_places_the_gate_cannot_write_out_makes_the_line_unreadable() {
         for cmd in [
+            "echo x | xargs -I% % push",
+            "echo x | xargs -I% sh -c 'if :; then % x; fi'",
+            "echo x | xargs -I% env % git push",
+            "echo x | xargs -I% env -S%",
+            "echo x | xargs -I% env -S %",
+            "echo x | xargs -J% git -C %",
+            "echo x | xargs -J% env %",
+            "echo x | xargs -J% sh % 'git push'",
+            "echo x | xargs -J% % push",
+            "echo x | xargs -I% -J@ echo @",
+            "echo x | xargs gh",
+            "echo x | xargs csh -c",
             "echo us | xargs -I% git p%h origin main",
             "echo hub | xargs -I% ssh git@git%.com",
             "echo x | xargs -I% gh pr view %x",
@@ -1480,6 +2221,11 @@ mod tests {
             "git rev-list HEAD | xargs git log -1",
             "ls | xargs -I{} sh -c 'echo \"== {}\"; cat {}'",
             "ls | xargs -I{} sh -c 'wc -l {}'",
+            "ls | xargs -J% cp % dest",
+            "ls | xargs -I{} -L1 echo {}",
+            "ls | xargs -n1 -I{} sh -c 'git log -1 {}'",
+            "ls | xargs -I{} -n 1 sh -c 'git log -1 {}'",
+            "ls | xargs -I{} env X={} ./run",
             "ls | xargs -0 sh -c 'wc -l \"$@\"' _",
             "ls | xargs -I% git add -- %/x",
             "ls | xargs -I% git -C % push",
