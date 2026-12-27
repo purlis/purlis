@@ -514,7 +514,7 @@ fn a_replay_git_stops_part_way_is_no_conflict_and_is_put_back_exactly_as_it_was(
     assert!(matches!(rebased, Rebased::Failed(_)), "{rebased:?}");
     assert!(!rebase_in_progress(&project.root));
     assert_eq!(
-        put_back(&project.root, &before.0, "refs/remotes/origin/main"),
+        put_back(&project.root, &before.0, "refs/remotes/origin/main", &[]),
         Ok(())
     );
     assert_eq!(project.as_it_is(), before, "exactly as it was");
@@ -540,7 +540,7 @@ fn putting_back_leaves_a_file_somebody_else_wrote_meanwhile() {
     std::fs::create_dir_all(project.root.join("new")).unwrap();
     std::fs::write(project.root.join("new/c.md"), "a chat's\n").unwrap();
 
-    let put = put_back(&project.root, &before, "refs/remotes/origin/main");
+    let put = put_back(&project.root, &before, "refs/remotes/origin/main", &[]);
 
     assert_eq!(
         put,

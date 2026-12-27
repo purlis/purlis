@@ -837,8 +837,13 @@ finding, and an assignment is a **guess**.
   (`token:"comment"`, `token: rotated every week`). After `password`, `passwd`, `api_key` and
   `apikey` a word is still refused, since people choose words as passwords;
 - after any of those names, Markdown's own punctuation (`` `token:`/`password=` ``) and a
-  placeholder: `UNVERIFIED`, `REDACTED`, `changeme`, `example`, `<your password>`, a row of
-  stars, a variable's name.
+  placeholder, which is a form no real value has: `<your password>`, `${NAME}`, `{{ name }}`,
+  a row of stars or of `x`, and the marks `UNVERIFIED` and `REDACTED` in capitals. `changeme` and
+  `example` are words, so they are refused after `password`.
+
+A value let through does not speak for the next one: where the key after it is `value`, `val`,
+`data`, `content` or `text`, that key's value is asked as the first key's
+(`token: "none", value: "…"`).
 
 What only hides a secret, on a phone's screen, in the app's log or in a report, still hides all
 of these.

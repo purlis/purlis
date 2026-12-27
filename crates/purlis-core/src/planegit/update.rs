@@ -689,8 +689,8 @@ fn move_onto(
         })
     };
     // Whatever stopped a move, the tree is put back, and the answer is the reason only where
-    // that worked.
-    let left = |reason: Left| match put_back(root, &before, theirs) {
+    // that worked. Nothing here was unsaved when the move began ([`held`]).
+    let left = |reason: Left| match put_back(root, &before, theirs, &[]) {
         Ok(()) => Updated::Left(reason),
         Err(still) => Updated::Left(Left::NotPutBack {
             said: reason.stopped_by(),
@@ -899,7 +899,15 @@ const AT_ONCE: usize = 200;
 ///   to touch.
 /// - A file the move added is removed only where its content is the one `towards` has, so it
 ///   is the checkout's own and nobody's work.
-pub(super) fn put_back(root: &Path, before: &str, towards: &str) -> Result<(), StillMoved> {
+/// - `unsaved` are the paths that held changes no commit had when the move began, such as a file
+///   the save holds back. A move refuses rather than write one, so none is the checkout's, and
+///   restoring one would write over the only copy.
+pub(super) fn put_back(
+    root: &Path,
+    before: &str,
+    towards: &str,
+    unsaved: &[String],
+) -> Result<(), StillMoved> {
     if rebase_in_progress(root) {
         let _ = git::run_untimed(root, &["rebase", "--abort"]);
     }
@@ -910,7 +918,12 @@ pub(super) fn put_back(root: &Path, before: &str, towards: &str) -> Result<(), S
             files: changed_paths(root),
         });
     }
-    let dirty: HashSet<String> = changed_paths(root).into_iter().collect();
+    let changed = || -> Vec<String> {
+        let mut now = changed_paths(root);
+        now.retain(|path| !unsaved.contains(path));
+        now
+    };
+    let dirty: HashSet<String> = changed().into_iter().collect();
     if dirty.is_empty() {
         return Ok(());
     }
@@ -962,7 +975,7 @@ pub(super) fn put_back(root: &Path, before: &str, towards: &str) -> Result<(), S
         }
     }
     let touched: HashSet<&str> = touched.iter().map(|(_, path)| path.as_str()).collect();
-    let still: Vec<String> = changed_paths(root)
+    let still: Vec<String> = changed()
         .into_iter()
         .filter(|path| touched.contains(path.as_str()))
         .collect();

@@ -2024,17 +2024,20 @@ pub(crate) fn signer_said(err: &str) -> String {
 /// A rebase that stopped for a reason other than a conflict, undone: aborted, the operator
 /// told `detail` and what to do `next`, and recorded as `failed` with that detail — the
 /// commit is on this laptop only.
+#[allow(clippy::too_many_arguments)]
 fn rebase_undone(
     root: &Path,
     branch: &str,
     head: &str,
     onto_id: &str,
+    unsaved: &[String],
     detail: String,
     next: &str,
     say: Sink,
 ) -> PushResult {
-    // The save's own commit is HEAD, and the tree was clean when it was made: put back to it.
-    let detail = match update::put_back(root, head, onto_id) {
+    // The save's own commit is HEAD: put back to it, but for what was not saved when the replay
+    // began, which is what the save holds back and anything written since.
+    let detail = match update::put_back(root, head, onto_id, unsaved) {
         Ok(()) => detail,
         Err(left) => format!("{detail}; {}", update::said_not_put_back(&left)),
     };
@@ -2373,6 +2376,7 @@ fn push_head_within(
                 ));
             }
             Some(onto_id) => {
+                let unsaved = changed_paths(root);
                 match rebase_onto_fetched(root, &onto_id, sign, deadline) {
                     Rebased::Replayed => {}
                     Rebased::Conflict(conflicts) => {
@@ -2411,6 +2415,7 @@ fn push_head_within(
                             &branch,
                             &head,
                             &onto_id,
+                            &unsaved,
                             format!("the rebase could not sign the replayed commit: {signer}"),
                             "Nothing was pushed, so nothing unsigned reached the remote. Fix the \
                          signer, then rebase onto the remote and push by hand.",
@@ -2428,6 +2433,7 @@ fn push_head_within(
                             &branch,
                             &head,
                             &onto_id,
+                            &unsaved,
                             if refused {
                                 said
                             } else {
@@ -2473,6 +2479,7 @@ fn push_head_within(
                             &branch,
                             &head,
                             &onto_id,
+                            &unsaved,
                             format!(
                                 "the rebase onto the remote did not finish within {} seconds, so \
                              purlis stopped it",
@@ -4345,8 +4352,11 @@ fn commit_push(
 }
 
 /// Takes what is staged and flagged out of the index and the object store, for a save about to
-/// refuse for another reason: no refusal leaves it there. What git has stopped part-way through is
-/// refused before this is reached, and its index is left to the person.
+/// refuse for another reason, so that no refusal after the save began to look leaves it there.
+///
+/// A save refused before it looks at any file (git stopped part-way through a merge, a project
+/// purlis may not write) leaves the index as the person has it: nothing is committed or sent, and
+/// what is staged there is theirs to finish.
 fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink) {
     let staged = staged_names(root);
     let flagged = guarded(root, &staged, &std::collections::HashSet::new(), pressed).0;
