@@ -1447,7 +1447,8 @@ fn unlock_where(
             if !unlocks(steps.as_deref()) {
                 continue;
             }
-            match worktree::unlock_registration(plane, ws, &repo, &piece.piece, id) {
+            match worktree::unlock_registration_at(plane, ws, &repo, &piece.path, &piece.piece, id)
+            {
                 Ok(worktree::Unlocked::TakenOff | worktree::Unlocked::NotLocked) => {}
                 Ok(worktree::Unlocked::ByAnother(_)) => tracing::warn!(
                     "purlis: a leftover lock on {repo} · {} stays: git's record of it is \

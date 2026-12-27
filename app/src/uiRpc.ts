@@ -2236,6 +2236,7 @@ export const commands = {
 	dockerPoolRemoveHeldRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolBringBackHeldRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolLetRunnerGo: __WINDOW_ONLY_RESULT,
+	dockerPoolRemoveOlderRunner: __WINDOW_ONLY_RESULT,
 	dockerPoolVersion: __WINDOW_ONLY_RESULT,
 	runnerImageOfThisVersion: __WINDOW_ONLY_RESULT,
 	clusterContexts: __WINDOW_ONLY_RESULT,
@@ -11042,6 +11043,16 @@ export type OldHome =
  */
 "elsewhere";
 
+/**  **What removing an older runner by hand came to** (#10184). */
+export type OlderRemoval = 
+/**  It is gone, or what of it stays is said in `left`. */
+{ state: "removed"; left: string | null } | 
+/**
+ *  **Nothing was removed**: its home holds its chats' conversations, or, where `unread` says
+ *  why, purlis could not read whether it does. They go only once the person is asked again.
+ */
+{ state: "holds_conversations"; unread: string | null };
+
 /**  **What helps a profile over what a pool's older runner takes** (#5175): by what makes its image. */
 export type OlderRunner = 
 /**  A pool of purlis's own image: a new runner on the current image, which the window makes. */
@@ -11066,6 +11077,19 @@ export type OlderSandbox = {
 	 */
 	pool?: string | null,
 };
+
+/**  **How an older runner of a pool stands**, as Settings › Pools lists it (#10184). */
+export type OlderStanding = 
+/**  It runs and drains: `chats` still run there, as the last look found, or none was counted. */
+{ state: "draining"; chats: number | null } | 
+/**  Its container is stopped, and no look has checked it yet. */
+{ state: "stopped" } | 
+/**  It is kept for its chats' conversations. */
+{ state: "held" } | 
+/**  It could not be checked for work only it holds, and what is left of it. */
+{ state: "not_checked"; left: NotChecked } | 
+/**  Docker did not say whether it runs. */
+{ state: "not_read" };
 
 /**  What runs on one device, of what the window has open. */
 export type OnADevice = {
@@ -12927,6 +12951,11 @@ export type PoolDisk = {
 	 *  said apart rather than counted as nothing.
 	 */
 	not_listed: number,
+	/**
+	 *  How many of its runners' homes Docker listed with no size purlis could read (#3856), as
+	 *  where Docker did not work it out: said apart too, and not as one not listed.
+	 */
+	size_not_known: number,
 };
 
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */
@@ -13123,6 +13152,17 @@ export type PoolNamedBy = {
 export type PoolNotChecked = {
 	runner: string,
 	left: NotChecked,
+};
+
+/**  **An older runner of a pool, as its page lists it** (#10184). */
+export type PoolOlder = {
+	runner: string,
+	standing: OlderStanding,
+	/**
+	 *  The work it holds that no fetch brings, as the last look found it, a sentence each, shown
+	 *  safely: what removing it by hand names as lost.
+	 */
+	left: string[],
 };
 
 /**
@@ -13841,8 +13881,8 @@ export type PoolVersion = {
 	 */
 	draining: number,
 	/**
-	 *  How many of its older runners are held: each stopped with what its chats left, and stays with
-	 *  its home until the person brings their conversations back or discards them.
+	 *  How many of its older runners are held: each has what its chats left in its home, and stays
+	 *  with it until the person brings their conversations back or discards them.
 	 */
 	held: number,
 	/**
@@ -13886,6 +13926,11 @@ export type PoolVersion = {
 	 *  each by name with what is left of it: the Pools group names each in a line of its own.
 	 */
 	not_checked: PoolNotChecked[],
+	/**
+	 *  **Its older runners, each with how it stands** (#10184): the pool's page lists them, and
+	 *  removes one by hand.
+	 */
+	older: PoolOlder[],
 	/**
 	 *  **How many runners on its engine belong to another desktop** (#7192), as a line ("2
 	 *  runners belong to another desktop"): two desktops can share one remote engine, each with

@@ -400,6 +400,7 @@ pub(crate) const ANSWER_CLASSES: &[(Class, &[&str])] = &[
             "docker_pool_link",
             "docker_pool_make_again",
             "docker_pool_remove_held_runner",
+            "docker_pool_remove_older_runner",
             "docker_pool_replace_runner",
             "docker_pool_version",
             "docker_pools",
