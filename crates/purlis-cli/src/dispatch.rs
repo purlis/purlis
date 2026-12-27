@@ -1263,11 +1263,26 @@ pub fn tell(via: Via, to: u32, text: &str) -> Result<String, CliError> {
         text: text.clone(),
     };
     let answered = match sent(via, What::Tell { to, text }, queued)? {
+        Fate::Answered(Answered::WaitsForRoom {
+            name,
+            instruction,
+            why,
+            ..
+        }) => {
+            return Ok(waits_for_room(to, &name, instruction, &why));
+        }
         Fate::Answered(answered) => answered,
         Fate::Queued => return Ok(queued_said(&format!("follow-up to chat {to}"))),
         Fate::DeliveredEarlier => return Ok(delivered_earlier(&format!("follow-up to chat {to}"))),
     };
     Ok(told_text(to, sent_to(answered)?))
+}
+
+/// What a tell to sleeping task `to`, called `name`, says where a task limit leaves no room to
+/// wake it (#10646), for `why`.
+fn waits_for_room(to: u32, name: &str, instruction: Option<u32>, why: &str) -> String {
+    let _ = (to, name, instruction, why);
+    String::new()
 }
 
 /// What a tell to chat `to` says it became of it, from the app's answer.

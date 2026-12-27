@@ -953,6 +953,14 @@ impl Limits {
     }
 }
 
+/// **The count that leaves no room to wake a task waiting on its request** (#10646), or `None`:
+/// how many tasks its asking chat has running, then how many running chats its lineage holds. A
+/// wake is no dispatch, so it is held to no other limit.
+pub fn no_room_to_wake(limits: &Limits, lineage: &Lineage) -> Option<Refused> {
+    let _ = (limits, lineage);
+    None
+}
+
 /// **Whether a dispatch may start**, by `limits` and the asking chat's `lineage` as it stands.
 ///
 /// In the order the dispatch decision asks (spec #1434): a limit of 0, which switches dispatch

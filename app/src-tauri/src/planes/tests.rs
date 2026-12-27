@@ -13784,3 +13784,7 @@ fn a_cancel_of_a_hibernated_waiting_task_wakes_nothing_and_ends_it() {
     );
     assert!(held.tasks().ledger().ending(task));
 }
+
+/// Who may wake a task waiting on its request, and the task limits it is woken under (#10646).
+#[cfg(unix)]
+mod wake_rights;
