@@ -1,0 +1,13 @@
+{
+  "name": "prototype-recording-10723",
+  "private": true,
+  "description": "PROTOTYPE for #10723. Throwaway, never merged.",
+  "type": "module",
+  "dependencies": {
+    "@posthog/rrweb-record": "^0.0.60",
+    "@rrweb/record": "^2.4.2",
+    "posthog-js": "^1.467.13",
+    "rrweb": "^2.4.2",
+    "rrweb-player": "^2.4.2"
+  }
+}
