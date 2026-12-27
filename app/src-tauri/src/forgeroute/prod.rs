@@ -1208,6 +1208,7 @@ mod tests {
         use purlis_core::dispatchrecord::waiting_fixture::{
             ASKER, BRANCH, TASK, waiting_task_fixture,
         };
+        use purlis_core::forge::createdbranches::{HeadToMerge, Standing};
         let config = tempfile::tempdir().unwrap();
         let dir = tempfile::tempdir().unwrap();
         let project = std::fs::canonicalize(dir.path()).unwrap();
@@ -1233,10 +1234,19 @@ mod tests {
         };
         assert_eq!(may_push_from(TASK), Some(pushed.clone()));
         assert_eq!(may_push_from(ASKER), None);
-        assert_eq!(
-            recorded.running_tasks_tip(&project, ASKER, "github.com", 7, BRANCH),
-            Some(pushed)
-        );
+        let head = HeadToMerge {
+            host: "github.com",
+            repo_id: 7,
+            branch: BRANCH,
+            sha: &pushed,
+            request: None,
+            base_ref: None,
+        };
+        let running_tasks_tip = match recorded.standing(&project, ASKER, &head) {
+            Standing::RunningTask(tip) => Some(tip),
+            Standing::Own(_) | Standing::Not(_) => None,
+        };
+        assert_eq!(running_tasks_tip, Some(pushed));
     }
 
     /// **[`ChatGate`], slice G's source as the route's gate, at its own seam** (#8959; journey J4
