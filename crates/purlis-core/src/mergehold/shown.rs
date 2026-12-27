@@ -1,0 +1,214 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! **What a newer read of a held request is against what the person was shown** (#10785): the
+//! same, tighter or greener, changed, or not read.
+//!
+//! - **Not read is no change.** A fact the forge did not give this time keeps what the ask shows
+//!   of it ([`Facts::kept`]). A press that finds one not read performs nothing and keeps the
+//!   person's yes ([`Unread`]).
+//! - **Tighter or greener asks nothing again**: whoever said yes to what was shown would say yes
+//!   to this too. A ruleset read where none could be, a check more that the base requires, checks
+//!   that passed, an approval gained.
+//! - **Every other difference asks again**, in one line that says what changed
+//!   ([`Facts::asks_again`]).
+
+use super::{Facts, LandAs, Ruleset, Seen, method_word};
+use crate::forge::checks::{Ci, Judged, Required};
+
+/// The longest name of the forge's that a line of purlis's quotes, in characters.
+const NAME_LIMIT: usize = 80;
+
+/// **What of a request a press could not read** (#10785).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unread {
+    /// The repo's lock: whether a ruleset protects the base.
+    Lock,
+    /// The checks at its head.
+    Checks,
+    /// Which checks its base requires.
+    Required,
+}
+
+impl Unread {
+    /// What was not read, as a refusal says it.
+    pub fn what(self) -> &'static str {
+        match self {
+            Unread::Lock => "the rules that protect its base",
+            Unread::Checks => "its checks",
+            Unread::Required => "which checks its base requires",
+        }
+    }
+}
+
+/// **What the person is asked of, and what became of that question** (#10785).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Asking {
+    /// **Which question the ask puts**: another number each time a fact changed that must be
+    /// asked of again. A confirmation the window has open holds while this is the same, though
+    /// the row under it shows checks that passed meanwhile.
+    pub question: u64,
+    /// What changed since the person was last asked, in one line of purlis's.
+    pub changed: Option<String>,
+    /// What the press's own read could not read. Nothing is performed while it is set.
+    pub unread: Option<Unread>,
+    /// The digests the ask showed since the person was asked, each of facts no worse than the
+    /// one before: a press may hand back any of them.
+    pub(super) shown: Vec<String>,
+    /// When the newest read the ask took was made: an older one never replaces it.
+    pub(super) newest: u64,
+}
+
+fn named(name: &str) -> String {
+    crate::shown::one_line(name, NAME_LIMIT)
+}
+
+pub(super) fn named_all(names: &[String]) -> String {
+    let names: Vec<String> = names.iter().map(|name| named(name)).collect();
+    names.join(", ")
+}
+
+impl Facts {
+    /// **The checks as the row shows them**: judged by the checks the base requires, where the
+    /// forge names any ([`crate::forge::checks::Checks::judged`]).
+    pub fn judged(&self) -> Judged {
+        self.checks.judged(&self.required)
+    }
+
+    /// **Whether a fact of this read may be read by asking the forge once more**: one that came
+    /// late, or that the forge failed on its own side.
+    pub fn still_to_read(&self) -> bool {
+        self.ruleset.still_to_read()
+            || self.checks.total.is_none()
+            || self.required == Required::Unread { passing: true }
+    }
+
+    /// Whether `self` and `other` show the person the same, whenever each was read: the one
+    /// definition of it, the digest a press hands back.
+    pub(super) fn shows_as(&self, other: &Facts) -> bool {
+        self.digest(LandAs::Merge) == other.digest(LandAs::Merge)
+    }
+
+    /// **What `newer` left unread that the person was shown.** A fact that was unknown when they
+    /// were asked is no news where it is unknown still.
+    pub(super) fn left_unread(&self, newer: &Facts) -> Option<Unread> {
+        if self.ruleset.seen() != Seen::Unknown && newer.ruleset.still_to_read() {
+            Some(Unread::Lock)
+        } else if self.checks.total.is_some() && newer.checks.total.is_none() {
+            Some(Unread::Checks)
+        } else if matches!(self.required, Required::Named(_))
+            && matches!(newer.required, Required::Unread { .. })
+        {
+            Some(Unread::Required)
+        } else {
+            None
+        }
+    }
+
+    /// **`newer`, with what it left unread as `self` shows it.** Checks kept so keep the time
+    /// they were read too, since the row says "as of".
+    pub fn kept(&self, mut newer: Facts) -> Facts {
+        if self.ruleset.seen() != Seen::Unknown && newer.ruleset.still_to_read() {
+            newer.ruleset = self.ruleset.clone();
+            newer.gaps.clone_from(&self.gaps);
+        }
+        if matches!(newer.required, Required::Unread { .. }) {
+            newer.required = self.required.clone();
+        }
+        if self.checks.total.is_some() && newer.checks.total.is_none() {
+            newer.checks = self.checks.clone();
+            newer.read_at = self.read_at;
+        }
+        if !newer.reviews_read {
+            newer.approved_by.clone_from(&self.approved_by);
+            newer.reviews_read = self.reviews_read;
+        }
+        newer
+    }
+
+    /// **Why the person must be asked again where the request reads as `newer`**, in one line, or
+    /// `None` where whoever said yes to `self` would say yes to it: nothing changed, or only for
+    /// the tighter or the greener. `newer` has what it left unread filled in ([`Self::kept`]).
+    pub(super) fn asks_again(&self, newer: &Facts) -> Option<String> {
+        if self.title != newer.title {
+            return Some("its title changed".to_owned());
+        }
+        if self.author != newer.author {
+            return Some("its author changed".to_owned());
+        }
+        if self.squash != newer.squash {
+            return Some(format!(
+                "the repo now merges by {}, not by {}",
+                method_word(newer.squash),
+                method_word(self.squash)
+            ));
+        }
+        self.lock_asks_again(newer)
+            .or_else(|| self.checks_ask_again(newer))
+            .or_else(|| match (&self.approved_by, &newer.approved_by) {
+                (Some(by), now) if now.as_ref() != Some(by) => {
+                    Some(format!("the approval by {} no longer stands", named(by)))
+                }
+                _ => None,
+            })
+    }
+
+    fn lock_asks_again(&self, newer: &Facts) -> Option<String> {
+        let said = match (&self.ruleset, &newer.ruleset) {
+            (Ruleset::Protects, Ruleset::None) => "a ruleset no longer protects its base",
+            (Ruleset::None, Ruleset::Protects) => "a ruleset now protects its base",
+            (Ruleset::Unknown(_) | Ruleset::NotYet(_), Ruleset::None) => {
+                "no ruleset protects its base, which could not be read before"
+            }
+            (Ruleset::Protects | Ruleset::None, Ruleset::Unknown(_) | Ruleset::NotYet(_)) => {
+                "purlis can no longer read whether a ruleset protects its base"
+            }
+            (Ruleset::Protects, Ruleset::Protects) | (Ruleset::None, Ruleset::None)
+                if self.gaps != newer.gaps =>
+            {
+                "the repo's lock changed"
+            }
+            _ => return None,
+        };
+        Some(said.to_owned())
+    }
+
+    fn checks_ask_again(&self, newer: &Facts) -> Option<String> {
+        if let Required::Named(was) = &self.required {
+            let now: &[_] = match &newer.required {
+                Required::Named(now) => now,
+                Required::Unnamed | Required::Unread { .. } => &[],
+            };
+            let dropped: Vec<String> = was
+                .iter()
+                .filter(|one| !now.contains(one))
+                .map(|one| one.name.clone())
+                .collect();
+            if !dropped.is_empty() {
+                return Some(format!(
+                    "its base no longer requires {}",
+                    named_all(&dropped)
+                ));
+            }
+        }
+        let (was, now) = (self.judged(), newer.judged());
+        // A row that judges every check alike names none of them: its word said one had failed.
+        if was.by_required || was.ci != Ci::Failed {
+            let red: Vec<String> = now
+                .red()
+                .filter(|name| !was.red().any(|had| had == *name))
+                .cloned()
+                .collect();
+            if !red.is_empty() {
+                return Some(format!("{} failed", named_all(&red)));
+            }
+        }
+        (was.ci != now.ci && now.ci != Ci::Passed).then(|| {
+            format!(
+                "its checks went from {} to {}",
+                was.ci.word(),
+                now.ci.word()
+            )
+        })
+    }
+}

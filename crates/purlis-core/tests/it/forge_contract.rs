@@ -1219,6 +1219,7 @@ mod cases {
                 ci: Ci::Passed,
                 why: None,
                 failed: Vec::new(),
+                each: Vec::new(),
             }
         );
         spent(&over);

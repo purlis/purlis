@@ -461,6 +461,12 @@ const FACTS: MergeShown = {
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  waiting: [],
+  failed: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
@@ -684,7 +690,7 @@ describe("a held merge in Asks (R-115)", () => {
     );
     await confirming(view);
 
-    await moves([showing({ ruleset: "protects", read_at: REREAD_AT + 60 })]);
+    await moves([showing({ ruleset: "protects", question: 2, read_at: REREAD_AT + 60 })]);
 
     await waitFor(() =>
       expect(

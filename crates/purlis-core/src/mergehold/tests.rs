@@ -994,6 +994,8 @@ fn a_pinned_request_is_asked_only_at_the_head_the_chat_pinned() {
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: crate::forge::checks::Required::Unnamed,
+        reviews_read: true,
     };
     let at = |head: &str| MergeKey {
         repo: Repo::try_from("o/r").unwrap(),
@@ -1038,6 +1040,8 @@ fn a_pinned_ask_whose_head_moves_is_retired_and_not_raised_at_the_new_head() {
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: crate::forge::checks::Required::Unnamed,
+        reviews_read: true,
     };
     let at = |head: &str| MergeKey {
         repo: Repo::try_from("o/r").unwrap(),
@@ -1107,6 +1111,8 @@ fn a_lock_that_changed_as_the_head_moved_still_says_so() {
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: crate::forge::checks::Required::Unnamed,
+        reviews_read: true,
     };
     let at = |head: &str, base: &str| MergeKey {
         repo: Repo::try_from("o/r").unwrap(),

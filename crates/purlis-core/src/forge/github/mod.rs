@@ -1747,6 +1747,34 @@ impl Requests for GitHub {
         })
     }
 
+    fn required_checks(
+        &self,
+        caller: &Caller,
+        path: &str,
+        branch: &str,
+    ) -> Result<Option<Vec<checks::RequiredCheck>>, ForgeError> {
+        let (owner, name) = owner_name(path);
+        let repo = format!("repos/{}/{}", quote(owner), quote(name));
+        let api = format!(
+            "{repo}/rules/branches/{}?per_page={RULES_PER_PAGE}",
+            quote(branch)
+        );
+        let doing = format!("reading the checks {branch} of {path} requires");
+        let rules = self.0.ask(caller, &Call::get(&api, LIST_TIMEOUT), &doing)?;
+        let rules = rules
+            .as_array()
+            .ok_or_else(|| ForgeError::new(format!("{doing}: GitHub answered no list")))?;
+        if rules.len() >= RULES_PER_PAGE {
+            return Err(ForgeError::new(format!(
+                "{doing}: GitHub gave a full page of rules, and purlis reads only one"
+            )));
+        }
+        let api = format!("{repo}/branches/{}", quote(branch));
+        let gone = |reply: &Reply| a_404_saying(reply, &[BRANCH_NOT_FOUND]);
+        let branch = self.0.found(caller, &api, &doing, gone)?;
+        Ok(Some(checks::github_required(rules, branch.as_ref())?))
+    }
+
     fn annotations(
         &self,
         caller: &Caller,

@@ -9,30 +9,19 @@ import { asksMoved } from "./asks";
  * sentence it asks once more, and what its answer is bound to. A confirmation holds only while
  * this is the same, so a row that moves under it takes it back.
  *
- * A held merge's is what its row shows of the request (T1-40): its head and every fact the forge
- * gave, so a refresh of any of them (Q248), the ruleset state among them (R-150), asks from the
- * start. The time of the read is no part of it: a re-read that finds the same is the same
- * question, of newer facts.
+ * A held merge's is its head and the core's own number for the question (#10785), which is
+ * another one wherever a fact changed that the person is asked of again: the ruleset state
+ * (R-150), a check that failed, a title. A re-read that finds the same, checks that passed since,
+ * or a read that came late is the same question, of newer facts.
  */
 export function confirmationOf(ask: Shown, facts?: MergeShown): string {
   const path = ask.answer;
   const bound =
     path.via === "merge-hold"
-      ? JSON.stringify([path.repo, path.number, path.head, ...said(facts ?? path.facts)])
+      ? JSON.stringify([path.repo, path.number, path.head, (facts ?? path.facts).question])
       : JSON.stringify(path);
   return [ask.ask, ask.risk?.confirm ?? "", bound].join("\n");
 }
-
-/** What a merge row shows of `facts`, but when they were read: the digest the press hands back
- *  among them (T1-41), so a fact the row doesn't spell out, such as an approval, asks anew too. */
-const said = (facts: MergeShown) => [
-  facts.title,
-  facts.author,
-  facts.base,
-  facts.checks,
-  facts.ruleset,
-  facts.digest,
-];
 
 /**
  * **What a held merge says while a press of it is at the forge** (#9156), in purlis's words, or

@@ -1081,10 +1081,10 @@ fn enqueue_waits_for_a_required_check_and_then_takes_two_presses() {
 }
 
 /// #10785: the ruleset really stops protecting main between Enqueue and its yes. The yes queues
-/// nothing and says what changed; the ask stands asked of what it shows now, so the next yes
+/// nothing and says what changed; the person is asked of what it shows now, and the yes to that
 /// queues the request.
 #[test]
-fn a_ruleset_lifted_before_the_yes_is_said_and_the_next_yes_queues() {
+fn a_ruleset_lifted_before_the_yes_is_said_and_asked_of_again() {
     purlis_core::unsteered!();
     let journey = Journey::new();
     journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
@@ -1105,7 +1105,16 @@ fn a_ruleset_lifted_before_the_yes_is_said_and_the_next_yes_queues() {
     assert!(journey.queued().is_empty(), "nothing was queued");
     let now = journey.holds.every().remove(0);
     assert_eq!(now.facts.ruleset, mergehold::Ruleset::None);
-    assert_eq!(journey.says_yes_to(&now), Ok(()), "the next yes acts");
+    assert_eq!(
+        now.asking.changed.as_deref(),
+        Some("a ruleset no longer protects its base")
+    );
+    assert!(
+        journey.says_yes_to(&now).is_err(),
+        "nobody was asked of it yet"
+    );
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    assert_eq!(journey.says_yes_to(&journey.holds.every()[0]), Ok(()));
     assert_eq!(journey.queued(), [number]);
 }
 
@@ -1133,10 +1142,43 @@ fn a_lock_read_that_fails_once_at_the_press_asks_nothing_again() {
     assert_eq!(presses, Some(2), "{refusals:?}");
 }
 
-/// #10785: a job no rule requires that ends between Enqueue and its yes is not asked about: the
-/// yes queues the request.
+/// #10785: the forge failing the lock's read twice, as the press asks it again itself, leaves
+/// nothing known to have changed: nothing is queued, the refusal says what could not be read, and
+/// the yes stands, so the same press again queues the request.
 #[test]
-fn a_job_not_required_that_ends_before_the_yes_asks_nothing_again() {
+fn a_lock_the_press_cannot_read_queues_nothing_and_keeps_the_yes() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    *journey.lock_fails.lock().unwrap() = 2;
+
+    let said = journey
+        .says_yes_to(&shown)
+        .expect_err("the lock was not read");
+
+    assert!(said.contains("could not read the rules"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    let now = journey.holds.every().remove(0);
+    assert_eq!(
+        now.asking.question, shown.asking.question,
+        "the same question"
+    );
+    assert_eq!(now.facts.ruleset, mergehold::Ruleset::Protects);
+    assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
+    assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: a job no rule requires that turns red between Enqueue and its yes was not on the row
+/// the person said yes to: nothing is queued, and the refusal names it.
+#[test]
+fn a_job_not_required_that_fails_before_the_yes_is_named_and_asked_of_again() {
     purlis_core::unsteered!();
     let journey = Journey::new();
     journey.main_requires_gate(30, fake_forge::Conclusion::Failure, 90);
@@ -1144,9 +1186,36 @@ fn a_job_not_required_that_ends_before_the_yes_asks_nothing_again() {
     journey.wait(60);
     let (answer, _) = journey.enqueue(number, &head);
     assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    journey.wait(60);
 
-    let (presses, refusals) =
-        journey.presses_until_queued(number, &head, |journey| journey.wait(60));
+    let said = journey.says_yes_to(&shown).expect_err("lint failed since");
+
+    assert!(
+        said.starts_with("lint failed since you were asked"),
+        "{said}"
+    );
+    assert!(journey.queued().is_empty(), "nothing was queued");
+}
+
+/// #10785: a job no rule requires that passes between Enqueue and its yes, seen by the watch and
+/// then by the press, is not asked about: the yes queues the request.
+#[test]
+fn a_job_not_required_that_passes_before_the_yes_asks_nothing_again() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 90);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |journey| {
+        journey.wait(60);
+        super::watched_once(journey);
+    });
 
     assert_eq!(presses, Some(2), "{refusals:?}");
 }

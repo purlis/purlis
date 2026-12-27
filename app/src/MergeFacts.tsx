@@ -53,6 +53,32 @@ const LOOK_SAID: Record<LookShown, (facts: MergeShown) => string> = {
 /** **A head the chat didn't push** (R-124), by the pushes purlis recorded for it. */
 export const NOT_PUSHED_HERE = "This chat didn't push this head, by the pushes purlis recorded.";
 
+/** How many check names one sentence gives before it only counts the rest. */
+const NAMES_SAID = 5;
+
+/** Checks by name, the first few of many. */
+const namesOf = (names: readonly string[]) =>
+  names.length <= NAMES_SAID
+    ? names.join(", ")
+    : `${names.slice(0, NAMES_SAID).join(", ")} and ${names.length - NAMES_SAID} more`;
+
+/**
+ * **The checks, the ones its base requires apart from the rest** (#10785): the word is of the
+ * required ones, with those waited for and those that failed by name, and a failed check that
+ * isn't required is named as that. Where the forge names no required check, the word is of all.
+ */
+const checksSaid = (facts: MergeShown) =>
+  [
+    `${facts.by_required ? "Required checks" : "Checks"} ${facts.checks} as of ${clock(facts.read_at)}.`,
+    ...(facts.failed.length > 0 ? [`Failed: ${namesOf(facts.failed)}.`] : []),
+    ...(facts.waiting.length > 0
+      ? [`Waiting for required checks: ${namesOf(facts.waiting)}.`]
+      : []),
+    ...(facts.other_red.length > 0
+      ? [`Failed, but not required: ${namesOf(facts.other_red)}.`]
+      : []),
+  ].join(" ");
+
 /** A time of day, as a row says when the forge was read. */
 const clock = (secs: number) =>
   new Date(secs * 1000).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
@@ -73,9 +99,10 @@ const clock = (secs: number) =>
 export function MergeFacts({ facts }: { facts: MergeShown }) {
   return (
     <span className="merge-facts">
-      {`Into ${facts.base}, opened by ${facts.author}. Checks ${facts.checks} as of ${clock(facts.read_at)}. `}
+      {`Into ${facts.base}, opened by ${facts.author}. ${checksSaid(facts)} `}
       <span className="merge-protection">{`${RULESET_SAID[facts.ruleset](facts.base, facts.ruleset_why)} ${MERGE_GAP}`}</span>
       {facts.lock_changed && ` ${LOCK_CHANGED}`}
+      {facts.changed !== null && ` Since you were asked, ${facts.changed}.`}
       {facts.unaccepted && ` ${HELD_UNACCEPTED}`}
       {` ${LOOK_SAID[facts.look](facts)}`}
       {!facts.pushed_here && ` ${NOT_PUSHED_HERE}`}

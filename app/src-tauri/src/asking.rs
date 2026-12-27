@@ -285,8 +285,24 @@ pub struct MergeShown {
     /// The branch it merges into: the ask's key's.
     pub base: String,
     /// The checks at its head, as one of the five words: `PASSED`, `FAILED`, `RUNNING`, `NOT
-    /// RUN` or `UNKNOWN`.
+    /// RUN` or `UNKNOWN`. Of the checks its base requires alone where `by_required` (#10785).
     pub checks: String,
+    /// **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
+    /// names none, it is every check's.
+    pub by_required: bool,
+    /// The required checks still running or not reported, by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub waiting: Vec<String>,
+    /// The required checks that failed, by name, written out inertly.
+    pub failed: Vec<String>,
+    /// The checks that failed and are not required, by name, written out inertly: never the
+    /// verdict.
+    pub other_red: Vec<String>,
+    /// **What changed since the person was asked** (#10785), in one line of purlis's.
+    pub changed: Option<String>,
+    /// **Which question the ask puts** (#10785): another number where a fact changed that the
+    /// person is asked of again. An open confirmation holds while it is the same.
+    pub question: u32,
     /// When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02".
     pub read_at: u32,
     /// Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
@@ -384,6 +400,8 @@ impl MergeShown {
         lock_changed: bool,
     ) -> Self {
         use purlis_core::mergehold::{Look, Ruleset};
+        let judged = facts.judged();
+        let named = |names: &[String]| names.iter().map(|name| said_inertly(name)).collect();
         let (look, approved_by, since_viewed) = match look {
             Look::Viewed => (LookShown::Viewed, None, None),
             Look::Approved { by } => (LookShown::Approved, Some(said_inertly(&by)), None),
@@ -393,7 +411,13 @@ impl MergeShown {
             title: said_inertly(&facts.title),
             author: said_inertly(&facts.author),
             base: base.to_owned(),
-            checks: facts.checks.ci.word().to_owned(),
+            checks: judged.ci.word().to_owned(),
+            by_required: judged.by_required,
+            waiting: named(&judged.waiting),
+            failed: named(&judged.failed),
+            other_red: named(&judged.other_red),
+            changed: None,
+            question: 0,
             read_at: u32::try_from(facts.read_at).unwrap_or(u32::MAX),
             ruleset: facts.ruleset.seen().into(),
             ruleset_why: match &facts.ruleset {
@@ -407,6 +431,23 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+        }
+    }
+
+    /// What the row of the ask `waits` shows.
+    pub fn of_ask(waits: &purlis_core::mergehold::Waits) -> Self {
+        Self {
+            changed: waits.asking.changed.as_deref().map(said_inertly),
+            question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
+            unaccepted: waits.unaccepted,
+            ..Self::of(
+                &waits.facts,
+                waits.key.base.as_str(),
+                waits.look.clone(),
+                waits.pushed_here,
+                waits.act,
+                waits.lock_changed(),
+            )
         }
     }
 }
@@ -2302,39 +2343,32 @@ fn merge_key(session: u32, key: &purlis_core::mergehold::MergeKey) -> String {
 pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
     use purlis_core::mergehold::LandAs;
     let key = &waits.key;
+    let press = Offered {
+        id: MERGE.to_owned(),
+        label: waits.act.button().to_owned(),
+        allows: true,
+        preselected: None,
+        scope: None,
+        confirm: None,
+    };
+    // No press while a check its base requires has not passed yet (#10785): the forge refuses it.
+    let offered = waits.waits_for().is_empty().then_some(press);
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
         // The chat's 403 names the ask by these same words (#9728).
         says: said_inertly(&purlis_core::heldact::said::merge_row(waits.act, key)),
-        options: vec![
-            Offered {
-                id: MERGE.to_owned(),
-                label: waits.act.button().to_owned(),
-                allows: true,
-                preselected: None,
-                scope: None,
-                confirm: None,
-            },
-            refuses(DONT_MERGE, "Don't merge"),
-        ],
+        options: offered
+            .into_iter()
+            .chain([refuses(DONT_MERGE, "Don't merge")])
+            .collect(),
         source: AskSource::MergeHold,
         chain: Vec::new(),
         answer: AnswerPath::MergeHold {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown {
-                unaccepted: waits.unaccepted,
-                ..MergeShown::of(
-                    &waits.facts,
-                    key.base.as_str(),
-                    waits.look.clone(),
-                    waits.pushed_here,
-                    waits.act,
-                    waits.lock_changed(),
-                )
-            },
+            facts: MergeShown::of_ask(waits),
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",

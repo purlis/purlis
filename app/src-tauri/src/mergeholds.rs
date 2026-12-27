@@ -64,6 +64,7 @@ use std::sync::{Mutex, PoisonError, Weak};
 use purlis_core::askoutcome::{Answer as Told, PutAwayBy};
 use purlis_core::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Hold, Stop, Target};
 use purlis_core::forge::backend::{Caller, ForgeBackend};
+use purlis_core::forge::checks::Required;
 use purlis_core::forge::pr::{Changes, Landing, Repo as OnForge};
 use purlis_core::forge::proxy::MergeWaits;
 use purlis_core::harness::asks::{Admitted, Answerer};
@@ -1262,7 +1263,12 @@ fn watched_once(project: &dyn Project) -> bool {
             .find(|one| one.session == session && one.key == *key)
             .map(|one| one.facts);
         let lock = match &shown {
-            Some(facts) if !facts.ruleset.still_to_read() => TheLock::Skipped,
+            Some(facts)
+                if !facts.ruleset.still_to_read()
+                    && facts.required != (Required::Unread { passing: true }) =>
+            {
+                TheLock::Skipped
+            }
             _ => TheLock::Read,
         };
         let read = project
@@ -1671,32 +1677,28 @@ fn reread_shown(
     if refreshed == Refreshed::Retired {
         return Err(RETIRED.to_owned());
     }
-    let shown = waiting_now(project)
+    let ask = waiting_now(project)
         .into_iter()
-        .find(|one| one.session == session && one.key == now)
-        .map_or_else(
-            || {
-                MergeShown::of(
-                    &facts,
-                    now.base.as_str(),
-                    mergehold::Look::NotViewed { since: None },
-                    false,
-                    mergehold::LandAs::Merge,
-                    false,
-                )
-            },
-            |one| MergeShown {
-                unaccepted: one.unaccepted,
-                ..MergeShown::of(
-                    &facts,
-                    now.base.as_str(),
-                    one.look.clone(),
-                    one.pushed_here,
-                    one.act,
-                    one.lock_changed(),
-                )
-            },
-        );
+        .find(|one| one.session == session && one.key == now);
+    // Its base requires checks that have not passed yet: nothing is asked, and the row says what
+    // it waits for (#10785).
+    if let Some(why) = ask.as_ref().and_then(mergehold::Waits::held_back) {
+        return Err(why.to_string());
+    }
+    let shown = ask.as_ref().map_or_else(
+        || {
+            MergeShown::of(
+                &facts,
+                now.base.as_str(),
+                mergehold::Look::NotViewed { since: None },
+                false,
+                mergehold::LandAs::Merge,
+                false,
+            )
+        },
+        // What the ask holds, not the read alone: what the read left unread shows as it did.
+        MergeShown::of_ask,
+    );
     Ok(MergeReread {
         head: now.head.as_str().to_owned(),
         facts: shown,
@@ -1809,18 +1811,35 @@ fn reread_as(
 ) -> Result<(MergeKey, mergehold::Facts, Refreshed), Unread> {
     let holds = project.holds();
     let (was, on) = waiting(holds, session, repo, number, head).map_err(Unread::Said)?;
-    let read = project
-        .read(
+    let ask_the_forge = || {
+        project.read(
             &on,
             u64::from(number),
             mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
             TheLock::Read,
         )
-        .map_err(|why| {
-            Unread::Said(format!(
-                "purlis could not read it from the forge again ({why})."
-            ))
-        })?;
+    };
+    let mut read = ask_the_forge().map_err(|why| {
+        Unread::Said(format!(
+            "purlis could not read it from the forge again ({why})."
+        ))
+    })?;
+    // A fact that came late is asked for once more inside the press (#10785): a slow read is not
+    // the person's to press again for. The second read stands, with what only the first gave.
+    if why != Reread::Watches
+        && read.facts.still_to_read()
+        && let Ok(again) = ask_the_forge()
+    {
+        let same = again.at.sha == read.at.sha && again.at.base == read.at.base;
+        read = purlis_core::mergehold::Read {
+            facts: if same {
+                read.facts.kept(again.facts)
+            } else {
+                again.facts
+            },
+            at: again.at,
+        };
+    }
     let now = key_at(&was, &read.at).map_err(|why| Unread::Said(why.to_string()))?;
     let refreshed = holds
         .holds
@@ -1975,7 +1994,10 @@ impl Refused {
             NotMerged::Unconfirmed(words) => Some(Told::Unconfirmed { why: words.clone() }),
             NotMerged::BaseMoved { .. }
             | NotMerged::MethodMoved { .. }
+            | NotMerged::Changed { .. }
             | NotMerged::RulesetChanged => Some(Told::AskedAgain { why: said.clone() }),
+            // Nothing the press did: the ask waits, its question as it was (#10785).
+            NotMerged::WaitsForChecks { .. } | NotMerged::Unread { .. } => None,
             NotMerged::NotHeld
             | NotMerged::Performing(_)
             | NotMerged::PerformingNotPutAway(_)
@@ -2050,10 +2072,37 @@ pub(crate) fn pressed_in(
         if refreshed == Refreshed::Retired {
             return Err(Refused::untold(RETIRED.to_owned()));
         }
+        let ask = waiting_now(project)
+            .into_iter()
+            .find(|one| one.session == session && one.key == now);
+        // A required check that runs again since the question is waited for, not asked about.
+        if let Some(why) = ask.as_ref().and_then(mergehold::Waits::held_back) {
+            return Err(Refused::of(&why));
+        }
         // The press is held to the ruleset state its own fresh read gives, whatever a raise did
-        // to the ask meanwhile (Q269, R-150).
-        if facts.ruleset.seen() != seen {
+        // to the ask meanwhile (Q269, R-150). Two reads are no change of it (#10785): one that
+        // could not read it, which the core refuses with the person's yes kept, and one that
+        // found the ruleset the row could not tell of.
+        let now_seen = ask.as_ref().map_or(seen, |one| one.facts.ruleset.seen());
+        let read_seen = if facts.ruleset.still_to_read() {
+            now_seen
+        } else {
+            facts.ruleset.seen()
+        };
+        if read_seen != now_seen
+            || (now_seen != seen && (seen, now_seen) != (Seen::Unknown, Seen::Protects))
+        {
             return Err(Refused::of(&mergehold::NotMerged::RulesetChanged));
+        }
+        // A fact changed that the person is asked of again (#10785): the refusal says which.
+        if let Some(one) = &ask
+            && !one.asked
+            && let Some(changed) = &one.asking.changed
+        {
+            return Err(Refused::of(&mergehold::NotMerged::Changed {
+                changed: changed.clone(),
+                act: one.act,
+            }));
         }
         // And to every fact its row showed, by their digest (T1-41, the follow-up Q269 named).
         if !project.holds().holds.shows(session, &now, digest) {
@@ -2065,7 +2114,7 @@ pub(crate) fn pressed_in(
             repo,
             number,
             head,
-            seen,
+            now_seen,
             backend_of,
             &|| project.moved(),
             &|key, base| put_away_for_a_conflict(project, session, key, base),

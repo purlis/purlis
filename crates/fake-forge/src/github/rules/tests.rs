@@ -21,7 +21,8 @@ fn a_pull_that_needs_gate(fx: &Fx) -> u64 {
             .job(Job::new("lint", Conclusion::Failure))
             .job(Job::new("gate", Conclusion::Success).takes(Duration::from_secs(120))),
     );
-    fx.branch("fix", "fix.txt", "fixed");
+    fx.forge
+        .pushed_by_path(|| fx.branch("fix", "fix.txt", "fixed"));
     fx.open_pull("fix")
 }
 
@@ -66,7 +67,8 @@ fn a_required_check_that_failed_refuses_the_enqueue() {
         "fix",
         Plan::new("CI").job(Job::new("lint", Conclusion::Failure)),
     );
-    fx.branch("fix", "fix.txt", "fixed");
+    fx.forge
+        .pushed_by_path(|| fx.branch("fix", "fix.txt", "fixed"));
     let pull = fx.open_pull("fix");
     fx.forge.clock().advance(Duration::from_secs(80));
 

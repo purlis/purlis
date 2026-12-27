@@ -47,6 +47,12 @@ const FACTS: MergeShown = {
   author: "octo",
   base: "main",
   checks: "PASSED",
+  by_required: false,
+  waiting: [],
+  failed: [],
+  other_red: [],
+  changed: null,
+  question: 1,
   read_at: READ_AT,
   ruleset: "none",
   ruleset_why: null,
@@ -242,7 +248,7 @@ describe("a held merge on its chat's pane", () => {
         repo: "o/r",
         number: 12,
         head: HEAD,
-        facts: { ...FACTS, checks: "FAILED" },
+        facts: { ...FACTS, checks: "FAILED", question: 2 },
         performing: null,
       },
     };
@@ -295,7 +301,7 @@ describe("a held merge on its chat's pane", () => {
   });
 
   it("asks once more only of what the re-read found, never of what it replaced (R-150)", async () => {
-    const sent = core({ ruleset: "protects" });
+    const sent = core({ ruleset: "protects", question: 2 });
     const { rerender } = render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
     await userEvent.click(screen.getByRole("button", { name: "Merge" }));
     await vi.waitFor(() => expect(sent("reread_held_merge")).toHaveLength(1));
@@ -311,7 +317,7 @@ describe("a held merge on its chat's pane", () => {
             ...hold,
             answer: {
               ...hold.answer,
-              facts: { ...FACTS, read_at: REREAD_AT, ruleset: "protects" },
+              facts: { ...FACTS, read_at: REREAD_AT, ruleset: "protects", question: 2 },
             } as Shown["answer"],
           },
         ]}
@@ -356,6 +362,67 @@ describe("a held merge on its chat's pane", () => {
     await read();
     await userEvent.click(screen.getByRole("button", { name: "Merge" }));
     await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+  });
+
+  /** The hold, its row showing `facts` over the first read's. */
+  const showing = (facts: Partial<MergeShown>): Shown => ({
+    ...hold,
+    answer: { ...hold.answer, facts: { ...FACTS, ...facts } } as Shown["answer"],
+  });
+
+  it("keeps an open confirmation while checks pass under it (#10785)", async () => {
+    const sent = core({ checks: "RUNNING" });
+    const running = showing({ checks: "RUNNING", digest: "d-running" });
+    const { rerender } = render(
+      <MergeHoldNotice plane={PLANE} session={SESSION} asks={[running]} />,
+    );
+    await confirming();
+
+    rerender(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
+
+    expect(buttons()).toEqual(["Merge", "Cancel"]);
+    await read();
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+  });
+
+  it("keeps the question where the press could not read the forge, so one more press acts (#10785)", async () => {
+    const sent = core();
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[hold]} />);
+    await confirming();
+    await read();
+    rejects.with = new Error("purlis could not read the rules that protect its base");
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await waitFor(() => expect(notice().textContent).toContain("could not read the rules"));
+
+    expect(buttons()).toEqual(["Merge", "Cancel"]);
+    rejects.with = undefined;
+    await userEvent.click(screen.getByRole("button", { name: "Merge" }));
+    await vi.waitFor(() => expect(sent("merge_held_request")).toHaveLength(1));
+    expect(sent("reread_held_merge")).toHaveLength(1);
+  });
+
+  it("offers no Merge while a required check runs, and names a red one that isn't required (#10785)", () => {
+    core();
+    const waiting: Shown = {
+      ...showing({
+        checks: "RUNNING",
+        by_required: true,
+        waiting: ["gate"],
+        other_red: ["lint"],
+        changed: "its checks went from PASSED to RUNNING",
+      }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[waiting]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      `Required checks RUNNING as of ${clock(READ_AT)}. Waiting for required checks: gate. Failed, but not required: lint.`,
+    );
+    expect(notice().textContent).toContain(
+      "Since you were asked, its checks went from PASSED to RUNNING.",
+    );
   });
 
   it("offers nothing to remember (R-143)", () => {
