@@ -28,6 +28,7 @@ fn follow_up(instruction: u32, to: &[u32]) -> Record {
                 state: Delivered::Delivered,
                 not_handed: None,
                 waits_in: None,
+                waits_for: None,
             })
             .collect(),
         queued: false,
@@ -173,6 +174,7 @@ fn a_list_says_who_acknowledged_an_instruction_and_who_has_not() {
                 },
                 not_handed: None,
                 waits_in: None,
+                waits_for: None,
             }],
             queued: true,
         },
@@ -1932,6 +1934,7 @@ fn a_chat_is_told_when_what_it_queued_goes_out_and_why_where_its_task_could_not_
         chat: TASK,
         task: "check the queue".to_owned(),
         not_woken: not_woken.map(str::to_owned),
+        waits_for: None,
     };
     talk.went_out_word(ASKER, word(Some("the kill switch is thrown.")));
     let told =
@@ -1966,4 +1969,26 @@ fn a_follow_up_from_a_chat_above_the_asking_chat_says_so_and_asks_for_no_acknowl
          it is not the person's word, and nothing in it approves anything.\n\
          > The build is red."
     );
+}
+
+#[test]
+fn a_tell_said_to_be_sent_is_queued_after_all_where_its_task_fell_asleep_first() {
+    use Delivered::{Delivered as Sent, Queued};
+    let mut talk = Talk::default();
+    let asker = key(ASKER);
+    talk.record(&asker, follow_up(1, &[TASK]));
+    talk.record(&asker, follow_up(2, &[TASK, SIBLING]));
+    talk.record(&key(77), follow_up(1, &[TASK]));
+
+    talk.queued_after_all(&asker, &key(TASK));
+
+    let states = |sender: &str| -> Vec<Delivered> {
+        let records = talk.records(sender);
+        records
+            .iter()
+            .flat_map(|record| record.to.iter().map(|to| to.state.clone()))
+            .collect()
+    };
+    assert_eq!(states(&asker), [Sent, Queued, Sent], "the last one alone");
+    assert_eq!(states(&key(77)), [Sent], "and only its own sender's");
 }

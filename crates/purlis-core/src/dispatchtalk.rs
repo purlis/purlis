@@ -483,11 +483,23 @@ pub struct Delivery {
     /// message the chat has once its turn, or a command of its, has taken one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waits_in: Option<String>,
+    /// The limit that leaves no room to wake it (#10646), of one [`Delivered::Queued`] for a
+    /// sleeping task: said in the answer to the tell, and never kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 impl Delivery {
     /// What became of it there, as its sender is told.
     pub fn say(&self) -> String {
+        if let (Delivered::Queued, Some(why)) = (&self.state, &self.waits_for) {
+            return format!(
+                "queued: a task limit leaves no room to wake it, since {}. purlis sends it by \
+                 itself, in order, once there is room, and tells this chat when it goes out. Do \
+                 not send it again",
+                crate::shown::one_line(why, crate::shown::NO_CLIP)
+            );
+        }
         match (&self.state, &self.not_handed) {
             (Delivered::Delivered, Some(why)) => format!(
                 "kept, and not known to be handed over: {}",
@@ -886,14 +898,17 @@ pub struct StoppedWord {
     pub below: Vec<String>,
 }
 
-/// purlis's note that there was room to wake a task a tell waited for (#10646): the app's number
-/// for the task, its name, and why it could not be started, where it could not.
+/// purlis's note of what became of a tell to a task that slept (#10646): the app's number for the
+/// task and its name. It went out, or `not_woken` says why the task could not be started once
+/// there was room, or `waits_for` names the limit that queued it after it was said to be sent.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct WentOutWord {
     pub chat: u32,
     pub task: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub not_woken: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waits_for: Option<String>,
 }
 
 /// A persona's MCP server that could not start for a chat (qw381): its name, held to a server
@@ -2077,6 +2092,27 @@ impl Talk {
         }
     }
 
+    /// **The last follow-up `sender` had delivered to task `task` is queued after all** (#10646),
+    /// both by their keys: the task fell asleep before it was handed it, and a task limit leaves
+    /// no room to wake it.
+    pub fn queued_after_all(&mut self, sender: &str, task: &str) {
+        let last = self
+            .messages
+            .records
+            .get_mut(sender)
+            .into_iter()
+            .flatten()
+            .rev()
+            .flat_map(|record| &mut record.to)
+            .find(|to| to.key == task);
+        if let Some(to) = last
+            && to.state == Delivered::Delivered
+        {
+            to.state = Delivered::Queued;
+            self.save();
+        }
+    }
+
     /// **Keeps a message the person sent chat `chat` from their paired phone** (#9764), for its
     /// next turn, as the person's other words are, until it has it. Each is kept: two messages
     /// are two.
@@ -3166,6 +3202,15 @@ pub fn stopped_said(word: &StoppedWord) -> String {
 pub fn went_out_said(word: &WentOutWord) -> String {
     let task = crate::handback::in_purlis_s_line(&word.task);
     let chat = word.chat;
+    if let Some(why) = &word.waits_for {
+        return format!(
+            "⬢ purlis: what you told `{task}` (chat {chat}) is queued: the task fell asleep \
+             before it was handed it, and a task limit leaves no room to wake it: {}. purlis \
+             sends it by itself, in order, once there is room, and tells this chat when it goes \
+             out. Do not send it again. This line is purlis's own.",
+            crate::shown::one_line(why, crate::shown::NO_CLIP)
+        );
+    }
     match &word.not_woken {
         None => format!(
             "⬢ purlis: what you told `{task}` (chat {chat}) has gone out: it was queued at a task \

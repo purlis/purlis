@@ -449,3 +449,159 @@ fn a_tell_to_every_task_wakes_as_many_as_the_limit_has_room_for_and_queues_the_r
     assert!(held.hibernated().woken_as(first).is_some());
     assert!(sleeps(&host, &held, second));
 }
+
+#[test]
+fn a_tell_to_every_task_names_the_limit_that_queued_one_and_says_not_to_send_it_again() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    a_sleeping_task(&host, &held, dir.path(), asker);
+    a_sleeping_task(&host, &held, dir.path(), asker);
+    limited(&held, "running-per-chat = 1");
+
+    let said = asks_after(
+        &held,
+        asker,
+        What::TellAll {
+            text: "Merge main in.".to_owned(),
+        },
+    );
+    crate::dispatched::woke_later::settled();
+
+    let Answer::Task(answered) = said else {
+        panic!("{said:?}");
+    };
+    let Answered::SentAll { to, .. } = *answered else {
+        panic!("{answered:?}");
+    };
+    assert_eq!(to[0].say(), "delivered");
+    let queued = to[1].say();
+    assert!(queued.contains("1 task running"), "{queued}");
+    assert!(queued.contains("purlis sends it by itself"), "{queued}");
+    assert!(queued.contains("Do not send it again"), "{queued}");
+}
+
+#[test]
+fn a_tell_kept_after_a_refused_wake_is_undeliverable_once_its_task_closes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let first = a_sleeping_task(&host, &held, dir.path(), asker);
+    let second = a_sleeping_task(&host, &held, dir.path(), asker);
+    limited(&held, "running-per-chat = 1");
+    assert!(was_sent(&tells(&held, asker, first)));
+    let first = woken(&held, first);
+    queued_at(&tells(&held, asker, second));
+    host.refuses(Some("the kill switch is thrown"));
+    its_fix_is_done(&held, first);
+    assert_eq!(
+        became(&held, asker),
+        [Delivered::Delivered, Delivered::Queued],
+        "it is kept for the next wake"
+    );
+
+    held.close_chat(second).expect("it closes");
+    crate::dispatched::woke_later::settled();
+
+    let became = became(&held, asker);
+    assert!(
+        matches!(
+            became.as_slice(),
+            [Delivered::Delivered, Delivered::Undeliverable { .. }]
+        ),
+        "{became:?}"
+    );
+}
+
+/// A task of `asker`'s waiting on its request, at rest and awake: its host would not hibernate
+/// it, and now would.
+fn an_awake_waiting_task(host: &Pretend, held: &Held, dir: &Path, asker: u32) -> u32 {
+    let task = a_task_heard_at_rest(held, dir, asker, waiting_fixture::WAITING);
+    dispatched_by(held, asker, task, |_| {});
+    held.tasks()
+        .ledger()
+        .started(task, std::time::SystemTime::now());
+    host.hibernates_not(task, Some("the host said no"));
+    a_turn(held, task);
+    host.hibernates_not(task, None);
+    assert!(!sleeps(host, held, task), "it waits awake");
+    task
+}
+
+#[test]
+fn a_task_that_falls_asleep_before_its_tell_reaches_it_is_woken_only_where_there_is_room() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let first = a_sleeping_task(&host, &held, dir.path(), asker);
+    let second = an_awake_waiting_task(&host, &held, dir.path(), asker);
+    assert!(was_sent(&tells(&held, asker, first)));
+    let first = woken(&held, first);
+    limited(&held, "running-per-chat = 1");
+
+    // It is awake as it is told, and asleep by the time its line would be typed: the person's
+    // Stop, which no line about to be typed holds back.
+    crate::dispatched::woken_after_in_a_test(&held, || {
+        let said = asks_after(
+            &held,
+            asker,
+            What::Tell {
+                to: second,
+                text: "The build is red.".to_owned(),
+            },
+        );
+        assert!(was_sent(&said), "{said:?}");
+        held.hibernate_chat_stopped(second).expect("it hibernates");
+    });
+    crate::dispatched::woke_later::settled();
+
+    assert!(sleeps(&host, &held, second), "it is not woken past a limit");
+    assert_eq!(wake_runs(&logs), 1);
+    assert_eq!(
+        became(&held, asker),
+        [Delivered::Delivered, Delivered::Queued]
+    );
+    let words = words_for(&held, asker);
+    assert_eq!(words.len(), 1, "{words:?}");
+    assert!(words[0].contains("is queued"), "{words:?}");
+    assert!(words[0].contains("1 task running"), "{words:?}");
+
+    its_fix_is_done(&held, first);
+
+    assert!(held.hibernated().woken_as(second).is_some());
+    assert_eq!(
+        became(&held, asker),
+        [Delivered::Delivered, Delivered::Delivered]
+    );
+    let words = words_for(&held, asker);
+    assert_eq!(words.len(), 1, "the latest alone: {words:?}");
+    assert!(words[0].contains("has gone out"), "{words:?}");
+}
+
+#[test]
+fn a_tell_queued_as_its_task_hibernates_is_typed_at_once_where_the_hibernation_gives_way() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, _logs, held) = hibernating_on(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = an_awake_waiting_task(&host, &held, dir.path(), asker);
+    limited(&held, "running-per-chat = 0");
+    let before = typed_lines(&host, task).len();
+    host.hibernates_not(task, Some("the host said no"));
+    host.as_it_hibernates({
+        let held = Arc::clone(&held);
+        move || {
+            queued_at(&tells(&held, asker, task));
+        }
+    });
+
+    assert!(held.hibernate_chat(task).is_err(), "it gave way");
+    crate::dispatched::woke_later::settled();
+
+    let typed = typed_lines(&host, task);
+    assert_eq!(typed.len(), before + 1, "{typed:?}");
+    assert_eq!(became(&held, asker), [Delivered::Delivered]);
+}

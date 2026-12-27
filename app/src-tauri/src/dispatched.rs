@@ -226,6 +226,14 @@ impl Tasks {
         }
     }
 
+    /// The limit that leaves no room to wake told task `task`, while it waits for room.
+    fn waits_with(&self, task: u32) -> Option<String> {
+        self.for_room()
+            .iter()
+            .find(|one| one.task == task && !one.granted)
+            .and_then(|one| one.why.clone())
+    }
+
     /// Chat `chat` closed: what waited for it, where it was told, and it is told of nothing more.
     fn room_forgets(&self, chat: u32) -> Option<ForRoom> {
         let mut waiting = self.for_room();
@@ -1032,6 +1040,7 @@ fn record_with(
                 },
                 name,
                 waits_in: waits_in.filter(|_| not_handed.is_some()),
+                waits_for: None,
                 not_handed,
                 state,
             }
@@ -1668,6 +1677,7 @@ fn records(held: &Held, sender: u32) -> Vec<dispatchtalk::Record> {
                 .map(|chat| dispatchtalk::Delivery {
                     not_handed: None,
                     waits_in: None,
+                    waits_for: None,
                     chat,
                     key: String::new(),
                     name: if chat == 0 {
@@ -1883,6 +1893,12 @@ fn woken_after<T>(held: &Held, run: impl FnOnce() -> T) -> T {
     ran
 }
 
+/// [`woken_after`], for a test of what happens between a tell and the wake it leaves.
+#[cfg(test)]
+pub(crate) fn woken_after_in_a_test(held: &Held, run: impl FnOnce()) {
+    woken_after(held, run);
+}
+
 /// Wakes `wakes` in order on a thread of its own. A thread that will not start wakes them
 /// here: late is better than never, and a chat not woken reads them only on its next turn.
 fn wake_later(held: &Held, wakes: Vec<Wake>) {
@@ -1966,6 +1982,12 @@ enum Wake {
     Room,
     /// A parent's tell landed for it: a hibernated task is woken to read it (SC-4j, #7639).
     Tell(u32),
+    /// Chat `by`'s tell landed for `task`, which was awake: one that waits on its request and has
+    /// fallen asleep since is woken only where there is room (#10646).
+    Told {
+        task: u32,
+        by: u32,
+    },
     /// What its pane typed while it was hibernated is typed into its woken run (SC-4j, #7639).
     Typed(u32),
     /// A task waiting on its request may be at rest: it is hibernated (#10641).
@@ -2002,6 +2024,15 @@ fn wake_now(held: &Held, wake: Wake) {
             told_or_woken(held, chat);
             wake_tried(held, chat);
         }
+        Wake::Told { task, by } => {
+            if told_awake(held, task) {
+                room_later(held);
+            } else if waiting_on_its_request(held, task).is_some() {
+                asleep_since(held, task, by);
+            } else {
+                wake_now(held, Wake::Tell(task));
+            }
+        }
         Wake::Room => {
             let granted = {
                 let deciding = held.chats().deciding();
@@ -2026,17 +2057,23 @@ fn wake_now(held: &Held, wake: Wake) {
 /// this looked, but whose act of hibernation latched before [`tell_the_chat`] typed, is typed
 /// nothing there, and is woken here as if it had been.
 fn told_or_woken(held: &Held, chat: u32) {
-    if !hibernated_or_in_flight(held, chat) && tell_the_chat(held, chat) {
-        return;
-    }
-    if !hibernated_or_in_flight(held, chat) {
-        // Not typed for another reason (a turn under way, a stop): told at its next line, as
-        // every chat that is not hibernated is.
+    if told_awake(held, chat) {
         return;
     }
     if held.wake_on_its_own(chat).is_none() && held.hibernated().of(chat).is_none() {
         tell_the_chat(held, chat);
     }
+}
+
+/// Types chat `chat` its line where it is awake. False where it is hibernated, or being
+/// hibernated, so that only a wake tells it.
+fn told_awake(held: &Held, chat: u32) -> bool {
+    if !hibernated_or_in_flight(held, chat) && tell_the_chat(held, chat) {
+        return true;
+    }
+    // Not typed for another reason (a turn under way, a stop): told at its next line, as every
+    // chat that is not hibernated is. Looked at again: its hibernation may have latched since.
+    !hibernated_or_in_flight(held, chat)
 }
 
 /// Task `task`'s record of who dispatched it and the number of the request it waits on, where it
@@ -2113,7 +2150,7 @@ fn left(sleeps: bool) -> dispatchtalk::Delivered {
 
 /// **Lets through every told task there is room to wake** (#10646), in the order they were told:
 /// each counts as running from here, so its wake is on its way before the next is asked of. The
-/// ones it answers are the caller's to wake once it has let go of `_deciding`, which the counts
+/// ones it answers are for whoever asked to wake, once it has let go of `_deciding`, which the counts
 /// are held still under.
 fn let_through(held: &Held, _deciding: &crate::handoff::Deciding<'_>) -> Vec<u32> {
     let waiting: Vec<ForRoom> = held
@@ -2195,13 +2232,7 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
     for task in granted {
         woken(held, Wake::Tell(task));
     }
-    let waits = |task: u32| {
-        held.tasks()
-            .for_room()
-            .iter()
-            .find(|one| one.task == task && !one.granted)
-            .and_then(|one| one.why.clone())
-    };
+    let waits = |task: u32| held.tasks().waits_with(task);
     task(match *answered {
         Answered::WaitsForRoom {
             of,
@@ -2228,8 +2259,11 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
             mut to,
         } => {
             for to in &mut to {
-                if to.state == dispatchtalk::Delivered::Queued && waits(to.chat).is_none() {
-                    to.state = dispatchtalk::Delivered::Delivered;
+                if to.state == dispatchtalk::Delivered::Queued {
+                    to.waits_for = waits(to.chat);
+                    if to.waits_for.is_none() {
+                        to.state = dispatchtalk::Delivered::Delivered;
+                    }
                 }
             }
             Answered::SentAll { instruction, to }
@@ -2238,9 +2272,43 @@ fn room_said(held: &Held, answer: Answer) -> Answer {
     })
 }
 
+/// **Waiting task `task` fell asleep after chat `by`'s tell was said to be sent, and before the
+/// task was handed it** (#10646): it waits for room as a tell to a sleeping task does. Where there
+/// is none, the tell is queued after all, and `by` is told so.
+fn asleep_since(held: &Held, task: u32, by: u32) {
+    let (sender, told) = (key(held, by), key(held, task));
+    held.tasks().waits_for_room(task, told.clone(), by);
+    let granted = {
+        let deciding = held.chats().deciding();
+        let_through(held, &deciding)
+    };
+    if let Some(why) = held.tasks().waits_with(task) {
+        let name = held
+            .chats()
+            .shown_name(task)
+            .unwrap_or_else(|| format!("chat {task}"));
+        let word = dispatchtalk::WentOutWord {
+            chat: task,
+            task: name,
+            not_woken: None,
+            waits_for: Some(why),
+        };
+        {
+            let mut ledger = ledger(held);
+            ledger.talk.queued_after_all(&sender, &told);
+            ledger.talk.went_out_word(by, word);
+            ledger.landed(by, Landed::WentOut(task));
+        }
+        woken_later(held, Wake::ToldOrSettled(by));
+    }
+    for one in granted {
+        wake_now(held, Wake::Tell(one));
+    }
+}
+
 /// There may be room for the tells that wait for it, looked at on a thread of its own: nothing
 /// where none waits.
-fn room_later(held: &Held) {
+pub(crate) fn room_later(held: &Held) {
     if held.tasks().for_room().iter().any(|one| !one.granted) {
         woken_later(held, Wake::Room);
     }
@@ -2289,6 +2357,7 @@ fn went_out(held: &Held, one: &ForRoom, now: u32, not_woken: Option<String>) {
             chat: now,
             task: name.clone(),
             not_woken: not_woken.clone(),
+            waits_for: None,
         };
         ledger.talk.went_out_word(*sender, word);
         ledger.landed(*sender, Landed::WentOut(now));
@@ -2498,7 +2567,13 @@ fn tell_numbered(
         held.tasks().waits_for_room(to, key, asker);
         woken(held, Wake::Room);
     } else {
-        woken(held, Wake::Tell(to));
+        woken(
+            held,
+            Wake::Told {
+                task: to,
+                by: asker,
+            },
+        );
     }
     Ok(Told {
         name,
@@ -5222,15 +5297,23 @@ pub fn closed(held: &Held, chat: u32, task_of: Option<(u32, String)>) {
     }
     // What waited for room to wake it reaches nobody, and it may leave room for another (#10646).
     if let Some(gone) = held.tasks().room_forgets(chat) {
-        ledger(held).talk.queued_became(
-            &gone.key,
-            &dispatchtalk::Delivered::Undeliverable {
-                why: "the task closed before there was room to wake it".to_owned(),
-            },
-        );
+        never_woken(held, &gone.key);
     }
     room_later(held);
     held.tasks().changed();
+}
+
+/// **The task the record of messages knows as `key` closed for good** (#10646): what was still
+/// queued for it is said to be undeliverable. Asked of every chat that closes, by its id, since a
+/// tell stays queued with nothing here waiting for it after a wake that was refused, or a restart
+/// of the app.
+pub(crate) fn never_woken(held: &Held, key: &str) {
+    ledger(held).talk.queued_became(
+        key,
+        &dispatchtalk::Delivered::Undeliverable {
+            why: "the task closed before it was woken".to_owned(),
+        },
+    );
 }
 
 /// Chat `old` is now `new`: the same chat, started again under a new number. What the app
