@@ -498,7 +498,8 @@ fn a_picture(seed: u64, len: usize) -> Vec<u8> {
 /// #10494: a `main` that gained 30 MB of pictures arrives over a link of 1 MB a second. This is
 /// the fetch `purlis worktree update` makes ([`git::fetch`]), held to ten seconds of silence where
 /// that one is given three minutes: git goes on saying how far it has got for as long as bytes
-/// come, so a slow link is never taken for a stuck one.
+/// come, so a slow link is never taken for a stuck one. The pictures are few on purpose: a pack
+/// of under a hundred objects is the one git unpacked without a word.
 #[test]
 fn a_main_that_gained_thirty_megabytes_arrives_over_a_link_of_one_megabyte_a_second() {
     const PICTURES: u64 = 20;
