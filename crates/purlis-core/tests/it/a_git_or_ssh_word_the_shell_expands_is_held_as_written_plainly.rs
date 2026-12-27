@@ -1125,3 +1125,53 @@ fn a_read_only_git_told_to_write_a_file_counts_as_a_writer_of_its_branch_folder(
     .collect();
     assert!(named.is_empty(), "named as a writer: {named:#?}");
 }
+
+/// A number or a `{name}` that is quoted, in whole or in part, is a word of the command and no
+/// descriptor, in every shell, and a line continued before the operator parts nothing (#10768).
+#[test]
+fn a_quoted_word_shaped_as_a_descriptor_hides_no_subcommand() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "git --work-tree \"2\">f push origin main",
+            "git --work-tree '2'>f push origin main",
+            "git --work-tree \\2>f push origin main",
+            "git -C 2\"\">f push origin main",
+            "git --work-tree {x}\"\">f push origin main",
+            "git -C '{x}'>f push origin main",
+            "git -C {x}\\\n>f push origin main",
+            "bash -c 'git --work-tree {x}\"\">f push origin main'",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+    p.let_through(&[
+        "echo \"2\">f x",
+        "git log \"2\">f",
+        "grep \"2\">f x y",
+        "echo {x}\"\">f",
+    ]);
+}
+
+/// A flag is one however its first character is written (#10768).
+#[test]
+fn a_brace_a_variable_may_open_in_a_flag_whose_dash_is_quoted_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("e=n..n; git commit \"-\"{$e} -m x", "git commit -n -m x"),
+        ("e=n..n; git commit \\-{$e} -m x", "git commit -n -m x"),
+        (
+            "e=y..y; git commit \"--no-verif\"{$e} -m x",
+            "git commit --no-verify -m x",
+        ),
+        (
+            "e=e..e; git push '--forc'{$e} origin x",
+            "git push --force origin x",
+        ),
+    ]);
+    p.let_through(&[
+        "n=1; git log \"--format\"=%H{$n}",
+        "git show \"stash@\"{$n} --stat",
+    ]);
+}

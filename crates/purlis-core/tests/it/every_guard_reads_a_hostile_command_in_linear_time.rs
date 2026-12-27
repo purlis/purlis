@@ -2111,6 +2111,94 @@ fn the_whole_verdict_at_the_largest_and_deepest_command_stays_well_inside_the_bu
     );
 }
 
+/// What `xargs` hands a `find` or a package runner is read in time proportional to the line
+/// (#10768): each word that may start a command was read with all the words after it. Asked of
+/// the word reading alone, at 4 KB and 16 KB, on this thread's CPU, where the square is
+/// unmistakable already.
+#[test]
+fn what_xargs_hands_a_find_or_a_runner_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    for (shape, line) in [
+        (
+            "many placed words of one find",
+            (|b: usize| format!("echo x | xargs -I% find {}", fill("% ", b)))
+                as fn(usize) -> String,
+        ),
+        ("many placed words of one find, each before a word", |b| {
+            format!("echo x | xargs -I% find {}", fill("% a ", b))
+        }),
+        ("a runner's many options before a placed word", |b| {
+            format!("echo x | xargs -I% yarn {}%", fill("-a b ", b))
+        }),
+        ("a runner's many options before an appended word", |b| {
+            format!("echo x | xargs yarn {}c", fill("-a b ", b))
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = line(bytes);
+            (0..2)
+                .map(|_| {
+                    let began = on_the_cpu();
+                    std::hint::black_box(purlis_core::shellexpand::readings(&cmd));
+                    on_the_cpu().saturating_sub(began)
+                })
+                .min()
+                .unwrap_or_default()
+        };
+        let (t_small, t_large) = (time(4 * 1024), time(16 * 1024));
+        if t_large >= t_small * 10 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 4 KB took {t_small:?}, 16 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// The branch folder's one-writer guard reads what each git on a line may write in time
+/// proportional to the line (#10768): the whole line was read again for each git told to write a
+/// file, and for each one `xargs` runs. Asked of that guard alone, at 64 KB and 256 KB, past the
+/// caps a hook holds a command to, because each step of the square is quick: at the caps the rest
+/// of the reading hides it.
+#[test]
+fn what_each_git_on_a_line_may_write_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = dir.path().display().to_string();
+    let cwd = dir.path().join("w").display().to_string();
+    let mut wrong = Vec::new();
+    for (shape, line) in [
+        (
+            "many gits told to write a file a variable names",
+            (|b: usize| {
+                format!(
+                    "T=/e; echo {}; {}",
+                    fill("w ", b / 2),
+                    fill("git log --output=$T/a; ", b / 2)
+                )
+            }) as fn(usize) -> String,
+        ),
+        ("many gits that xargs runs", |b| {
+            fill("x|xargs git log; ", b / 2)
+        }),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = line(bytes);
+            let began = on_the_cpu();
+            std::hint::black_box(purlis_core::branchgit::branch_write(&cmd, &cwd, &root));
+            on_the_cpu().saturating_sub(began)
+        };
+        let (t_small, t_large) = (time(64 * 1024), time(256 * 1024));
+        if t_large >= t_small * 8 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 64 KB took {t_small:?}, 256 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// A repository whose every tracked path is one the sandbox denies, `files` of them: what the
 /// clone update guard is answered where it asks about one.
 struct ManyDenied {
