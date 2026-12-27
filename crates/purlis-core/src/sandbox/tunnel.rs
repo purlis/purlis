@@ -1065,34 +1065,29 @@ pub fn sweep_routes(root: &Path) -> usize {
         &routes_folder(root),
         "ssh route folder",
         "ssh route folders",
-        &crate::process::alive,
+        &[],
     ) + sweep_wiring(root)
 }
 
 /// [`sweep_routes`] for the wire folders alone ([`crate::forgewire::wire_folder`]).
 pub fn sweep_wiring(root: &Path) -> usize {
-    sweep_wiring_with(root, &crate::process::alive)
+    sweep_wiring_after(root, &[])
 }
 
-/// [`sweep_wiring`], where `may_run` says which processes run.
-pub(crate) fn sweep_wiring_with(root: &Path, may_run: &dyn Fn(u32) -> bool) -> usize {
+/// [`sweep_wiring`], where the chats' programs `ended` use no folder any more
+/// ([`crate::forgewire::held_by_a_running`]).
+pub(crate) fn sweep_wiring_after(root: &Path, ended: &[u32]) -> usize {
     sweep_folder(
         root,
         &crate::forgewire::wire_folder(root),
         "forge wiring folder",
         "forge wiring folders",
-        may_run,
+        ended,
     )
 }
 
 /// [`sweep_routes`] for one folder of the app's, `one` and `many` naming what it holds.
-fn sweep_folder(
-    root: &Path,
-    within: &Path,
-    one: &str,
-    many: &str,
-    may_run: &dyn Fn(u32) -> bool,
-) -> usize {
+fn sweep_folder(root: &Path, within: &Path, one: &str, many: &str, ended: &[u32]) -> usize {
     if !cfg!(unix) {
         return 0;
     }
@@ -1108,11 +1103,11 @@ fn sweep_folder(
         let Some(pid) = route_maker(&entry.file_name().to_string_lossy()) else {
             continue;
         };
-        if pid == std::process::id() || may_run(pid) {
+        if pid == std::process::id() || crate::process::alive(pid) {
             continue;
         }
         if !entry.file_type().is_ok_and(|kind| kind.is_dir())
-            || crate::forgewire::held_by_a_running(&entry.path(), may_run)
+            || crate::forgewire::held_by_a_running(&entry.path(), &crate::process::alive, ended)
         {
             continue;
         }

@@ -172,7 +172,7 @@ pub trait Compose: Send + Sync + 'static {
     /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back
     /// the chats it could of the last one's: `projects` are where those were. What a chat taken
     /// back holds, or any process that runs, is left. `ended` are the programs it did not take back
-    /// and has ended: each may still be going, and holds nothing.
+    /// and has ended: each may still be going, and uses nothing.
     fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
         let _ = (projects, ended);
     }
@@ -6740,7 +6740,9 @@ impl Hosting {
                 }
             }
             settled += 1;
-            ended.extend(program.process);
+            // Only the very process that was started, asked before it is ended: a number that is
+            // another process's by now is of nothing this host ended (#10603).
+            ended.extend(program.still_running());
             // Before it is settled, so it is settled once; each after it stays noted until it is
             // come to, for the next host where this one is killed first.
             host_record.ended(&program.program);

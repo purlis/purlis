@@ -16,7 +16,10 @@ other items stand. Each is **decided in implementation** (D-10603-1 to D-10603-3
    route (`used-by`), beside the note of the host that holds it. Between a host's crash and its next
    start that program is what still runs, because the service manager holds its terminal, and it ends
    when the service manager lets go. A program the next host ends, having not taken it back, holds
-   nothing from then on, so that host's own sweep takes its route though it may still be going.
+   nothing from then on, so that host's own sweep takes its route though it may still be going. That
+   is said only of a process the kernel says is still the one started, and only of `used-by`: after a
+   crash or a reboot the number written down may be another purlis's by now, and what that one made
+   or holds stays.
    *Rejected:* asking systemd whether the host's unit still stands.
    Every purlis that sweeps would have to ask it, and a unit that runs says nothing of which chats
    its host took back. *D-10603-2.*

@@ -354,7 +354,12 @@ impl Service {
 
     /// Its next host, before it takes anything over.
     fn host(&self) -> Host {
-        let (runs, confines) = (StandIns::with_processes(), StandInConfines::default());
+        self.host_running(StandIns::with_processes())
+    }
+
+    /// [`Self::host`], whose programs are `runs`.
+    fn host_running(&self, runs: StandIns) -> Host {
+        let confines = StandInConfines::default();
         let (hooks, told) = (Hooks::default(), Told::default());
         let routes = Echo::default();
         let restarting = Arc::new(AtomicBool::new(false));
@@ -1047,6 +1052,27 @@ async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
     assert_eq!(asked.len(), 2, "{asked:?}");
     assert!(asked[0].contains("its own"), "{asked:?}");
     assert_eq!(asked[1], "sweeps 1, held false");
+}
+
+/// After a crash or a reboot the number the record names may be another process's, which this host
+/// has not ended: only one the kernel says is still the one started is told as ended (#10603).
+#[tokio::test]
+async fn a_program_whose_number_is_another_process_by_now_is_not_told_as_ended_to_the_sweep() {
+    let service = Service::new();
+    // Its programs are noted with a start the kernel never gave the process of that number.
+    let last = service.host_running(StandIns::default());
+    let window = service.window(&last).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+
+    let next = service.host();
+    assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+
+    assert_eq!(
+        next.runs.ended_left().len(),
+        1,
+        "it is settled all the same"
+    );
+    assert_eq!(*next.routes.ended.lock().unwrap(), Vec::<u32>::new());
 }
 
 /// Its last host may have been killed with an ended chat's route held still, and names none of it.

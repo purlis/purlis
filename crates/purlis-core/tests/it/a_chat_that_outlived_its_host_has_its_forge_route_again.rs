@@ -597,6 +597,37 @@ fn what_an_ended_chats_route_left_is_swept_and_a_held_ones_is_not() {
     program.wait().unwrap();
 }
 
+/// A program a host ended is told by its pid, and a folder's maker and its holder are other
+/// processes: one of them that runs under that number keeps its folder (#10603).
+#[test]
+fn a_folder_made_or_held_by_a_process_that_runs_stays_though_its_pid_is_said_to_have_ended() {
+    purlis_core::unsteered!();
+    let machine = Machine::new();
+    let wires = forgewire::wire_folder(&machine.project);
+    let gone = a_process_that_ended();
+    let mut runs = a_program_that_runs();
+    let [made, held] = [(runs.id(), "0a0b0c0d"), (gone, "0e0f0a0b")].map(|(maker, id)| {
+        [
+            machine.routes.join(format!("{maker}-{id}")),
+            wires.join(format!("chat-{maker}-{id}")),
+        ]
+    });
+    for at in made.iter().chain(&held) {
+        std::fs::create_dir_all(at).unwrap();
+    }
+    for at in &held {
+        std::fs::write(at.join("held-by"), runs.id().to_string()).unwrap();
+    }
+
+    reopened::sweep(Some(&machine.routes), &[&machine.project], &[runs.id()]);
+
+    let left = |folders: &[PathBuf]| folders.iter().filter(|at| at.exists()).count();
+    let stayed = (left(&made), left(&held));
+    drop(runs.stdin.take());
+    runs.wait().unwrap();
+    assert_eq!(stayed, (2, 2), "of those it made, and those it holds");
+}
+
 /// #10603: a route one host could not even hold the folder of is the next one's for no repo.
 #[test]
 fn a_route_whose_folder_could_not_be_held_is_given_on_with_no_repo() {

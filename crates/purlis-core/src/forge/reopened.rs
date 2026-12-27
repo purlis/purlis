@@ -437,14 +437,14 @@ fn put_in_place(new: &Path, copy: &Path) -> io::Result<()> {
 
 /// **Removes what is left of the routes of chats that ended with a host before this one**: each
 /// run's folder in `routes`, and each wire folder of the projects at `roots`, that a process gone
-/// since made and none running holds or uses. `ended` are programs this host has just ended, which
-/// may not be gone yet: one is taken as gone.
+/// since made and none running holds or uses. `ended` are chats' programs this host has just ended,
+/// which may not be gone yet: one uses nothing. What made or holds a folder is never one of them, so
+/// that is asked of the machine alone.
 pub fn sweep(routes: Option<&Path>, roots: &[&Path], ended: &[u32]) {
-    let may_run = |pid: u32| !ended.contains(&pid) && crate::process::alive(pid);
     if let Some(routes) = routes {
-        forgewire::sweep_route_folders(routes, &may_run);
+        forgewire::sweep_route_folders(routes, &crate::process::alive, ended);
     }
     for root in roots {
-        crate::sandbox::tunnel::sweep_wiring_with(root, &may_run);
+        crate::sandbox::tunnel::sweep_wiring_after(root, ended);
     }
 }

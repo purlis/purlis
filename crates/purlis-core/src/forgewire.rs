@@ -645,11 +645,12 @@ fn note_pid(folder: &Path, name: &str, pid: u32) -> io::Result<()> {
 }
 
 /// Whether [`note_held`] or [`note_used`] noted a process that `may_run` on `folder`, a real folder.
-pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool) -> bool {
-    [HELD_BY, USED_BY]
-        .iter()
-        .filter_map(|name| pid_noted_at(&folder.join(name)))
-        .any(|pid| pid == std::process::id() || may_run(pid))
+/// A chat's program among `ended` uses it no more, though it may still be going (#10603). Who holds
+/// it is never one of those.
+pub fn held_by_a_running(folder: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) -> bool {
+    let runs = |pid: &u32| *pid == std::process::id() || may_run(*pid);
+    let noted = |name: &str| pid_noted_at(&folder.join(name)).filter(runs);
+    noted(HELD_BY).is_some() || noted(USED_BY).is_some_and(|pid| !ended.contains(&pid))
 }
 
 /// The pid the file at `at` says: a file of its own and never what a link names, opened without
@@ -689,9 +690,10 @@ pub fn pid_of_route_folder(name: &str) -> Option<u32> {
 
 /// **Removes the runs' folders in `root` that a process gone since made and none running holds or
 /// uses**: a real directory (never a link, never followed) owned by this user, named as
-/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone.
+/// [`pid_of_route_folder`] reads. Anything else in `root` is left alone. `ended` are chats' programs
+/// that use none of them any more ([`held_by_a_running`]).
 #[cfg(unix)]
-pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
+pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool, ended: &[u32]) {
     use std::os::unix::fs::MetadataExt;
     let mine = purlis_same_user::Uid::effective().as_raw();
     let Ok(entries) = std::fs::read_dir(root) else {
@@ -712,7 +714,7 @@ pub fn sweep_route_folders(root: &Path, may_run: &dyn Fn(u32) -> bool) {
             continue;
         };
         let is_a_run = found.is_dir() && !found.file_type().is_symlink() && found.uid() == mine;
-        if is_a_run && !held_by_a_running(&path, may_run) {
+        if is_a_run && !held_by_a_running(&path, may_run, ended) {
             let _ = std::fs::remove_dir_all(&path);
         }
     }
