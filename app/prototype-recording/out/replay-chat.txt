@@ -1,0 +1,193 @@
+elements 644,735,707; warnings 0
+===== chat at 1.5 s
+button 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+button ▇▇▇▇
+button 
+button 
+button “About”
+tab 
+button 
+button 
+tab 
+tab 
+tab 
+tab 
+tab 
+h2 ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button 
+button 
+input 
+input 
+input 
+input 
+input 
+button 
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+button 
+button 
+button 
+button 
+button 
+button 
+h2 ▇▇▇▇
+button 
+button ▇▇▇▇▇▇▇▇
+input 
+input 
+input 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+h2 ▇▇▇▇▇▇▇▇
+button 
+button 
+h2 ▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+tab 
+tab 
+tab 
+tab 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button “Notices”
+===== chat at 9.4 s
+button 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+button ▇▇▇▇
+button 
+button 
+button “About”
+tab 
+button 
+button 
+tab 
+tab 
+tab 
+tab 
+tab 
+h2 ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button 
+button 
+input 
+input 
+input 
+input 
+input 
+button 
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+button 
+button 
+button 
+button 
+button 
+button 
+h2 ▇▇▇▇
+button 
+button ▇▇▇▇▇▇▇▇
+input 
+input 
+input 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+h2 ▇▇▇▇▇▇▇▇
+button 
+button 
+h2 ▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+tab 
+tab 
+tab 
+tab 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button “Notices”
+dialog “No persona”
+h2 ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+option ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+option ▇▇▇▇▇▇▇▇
+option “No persona”
+h3 ▇▇▇▇▇▇▇▇
+h3 “Harness”
+input 
+input 
+input 
+button ▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+===== chat at 18.9 s
+button 
+button ▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+button ▇▇▇▇
+button 
+button 
+button “About”
+tab 
+button 
+button 
+tab 
+tab 
+tab 
+tab 
+tab 
+h2 ▇▇▇▇▇▇▇▇ ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button 
+button 
+input 
+input 
+input 
+input 
+input 
+button 
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇
+button 
+button 
+button 
+button 
+button 
+button 
+button 
+h2 ▇▇▇▇
+button 
+button ▇▇▇▇▇▇▇▇
+input 
+input 
+input 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+h2 ▇▇▇▇▇▇▇▇
+button 
+button 
+h2 ▇▇▇▇▇▇▇▇
+button 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+tab 
+tab 
+tab 
+tab 
+tab ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+tab 
+button ▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇▇
+button ▇▇▇▇▇▇▇▇
+button “Notices”

@@ -1,3 +1,6 @@
 node_modules
 dist
 out/*.json
+out/*.jsonl
+out/*.log
+out/look-*.txt
