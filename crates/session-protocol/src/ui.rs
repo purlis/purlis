@@ -214,6 +214,7 @@ pub const WINDOW_ONLY: &[&str] = &[
     // #9760): the person's at this machine alone. Its session host takes them from no other link.
     "phones_shown",
     "remove_phone",
+    "settle_phone_key",
     "set_phone_route",
     "pair_phone",
     "confirm_phone",

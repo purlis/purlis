@@ -81,13 +81,25 @@ final class ApprovalTests: XCTestCase {
     /// A pairing from before approval keys, and a linker the computer has let in.
     private func linked() throws -> (Linker, PinnedHome) {
         let pinned = try keys.pair(try aside())
+        return (link(), pinned)
+    }
+
+    /// `linked`, where the pairing has a new key beside its old one. The key is given before the
+    /// linker picks the pairing up: from then on only the linker changes the pairing's keys.
+    private func linkedWithANextKey() throws -> (Linker, PinnedHome, ApprovalKey) {
+        let pinned = try keys.pair(try aside())
+        let next = try giveANextKey(pinned)
+        return (link(), pinned, next)
+    }
+
+    private func link() -> Linker {
         let linker = Linker(
             keys: keys, biometrics: person.biometrics, pairing: { false },
             center: NotificationCenter())
         linkers.append(linker)
         linker.start()
         linker.took(ClientStep(send: Data(), events: [.linked]))
-        return (linker, pinned)
+        return linker
     }
 
     private func kept() throws -> ApprovalKeys {
@@ -147,8 +159,7 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testOnePromptCoversBothKeysOfTheStep() async throws {
-        let (linker, pinned) = try linked()
-        let next = try giveANextKey(pinned)
+        let (linker, pinned, next) = try linkedWithANextKey()
         let old = try XCTUnwrap(try kept().signing)
         let came = await linker.signatures(
             [(Data([1]), next), (Data([2]), old)], of: pinned.keys, reason: "Make a new key")
@@ -170,8 +181,7 @@ final class ApprovalTests: XCTestCase {
     // MARK: Which key goes
 
     func testTheOldKeyGoesOnlyOnceTheComputerUsesTheNewOne() throws {
-        let (linker, pinned) = try linked()
-        let next = try giveANextKey(pinned)
+        let (linker, pinned, next) = try linkedWithANextKey()
         let old = try XCTUnwrap(try kept().signing)
 
         linker.settle(KeysNow(signs: .signing, forgetSigning: false, forgetNext: false))
@@ -185,8 +195,7 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testANewKeyTheComputerDroppedGoesAndTheOldOneStays() throws {
-        let (linker, pinned) = try linked()
-        _ = try giveANextKey(pinned)
+        let (linker, pinned, _) = try linkedWithANextKey()
         let old = try XCTUnwrap(try kept().signing)
         linker.settle(KeysNow(signs: .signing, forgetSigning: false, forgetNext: true))
         XCTAssertEqual(try kept(), ApprovalKeys(signing: old))
@@ -195,16 +204,14 @@ final class ApprovalTests: XCTestCase {
     }
 
     func testAnOldKeyPastItsDayGoesAndTheNewOneWaitsOn() throws {
-        let (linker, pinned) = try linked()
-        let next = try giveANextKey(pinned)
+        let (linker, pinned, next) = try linkedWithANextKey()
         linker.settle(KeysNow(signs: nil, forgetSigning: true, forgetNext: false))
         XCTAssertEqual(try kept(), ApprovalKeys(next: next))
     }
 
     /// The pairing's key in use is an approval key, made under the enrolment the phone has now.
     private func inUse() throws -> (Linker, PinnedHome, ApprovalKey) {
-        let (linker, pinned) = try linked()
-        let key = try giveANextKey(pinned)
+        let (linker, pinned, key) = try linkedWithANextKey()
         linker.settle(KeysNow(signs: .next, forgetSigning: true, forgetNext: false))
         return (linker, pinned, key)
     }
