@@ -8655,6 +8655,63 @@ impl Chats {
         })
     }
 
+    /// **This window's sandboxed chats that run on `pool`'s runners**, each as its own id and what
+    /// the window calls it: whose folders a look there is of (#10542). One still coming back, or
+    /// that its put-back could not start, is one where its record says it runs there.
+    pub fn sandboxed_on(&self, pool: Option<&str>) -> Vec<(String, String)> {
+        let Some(pool) = pool else {
+            return Vec::new();
+        };
+        let of = pool.split_once("/fresh-").map_or(pool, |(pool, _)| pool);
+        let named = |chat: &Chat, harness: Option<Harness>| {
+            let harness = harness.filter(|_| !chat.unsandboxed)?;
+            let name = purlis_core::reopen::shown_name(chat, Some(harness.name()));
+            Some((chat.identity.id.clone()?, name))
+        };
+        let open: Vec<(u32, (String, String))> = lock(&self.open)
+            .iter()
+            .filter_map(|(number, one)| Some((*number, named(&one.chat, one.harness)?)))
+            .collect();
+        let mut on: Vec<(String, String)> = open
+            .into_iter()
+            .filter(|(number, _)| self.sessions.pool_of(*number).as_deref() == Some(of))
+            .map(|(_, named)| named)
+            .collect();
+        let mut recorded: Vec<Chat> = lock(&self.coming)
+            .iter()
+            .map(|one| one.chat.clone())
+            .collect();
+        recorded.extend(
+            lock(&self.would_not_start)
+                .iter()
+                .map(|one| one.chat.clone()),
+        );
+        let Some(config) = self
+            .pools_in
+            .as_ref()
+            .filter(|_| !recorded.is_empty() && cfg!(any()))
+        else {
+            return on;
+        };
+        let store = purlis_core::machine::read(config).store;
+        on.extend(
+            recorded
+                .iter()
+                .filter(|chat| {
+                    workspace_at_start(Some(&self.project), chat.cwd.as_deref())
+                        .and_then(|workspace| {
+                            store
+                                .chat_place(&self.project, &workspace, chat.runs_on.as_ref())
+                                .pool
+                        })
+                        .as_deref()
+                        == Some(of)
+                })
+                .filter_map(|chat| named(chat, chat.harness())),
+        );
+        on
+    }
+
     /// The harness `session` was started as, or none for a shell or a chat charter does not
     /// have open — the same one [`Self::open_now`] answers, never one inferred from the
     /// program's name.

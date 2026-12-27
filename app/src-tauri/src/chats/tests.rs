@@ -13429,6 +13429,52 @@ fn a_runners_chat_has_the_skills_its_runner_said_it_armed_it_with_4218() {
     let _ = chats.close(3);
 }
 
+/// #10542: whose check is incomplete where a pool's log has a gap: the sandboxed chats open here that
+/// run on that pool, and those still coming back whose record says so.
+#[test]
+fn the_sandboxed_chats_of_a_pool_are_those_open_on_it_and_those_coming_back_to_it() {
+    let plane = tempfile::tempdir().expect("a plane");
+    let config = tempfile::tempdir().expect("this machine's config home");
+    std::fs::write(plane.path().join(purlis_core::plane::MANIFEST), "").expect("charter.toml");
+    let workspace = plane.path().join("workspaces/alpha");
+    std::fs::create_dir_all(&workspace).expect("a workspace");
+    let host = Pretend::default();
+    host.on_a_runner();
+    let mut chats = Chats::on_host(
+        Box::new(|_| {}),
+        Box::new(host.clone()),
+        plane.path().to_path_buf(),
+    );
+    chats.keeping_pools_in(Some(config.path().to_path_buf()));
+    let ids = |pool: &str| -> Vec<String> {
+        chats
+            .sandboxed_on(Some(pool))
+            .into_iter()
+            .map(|(id, _)| id)
+            .collect()
+    };
+    let record = left_running_in(
+        plane.path(),
+        Chat {
+            cwd: Some(workspace),
+            runs_on: Some(purlis_core::machine::StartChoice::Pool("builds".into())),
+            ..a_resumable_chat_in(plane.path())
+        },
+    );
+    chats.begin_put_back(&record, &|_| None, &|_| false);
+    assert_eq!(ids("builds"), [CHAT_ID]);
+    assert_eq!(ids("other"), Vec::<String>::new());
+
+    let session = chats
+        .start_ready(&on_the_profile_work(), &a_harness_ready(None), SIZE)
+        .expect("it starts on the runner");
+    host.runs_on_pool(session, "builds");
+    let open = chats.id_of(session).expect("its id");
+    assert!(ids("builds/fresh-0123456789abcdef").contains(&open));
+    assert!(!ids("other").contains(&open));
+    let _ = chats.close(session);
+}
+
 /// #4219 (SK-20c): a runner's lines come as the link comes up, before a chat the window puts back
 /// is open: a skill run of one still coming back is logged here with the window's word for it
 /// from its record (its persona, harness and workspace). A chat neither open nor coming back is

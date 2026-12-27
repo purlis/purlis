@@ -663,6 +663,79 @@ fn a_sandboxed_composed_start_records_its_folders_for_the_look_at_a_turns_end() 
     assert!(!named("/.envrc"), "{looked:?}");
 }
 
+/// #10542: a link that leads into cargo's folders, or into a persona's `mise/`, is told of a chat
+/// the host composed as it is of the desktop's own. In a child, with a data home of its own, where
+/// those folders are.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_link_into_cargos_folders_or_mises_is_found_after_a_host_composed_start() {
+    purlis_core::unsteered!();
+    use purlis_core::sandbox::arrived;
+    const CHAT: &str = "01J9CHAT0000000000000000AS";
+    const IN_THE_CHILD: &str = "A_LINK_IS_FOUND_IN_THE_CHILD";
+    if std::env::var_os(IN_THE_CHILD).is_none() {
+        let home = tempfile::tempdir().unwrap();
+        purlis_core::testrun::rerun(
+            &[
+                "a_start_the_host_composes_runs_as_the_window_would_start_it::\
+               a_link_into_cargos_folders_or_mises_is_found_after_a_host_composed_start",
+            ],
+            &[
+                (IN_THE_CHILD, "1".as_ref()),
+                ("HOME", home.path().as_os_str()),
+                ("XDG_DATA_HOME", home.path().join("data").as_os_str()),
+            ],
+        );
+        return;
+    }
+    let project = Project::on("codex");
+    let host = Host {
+        tmp: Some(tempfile::tempdir().unwrap()),
+        ..Host::default()
+    };
+    let ready = a_sandboxed_opencode_start(&project);
+    let unpacked = ready
+        .sandbox
+        .as_ref()
+        .expect("a sandbox")
+        .arrived_watch(Some(project.root()), &purlis_core::sandbox::Machine::this())
+        .unpacked;
+    composed_starting(
+        &project,
+        &asking(|start| start.program = Some(CHAT.into())),
+        ready,
+        &project.kit(),
+        &host,
+    )
+    .expect("composed");
+    arrived::looks::recorded(CHAT);
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    for (link, folder) in [("a-crate", "cargo/registry/src"), ("a-tool", "mise")] {
+        let folder = unpacked
+            .iter()
+            .find(|one| one.ends_with(folder))
+            .unwrap_or_else(|| panic!("{folder} is none of {unpacked:?}"));
+        fs::create_dir_all(folder.join("one")).unwrap();
+        std::os::unix::fs::symlink(folder.join("one"), project.root().join(link)).unwrap();
+    }
+
+    let mut told = Vec::new();
+    arrived::relayed::look_and_tell(
+        project.root(),
+        "01J9PRJCT00000000000000000",
+        CHAT,
+        true,
+        &mut |body| {
+            told.push(body);
+            Ok(())
+        },
+    )
+    .expect("a look");
+    let told = serde_json::to_string(&told).unwrap();
+    assert!(told.contains("/a-crate\""), "{told}");
+    assert!(told.contains("/a-tool\""), "{told}");
+}
+
 /// #9961: a sandboxed start the host composes is given its own read-here folder, in the kit's
 /// spool, as a start the window composes is (`chats/tests.rs` in the app, the same helper): the
 /// folder is there, its line names it, and its sandbox lets it write that folder. Not where its

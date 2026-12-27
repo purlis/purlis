@@ -8,7 +8,7 @@
 //! **One look at a time, per chat.** A turn that ends while its chat's look runs asks for one more
 //! after it: that one sees what the turn left, and any number of ends in between cost one look.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::Path;
 use std::sync::{Condvar, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
@@ -19,8 +19,8 @@ use super::{BEGIN_WAITS_AT_MOST, Watched, begin_since};
 /// unless that takes longer than a start may wait. Then it is finished beside the chat's first
 /// moments, and the start goes on: a very large folder must not hold a chat up. What the
 /// chat makes meanwhile is not taken as there at its start ([`begin_since`]), and its
-/// looks wait for the record ([`recorded`]). What can't be recorded is told to the log: a chat
-/// with no record is not told of.
+/// looks wait for the record ([`recorded`]). What can't be recorded is told to the log, and is
+/// known to the chat's looks here ([`start_not_recorded`]).
 pub fn began(root: &Path, id: &str, name: Option<&str>, watched: Watched) {
     let since = SystemTime::now();
     let (done, finished) = std::sync::mpsc::channel();
@@ -30,8 +30,14 @@ pub fn began(root: &Path, id: &str, name: Option<&str>, watched: Watched) {
         .name("arrived-begin".to_owned())
         .spawn(move || {
             let _recording = recording;
-            if let Err(why) = begin_since(&root, &thread_id, name.as_deref(), &watched, since) {
-                tracing::warn!("purlis: chat {thread_id}'s folders were not recorded ({why})");
+            match begin_since(&root, &thread_id, name.as_deref(), &watched, since) {
+                Ok(()) => {
+                    not_recorded().remove(&thread_id);
+                }
+                Err(why) => {
+                    tracing::warn!("purlis: chat {thread_id}'s folders were not recorded ({why})");
+                    not_recorded().insert(thread_id.clone());
+                }
             }
             let _ = done.send(());
         });
@@ -39,8 +45,23 @@ pub fn began(root: &Path, id: &str, name: Option<&str>, watched: Watched) {
         Ok(_) => {
             let _ = finished.recv_timeout(BEGIN_WAITS_AT_MOST);
         }
-        Err(why) => tracing::warn!("purlis: no thread to record chat {id}'s folders ({why})"),
+        Err(why) => {
+            tracing::warn!("purlis: no thread to record chat {id}'s folders ({why})");
+            not_recorded().insert(id.to_owned());
+        }
     }
+}
+
+/// The chats whose last start in this process could not be recorded, by id.
+fn not_recorded() -> std::sync::MutexGuard<'static, BTreeSet<String>> {
+    static NOT_RECORDED: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+    NOT_RECORDED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Whether chat `id`'s last start here could not be recorded: a look then goes by an earlier
+/// start's record, where there is one, and may leave out a folder the chat was given since.
+pub fn start_not_recorded(id: &str) -> bool {
+    not_recorded().contains(id)
 }
 
 /// The chats whose start is still recording their folders ([`began`]), by id.

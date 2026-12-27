@@ -555,10 +555,15 @@ impl Told {
                     list(unread)
                 ));
             }
-            if cut_short {
+            if cut_short && on.is_empty() {
+                out.push_str(
+                    " purlis stopped before it had looked through all of this chat's folders, so \
+                     this check is incomplete.",
+                );
+            } else if cut_short {
                 out.push_str(&format!(
-                    " purlis stopped before it had looked through all of this chat's folders{on}, \
-                     so this check is incomplete."
+                    " purlis can't say all that appeared in this chat's folders{on}: this check \
+                     is incomplete."
                 ));
             }
         };

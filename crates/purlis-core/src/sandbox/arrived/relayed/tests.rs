@@ -44,13 +44,19 @@ impl Place {
 
     /// What this place's look at the end of a turn hands on, as events of its log.
     fn tells(&self) -> Vec<Event> {
+        let (events, looked) = self.looks(true);
+        looked.expect("a look");
+        events
+    }
+
+    /// The same for a chat that is `sandboxed` or not, with how the look itself went.
+    fn looks(&self, sandboxed: bool) -> (Vec<Event>, std::io::Result<()>) {
         let mut events = Vec::new();
-        look_and_tell(&self.plane, PROJECT, CHAT, &mut |body| {
+        let looked = look_and_tell(&self.plane, PROJECT, CHAT, sandboxed, &mut |body| {
             events.push(an_event(body));
             Ok(())
-        })
-        .expect("a look");
-        events
+        });
+        (events, looked)
     }
 
     /// `event` heard here, from pool `builds`.
@@ -139,7 +145,7 @@ fn a_finding_the_log_refused_is_told_at_the_next_look() {
     runner.begin();
     file(&runner.folder.join(".envrc"), "x\n");
 
-    let refused = look_and_tell(&runner.plane, PROJECT, CHAT, &mut |_| {
+    let refused = look_and_tell(&runner.plane, PROJECT, CHAT, true, &mut |_| {
         Err(std::io::Error::other("the log is full"))
     });
 
@@ -147,11 +153,82 @@ fn a_finding_the_log_refused_is_told_at_the_next_look() {
     assert_eq!(runner.tells().len(), 1);
 }
 
+/// Asserts that `events` are one, which says that the check of this chat is incomplete and names
+/// nothing.
+fn says_it_is_incomplete(events: &[Event]) {
+    assert_eq!(events.len(), 1, "{events:?}");
+    let told = Relayed::of(&events[0]).expect("a finding");
+    assert_eq!(told.chat, CHAT);
+    assert!(told.cut_short && told.paths.is_empty() && told.unread.is_empty());
+}
+
+/// #10542: a sandboxed chat whose start left no record can't be looked at, which is told once
+/// rather than passed over. A chat with no sandbox never has a record.
 #[test]
-fn a_chat_with_no_record_is_not_told_of() {
-    let runner = Place::new();
+fn a_sandboxed_chat_with_no_record_is_told_once_as_an_incomplete_check() {
+    let (runner, desktop) = (Place::new(), Place::new());
     file(&runner.folder.join(".envrc"), "x\n");
+    assert!(runner.looks(false).0.is_empty(), "no sandbox");
+
+    let events = runner.tells();
+    says_it_is_incomplete(&events);
+    assert!(runner.tells().is_empty(), "once");
+    desktop.hears(&events[0]);
+    let words = desktop.words();
+    assert!(
+        words.contains("on builds: this check is incomplete"),
+        "{words}"
+    );
+
+    // Recorded at its next start, it is looked at as any other.
+    runner.begin();
     assert!(runner.tells().is_empty());
+    file(&runner.folder.join(".mcp.json"), "{}\n");
+    assert_eq!(runner.tells().len(), 1);
+}
+
+#[test]
+fn a_look_that_fails_is_told_once_as_an_incomplete_check() {
+    let runner = Place::new();
+    runner.begin();
+    let record = arrived::dir(&runner.plane).join(format!("{CHAT}.json"));
+    fs::write(&record, "not a record").expect("a record that does not read");
+
+    let (events, looked) = runner.looks(true);
+    assert!(looked.is_err());
+    says_it_is_incomplete(&events);
+    assert!(runner.looks(true).0.is_empty(), "once");
+}
+
+/// A chat that comes back has the record of an earlier start, which says nothing of a folder it was
+/// given since.
+#[cfg(unix)]
+#[test]
+fn a_start_that_was_not_recorded_is_told_though_an_earlier_one_was() {
+    use std::os::unix::fs::PermissionsExt as _;
+    const ANOTHER: &str = "01M6M3VNN8GNE85XEV3194WJE7";
+    let runner = Place::new();
+    let watched = Watched {
+        folders: vec![runner.folder.clone()],
+        ..Watched::default()
+    };
+    arrived::begin(&runner.plane, ANOTHER, None, &watched).expect("a record");
+    let records = arrived::dir(&runner.plane);
+    let may = |mode| fs::set_permissions(&records, fs::Permissions::from_mode(mode));
+    may(0o500).expect("not written");
+    arrived::looks::began(&runner.plane, ANOTHER, None, watched);
+    arrived::looks::recorded(ANOTHER);
+    may(0o700).expect("written again");
+
+    let mut bodies = Vec::new();
+    look_and_tell(&runner.plane, PROJECT, ANOTHER, true, &mut |body| {
+        bodies.push(body);
+        Ok(())
+    })
+    .expect("a look");
+    assert_eq!(bodies.len(), 1, "{bodies:?}");
+    assert_eq!(bodies[0]["cut_short"], true);
+    assert_eq!(bodies[0]["chat"], ANOTHER);
 }
 
 /// A link carries a frame of 1 MiB at most.

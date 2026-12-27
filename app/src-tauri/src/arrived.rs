@@ -55,24 +55,48 @@ fn look(held: &Held, chat: u32, id: &str, name: Option<&str>) {
 /// of the project at `root`, where it is that project's: a link tells each project held on it
 /// every line. `name` is what the window calls the chat, where it has it. The chat may be closed
 /// by now, and what was found is told all the same. The finding stays in the runner's event log
-/// alone, never copied into this machine's (ADR 0078 §7).
+/// alone, never copied into this machine's (ADR 0078 §7). Answers why, where it is this project's,
+/// or may be, and was not kept.
 pub fn heard(
     root: &Path,
     pool: Option<&str>,
     name: Option<&str>,
     found: &arrived::relayed::Relayed,
-) {
-    let its_own = purlis_core::scaffold::planefile::id_to_hold_by(root)
-        .is_ok_and(|project| project == found.project);
-    if !its_own {
-        return;
+) -> Result<(), String> {
+    if held_as(root)? != found.project {
+        return Ok(());
     }
-    if let Err(why) = found.keep(root, pool, name) {
-        tracing::warn!(
-            "purlis: what appeared in the folders of chat {} on a runner was not kept ({why})",
-            found.chat
-        );
+    found
+        .keep(root, pool, name)
+        .or(Ok(()))
+        .map_err(|why: std::io::Error| {
+            format!(
+                "what appeared in the folders of chat {} on a runner was not kept: {why}",
+                found.chat
+            )
+        })
+}
+
+/// **Lines of `pool`'s runner's log were not kept for this window to read** (#10542): what a look
+/// found may have been among them, so each of `chats`, those the window has on that pool by id and
+/// name, is told of as one whose check is incomplete.
+pub fn missed(root: &Path, pool: Option<&str>, chats: &[(String, String)]) -> Result<(), String> {
+    if chats.is_empty() || cfg!(all()) {
+        return Ok(());
     }
+    let project = held_as(root)?;
+    for (chat, name) in chats {
+        arrived::relayed::Relayed::not_known(chat.clone(), project.clone())
+            .keep(root, pool, Some(name))
+            .map_err(|why| format!("that chat {chat}'s check is incomplete was not kept: {why}"))?;
+    }
+    Ok(())
+}
+
+/// The id a session host holds the project at `root` by.
+fn held_as(root: &Path) -> Result<String, String> {
+    purlis_core::scaffold::planefile::id_to_hold_by(root)
+        .map_err(|why| format!("this project's id could not be read: {why}"))
 }
 
 #[cfg(test)]

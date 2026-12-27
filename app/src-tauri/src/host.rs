@@ -361,9 +361,11 @@ pub type Reconnecting = Arc<dyn Fn(Vec<u32>, crate::reconnecting::Reconnection) 
 
 /// Told each line of a runner's event log this window acts on, a skill run (#3084) or what a look
 /// found in a chat's folders there (#10542), with the pool whose runner it is where the host knows
-/// it ([`SessionHost::when_runner_lines_heard`]).
-pub type RunnerLinesHeard =
-    Arc<dyn Fn(Option<&str>, &purlis_core::runnerlines::RunnerLine) + Send + Sync>;
+/// it ([`SessionHost::when_runner_lines_heard`]). Answers why, where the line was not kept: it is
+/// told again at the project's next hold.
+pub type RunnerLinesHeard = Arc<
+    dyn Fn(Option<&str>, &purlis_core::runnerlines::RunnerLine) -> Result<(), String> + Send + Sync,
+>;
 
 /// A view the UI has open, and the size the screen it opened on was drawn for.
 #[derive(Debug, Clone, Copy)]

@@ -14,8 +14,10 @@
 //! **A line is the runner's own word.** Each field is held to a bound, a path is kept as text and
 //! is never opened here, and what is left out of a line is said as a check that is incomplete.
 
+use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use purlis_session_protocol::session::Event;
 use serde_json::Value;
@@ -37,43 +39,67 @@ const ANOTHER_MACHINE: &str = "another machine";
 /// **At the end of a turn of chat `chat`, on the host that runs it**: looks, and hands `write` the
 /// audit body of what was found, as one or more events of project `project`'s. A body is written
 /// durably before what it says counts as told, so one `write` refuses is told at the next look.
-/// Nothing for a chat with no record, which is one started with no sandbox.
+///
+/// **A look that could not be taken whole is told too**, as a check that is incomplete, once until
+/// one is whole: a chat that is `sandboxed` and has no record, one whose last start was not
+/// recorded, and a look that failed. A chat with no sandbox has no record, and nothing is told.
 pub fn look_and_tell(
     plane: &Path,
     project: &str,
     chat: &str,
+    sandboxed: bool,
     write: &mut dyn FnMut(Value) -> io::Result<()>,
 ) -> io::Result<()> {
-    if look(plane, chat, None)?.is_none() {
+    let body = |paths: &[String], unread: &[String], cut_short: bool| {
+        serde_json::json!({
+            "actor_kind": "host",
+            "actor": "purlis",
+            "project": project,
+            "chat": chat,
+            "root": plane.display().to_string(),
+            "paths": paths,
+            "unread": unread,
+            "cut_short": cut_short,
+        })
+    };
+    let looked = look(plane, chat, None);
+    let whole = match &looked {
+        Ok(Some(_)) => !super::looks::start_not_recorded(chat),
+        Ok(None) => !sandboxed,
+        Err(_) => false,
+    };
+    let this = (plane.to_path_buf(), chat.to_owned());
+    if whole || cfg!(all()) {
+        incomplete().remove(&this);
+    } else if !incomplete().contains(&this) {
+        write(body(&[], &[], true))?;
+        incomplete().insert(this);
+    }
+    if looked?.is_none() {
         return Ok(());
     }
     // All that is on this host's own Notice, and not the last look's alone.
     let Some(told) = super::told(plane).into_iter().find(|one| one.chat == chat) else {
         return Ok(());
     };
-    let body = |paths: &[String], unread: &[String]| {
-        serde_json::json!({
-            "actor_kind": "host",
-            "actor": "purlis",
-            "project": project,
-            "root": plane.display().to_string(),
-            "paths": paths,
-            "unread": unread,
-            "cut_short": told.cut_short,
-        })
-    };
     let (paths, unread) = (in_parts(&told.paths), in_parts(&told.unread));
     if paths.is_empty() && unread.is_empty() {
-        write(body(&[], &[]))?;
+        write(body(&[], &[], told.cut_short))?;
     }
     for part in paths {
-        write(body(part, &[]))?;
+        write(body(part, &[], told.cut_short))?;
     }
     for part in unread {
-        write(body(&[], part))?;
+        write(body(&[], part, told.cut_short))?;
     }
     // Told: one that another thing takes the place of is told again.
     put_away(plane, chat)
+}
+
+/// The chats told of here as ones whose look was not whole, by project folder and id, until one is.
+fn incomplete() -> std::sync::MutexGuard<'static, BTreeSet<(PathBuf, String)>> {
+    static INCOMPLETE: Mutex<BTreeSet<(PathBuf, String)>> = Mutex::new(BTreeSet::new());
+    INCOMPLETE.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// `paths` in parts of [`MOST_PATH_BYTES`] at most each, as JSON writes them.
@@ -149,13 +175,27 @@ impl Relayed {
         };
         let (paths, unread) = (list("paths"), list("unread"));
         Some(Relayed {
-            chat: crate::reopen::a_ulid(event.chat.as_deref()?)?,
+            // As the look named it: the host may not know which run the chat is in.
+            chat: crate::reopen::a_ulid(text("chat").or(event.chat.as_deref())?)?,
             project: crate::reopen::a_ulid(text("project")?)?,
             at: ulid::Ulid::from_string(&event.ulid).ok()?.timestamp_ms() / 1000,
             cut_short: left_out || body.get("cut_short").and_then(Value::as_bool) == Some(true),
             paths,
             unread,
         })
+    }
+
+    /// **What a look found in `chat`'s folders is not known in full**, for project `project`:
+    /// lines of the runner's log were not kept for the window to read.
+    pub fn not_known(chat: String, project: String) -> Relayed {
+        Relayed {
+            chat,
+            project,
+            at: seconds_now(),
+            paths: Vec::new(),
+            unread: Vec::new(),
+            cut_short: true,
+        }
     }
 
     /// **Keeps this finding on the chat's Notice in the project at `plane`**, as from `pool`, the

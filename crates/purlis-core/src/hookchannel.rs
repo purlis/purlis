@@ -978,6 +978,11 @@ impl HookChannels {
         }
     }
 
+    /// Whether these look at their chats' folders ([`Self::looking_at_folders`]).
+    pub fn looks_at_folders(&self) -> bool {
+        self.looks_at_folders
+    }
+
     /// **Each channel carries what its chats queued to the window itself** (#4804): a pool's
     /// runner's host, whose queues are on the runner's disk, where the window does not read
     /// ([`Relaying::carrying_queues_beside`]). The window's own host does not: the window
@@ -1075,6 +1080,18 @@ impl purlis_host::Hear for HookChannels {
             .clone()
             .map(|reader| Arc::new(HostedTurns::new(path.to_path_buf(), reader)));
         let begun = Arc::new(TurnsBegun::default());
+        let looks = self.looks_at_folders.then(|| {
+            Arc::new(Looks {
+                root: path.to_path_buf(),
+                project: project.to_owned(),
+                log: log.clone(),
+                ran_on: ran_on
+                    .iter()
+                    .filter(|one| one.sandboxed)
+                    .map(|one| (one.number, one.chat.clone()))
+                    .collect(),
+            })
+        });
         let relaying = Relaying::keeping(
             board.handing_on(hand_on),
             Keeping {
@@ -1082,19 +1099,17 @@ impl purlis_host::Hear for HookChannels {
                 heard_from: {
                     let turns = turns.clone();
                     let begun = Arc::clone(&begun);
-                    let looks = self
-                        .looks_at_folders
-                        .then(|| (path.to_path_buf(), project.to_owned(), log.clone()));
+                    let looks = looks.clone();
                     Box::new(move |chat, heard| {
                         spooled.heard_from(chat);
                         begun.heard(chat, heard);
                         if let Some(turns) = &turns {
                             turns.heard(chat, heard);
                         }
-                        if let Some((root, project, log)) = &looks
+                        if let Some(looks) = &looks
                             && ends_its_turn(heard)
                         {
-                            looks_at_its_folders(root, project, log, chat);
+                            looks.turn_ended(chat);
                         }
                     })
                 },
@@ -1135,6 +1150,13 @@ impl purlis_host::Hear for HookChannels {
         // One that ran on is not started again, and still counts.
         for one in &ran_on {
             shares_memory(sharing.as_ref(), one.number, one.process);
+        }
+        // A turn of theirs may have ended while no host heard it.
+        if let Some(looks) = &looks {
+            for one in ran_on.iter().filter(|one| one.sandboxed && cfg!(any())) {
+                // Under no number where its run is not known: the log would begin one for it.
+                looks.look(&one.chat, one.run.is_some().then_some(one.number), true);
+            }
         }
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
         Ok(Some(Arc::new(HookChannel {
@@ -1218,36 +1240,63 @@ fn ends_its_turn(heard: &crate::hookwire::relay::Heard) -> bool {
     )
 }
 
-/// **What appeared in chat `number`'s folders is looked for, off this thread, and written in
-/// `log`** (#10542), under the chat, for project `project`, held at `root`. One that can't be
-/// looked at or written says so in the host's log, and the next turn's end looks again.
-fn looks_at_its_folders(root: &Path, project: &str, log: &EventLog, number: u32) {
-    use crate::sandbox::arrived;
-    let Some((id, _)) = crate::hostedchats::place(root, number) else {
-        return;
-    };
-    let (root, project, log, chat) = (
-        root.to_path_buf(),
-        project.to_owned(),
-        log.clone(),
-        id.clone(),
-    );
-    arrived::looks::turn_ended(&id, move || {
-        let looked = arrived::relayed::look_and_tell(&root, &project, &chat, &mut |body| {
-            log.write(Entry::Audited {
-                plane: root.clone(),
-                number: Some(number),
-                kind: arrived::AUDITED.to_owned(),
-                body,
-            })
-        });
-        if let Err(why) = looked {
-            host_says(&format!(
-                "what appeared in chat {number}'s folders was not told ({why}); they are looked \
-                 at again as its next turn ends"
-            ));
+/// **What looks at the folders of one project's chats, in the host that runs them** (#10542).
+struct Looks {
+    /// Where the project is held here.
+    root: PathBuf,
+    /// The id a window holds it by.
+    project: String,
+    log: EventLog,
+    /// The sandboxed chats that ran on from the last host, by number, each with its id: one whose
+    /// folder that host did not say is recorded in no place here.
+    ran_on: std::collections::HashMap<u32, String>,
+}
+
+impl Looks {
+    /// A turn of chat `number` ended.
+    fn turn_ended(&self, number: u32) {
+        let ran_on = self.ran_on.get(&number);
+        let sandboxed = crate::hostedchats::is_sandboxed(&self.root, number);
+        let placed = crate::hostedchats::place(&self.root, number).map(|(id, _)| id);
+        match placed.as_ref().or(ran_on) {
+            Some(id) => self.look(id, Some(number), sandboxed || ran_on == Some(id)),
+            None if sandboxed => host_says(&format!(
+                "what appeared in chat {number}'s folders was not looked for: this host does not \
+                 know its id"
+            )),
+            None => {}
         }
-    });
+    }
+
+    /// **What appeared in chat `id`'s folders is looked for, off this thread, and written in the
+    /// log**, under the chat where `number` is said. One that can't be looked at or written says
+    /// so in the host's log, and the next turn's end looks again.
+    fn look(&self, id: &str, number: Option<u32>, sandboxed: bool) {
+        use crate::sandbox::arrived;
+        let (root, project, log, chat) = (
+            self.root.clone(),
+            self.project.clone(),
+            self.log.clone(),
+            id.to_owned(),
+        );
+        arrived::looks::turn_ended(id, move || {
+            let looked =
+                arrived::relayed::look_and_tell(&root, &project, &chat, sandboxed, &mut |body| {
+                    log.write(Entry::Audited {
+                        plane: root.clone(),
+                        number,
+                        kind: arrived::AUDITED.to_owned(),
+                        body,
+                    })
+                });
+            if let Err(why) = looked {
+                host_says(&format!(
+                    "what appeared in chat {chat}'s folders was not told in full ({why}); they \
+                     are looked at again as its next turn ends"
+                ));
+            }
+        });
+    }
 }
 
 /// One held project's hook channel in the host.

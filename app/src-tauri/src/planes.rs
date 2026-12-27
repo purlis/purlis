@@ -7849,14 +7849,24 @@ impl Planes {
                 .sessions()
                 .when_runner_lines_heard(Arc::new(move |pool, line| {
                     use purlis_core::runnerlines::RunnerLine;
-                    if let Some(held) = me.get().and_then(std::sync::Weak::upgrade) {
-                        match line {
-                            RunnerLine::SkillRun(run) => held.chats.skill_run_heard(pool, run),
-                            RunnerLine::Arrived(found) => {
-                                let name = held.chats.shown_name_of(&found.chat);
-                                crate::arrived::heard(held.root(), pool, name.as_deref(), found);
-                            }
+                    let held = me
+                        .get()
+                        .and_then(std::sync::Weak::upgrade)
+                        .ok_or("the project is not open")?;
+                    match line {
+                        RunnerLine::SkillRun(run) => {
+                            held.chats.skill_run_heard(pool, run);
+                            Ok(())
                         }
+                        RunnerLine::Arrived(found) => {
+                            let name = held.chats.shown_name_of(&found.chat);
+                            crate::arrived::heard(held.root(), pool, name.as_deref(), found)
+                        }
+                        RunnerLine::Missed => crate::arrived::missed(
+                            held.root(),
+                            pool,
+                            &held.chats.sandboxed_on(pool),
+                        ),
                     }
                 }));
         }
