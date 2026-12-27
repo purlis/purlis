@@ -108,6 +108,7 @@ pub(crate) fn recorded_as(
             workspace: works_in(held, task.asker),
             by_person: task.by_person,
             session_record: None,
+            rest: Default::default(),
         },
         persona: task.persona.clone(),
         // The chat it would have been: a number and no id for one no chat ever was, so the
@@ -122,6 +123,7 @@ pub(crate) fn recorded_as(
             harness: None,
             profile: task.profile.clone(),
             session_record: None,
+            rest: Default::default(),
         },
         task: Some(task.name.clone()),
         place: dispatchrecord::Place {
@@ -132,6 +134,7 @@ pub(crate) fn recorded_as(
                 .map(|folder| crate::dispatches::folder(root, folder)),
             // Named only where it is still there: one taken back whole is nothing to find.
             worktree: task.worktree.clone(),
+            rest: Default::default(),
         },
         brief: task.brief.clone(),
         report_owed: mode == dispatchrecord::Mode::Task,

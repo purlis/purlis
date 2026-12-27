@@ -103,6 +103,23 @@ pub(crate) fn in_double_quotes(text: &str) -> InQuotes {
     in_double_quotes_at(text, 0)
 }
 
+/// The bodies [`in_double_quotes`] finds that the shell reading `text` itself runs: without
+/// those of an escaped `\$(` or `` \` ``, which only a program handed the text runs, and which
+/// prose in a message writes to name a command ([`with_openers_unescaped`] reads those).
+pub(crate) fn run_in_double_quotes(text: &str) -> Vec<String> {
+    if !text.contains(['"', '\'', '\\']) {
+        return Vec::new();
+    }
+    scan(text, true).map_or_else(Vec::new, |scan| scan.opened_in_double_quotes(0).bodies)
+}
+
+/// `script`, a script a shell is handed, with each escaped `\$(` and `` \` `` in it opening a
+/// substitution, as it does once the string around it is read. `None` where it holds none.
+pub(crate) fn with_openers_unescaped(script: &str) -> Option<String> {
+    let scan = scan(script, true)?;
+    (!scan.found.escaped_openers.is_empty()).then(|| scan.openers_unescaped())
+}
+
 fn in_double_quotes_at(text: &str, depth: usize) -> InQuotes {
     // A substitution glued to a single-quoted word is read apart too, and one in a word an
     // escape stands earlier in.
@@ -215,6 +232,13 @@ impl Scan {
     /// keep it in a word too, and none held by another of them, which is read when the one
     /// holding it is. One left open is not listed, nor any it holds.
     pub(crate) fn in_double_quotes(&self, depth: usize) -> InQuotes {
+        let mut out = self.opened_in_double_quotes(depth);
+        self.escaped_read(depth, &mut out);
+        out
+    }
+
+    /// [`Scan::in_double_quotes`] of the substitutions the text opens itself, no escaped one.
+    fn opened_in_double_quotes(&self, depth: usize) -> InQuotes {
         let mut out = InQuotes {
             bodies: Vec::new(),
             unread: self.found.unclosed,
@@ -259,7 +283,6 @@ impl Scan {
             };
             open.push((to, stands));
         }
-        self.escaped_read(depth, &mut out);
         out
     }
 
@@ -290,14 +313,7 @@ impl Scan {
             out.unread = true;
             return;
         }
-        let unescaped: String = self
-            .chars
-            .iter()
-            .enumerate()
-            .filter(|(j, _)| self.found.escaped_openers.binary_search(j).is_err())
-            .map(|(_, c)| c)
-            .collect();
-        let inner = in_double_quotes_at(&unescaped, depth + 1);
+        let inner = in_double_quotes_at(&self.openers_unescaped(), depth + 1);
         out.unread |= inner.unread;
         out.left_open |= inner.left_open;
         let known: std::collections::HashSet<String> = out.bodies.iter().cloned().collect();
@@ -307,6 +323,16 @@ impl Scan {
                 .into_iter()
                 .filter(|body| !known.contains(body)),
         );
+    }
+
+    /// The text without the backslash of each escaped `\$(` and `` \` `` in it.
+    fn openers_unescaped(&self) -> String {
+        self.chars
+            .iter()
+            .enumerate()
+            .filter(|(j, _)| self.found.escaped_openers.binary_search(j).is_err())
+            .map(|(_, c)| c)
+            .collect()
     }
 
     /// Reads the body of the unquoted backtick from `from` to `to` again as a text of its own,

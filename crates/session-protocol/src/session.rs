@@ -882,9 +882,15 @@ use crate::view::{Limits, Views};
 /// build as the version is agreed ([`crate::version::Build`]), beside this protocol's version and
 /// not by it: an end of any version may say one, and one that says none is older than the field.
 /// A host before 1.128 is never asked, and goes on until a quit.
+///
+/// 1.129 has a host say what each paired phone approves with (ADR 0136 as amended 2026-12-26):
+/// [`crate::phones::PairedPhone::approves`], and the new key that waits for the person's press
+/// ([`crate::phones::PairedPhone::waiting_key`]). The window alone settles it, by the key's hash
+/// ([`Command::SettlePhoneKey`]). A host before 1.129 says neither and refuses the command
+/// `unknown_command`; no phone gives such a host a new key.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 128,
+    minor: 129,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
@@ -1707,6 +1713,17 @@ pub enum Command {
     /// **End the live code, or the pairing that waits** (1.116, #9760). Answered [`Answer::Done`],
     /// also where there is none.
     CancelPairing,
+    /// **Settle the new key `key` that the phone `device` waits with** (1.129, ADR 0136 as amended
+    /// 2026-12-26): where `use_it`, the phone approves with it from now on and its old key is
+    /// refused, and otherwise it is dropped and the old one stands. `key` is its hash, as the list
+    /// had it. Answered [`Answer::Done`] once it is written durably, and refused [`NOT_STARTED`]
+    /// where that phone waits with no such key any more. The window's alone
+    /// ([`crate::grants::Power::LetPhonesIn`]).
+    SettlePhoneKey {
+        device: String,
+        key: String,
+        use_it: bool,
+    },
     /// End a chat's program and everything it started. The hosted program stays, with its last
     /// screen, until it is closed ([`Command::Close`]).
     Stop { chat: String },
@@ -4628,6 +4645,7 @@ wire_words!(Command {
     PairPhone => "pair_phone",
     ConfirmPhone => "confirm_phone",
     CancelPairing => "cancel_pairing",
+    SettlePhoneKey => "settle_phone_key",
     Stop => "stop",
     Start => "start",
     StartProgram => "start_program",
@@ -4737,7 +4755,8 @@ impl Command {
             Command::SetRoute { .. }
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
-            | Command::CancelPairing => Power::LetPhonesIn,
+            | Command::CancelPairing
+            | Command::SettlePhoneKey { .. } => Power::LetPhonesIn,
             Command::Phones | Command::RemovePhone { .. } => Power::Phones,
             Command::Stop { .. } | Command::Close { .. } | Command::StopAll => Power::Stop,
             Command::Rearm => Power::Rearm,
@@ -5401,6 +5420,7 @@ impl Lane {
             | Command::PairPhone
             | Command::ConfirmPhone { .. }
             | Command::CancelPairing
+            | Command::SettlePhoneKey { .. }
             | Command::Quit
             | Command::StandDown
             | Command::TakeBack { .. }
@@ -6175,6 +6195,21 @@ impl Client {
     /// **Ends the live code, or the pairing that waits** (1.116, #9760).
     pub async fn cancel_pairing(&self) -> Result<(), CallError> {
         self.done(Command::CancelPairing).await
+    }
+
+    /// **Settles the new key `key` that the phone `device` waits with** (1.129).
+    pub async fn settle_phone_key(
+        &self,
+        device: &str,
+        key: &str,
+        use_it: bool,
+    ) -> Result<(), CallError> {
+        self.done(Command::SettlePhoneKey {
+            device: device.into(),
+            key: key.into(),
+            use_it,
+        })
+        .await
     }
 
     pub async fn stop(&self, chat: &str) -> Result<(), CallError> {

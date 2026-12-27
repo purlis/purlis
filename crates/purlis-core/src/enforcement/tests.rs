@@ -1101,7 +1101,10 @@ fn a_team_off_answer_the_project_never_committed_never_lowers_the_accepted_level
     assert_eq!(accepted(root.path()).level(), SandboxLevel::Full);
     crate::sandbox::local::answer_team_off(
         root.path(),
-        crate::sandbox::local::TeamOffAnswer { accepted: true },
+        crate::sandbox::local::TeamOffAnswer {
+            accepted: true,
+            rest: Default::default(),
+        },
     )
     .expect("an answer written beside the seal");
     assert_eq!(accepted(root.path()).level(), SandboxLevel::Full);
@@ -3204,6 +3207,7 @@ fn grants_here(root: &std::path::Path) {
         any: false,
         workspace: "runners".to_owned(),
         seen: 0,
+        rest: Default::default(),
     };
     local::grant_dispatch(root, "steward", "ops").expect("a pair granted");
     local::grant_dispatch_any(root, "qa").expect("any persona granted");

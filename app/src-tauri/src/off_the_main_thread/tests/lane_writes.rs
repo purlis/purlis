@@ -123,6 +123,7 @@ const LOCAL_READS: &[&str] = &[
     "presets_changed_read_as",
     "services_everywhere",
     "sockets_everywhere",
+    "takes_answers",
     "tally",
     "dispatch_seals_unread",
     "dispatch_unsealed",

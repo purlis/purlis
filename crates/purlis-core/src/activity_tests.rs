@@ -82,6 +82,7 @@ fn reports(root: &Path, id: &str, outcome: Outcome, text: &str, said: Option<&st
                 said: said.map(str::to_owned),
                 ..Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -139,6 +140,7 @@ fn a_message_is_kept_on_its_task_s_record_with_its_time_and_kind() {
             by: None,
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }]
     );
     assert!(dispatchrecord::sound(&record));
@@ -525,6 +527,7 @@ fn a_report_that_lists_its_files_is_not_read_for_more_in_its_words() {
         ],
         commits: vec!["3a823aab".to_owned()],
         branch: Some("fix/rollout".to_owned()),
+        rest: Default::default(),
     };
 
     assert_eq!(paths_named(&changed), ["deploy/values.yaml", "README.md"]);
@@ -862,6 +865,7 @@ fn a_task_s_report_in_purlis_s_words_is_the_task_s_and_only_the_app_s_ending_is_
             outcome: Outcome::Failed,
             text: crate::handback::UNREPORTED.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     };
@@ -976,6 +980,7 @@ fn two_tasks_sent_to_one_folder_share_a_place_and_a_task_on_its_own_branch_share
             workspace: Some("alpha".to_owned()),
             folder: Some(folder.to_owned()),
             worktree: None,
+            rest: Default::default(),
         };
         dispatchrecord::open(&root, opening, at(when)).unwrap();
     };
@@ -1112,6 +1117,7 @@ fn the_person_s_answer_is_kept_with_who_said_it_and_the_timeline_says_it_is_thei
             by: Some(dispatchrecord::By::Person),
             unread: false,
             left_out: false,
+            rest: Default::default(),
         }
     );
     assert!(dispatchrecord::sound(&record));

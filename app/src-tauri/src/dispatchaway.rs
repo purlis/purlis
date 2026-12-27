@@ -537,6 +537,7 @@ pub fn allow(
             level: Level::You.word().to_owned(),
             at: on.at,
             chat: None,
+            rest: Default::default(),
         },
     ) {
         // The grant stands, and is audited; only the list's "when" is lost.

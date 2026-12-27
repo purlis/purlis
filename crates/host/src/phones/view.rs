@@ -224,6 +224,8 @@ impl View {
             marks: self.marks.clone(),
             projects: self.projects.clone(),
             home_name: home_name.map(str::to_owned),
+            // Each phone's own, which its link adds.
+            approves: None,
         }
     }
 }

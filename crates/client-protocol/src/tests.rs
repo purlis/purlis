@@ -87,6 +87,17 @@ fn every_doing() -> Vec<Doing> {
             mark: Mark::Snoozed { until: 9 },
         },
         Doing::RemoveThisPhone {},
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Face,
+            proof: word(),
+        },
+        Doing::UseApprovalKey {
+            key: word(),
+            unlock: Unlock::Touch,
+            proof: word(),
+        },
+        Doing::ApprovalKeyGone { key: word() },
     ]
 }
 
@@ -168,6 +179,10 @@ fn the_client_protocol_keeps_every_frame_it_promised() {
         "unwatch",
         "screen",
         "history",
+        "approves",
+        "no_approval_key",
+        "old_key",
+        "approval_key",
     ] {
         assert!(
             said.contains(&format!("{{\"{word}\":")),
@@ -196,7 +211,10 @@ fn the_client_protocols_phone_grants_refuse_an_unknown_kind_or_field() {
 #[test]
 fn only_what_gives_power_needs_the_unlock() {
     for doing in every_doing() {
-        let needs = !matches!(doing, Doing::Stop { .. } | Doing::Mark { .. });
+        let needs = !matches!(
+            doing,
+            Doing::Stop { .. } | Doing::Mark { .. } | Doing::ApprovalKeyGone { .. }
+        );
         assert_eq!(doing.needs_the_unlock(true), needs, "{}", doing.kind());
     }
     assert!(!an_answer().needs_the_unlock(false), "a deny needs none");
@@ -272,6 +290,10 @@ fn no_two_actions_give_the_same_bytes_to_sign() {
         signed::link_bytes(&hash),
         signed::pairing_device_bytes(&hash),
         signed::pairing_signing_bytes(&hash),
+        signed::replaces_bytes(&hash, "w"),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(7))),
+        signed::approval_key_bytes(HOME, "w", "w", &public(&key(8))),
+        signed::approval_key_bytes(HOME, "w", "x", &public(&key(7))),
     ]);
     let count = all.len();
     all.sort();
@@ -660,6 +682,52 @@ fn a_client_before_1_8_is_sent_nothing_of_a_follow() {
     );
 }
 
+/// A client before 1.10 is sent nothing of approval keys, and is refused in the words it knows.
+#[test]
+fn a_client_before_1_10_is_sent_nothing_of_approval_keys() {
+    let recorded = |has: &str| -> FromHome {
+        let line = RECORDED
+            .lines()
+            .find(|line| line.contains(has))
+            .unwrap_or_else(|| panic!("no recorded {has}"));
+        serde_json::from_str(line).expect(line)
+    };
+    let change = recorded("\"moved\":{\"approves\"");
+    assert_eq!(change.clone().known_at(9), None);
+    assert_eq!(change.clone().known_at(10), Some(change));
+
+    let snapshot = recorded("\"asks\":[],\"approves\":{\"with\":{\"old_key\"");
+    assert_eq!(snapshot.clone().known_at(10), Some(snapshot.clone()));
+    let at_1_9 = serde_json::to_string(&snapshot.known_at(9).expect("a snapshot")).unwrap();
+    assert!(!at_1_9.contains("approves"), "{at_1_9}");
+
+    let refused = recorded("\"no_approval_key\"");
+    assert_eq!(refused.clone().known_at(10), Some(refused.clone()));
+    let Some(FromHome::Acted { acted, .. }) = refused.known_at(9) else {
+        panic!("an outcome is sent to every version");
+    };
+    assert_eq!(acted.class, Class::NothingDone);
+    let Outcome::Refused { why } = acted.outcome else {
+        panic!("not a refusal: {acted:?}");
+    };
+    assert!(why.contains("pair it again"), "{why}");
+}
+
+#[test]
+fn an_introduction_from_an_app_before_approval_keys_still_reads_and_names_none() {
+    let said = json!({
+        "device_key": "aa", "device_signature": "bb",
+        "signing_key": "cc", "signing_signature": "dd",
+        "name": "Sam's iPhone", "app": "0.5.2",
+    });
+
+    let read: pairing::Introduction = serde_json::from_value(said.clone()).unwrap();
+
+    assert_eq!(read.approves, None);
+    assert_eq!(read.replaces, None);
+    assert_eq!(serde_json::to_value(read).unwrap(), said);
+}
+
 /// A batch that reaches a log says how many entries it has, and never their words.
 #[test]
 fn a_batch_of_a_conversation_says_nothing_of_its_words_in_a_log() {
@@ -693,7 +761,9 @@ fn no_frame_and_no_action_a_client_can_send_types_into_a_terminal() {
             | Doing::StartAgain { .. }
             | Doing::Start { .. }
             | Doing::Mark { .. }
-            | Doing::RemoveThisPhone {} => false,
+            | Doing::RemoveThisPhone {}
+            | Doing::UseApprovalKey { .. }
+            | Doing::ApprovalKeyGone { .. } => false,
         }
     }
     fn carries(frame: &FromClient) -> &'static [&'static str] {

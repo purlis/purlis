@@ -44,6 +44,7 @@ fn a_task(chat: ChatRef) -> Opening {
             workspace: Some("alpha".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("devops".to_owned()),
         worker: Worker {
@@ -51,6 +52,7 @@ fn a_task(chat: ChatRef) -> Opening {
             harness: Some("claude".to_owned()),
             profile: None,
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("check prod".to_owned()),
         place: Place::default(),
@@ -64,6 +66,7 @@ fn done(text: &str) -> Report {
         outcome: Outcome::Done,
         text: text.to_owned(),
         changed: Changed::default(),
+        rest: Default::default(),
     }
 }
 

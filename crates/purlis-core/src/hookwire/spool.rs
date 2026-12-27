@@ -72,6 +72,7 @@
 //! **Numbers are per key.** A key is one token, and a token is one start of a chat, so its
 //! sequence starts at 1 and runs on across every drain until the chat ends.
 
+use crate::unknownkeys::Unknown;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::ffi::{CStr, CString};
 use std::fs::File;
@@ -330,6 +331,9 @@ struct KeptKey {
     /// back below, so a copy of one already delivered is refused after its folder drains.
     #[serde(default, skip_serializing_if = "is_zero")]
     messages: u64,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 fn is_zero(n: &u64) -> bool {
@@ -373,7 +377,8 @@ impl KeptKey {
     }
 
     /// Takes what `other` keeps of the same key into this: a number either handed on is handed on,
-    /// and the higher floor of the messages stands.
+    /// and the higher floor of the messages stands. `other` is what the file holds now, so its
+    /// keys of a newer build stand too.
     fn merge(&mut self, other: &KeptKey) {
         let to = self.drained.max(other.drained);
         // What each has not handed on, up to the higher of the two.
@@ -400,6 +405,7 @@ impl KeptKey {
             .zip(other.file)
             .map(|(ours, theirs)| ours.max(theirs));
         self.messages = self.messages.max(other.messages);
+        self.rest.take_in(other.rest.clone());
     }
 
     /// Takes what a drain handed on under this key into what is kept.
@@ -460,6 +466,9 @@ struct Keys {
     /// in `keys` was dropped here, and any other in the file is another build's ([`write_keys`]).
     #[serde(skip)]
     seen: HashSet<String>,
+    /// The keys a newer build put here ([`Unknown`]).
+    #[serde(flatten)]
+    rest: Unknown,
 }
 
 /// Makes `dir`, owner-only, where it is not there.
@@ -1005,6 +1014,7 @@ fn remember_within(dir: &Path, tokens: &[(u32, &ChatToken)], wait: Duration) -> 
                     missing: Vec::new(),
                     file: None,
                     messages: 0,
+                    rest: Default::default(),
                 });
             }
         }
@@ -1059,6 +1069,7 @@ fn read_keys(dir: &Path) -> io::Result<Keys> {
     Ok(serde_json::from_slice(&bytes)
         .map(|keys: Keys| Keys {
             v: KEYS_VERSION,
+            rest: keys.rest,
             seen: keys.keys.iter().map(|held| held.id.clone()).collect(),
             keys: keys
                 .keys
@@ -1204,6 +1215,7 @@ impl Keys {
         Self {
             v: KEYS_VERSION,
             keys: Vec::new(),
+            rest: Unknown::default(),
             seen: HashSet::new(),
         }
     }
@@ -1245,7 +1257,9 @@ fn lines_of(bytes: &[u8]) -> impl Iterator<Item = Result<&str, &[u8]>> {
 /// both hold, what either drained and the higher floor ([`KeptKey::merge`]). A key dropped here
 /// stays dropped. So nothing written here lowers a floor or loses a key another wrote.
 fn write_keys(dir: &Path, keys: &mut Keys) -> io::Result<()> {
-    for theirs in read_keys(dir)?.keys {
+    let now = read_keys(dir)?;
+    keys.rest.take_in(now.rest);
+    for theirs in now.keys {
         match keys.keys.iter_mut().find(|held| held.id == theirs.id) {
             Some(ours) => ours.merge(&theirs),
             None if keys.seen.contains(&theirs.id) => {}
