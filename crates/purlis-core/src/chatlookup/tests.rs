@@ -40,6 +40,7 @@ fn task_641_as(root: &std::path::Path, id: Option<&str>) -> String {
             workspace: Some("smart-ide".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("steward".to_owned()),
         worker: Worker {
@@ -52,12 +53,14 @@ fn task_641_as(root: &std::path::Path, id: Option<&str>) -> String {
             harness: Some("claude".to_owned()),
             profile: None,
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("Signed commits #5607".to_owned()),
         place: Place {
             workspace: Some("smart-ide".to_owned()),
             folder: Some("workspaces/smart-ide".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "Sign the commits.".to_owned(),
         report_owed: true,
@@ -73,6 +76,7 @@ fn report(outcome: Outcome, text: &str) -> Ending {
             outcome,
             text: text.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
         }),
         usage: None,
     }
@@ -302,6 +306,7 @@ fn ended_unreported(root: &std::path::Path, mode: Mode, report_owed: bool) {
             workspace: Some("smart-ide".to_owned()),
             by_person: false,
             session_record: None,
+            rest: Default::default(),
         },
         persona: Some("steward".to_owned()),
         worker: Worker {
@@ -314,12 +319,14 @@ fn ended_unreported(root: &std::path::Path, mode: Mode, report_owed: bool) {
             harness: Some("claude".to_owned()),
             profile: None,
             session_record: None,
+            rest: Default::default(),
         },
         task: Some("Signed commits #5607".to_owned()),
         place: Place {
             workspace: Some("smart-ide".to_owned()),
             folder: Some("workspaces/smart-ide".to_owned()),
             worktree: None,
+            rest: Default::default(),
         },
         brief: "Sign the commits.".to_owned(),
         report_owed,

@@ -660,9 +660,11 @@ fn set_of(whole: &Whole, entries: &[Entry]) -> crate::secrets::sealed_set::Set {
                     text: entry.text(),
                     generation,
                     mac,
+                    rest: Default::default(),
                 })
             })
             .collect(),
+        rest: Default::default(),
     }
 }
 

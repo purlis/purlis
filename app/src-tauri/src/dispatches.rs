@@ -608,6 +608,7 @@ fn ending_of(
                     .and_then(|tree| tree.branch.clone()),
                 ..dispatchrecord::Changed::default()
             },
+            rest: Default::default(),
         }),
         usage: spent(held, session),
     }
