@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798397067357,
+  "lastUpdate": 1798406273403,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89460,6 +89460,48 @@ window.BENCHMARK_DATA = {
             "value": 102.5149545,
             "unit": "ms",
             "extra": "median of 5 runs: 101.121, 102.369, 102.515, 102.595, 103.083 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "300309a9349ff4222475c0872e230ef09395f54e",
+          "message": "What a chat keeps across host restarts, and gone branch folders cleared by path (#10603, #10556) (#10788)\n\n* A chat that outlives its host keeps only what it had, and its route through a crash (#10603)\n\nA run that ended its session, went on and crashed is reported as failed.\nThe host that opens a forge route again hands the next one the repos and\nprotections it has now. A sweep leaves the route a running chat uses. What\ndoes not read back is told in fixed words, never in serde's.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A gone branch folder's record is found by its path, and looked at again before it goes (#10556)\n\nGit's record of a gone folder was found by the last part of its path, so\nanother folder of that name could lose its record instead. A folder put\nback meanwhile is left. A second sign-in during a restart no longer\nrestarts the same chat again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A restarted host's sweep leaves what a reused pid made or holds (#10603)\n\nThe host told its sweep every pid the last host wrote down as ended, and\nthe sweep took each as gone for a folder's maker and holder too. After a\ncrash or a reboot such a number may be a live purlis's, whose route and\nwiring folders went. Only a program the kernel says is still the one\nstarted is told now, and only what notes it as the folder's user heeds it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T17:27:09Z",
+          "tree_id": "17b5d71a98f4d7ec9092661b4560b1b3e57a008d",
+          "url": "https://github.com/purlis/purlis/commit/300309a9349ff4222475c0872e230ef09395f54e"
+        },
+        "date": 1798406256413,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6920284999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.667, 0.669, 0.692, 0.703, 0.712 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4339225,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.243, 16.313, 16.434, 16.660, 16.746 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.064903,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.473, 101.060, 101.065, 101.377, 102.817 ms"
           }
         ]
       }
