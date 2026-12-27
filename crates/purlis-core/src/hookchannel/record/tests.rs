@@ -385,6 +385,65 @@ fn a_run_whose_code_is_lost_is_completed_only_after_its_session_ended() {
     }
 }
 
+/// #10603: a session that said it was over and went on is not over, as the chats' board has it, so a
+/// crash after that is one. A compaction begins no session.
+#[test]
+fn a_run_that_went_on_after_its_session_ended_and_whose_code_is_lost_failed() {
+    use crate::state::{Detail, Ending, Event, Started};
+    use purlis_host::Record as _;
+    for (then, started, state) in [
+        (Event::UserPromptSubmit, Started::Unsaid, "failed"),
+        (Event::SessionStart, Started::Freshly, "failed"),
+        (Event::SessionStart, Started::Compacted, "completed"),
+    ] {
+        let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let (log, root) = (a_log_in(logs.path()), project.path());
+        let recorder = log.recorder().unwrap();
+        {
+            let mut recorder = recorder.lock().unwrap();
+            let run = crate::eventlog::RunOf {
+                chat: CHAT,
+                run: RUN,
+            };
+            recorder.knows(root, 4, run);
+            for event in [Event::SessionEnd, then] {
+                let report = crate::hookwire::Report {
+                    chat: 4,
+                    event,
+                    conversation: crate::hookwire::Conversation::Unknown,
+                    pid: None,
+                    agent: None,
+                    detail: Detail {
+                        ending: Ending::ForGood,
+                        started,
+                        ..Default::default()
+                    },
+                };
+                recorder
+                    .report(root, &report, crate::eventlog::Followed::No)
+                    .unwrap();
+            }
+        }
+
+        log.ended(&purlis_host::Ended {
+            project_path: root,
+            number: 4,
+            exit: purlis_session_protocol::session::Exit::Signal(
+                crate::session::NOT_KNOWN.to_owned(),
+            ),
+            stopped: None,
+            watched: true,
+        });
+
+        let ended = crate::eventlog::read(logs.path())
+            .expect("the log reads")
+            .into_iter()
+            .find(|event| event.kind == "run.ended")
+            .expect("its run ended");
+        assert_eq!(ended.body["state"], state, "{then:?}, {started:?}");
+    }
+}
+
 /// A skill change a terminal asked the host to audit (SK-11a, #6030).
 fn an_install_at_a_terminal() -> purlis_session_protocol::session::SkillChangeAudit {
     purlis_session_protocol::session::SkillChangeAudit {

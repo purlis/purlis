@@ -13,14 +13,18 @@
 //!   desktop's, nor the other way round. One that cannot be opened again stays closed: its proxy
 //!   still tunnels to no forge host, as its plan says.
 //! - **Never wider.** The host's own serves the repos the chat had that its credential still names.
-//!   With no credential left for them there is no route.
+//!   With no credential left for them there is no route. What it serves then is what the host after
+//!   it opens it by ([`Held::to_keep`]), so a repo or a protection is not back at one restart after
+//!   it went at the one before, and a route that stayed closed stays so.
 //! - **A new certificate authority for the host's own.** The last one's key was in that host's
 //!   memory and nowhere else, and is not kept for this. The chat's copy of the certificate is
 //!   written over, which a program it starts from then on reads.
 //!
 //! **Tier** (ADR 0069): nothing is stored. What the next host needs ([`Kept`]) holds the sentinel,
 //! and is kept in memory alone, with the rest of the chat. The run's folders were made by the last
-//! host, are marked as this one's ([`forgewire::note_held`]), and go with the chat.
+//! host, are marked as this one's ([`forgewire::note_held`]), and go with the chat. They are marked
+//! as its program's too ([`note_used`]), which alone runs between a host's crash and the next one's
+//! start.
 
 use std::any::Any;
 use std::io::{self, Write as _};
@@ -39,7 +43,7 @@ use crate::sandbox::egress::handoff::Secret;
 
 /// **What the next host needs to open a chat's route again.** It holds the chat's sentinel, so it
 /// is kept in memory alone and is in no `Debug` line.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct Kept {
     /// The purlis that wrote it: a restart is of one version, and another's is not read.
     by: String,
@@ -68,7 +72,7 @@ impl Drop for WireFolder {
 }
 
 /// Whose route it is.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 enum Of {
     /// This machine's own (#10267).
     Host {
@@ -139,6 +143,24 @@ impl Kept {
         self
     }
 
+    /// This, for the host after the one that opened it for `repos`. The desktop's names none.
+    fn now_for(mut self, repos: Vec<Had>) -> Self {
+        if let Of::Host { repos: had, .. } = &mut self.route {
+            *had = repos;
+        }
+        self
+    }
+
+    /// What [`Self::to_value`] wrote, by this version: **never told in serde's own words**, which
+    /// quote what they could not read, and that may be the sentinel.
+    fn read(kept: &serde_json::Value) -> Result<Self, &'static str> {
+        // Its version first.
+        if kept.get("by").and_then(|by| by.as_str()) != Some(env!("CARGO_PKG_VERSION")) {
+            return Err("another version of purlis wrote what is kept of it");
+        }
+        Self::deserialize(kept).map_err(|_| "what is kept of it does not read back whole")
+    }
+
     /// As its host keeps it, reading nothing in it.
     pub fn to_value(&self) -> Option<serde_json::Value> {
         serde_json::to_value(self).ok()
@@ -184,6 +206,27 @@ pub struct Reopened {
 pub struct Held {
     _route: Option<Box<dyn Any + Send + Sync>>,
     _folders: Folders,
+    kept: Option<serde_json::Value>,
+}
+
+impl Held {
+    /// Nothing held yet of the route `kept` opens again: until it opens, the host after this one
+    /// is to give it no repo.
+    fn closed(kept: &serde_json::Value) -> Self {
+        let kept = Kept::read(kept).ok();
+        Self {
+            _route: None,
+            _folders: Folders(Vec::new()),
+            kept: kept.and_then(|kept| kept.now_for(Vec::new()).to_value()),
+        }
+    }
+
+    /// **What the host after this one opens the route by** (#10603): the repos and the protected
+    /// branches it has now, and none where one of the host's own stayed closed. `None` where what
+    /// this one was given could not be used at all.
+    pub fn to_keep(&self) -> Option<&serde_json::Value> {
+        self.kept.as_ref()
+    }
 }
 
 /// The run's folders, removed when dropped.
@@ -204,13 +247,14 @@ pub fn open_here(
     (chat, run): (&str, &str),
     opens: Option<Opens>,
     kept: &serde_json::Value,
-) -> (Option<Held>, Result<Reopened, String>) {
+) -> (Held, Result<Reopened, String>) {
     let Some(routes) = forgewire::route_root(&crate::sandbox::Machine::this()) else {
-        return (None, Err("this machine has no forge route folder".into()));
+        let why = "this machine has no forge route folder";
+        return (Held::closed(kept), Err(why.into()));
     };
     let exe = match std::env::current_exe() {
         Ok(exe) => exe,
-        Err(why) => return (None, Err(why.to_string())),
+        Err(why) => return (Held::closed(kept), Err(why.to_string())),
     };
     let config_root = crate::machine::config_root_a_start_may_change();
     let again = Again {
@@ -223,14 +267,13 @@ pub fn open_here(
         exe,
         routes: &routes,
     };
-    let (held, opened) = open(again, kept);
-    (Some(held), opened)
+    open(again, kept)
 }
 
 /// [`sweep`] on this machine, once a host has taken back the chats it could.
-pub fn sweep_here(roots: &[&Path]) {
+pub fn sweep_here(roots: &[&Path], ended: &[u32]) {
     let routes = forgewire::route_root(&crate::sandbox::Machine::this());
-    sweep(routes.as_deref(), roots);
+    sweep(routes.as_deref(), roots, ended);
 }
 
 /// **Opens the route `kept` says the chat had**, or says why it stays closed. What is held either
@@ -256,20 +299,12 @@ pub fn open_with(
     gate: Option<Arc<dyn PushGate>>,
     rewired: impl FnOnce(Wiring) -> Wiring,
 ) -> (Held, Result<Reopened, String>) {
-    let mut held = Held {
-        _route: None,
-        _folders: Folders(Vec::new()),
-    };
+    let mut held = Held::closed(kept);
     let opened = (|| -> Result<Reopened, String> {
-        // Its version first, and never serde's own words: they quote what they could not read, which
-        // may be the sentinel.
-        if kept.get("by").and_then(|by| by.as_str()) != Some(env!("CARGO_PKG_VERSION")) {
-            return Err("another version of purlis wrote what is kept of it".to_owned());
-        }
-        let kept =
-            Kept::deserialize(kept).map_err(|_| "what is kept of it does not read back whole")?;
+        let kept = Kept::read(kept)?;
         // Held from here, whether its route opens or not.
         held._folders.0 = taken_over(&kept, &again)?;
+        let was_kept = kept.clone();
         let (route, reopened) = match kept.route {
             Of::Desktop(forwarded) => over_the_link(&forwarded, again.opens, &kept.dir)?,
             Of::Host {
@@ -277,6 +312,9 @@ pub fn open_with(
                 repos,
                 desktop,
             } => {
+                if repos.is_empty() {
+                    return Err("it stayed closed at a restart before this one".to_owned());
+                }
                 let (Some(config_root), Some(gate)) = (again.config_root, gate) else {
                     return Err("this machine keeps no credentials".to_owned());
                 };
@@ -301,6 +339,7 @@ pub fn open_with(
                     .ok_or("this machine holds no credential for its repositories now")?;
                 put_in_place(&inputs.ca_cert, &wire.join(forgewire::CA_COPY))
                     .map_err(|why| format!("its certificate was not replaced: {why}"))?;
+                held.kept = was_kept.now_for(route.repos().to_vec()).to_value();
                 let reopened = Reopened {
                     door: inputs.door,
                     handoff: inputs.handoff,
@@ -372,6 +411,17 @@ fn taken_over(kept: &Kept, again: &Again<'_>) -> Result<Vec<PathBuf>, String> {
     Ok(folders)
 }
 
+/// **Notes that `process`, the chat's program, uses the route `kept` opens again** (#10603), in each
+/// of its folders: the program outlives a crash of its host, so no sweep before the next one starts
+/// takes them. `kept` is what this process composed. Blocking.
+pub fn note_used(kept: &serde_json::Value, process: u32) -> io::Result<()> {
+    let kept = Kept::read(kept).map_err(io::Error::other)?;
+    for folder in std::iter::once(&kept.dir).chain(&kept.wire) {
+        forgewire::note_used(folder, process)?;
+    }
+    Ok(())
+}
+
 /// The certificate at `new` written over the one at `copy`, in the file a chat's sandbox was given
 /// to read. Never through a link.
 fn put_in_place(new: &Path, copy: &Path) -> io::Result<()> {
@@ -387,12 +437,14 @@ fn put_in_place(new: &Path, copy: &Path) -> io::Result<()> {
 
 /// **Removes what is left of the routes of chats that ended with a host before this one**: each
 /// run's folder in `routes`, and each wire folder of the projects at `roots`, that a process gone
-/// since made and none running holds.
-pub fn sweep(routes: Option<&Path>, roots: &[&Path]) {
+/// since made and none running holds or uses. `ended` are programs this host has just ended, which
+/// may not be gone yet: one is taken as gone.
+pub fn sweep(routes: Option<&Path>, roots: &[&Path], ended: &[u32]) {
+    let may_run = |pid: u32| !ended.contains(&pid) && crate::process::alive(pid);
     if let Some(routes) = routes {
-        forgewire::sweep_route_folders(routes, &crate::process::alive);
+        forgewire::sweep_route_folders(routes, &may_run);
     }
     for root in roots {
-        crate::sandbox::tunnel::sweep_wiring(root);
+        crate::sandbox::tunnel::sweep_wiring_with(root, &may_run);
     }
 }

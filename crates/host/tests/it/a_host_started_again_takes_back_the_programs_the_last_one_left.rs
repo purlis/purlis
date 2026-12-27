@@ -23,7 +23,7 @@ use purlis_host::keeping::{Keep, Kept};
 use purlis_host::standin::{StandInConfines, StandIns};
 use purlis_host::{
     Channel, Compose, Ended, HandOn, Hear, HeldForIt, Hosting, Record, RouteAgain, RouteDoor,
-    RunsOn, Started, ToCompose,
+    RouteOpenedAgain, RunsOn, Started, ToCompose,
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
@@ -127,6 +127,12 @@ struct Echo {
     asked: Arc<Mutex<Vec<String>>>,
     /// Whether what it had held for a route opened again is held still.
     held: Arc<AtomicBool>,
+    /// What it says the host after this one opens a route by.
+    kept: Arc<Mutex<Option<serde_json::Value>>>,
+    /// Which process it was told uses which route.
+    used: Arc<Mutex<Vec<(u32, String)>>>,
+    /// The programs it was told are ended, as it swept.
+    ended: Arc<Mutex<Vec<u32>>>,
 }
 
 /// The run of a chat this host composes with a confinement, and with something held beside it, as
@@ -147,10 +153,7 @@ impl Compose for Echo {
         Ok(Spec::new("/bin/echo", starting.size))
     }
 
-    fn opens_its_route_again(
-        &self,
-        again: RouteAgain<'_>,
-    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+    fn opens_its_route_again(&self, again: RouteAgain<'_>) -> RouteOpenedAgain {
         self.asked.lock().unwrap().push(format!(
             "{} in {} by {}",
             again.run, again.project, again.kept
@@ -159,16 +162,22 @@ impl Compose for Echo {
         let held = LetsGo(Arc::clone(&self.held));
         let opened = self.opens.lock().unwrap().clone();
         let opened = opened.unwrap_or_else(|| Err("none opens".into()));
-        (
-            Some(Box::new(held)),
-            opened.map(|door| RouteDoor {
+        RouteOpenedAgain {
+            held: Some(Box::new(held) as HeldForIt),
+            opened: opened.map(|door| RouteDoor {
                 door,
                 handoff: "its new secret".into(),
             }),
-        )
+            kept: self.kept.lock().unwrap().clone(),
+        }
     }
 
-    fn sweeps_routes(&self, projects: &[&Path]) {
+    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
+        self.used.lock().unwrap().push((process, kept.to_string()));
+    }
+
+    fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
+        *self.ended.lock().unwrap() = ended.to_vec();
         let held = self.held.load(Ordering::SeqCst);
         self.asked
             .lock()
@@ -976,6 +985,48 @@ async fn a_forge_route_is_opened_again_or_stays_closed_and_goes_with_its_chat() 
     }
 }
 
+/// #10603: each host is given what the one before it had, though that one was killed as soon as it
+/// had taken the chat back; and what was given to one that says nothing new is given on.
+#[tokio::test]
+async fn a_forge_route_is_opened_by_what_the_host_just_before_kept_of_it() {
+    let service = Service::new();
+    let first = service.host();
+    let window = service.window(&first).await;
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+    let mut hosts = Vec::new();
+    for (says, given) in [(Some("fewer"), "its own"), (None, "fewer"), (None, "fewer")] {
+        let next = service.host();
+        *next.routes.kept.lock().unwrap() = says.map(|says| json!({ "sentinel": says }));
+        assert_eq!(next.hosting.take_over_from_the_last_host(), 0);
+
+        let asked = next.routes.asked.lock().unwrap().clone();
+        let by = format!("by {{\"sentinel\":\"{given}\"}}");
+        assert!(asked[0].ends_with(&by), "{asked:?}");
+        hosts.push(next);
+    }
+}
+
+/// #10603: the chat's program is what still runs once its host has crashed, so it is named before
+/// the start is answered.
+#[tokio::test]
+async fn the_program_of_a_chat_with_a_forge_route_is_named_as_what_uses_it() {
+    let service = Service::new();
+    let host = service.host();
+    let window = service.window(&host).await;
+    window.start_program(a_chat("run-1")).await.unwrap();
+    assert!(host.routes.used.lock().unwrap().is_empty(), "it has none");
+    window.start_program(a_chat(HOLDING)).await.unwrap();
+
+    let used = host.routes.used.lock().unwrap().clone();
+    let held = window.programs_of(PROJECT).await.unwrap();
+    let process = held
+        .iter()
+        .find(|one| one.confined.is_some())
+        .and_then(|one| one.process)
+        .expect("it runs");
+    assert_eq!(used, [(process, "{\"sentinel\":\"its own\"}".to_owned())]);
+}
+
 /// The other way round: a chat whose confinement will not stand again keeps no route either.
 #[tokio::test]
 async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
@@ -983,10 +1034,13 @@ async fn a_route_opened_for_a_chat_that_could_not_run_on_is_let_go_of() {
     let last = service.host();
     let window = service.window(&last).await;
     window.start_program(a_chat(HOLDING)).await.unwrap();
+    let process = the_only_program(&window).await.process;
 
     let next = service.host();
     next.confines.refuse("its folder is a link now");
     assert_eq!(next.hosting.take_over_from_the_last_host(), 1);
+    // It was only just ended, so what notes it on its route is not to keep that (#10603).
+    assert_eq!(*next.routes.ended.lock().unwrap(), Vec::from_iter(process));
 
     // Opened first, and gone again by the time what ended chats left is swept.
     let asked = next.routes.asked.lock().unwrap().clone();

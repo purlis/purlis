@@ -152,19 +152,29 @@ pub trait Compose: Send + Sync + 'static {
     /// again. What it answers to hold goes with that confinement, whether the route opened or not:
     /// one that did not stays closed, and why is said. Blocking.
     #[cfg(unix)]
-    fn opens_its_route_again(
-        &self,
-        again: RouteAgain<'_>,
-    ) -> (Option<HeldForIt>, Result<RouteDoor, String>) {
+    fn opens_its_route_again(&self, again: RouteAgain<'_>) -> RouteOpenedAgain {
         let _ = again;
-        (None, Err("this host opens no forge route".into()))
+        RouteOpenedAgain {
+            held: None,
+            opened: Err("this host opens no forge route".into()),
+            kept: None,
+        }
+    }
+
+    /// **Told that `process`, a chat's program, uses the route `kept` opens again**
+    /// ([`Beside::keeps_its_route`]), as it is first kept past this host (#10603): between this
+    /// host's crash and the next one's start only that program runs, and a sweep by another purlis
+    /// is to leave its route. Blocking.
+    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
+        let _ = (kept, process);
     }
 
     /// **Removes what routes of ended chats left on disk** (#10465), once this host has taken back
     /// the chats it could of the last one's: `projects` are where those were. What a chat taken
-    /// back holds, or any process that runs, is left.
-    fn sweeps_routes(&self, projects: &[&Path]) {
-        let _ = projects;
+    /// back holds, or any process that runs, is left. `ended` are the programs it did not take back
+    /// and has ended: each may still be going, and holds nothing.
+    fn sweeps_routes(&self, projects: &[&Path], ended: &[u32]) {
+        let _ = (projects, ended);
     }
 }
 
@@ -180,6 +190,17 @@ pub struct RouteAgain<'a> {
     pub opens: Option<purlis_session_protocol::forge::Opens>,
     /// What [`Beside::keeps_its_route`] was told.
     pub kept: &'a serde_json::Value,
+}
+
+/// What [`Compose::opens_its_route_again`] answers.
+#[cfg(unix)]
+pub struct RouteOpenedAgain {
+    /// Held with the chat's confinement.
+    pub held: Option<HeldForIt>,
+    pub opened: Result<RouteDoor, String>,
+    /// What the host after this one opens it by, in place of what this one was given (#10603).
+    /// `None` leaves that as it was.
+    pub kept: Option<serde_json::Value>,
 }
 
 /// Where a confinement's proxy hands its forge connections, and the secret it proves itself with,
@@ -6694,6 +6715,7 @@ impl Hosting {
         };
         let left = host_record.take_over();
         let mut settled = 0;
+        let mut ended = Vec::new();
         // Nothing runs while every agent is stopped: a stop its host did not live to finish is
         // finished here.
         #[cfg(target_os = "linux")]
@@ -6718,6 +6740,7 @@ impl Hosting {
                 }
             }
             settled += 1;
+            ended.extend(program.process);
             // Before it is settled, so it is settled once; each after it stays noted until it is
             // come to, for the next host where this one is killed first.
             host_record.ended(&program.program);
@@ -6734,7 +6757,7 @@ impl Hosting {
         let mut projects: Vec<&Path> = left.iter().map(|one| one.project_path.as_path()).collect();
         projects.sort_unstable();
         projects.dedup();
-        self.inner.compose.sweeps_routes(&projects);
+        self.inner.compose.sweeps_routes(&projects, &ended);
         if settled > 0 {
             host_record.write_again();
             crate::say(&format!(
