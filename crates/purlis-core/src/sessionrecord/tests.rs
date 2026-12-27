@@ -50,6 +50,7 @@ fn facts(place: Place, when: jiff::civil::DateTime) -> Facts {
                 device: Some(DEVICE.to_owned()),
                 run: Some(RUN.to_owned()),
                 resumed_from: None,
+                root: None,
             },
             handed_from: Handed::No,
         }),
