@@ -120,7 +120,7 @@ fn a_chat_whose_runner_is_not_known_may_be_on_the_one_its_pool_drains() {
     assert!(!may_drain(config, "first", Some(&new)));
     assert!(may_drain(config, "first", None));
     assert!(!may_drain(config, "second", None), "another pool's");
-    std::fs::write(config.join("runners.json"), "[").unwrap();
+    std::fs::write(purlis_core::machine::dir(config).join("runners.json"), "[").unwrap();
     assert!(
         may_drain(config, "first", Some(&new)),
         "it could not be read"
