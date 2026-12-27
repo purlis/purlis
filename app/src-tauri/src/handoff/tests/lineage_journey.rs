@@ -462,7 +462,7 @@ fn a_clone_of_the_fakes(fake: &FakeForge, root: &Path) -> PathBuf {
 fn a_stewards_pinned_merge_of_its_running_tasks_request_is_carried_and_logged() {
     let world = Lineage::new(merges_in(Mode::Log));
     // The merge deletes the head, so only the task's own steward may have it carried (#9745).
-    world.fake.merge_queue().set_delete_branch_on_merge(true);
+    world.fake.set_delete_branch_on_merge(true);
     let task = world.dispatches("add the parser");
     let request = world.opens_a_request(task, "parser.rs");
 
@@ -541,7 +541,7 @@ fn the_same_merge_under_the_apps_own_stance_is_one_ask_and_merges_nothing() {
 #[test]
 fn after_a_restart_the_steward_still_merges_its_running_tasks_request() {
     let world = Lineage::new(merges_in(Mode::Log));
-    world.fake.merge_queue().set_delete_branch_on_merge(true);
+    world.fake.set_delete_branch_on_merge(true);
     let task = world.dispatches("add the parser");
     let request = world.opens_a_request(task, "parser.rs");
     let (run_before, _) = world.route_of(world.steward);
