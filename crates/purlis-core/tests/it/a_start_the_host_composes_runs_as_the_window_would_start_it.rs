@@ -632,9 +632,9 @@ fn a_sandboxed_composed_start_runs_in_the_confinement_the_host_started_for_it() 
 /// look at a turn's end tells what appeared since, and nothing that was there.
 #[test]
 fn a_sandboxed_composed_start_records_its_folders_for_the_look_at_a_turns_end() {
+    purlis_core::unsteered!();
     use purlis_core::sandbox::arrived;
     const CHAT: &str = "01J9CHAT0000000000000000AR";
-    purlis_core::unsteered!();
     let project = Project::on("codex");
     let host = Host {
         tmp: Some(tempfile::tempdir().unwrap()),
