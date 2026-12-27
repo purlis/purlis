@@ -454,6 +454,27 @@ fn level_as_of(chat: &Chat) -> Option<&str> {
 /// [`Chats::start_ready_instead_of`]. That asks about a chat the window closed a moment ago.
 const LET_GO_HELD: usize = 256;
 
+/// The most chats a conversation is followed back over ([`Chats::began_at`]).
+const MOST_GONE_ON_FROM: usize = 64;
+
+/// How long until a chat that was not found is looked for again ([`Chats::began_at`]).
+const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// When the conversation of a chat another goes on from began, as it was looked up.
+#[derive(Clone, Copy)]
+struct Origin {
+    began: Option<u64>,
+    /// The time before which something was unknown then: what a chat counts from goes by it.
+    unknown_before: Option<u64>,
+    at: std::time::Instant,
+}
+
+/// Whether `chat`'s own arguments name the session it goes on with.
+fn names_a_session(chat: &Chat) -> bool {
+    chat.harness()
+        .is_some_and(|harness| harness.session_named_in(&chat.args))
+}
+
 use purlis_core::reopen::mint as minted;
 
 /// One chat the app has open: what it was started as, how it came back, and the harness it
@@ -1000,6 +1021,9 @@ pub struct Chats {
     /// ([`Chats::start_ready_instead_of`]), its ids and where it stood in a lineage, and for
     /// Resume on its ended band ([`Chats::resume_ended`]), the whole of it.
     let_go: Mutex<HashMap<u32, Chat>>,
+    /// When the conversation of each chat another goes on from began, by its id, as it was last
+    /// looked up ([`Self::began_at`]).
+    origins: Mutex<HashMap<String, Origin>>,
     /// When each open chat's runner last said it made a commit for it (#9796), which only a fetch
     /// begun since can have brought. In memory alone: a window started since knows of none.
     made_there: Mutex<HashMap<u32, std::time::Instant>>,
@@ -2082,6 +2106,7 @@ impl Chats {
             pools_in: None,
             profiles_on_pools: None,
             let_go: Mutex::new(HashMap::new()),
+            origins: Mutex::default(),
             made_there: Mutex::default(),
             asking_home: Mutex::default(),
             never_started: Mutex::new(None),
@@ -4027,6 +4052,82 @@ impl Chats {
             .and_then(|one| one.chat.identity.id.clone())
     }
 
+    /// **When the conversation chat `session` shows began**, in milliseconds since 1970: the
+    /// earliest of the chat's own start and that of each chat it goes on from, back to the one that
+    /// resumed none (`Identity::resumed_from`). `None` where that cannot be told: a chat with no id,
+    /// one whose arguments name a session, or one that goes on from a chat purlis keeps no record of.
+    pub fn began_at(&self, session: u32) -> Option<u64> {
+        let (chat, how) = lock(&self.open)
+            .get(&session)
+            .map(|one| (one.chat.clone(), one.how.clone()))?;
+        let named = Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator);
+        if how == named || names_a_session(&chat) {
+            return None;
+        }
+        let own = purlis_core::secrets::seen::began(chat.identity.id.as_deref()?)?;
+        let Some(from) = chat.identity.resumed_from else {
+            return Some(own);
+        };
+        let unknown_before = purlis_core::secrets::seen::unknown_before();
+        let looked_up = lock(&self.origins).get(&from).copied().filter(|one| {
+            one.unknown_before == unknown_before
+                && (one.began.is_some() || one.at.elapsed() < ORIGIN_LOOKED_UP_EVERY)
+        });
+        let origin = looked_up.unwrap_or_else(|| {
+            let origin = Origin {
+                began: self.origin_of(&from),
+                unknown_before,
+                at: std::time::Instant::now(),
+            };
+            lock(&self.origins).insert(from, origin);
+            origin
+        });
+        origin.began.map(|began| began.min(own))
+    }
+
+    /// When the first of the chats the chat with id `from` goes on from began, itself among them:
+    /// `None` where one of them is not known, or named its session itself.
+    fn origin_of(&self, from: &str) -> Option<u64> {
+        let closed = purlis_core::chatrecords::every(&self.project);
+        let mut at = from.to_owned();
+        let mut began = u64::MAX;
+        for _ in 0..MOST_GONE_ON_FROM {
+            began = began.min(purlis_core::secrets::seen::began(&at)?);
+            let chat = self.held_or_let_go(&at).or_else(|| {
+                purlis_core::chatrecords::of_id(&closed, &at).and_then(|record| record.chat.clone())
+            });
+            let Some(chat) = chat else {
+                // A task's chat begins its own conversation, and its dispatch's record is kept.
+                return purlis_core::dispatchrecord::task_worked_by(&self.project, &at)
+                    .map(|_| began);
+            };
+            if names_a_session(&chat) {
+                return None;
+            }
+            match chat.identity.resumed_from {
+                Some(earlier) => at = earlier,
+                None => return Some(began),
+            }
+        }
+        None
+    }
+
+    /// The chat with the lasting id `id`, open here or closed since launch.
+    fn held_or_let_go(&self, id: &str) -> Option<Chat> {
+        let is_it = |chat: &Chat| chat.identity.id.as_deref() == Some(id);
+        let open = lock(&self.open)
+            .values()
+            .find(|one| is_it(&one.chat))
+            .map(|one| one.chat.clone());
+        if open.is_some() {
+            return open;
+        }
+        lock(&self.let_go)
+            .values()
+            .find(|chat| is_it(chat))
+            .cloned()
+    }
+
     /// **The number of the open chat whose lasting id is `id`** (ADR 0066), where one is: what a
     /// record kept by id is shown on now, since numbers are given again after a restart.
     pub fn session_of_id(&self, id: &str) -> Option<u32> {
@@ -5723,6 +5824,7 @@ impl Chats {
     /// none back. Its split goes when its program exits, which the window carries out.
     pub fn start_one_job(&self, chat: &Chat, size: Size) -> Result<u32, String> {
         let id = minted();
+        purlis_core::secrets::seen::began_here(&id);
         lock(&self.one_jobs).insert(id.clone());
         let chat = Chat {
             identity: purlis_core::reopen::Identity {
@@ -6200,12 +6302,16 @@ impl Chats {
                 run: Some(minted()),
                 ..chat.identity.clone()
             },
-            None => purlis_core::reopen::Identity {
-                id: Some(minted()),
-                device: self.device.clone(),
-                run: Some(minted()),
-                resumed_from: chat.identity.resumed_from.clone(),
-            },
+            None => {
+                let id = minted();
+                purlis_core::secrets::seen::began_here(&id);
+                purlis_core::reopen::Identity {
+                    id: Some(id),
+                    device: self.device.clone(),
+                    run: Some(minted()),
+                    resumed_from: chat.identity.resumed_from.clone(),
+                }
+            }
         };
         // The run's forge route (ADR 0128 J), held by a guard: stopped by any return below until
         // the chat is open, then by the session's close, its program's end or its project's.
@@ -8536,6 +8642,15 @@ impl Chats {
     pub fn runs_a_harness_for_tests(&self, session: u32, harness: Harness) {
         if let Some(running) = lock(&self.open).get_mut(&session) {
             running.harness = Some(harness);
+        }
+    }
+
+    /// Chat `session` as though a **Resume** started it from the chat with id `from`: for a test of
+    /// what a phone reads.
+    #[cfg(test)]
+    pub fn resumed_from_for_tests(&self, session: u32, from: &str) {
+        if let Some(running) = lock(&self.open).get_mut(&session) {
+            running.chat.identity.resumed_from = Some(from.to_owned());
         }
     }
 
