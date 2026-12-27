@@ -58,6 +58,12 @@ fn shapes(deep: usize) -> Vec<Shape> {
             Box::new(|b| fill("ls >f x; echo $(ls 2>&1 y) z\n", b)),
         ),
         (
+            // Each brace that expands is looked up among the redirections of its command
+            // (#10768).
+            "many redirections before many braces of one command",
+            Box::new(|b| format!(": {}{}\n", ">f ".repeat(b / 6), "{a,b} ".repeat(b / 12))),
+        ),
+        (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",
             Box::new(|b| {

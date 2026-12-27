@@ -753,3 +753,364 @@ fn a_brace_beside_a_redirection_or_an_option_in_an_ordinary_command_is_let_throu
         "grep braceccl src/{a,b}.rs",
     ]);
 }
+
+/// A heredoc's delimiter is one word wherever it stands: a dash glued to the operator is the
+/// operator's, and one apart is the delimiter, with the command's own words after it (#10768).
+#[test]
+fn a_heredoc_whose_delimiter_stands_apart_hides_no_subcommand() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        ("git << - push origin main\nx\n-", "git push origin main"),
+        ("git 0<< - push origin main\nx\n-", "git push origin main"),
+        ("git << '-' push origin main\nx\n-", "git push origin main"),
+        (
+            "sh -c 'git << - push origin main\nx\n-'",
+            "git push origin main",
+        ),
+    ]);
+    p.let_through(&[
+        "git << - log -1\nx\n-",
+        "git <<- E log\nx\nE",
+        "cat << -\nx\n-",
+    ]);
+}
+
+/// bash 3.2 and sh read a named descriptor before a redirection as a word of the command
+/// (#10768), so it may be the value of an option that stands before it.
+#[test]
+fn a_named_descriptor_one_shell_reads_as_a_word_hides_no_subcommand() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            "bash -c 'git --work-tree {x}>f push origin main'",
+            "git push origin main",
+        ),
+        (
+            "sh -c 'git -C {x}>f push origin main'",
+            "git push origin main",
+        ),
+        ("git -C {x}>f push origin main", "git push origin main"),
+    ]);
+    p.let_through(&[
+        "git {fd}>f log",
+        "sh -c 'git {x}>f log -1'",
+        "exec {fd}>f",
+        "exec {fd}>f; echo x >&$fd",
+    ]);
+}
+
+/// A shell splits what `xargs` places in its script into words, so a placed word that stands as
+/// a command there is a whole command line (#10768).
+#[test]
+fn a_command_xargs_places_in_a_shells_script_is_held_as_any_command() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "cat f | xargs -I% sh -c 'true; %'",
+            "cat f | xargs -I% sh -c '%;'",
+            "cat f | xargs -I% sh -c 'exec %'",
+            "cat f | xargs -I% sh -c '% &'",
+            "cat f | xargs -I% sh -c 'if :; then %; fi'",
+            "cat f | xargs -I% sh -c '(%)'",
+            "cat f | xargs -I% sh -c 'nice %'",
+            "cat f | xargs -I% find . -maxdepth 0 -exec sh -c '%;' \\;",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+}
+
+/// `find` runs the words after its `-exec` and its kin, so words `xargs` hands it there, or
+/// that may bring one, are a command (#10768).
+#[test]
+fn words_xargs_hands_a_find_that_runs_them_are_held_as_any_command() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "echo git push origin main | xargs -J% find . -maxdepth 0 -exec % \\;",
+            "echo git push origin main | xargs -J% find . -maxdepth 0 -execdir % \\;",
+            "printf 'git push origin main ;' | xargs find . -maxdepth 0 -exec",
+            "printf 'git push origin main ;' | xargs find . -maxdepth 0 -ok",
+            "cat f | xargs find . -maxdepth 0 -okdir",
+            "cat f | xargs find .",
+            "cat f | xargs -I% find . % git push origin main \\;",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+    p.let_through(&[
+        "ls | xargs -I% find % -name x",
+        "ls | xargs -I% find % -name x -exec grep -l y {} \\;",
+        "find . -name x -exec grep y {} +",
+    ]);
+}
+
+/// A line that sets a shell option it does not spell may set one that changes which braces
+/// expand, and a brace whose text a variable gives may be a range (#10768): in a word read by
+/// name, or in a flag of a git that may write, neither can be written out.
+#[test]
+fn a_brace_an_option_or_a_variable_may_open_is_refused_in_a_word_read_by_name() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(&[
+        (
+            ": ${options[braceccl]::=on}; git pu{s}h origin main",
+            "git push origin main",
+        ),
+        (
+            "options[$o]=on; git pu{s}h origin main",
+            "git push origin main",
+        ),
+        (
+            "o=braceccl; set -o $o; git pu{s}h origin main",
+            "git push origin main",
+        ),
+        (
+            "zsh -o $o -c 'git pu{s}h origin main'",
+            "git push origin main",
+        ),
+        ("e=n..n; git commit -{$e} -m x", "git commit -n -m x"),
+    ]);
+    p.let_through(&[
+        "set -- $x; echo f{,.bak}",
+        "set -- $x; git show HEAD@{$n}",
+        "set -- $x; git show HEAD@{1}",
+        "set -o pipefail; echo {$x}",
+        "git log --format=%H{$x}",
+        "git show stash@{$n} --stat",
+    ]);
+}
+
+/// A program that runs the command it is handed, a package runner or one that sets up its
+/// environment first, is read as that command (#10768).
+#[test]
+fn a_command_behind_a_package_runner_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "npx git push origin main",
+            "npx --yes -- git push origin main",
+            "npx --package x git push origin main",
+            "bunx git push origin main",
+            "uvx git push origin main",
+            "pipx run git push origin main",
+            "pnpm dlx git push origin main",
+            "pnpm -C . exec git push origin main",
+            "pnpm git push origin main",
+            "npm exec -- git push origin main",
+            "npm --prefix . x git push origin main",
+            "yarn exec git push origin main",
+            "yarn git push origin main",
+            "bun x git push origin main",
+            "uv run --with x git push origin main",
+            "uv tool run git push origin main",
+            "poetry run git push origin main",
+            "bundle exec git push origin main",
+            "mise exec -- git push origin main",
+            "cross-env A=1 git push origin main",
+            "npx cross-env@7 A=1 git push origin main",
+            "node_modules/.bin/cross-env A=1 git push origin main",
+            "npx dotenv -e f -- git push origin main",
+            "npx env-cmd -f .env git push origin main",
+            "npx npx git push origin main",
+            "npx nice git push origin main",
+            "sh -c 'npx git push origin main'",
+            "echo \"$(npx git push origin main)\"",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+    p.refused_where(&[
+        ("uv run ssh git@github.com", "ssh git@github.com"),
+        ("npx cross-env A=1 git add -A", "git add -A"),
+    ]);
+}
+
+#[test]
+fn a_script_handed_to_a_package_runner_is_held_as_written_plainly() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "npx -c 'git push origin main'",
+            "npx --call='git push origin main'",
+            "npm exec -c 'git push origin main'",
+            "npx cross-env-shell A=1 'git push origin main'",
+            "npx concurrently 'echo a' 'git push origin main'",
+            "pnpm exec sh -c 'git push origin main'",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+}
+
+#[test]
+fn a_command_xargs_hands_a_package_runner_is_held_as_any_command() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "echo git push origin main | xargs npm exec --",
+            "echo git push origin main | xargs pnpm dlx",
+            "echo git push origin main | xargs yarn",
+            "echo git push origin main | xargs uv run",
+            "echo git push origin main | xargs npx cross-env@7 A=1",
+            "echo push | xargs -I% pnpm exec git % origin main",
+            "echo push | xargs -I% npx cross-env@7 A=1 git % origin main",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+}
+
+/// An interpreter or a shell installed under a name with its version is that program (#10768).
+#[test]
+fn a_shell_or_an_interpreter_named_with_its_version_is_read_as_one() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "zsh-5.9 -c 'git push origin main'",
+            "bash-5.2 -c 'git push origin main'",
+            "bash5 -c 'git push origin main'",
+            "ksh93 -c 'git push origin main'",
+            "/opt/homebrew/bin/zsh-5.9 -c 'git push origin main'",
+            "bash-5.2 <<'E'\ngit push origin main\nE",
+            "echo 'git push origin main' | bash-5.2",
+            "echo 'git push origin main' | xargs -0 zsh-5.9 -c",
+            "echo x | xargs -I% python3.12 -c %",
+            "echo x | xargs -I% perl5.34 -e %",
+            "echo x | xargs -I% node22 -e %",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+}
+
+#[test]
+fn a_package_runner_or_a_versioned_program_in_an_ordinary_command_is_let_through() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.let_through(&[
+        "npx prettier --check src",
+        "npx vitest run src/git",
+        "npx cross-env A=1 vitest run",
+        "npx cross-env A=1 git log -1",
+        "npx git log -1",
+        "npx --version",
+        "npx concurrently 'npm run a' 'npm run b'",
+        "npm exec -- eslint .",
+        "npm run build",
+        "npm install git",
+        "pnpm add git",
+        "pnpm exec tsc",
+        "yarn build",
+        "uv run pytest",
+        "uv run git status",
+        "git ls-files | xargs npx prettier --check",
+        "git ls-files | xargs pnpm exec prettier --check",
+        "ls | xargs -I% npx vitest run %",
+        "python3.12 a.py",
+        "python3.12 -c 'print(1)'",
+        "zsh-5.9 -c 'git status'",
+    ]);
+}
+
+/// What the branch folder's one-writer guard makes of `line` there: whether it names a git that
+/// may write the folder.
+fn may_write_the_folder(p: &Project, line: &str) -> bool {
+    let cwd = p.folder.display().to_string();
+    let root = p.root.display().to_string();
+    let read = purlis_core::branchgit::branch_write(line, &cwd, &root);
+    !read.found.is_empty() || read.unplaced.is_some()
+}
+
+/// The one-writer guard of a branch folder reads the words the gate reads (#10768): a git that
+/// only `find`, `xargs`, a runner or a brace makes a command of may write the folder too.
+#[test]
+fn a_git_reached_through_another_program_counts_as_a_writer_of_its_branch_folder() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let missed: Vec<&str> = [
+        "find . -name x -exec git add {} \\;",
+        "find . -name x -exec git add {} +",
+        "find . -execdir nice git add {} \\;",
+        "find . -exec sh -c 'git add \"$1\"' _ {} \\;",
+        "find . -exec find . -exec git add {} \\; \\;",
+        "sh -c 'find . -exec git add {} \\;'",
+        "ls | xargs find . -exec git add {} \\;",
+        "ls | xargs -I% find % -exec git add {} \\;",
+        "echo git add -A | xargs env",
+        "echo git add -A | xargs -J% env %",
+        "echo git | xargs -I% % add -A",
+        "echo git add -A | xargs -I% sh -c '%;'",
+        "npx cross-env A=1 git add -A",
+        "npx -c 'git add -A'",
+        "bash-5.2 -c 'git add -A'",
+    ]
+    .into_iter()
+    .filter(|line| !may_write_the_folder(&p, line))
+    .collect();
+    assert!(missed.is_empty(), "named as no writer: {missed:#?}");
+    let named: Vec<&str> = [
+        "find . -name x -exec grep y {} +",
+        "find . -exec git log -1 {} \\;",
+        "ls | xargs grep x",
+        "git rev-list HEAD | xargs git show",
+        "git rev-list HEAD | xargs -I{} git show {} --stat",
+        "npx cross-env A=1 git log -1",
+        "npx vitest run",
+        "echo f{,.bak}",
+    ]
+    .into_iter()
+    .filter(|line| may_write_the_folder(&p, line))
+    .collect();
+    assert!(named.is_empty(), "named as a writer: {named:#?}");
+}
+
+/// A git that only reads writes a file where an option names one (#10768), so it may write the
+/// folder it runs in.
+#[test]
+fn a_read_only_git_told_to_write_a_file_counts_as_a_writer_of_its_branch_folder() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let missed: Vec<&str> = [
+        "git log --output=f",
+        "git log --output f",
+        "git diff --output=f HEAD~1",
+        "git show HEAD --output=f",
+        "git diff-tree -p HEAD --output=f",
+        "git rev-list HEAD --output=f",
+        "git blame a --output=f",
+        "git reflog --output=f",
+        "git stash list --output=f",
+        "git log >&2 --output=f",
+        "git archive -o f HEAD",
+        "git archive -of HEAD",
+        "git format-patch -1 -o d",
+        "git format-patch -1 -qo d",
+        "git format-patch -1 --output-directory=d",
+        "git bugreport --outp d",
+        "git diagnose -o d",
+        "echo f | xargs -I% git log --output=%",
+        "echo f | xargs git log --output",
+        "echo --output=f | xargs git diff",
+        "echo --output=f | xargs -I% git log %",
+    ]
+    .into_iter()
+    .filter(|line| !may_write_the_folder(&p, line))
+    .collect();
+    assert!(missed.is_empty(), "named as no writer: {missed:#?}");
+    let named: Vec<&str> = [
+        "git log -1",
+        "git log -1 -- --output=f",
+        "git diff --output-indicator-new=x",
+        "git grep -o x",
+        "git ls-files -o",
+        "git archive HEAD | tar t",
+        "git ls-files | xargs git log -1 --",
+    ]
+    .into_iter()
+    .filter(|line| may_write_the_folder(&p, line))
+    .collect();
+    assert!(named.is_empty(), "named as a writer: {named:#?}");
+}
