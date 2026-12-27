@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798377419211,
+  "lastUpdate": 1798387892725,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89376,6 +89376,48 @@ window.BENCHMARK_DATA = {
             "value": 101.6814925,
             "unit": "ms",
             "extra": "median of 5 runs: 99.516, 100.734, 101.681, 103.183, 103.734 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "6ae057b2f90360711f2fce8b5f04ca8aa241325b",
+          "message": "Ignore the zbus advisory RUSTSEC-2026-0724 until a fixed 5.x release (#10779)\n\ncargo deny fails every build since the advisory was published on 2026-12-26.\nThere is no fixed zbus 5.x, and Tauri's plugins and keyring pin 5.x. purlis\nuses the session bus only, so a same-user peer can at most stop its D-Bus use\nuntil restart.\n\n\nAssisted-by: claude-code\nPurlis-Chat: 01M6DXRMV9Z66A6VB0924XV43K\nPurlis-Persona: steward\n\nCo-authored-by: Claude Opus 5.5 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T15:14:33Z",
+          "tree_id": "1e014547c00604475f4046a70e32a7ff0445416b",
+          "url": "https://github.com/purlis/purlis/commit/6ae057b2f90360711f2fce8b5f04ca8aa241325b"
+        },
+        "date": 1798387874436,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5042679999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.491, 0.499, 0.504, 0.504, 0.505 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.305363,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.301, 16.302, 16.305, 16.527, 16.576 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.40400199999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.231, 100.676, 101.404, 101.585, 102.644 ms"
           }
         ]
       }
