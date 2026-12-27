@@ -21,10 +21,11 @@
 //! under git's own lock, `shallow.lock`, made new so it never opens a link, and renamed into
 //! place over whatever stood there ([`record`]). Every name is reached from the git folder held
 //! open without following a link, and the file as it stood is read under the lock. git then
-//! checks the bundle against it as it checks any shallow clone's fetch, and a refused take puts
-//! the file back as it was. A good take drops each cut commit whose parents are all held now with
-//! all they stand on ([`uncut`]), so a later whole send fills a cut history in. A parent alone is
-//! not enough (#10463): git keeps the commits a refused bundle carried, without what they stood on.
+//! checks the bundle against it as it checks any shallow clone's fetch, and a refused take takes
+//! the lines it added out again, and no other (#10490). A good take drops each cut commit whose
+//! parents are all held now with all they stand on ([`uncut`]), so a later whole send fills a cut
+//! history in. A parent alone is not enough (#10463): git keeps the commits a refused bundle
+//! carried, without what they stood on.
 
 use std::path::Path;
 
@@ -314,8 +315,8 @@ pub(super) fn named_well(cut: &[String]) -> Result<(), Refused> {
 pub(super) struct Recorded {
     /// The repository's git folder, held open, where something was recorded.
     dir: Option<GitDir>,
-    /// The file as it was, where it was a file.
-    before: Option<Vec<u8>>,
+    /// The commits this take added to it.
+    added: Vec<String>,
 }
 
 /// **Records `cut` in `repo`'s `shallow` file**: each commit `repo` does not hold yet with its
@@ -326,7 +327,7 @@ pub(super) struct Recorded {
 pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     let nothing = Recorded {
         dir: None,
-        before: None,
+        added: Vec::new(),
     };
     let mut added: Vec<&str> = cut
         .iter()
@@ -349,17 +350,18 @@ pub(super) fn record(repo: &Path, cut: &[String]) -> Result<Recorded, Refused> {
     if added.is_empty() {
         return Ok(nothing);
     }
-    let text = joined(before.as_deref(), added.into_iter());
+    let text = joined(before.as_deref(), added.iter().copied());
     lock.commit(Some(&text)).map_err(not_recorded)?;
     Ok(Recorded {
         dir: Some(dir),
-        before,
+        added: added.into_iter().map(str::to_owned).collect(),
     })
 }
 
 impl Recorded {
-    /// **The take ended**, `taken` or not: a refused one puts the file back as it was; a taken one
-    /// keeps only the cut commits that still stand on something `repo` does not hold.
+    /// **The take ended**, `taken` or not: a refused one takes out of the file the lines it
+    /// added and no other, as an update beside it may have cut a commit meanwhile (#10490); a
+    /// taken one keeps only the cut commits that still stand on something `repo` does not hold.
     pub(super) fn ended(self, repo: &Path, taken: bool) {
         let back = if taken {
             // This take is over and no other of this repository is under way, so a commit that
@@ -368,8 +370,7 @@ impl Recorded {
                 !holds_commit(repo, oid) || joined_in(repo, oid)
             })
         } else if let Some(dir) = &self.dir {
-            dir.lock()
-                .and_then(|lock| lock.commit(self.before.as_deref()))
+            drop_lines(dir, &self.added)
         } else {
             Ok(())
         };
@@ -396,13 +397,20 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
         return Ok(());
     };
     let before = String::from_utf8_lossy(&before);
-    let joined_now: Vec<&str> = before
+    let joined_now: Vec<String> = before
         .lines()
         .filter(|oid| !oid.is_empty() && cuts_nothing(oid))
+        .map(str::to_owned)
         .collect();
     if joined_now.is_empty() {
         return Ok(());
     }
+    drop_lines(&dir, &joined_now)
+}
+
+/// Takes the lines `gone` out of `dir`'s `shallow` file as it stands now, read under git's lock
+/// of it, and keeps every other. A file left with none is removed.
+fn drop_lines(dir: &GitDir, gone: &[String]) -> std::io::Result<()> {
     let lock = dir.lock()?;
     let Some(now) = dir.read()? else {
         return Ok(());
@@ -410,7 +418,7 @@ pub(super) fn uncut(git_dir: &Path, cuts_nothing: impl Fn(&str) -> bool) -> std:
     let now = String::from_utf8_lossy(&now);
     let kept: Vec<&str> = now
         .lines()
-        .filter(|oid| !oid.is_empty() && !joined_now.contains(oid))
+        .filter(|oid| !oid.is_empty() && !gone.iter().any(|one| one == oid))
         .collect();
     if kept.is_empty() {
         lock.commit(None)
