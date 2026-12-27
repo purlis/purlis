@@ -1792,6 +1792,31 @@ pub enum Ask {
     /// [`Answer::Said`] with no lines, or [`Answer::No`] with why it did not take it. No ticket,
     /// for a record's reason: all it can do is mask more on a phone.
     VaultValueRead(VaultValueReadAsk),
+    /// **What this chat says of a request's head** (#10645): the `vouch` tool. The app takes who
+    /// vouches, and in which project, from its own record of the chat the line's token is, reads
+    /// the head from the forge on that chat's own route, judges whether the chat may vouch for
+    /// it, and only then records it ([`crate::forge::requestvouch`]). It answers
+    /// [`Answer::Said`], or [`Answer::No`] with why nothing was recorded and who can act. No
+    /// ticket, for a record's reason: the line can only name the chat whose token it carries.
+    Vouch(Box<VouchAsk>),
+}
+
+/// **What a chat says of the head of a request** ([`Ask::Vouch`]). It names no chat but the one
+/// asking and no project: both are the app's to say.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct VouchAsk {
+    /// The chat asking, from [`CHAT_ENV`]: the chat whose token the line must carry.
+    pub chat: u32,
+    /// The repo, `owner/name`, or `host/owner/name` where the chat's route serves two of one path.
+    pub repo: String,
+    /// The request's number.
+    pub request: u64,
+    /// The commit the chat looked at, a full commit id: recorded only where it is the head now.
+    pub sha: String,
+    pub verdict: crate::forge::requestvouch::Verdict,
+    /// One line on what the chat looked at.
+    pub summary: String,
 }
 
 /// The longest value one [`VaultValueReadAsk`] may carry, in bytes: well inside a line of the
@@ -3193,6 +3218,7 @@ impl Ask {
             Self::VaultReadHere(read) => read.chat,
             Self::EndedForMemory(asked) => asked.chat,
             Self::VaultValueRead(read) => read.chat,
+            Self::Vouch(asked) => asked.chat,
         }
     }
 }

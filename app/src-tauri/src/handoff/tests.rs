@@ -3326,6 +3326,7 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             Ask::VaultReadHere(_) => 32,
             Ask::VaultValueRead(_) => 33,
             Ask::EndedForMemory(_) => 34,
+            Ask::Vouch(_) => 35,
         }
     }
     let asks = vec![
@@ -3534,10 +3535,19 @@ fn every_ask(chat: u32, ticket: &str) -> Vec<Ask> {
             chat,
             told_through: None,
         }),
+        // What the chat says of a request's head (#10645): a line of the app's own record.
+        Ask::Vouch(Box::new(purlis_core::hookwire::VouchAsk {
+            chat,
+            repo: "acme/app".to_owned(),
+            request: 12,
+            sha: "a".repeat(40),
+            verdict: purlis_core::forge::requestvouch::Verdict::Ready,
+            summary: "stop this chat".to_owned(),
+        })),
     ];
     let mut kinds: Vec<usize> = asks.iter().map(kind).collect();
     kinds.dedup();
-    assert_eq!(kinds, (0..=34).collect::<Vec<_>>(), "one of every kind");
+    assert_eq!(kinds, (0..=35).collect::<Vec<_>>(), "one of every kind");
     asks
 }
 

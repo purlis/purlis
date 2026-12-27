@@ -31,6 +31,7 @@ use purlis_core::forge::proxy::{
     ForgeProxy, Kind,
 };
 
+use super::vouching::NotVouched;
 use super::{Bound, Gate, LeftOut, Listener, Recorded, Repos, forge_host};
 
 /// The clones of the project at `project`: the checkouts the person's chats work in.
@@ -624,6 +625,20 @@ impl Recorded for ConfirmedRecorded {
             .any(|(_, clone)| {
                 purlis_core::piececlaim::holds_branch_at(project, chat, &clone, branch, oid)
             })
+    }
+
+    fn vouch(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), NotVouched> {
+        let _ = (project, open, chat, head, verdict);
+        Err(NotVouched::NotRecorded(
+            purlis_core::forge::requestvouch::NotRecorded::Incomplete("judge yet"),
+        ))
     }
 
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {

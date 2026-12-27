@@ -153,6 +153,22 @@ pub const SECRET_ASK_SAID: &str = "Never ask the person for a password, token or
      program you will run with `--program` where you know it. You hear only filled, with the \
      vault and key to use and whether the program was allowed, or declined.";
 
+/// The tool a chat says with whether a request's head is ready (#10645): [`call`] does not answer
+/// it. The server asks the app that started the chat, which records it where no chat can write,
+/// under the chat whose token the line carries. **Not in [`PRE_ALLOWED`]**: what purlis lets run
+/// unasked is a ruling (ADR 0064), and there is none for it.
+pub const VOUCH: &str = "vouch";
+
+/// What [`VOUCH`] is asked to record, for chat `chat`. A word of the arguments that names a chat
+/// or a project is passed over: both are the app's to say.
+pub fn vouch_args(
+    args: &Map<String, Value>,
+    chat: u32,
+) -> Result<crate::hookwire::VouchAsk, String> {
+    let _ = (args, chat);
+    Err("no vouch is read yet".to_owned())
+}
+
 /// What [`WORKTREE_REMOVE`] is asked to remove: the `repo` and `piece` of a branch folder of
 /// the chat's own workspace, and whether to delete its branch too, as `git branch -d` does.
 pub fn worktree_remove_args(args: &Map<String, Value>) -> Result<(String, String, bool), String> {

@@ -80,6 +80,7 @@ use std::time::Duration;
 
 use crate::forge::accounts::over_https;
 use crate::forge::http::TokenSource;
+use crate::forge::pr::{HeadAt, Pr};
 use crate::forge::proxy::{
     AllowedRepo, ChatId, CiObject, CiRef, Credential, CredentialError, CredentialRefused,
     CredentialRequest, CredentialSource, Node, ObjectRepo, PullHead, PullRef, Unanswered,
@@ -219,6 +220,13 @@ pub trait NodeRepos: Send + Sync {
         Err("this lookup does not read a pull request's head".to_owned())
     }
 
+    /// **Where request `number` of `request`'s repo stands now**, by the forge seam's own read
+    /// ([`crate::forge::backend::Requests::head`]): the commit it is at and the branch it merges
+    /// into. `Err` when it could not be asked. The default cannot ask.
+    fn head_at(&self, _request: &CredentialRequest, _number: u64) -> Result<HeadAt, String> {
+        Err("this lookup does not read where a request stands".to_owned())
+    }
+
     /// `Ok(Some(oid))` for a branch of `request`'s repo the forge knows, `Ok(None)` for one it
     /// does not, `Err` when it could not be asked. The default cannot ask.
     fn branch_tip(
@@ -291,8 +299,8 @@ impl TokenSource for RouteToken {
 }
 
 impl ForgeLookup {
-    /// One call as the run's credential, and the forge's reply.
-    fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
+    /// The forge `request` is for, reached as the run's credential.
+    fn reached(&self, request: &CredentialRequest) -> Result<(Forge, Arc<dyn Transport>), String> {
         let forge = Forge {
             kind: match request.kind {
                 crate::forge::proxy::Kind::GitHub => ForgeKind::GitHub,
@@ -305,6 +313,12 @@ impl ForgeLookup {
             request: request.clone(),
         });
         let transport = (self.reach)(&forge, tokens).map_err(|e| e.to_string())?;
+        Ok((forge, transport))
+    }
+
+    /// One call as the run's credential, and the forge's reply.
+    fn send(&self, request: &CredentialRequest, call: &Call) -> Result<(Reply, ForgeKind), String> {
+        let (forge, transport) = self.reached(request)?;
         let reply = transport
             .send(&forge, call)
             .map_err(|why| why.said().to_owned())?;
@@ -464,6 +478,21 @@ impl NodeRepos for ForgeLookup {
             &json["data"]["repository"]["pullRequest"]
         };
         head_in(pull)
+    }
+
+    fn head_at(&self, request: &CredentialRequest, number: u64) -> Result<HeadAt, String> {
+        let (forge, transport) = self.reached(request)?;
+        forge
+            .backend_over(transport)
+            .head(
+                &crate::forge::Caller::mcp(request.chat.as_str()),
+                &request.repo,
+                &Pr {
+                    number,
+                    url: String::new(),
+                },
+            )
+            .map_err(|e| e.to_string())
     }
 
     fn branch_tip(
@@ -917,15 +946,62 @@ impl RunObjects {
 
     /// The credential's terms for `repo`, a recorded repo of this run.
     fn request_for(&self, repo: &AllowedRepo) -> CredentialRequest {
-        CredentialRequest {
-            kind: repo.kind(),
-            host: repo.host().to_owned(),
-            port: repo.port(),
-            repo_id: repo.forge_id(),
-            chat: self.chat.clone(),
-            repo: repo.path().to_owned(),
-        }
+        request_for(&self.chat, repo)
     }
+}
+
+fn request_for(chat: &ChatId, repo: &AllowedRepo) -> CredentialRequest {
+    CredentialRequest {
+        kind: repo.kind(),
+        host: repo.host().to_owned(),
+        port: repo.port(),
+        repo_id: repo.forge_id(),
+        chat: chat.clone(),
+        repo: repo.path().to_owned(),
+    }
+}
+
+/// **A request as its forge says it is now** ([`request_now`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RequestNow {
+    /// The repo its head branch is in, which is another one where the request is from a fork.
+    pub head_repo: String,
+    pub branch: String,
+    /// The head commit.
+    pub sha: String,
+    /// The branch it merges into.
+    pub base: String,
+}
+
+/// **Request `number` of `repo` as its forge says it is now**, asked of `lookup` with the
+/// credential run `chat` has for that repo: what a vouch is recorded for (#10645). Two reads, the
+/// forge seam's for the commit and the base ([`NodeRepos::head_at`]) and the route's for the head
+/// branch and its repo ([`NodeRepos::pull_head`]). `Err` where either did not answer whole, or
+/// they name two commits: the head moved between them.
+pub fn request_now(
+    lookup: &dyn NodeRepos,
+    chat: &ChatId,
+    repo: &AllowedRepo,
+    number: u64,
+) -> Result<RequestNow, String> {
+    let request = request_for(chat, repo);
+    let at = lookup.head_at(&request, number)?;
+    let named = PullRef::Number {
+        repo: repo.path(),
+        number,
+    };
+    let head = lookup
+        .pull_head(&request, named)?
+        .ok_or("the forge named no head branch")?;
+    if !head.oid.eq_ignore_ascii_case(&at.sha) {
+        return Err("the head moved while it was read".to_owned());
+    }
+    Ok(RequestNow {
+        head_repo: head.repo,
+        branch: head.branch,
+        sha: at.sha,
+        base: at.base,
+    })
 }
 
 /// Whether `repo` is a recorded repo of `kind` on `host:port`: the host case-folded, the port

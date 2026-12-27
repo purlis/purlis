@@ -196,6 +196,16 @@ impl Recorded for ItsRecord {
         self.record
             .holds_head(project, chat, host, repo_id, branch, oid)
     }
+    fn vouch(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &HeadToMerge<'_>,
+        verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), super::vouching::NotVouched> {
+        self.record.vouch(project, open, chat, head, verdict)
+    }
 }
 
 /// A project that holds no acts, and whose pushes are not read for CI files.

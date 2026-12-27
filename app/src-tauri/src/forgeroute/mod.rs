@@ -85,6 +85,7 @@ pub mod forwarded;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
+pub mod vouching;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]
@@ -329,6 +330,20 @@ pub trait Recorded: Send + Sync {
         _oid: &str,
     ) -> bool {
         false
+    }
+    /// **Records what `chat` says of the head `head`** (#10645), where `chat` may vouch for it:
+    /// judged here, from the app's own records read now, for *ready* and *not ready* alike.
+    /// `open` is the project's open chats. Any doubt records nothing, and says why and who can
+    /// act. None records anything by default.
+    fn vouch(
+        &self,
+        _project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        _chat: &str,
+        _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        _verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), vouching::NotVouched> {
+        Err(vouching::NotVouched::HeadUnread)
     }
 }
 
