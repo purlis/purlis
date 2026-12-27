@@ -1402,12 +1402,12 @@ fn machine_file(root: &Path) -> serde_json::Value {
 }
 
 #[test]
-fn a_write_keeps_every_field_and_the_version_a_newer_build_put_in_the_grants_file() {
+fn a_write_keeps_every_field_a_newer_build_put_in_the_grants_file() {
     let project = a_project("");
     let root = project.path();
     let mut newer = crate::unknownkeys::as_a_newer_build_writes(
         &serde_json::json!({
-            "version": 7,
+            "version": 1,
             "policy_counter": 0,
             "chats": {"sandboxed": 1, "opted_out": 0, "no_backend": 0},
             "hosts_added": [{"host": "a.example", "at": 5, "by": "you"}],
@@ -1446,25 +1446,60 @@ fn a_write_keeps_every_field_and_the_version_a_newer_build_put_in_the_grants_fil
 }
 
 #[test]
-fn an_answer_given_again_keeps_what_a_newer_build_put_on_the_one_it_replaces() {
+fn an_answer_put_in_place_of_another_starts_without_what_a_newer_build_wrote_on_that_one() {
     let project = a_project("");
     let root = project.path();
     machine_file_holding(
         root,
-        r#"{"browsers_mine": [{"persona": "qa", "open_web": true, "until": 9}],
-            "dispatch_dormant": [{"asking": "a", "target": "b", "was": "b", "until": 9}]}"#,
+        r#"{"later": 1,
+            "browsers_mine": [{"persona": "qa", "open_web": true, "until": 9},
+                              {"persona": "dev", "until": 9}],
+            "dispatch_mine": [{"asking": "a", "target": "b", "until": 9},
+                              {"asking": "a", "target": "c", "until": 9}],
+            "team_off": {"accepted": true, "until": 9}}"#,
     );
 
     keep_browser_always(root, "qa", false).expect("kept");
-    give_back_dispatch(root, "b", "", &|_| true, &|_| false).expect("given back");
+    move_dispatch_mine(root, "a", "b", false, None, Some(("alpha", 1))).expect("moved");
+    answer_team_off(
+        root,
+        TeamOffAnswer {
+            accepted: false,
+            rest: Unknown::default(),
+        },
+    )
+    .expect("answered");
 
     let now = machine_file(root);
     assert_eq!(
         now["browsers_mine"],
-        serde_json::json!([{"persona": "qa", "until": 9}])
+        serde_json::json!([{"persona": "dev", "until": 9}, {"persona": "qa"}])
     );
     assert_eq!(
         now["dispatch_mine"],
+        serde_json::json!([{"asking": "a", "target": "c", "until": 9}])
+    );
+    assert_eq!(
+        now["dispatch_mine_in"],
+        serde_json::json!([{"asking": "a", "target": "b", "workspace": "alpha", "seen": 1}])
+    );
+    assert_eq!(now["team_off"], serde_json::json!({"accepted": false}));
+    assert_eq!(now["later"], 1, "{now}");
+}
+
+#[test]
+fn a_grant_given_back_unchanged_keeps_what_a_newer_build_wrote_on_it() {
+    let project = a_project("");
+    let root = project.path();
+    machine_file_holding(
+        root,
+        r#"{"dispatch_dormant": [{"asking": "a", "target": "b", "was": "b", "until": 9}]}"#,
+    );
+
+    give_back_dispatch(root, "b", "", &|_| true, &|_| false).expect("given back");
+
+    assert_eq!(
+        machine_file(root)["dispatch_mine"],
         serde_json::json!([{"asking": "a", "target": "b", "until": 9}])
     );
 }
@@ -1498,26 +1533,99 @@ fn a_grants_file_with_no_version_is_the_first_and_says_so_once_written() {
     assert_eq!(now["offer"], "kept-off", "{now}");
 }
 
+/// Every grant this build reads from the file, and one field more in a shape of its own where
+/// `odd`.
+fn a_file_of_version(version: &str, odd: &str) -> String {
+    format!(
+        r#"{{"version": {version}, {odd}
+            "vaults_mine": [{{"vault": "ops", "persona": "qa"}}],
+            "hosts_mine": ["a.example"],
+            "writes_mine": ["/work/was"],
+            "sockets_mine": ["/run/a.sock"],
+            "services_mine": ["com.example.a"],
+            "ports_mine": [5432],
+            "listens_mine": [3000],
+            "dispatch_mine": [{{"asking": "a", "target": "b"}}],
+            "dispatch_any": ["a"],
+            "persona_hosts_mine": [{{"persona": "qa", "digest": "d1"}}],
+            "browsers_mine": [{{"persona": "qa", "open_web": true}}],
+            "team_off": {{"accepted": true}}}}"#
+    )
+}
+
+/// Which of the grants of [`a_file_of_version`] are in force at `root`.
+fn in_force_of(root: &Path) -> Vec<&'static str> {
+    [
+        ("a vault", !granted_vaults(root).is_empty()),
+        ("a host", !confirmed_hosts(root).is_empty()),
+        ("a folder", !granted_writes(root).is_empty()),
+        ("a socket", !granted_sockets(root).is_empty()),
+        ("a service", !granted_services(root).is_empty()),
+        ("a port", !granted_ports(root).is_empty()),
+        ("a port to serve on", !granted_listens(root).is_empty()),
+        ("a dispatch", !granted_dispatch(root).is_empty()),
+        ("any dispatch", !granted_dispatch_any(root).is_empty()),
+        ("persona hosts", !allowed_persona_hosts(root).is_empty()),
+        ("a browser", browser_always(root, "qa").is_some()),
+        ("the sandbox off", team_off_answer(root).is_some()),
+    ]
+    .into_iter()
+    .filter_map(|(what, is)| is.then_some(what))
+    .collect()
+}
+
 #[test]
-fn a_newer_builds_grants_file_that_does_not_read_here_is_left_as_it_is() {
-    for version in ["2", "2.0", r#""2""#] {
-        let project = a_project("");
+fn a_newer_builds_grants_file_grants_nothing_here_and_no_write_changes_it() {
+    let _home = OwnConfigHome::new();
+    // The same file at a version this build knows, so what follows is of the version alone.
+    let known = a_project("schema = 1\n");
+    machine_file_holding(known.path(), &a_file_of_version("1", ""));
+    assert_eq!(in_force_of(known.path()).len(), 12, "each is in force");
+
+    for odd in ["", r#""hosts_seen": 5,"#] {
+        let project = a_project("schema = 1\n");
         let root = project.path();
-        let newer = format!(
-            r#"{{"version": {version}, "hosts_seen": 5,
-                "vaults_mine": [{{"vault": "ops", "persona": "qa"}}]}}"#
-        );
+        let newer = a_file_of_version("2", odd);
         machine_file_holding(root, &newer);
 
-        let refused = count(root, Started::Sandboxed).expect_err("nothing is written");
+        assert_eq!(in_force_of(root), [""; 0]);
+        assert!(try_granted_vaults(root).is_err(), "not known, never none");
+        assert_eq!(policy_accepted_record(root), PolicyAccepted::Broken);
+        assert!(answers_unread(root), "the window says so");
 
-        assert!(refused.to_string().contains("a newer purlis"), "{refused}");
+        for (what, refused) in [
+            ("a revoke", revoke_vault(root, "ops", "qa")),
+            ("a grant", grant_vault(root, "ops", "dev")),
+            ("a count", count(root, Started::Sandboxed)),
+            ("what is asked before an audit", takes_answers(root)),
+        ] {
+            let refused = refused.expect_err(what).to_string();
+            assert!(refused.contains("a newer purlis"), "{what}: {refused}");
+        }
+        folders_moved(root, |_| Some("/work/now".to_owned())).expect("nothing to move");
         assert_eq!(
             std::fs::read_to_string(path(root)).expect("the file"),
             newer
         );
         assert_eq!(all_set_aside(&path(root)).expect("the folder"), []);
-        assert!(answers_unread(root), "what it says is not known here");
+    }
+}
+
+#[test]
+fn a_grants_file_whose_version_is_no_whole_number_does_not_read() {
+    for version in ["null", r#""1""#, "1.0", "-1"] {
+        let project = a_project("");
+        let root = project.path();
+        machine_file_holding(root, &a_file_of_version(version, ""));
+
+        assert_eq!(in_force_of(root), [""; 0], "{version}");
+        assert!(try_granted_vaults(root).is_err(), "{version}");
+        assert!(answers_unread(root), "{version}");
+
+        // Set aside at the next write, as any file that does not read, its vault grant with it.
+        count(root, Started::Sandboxed).expect("counted");
+        assert_eq!(all_set_aside(&path(root)).expect("the folder").len(), 1);
+        assert_eq!(in_force_of(root), [""; 0], "{version}");
     }
 }
 
@@ -1531,8 +1639,11 @@ fn an_acceptance_a_newer_builds_file_refuses_leaves_the_keyring_as_that_build_ke
     let whole = std::fs::read_to_string(path(root)).expect("the file");
     let mut newer = machine_file(root);
     newer["version"] = 2.into();
-    newer["hosts_seen"] = 5.into();
-    machine_file_holding(root, &newer.to_string());
+    // The newer build writes the file once this one's keep has begun, before it has the lock.
+    let at = root.to_owned();
+    run_just_before_for_this_test(Keep::Lock, move || {
+        machine_file_holding(&at, &newer.to_string());
+    });
 
     let looser = std::collections::BTreeMap::from([("template".to_owned(), "hold".to_owned())]);
     let refused = accept_policy(root, looser).expect_err("nothing is accepted");

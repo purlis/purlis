@@ -857,6 +857,11 @@ fn read(root: &Path) -> OnDisk {
         .unwrap_or_default()
 }
 
+/// **Whether an answer can be kept for the project at `root`**, asked before one is audited.
+pub fn takes_answers(_: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// What this machine's file for the project at `root` says of the persona answers kept in it.
 enum Kept {
     /// It reads, or none was ever kept.
@@ -2141,6 +2146,7 @@ fn keep_accepted(
     if std::fs::read_to_string(path(root)).is_ok_and(|text| is_beyond_this_build(&text)) {
         return Err(written_by_a_newer_build());
     }
+    just_before(Keep::Lock);
     let counter = read(root).policy_counter + 1;
     let text = policy_text(counter, &accepted);
     let seal = crate::secrets::seal::sealed(POLICY_KIND, clone, &text).ok_or_else(|| {
@@ -2327,6 +2333,8 @@ pub(crate) enum Keep {
     Tightening,
     /// [`keep_unkept_again`]'s keep of a tightening not kept before.
     Retry,
+    /// Any keep, before it takes the file's lock ([`keep_accepted`]).
+    Lock,
     /// Any keep's record, written once the keyring holds its anchor ([`keep_accepted`]).
     Record,
 }

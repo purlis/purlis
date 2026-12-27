@@ -3300,6 +3300,10 @@ fn an_update_keeps_every_field_a_newer_build_put_in_the_store() {
                 "opened": 5,
                 "trust": {"approved": 5, "plugins": {}, "env": {}, "starts": {}, "profiles": {}},
                 "chatsOnPools": {"3": {"pool": "docker", "workspace": "beta"}},
+            }, {
+                "plane": "/work/gamma",
+                "opened": 4,
+                "trust": {"approved": 4, "plugins": {}, "env": {}, "starts": {}, "profiles": {}},
             }],
             "windows": [{"planes": ["/work/alpha"], "active": 0}],
             "device": {"id": "01K6ASKER0000000000000000A", "created": 5},
@@ -3352,6 +3356,12 @@ fn an_update_keeps_every_field_a_newer_build_put_in_the_store() {
     }
     newer["recents"][0]["opened"] = 9.into();
     newer["recents"][0]["trust"]["approved"] = 9.into();
+    // Approved again: the approval it replaces goes whole. The other plane's stands as it was.
+    newer["recents"][0]["trust"]
+        .as_object_mut()
+        .unwrap()
+        .remove("later")
+        .expect("what the newer build put there");
     newer["recents"][0]["chatsOnPools"]["3"]["workspace"] = "gamma".into();
     newer["windows"][0]["planes"] = serde_json::json!(["/work/beta", "/work/alpha"]);
     newer["windows"][0]["active"] = 1.into();

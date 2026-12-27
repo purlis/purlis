@@ -265,6 +265,24 @@ fn a_request_still_open_from_the_charter_save_branch_carries_on_there_until_it_i
 }
 
 #[test]
+fn what_is_kept_of_one_save_branch_goes_whole_when_another_takes_its_place() {
+    let (_dir, root, _bare) = plane_and_remote();
+    let plane = crate::planesave::Settings::from_text(None, None).plane;
+    let old = format!("charter/{}", crate::planesave::default_rest(&root));
+    kept_open_on(&root, &old);
+    let mut newer: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(kept_path(&root)).unwrap()).unwrap();
+    newer["later"] = 1.into();
+    std::fs::write(kept_path(&root), newer.to_string()).unwrap();
+
+    let mut kept = Kept::read(&root);
+    assert!(!kept.rest.is_empty(), "read with what the newer build put");
+    forget_old_branch(&root, &plane, &mut kept);
+
+    assert!(kept.rest.is_empty(), "{:?}", kept.rest);
+}
+
+#[test]
 fn a_clone_upgraded_after_its_last_request_merged_saves_to_the_purlis_name() {
     // What a pre-rename clone keeps once its last request merged: the old branch, the commit it
     // pushed there, and no request. Nothing may still be open, so new work says purlis.

@@ -5527,11 +5527,13 @@ write into this folder cannot make its own text arrive as the person's.
   nothing is sealed and the shipped default holds.
 
 ### `~/.config/purlis/sandbox-grants/<clone key>.json` (outside the plane)
-- **Version:** `version`, an integer, 1 now. A file without it is version 1, as every build before
-  #10696 wrote it. A build that finds a newer one writes the file back at that version with every
-  field it does not know, at the top and in each entry. Where the file does not read in its own
-  shape, it refuses the write and leaves the file as it is. A file that says no newer version and
-  does not read is set aside, as before.
+- **Version:** `version`, a whole number, 1 now. A file without it is version 1, as every build
+  before #10696 wrote it. **A newer version is read-only**: a build that finds one grants nothing
+  from the file, reads the accepted `[policy]` as strict, refuses each write and leaves the file as
+  it is. A `version` that is no whole number (`null`, `"1"`, `1.0`, `-1`) makes the file one that
+  does not read: it grants nothing, and the next write sets it aside. At a version it knows, a
+  build keeps every field it does not know, at the top and in each entry; an answer put in place
+  of an entry starts without that entry's.
 - **What:** everything this machine keeps about one project's sandbox (ADR 0093): the keys
   described under [`app/sandbox.json`](#appsandboxjson), which an older build kept in the
   project, plus `sockets_mine` (the local sockets you let every chat of the project connect to,
