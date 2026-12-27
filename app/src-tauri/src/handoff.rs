@@ -869,10 +869,9 @@ fn report_under(
         // person took it up again after it. Not once the person's stop is recorded: a task
         // that had reported has no report of its stop's (#1488).
         (Owed::Again, Mode::Task) if !held.stopping().is_stopping(chat) => {}
-        // **A cancel of a task waiting on its request takes its last report** (#10636), which
-        // ends the wait.
-        (Owed::Waiting { .. }, Mode::Task)
-            if held.stopping().is_cancelling(chat) && !held.stopping().is_stopping(chat) => {}
+        // **A task waiting on its request reports each fix it was told** (#10641), and goes on
+        // waiting. A cancel of it takes its last report (#10636), which ends the wait.
+        (Owed::Waiting { .. }, Mode::Task) if !held.stopping().is_stopping(chat) => {}
         // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
         // reads themselves. Whatever its record says it owes, outside its stop's one turn.
         (_, Mode::Handoff) => {
@@ -997,8 +996,12 @@ fn report_under(
     let blocked = from.mode == Mode::Task
         && !last_words
         && outcome == purlis_core::dispatchrecord::Outcome::Blocked;
-    held.chats()
-        .owes(chat, if blocked { Owed::Again } else { Owed::Sent });
+    // Only its request ends a waiting task's wait, whatever its report says (#10641).
+    let waits = goes_on_waiting(held, chat, &from);
+    if !waits {
+        held.chats()
+            .owes(chat, if blocked { Owed::Again } else { Owed::Sent });
+    }
     // A report a chat sends in the one turn its stop gave it is still a stop's: the person
     // ended it, whatever it says of itself, and its row does not fold (#1485).
     let by = last_words.then_some(match held.stopping().limit_of(chat) {
@@ -1006,7 +1009,15 @@ fn report_under(
         None => purlis_core::dispatchrecord::EndedBy::Person,
     });
     let way = last_words.then_some(purlis_core::dispatchrecord::EndedWay::Stopped);
-    if from.report == Owed::Again {
+    if waits {
+        crate::dispatches::reported_while_waiting(
+            held,
+            chat,
+            outcome,
+            &summary,
+            changed.as_deref(),
+        );
+    } else if from.report == Owed::Again {
         // The one more report (#1768): its record ends with it, and keeps the one before.
         let taken_over =
             crate::dispatches::reported_again(held, chat, outcome, &summary, changed.as_deref());
@@ -1050,6 +1061,12 @@ fn report_under(
         }
     };
     Ok((answer, tell))
+}
+
+/// **Whether a report of task `chat`, dispatched as `from`, leaves it waiting on its request**
+/// (#10641): it waits on one, and its asking chat is not cancelling it.
+fn goes_on_waiting(held: &Held, chat: u32, from: &HandedFrom) -> bool {
+    from.report.request().is_some() && !held.stopping().is_cancelling(chat)
 }
 
 /// Where [`deliver`] left what a chat said.
@@ -1149,6 +1166,9 @@ pub(crate) fn deliver(
             reached_the_chat: false,
         });
     }
+    // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
+    let waits = !was_stopped && goes_on_waiting(held, chat, from);
+    let again = waits || from.report == Owed::Again;
     let whose = if parent_open {
         For::Chat(from.chat)
     } else {
@@ -1159,14 +1179,17 @@ pub(crate) fn deliver(
     // **Kept for a workspace because the chat that asked has gone**: a task's record says so,
     // and the report is handed to that chat if the person reopens it (#1513, V100-64).
     if !parent_open && from.mode == Mode::Task {
-        crate::restored::kept_for_its_asker(held, chat, &kept, from.report == Owed::Again);
+        crate::restored::kept_for_its_asker(held, chat, &kept, again);
     }
     // A command waiting on this task has its report now (#1441); the asking chat is told it
     // landed once the lock is let go, by whoever holds it ([`report_it`], and the end of a
     // program). Only a file left for the chat itself is one a
     // wait may take back: one kept for a workspace is the next chat's there.
     if from.mode == Mode::Task {
-        if parent_open {
+        if waits {
+            let file = parent_open.then_some(kept);
+            crate::dispatched::reported_while_waiting(held, chat, from.chat, report.clone(), file);
+        } else if parent_open {
             crate::dispatched::reported(held, chat, from.chat, report.clone(), Some(kept));
         } else {
             // **And it ends at its report, as every other task does** (#1510, V100-64): the
@@ -1183,9 +1206,7 @@ pub(crate) fn deliver(
         // and the person who stopped it is not then flagged for a failure.
         // A task's later report (#1768) takes the item its blocked report raised: what it says
         // now is the word on it, and one blocked again raises it afresh.
-        if from.report == Owed::Again
-            && let Some((id, _)) = crate::finished::task_record(held, chat)
-        {
+        if again && let Some((id, _)) = crate::finished::task_record(held, chat) {
             held.task_failure_cleared(from.chat, &id);
         }
         if !was_stopped
@@ -1350,7 +1371,13 @@ pub fn made_from_last_message(held: &Held, chat: u32, last: Option<&str>) {
     use purlis_core::handback;
 
     let deciding = held.chats().deciding();
-    let Some(from) = held.chats().owed_task_report(chat) else {
+    // Or a report of a fix it was told while it waits on its request (#10641).
+    let of_a_fix = || {
+        held.chats()
+            .handed_from(chat)
+            .filter(|from| held.tasks().ledger().owes_for_a_fix(chat, from, true))
+    };
+    let Some(from) = held.chats().owed_task_report(chat).or_else(of_a_fix) else {
         return;
     };
     if held.stopping().is_stopping(chat) || held.stopping().is_cancelling(chat) {
@@ -1367,16 +1394,13 @@ pub fn made_from_last_message(held: &Held, chat: u32, last: Option<&str>) {
     .on_branch(crate::dispatches::branch_of(held, chat));
     match deliver(held, chat, &from, text.clone(), Some(task), None) {
         Ok(delivered) => {
-            held.chats().owes(chat, Owed::Again);
-            crate::dispatches::reported(
-                held,
-                chat,
-                purlis_core::dispatchrecord::Outcome::LastMessage,
-                &text,
-                None,
-                None,
-                None,
-            );
+            let outcome = purlis_core::dispatchrecord::Outcome::LastMessage;
+            if goes_on_waiting(held, chat, &from) {
+                crate::dispatches::reported_while_waiting(held, chat, outcome, &text, None);
+            } else {
+                held.chats().owes(chat, Owed::Again);
+                crate::dispatches::reported(held, chat, outcome, &text, None, None, None);
+            }
             if delivered.kept_for.is_none() {
                 held.board().reported_to_its_asker(chat);
             } else {

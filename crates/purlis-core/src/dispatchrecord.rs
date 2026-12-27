@@ -352,10 +352,12 @@ pub struct Report {
 /// **A report a task sent before the one its record ends with** (#1768): a task that came out
 /// blocked, or that the person took up again after it reported, sends one more, and the record
 /// then ends with that one. What it said first is kept here, with when, so the timeline shows
-/// both and the later one last.
+/// both and the later one last. **So is each report of a task that waits on its request**
+/// (#10641), which ends nothing: its record is still open ([`reported_while_waiting`]).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Earlier {
-    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood.
+    /// When it was delivered, UTC ([`crate::dispatch::stamp`]): the record's end as it stood,
+    /// where it had one.
     pub at: String,
     pub report: Report,
 }
@@ -1312,10 +1314,7 @@ pub fn reported_again(
         let Some(later) = ending.report.as_ref().map(capped_report) else {
             return false;
         };
-        record.earlier.push(Earlier { at, report });
-        if record.earlier.len() > MOST_EARLIER {
-            record.earlier.remove(0);
-        }
+        keep_earlier(record, Earlier { at, report });
         record.ended = Some(crate::dispatch::stamp(now));
         record.report = Some(later);
         if let Some(usage) = ending.usage.filter(|usage| !usage.is_empty()) {
@@ -1323,6 +1322,37 @@ pub fn reported_again(
         }
         true
     })
+}
+
+/// **Task `id` reported while it waits on its request** (#10641): its record stays open, since
+/// only the end of its wait ends it, and keeps the report in [`Record::earlier`], with when it
+/// was sent. `false` for a record that is not there, has ended or is not a task's, and for an
+/// `ending` with no report.
+pub fn reported_while_waiting(
+    root: &Path,
+    id: &str,
+    ending: Ending,
+    now: jiff::Timestamp,
+) -> io::Result<bool> {
+    change(root, id, |record| {
+        if !record.running() || record.mode != Mode::Task {
+            return false;
+        }
+        let Some(report) = ending.report.as_ref().map(capped_report) else {
+            return false;
+        };
+        let at = crate::dispatch::stamp(now);
+        keep_earlier(record, Earlier { at, report });
+        true
+    })
+}
+
+/// Keeps `earlier` on `record`, the newest [`MOST_EARLIER`] of them.
+fn keep_earlier(record: &mut Record, earlier: Earlier) {
+    record.earlier.push(earlier);
+    if record.earlier.len() > MOST_EARLIER {
+        record.earlier.remove(0);
+    }
 }
 
 /// **Dispatch `id` has worked `secs` seconds in all** (#1512): the app's clock keeps it, so a
