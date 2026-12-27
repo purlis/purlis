@@ -8075,13 +8075,12 @@ fn a_chat_is_told_as_answered_when_its_own_agent_ends_a_turn_and_not_before() {
     use purlis_core::usagedata::{Fact, Milestone};
     let told: Arc<Mutex<Vec<Fact>>> = Arc::default();
     let dir = tempfile::tempdir().expect("a directory");
-    let root = a_plane(&dir.path().join("plane"));
-    let planes = planes().telling_usage_data({
-        let told = Arc::clone(&told);
-        Arc::new(move |fact| told.lock().expect("told").push(fact))
+    let telling = Arc::clone(&told);
+    let (_planes, _logs, held) = hibernating_on_with(&Pretend::default(), dir.path(), |planes| {
+        planes.telling_usage_data(Arc::new(move |fact| {
+            telling.lock().expect("told").push(fact);
+        }))
     });
-    let id = planes.open(&root);
-    let held = planes.held(&id).expect("it is held");
     let session = a_codex_chat(&held, dir.path());
     let facts = || told.lock().expect("told").clone();
 
