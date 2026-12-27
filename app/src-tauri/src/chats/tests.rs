@@ -3427,6 +3427,48 @@ fn an_ended_chat_resumed_keeps_its_id_and_the_lineage_it_was_dispatched_in() {
     chats.close(started).expect("ends");
 }
 
+/// #10640: **Reopen on a closed chat's card** keeps the lineage the chat was dispatched in where
+/// purlis has a record of the chat its root names, and says the root is unknown where it has none.
+#[test]
+fn a_closed_chat_reopens_with_its_root_only_where_purlis_knows_that_chat() {
+    let plane = a_sandboxed_plane();
+    let chats = restartable_chats_of(plane.path(), Pretend::default());
+    let top = chats
+        .start(&a_resumable_chat_in(plane.path()), SIZE)
+        .expect("starts");
+    let top_id = chats.recorded_chat(top).expect("open").identity.id;
+    chats.close(top).expect("closes");
+    for (root, reopened_with) in [
+        (top_id.clone(), top_id),
+        (Some("01K6E8ZK6V4Q9T0N3M2B1C5D7Z".to_owned()), None),
+    ] {
+        let from = started_by(plane.path(), "ide.8", purlis_core::reopen::Mode::Handoff).from;
+        let from = from.map(|from| purlis_core::reopen::HandedFrom { root, ..from });
+        let session = chats
+            .start(
+                &Chat {
+                    from,
+                    ..a_resumable_chat_in(plane.path())
+                },
+                SIZE,
+            )
+            .expect("starts");
+        chats.close(session).expect("closes");
+        let record = purlis_core::chatrecords::of_number(
+            &purlis_core::chatrecords::every(plane.path()),
+            session,
+        )
+        .cloned()
+        .expect("its record was kept");
+
+        let started = chats.reopen_closed(&record, SIZE).expect("reopens");
+
+        let chat = chats.recorded_chat(started).expect("open");
+        assert_eq!(chat.lineage_root(), reopened_with.as_deref());
+        chats.close(started).expect("ends");
+    }
+}
+
 /// **Resume and Reopen on a chat that ran on a pool start it there** (#9798), though its start
 /// chose no place and its workspace's may have changed since; where the pool can't have it
 /// resumed, nothing starts.

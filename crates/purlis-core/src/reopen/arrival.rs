@@ -717,6 +717,51 @@ mod tests {
         }
     }
 
+    /// #10640: a copy keeps the closed chats' records as they were, so one names the root by the
+    /// id it had in the original. No chat of the copy has that id, and it is no root there.
+    #[test]
+    fn a_chat_that_closed_before_the_copy_has_no_root_in_it() {
+        const CLOSED: &str = "01K6E8ZK6V4Q9T0N3M2B1C5D7M";
+        let dir = tempfile::tempdir().unwrap();
+        let base = std::fs::canonicalize(dir.path()).unwrap();
+        let (original, copy) = (base.join("a"), base.join("b"));
+        a_project_with_a_chat(&original, Some(DEVICE));
+        let closed = crate::chatrecords::ChatRecord {
+            number: 9,
+            id: CLOSED.to_owned(),
+            title: "check staging".to_owned(),
+            started: "2026-12-26T09:00:00Z".to_owned(),
+            ended: "2026-12-26T10:00:00Z".to_owned(),
+            started_by: crate::chatrecords::StartedBy::Person,
+            place: "alpha".to_owned(),
+            earlier: Vec::new(),
+            chat: Some(Chat {
+                program: "claude".to_owned(),
+                name: "ide.9".to_owned(),
+                identity: Identity {
+                    id: Some(CLOSED.to_owned()),
+                    root: Some(CarriedRoot::Of(CHAT.to_owned())),
+                    ..Default::default()
+                },
+                ..Default::default()
+            }),
+        };
+        crate::chatrecords::keep(&original, &closed).unwrap();
+        let root_in = |project: &Path| {
+            crate::lineageroot::read(project, &super::super::read(project).chats, CLOSED)
+        };
+        assert_eq!(root_in(&original).as_deref(), Some(CHAT));
+        copied(&original, &copy);
+        let kept = crate::chatrecords::path(&copy);
+        std::fs::create_dir_all(kept.parent().unwrap()).unwrap();
+        std::fs::copy(crate::chatrecords::path(&original), kept).unwrap();
+
+        let (arrival, _) = launched(&copy, Some(DEVICE));
+
+        assert_eq!(arrival, Arrival::Copied);
+        assert_eq!(root_in(&copy), None);
+    }
+
     #[test]
     fn a_copy_s_chats_keep_everything_but_the_ids_they_shared() {
         let dir = tempfile::tempdir().unwrap();

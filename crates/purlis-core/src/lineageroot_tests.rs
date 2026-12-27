@@ -207,6 +207,82 @@ fn a_hop_that_does_not_read_gives_no_root() {
     assert_eq!(read(&root, &[], LAST), None);
 }
 
+/// Rewrites dispatch record `id` as `change` leaves its JSON.
+fn rewritten(root: &std::path::Path, id: &str, change: impl Fn(&mut serde_json::Value)) {
+    let path = dispatchrecord::dir(root).join(format!("{id}.json"));
+    let mut record = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+    change(&mut record);
+    std::fs::write(&path, record.to_string()).unwrap();
+}
+
+#[test]
+fn a_record_purlis_would_not_draw_says_nothing_of_who_asked() {
+    let (_dir, root) = project();
+    let one = asked(&root, TOP, LAST, "steward", Mode::Task);
+    let open = [mine(TOP), dispatched(LAST, None)];
+    assert_eq!(read(&root, &open, LAST).as_deref(), Some(TOP));
+    rewritten(&root, &one, |record| {
+        record["asker"]["chat"]["name"] = "a\u{7}chat".into();
+    });
+    assert!(!dispatchrecord::sound(
+        &dispatchrecord::read(&root, &one).expect("it reads")
+    ));
+    assert_eq!(read(&root, &open, LAST), None);
+}
+
+#[test]
+fn a_dispatch_whose_asker_has_no_id_leaves_who_asked_in_doubt() {
+    let (_dir, root) = project();
+    asked(&root, TOP, LAST, "steward", Mode::Task);
+    let other = asked(&root, OTHER, LAST, "steward", Mode::Task);
+    rewritten(&root, &other, |record| {
+        record["asker"]["chat"]
+            .as_object_mut()
+            .unwrap()
+            .remove("id");
+    });
+    let read_back = dispatchrecord::read(&root, &other).expect("it reads");
+    assert_eq!(read_back.asker.chat.id, None);
+    let open = [mine(TOP), dispatched(LAST, None)];
+    assert_eq!(read(&root, &open, LAST), None);
+}
+
+/// Nothing purlis keeps says whether that chat was a root: it may have resumed another, or be
+/// one a copied project gave a new id.
+#[test]
+fn a_root_naming_a_chat_purlis_has_no_record_of_is_no_root() {
+    let (_dir, root) = project();
+    let mut carries = resumed(OTHER, MIDDLE);
+    carries.identity.root = Some(CarriedRoot::Of(TOP.to_owned()));
+    let open = [dispatched(LAST, Some(TOP)), carries];
+    assert_eq!(read(&root, &open, LAST), None, "a dispatched chat's");
+    assert_eq!(read(&root, &open, OTHER), None, "a carried one");
+}
+
+#[test]
+fn a_root_naming_a_chat_that_was_itself_dispatched_is_no_root() {
+    let (_dir, root) = project();
+    let open = [
+        mine(TOP),
+        dispatched(MIDDLE, Some(TOP)),
+        dispatched(LAST, Some(MIDDLE)),
+    ];
+    assert_eq!(read(&root, &open, LAST), None);
+}
+
+/// R-008: who is above whom is the dispatch records' answer, whatever root a chat carries.
+#[test]
+fn a_chats_root_changes_nothing_of_who_is_above_it() {
+    let (_dir, root) = project();
+    asked(&root, TOP, LAST, "steward", Mode::Task);
+    let open = [mine(TOP), mine(OTHER), dispatched(LAST, Some(OTHER))];
+    assert_eq!(read(&root, &open, LAST).as_deref(), Some(OTHER));
+    let records = dispatchrecord::list(&root);
+    let above = |a| dispatchrecord::above(&records, &[], a, LAST, dispatchrecord::ABOVE_MAX_HOPS);
+    assert!(above(TOP));
+    assert!(!above(OTHER));
+}
+
 #[test]
 fn closed_chats_records_that_do_not_read_give_no_root() {
     let (_dir, root) = project();
@@ -240,7 +316,8 @@ fn a_root_that_was_carried_is_read_and_one_that_was_unknown_stays_so() {
     let (_dir, root) = project();
     let mut chat = resumed(MIDDLE, OTHER);
     chat.identity.root = Some(CarriedRoot::Of(TOP.to_owned()));
-    assert_eq!(read(&root, &[chat.clone()], MIDDLE).as_deref(), Some(TOP));
+    let open = [mine(TOP), chat.clone()];
+    assert_eq!(read(&root, &open, MIDDLE).as_deref(), Some(TOP));
     // Unknown is a fact of its own: no walk over who asked whom makes a root of it.
     chat.identity.root = Some(CarriedRoot::Unknown);
     chat.identity.resumed_from = None;

@@ -124,6 +124,37 @@ fn a_resume_of_a_record_no_chat_is_known_to_have_written_gives_no_root() {
     assert_eq!(root_in(&held, below), None, "and its task copies that");
 }
 
+/// A session record is a file a chat may write: one that says another chat wrote it than the app
+/// does decides no lineage.
+#[test]
+fn a_resume_of_a_record_that_names_another_chat_than_the_app_does_gives_no_root() {
+    use purlis_core::reopen::{CarriedRoot, Identity};
+    let (_plane, _host, _planes, _id, held, steward, _task) = a_steward_and_a_working_task();
+    let wrote = id_in(&held, steward);
+    let path = writes_its_record(&held, steward);
+    let carried = |named: &str| {
+        let mut carried = None;
+        let chat = Chat {
+            identity: Identity {
+                resumed_from: Some(named.to_owned()),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let _ = crate::restored::resuming(&held, &path, chat, |chat| {
+            carried.clone_from(&chat.identity.root);
+            Err("only what it is started as is asked".to_owned())
+        });
+        carried
+    };
+
+    assert_eq!(carried(&wrote), Some(CarriedRoot::Of(wrote.clone())));
+    assert_eq!(
+        carried("01K6E8ZK6V4Q9T0N3M2B1C5D7F"),
+        Some(CarriedRoot::Unknown)
+    );
+}
+
 /// Nothing kept the task's root, and another dispatch's record names the task and does not read:
 /// who asked for it is in doubt.
 #[test]
