@@ -161,6 +161,12 @@ amended 2026-11-06 and 2026-11-28).
 _Avoid_: landed (for a branch: that is a change member's word; say *on its base* or *carried*),
 merged (git's `-d` does not find a carried branch merged), clean (that is only its files)
 
+**Build outputs**:
+The folders a build writes and can write again, such as `target/` and `node_modules/`. Clearing
+them keeps the folder ([`docs/disk.md`](docs/disk.md)).
+_Avoid_: cache (that is what builds share, outside any branch's folder), artifacts (those are a
+workspace's pages)
+
 **Dormant branch**:
 A branch whose folder holds commits its base does not have, with no open pull request, no chat
 holding it, and **silent** for more than 7 days. It is not a **finished folder**: its commits may
@@ -735,6 +741,14 @@ home, though purlis never links to it again, and `purlis pool left-behind` lists
 that home deletes them. Never said to be **Runner gone**, and no runner made later takes its name.
 A part of **Runner** (#2587, #8473).
 _Avoid_: gone, lost, orphaned
+
+**Older runner** (of a pool):
+A runner its pool has replaced with a newer one, after an update or a Replace. No chat starts on
+it. It stays while a chat runs on it, or while it holds work not fetched or a conversation not yet
+carried to the pool's runner; then purlis removes it with its home. In code and in the ADRs it is
+_draining_. A part of **Runner** (ADR 0078, ADR 0089, [`docs/disk.md`](docs/disk.md)).
+_Avoid_: old runner, stale runner, draining (in UI text), **Runner left behind** (purlis no longer
+keeps that one)
 
 **Pool forgotten** (a pool):
 The person forgot the pool on this machine, whatever state it was in. Its chats and browsers end,
