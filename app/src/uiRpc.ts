@@ -12869,6 +12869,11 @@ export type PoolDisk = {
 	 *  said apart rather than counted as nothing.
 	 */
 	not_listed: number,
+	/**
+	 *  How many of its runners' homes Docker listed with no size purlis could read (#3856), as
+	 *  where Docker did not work it out: said apart too, and not as one not listed.
+	 */
+	size_not_known: number,
 };
 
 /**  **Which of purlis's two images a pool uses** (#9610), as the window says it. */

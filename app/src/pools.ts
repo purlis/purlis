@@ -1201,11 +1201,14 @@ function without<T>(of: Readonly<Record<string, T>>, name: string): Record<strin
  *  there goes. Where that no longer holds, or the other way round, nothing is done (#4325).
  *  `discarding` names the held runners the person agreed to discard with it (#4860): a runner held
  *  now that it does not name removes nothing. A pool whose machine doesn't answer is kept, and its
- *  row offers Forget it here ({@link forgetPool}). */
+ *  row offers Forget it here ({@link forgetPool}). What it came to is said in Settings › Pools,
+ *  except where the caller says it itself (`saidByCaller`, as Devices does, #3856): what
+ *  Settings › Pools says then stays as it was. */
 export async function removePool(
   name: string,
   elsewhere = false,
   discarding: readonly string[] = [],
+  { saidByCaller = false }: { saidByCaller?: boolean } = {},
 ): Promise<RemoveCame> {
   if (held.removing !== undefined)
     return {
@@ -1218,7 +1221,7 @@ export async function removePool(
   set((was) => ({
     ...was,
     removing: name,
-    said: undefined,
+    said: saidByCaller ? was.said : undefined,
     unreachable: without(was.unreachable, name),
   }));
   const came = removeCameOf(
@@ -1237,7 +1240,7 @@ export async function removePool(
     }));
     return came;
   }
-  gone(name, came.removed ? came.left : came.why);
+  gone(name, saidByCaller ? held.said : came.removed ? came.left : came.why);
   await rereadPools();
   return came;
 }

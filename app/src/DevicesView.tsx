@@ -275,7 +275,8 @@ export function DevicesView({ now = new Date(clockNow()) }: { now?: Date }) {
     setAsking(undefined);
     setRemoving(pool);
     setLeft(undefined);
-    void removePool(pool, false, discarding).then((came) => {
+    // What it left is said here, in the Notice under the list, and nowhere else (D-3533-2).
+    void removePool(pool, false, discarding, { saidByCaller: true }).then((came) => {
       setRemoving(undefined);
       const said = came.removed ? came.left : came.why;
       if (said !== undefined) setLeft({ pool, said });
