@@ -995,6 +995,10 @@ struct Live {
     /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
     /// sign-in could not read.
     protection: Arc<protection::RunProtection>,
+    /// The repos the route serves, as its proxy knows them, and what asks their forge of a request
+    /// with this run's own credential: what a vouch reads a head with ([`vouching`], #10645).
+    allowed: Vec<AllowedRepo>,
+    lookup: Arc<dyn objects::NodeRepos>,
     /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
     /// is still that start's.
     began: Option<u64>,
@@ -1410,11 +1414,8 @@ impl ForgeRoutes {
         });
         // A GraphQL mutation that names a pull request by node id is tied to its repo by asking
         // the forge, with this run's own credential (`objects`).
-        let objects = objects::RunObjects::new(
-            ChatId::new(run),
-            repos.clone(),
-            (self.seams.lookup)(credentials.clone()),
-        );
+        let lookup = (self.seams.lookup)(credentials.clone());
+        let objects = objects::RunObjects::new(ChatId::new(run), repos.clone(), lookup.clone());
         // Whether the forge's own rules protect a branch, read before a push makes or moves it
         // (#9296), with this run's own credential, and kept briefly.
         let protection = Arc::new(protection::RunProtection::new(
@@ -1623,6 +1624,8 @@ impl ForgeRoutes {
                 relay,
                 repos: repo_view,
                 protection,
+                allowed: repos,
+                lookup,
                 began: under_way.starter.began,
             },
         );

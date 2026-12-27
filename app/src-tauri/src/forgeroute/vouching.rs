@@ -14,13 +14,13 @@
 
 use std::fmt;
 
-use purlis_core::forge::createdbranches::PushersUnread;
-
-use purlis_core::forge::requestvouch::NotRecorded;
+use purlis_core::forge::createdbranches::{HeadToMerge, PushersUnread};
+use purlis_core::forge::proxy::{AllowedRepo, ChatId};
+use purlis_core::forge::requestvouch::{NotRecorded, Verdict};
 use purlis_core::hookwire::VouchAsk;
 use purlis_core::reopen::{A_CHAT_NOT_NAMED, Chat};
 
-use super::{ChatSession, ForgeRoutes, routes};
+use super::{ChatSession, ForgeRoutes, objects, routes};
 
 /// **Why nothing was recorded.** What the chat is told ends with who can act.
 #[derive(Debug)]
@@ -216,10 +216,79 @@ impl ForgeRoutes {
         open: &[Chat],
         asked: &VouchAsk,
     ) -> Result<String, NotVouched> {
-        let _ = (self.sessions(), session, open, asked);
-        Err(NotVouched::NotRecorded(NotRecorded::Incomplete(
-            "judge yet",
-        )))
+        let run = self
+            .sessions()
+            .of_run
+            .get(session)
+            .cloned()
+            .ok_or(NotVouched::NoRoute)?;
+        // One look at the run: the forge is asked with no lock held.
+        let (chat, project, repo, lookup) = {
+            let live = self.live();
+            let live = live.get(&run).ok_or(NotVouched::NoRoute)?;
+            if live.peer.is_some() {
+                return Err(NotVouched::Elsewhere);
+            }
+            (
+                live.chat.clone(),
+                live.project.clone(),
+                served(&live.allowed, &asked.repo)?.clone(),
+                live.lookup.clone(),
+            )
+        };
+        let request = asked.request;
+        let now = objects::request_now(lookup.as_ref(), &ChatId::new(&run), &repo, request)
+            .map_err(|why| {
+                tracing::warn!("purlis: a vouch was not recorded: no head was read ({why})");
+                NotVouched::HeadUnread
+            })?;
+        if !now.head_repo.eq_ignore_ascii_case(repo.path()) {
+            return Err(NotVouched::FromAFork { request });
+        }
+        if !now.sha.eq_ignore_ascii_case(&asked.sha) {
+            return Err(NotVouched::NotTheHead {
+                request,
+                repo: repo.path().to_owned(),
+                now: now.sha,
+                said: asked.sha.clone(),
+            });
+        }
+        let head = HeadToMerge {
+            host: repo.host(),
+            repo_id: repo
+                .forge_id()
+                .ok_or(NotVouched::NotRecorded(NotRecorded::Incomplete("repo")))?,
+            branch: &now.branch,
+            sha: &now.sha,
+            request: Some(request),
+            base_ref: Some(&now.base),
+        };
+        self.seams
+            .recorded
+            .vouch(&project, open, &chat, &head, asked.verdict)?;
+        Ok(format!(
+            "Recorded: this chat said request {request} of `{}` is {} at `{}`.",
+            repo.path(),
+            match asked.verdict {
+                Verdict::Ready => "ready",
+                Verdict::NotReady => "not ready",
+            },
+            short(&now.sha)
+        ))
+    }
+}
+
+/// The one repo of `allowed` that `named` names, `owner/name` or `host/owner/name`.
+fn served<'a>(allowed: &'a [AllowedRepo], named: &str) -> Result<&'a AllowedRepo, NotVouched> {
+    let mut found = allowed.iter().filter(|repo| {
+        repo.path().eq_ignore_ascii_case(named)
+            || format!("{}/{}", repo.host(), repo.path()).eq_ignore_ascii_case(named)
+    });
+    let repo = || named.to_owned();
+    match (found.next(), found.next()) {
+        (Some(one), None) => Ok(one),
+        (None, _) => Err(NotVouched::NotServed { repo: repo() }),
+        (Some(_), Some(_)) => Err(NotVouched::OnTwoForges { repo: repo() }),
     }
 }
 

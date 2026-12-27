@@ -590,17 +590,26 @@ pub fn pushers(
     repo_id: u64,
     branch: &str,
 ) -> Result<Pushers, PushersUnread> {
+    let unread = |line| PushersUnread {
+        path: file_in(config_root),
+        line,
+    };
     let text = match text_of(config_root) {
         Err(why) if why.kind() == io::ErrorKind::NotFound => return Ok(Pushers::default()),
-        read => read.unwrap_or_default(),
+        read => read.map_err(|_| unread(None))?,
     };
+    let mut chats = Vec::new();
+    for (at, line) in text.lines().enumerate() {
+        let line: Line = serde_json::from_str(line).map_err(|_| unread(Some(at + 1)))?;
+        let of_it = line.host == host && line.repo_id == Some(repo_id) && line.branch == branch;
+        if of_it && !line.gone && !line.chat.is_empty() {
+            chats.push(line.chat);
+        }
+    }
     let owner = standing(&text, host, repo_id, Some(branch))
         .pop()
         .and_then(|(_, line)| owner_in(&line?));
-    Ok(Pushers {
-        owner,
-        chats: Vec::new(),
-    })
+    Ok(Pushers { owner, chats })
 }
 
 /// **Why a push may not make a branch name**, so the refusal says what actually failed (#9217).

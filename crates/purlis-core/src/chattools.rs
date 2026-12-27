@@ -165,8 +165,31 @@ pub fn vouch_args(
     args: &Map<String, Value>,
     chat: u32,
 ) -> Result<crate::hookwire::VouchAsk, String> {
-    let _ = (args, chat);
-    Err("no vouch is read yet".to_owned())
+    use crate::forge::requestvouch::Verdict;
+    let line = |key: &str| match args.get(key).and_then(Value::as_str).map(str::trim) {
+        Some(line) if !line.is_empty() => Ok(line.to_owned()),
+        _ => Err(format!("vouch needs {key}")),
+    };
+    let sha = line("sha")?;
+    if !crate::forge::createdbranches::is_commit_id(&sha) {
+        return Err("sha is the head's full commit id, 40 or 64 hex digits".to_owned());
+    }
+    Ok(crate::hookwire::VouchAsk {
+        chat,
+        repo: line("repo")?,
+        request: args
+            .get("request")
+            .and_then(Value::as_u64)
+            .filter(|number| *number > 0)
+            .ok_or("request is the request's number")?,
+        sha,
+        verdict: match line("verdict")?.as_str() {
+            "ready" => Verdict::Ready,
+            "not ready" => Verdict::NotReady,
+            _ => return Err("verdict is `ready` or `not ready`".to_owned()),
+        },
+        summary: line("summary")?,
+    })
 }
 
 /// What [`WORKTREE_REMOVE`] is asked to remove: the `repo` and `piece` of a branch folder of
@@ -691,7 +714,7 @@ fn wait_seconds() -> Value {
 }
 
 /// Every tool, in the order a harness lists them.
-pub static TOOLS: [Tool; 33] = [
+pub static TOOLS: [Tool; 34] = [
     Tool {
         name: "todo_list",
         description: "List the open todos of the workspace this chat works in, oldest first, \
@@ -999,6 +1022,50 @@ pub static TOOLS: [Tool; 33] = [
             })
         },
         read_only: true,
+    },
+    Tool {
+        name: VOUCH,
+        description: "Say that a request (a pull request or merge request) is ready, or not \
+                      ready, at the commit you looked at. purlis records it under this chat, \
+                      and only where sha is the request's head now and this chat may vouch for \
+                      it: a chat above the one that pushed the head may, and so may a chat in \
+                      another lineage. A chat that pushed to the branch may not, nor one below \
+                      it, nor one on a runner or a native host. It answers whether it was \
+                      recorded, and otherwise why not and who can act. It merges nothing and \
+                      posts nothing on the request.",
+        schema: || {
+            json!({
+                "type": "object",
+                "properties": {
+                    "repo": {
+                        "type": "string",
+                        "description": "The repo as its forge names it, `owner/name`: one this \
+                                        chat's own forge route serves.",
+                    },
+                    "request": {
+                        "type": "integer",
+                        "minimum": 1,
+                        "description": "The request's number.",
+                    },
+                    "sha": {
+                        "type": "string",
+                        "description": "The full commit id you looked at, which must be the \
+                                        request's head now.",
+                    },
+                    "verdict": {
+                        "type": "string",
+                        "enum": ["ready", "not ready"],
+                    },
+                    "summary": {
+                        "type": "string",
+                        "description": "One line: what you looked at and what you found.",
+                    },
+                },
+                "required": ["repo", "request", "sha", "verdict", "summary"],
+                "additionalProperties": false,
+            })
+        },
+        read_only: false,
     },
     Tool {
         name: FORGE_MILESTONES,
@@ -1513,6 +1580,7 @@ pub fn call(
         WORKTREE_UPDATE,
         WORKTREE_REMOVE,
         SECRET_ASK,
+        VOUCH,
     ]
     .contains(&tool)
     {
