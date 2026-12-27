@@ -674,7 +674,7 @@ fn changing_a_limit_changes_every_string_that_states_it() {
     // No row word states the floor today; the floor's figure is said by `gb_said` alone.
     let floor = |size| gb_said(default.on_disk(size).floor as f64);
     assert_eq!(floor(400_000_000_000), "15 GB");
-    assert_eq!(floor(20_000_000_000), "2 GB");
+    assert_eq!(floor(20_000_000_000), "2.0 GB");
 }
 
 /// **`gb_said` says zero** (R-454): "0 GB", never nothing.
