@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798364690416,
+  "lastUpdate": 1798367715725,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89166,6 +89166,48 @@ window.BENCHMARK_DATA = {
             "value": 100.821227,
             "unit": "ms",
             "extra": "median of 5 runs: 99.850, 100.700, 100.821, 101.408, 102.702 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2461784f6b5f30db03e3bc189d262574166b4f4a",
+          "message": "A waiting task hibernates between fix rounds, and a tell wakes it (#10641) (#10738)\n\n* Tests: a waiting task hibernates between fix rounds, and a tell wakes it (#10641)\n\nRed: the names the tests call are declared with no behaviour, so each fails on its own assertion.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT7Q21SHDG327BMWTVXRVG9\nPurlis-Persona: steward\n\n* A waiting task hibernates between fix rounds, and a tell wakes it (#10641)\n\nA task waiting on its request is hibernated at rest by the by-hand act, and waits awake for a\npassing reason. Each later report is kept on its open record, delivered, and ends nothing; it\nsettles the fix the task was told, so it is not asked for again. A program that ended, or that the\nperson stopped, leaves the task waiting, and the chat that asked is told a tell starts it again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT7Q21SHDG327BMWTVXRVG9\nPurlis-Persona: steward\n\n* Tests: a stopped waiting task is told to the window, and what its stop, close and report keep (#10641)\n\nThe names they call are declared and do nothing yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* A stopped waiting task stays stopping until it sleeps, and the window hears it still waits (#10641)\n\nIts asking chat hears which tasks below it ended with it, and is not told to\nstart a task that is being closed. A waiting task's report keeps the question\nit has open and the answers on their way to it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* The generated TypeScript matches its generator (#10641)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* A fix told to a waiting task mid-turn still owes its report after another one (#10641)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10641)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* Remove the guard oracle marker: the whole list ran clean (#10641)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* Test: a program end heard before a waiting task's stop lets go is its hibernation (#10641)\n\nAnd the tab a stopped waiting task keeps, and nothing told to the task above\none closed with it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n* A stopped waiting task's program end is its hibernation until its stop lets go (#10641)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MATJX1KMSS3MQKDMFFR3PEMR\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T08:49:01Z",
+          "tree_id": "fb836e90c50f31870746003df63e25ac8f94d801",
+          "url": "https://github.com/purlis/purlis/commit/2461784f6b5f30db03e3bc189d262574166b4f4a"
+        },
+        "date": 1798367699658,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.3601245,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.334, 0.348, 0.360, 0.361, 0.386 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.608746500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.235, 16.267, 16.609, 16.674, 16.765 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5058195,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.802, 101.495, 101.506, 101.873, 102.229 ms"
           }
         ]
       }
