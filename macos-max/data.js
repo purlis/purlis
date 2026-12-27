@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798349003533,
+  "lastUpdate": 1798351385987,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -53786,6 +53786,126 @@ window.BENCHMARK_DATA = {
             "value": 123.5,
             "unit": "ms",
             "extra": "median of 10 switches: 138, 122, 122, 112, 121, 126, 128, 122, 153, 125 ms; worst 153 ms; commit 36ad00ee7cdfd179d4feff1eb5dc1e36934d8722, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "938276a48b90f81c100de46e5a08868acfaa498b",
+          "message": "Guards find a built program behind quotes, continuations and later compound commands (#10548) (#10567)\n\n* Tests: a program the shell builds, where the program-position reader misses it (#10548)\n\nRed on main: rows for each class of #10548, in the texts whose lines cannot be placed.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guards find a built program behind quotes, continuations and later compound commands (#10548)\n\nWhere a text's lines can't be placed, the reader of where a program stands now reads the text as a\nshell quotes it too: from the start of each line, and on over a line's end where a quote, a\nsubstitution or a continuation goes on. A command starts at each word that opens or closes a\ncompound command, time is a prefix with options of its own, and zsh's bare glob parens build a\nword. The reading at every blank stays, and a program built in either counts, so nothing main\nrefuses is let through.\n\nThe release floor asks for a built word with the continuations taken out too, and refuses,\nunattended, such a text that hands a shell a script from a pipe, a file or another program, as it\ndoes in a text that lexes. The test of that class now compares with the same script written plainly.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* The recorded floor answer moves on one generated row: a script piped to a shell is refused (#10548)\n\nGenerated row 1428 pipes a program's output to bash in a text whose lines can't be placed. The\nrelease floor now refuses that unattended, as it does in a text that lexes, so rfr moves from null\nto the refusal. No other key or row moved, and no verdict loosened.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* A word that spells a line end before what the shell builds names no program (#10548)\n\nRead from inside a heredoc's body, an unpaired quote pairs with one of a later command, and the\nlines between them become the start of one long word with that command's glob at its end. The new\nreading took it for a built program, so the project-root guard refused a find an attended person may\nrun, which main lets through. Whatever such a word becomes starts with a name that holds a line end,\nand git is not called that. It still counts in a text handed to a shell, and main's own reading is\nkept beside this one, so nothing main refuses is let through.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker for a review round (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Tests: a find behind coproc, a line a comment's backslash seems to join, and a script on a shell's input (#10548)\n\nThe first two are red until the fix that follows. The last already holds.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guards read a coproc's word as a name and as a program, and every line as a command's start (#10548)\n\nThe review of the fix found a refusal main gives and it did not. bash reads the word between coproc\nand a compound command as a name; zsh has no names there and runs it. The reader now follows both,\nand reads a time both ways too, at the command's start and past each prefix, where a fuzz of whole\nwords found four more spellings only main refused.\n\nEvery line is read as the start of a command, also where a continuation seems to join it to the\nline before. Readings whose command already has a plain program read on alike, so one of them is\nfollowed, and a long command over many lines stays let through. Nothing rescans a word at each of\nits characters, so a long run of redirections is read in linear time.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker for a second review round (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Tests: the linear-time test reads texts whose first word grows too (#10548)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* The reader decides whether a command's first word is a plain program once (#10548)\n\nIt asked again at every line's end, so a long first word continued over many short\nlines cost the square of the text. The answer is now kept when the word ends. The\nword never changes after that, so no verdict moves.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Guard oracle marker: run the whole list on this change (#10548)\n\nThe next commit removes it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n* Remove the guard oracle marker (#10548)\n\nIts run was clean on dd1d1a875f: 680 runs at 4 seeds, no failed verdict.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAS28ZAG6GGTXXHW1N76YV24\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T03:18:57Z",
+          "tree_id": "da20d3065901042157be0f8c3bc888c72af8844f",
+          "url": "https://github.com/purlis/purlis/commit/938276a48b90f81c100de46e5a08868acfaa498b"
+        },
+        "date": 1798351359425,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 46, 40, 44, 36, 42, 43, 39, 42, 39, 50 ms; worst 50 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 45,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 43, 45, 45, 45, 43, 43, 45, 45 ms; worst 54 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 51, 48, 49, 66, 51, 45, 51, 67, 51 ms; worst 67 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 50.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 52, 50, 50, 56, 46, 51, 51, 54 ms; worst 56 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 41,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 44, 41, 41, 37, 41, 40, 41, 43 ms; worst 47 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 310, 306, 310, 308, 325, 309, 308, 308, 332, 321 ms; worst 332 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 49, 38, 49, 37, 45, 36, 50, 41, 47 ms; worst 50 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 129,
+            "unit": "ms",
+            "extra": "median of 10 switches: 131, 124, 132, 128, 127, 130, 142, 122, 121, 137 ms; worst 142 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 39, 43, 43, 38, 38, 42, 41, 43, 40 ms; worst 45 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 39,
+            "unit": "ms",
+            "extra": "median of 10 switches: 37, 40, 41, 39, 40, 39, 37, 35, 37, 42 ms; worst 42 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 43, 42, 43, 41, 43, 41, 44, 40, 43 ms; worst 47 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 57, 42, 39, 43, 40, 42, 39, 42, 44, 41 ms; worst 57 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 38, 46, 43, 42, 43, 45, 41, 52, 42 ms; worst 52 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 263, 266, 254, 264, 262, 272, 257, 285, 264 ms; worst 285 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 44.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 68, 52, 45, 50, 48, 42, 43, 42, 44, 44 ms; worst 68 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 137, 131, 139, 135, 122, 120, 125, 125, 132, 122 ms; worst 139 ms; commit 938276a48b90f81c100de46e5a08868acfaa498b, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
