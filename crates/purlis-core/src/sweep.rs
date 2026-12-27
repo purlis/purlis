@@ -2324,9 +2324,12 @@ impl Limits {
         let rule = &self.disk;
         let part = |of: u64| size.checked_div(of).unwrap_or(size);
         DiskLimits {
-            low: rule.low_most.max(part(rule.low_least_part)),
-            floor: rule.floor_most,
-            step: rule.step_most,
+            low: rule
+                .low_most
+                .min(part(rule.low_part))
+                .max(part(rule.low_least_part)),
+            floor: rule.floor_most.min(part(rule.floor_part)),
+            step: rule.step_most.min(part(rule.step_part)),
         }
     }
 }
