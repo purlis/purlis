@@ -650,12 +650,7 @@ pub fn widen(own: &mut Own, widened: &super::Widened) -> Result<(), &'static str
         // and no other run's.
         if let Some(root) = &widened.forge_root {
             for name in super::kernel_names_itself(root) {
-                let regex: String = name
-                    .display()
-                    .to_string()
-                    .chars()
-                    .map(regex_escaped)
-                    .collect();
+                let regex = escaped(&name.display().to_string());
                 own.after.push(format!(
                     "(deny network-outbound (remote unix-socket (path-regex #\"^{regex}/\")))"
                 ));
