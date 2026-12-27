@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798351093781,
+  "lastUpdate": 1798354180853,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -88956,6 +88956,48 @@ window.BENCHMARK_DATA = {
             "value": 102.12969100000001,
             "unit": "ms",
             "extra": "median of 5 runs: 101.737, 101.859, 102.130, 102.302, 102.410 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2277c16b46225ecd1654d883666d87003f631cd6",
+          "message": "Time typing: a probe that says where a key's way to the screen goes, off once the window closes (#10700)\n\n* Time typing: a probe that says where a key's way to the screen goes\n\nOff until Settings › You › Diagnostics turns it on. Each key typed in a\nchat is stamped at the terminal, at the first output after it, once that\nis parsed and at the next frame; the core times the command, the chat's\nlane and the host's answer in a `key` span. When a key takes 100 ms or\nlonger, one `typing` line in slow.jsonl gives each step's median and p99\nand what the window's thread did while the slowest key waited. Times and\ncounts only, never what was typed.\n\nA wait for the task ledger on the main thread is now named in the slow\nlog too, as other locks' waits are.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASKH5ZM3W0YXTSY1Y857BJ0\nPurlis-Persona: steward\n\n* Time typing: count its palette row, and time the pane whichever frame writes the echo\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASKH5ZM3W0YXTSY1Y857BJ0\nPurlis-Persona: steward\n\n* Diagnostics: the pictures with its Time typing row, as the stories run drew them\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASKH5ZM3W0YXTSY1Y857BJ0\nPurlis-Persona: steward\n\n* Tests, red against stubs: Time typing goes off as the window closes, and costs nothing while off\n\nThe core knows which windows time typing (time_typing), but nothing turns it off as a window is\nclosed, a key's span is opened whatever the switch says, and a typing line still has the tab's name.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT0QR0BB9WXZM9BMRVQF7B4\nPurlis-Persona: steward\n\n* Time typing goes off as the window is closed or purlis quits, costs nothing while off, and names no tab\n\nClosing the main window, and a quit that keeps purlis in the background, only hide it, so the switch\nits page held stayed on. The core now holds which windows time typing, turns it off as it puts a\nwindow away and tells the window. A key opens a span, and reads a clock, only while one is on. The\nwindow empties one tally at each frame instead of making another. A typing line no longer has the\ntab in front, whose name says which chat.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT0QR0BB9WXZM9BMRVQF7B4\nPurlis-Persona: steward\n\n* Broken on purpose: a closed window is never forgotten, and the main one starts out timing\n\nOnly to see the two tests that hold those fail. The next commit takes this back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAT0QR0BB9WXZM9BMRVQF7B4\nPurlis-Persona: steward\n\n* The deliberate break is undone, and the Diagnostics pictures show the new help text\n\nThe run on 79a2af5067 showed both tests failing at their own assertions. The pictures are the ones that run drew.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAT0QR0BB9WXZM9BMRVQF7B4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T05:55:42Z",
+          "tree_id": "1d4e7d86b20a7162979cb52fbc7bd267e2460918",
+          "url": "https://github.com/purlis/purlis/commit/2277c16b46225ecd1654d883666d87003f631cd6"
+        },
+        "date": 1798354160897,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.35864050000000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.321, 0.341, 0.359, 0.363, 0.376 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.354653499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.214, 16.217, 16.355, 16.409, 16.420 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.805215,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.588, 100.977, 101.805, 101.897, 102.482 ms"
           }
         ]
       }
