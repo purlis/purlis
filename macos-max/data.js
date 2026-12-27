@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798357563602,
+  "lastUpdate": 1798363318009,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "budget run (macos-max, evidence)": [
@@ -54146,6 +54146,126 @@ window.BENCHMARK_DATA = {
             "value": 125,
             "unit": "ms",
             "extra": "median of 10 switches: 124, 124, 120, 138, 132, 117, 125, 125, 125, 126 ms; worst 138 ms; commit 02d40979f8df46fa3b36e6f34b3791d1ef41f502, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8a2aa54129e2f83abf92e958daa20b36c131046a",
+          "message": "A resumed or reopened chat is in the lineage of the chat it came from (#10640) (#10694)\n\n* Tests: a resumed or reopened chat is in its source's lineage (red, #10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* A resumed or reopened chat is in the lineage of the chat it came from (#10640)\n\nThe app writes the source's lineage root into the new chat's identity at the press, from its\nown records, or writes that it is unknown. A chat resumed or reopened that carries none has no\nroot, and never its own id. A task from before roots were kept has the root of the chat that\nasked for it, found over the dispatch records, and none where a hop does not read.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: a reopened task whose asking chat is in doubt has no root (#10640)\n\nThe first form of this test closed the asking chat, which clears the task's row, so its Reopen\nwas refused and the test failed in its setup. The doubt is now a dispatch record that names the\ntask and does not read, which a row still drawn can meet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop the unread-record check to show its test red (restored next, #10640)\n\nNot to land: the next commit puts the check back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Put the unread-record check back, and correct two tests (#10640)\n\nThe check is as it was before the probe. Two tests failed in their own setup: closed chats kept\nunder one number replace each other, and a relaunched chat may not send again the brief of a\ntask it still has at work. The core test of a hop that does not read now has a case only this\ncheck answers.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: a root naming a chat purlis has no record of is no root (red, #10640)\n\nFrom the review of #10694: a copied project's closed chats, a root whose chat is gone, and a\nclosed card's Reopen. Also tests for the checks nothing pinned: a session record that names\nanother chat than the app does, an unsound dispatch record, an asker with no id, a root that was\nitself dispatched, and that a root changes nothing of who is above whom.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop four root checks to show their tests red (restored next, #10640)\n\nNot to land: the next commit puts them back.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* A root naming a chat purlis has no record of is no root (#10640)\n\nA copied project gives its open chats new ids and keeps the old ones in its closed chats'\nrecords, and a closed chat's record goes after a month. Either way nothing says the chat a root\nnames was one, so Resume and both Reopens now carry an unknown root there.\n\nThe four checks the last commit dropped are back as they were.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Tests: rewrite the asker's name and id where the record keeps them (#10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Probe: drop two asker checks to show their tests red (restored next, #10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n* Put the two asker checks back (#10640)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MASXD0VWXDY1K3TFG08DGDAS\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T07:22:04Z",
+          "tree_id": "639c8e6e48578dd4d35ea82d997c12c05c49b887",
+          "url": "https://github.com/purlis/purlis/commit/8a2aa54129e2f83abf92e958daa20b36c131046a"
+        },
+        "date": 1798363296766,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "L2 tab switch to a light tab (dom)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 47, 39, 42, 42, 41, 38, 42, 42, 40, 42 ms; worst 47 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (dom)",
+            "value": 44,
+            "unit": "ms",
+            "extra": "median of 10 switches: 54, 46, 44, 46, 42, 42, 44, 44, 42, 43 ms; worst 54 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (dom)",
+            "value": 51,
+            "unit": "ms",
+            "extra": "median of 10 switches: 51, 50, 47, 53, 66, 52, 46, 51, 52, 50 ms; worst 66 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (dom)",
+            "value": 48.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 40, 48, 51, 49, 48, 58, 45, 51, 50, 46 ms; worst 58 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (dom)",
+            "value": 43,
+            "unit": "ms",
+            "extra": "median of 10 switches: 49, 37, 41, 41, 43, 35, 46, 43, 43, 47 ms; worst 49 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (dom)",
+            "value": 309,
+            "unit": "ms",
+            "extra": "median of 10 switches: 312, 308, 312, 307, 324, 310, 307, 308, 305, 335 ms; worst 335 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (dom)",
+            "value": 45.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 50, 45, 41, 46, 48, 43, 43, 52, 41, 46 ms; worst 52 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (dom)",
+            "value": 130.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 112, 135, 155, 134, 111, 113, 131, 130, 131 ms; worst 155 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a light tab (webgl)",
+            "value": 41.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 40, 42, 42, 40, 38, 44, 41, 42, 41 ms; worst 45 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab with 5000 lines of history (webgl)",
+            "value": 38.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 39, 39, 35, 39, 40, 38, 38, 38, 38, 39 ms; worst 40 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a light pane (webgl)",
+            "value": 43.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 45, 42, 43, 44, 42, 44, 43, 44, 43, 44 ms; worst 45 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 pane switch to a pane with 5000 lines of history (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 58, 38, 41, 43, 36, 43, 40, 43, 39, 43 ms; worst 58 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an empty tab (webgl)",
+            "value": 42.5,
+            "unit": "ms",
+            "extra": "median of 10 switches: 44, 39, 53, 40, 44, 43, 38, 42, 48, 40 ms; worst 53 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a tab of three panes, one with 5000 lines of history (webgl)",
+            "value": 264,
+            "unit": "ms",
+            "extra": "median of 10 switches: 265, 266, 258, 263, 258, 259, 268, 263, 286, 286 ms; worst 286 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to a view tab (webgl)",
+            "value": 42,
+            "unit": "ms",
+            "extra": "median of 10 switches: 41, 45, 39, 67, 42, 40, 37, 53, 65, 42 ms; worst 67 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
+          },
+          {
+            "name": "L2 tab switch to an artifact's tab (webgl)",
+            "value": 128,
+            "unit": "ms",
+            "extra": "median of 10 switches: 130, 128, 130, 129, 128, 125, 128, 122, 125, 127 ms; worst 130 ms; commit 8a2aa54129e2f83abf92e958daa20b36c131046a, MacBookPro18,4, macOS 27.2.1, screen 3024x1964 HiDPI"
           }
         ]
       }
