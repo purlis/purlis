@@ -4221,6 +4221,41 @@ fn a_save_in_a_conflicted_merge_is_refused_and_commits_no_markers() {
     assert!(!committed.contains("<<<<<<<"), "{committed}");
 }
 
+/// The index of a merge stopped part-way is the person's: a file they staged there that holds a
+/// secret stays staged, and nothing is committed or pushed.
+#[test]
+fn a_save_in_a_stopped_merge_leaves_what_the_person_staged_and_commits_nothing() {
+    let fixture = Fixture::plane();
+    fixture.diverged();
+    let _ = crate::testgit::run(&fixture.root, &["merge", "side"]);
+    assert!(fixture.root.join(".git/MERGE_HEAD").exists());
+    let secret = ["pass", "word: hunter", "2is\n"].concat();
+    std::fs::write(fixture.root.join("mine.md"), &secret).unwrap();
+    run(&fixture.root, &["add", "mine.md"]);
+    let index = ask(&fixture.root, &["ls-files", "--stage"]);
+    let refs = ask(
+        &fixture.root,
+        &["for-each-ref", "refs/heads", "refs/remotes"],
+    );
+
+    let said = fixture.refused("git merge --abort");
+
+    assert!(index.contains("mine.md"), "{index}");
+    assert_eq!(
+        ask(&fixture.root, &["ls-files", "--stage"]),
+        index,
+        "{said}"
+    );
+    assert_eq!(
+        ask(
+            &fixture.root,
+            &["for-each-ref", "refs/heads", "refs/remotes"]
+        ),
+        refs,
+        "{said}"
+    );
+}
+
 #[test]
 fn a_save_while_a_rebase_is_stopped_part_way_is_refused() {
     let fixture = Fixture::plane();

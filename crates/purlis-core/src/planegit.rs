@@ -4341,8 +4341,11 @@ fn commit_push(
 }
 
 /// Takes what is staged and flagged out of the index and the object store, for a save about to
-/// refuse for another reason: no refusal leaves it there. What git has stopped part-way through is
-/// refused before this is reached, and its index is left to the person.
+/// refuse for another reason, so that no refusal after the save began to look leaves it there.
+///
+/// A save refused before it looks at any file (git stopped part-way through a merge, a project
+/// purlis may not write) leaves the index as the person has it: nothing is committed or sent, and
+/// what is staged there is theirs to finish.
 fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink) {
     let staged = staged_names(root);
     let flagged = guarded(root, &staged, &std::collections::HashSet::new(), pressed).0;

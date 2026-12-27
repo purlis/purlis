@@ -1098,17 +1098,15 @@ fn is_a_colour(value: &str) -> bool {
     name.strip_prefix("--").is_some_and(reads_as_words)
 }
 
-/// The words that stand for a value nobody wrote (#3221).
-const PLACEHOLDERS: [&str; 4] = ["unverified", "redacted", "changeme", "example"];
+/// The marks a writer leaves where a value is not written (#3221), in capitals only. Any other
+/// word (`changeme`, `example`) may be a weak password, so it is not one of them.
+const PLACEHOLDERS: [&str; 2] = ["UNVERIFIED", "REDACTED"];
 
-/// Whether `value`, with nothing round it, stands for a value: a word of [`PLACEHOLDERS`];
-/// `<…>` with words inside; a mask of three or more `*`, `•`, `.` or `…`; or a variable in
-/// capitals (`$NAME`, `${NAME}`).
+/// Whether `value`, with nothing round it, is a form no real value has: a mark of
+/// [`PLACEHOLDERS`]; `<…>` with words inside; a mask of three or more of one of `*`, `•`, `.`,
+/// `…` or `x`; or a variable in capitals (`$NAME`, `${NAME}`).
 fn is_a_placeholder(value: &str) -> bool {
-    if PLACEHOLDERS
-        .iter()
-        .any(|word| value.eq_ignore_ascii_case(word))
-    {
+    if PLACEHOLDERS.contains(&value) {
         return true;
     }
     if let Some(inner) = value.strip_prefix('<').and_then(|v| v.strip_suffix('>')) {
@@ -1119,7 +1117,7 @@ fn is_a_placeholder(value: &str) -> bool {
                 .all(|word| word == "…" || reads_as_a_word(word));
     }
     if let Some(first) = value.chars().next()
-        && matches!(first, '*' | '•' | '.' | '…')
+        && matches!(first, '*' | '•' | '.' | '…' | 'x' | 'X')
         && value.chars().all(|c| c == first)
         && value.chars().count() >= 3
     {
@@ -1190,7 +1188,8 @@ const CLOSING: [char; 8] = [',', '.', ';', ':', ')', '}', '"', '\''];
 /// **What stands beside it on its line must not read as a value** ([`looks_like_a_value`]),
 /// nor may anything be written straight after it but closing marks; after a `password`'s
 /// placeholder no word may follow at all. The line is read on from its end, so it excuses no
-/// assignment after it.
+/// assignment after it. Nor may a key that only says it holds a value, written next, hold one
+/// that could be this key's ([`a_value_key_carries_one`]).
 fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Option<usize> {
     let value = head_of(&text[at..], BESIDE_MAX);
     let value = &value[..value.find('\n').unwrap_or(value.len())];
@@ -1228,6 +1227,9 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
             .len()
     };
     let after = &value[end..];
+    if a_value_key_carries_one(after, passes) {
+        return None;
+    }
     let closed = after.trim_start_matches(|c: char| CLOSING.contains(&c) || matches!(c, ']' | '`'));
     let marked = closed.len() < after.len();
     // A quoted value ends at its quote: a minified line goes straight on after a comma.
@@ -1246,6 +1248,54 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
         });
     let worded = !lenient && !marked && next.starts_with(char::is_alphanumeric);
     (spaced && !joined && !worded && !any_reads_as_a_value(next)).then_some(end)
+}
+
+/// A key that says only that it holds a value, next on the line: its name, in quotes or not, and
+/// its separator.
+fn value_key() -> &'static Regex {
+    static ONCE: OnceLock<Regex> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        Regex::new(&format!(
+            "(?i)\\A(?:{BLANK}|[,;])*[\"'`]?(?:value|val|data|content|text)[\"'`]?{BLANK}*[:=]{BLANK}*"
+        ))
+        .expect("a pattern this module wrote")
+    })
+}
+
+/// Whether the next key in `after`, what follows a value that is no credential, only says that it
+/// holds a value ([`value_key`]) and holds one that could be the first key's:
+/// `token: "none", value: "…"`. Each such key in a row is asked. What `passes` after the first
+/// key passes here, and so do a value under six characters, a name, code, a reference and prose.
+fn a_value_key_carries_one(after: &str, passes: impl Fn(&str) -> bool) -> bool {
+    let mut rest = after;
+    while let Some(key) = value_key().find(rest) {
+        let value = &rest[key.end()..];
+        let quoted = value.starts_with(['"', '\'']);
+        let (one, end) = if quoted {
+            // One that does not close within what is read is asked as far as it is read.
+            quoted_end(value, 0).map_or((&value[1..], value.len()), |end| (&value[1..end - 1], end))
+        } else {
+            let end = value
+                .find(|c: char| {
+                    crate::memstore::is_python_space(c) || matches!(c, ',' | ';' | ')' | ']' | '}')
+                })
+                .unwrap_or(value.len());
+            (&value[..end], end)
+        };
+        let prose = one.contains(crate::memstore::is_python_space);
+        let harmless = one.chars().count() < 6
+            || passes(one)
+            || variable_name_len(one).is_some()
+            || (!quoted && code_expression_len(one).is_some())
+            || names_where_a_credential_lives(one);
+        // Code goes unquoted in more shapes than are read as code, so there only a value that
+        // reads as one counts.
+        if !harmless && (any_reads_as_a_value(one) || (quoted && !prose)) {
+            return true;
+        }
+        rest = &value[end..];
+    }
+    false
 }
 
 /// Whether `value`, at `at`, is the backtick that closes a code span the keyword at `key` is in,
@@ -4544,6 +4594,41 @@ mod narrowed_tests {
     }
 
     #[test]
+    fn a_value_under_a_key_that_only_says_value_is_the_key_befores() {
+        let random = ["x9f2", "k1m7Qz"].concat();
+        let letters = "qzxkvjwpqzxkvjwp";
+        for next in ["value", "val", "data", "content", "text", "Value"] {
+            for text in [
+                format!("token: \"none\", {next}: \"{random}\""),
+                format!("{{token:\"none\",{next}:\"{letters}\"}}"),
+                // In quotes, what is spelled like code is a value.
+                format!("{{token:\"none\",{next}:\"theme.x9f2k1\"}}"),
+                format!("token: 'none', '{next}': '{random}'"),
+                format!("token = \"none\"; {next} = \"{random}\""),
+                format!("secret: primary, {next}: {random}"),
+                format!("password: \"********\", {next}: \"letmein\""),
+                // Behind another such key that holds nothing.
+                format!("token: \"none\", {next}: \"primary\", data: \"{random}\""),
+            ] {
+                assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+            }
+            for text in [
+                format!("{{token:\"comment\",{next}:\"primary\"}}"),
+                format!("{{token:\"comment\",{next}:\"#ff00aa\",x:1}}"),
+                format!("{{token:\"comment\",{next}:\"42\"}},{{x:1}}"),
+                format!("{{token:\"comment\",{next}:42,b:1234567}}"),
+                format!("{{token:\"comment\",{next}:\"the colour of a comment\"}}"),
+                format!("{{token:\"comment\",{next}:theme.colors.comment}}"),
+                format!("password: \"********\", {next}: \"********\""),
+            ] {
+                clean(&text);
+            }
+        }
+        // Another key's value is not the first one's.
+        clean(&format!("{{token:\"none\",id:\"{random}\"}}"));
+    }
+
+    #[test]
     fn a_word_after_a_password_or_an_api_key_is_still_a_credential() {
         for key in ["password", "passwd", "api_key", "apikey"] {
             for value in [
@@ -4552,6 +4637,14 @@ mod narrowed_tests {
                 "\"turquoise\"",
                 "blue-500",
                 "#ff00aa",
+                // Words people leave in place of a password, and use as one.
+                "changeme",
+                "\"changeme\"",
+                "**changeme**",
+                "example",
+                "[example]",
+                "redacted",
+                "Unverified",
             ] {
                 let text = format!("{key}: {value}");
                 assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
@@ -4569,11 +4662,12 @@ mod narrowed_tests {
                 "**UNVERIFIED**",
                 "REDACTED",
                 "[REDACTED]",
-                "changeme",
-                "\"changeme\"",
-                "example",
                 "<your password>",
                 "<password>",
+                "xxxxxxxx",
+                "\"XXXXXXXX\"",
+                "{{ password }}",
+                "\"{{ password }}\"",
                 "********",
                 "\"********\"",
                 "……………………",
@@ -4594,8 +4688,10 @@ mod narrowed_tests {
             "`hunter2is`",
             "<hunter2is>",
             "***hunter2is",
+            "REDACTED hunter2is",
             "example hunter2is",
             "changeme2026",
+            "xxxxhunter2is",
             "example-x9f2k1",
             "$ecret2is",
             "$UMMER2024",
@@ -4606,7 +4702,7 @@ mod narrowed_tests {
                 assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
             }
         }
-        assert_eq!(secret_kind("password: example letmein"), ASSIGNMENT);
+        assert_eq!(secret_kind("password: REDACTED letmein"), ASSIGNMENT);
         assert_eq!(secret_kind("`token:`x9f2k1m7"), ASSIGNMENT);
         assert_eq!(secret_kind("`token:`/x9f2k1m7"), ASSIGNMENT);
     }
@@ -4615,7 +4711,7 @@ mod narrowed_tests {
     fn what_a_save_lets_through_is_still_hidden_where_a_text_is_only_hidden() {
         for text in [
             "token: primary".to_owned(),
-            "password: changeme".to_owned(),
+            "password: xxxxxxxx".to_owned(),
             "Default VNC password: **UNVERIFIED**.".to_owned(),
             ["sk", "-11-org-skill-trust-is-asked-once"].concat(),
             format!("looks for `{}` in a file", header()),
@@ -4631,6 +4727,8 @@ mod narrowed_tests {
         crate::lineartime::reads_in_linear_time(1 << 11, |n| {
             for text in [
                 "{token:\"comment\",x:1},".repeat(n),
+                format!("token:\"comment\"{}", ",value:\"primary\"".repeat(n)),
+                "token:\"comment\",value:\"primary\",".repeat(n),
                 "token: rotated weekly ".repeat(n),
                 "password: **REDACTED**, ".repeat(n),
                 ["sk", "-11-org-skill-trust-is-asked "].concat().repeat(n),
