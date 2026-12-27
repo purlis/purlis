@@ -3938,8 +3938,8 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
 - **Tier:** Plane — committed, in a plane. In any other repository it is committed to that
   repository and reviewed like its code, and that repository as a whole stays tier None.
 - **Written by:** the operator, by hand, in a commit made outside a chat, or by purlis when the
-  person marks one value in one file *Not a secret* (ADR 0141,
-  `purlis_core::planegit::heldacts`; no window offers it yet): that adds a
+  person marks one value in one file *Not a secret* in the Saving view (ADR 0141,
+  `purlis_core::planegit::heldacts`): that adds a
   `fingerprint` entry with that file as its `paths` and `marked not a secret in purlis` as its
   `reason`, and the person can have that entry taken out again. Each is a commit of the committed file
   with that one entry added or removed, never of the working copy, and is the person's own act.
@@ -6882,7 +6882,8 @@ always does. Two differences show (#1413):
 ### `<git dir>/purlis-resolve.json`
 
 - **Format:** JSON object: `target` (the branch the plane saves into), `ours` and `theirs` (the
-  commits merged: the plane's HEAD when Resolve was pressed, and the remote's target), `tree`
+  commits merged: the plane's HEAD when Resolve was pressed, and the remote's target, or the
+  settled merge where a save made meanwhile changed what was settled), `tree`
   (the tree the [resolve folder](#resolve--a-saves-resolve-folder) was cut with, conflict
   markers included), `conflicted` (every path left in conflict, sorted), `by_hand` (those git
   could not mark), `keys` (for a settings file, `charter.toml`, whose keys both sides changed
@@ -9997,7 +9998,9 @@ rewritten.
   root meanwhile; `reset --keep` refuses rather than overwrite a file one changed, and says
   which. When a fetch finds the remote has moved, purlis makes the folder again in place while
   nothing in it was edited; with an edit in it the folder is kept as it is, and Continue commits
-  that work before it brings the newer commits in (ADR 0141, #10581).
+  that work before it brings the newer commits in (ADR 0141, #10581). Where a save made at the
+  root meanwhile changes the lines that were settled, Continue makes the folder again from that
+  save and the settled merge (ADR 0051, noted 2026-12-28).
 - **Tier:** Clone state, transient — exists only while a resolve is open; deleted by hand ⇒
   that resolve is gone (the next Resolve cuts a new one), and nothing at the plane root
   changes. A save never stages it.

@@ -52,7 +52,8 @@ export function SaveConflict({
 }) {
   const { running, said, empty, files: stoppedIn } = useResolvePress(plane);
   const busy = running !== undefined;
-  /** The person's choice for each settings key in conflict, by `file` and key. */
+  /** The person's choice for each settings key in conflict, by its file, its key and the two
+   *  values it was made between: a folder made again with another value asks again. */
   const [picks, setPicks] = useState<Record<string, "ours" | "theirs">>({});
 
   const step = (which: "start" | "continue" | "skip" | "abort") => {
@@ -189,7 +190,7 @@ export function SaveConflict({
           openForADay(open.since, clockNow()) &&
           `Open since ${whenSaid(open.since, new Date(clockNow()))}. `}
         {waitsOn.length > 0 ? (
-          <Stopped held={waitsOn} />
+          <Stopped held={waitsOn} step={empty ? "Skip" : "Continue"} />
         ) : behind > 0 ? (
           `The resolve folder is out of date: ${saving.branch} has ${behind === 1 ? "1 commit" : `${behind} commits`} it does not hold. Your edits in it are kept. Continue commits them, then brings the newer commits in. If those change the same lines, a new resolve opens.`
         ) : (
@@ -199,10 +200,10 @@ export function SaveConflict({
           behind === 0 &&
           open?.remade != null &&
           ` Made again ${remadeSaid(open.remade)} from ${saving.branch}'s latest commits, since nothing in it was edited.`}
-        {/* What Resolve itself answers is this Notice, so it is not said twice; nor is a
-            Continue stopped by a held file, which it says above. */}
+        {/* What Resolve itself answers is this Notice, so it is not said twice; nor is a step
+            stopped by a held file, which it says above for as long as the file is held. */}
         {!(said?.step === "start" && said.outcome === "stopped") &&
-          !(said?.outcome === "refused" && waitsOn.length > 0) &&
+          said?.outcome !== "waits" &&
           outcome}
       </Notice>
     );
@@ -297,17 +298,18 @@ function Ready({
   );
 }
 
-/** Continue was pressed while a file the save holds back is in its way (ruling 18, #10573). */
-function Stopped({ held }: { held: readonly string[] }) {
+/** Continue or Skip was pressed while a file the save holds back is in its way (ruling 18,
+ *  #10573). */
+function Stopped({ held, step }: { held: readonly string[]; step: "Continue" | "Skip" }) {
   const one = held.length === 1;
   return (
-    <>{`Continue stopped, and nothing moved: ${held.join(", ")} ${one ? "is" : "are"} held back, and the result changes ${one ? "it" : "them"} too. Settle ${one ? "that file" : "those files"} first, then press Continue. The resolve folder and your edits are kept.`}</>
+    <>{`${step} stopped, and nothing moved: ${held.join(", ")} ${one ? "is" : "are"} held back, and the result changes ${one ? "it" : "them"} too. Settle ${one ? "that file" : "those files"} first, then press ${step}. The resolve folder and your edits are kept.`}</>
   );
 }
 
-/** Which settings key a choice is for, as one string. */
+/** Which settings key a choice is for, and between which values, as one string. */
 function keyId(one: SaveKey): string {
-  return `${one.file}\u0000${one.key}`;
+  return JSON.stringify([one.file, one.key, one.ours, one.theirs]);
 }
 
 /** A value as the choice says it: the TOML, or that the side removed the key. */

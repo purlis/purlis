@@ -10,4 +10,5 @@
 
 - **Continue no longer loses what you settled when the remote has moved.** purlis commits your
   resolution first, then brings the newer commits in with a merge. If those change the same lines,
-  a new resolve opens with your resolution in it (#10581).
+  a new resolve opens with your resolution in it. The same goes for a save made here while you
+  were settling: it no longer asks you to abort and start again (#10581).

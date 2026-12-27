@@ -174,6 +174,58 @@ describe("a file the save holds back", () => {
     expect(screen.getByRole("button", { name: "Not a secret…: line 31" })).toBeVisible();
   });
 
+  it("forgets what was settled in a file once it is saved, for the next time it is held", async () => {
+    const asked = core({ outcome: "more" });
+    const { again } = draw([
+      NOTE,
+      file("docs/setup.md", [
+        { ...GUESS, line: 8 },
+        { ...KEY, line: 31 },
+      ]),
+    ]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret: line 8" }));
+    await waitFor(() => expect(marks(asked)).toHaveLength(1));
+    again([NOTE, file("docs/setup.md", [{ ...KEY, line: 31 }])]);
+    expect(await screen.findByText("Line 8: marked not a secret")).toBeVisible();
+
+    again([NOTE]);
+    again([NOTE, file("docs/setup.md", [{ ...GUESS, line: 40, mark: "mark-40" }])]);
+
+    expect(screen.queryByText("Line 8: marked not a secret")).toBeNull();
+    expect(said("docs/setup.md")).toContain(
+      "docs/setup.md, line 40, may hold a credential (token = ********).",
+    );
+    expect(said("docs/setup.md")).toContain("press Not a secret: everyone with access");
+  });
+
+  it("says a value was marked and not pushed, never that it is saved", async () => {
+    core({ outcome: "unpushed", lines: ["Not pushed: a resolve is open."] });
+    const { onSaid } = draw([NOTE]);
+    await userEvent.click(screen.getByRole("button", { name: "Not a secret" }));
+    await waitFor(() =>
+      expect(onSaid).toHaveBeenCalledWith([
+        "notes/theme.md is committed here with the value marked not a secret, and it is not pushed yet.",
+        "Not pushed: a resolve is open.",
+      ]),
+    );
+  });
+
+  it("says a change to the allowlist is kept by Save, and to read it first", () => {
+    core();
+    draw([file("allowlist.toml", [], { reason: "allowlist" })]);
+    expect(said("allowlist.toml")).toBe(
+      "Held back: allowlist.toml changed. It lists what a save lets through, so only your own press of Save takes a change to it. Read the change before you press Save, or undo it.",
+    );
+  });
+
+  it("says a file that can no longer be read as text was held for a value, and what frees it", () => {
+    core();
+    draw([file("dump.sql", [], { reason: "unreadable" })]);
+    expect(said("dump.sql")).toBe(
+      "Held back: dump.sql held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it.",
+    );
+  });
+
   it("says nothing was marked when the file changed since, before the value it holds now", async () => {
     core({ outcome: "changed" });
     const { onSaid } = draw([NOTE]);

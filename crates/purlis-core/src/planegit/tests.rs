@@ -7880,7 +7880,12 @@ mod marking {
 
         assert!(at_head(&fixture, NAME).contains("notes.md"), "{said}");
         assert!(at_head(&fixture, "notes.md").contains("hunter2is"));
-        assert!(standing(&fixture.root).held.is_empty(), "{said}");
+        let after = standing(&fixture.root);
+        assert!(after.held.is_empty(), "{said}");
+        assert!(
+            after.blocked.is_some(),
+            "nothing was pushed, and the window reads that here: {said}"
+        );
         std::fs::write(folder(&fixture).join("theirs.md"), "both").unwrap();
         assert_eq!(
             resolve_continue(&fixture, &["theirs.md"]),

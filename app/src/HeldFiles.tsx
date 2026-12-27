@@ -75,9 +75,25 @@ export function HeldFiles({
   const [asking, setAsking] = useState<{ path: string; found: SecretFound }>();
   const [sending, setSending] = useState<string>();
 
+  // What was said of a file is said of the time it is held now: one saved and held again, or
+  // holding one value more than before, starts afresh.
+  const [drawnFor, setDrawnFor] = useState(secrets);
+  if (secrets !== drawnFor) {
+    setDrawnFor(secrets);
+    const values = (of: readonly SecretAt[]) =>
+      new Map(of.map((one) => [one.path, one.findings.length]));
+    const before = values(drawnFor);
+    const now = values(secrets);
+    setNote((was) => kept(was, (path) => now.has(path)));
+    setSettled((was) =>
+      kept(was, (path) => (now.get(path) ?? Infinity) <= (before.get(path) ?? Infinity)),
+    );
+    setClean((was) => was.filter((path) => before.has(path) || !now.has(path)));
+  }
+
   const say = (path: string, words: string | undefined) =>
     setNote((was) => {
-      const rest = Object.fromEntries(Object.entries(was).filter(([of]) => of !== path));
+      const rest = kept(was, (of) => of !== path);
       return words === undefined ? rest : { ...rest, [path]: words };
     });
 
@@ -125,6 +141,11 @@ export function HeldFiles({
           `${path} changed after you were shown it, so nothing was marked. Open the file, then choose again.`,
         );
       else if (outcome === "clean") setClean((was) => [...was.filter((one) => one !== path), path]);
+      else if (outcome === "unpushed")
+        onSaid([
+          `${path} is committed here with the value marked not a secret, and it is not pushed yet.`,
+          ...lines,
+        ]);
       else if (outcome === "unsaved") onSaid(lines);
       else say(path, lines.join(" "));
     } catch (err: unknown) {
@@ -267,6 +288,14 @@ export function HeldFiles({
       )}
     </>
   );
+}
+
+/** The entries of `of` whose file `keep` keeps. */
+function kept<T>(
+  of: Readonly<Record<string, T>>,
+  keep: (path: string) => boolean,
+): Record<string, T> {
+  return Object.fromEntries(Object.entries(of).filter(([path]) => keep(path)));
 }
 
 /** A folded file: its path, its line and how long it has been held. */

@@ -20,6 +20,7 @@
 
 use std::path::Path;
 
+use purlis_core::forge::gitcredential;
 use purlis_core::planegit;
 use purlis_core::youreditor::{Checked, Launch};
 
@@ -63,27 +64,16 @@ pub struct SecretFound {
     pub random: bool,
 }
 
-/// A value marked *Not a secret* from this machine, whose entry still stands.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
-#[serde(rename_all = "camelCase")]
-pub struct SecretMarked {
-    /// The file it is in, from the top of the project.
-    pub path: String,
-    /// What names it to *Remove the entry*.
-    pub id: String,
-    /// When it was marked, in seconds since the epoch.
-    pub at: u32,
-}
-
 /// What *Not a secret* or *Remove the entry* came to.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct SecretSettled {
     /// `saved`: the file is saved. `more`: the value is marked, and another still holds the file
     /// back. `changed`: the file holds another value now, and nothing was marked. `clean`: it
-    /// holds none now, and nothing was marked. `removed`: the entry is gone. `unsaved`: it was
-    /// marked or removed, and the save or its push then failed. `refused`: nothing was marked or
-    /// removed. For those two `lines` say why.
+    /// holds none now, and nothing was marked. `removed`: the entry is gone. `unpushed`: it was
+    /// marked or removed and is committed here, and the push did not land. `unsaved`: it was
+    /// marked or removed, and the save then failed. `refused`: nothing was marked or removed.
+    /// For those three `lines` say why.
     pub outcome: String,
     /// What the save said, in order. Never a value.
     pub lines: Vec<String>,
@@ -124,22 +114,14 @@ fn seconds(at: f64) -> u32 {
     at as u32
 }
 
-/// The values marked from this machine, for the window: `None` when there is none.
-pub fn marked(root: &Path) -> Option<Vec<SecretMarked>> {
-    let all = planegit::heldacts::marked_here(root);
-    (!all.is_empty()).then(|| {
-        all.into_iter()
-            .map(|one| SecretMarked {
-                path: one.path,
-                id: one.id,
-                at: u32::try_from(one.at).unwrap_or(u32::MAX),
-            })
-            .collect()
-    })
+/// Whether what is committed here has not reached the remote it goes to: a push that failed, a
+/// conflict, an open resolve. A project whose saves stop at the commit has nothing that waits.
+fn stopped_short(standing: &planegit::Standing) -> bool {
+    standing.blocked.is_some() || standing.push_failed.is_some()
 }
 
 /// [`mark_not_a_secret`], without a runtime.
-pub fn mark(root: &Path, path: &str, mark: &str) -> SecretSettled {
+fn mark(root: &Path, path: &str, mark: &str) -> SecretSettled {
     let has = |held: &[planegit::HeldFile]| {
         held.iter()
             .find(|one| one.path == path)
@@ -156,31 +138,41 @@ pub fn mark(root: &Path, path: &str, mark: &str) -> SecretSettled {
         Some(true) => {}
     }
     let mut lines = Vec::new();
+    // The person's own press, so its push confirms the remote, as Save's does.
     let code = crate::forgeaccounts::window_git(|| {
-        planegit::heldacts::not_a_secret(root, path, mark, &mut |line| lines.push(line.to_string()))
+        gitcredential::confirmed_if(true, || {
+            planegit::heldacts::not_a_secret(root, path, mark, &mut |line| {
+                lines.push(line.to_string());
+            })
+        })
     });
     planegit::touch(root);
+    let after = planegit::standing(root);
     // A save that ends on another value of the file has marked this one all the same.
-    match has(&planegit::standing(root).held) {
+    match has(&after.held) {
         Some(true) => answer("refused", lines),
         Some(false) => answer("more", lines),
-        None if code == 0 => answer("saved", lines),
-        // Marked, and the save or its push then failed: the lines say what did.
-        None => answer("unsaved", lines),
+        None if code != 0 => answer("unsaved", lines),
+        // A push that did not land leaves a save's code at 0: only the standing says so.
+        None if stopped_short(&after) => answer("unpushed", lines),
+        None => answer("saved", lines),
     }
 }
 
 /// [`remove_not_a_secret`], without a runtime.
-pub fn take_back(root: &Path, id: &str) -> SecretSettled {
+fn take_back(root: &Path, id: &str) -> SecretSettled {
     let mut lines = Vec::new();
     let code = crate::forgeaccounts::window_git(|| {
-        planegit::heldacts::take_back(root, id, &mut |line| lines.push(line.to_string()))
+        gitcredential::confirmed_if(true, || {
+            planegit::heldacts::take_back(root, id, &mut |line| lines.push(line.to_string()))
+        })
     });
     planegit::touch(root);
     let gone = !planegit::heldacts::marked_here(root)
         .iter()
         .any(|one| one.id == id);
     let outcome = match (code, gone) {
+        (0, _) if stopped_short(&planegit::standing(root)) => "unpushed",
         (0, _) => "removed",
         (_, true) => "unsaved",
         _ => "refused",
@@ -303,8 +295,53 @@ mod tests {
         }
     }
 
+    /// Whether `text`, its comments left out, has a way to one of the core's acts. The app has a
+    /// `crate::heldacts` of its own, which is another thing.
+    fn names_an_act(text: &str) -> bool {
+        // The ones that only read what was marked, or stop offering its way back.
+        const HARMLESS: [&str; 2] = ["::marked_here(", "::forget("];
+        let code: String = text
+            .lines()
+            .filter(|line| !line.trim_start().starts_with("//"))
+            .flat_map(str::split_whitespace)
+            .collect();
+        ["planegit::heldacts", "super::heldacts", "self::heldacts"]
+            .iter()
+            .flat_map(|module| code.split(module).skip(1))
+            .any(|rest| !HARMLESS.iter().any(|harmless| rest.starts_with(harmless)))
+            || code
+                .split("planegit::{")
+                .skip(1)
+                .any(|rest| rest.split(';').next().unwrap_or(rest).contains("heldacts"))
+    }
+
+    #[test]
+    fn a_way_to_an_act_is_seen_under_any_name_it_is_brought_in_by() {
+        for way in [
+            "planegit::heldacts::not_a_secret(root, path, mark, say)",
+            "use purlis_core::planegit::heldacts::take_back;",
+            "use purlis_core::planegit::heldacts::{self, marked_here};",
+            "use purlis_core::planegit::heldacts as acts;",
+            "use purlis_core::planegit::heldacts;",
+            "use purlis_core::planegit::{Standing, heldacts};",
+            "super::heldacts::remove_entry(root, path, fingerprint, say)",
+        ] {
+            assert!(names_an_act(way), "{way}");
+        }
+        for other in [
+            "planegit::heldacts::marked_here(root)",
+            "crate::heldacts::HeldActState::default()",
+            "/// ([`super::heldacts::not_a_secret`]): opaque",
+            "use purlis_core::planegit::{Standing, touch}; mod heldacts;",
+        ] {
+            assert!(!names_an_act(other), "{other}");
+        }
+    }
+
     /// Ruling 17 of #10573: a chat reaches the project through the CLI, purlis's tools, the hooks
-    /// and the broker. None of their code names the acts; this file alone does.
+    /// and the broker. None of their code names the acts, under any name they could be brought in
+    /// by; this file alone does. What it wraps them in is its own, so nothing in the app can call
+    /// that either.
     #[test]
     fn no_chat_has_a_way_to_not_a_secret() {
         let repo = Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -317,17 +354,7 @@ mod tests {
         assert!(files.len() > 100, "{} files", files.len());
         let naming: Vec<String> = files
             .iter()
-            .filter(|path| {
-                let text = std::fs::read_to_string(path).expect("read");
-                [
-                    "heldacts::not_a_secret(",
-                    "heldacts::take_back(",
-                    "heldacts::remove_entry(",
-                ]
-                .iter()
-                .any(|act| text.contains(act))
-                    || text.contains("planegit::heldacts::{")
-            })
+            .filter(|path| names_an_act(&std::fs::read_to_string(path).expect("read")))
             .map(|path| {
                 path.strip_prefix(&repo)
                     .expect("in the repo")

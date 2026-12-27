@@ -979,7 +979,7 @@ export function chatMaySettle(saving: PlaneSaving): boolean {
 export function savable(saving: PlaneSaving): boolean {
   return (
     saving.changed.length > 0 ||
-    // A mended file, and a change to the scan's allowlist, wait for this press.
+    // A mended file waits for this press, and only it takes a change to the scan's allowlist.
     (saving.secrets ?? []).length > 0 ||
     saving.stage === "blocked" ||
     (saving.stage === "committed" && saving.pushes)

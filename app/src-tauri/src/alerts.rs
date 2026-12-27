@@ -255,6 +255,7 @@ pub(crate) fn holds(path: &str, one: &purlis_core::planegit::Finding) -> String 
 /// `stuck` while no save reaches the team, so it does not say that the rest is saved.
 fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) -> String {
     use purlis_core::planegit::HeldFor;
+    use purlis_core::secretshape::Certainty;
     let path = &one.path;
     let rest = if stuck {
         "."
@@ -274,7 +275,9 @@ fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) ->
         (HeldFor::Value, [found]) if waits => {
             format!("{}, and Continue waits on it.", holds(path, found))
         }
-        (HeldFor::Value, [found]) if found.line.is_none() => {
+        (HeldFor::Value, [found])
+            if found.line.is_none() && found.certainty == Certainty::Guess =>
+        {
             format!("{path} may hold a credential that purlis cannot point to{rest}")
         }
         (HeldFor::Value, [found]) => format!("{}{rest}", holds(path, found)),
@@ -282,7 +285,11 @@ fn held_said(one: &purlis_core::planegit::HeldFile, waits: bool, stuck: bool) ->
             "{path} holds {} values that look like credentials{rest}",
             one.found.len()
         ),
-        (HeldFor::Unreadable, _) | (HeldFor::Value, []) => {
+        (HeldFor::Unreadable, _) => format!(
+            "{path} held a value that looks like a credential, and purlis can no longer read the \
+             file as text to check it."
+        ),
+        (HeldFor::Value, []) => {
             format!("purlis could not read {path}, so the save leaves it out.")
         }
     }
@@ -324,20 +331,37 @@ fn held_files(root: &Path) -> Vec<AlertRow> {
         .collect()
 }
 
+/// Who can read a value marked *Not a secret*, and what taking the entry out does not do.
+/// `here_alone` where what is committed here is not known to have reached the remote.
+fn marked_said(path: &str, here_alone: bool) -> String {
+    let who = if here_alone {
+        format!(
+            "The value in {path} is committed here, and everyone with access to the project can \
+             read it once it is pushed."
+        )
+    } else {
+        format!("Everyone with access to the project can read the value in {path} now.")
+    };
+    format!("{who} If it was real, revoke it: removing the entry does not take the value back.")
+}
+
 /// **One Notice for each value marked *Not a secret* here** whose entry stands, until it is
 /// dismissed: what the press did, and the way back.
 fn marked_not_a_secret(root: &Path) -> Vec<AlertRow> {
-    purlis_core::planegit::heldacts::marked_here(root)
+    let marked = purlis_core::planegit::heldacts::marked_here(root);
+    if marked.is_empty() {
+        return Vec::new();
+    }
+    let standing = purlis_core::planegit::kept_standing(root);
+    let here_alone =
+        !standing.pushes || standing.blocked.is_some() || standing.push_failed.is_some();
+    marked
         .into_iter()
         .rev()
         .map(|one| AlertRow {
             severity: "warn".to_owned(),
             subject: NOT_A_SECRET.to_owned(),
-            detail: format!(
-                "Everyone with access to the project can read the value in {} now. If it was \
-                 real, revoke it: removing the entry does not take the value back.",
-                one.path
-            ),
+            detail: marked_said(&one.path, here_alone),
             workspaces: Vec::new(),
             #[allow(clippy::cast_precision_loss)]
             since: Some(one.at as f64),

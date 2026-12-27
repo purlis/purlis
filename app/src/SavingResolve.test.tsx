@@ -312,7 +312,7 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
   it("names the held file that stopped Continue, once, and says to settle it first", async () => {
     const stopped =
       "Continue stopped, and nothing moved: notes/theme.md is held back, and the result changes it too. Settle that file first, then press Continue. The resolve folder and your edits are kept.";
-    commandsSent({ settle_save_conflict: settled({ outcome: "refused", said: stopped }) });
+    commandsSent({ settle_save_conflict: settled({ outcome: "waits", said: stopped }) });
     const drawn = render(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
     await userEvent.click(screen.getByRole("button", { name: "Continue" }));
     drawn.rerender(
@@ -322,6 +322,55 @@ describe("SaveConflict, with a resolve open in its folder (#5824 F7)", () => {
       />,
     );
     await waitFor(() => expect(sentence()).toBe(stopped));
+
+    // Settled, the file is not in the way any more, and nothing says it still is.
+    drawn.rerender(<SaveConflict plane={PLANE} saving={standing(RESOLVING)} />);
+    expect(sentence()).toMatch(/^The resolve folder is ready/);
+    expect(sentence()).not.toContain("held back");
+  });
+
+  it("still says why Continue was refused for another reason while a held file is known", async () => {
+    commandsSent({ settle_save_conflict: settled({ outcome: "refused", said: "Markers left." }) });
+    const waiting = standing({
+      ...RESOLVING,
+      resolving: { ...OPEN, waitsOn: ["notes/theme.md"] },
+    });
+    render(<SaveConflict plane={PLANE} saving={waiting} />);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await waitFor(() => expect(sentence()).toContain("Markers left."));
+  });
+
+  it("names Skip where it was Skip a held file stopped", async () => {
+    commandsSent({ settle_save_conflict: settled({ outcome: "empty", said: "Nothing left." }) });
+    const waiting = standing({
+      ...RESOLVING,
+      resolving: { ...OPEN, waitsOn: ["notes/theme.md"] },
+    });
+    render(<SaveConflict plane={PLANE} saving={waiting} />);
+    await userEvent.click(screen.getByRole("button", { name: "Continue" }));
+    await screen.findByRole("button", { name: "Skip" });
+    expect(sentence()).toContain("Skip stopped, and nothing moved");
+    expect(sentence()).toContain("then press Skip");
+  });
+
+  it("drops a choice for a settings key once the value it was made on is another", async () => {
+    commandsSent();
+    const keyed = (theirs: string) =>
+      standing({
+        ...RESOLVING,
+        conflicts: ["charter.toml"],
+        resolving: {
+          ...OPEN,
+          keys: [{ file: "charter.toml", key: "sandbox.mode", ours: '"ask"', theirs }],
+        },
+      });
+    const drawn = render(<SaveConflict plane={PLANE} saving={keyed('"off"')} />);
+    await userEvent.click(screen.getByRole("radio", { name: `The remote's: "off"` }));
+    expect(screen.getByRole("radio", { name: `The remote's: "off"` })).toBeChecked();
+
+    drawn.rerender(<SaveConflict plane={PLANE} saving={keyed('"strict"')} />);
+
+    expect(screen.getByRole("radio", { name: `The remote's: "strict"` })).not.toBeChecked();
   });
 
   it("opens the terminal in the resolve folder, not at the project's root", async () => {

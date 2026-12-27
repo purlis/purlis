@@ -76,6 +76,9 @@ pub enum Settled {
     Aborted,
     /// Nothing was changed, and why, as a sentence for the person.
     Refused(String),
+    /// Nothing moved, since the merge changes a file a save holds back: as a sentence for the
+    /// person, and the record names the files ([`Resolving::waits_on`]).
+    Waits(String),
 }
 
 /// The files of a conflict, by who may settle them.
@@ -134,7 +137,8 @@ pub struct Resolving {
     pub target: String,
     /// The plane's HEAD when Resolve was pressed.
     pub ours: String,
-    /// The remote's target, merged in.
+    /// The remote's target, merged in. Where a save made here meanwhile changed what was settled,
+    /// the settled merge, which holds it ([`settled_against_newer`]).
     pub theirs: String,
     /// The tree the folder was cut with, markers included.
     pub tree: String,
@@ -322,12 +326,13 @@ fn lacks(root: &Path, resolving: &Resolving) -> u32 {
 /// **Follow the remote** once its target was fetched, under the caller's [`Claim`]: a resolve
 /// folder nobody has edited is made again from the latest commits, in place, so a terminal open
 /// there stays in it. Where those commits leave nothing to settle, the folder goes, and the next
-/// save brings them in. One with an edit is kept as it is ([`newer`]).
+/// save brings them in. One with an edit is kept as it is ([`newer`]), and so is one that holds
+/// what was settled in the folder before it.
 pub(super) fn follow(root: &Path) {
     let Some(held) = resolving(root) else {
         return;
     };
-    if lacks(root, &held) == 0 || !untouched(root, &held) {
+    if lacks(root, &held) == 0 || holds_a_settled_merge(root, &held) || !untouched(root, &held) {
         return;
     }
     let Ok(merge) = Merge::of(root, &held.target) else {
@@ -359,6 +364,16 @@ pub(super) fn follow(root: &Path) {
         clear(root);
     }
     super::touch(root);
+}
+
+/// Whether the side merged in is one settled here and not the remote's own: making the folder
+/// again from the remote would lose what was settled. Whatever git cannot count is one.
+fn holds_a_settled_merge(root: &Path, resolving: &Resolving) -> bool {
+    let range = format!(
+        "refs/remotes/origin/{}..{}",
+        resolving.target, resolving.theirs
+    );
+    super::count(root, &range) != Some(0)
 }
 
 /// **Whether the resolve folder is exactly as purlis made it**: on the commit it was cut from,
@@ -462,19 +477,26 @@ struct Merge {
 impl Merge {
     /// HEAD and the remote-tracking `target`.
     fn of(root: &Path, target: &str) -> Result<Merge, String> {
-        let commit = |rev: &str| {
-            line_of(
-                root,
-                &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
-            )
-            .filter(|id| is_object_name(id))
-        };
-        let ours = commit("HEAD").ok_or("the project has no commit")?;
-        let theirs = commit(&format!("refs/remotes/origin/{target}"))
+        let theirs = commit_at(root, &format!("refs/remotes/origin/{target}"))
             .ok_or_else(|| format!("{target} has not been fetched"))?;
+        Merge::with(root, theirs)
+    }
+
+    /// HEAD and the commit `theirs`.
+    fn with(root: &Path, theirs: String) -> Result<Merge, String> {
+        let ours = commit_at(root, "HEAD").ok_or("the project has no commit")?;
         let plan = bringin::plan_between(root, &ours, &theirs, None)?;
         Ok(Merge { ours, theirs, plan })
     }
+}
+
+/// The commit `rev` names.
+fn commit_at(root: &Path, rev: &str) -> Option<String> {
+    line_of(
+        root,
+        &["rev-parse", "--verify", "-q", &format!("{rev}^{{commit}}")],
+    )
+    .filter(|id| is_object_name(id))
 }
 
 /// **Cut the resolve folder** for a merge of HEAD and the remote-tracking `target` whose files a
@@ -787,12 +809,11 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
     }
     say(Say::Info("Committing the merge …".into()));
     let plane = crate::planesave::Settings::read(root).plane;
-    let subject = format!("Bring {} into this machine's saves", resolving.target);
     let merge = match bringin::commit_tree(
         root,
         &tree,
         &[&resolving.ours, &resolving.theirs],
-        &subject,
+        &subject_of(&resolving.target),
         plane.sign.value,
     ) {
         Ok(merge) => merge,
@@ -804,14 +825,87 @@ pub fn carry_on(root: &Path, shown: &[String], keys: &[Chosen], say: Sink) -> Se
         }
     };
     match moved_onto(root, &resolving, &merge, plane.sign.value) {
-        Ok(()) => {
-            clear(root);
-            forget_replayed_push(root);
-            super::touch(root);
-            Settled::Replayed
+        Ok(()) => landed(root),
+        Err(stopped) if stopped.overlaps => {
+            settled_against_newer(root, resolving, merge, plane.sign.value)
         }
         Err(stopped) => refused_move(root, resolving, stopped),
     }
+}
+
+/// What the merge that ends a resolve says.
+fn subject_of(target: &str) -> String {
+    format!("Bring {target} into this machine's saves")
+}
+
+/// The root is on the settled merge: the folder and its record go, and the push is what is left.
+fn landed(root: &Path) -> Settled {
+    clear(root);
+    forget_replayed_push(root);
+    super::touch(root);
+    Settled::Replayed
+}
+
+/// **Continue, where a save made here since Resolve began changes the lines just settled**: the
+/// settled merge is kept as a commit, and merged with that save. The folder is made again for
+/// what conflicts between the two, so nothing settled is asked for twice. The root moves only
+/// where nothing does.
+fn settled_against_newer(
+    root: &Path,
+    resolving: Resolving,
+    settled: String,
+    sign: bool,
+) -> Settled {
+    let merge = match Merge::with(root, settled) {
+        Ok(merge) => merge,
+        Err(why) => {
+            return Settled::Refused(format!(
+                "What you settled could not be merged with this machine's newer saves: {}. \
+                 Nothing moved; the resolve folder is kept.",
+                crate::personas::one_line(&why)
+            ));
+        }
+    };
+    if merge.plan.person.is_empty() {
+        let whole = bringin::tree_of(root, &merge.plan).and_then(|tree| {
+            bringin::commit_tree(
+                root,
+                &tree,
+                &[&merge.ours, &merge.theirs],
+                &subject_of(&resolving.target),
+                sign,
+            )
+        });
+        return match whole {
+            Ok(whole) => match move_root(root, &whole, When::Moving) {
+                Ok(()) => landed(root),
+                Err(stopped) => refused_move(root, resolving, stopped),
+            },
+            Err(why) => Settled::Refused(format!(
+                "The merge could not be committed: {}. Nothing moved; the resolve folder is kept.",
+                crate::personas::one_line(&why)
+            )),
+        };
+    }
+    let made = succeeded(git::run(
+        root,
+        &["update-ref", &format!("refs/heads/{BRANCH}"), &merge.ours],
+        WRITE,
+    ))
+    .and_then(|()| filled(root, &resolving.target, &merge, resolving.at, None));
+    if let Err(why) = made {
+        // Half made, so it goes; what was settled is a commit, and is named.
+        clear(root);
+        super::touch(root);
+        return Settled::Refused(format!(
+            "The resolve folder could not be made again: {}. Nothing moved. What you settled is \
+             kept as commit {}.",
+            crate::personas::one_line(&why),
+            merge.theirs
+        ));
+    }
+    super::touch(root);
+    Settled::Stopped(merge.plan.person)
 }
 
 /// **Skip**: where what is settled brings nothing the remote lacks, drop this machine's side and
@@ -1276,6 +1370,8 @@ struct Unmoved {
     said: String,
     /// The files in the way that a save holds back.
     held: Vec<String>,
+    /// Whether what was saved here since conflicts with what it was to move onto.
+    overlaps: bool,
 }
 
 impl From<String> for Unmoved {
@@ -1283,6 +1379,7 @@ impl From<String> for Unmoved {
         Unmoved {
             said,
             held: Vec::new(),
+            overlaps: false,
         }
     }
 }
@@ -1290,6 +1387,7 @@ impl From<String> for Unmoved {
 /// Continue or Skip that moved nothing: which held files it waits on is kept in the record, so the
 /// window can say so on their own Notices.
 fn refused_move(root: &Path, resolving: Resolving, stopped: Unmoved) -> Settled {
+    let waits = !stopped.held.is_empty();
     if resolving.waits_on != stopped.held {
         let _ = write_record(
             root,
@@ -1300,7 +1398,11 @@ fn refused_move(root: &Path, resolving: Resolving, stopped: Unmoved) -> Settled 
         );
         super::touch(root);
     }
-    Settled::Refused(stopped.said)
+    if waits {
+        Settled::Waits(stopped.said)
+    } else {
+        Settled::Refused(stopped.said)
+    }
 }
 
 /// Move the root onto `onto` with one `reset --keep`: first replaying onto it, off to the side,
@@ -1320,8 +1422,11 @@ fn moved_onto(root: &Path, resolving: &Resolving, onto: &str, sign: bool) -> Res
     let onto = if head == resolving.ours {
         onto.to_owned()
     } else {
-        replay::replay(root, "HEAD", onto, sign, WRITE)
-            .map_err(|stopped| said_unreplayed(stopped, When::Moving))?
+        replay::replay(root, "HEAD", onto, sign, WRITE).map_err(|stopped| Unmoved {
+            overlaps: matches!(stopped, replay::Unreplayed::Conflict(_)),
+            held: Vec::new(),
+            said: said_unreplayed(stopped, When::Moving),
+        })?
     };
     move_root(root, &onto, When::Moving)
 }
@@ -1401,6 +1506,7 @@ fn move_root(root: &Path, onto: &str, when: When) -> Result<(), Unmoved> {
                 return Err(Unmoved {
                     said: said_held(&held, when),
                     held,
+                    overlaps: false,
                 });
             }
             Err(if in_the_way.is_empty() {

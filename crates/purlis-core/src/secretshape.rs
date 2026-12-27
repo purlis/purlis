@@ -1375,8 +1375,12 @@ pub struct Sighting {
 /// The fewest letters and digits together that can look random.
 const RANDOM_MIN: usize = 16;
 
+/// The fewest that can where they change places all through a value ([`mixes_throughout`]).
+const MIXED_MIN: usize = 10;
+
 /// Whether `value` looks random, as real keys do: a run of [`RANDOM_MIN`] letters and digits or
-/// more that holds both, or whose letters change case four times or more. Words joined by
+/// more that holds a letter and two digits, or whose letters change case four times or more, or
+/// a value that [`mixes_throughout`]. Words joined by
 /// hyphens, a sentence and a plain number are not.
 fn looks_random(value: &str) -> bool {
     value
@@ -1394,6 +1398,24 @@ fn looks_random(value: &str) -> bool {
                 .count();
             (digits >= 2 && digits < bytes.len()) || turns >= 4
         })
+        || mixes_throughout(value)
+}
+
+/// Whether letters of either case and digits change places all through `value`, whatever stands
+/// between them: a UUID, or a made password with symbols in it, which no single run of letters
+/// and digits says. Words with a number at their end change places too seldom.
+fn mixes_throughout(value: &str) -> bool {
+    let kinds: Vec<u8> = value
+        .bytes()
+        .filter_map(|b| match b {
+            b'0'..=b'9' => Some(0),
+            b'a'..=b'z' => Some(1),
+            b'A'..=b'Z' => Some(2),
+            _ => None,
+        })
+        .collect();
+    let changes = kinds.windows(2).filter(|two| two[0] != two[1]).count();
+    kinds.len() >= MIXED_MIN && kinds.contains(&0) && changes * 3 >= kinds.len()
 }
 
 #[cfg(test)]
@@ -1407,6 +1429,8 @@ mod looks_random_tests {
             ["9f86d081884c", "7d659a2feaa0"].concat(),
             ["qWeRtYuIoP", "aSdFgHjK"].concat(),
             ["x-", "k1m7qz9x2f", "4b8c3d5e"].concat(),
+            ["3f2a91c4-7b1e-", "4d02-9a6c-5e8f1b7d2c30"].concat(),
+            ["tR7#vq", "2!Lm9$xK"].concat(),
         ] {
             assert!(looks_random(&random), "{random}");
         }
@@ -1416,6 +1440,9 @@ mod looks_random_tests {
             "12345678901234567890",
             "yourplaceholderhere",
             "color.background.primary",
+            "Password2024",
+            "my-service-prod-2024",
+            "2026-12-28",
         ] {
             assert!(!looks_random(plain), "{plain}");
         }

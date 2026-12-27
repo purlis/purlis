@@ -156,10 +156,6 @@ pub struct PlaneSaving {
     /// the value hidden; `null` when there is none. None of them is in `changed`.
     #[specta(optional)]
     pub secrets: Option<Vec<crate::blockedsave::SecretAt>>,
-    /// Each value marked *Not a secret* from this machine whose entry still stands; `null` when
-    /// there is none.
-    #[specta(optional)]
-    pub marked: Option<Vec<crate::blockedsave::SecretMarked>>,
     /// What the window asks about the project's remote before automatic saves push it with the
     /// person's sign-in (#1848, #1852); `null` when nothing.
     #[specta(optional)]
@@ -407,7 +403,6 @@ fn saving_from(root: &Path, standing: planegit::Standing) -> PlaneSaving {
         } else {
             crate::blockedsave::shown(&standing.held, &planegit::held_since(root))
         },
-        marked: crate::blockedsave::marked(root),
         blocked: standing.blocked,
         stage: standing.stage.word().to_owned(),
         changed: standing.changed,
@@ -559,7 +554,7 @@ pub struct SaveSettled {
     /// `stopped`: git stopped on a conflict in `files`, and the rebase is left stopped.
     /// `empty`: the commit being replayed has nothing left to commit, and Skip drops it.
     /// `aborted`: the project is back where it was. `refused`: nothing changed, and `said`
-    /// says why.
+    /// says why. `waits`: nothing moved, since a file the save holds back is in the way.
     pub outcome: String,
     /// How it ended, as sentences for the person.
     pub said: String,
@@ -593,7 +588,7 @@ pub async fn settle_save_conflict(
     let done = tauri::async_runtime::spawn_blocking(move || settle(&root, &step, &files, &keys))
         .await
         .map_err(|err| format!("it did not finish: {err}"))??;
-    if done.outcome != "refused" {
+    if done.outcome != "refused" && done.outcome != "waits" {
         held.tree_moved();
     }
     Ok(done)
@@ -638,6 +633,14 @@ pub fn settle(
     planegit::touch(root);
     let (outcome, said, files) = match settled {
         Settled::Replayed => after_replay(root, step, &mut lines),
+        // Continue opens another resolve only for a save made here meanwhile.
+        Settled::Stopped(files) if step == "continue" => (
+            "stopped",
+            "What you settled is kept. A save made here meanwhile changes the same lines, so a new \
+             resolve is open for them."
+                .to_owned(),
+            files,
+        ),
         Settled::Stopped(files) => (
             "stopped",
             format!(
@@ -661,6 +664,7 @@ pub fn settle(
             Vec::new(),
         ),
         Settled::Refused(why) => ("refused", why, Vec::new()),
+        Settled::Waits(why) => ("waits", why, Vec::new()),
     };
     Ok(SaveSettled {
         outcome: outcome.to_owned(),
@@ -698,7 +702,9 @@ fn after_replay(
             files,
         ),
         Settled::Replayed => ("saved", pushed_after(root, lines).1, Vec::new()),
-        Settled::Empty | Settled::Aborted | Settled::Refused(_) => ("saved", said, Vec::new()),
+        Settled::Empty | Settled::Aborted | Settled::Refused(_) | Settled::Waits(_) => {
+            ("saved", said, Vec::new())
+        }
     }
 }
 

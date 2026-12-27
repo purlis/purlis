@@ -12476,11 +12476,6 @@ export type PlaneSaving = {
 	 */
 	secrets?: SecretAt[] | null,
 	/**
-	 *  Each value marked *Not a secret* from this machine whose entry still stands; `null` when
-	 *  there is none.
-	 */
-	marked?: SecretMarked[] | null,
-	/**
 	 *  What the window asks about the project's remote before automatic saves push it with the
 	 *  person's sign-in (#1848, #1852); `null` when nothing.
 	 */
@@ -16778,7 +16773,7 @@ export type SaveSettled = {
 	 *  `stopped`: git stopped on a conflict in `files`, and the rebase is left stopped.
 	 *  `empty`: the commit being replayed has nothing left to commit, and Skip drops it.
 	 *  `aborted`: the project is back where it was. `refused`: nothing changed, and `said`
-	 *  says why.
+	 *  says why. `waits`: nothing moved, since a file the save holds back is in the way.
 	 */
 	outcome: string,
 	/**  How it ended, as sentences for the person. */
@@ -17025,16 +17020,6 @@ export type SecretFound = {
 	random: boolean,
 };
 
-/**  A value marked *Not a secret* from this machine, whose entry still stands. */
-export type SecretMarked = {
-	/**  The file it is in, from the top of the project. */
-	path: string,
-	/**  What names it to *Remove the entry*. */
-	id: string,
-	/**  When it was marked, in seconds since the epoch. */
-	at: number,
-};
-
 /**  **The line a Secret ask's Remember writes** (#5240): shown whole before it is ticked for. */
 export type SecretNeedShown = {
 	/**  The file it goes in, relative to the project. */
@@ -17052,9 +17037,10 @@ export type SecretSettled = {
 	/**
 	 *  `saved`: the file is saved. `more`: the value is marked, and another still holds the file
 	 *  back. `changed`: the file holds another value now, and nothing was marked. `clean`: it
-	 *  holds none now, and nothing was marked. `removed`: the entry is gone. `unsaved`: it was
-	 *  marked or removed, and the save or its push then failed. `refused`: nothing was marked or
-	 *  removed. For those two `lines` say why.
+	 *  holds none now, and nothing was marked. `removed`: the entry is gone. `unpushed`: it was
+	 *  marked or removed and is committed here, and the push did not land. `unsaved`: it was
+	 *  marked or removed, and the save then failed. `refused`: nothing was marked or removed.
+	 *  For those three `lines` say why.
 	 */
 	outcome: string,
 	/**  What the save said, in order. Never a value. */

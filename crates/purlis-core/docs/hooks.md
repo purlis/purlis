@@ -923,11 +923,12 @@ It has a ceiling too: a password that is itself capitals and underscores around 
 words reads as a name and passes, and so does a short word of letters alone written after a
 name on the same line. The four other kinds are checked on the whole text as before.
 
-**Where a blocked save is, in the window.** The Saving view names each file the next save
-would refuse: its path, the line, the kind, and what the rule matched with the value hidden
-(`token = ********` for an assignment, a masked head for a key), each with **Open the file**,
-which starts your editor there, and **Save again**. The title bar and the Inbox name the
-first file and line. No value is sent to the window.
+**Where a held-back file is, in the window.** A project's save leaves out each file it flags and
+saves the rest. The Saving view names each one: its path, the line, the kind, and what the rule
+matched with the value hidden (`token = ********` for an assignment, a masked head for a key), with
+**Open the file**, which starts your editor there, and **Not a secret** for each value. The Inbox
+has an entry for each file, and the title bar names the file of a key. No value is sent to the
+window.
 
 ## When a guard is wrong
 

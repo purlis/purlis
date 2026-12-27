@@ -80,7 +80,7 @@ export function takeUpdateAsk(plane: string): boolean {
 }
 
 /** How long a resolve is open before the window says since when. */
-const A_DAY_S = 24 * 60 * 60;
+export const A_DAY_S = 24 * 60 * 60;
 
 /** Whether something begun at `since` (seconds since the epoch) is a day old at `now` (ms). */
 export function openForADay(since: number, now: number): boolean {

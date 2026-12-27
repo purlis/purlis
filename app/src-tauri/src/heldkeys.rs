@@ -5,8 +5,8 @@
 //! while no window of purlis has the keyboard. A guess is never told this way.
 //!
 //! Looked for each time a project says its save standing moved, from the standing purlis keeps
-//! ([`planegit::kept_standing`]), so it never holds a busy project up. A file is told once for
-//! each kind of key in it for as long as it is held; settled and held again, it is told again.
+//! ([`planegit::kept_standing`]), so it never holds a busy project up. A key is told once for
+//! as long as it is held; settled and held again, it is told again.
 //! One found while the person looks at purlis counts as told, since the title bar turned red in
 //! front of them. While it is Quiet nothing is sent and nothing counts as told, so the next move
 //! of the standing after it tells what is still held.
@@ -19,15 +19,16 @@ use purlis_core::secretshape::Certainty;
 
 use crate::planes::{PlaneId, Planes};
 
-/// A file and the kind of key in it.
-type Key = (String, &'static str);
+/// A file, the kind of a key in it, and which one of that kind it is: never by its line, so a key
+/// that only moved in its file is not told again.
+type Key = (String, &'static str, usize);
 
 /// What was told of each project and is still held.
 static TOLD: Mutex<Option<HashMap<PlaneId, HashSet<Key>>>> = Mutex::new(None);
 
-/// The keys `held` holds, each file once for each kind, with the sentence that says it.
+/// The keys `held` holds, each with the sentence that says it.
 fn keys_in(held: &[planegit::HeldFile]) -> Vec<(Key, String)> {
-    let mut seen: HashSet<Key> = HashSet::new();
+    let mut count: HashMap<(&str, &str), usize> = HashMap::new();
     held.iter()
         .flat_map(|file| {
             file.found
@@ -35,9 +36,10 @@ fn keys_in(held: &[planegit::HeldFile]) -> Vec<(Key, String)> {
                 .filter(|one| one.certainty == Certainty::Definite)
                 .map(move |one| (file, one))
         })
-        .filter(|(file, one)| seen.insert((file.path.clone(), one.kind)))
         .map(|(file, one)| {
-            let key = (file.path.clone(), one.kind);
+            let nth = count.entry((file.path.as_str(), one.kind)).or_default();
+            *nth += 1;
+            let key = (file.path.clone(), one.kind, *nth);
             (key, format!("{}.", crate::alerts::holds(&file.path, one)))
         })
         .collect()
@@ -139,6 +141,16 @@ mod tests {
                 .map(|(key, _)| key),
         );
         assert_eq!(news(&mut told, std::slice::from_ref(&key), false), None);
+
+        // Another of the same kind in the same file is news, once.
+        let mut both = key.clone();
+        let mut second = both.found[0].clone();
+        second.line = Some(9);
+        both.found.push(second);
+        assert_eq!(
+            news(&mut told, std::slice::from_ref(&both), true).as_deref(),
+            Some("deploy.env, line 9, holds an AWS access key.")
+        );
 
         assert_eq!(news(&mut told, &[], false), None);
         assert_eq!(

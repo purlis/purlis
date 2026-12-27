@@ -3,14 +3,13 @@
 
 import { agoSaid } from "./ages";
 import type { PlaneSaving, SecretAt, SecretFound } from "./bindings";
+import { A_DAY_S } from "./saving";
 
 /**
  * **What the window says about a file a save holds back** (ADR 0141, #10580): the approved
  * sentences, in one place, for the Saving view, its confirmation and the title bar. A value is
  * never in one: the core sends what it matched with the value hidden.
  */
-
-const A_DAY_S = 24 * 60 * 60;
 
 /** "an AWS access key", "a JWT". */
 const aKind = (kind: string) => `${/^[aeiou]/i.test(kind) ? "an" : "a"} ${kind}`;
@@ -48,13 +47,13 @@ export function heldSaid(one: SecretAt, stuck: boolean, settled: number): string
     case "value":
       break;
     case "allowlist":
-      return `Held back: ${one.path} changed. It lists what a save lets through, so a save takes a change to it only from your press of Not a secret. To keep this change, commit it yourself in a terminal.`;
+      return `Held back: ${one.path} changed. It lists what a save lets through, so only your own press of Save takes a change to it. Read the change before you press Save, or undo it.`;
     case "link":
       return `Held back: ${one.path} is a link. A save would keep the link and not the text it points at, so purlis cannot check it. Put the file itself here instead.`;
     case "outside":
       return `Held back: ${one.path} leads outside the project, through a linked folder. purlis does not read files outside the project, so it cannot check this one. Move the file into the project, or remove the link.`;
     case "unreadable":
-      return `Held back: purlis could not read ${one.path}. A file it cannot check stays out of the save. Give your account read access to it, and the next save takes it.`;
+      return `Held back: ${one.path} held a value that looks like a credential, and purlis can no longer read the file as text to check it. Make it plain text of 10 MiB or less, or remove it.`;
     default:
       return `Held back: ${one.path}, because ${one.why}.`;
   }

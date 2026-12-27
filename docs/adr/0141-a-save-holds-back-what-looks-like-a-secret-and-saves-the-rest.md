@@ -9,6 +9,8 @@ allowlist. It also changes what `purlis save --pull` does with unsaved work. It 
 and its allowlist. Nothing here changes code; the build is its tickets, under milestone M34.
 Epic #10573.
 
+Amendments are files of their own, in [`0141/`](0141/).
+
 ## Where purlis is today
 
 - **One finding stops the whole save.** Every other changed file waits with it, and auto-save

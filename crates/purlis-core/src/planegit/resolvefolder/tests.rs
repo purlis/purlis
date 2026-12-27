@@ -645,6 +645,49 @@ fn a_newer_commit_that_changes_the_settled_lines_opens_a_new_resolve_with_the_re
     assert_eq!(read(&two.mine, "shared.md"), "one, both\ntwo\nthree\n");
 }
 
+/// What was settled is never thrown away for a save made here meanwhile: a file the save held
+/// back, which Continue asked to settle first, is such a save.
+#[test]
+fn a_save_here_that_changes_the_settled_lines_opens_a_new_resolve_with_the_resolution_in_it() {
+    let two = conflicting();
+    cut(&two.mine, "release").unwrap();
+    write(&folder(&two.mine), "shared.md", "one, both\ntwo\nthree\n");
+    write(
+        &two.mine,
+        "shared.md",
+        &SHARED.replace("one", "one, mine again"),
+    );
+    commit(&two.mine, "later");
+    let later = two.head();
+
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Stopped(vec!["shared.md".to_owned()])
+    );
+
+    assert_eq!(two.head(), later, "the root did not move");
+    let marked = read(&folder(&two.mine), "shared.md");
+    assert!(marked.contains("one, both"), "{marked}");
+    assert!(marked.contains("one, mine again"), "{marked}");
+
+    // The remote moves before anybody edits it: what was settled is still in it.
+    remote_moves(&two, |theirs| write(theirs, "newer.md", "newer\n"));
+    follow(&two.mine);
+    assert_eq!(read(&folder(&two.mine), "shared.md"), marked);
+    assert_eq!(newer(&two.mine), 1);
+
+    write(&folder(&two.mine), "shared.md", "one, all\ntwo\nthree\n");
+    assert_eq!(
+        carry_on(&two.mine, &shown(&["shared.md"]), &[], &mut said),
+        Settled::Replayed
+    );
+    assert_eq!(read(&two.mine, "shared.md"), "one, all\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
+    assert_eq!(start_fetched(&two.mine, &mut said), Settled::Replayed);
+    assert_eq!(read(&two.mine, "shared.md"), "one, all\ntwo\nthree\n");
+    assert_eq!(read(&two.mine, "newer.md"), "newer\n");
+}
+
 #[test]
 fn a_resolve_folder_nobody_edited_is_made_again_when_the_remote_moves() {
     let two = conflicting();
@@ -770,7 +813,7 @@ fn continue_stopped_by_a_held_file_says_to_settle_that_file_first() {
 
     assert_eq!(
         refused,
-        Settled::Refused(
+        Settled::Waits(
             "Continue stopped, and nothing moved: `theirs.md` is held back, and the result \
              changes it too. Settle that file first, then press Continue. The resolve folder \
              and your edits are kept."

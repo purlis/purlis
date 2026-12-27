@@ -4,6 +4,7 @@
 import { useEffect, useState } from "react";
 import { commands } from "./bindings";
 import { useSeenOnThisMachine, useUnseenOnThisMachine } from "./dismissals";
+import { codeSpans } from "./PanelList";
 import { Notice } from "./Notice";
 import { canOffer, installOnPath, type OnPath, readOnPath, useOnPath } from "./terminalPath";
 import { type RowIds, SettingRow } from "./settings/components";
@@ -57,7 +58,7 @@ export function OnPathControl({ ids, state }: { ids: RowIds; state: OnPath }) {
           <Found at={standing.found} />
         </p>
       ) : standing.unavailable !== null ? (
-        <p className="ui-setting-help ui-text-secondary">{standing.unavailable}</p>
+        <p className="ui-setting-help ui-text-secondary">{codeSpans(standing.unavailable)}</p>
       ) : (
         <>
           <Button aria-disabled={busy || undefined} onPress={() => void (busy || installOnPath())}>
