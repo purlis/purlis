@@ -1706,14 +1706,16 @@ fn remove_as(
         .ok()
         .filter(git::Run::ok)
         .map(|run| PathBuf::from(run.line().trim()))
-        .unwrap_or_else(|| clone.join(".git").join("worktrees").join(piece));
+        .or_else(|| record_of(&clone, &path));
     let exists = path.symlink_metadata().is_ok();
     let removed = if exists {
         remove_present(&path, &clone, piece, force, delete_branch, branch_stays)
     } else {
-        clear_stale(plane, ws, repo, piece, &clone)
+        clear_stale(plane, ws, repo, piece, &path, &clone)
     };
-    if removed.is_ok() {
+    if removed.is_ok()
+        && let Some(git_dir) = git_dir
+    {
         crate::pieceupdate::forget_notes(plane, &git_dir);
     }
     removed
@@ -1741,7 +1743,7 @@ pub fn clear_gone(plane: &Path, ws: &str, repo: &str, piece: &str) -> Result<boo
     }
     // A gone folder another removal holds is that removal's to clear (R-131).
     not_marked(plane, ws, repo, piece)?;
-    match clear_stale(plane, ws, repo, piece, &clone) {
+    match clear_stale(plane, ws, repo, piece, &path, &clone) {
         Ok(_) => Ok(true),
         Err(Refusal::NoSuchPiece { .. }) => Ok(false),
         Err(other) => Err(other),
@@ -1794,12 +1796,22 @@ pub(crate) fn clear_registration(
     piece: &str,
     mark: ulid::Ulid,
 ) -> Result<bool, Refusal> {
+    let path = path_for(plane, ws, repo, piece)?;
+    clear_registration_at(plane, ws, repo, piece, &path, mark)
+}
+
+/// [`clear_registration`] of the folder at `path`, which is where git says it is.
+fn clear_registration_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    path: &Path,
+    mark: ulid::Ulid,
+) -> Result<bool, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
-    let Some(found) = list(plane, ws, repo)?
-        .into_iter()
-        .find(|p| p.piece == piece)
-    else {
+    let Some(found) = registered_at(plane, ws, repo, path)? else {
         return Ok(false);
     };
     if let Some(reason) = &found.locked {
@@ -1830,9 +1842,66 @@ pub(crate) fn clear_registration(
             });
         }
     }
-    clear_stale(plane, ws, repo, piece, &clone)?;
-    crate::pieceupdate::forget_notes(plane, &clone.join(".git").join("worktrees").join(piece));
+    clear_with_its_notes(plane, ws, repo, piece, path, &clone)?;
     Ok(true)
+}
+
+/// [`clear_stale`], and purlis's notes on that registration forgotten.
+fn clear_with_its_notes(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    path: &Path,
+    clone: &Path,
+) -> Result<(), Refusal> {
+    // Read while it is there: it goes with the registration.
+    let record = record_of(clone, path);
+    clear_stale(plane, ws, repo, piece, path, clone)?;
+    if let Some(record) = record {
+        crate::pieceupdate::forget_notes(plane, &record);
+    }
+    Ok(())
+}
+
+/// Whether nothing is at `path`, not even a link that leads nowhere.
+fn is_gone(path: &Path) -> bool {
+    std::fs::symlink_metadata(path).is_err_and(|why| why.kind() == std::io::ErrorKind::NotFound)
+}
+
+/// **Git's registration of the folder at `path`, by its whole path** (#10556): [`list`] holds every
+/// folder under the repo's own, however deep, so two of them may end in one name. One under the very
+/// path comes before one that only leads to the same place.
+fn registered_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    path: &Path,
+) -> Result<Option<Piece>, Refusal> {
+    let mut all = list(plane, ws, repo)?;
+    let found = all.iter().position(|p| p.path == path).or_else(|| {
+        let at = crate::pypath::realpath_of(path);
+        all.iter()
+            .position(|p| crate::pypath::realpath_of(&p.path) == at)
+    });
+    Ok(found.map(|one| all.swap_remove(one)))
+}
+
+/// Git's own folder for the registration of the folder at `path`, there or gone: git names it after
+/// the last part of that path, with a number added where another has that name already.
+/// [`crate::pieceupdate`] finds one the other way about, from a folder that is there.
+fn record_of(clone: &Path, path: &Path) -> Option<PathBuf> {
+    let at = crate::pypath::realpath_of(&path.join(".git"));
+    std::fs::read_dir(clone.join(".git").join("worktrees"))
+        .ok()?
+        .flatten()
+        .map(|entry| entry.path())
+        .find(|record| {
+            // Whole, or from the record itself (`worktree.useRelativePaths`).
+            std::fs::read_to_string(record.join("gitdir")).is_ok_and(|said| {
+                crate::pypath::realpath_of(&record.join(said.trim_end_matches('\n'))) == at
+            })
+        })
 }
 
 /// **Lets `branch` go from a folder of this workspace that is gone** (#10472), so that a new one
@@ -1847,19 +1916,16 @@ pub(crate) fn let_go_where_gone(
     repo: &str,
     branch: &str,
 ) -> Result<(), Refusal> {
-    let gone = |path: &Path| {
-        std::fs::symlink_metadata(path).is_err_and(|why| why.kind() == std::io::ErrorKind::NotFound)
-    };
     // Where the folder of all of the repo's branch folders went too, [`list`] has nothing to look
     // under. It is made again, as the cut is about to, only where git still holds this branch.
     let root = within_workspace(plane, ws, &root_of(plane, ws).join(repo))?;
-    if gone(&root) {
+    if is_gone(&root) {
         let clone = clone_dir(plane, ws, repo)?;
         let listed = walk::run(&clone, &["worktree", "list", "--porcelain"], git::READ)?;
         let held = listed.ok()
             && porcelain::parse(&listed.out)
                 .iter()
-                .any(|row| row.branch.as_deref() == Some(branch) && gone(&row.path));
+                .any(|row| row.branch.as_deref() == Some(branch) && is_gone(&row.path));
         if !held {
             return Ok(());
         }
@@ -1869,7 +1935,7 @@ pub(crate) fn let_go_where_gone(
         })?;
     }
     for held in list(plane, ws, repo)? {
-        if held.branch.as_deref() != Some(branch) || !gone(&held.path) {
+        if held.branch.as_deref() != Some(branch) || !is_gone(&held.path) {
             continue;
         }
         let lock = match held.locked.as_deref().map(crate::sweep::purlis_locked) {
@@ -1880,13 +1946,11 @@ pub(crate) fn let_go_where_gone(
         not_marked(plane, ws, repo, &held.piece)?;
         match lock {
             Some(mark) => {
-                clear_registration(plane, ws, repo, &held.piece, mark)?;
+                clear_registration_at(plane, ws, repo, &held.piece, &held.path, mark)?;
             }
             None => {
                 let clone = clone_dir(plane, ws, repo)?;
-                clear_stale(plane, ws, repo, &held.piece, &clone)?;
-                let record = clone.join(".git").join("worktrees").join(&held.piece);
-                crate::pieceupdate::forget_notes(plane, &record);
+                clear_with_its_notes(plane, ws, repo, &held.piece, &held.path, &clone)?;
             }
         }
     }
@@ -1912,10 +1976,8 @@ pub(crate) fn lock_registration(
         window: format!("git would not lock its record of '{piece}'."),
         terminal,
     };
-    let Some(found) = list(plane, ws, repo)?
-        .into_iter()
-        .find(|p| p.piece == piece)
-    else {
+    let path = path_for(plane, ws, repo, piece)?;
+    let Some(found) = registered_at(plane, ws, repo, &path)? else {
         return Err(stuck(format!("git no longer lists '{piece}'")));
     };
     if found.locked.is_some() {
@@ -1964,12 +2026,22 @@ pub(crate) fn unlock_registration(
     piece: &str,
     mark: ulid::Ulid,
 ) -> Result<Unlocked, Refusal> {
+    let path = path_for(plane, ws, repo, piece)?;
+    unlock_registration_at(plane, ws, repo, &path, piece, mark)
+}
+
+/// [`unlock_registration`] of the folder at `path`, which is where git says it is.
+pub(crate) fn unlock_registration_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    path: &Path,
+    piece: &str,
+    mark: ulid::Ulid,
+) -> Result<Unlocked, Refusal> {
     relocation_refusal(plane)?;
     let clone = clone_dir(plane, ws, repo)?;
-    let Some(found) = list(plane, ws, repo)?
-        .into_iter()
-        .find(|p| p.piece == piece)
-    else {
+    let Some(found) = registered_at(plane, ws, repo, path)? else {
         return Ok(Unlocked::NotLocked);
     };
     let Some(reason) = &found.locked else {
@@ -1994,30 +2066,68 @@ pub(crate) fn unlock_registration(
     Ok(Unlocked::TakenOff)
 }
 
-/// [`remove`] of a piece whose folder is gone: git's record of it cleared, where git lists it
-/// as one it can prune. Never while git's lock is on it: git lists a locked registration as one
-/// it can prune only once its lock is off, so a locked one is not found here (R-582).
+/// [`remove`] of a piece whose folder, at `path`, is gone: git's record of it cleared, where git
+/// lists it as one it can prune. Never while git's lock is on it: git lists a locked registration as
+/// one it can prune only once its lock is off, so a locked one is not found here (R-582).
 pub(crate) fn clear_stale(
     plane: &Path,
     ws: &str,
     repo: &str,
     piece: &str,
+    path: &Path,
     clone: &Path,
 ) -> Result<Removed, Refusal> {
-    // A registration whose directory is gone has no tree to check and nothing to lose.
-    let stale = list(plane, ws, repo)?
-        .into_iter()
-        .find(|p| p.piece == piece && p.prunable.is_some());
-    let Some(stale) = stale else {
-        return Err(Refusal::NoSuchPiece {
+    let stale = stale_at(plane, ws, repo, piece, path)?;
+    clear_found(plane, ws, piece, stale, clone)
+}
+
+/// The registration of the folder at `path`, where git lists it as one it can prune.
+pub(crate) fn stale_at(
+    plane: &Path,
+    ws: &str,
+    repo: &str,
+    piece: &str,
+    path: &Path,
+) -> Result<Piece, Refusal> {
+    registered_at(plane, ws, repo, path)?
+        .filter(|p| p.prunable.is_some())
+        .ok_or_else(|| Refusal::NoSuchPiece {
             ws: ws.to_string(),
             repo: repo.to_string(),
             piece: piece.to_string(),
-        });
+        })
+}
+
+/// Clears `stale`, which [`stale_at`] found gone. **A folder put back there since is a refusal, and
+/// stays** (#10556): `git worktree remove` would take one that holds no change.
+pub(crate) fn clear_found(
+    plane: &Path,
+    ws: &str,
+    piece: &str,
+    stale: Piece,
+    clone: &Path,
+) -> Result<Removed, Refusal> {
+    let is_back = |said: &str| Refusal::Stuck {
+        what: "worktree remove".into(),
+        terminal: format!(
+            "{said}\nSomething exists at that path again, so git will not clear the stale \
+             registration. Clear it yourself: git -C {} worktree prune",
+            clone.display()
+        ),
+        window: format!(
+            "git still lists a folder for '{piece}' that was gone, and something is at that place \
+             again, so git will not clear it. Nothing was removed."
+        ),
     };
     // The path git REPORTED, re-checked: it comes from `.git/worktrees/<id>/gitdir`,
     // which anything inside the clone can write, and it is the one git will act on.
     let stale_path = within_workspace(plane, ws, &stale.path)?;
+    if !is_gone(&stale_path) {
+        return Err(is_back(&format!(
+            "{} was gone, and purlis cannot say it is now",
+            stale_path.display()
+        )));
+    }
     let cleared = walk::run(
         clone,
         &[
@@ -2029,19 +2139,7 @@ pub(crate) fn clear_stale(
         git::READ,
     )?;
     if !cleared.ok() {
-        return Err(Refusal::Stuck {
-            what: "worktree remove".into(),
-            terminal: format!(
-                "{}\nSomething exists at that path again, so git will not clear the stale \
-                     registration. Clear it yourself: git -C {} worktree prune",
-                cleared.err.trim(),
-                clone.display()
-            ),
-            window: format!(
-                "git still lists a folder for '{piece}' that was gone, and something is at \
-                     that place again, so git will not clear it. Nothing was removed."
-            ),
-        });
+        return Err(is_back(cleared.err.trim()));
     }
     Ok(Removed {
         branch: stale.branch,

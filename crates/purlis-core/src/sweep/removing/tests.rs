@@ -92,7 +92,7 @@ fn step_twelve_clears_only_its_own_registration() {
 
     // Clearing before the unlock is refused: git lists a locked registration as one it can
     // prune only once its lock is off, and will not remove it while it is locked.
-    assert!(worktree::clear_stale(&plane, "alpha", "api", "mine", &clone).is_err());
+    assert!(worktree::clear_stale(&plane, "alpha", "api", "mine", &mine, &clone).is_err());
     assert!(!testgit::run(&clone, &["worktree", "remove", "--", &path]).ok());
     assert!(registered(&plane, "mine"));
 
@@ -124,6 +124,103 @@ fn step_twelve_clears_only_its_own_registration() {
     std::fs::remove_dir_all(&theirs).unwrap();
     assert!(worktree::clear_registration(&plane, "alpha", "api", "theirs", mark).is_err());
     assert!(registered(&plane, "theirs"));
+}
+
+/// The path of each folder of `api` git has a record of, by what is past the repo's own folder, and
+/// whether it is locked.
+fn on_record(plane: &Path) -> Vec<(String, bool)> {
+    let within = plane.join("workspaces/alpha/.worktrees/api");
+    let mut all: Vec<(String, bool)> = worktree::list(plane, "alpha", "api")
+        .unwrap()
+        .iter()
+        .map(|p| {
+            let at = p.path.strip_prefix(&within).unwrap();
+            (at.display().to_string(), p.locked.is_some())
+        })
+        .collect();
+    all.sort();
+    all
+}
+
+/// A folder `mine` of `api`, and one of the same name deeper, on the branch `deep`.
+fn two_of_one_name(plane: &Path, clone: &Path) -> [PathBuf; 2] {
+    let mine = plain(plane, "mine");
+    let deeper = mine.parent().unwrap().join("a/mine");
+    let at = deeper.display().to_string();
+    assert!(testgit::run(clone, &["worktree", "add", "-q", "-b", "deep", &at]).ok());
+    [mine, deeper]
+}
+
+/// #10556: which of the two git lists first is git's to say, so each is cleared with the other there.
+#[test]
+fn a_gone_folders_record_is_cleared_by_its_path_and_not_by_its_name() {
+    let clears_mine = |plane: &Path| {
+        assert!(matches!(
+            worktree::clear_gone(plane, "alpha", "api", "mine"),
+            Ok(true)
+        ));
+    };
+    let clears_deeper = |plane: &Path| {
+        assert!(worktree::let_go_where_gone(plane, "alpha", "api", "deep").is_ok());
+    };
+    for (clears, left) in [
+        (&clears_mine as &dyn Fn(&Path), "a/mine"),
+        (&clears_deeper, "mine"),
+    ] {
+        let (_dir, plane, clone) = a_plane();
+        for folder in two_of_one_name(&plane, &clone) {
+            std::fs::remove_dir_all(folder).unwrap();
+        }
+
+        clears(&plane);
+
+        assert_eq!(on_record(&plane), [(left.to_owned(), false)]);
+    }
+}
+
+/// #10556: so is the lock a removal puts on one, and takes off again.
+#[test]
+fn step_seven_locks_the_record_of_its_own_folder_and_not_of_one_of_its_name() {
+    let (_dir, plane, clone) = a_plane();
+    let [_, deeper] = two_of_one_name(&plane, &clone);
+    let mark = ulid::Ulid::from_parts(1_795_943_523_000, 7);
+    let locked = |deeper: bool, mine: bool| {
+        assert_eq!(
+            on_record(&plane),
+            [("a/mine".to_owned(), deeper), ("mine".to_owned(), mine)]
+        );
+    };
+
+    worktree::lock_registration(&plane, "alpha", "api", "mine", mark).unwrap();
+    locked(false, true);
+
+    let at = deeper.display().to_string();
+    let reason = crate::sweep::lock_reason(mark);
+    assert!(testgit::run(&clone, &["worktree", "lock", "--reason", &reason, &at]).ok());
+    worktree::unlock_registration(&plane, "alpha", "api", "mine", mark).unwrap();
+    locked(true, false);
+
+    // A leftover on the deeper one is found by git's list, and so is taken off by its path.
+    worktree::unlock_registration_at(&plane, "alpha", "api", &deeper, "mine", mark).unwrap();
+    locked(false, false);
+}
+
+/// #10556: git takes a folder that holds no change, so one that came back since the look stays only
+/// where it is looked at again.
+#[test]
+fn a_folder_put_back_after_it_was_found_gone_is_not_removed() {
+    let (_dir, plane, clone) = a_plane();
+    let mine = plain(&plane, "mine");
+    let away = plane.join("away");
+    std::fs::rename(&mine, &away).unwrap();
+    let found = worktree::stale_at(&plane, "alpha", "api", "mine", &mine).unwrap();
+    std::fs::rename(&away, &mine).unwrap();
+
+    let cleared = worktree::clear_found(&plane, "alpha", "mine", found, &clone);
+
+    assert!(cleared.is_err());
+    assert!(mine.join("README.md").is_file(), "it is there still");
+    assert!(registered(&plane, "mine"));
 }
 
 /// The `marked` of a removal of the gone folder `piece` on `branch`, judged at `tip`, its
