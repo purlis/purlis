@@ -1212,6 +1212,9 @@ pub struct PoolDisk {
     /// How many of its runners' homes Docker did not list: their disk is not known, and is
     /// said apart rather than counted as nothing.
     pub not_listed: u32,
+    /// How many of its runners' homes Docker listed with no size purlis could read (#3856), as
+    /// where Docker did not work it out: said apart too, and not as one not listed.
+    pub size_not_known: u32,
 }
 
 /// **The disk each pool's runners hold**, as the use table says it (#3493).
@@ -1231,7 +1234,7 @@ pub enum DiskHeld {
 pub fn disk_of(
     pools: &[String],
     homes: &[HomeOf],
-    held: Result<BTreeMap<String, u64>, String>,
+    held: Result<BTreeMap<String, Option<u64>>, String>,
 ) -> DiskHeld {
     let held = match held {
         Ok(held) => held,
@@ -1244,7 +1247,8 @@ pub fn disk_of(
     let pools = pools
         .iter()
         .map(|pool| {
-            let of: Vec<Option<u64>> = homes
+            // Each of its homes: not listed, listed with no size, or its size.
+            let of: Vec<Option<Option<u64>>> = homes
                 .iter()
                 .filter(|home| home.pool == *pool)
                 .map(|home| held.get(&home.volume).copied())
@@ -1252,12 +1256,16 @@ pub fn disk_of(
             let bytes: u64 = of
                 .iter()
                 .flatten()
+                .flatten()
                 .fold(0, |sum, one| sum.saturating_add(*one));
+            let count = |which: Option<Option<u64>>| {
+                u32::try_from(of.iter().filter(|one| **one == which).count()).unwrap_or(u32::MAX)
+            };
             PoolDisk {
                 pool: pool.clone(),
                 kilobytes: u32::try_from(bytes.saturating_add(500) / 1000).unwrap_or(u32::MAX),
-                not_listed: u32::try_from(of.iter().filter(|one| one.is_none()).count())
-                    .unwrap_or(u32::MAX),
+                not_listed: count(None),
+                size_not_known: count(Some(None)),
             }
         })
         .collect();
