@@ -2180,6 +2180,43 @@ fn what_xargs_hands_a_find_or_a_runner_is_read_in_time_proportional_to_the_line(
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
 
+/// A chain of runners that `xargs` appends to, each handing the next its words, is read in time
+/// proportional to the line (#10768). Asked of the reading of `xargs` alone, on a thread with room
+/// for a reading that goes a level deeper for each runner.
+#[test]
+fn a_chain_of_runners_that_xargs_appends_to_is_read_in_time_proportional_to_the_line() {
+    purlis_core::unsteered!();
+    let mut wrong = Vec::new();
+    for (shape, runner) in [
+        ("a chain of package runners", "npx "),
+        (
+            "a chain of programs that set up an environment",
+            "poetry run ",
+        ),
+    ] {
+        let time = |bytes: usize| {
+            let cmd = format!("echo x | xargs {}c", fill(runner, bytes));
+            std::thread::Builder::new()
+                .stack_size(1 << 30)
+                .spawn(move || {
+                    let began = on_the_cpu();
+                    std::hint::black_box(purlis_core::shellexpand::with_xargs_words_filled(&cmd));
+                    on_the_cpu().saturating_sub(began)
+                })
+                .expect("a thread")
+                .join()
+                .expect("the reading's thread")
+        };
+        let (t_small, t_large) = (time(8 * 1024), time(32 * 1024));
+        if t_large >= t_small * 8 + Duration::from_millis(100) {
+            wrong.push(format!(
+                "{shape}: 8 KB took {t_small:?}, 32 KB took {t_large:?}"
+            ));
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
 /// The branch folder's one-writer guard reads what each git on a line may write in time
 /// proportional to the line (#10768): the whole line was read again for each git told to write a
 /// file, and for each one `xargs` runs. Asked of that guard alone, at 64 KB and 256 KB, past the

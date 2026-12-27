@@ -1096,6 +1096,9 @@ fn a_read_only_git_told_to_write_a_file_counts_as_a_writer_of_its_branch_folder(
         "git diagnose -o d",
         "git archive -o /elsewhere/../a.tar HEAD",
         "git archive -o $T/a.tar HEAD",
+        "echo 'T:-.=/e'; git log --output=${T:-.}/a",
+        ": 'T:-.=/e'; git archive -o ${T:-.}/a.tar HEAD",
+        "echo '!T=/e'; git log --output=${!T}/a",
         "T=/elsewhere/t; T=.; git archive -o $T/a.tar HEAD",
         "T=/elsewhere/t; read T; git archive -o $T/a.tar HEAD",
         "echo f | xargs -I% git log --output=%",
@@ -1173,5 +1176,92 @@ fn a_brace_a_variable_may_open_in_a_flag_whose_dash_is_quoted_is_refused() {
     p.let_through(&[
         "n=1; git log \"--format\"=%H{$n}",
         "git show \"stash@\"{$n} --stat",
+    ]);
+}
+
+/// A flag's dash may come from what the shell fills in before the brace, or from the brace
+/// (#10768).
+#[test]
+fn a_brace_a_variable_may_open_in_a_word_whose_dash_is_filled_in_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "e=n..n; d=-; git commit $d{$e} -m x",
+            "e=n..n; d=-; git commit ${d}{$e} -m x",
+            "e=n..n; d=-; git commit \"$d\"{$e} -m x",
+            "e=n..n; git commit `echo -`{$e} -m x",
+            "e=n..n; git commit {-,-}{$e} -m x",
+            "e=-..-; git commit {$e}n -m x",
+        ]
+        .map(|line| (line, "git commit -n -m x")),
+    );
+    p.let_through(&[
+        "n=1; git log $a{$n}",
+        "git log {$n}..HEAD",
+        "git show $r@{$n}",
+    ]);
+}
+
+/// zsh reads a number before a redirection as a word of the command where it has two digits or
+/// more, or where the line goes on between it and the operator; bash reads a descriptor there,
+/// and a word before `&>`, where zsh reads a descriptor (#10768).
+#[test]
+fn a_number_one_shell_reads_as_a_word_before_a_redirection_hides_no_subcommand() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "git --work-tree 2\\\n>f push origin main",
+            "git -C 2\\\n>f push origin main",
+            "git -C 12\\\n\\\n<f push origin main",
+            "git -C 12>f push origin main",
+            "git -C 02>f push origin main",
+            "sh -c 'git -C 2\\\n>f push origin main'",
+            "git 12>f push origin main",
+            "bash -c 'git -C 2&>f push origin main'",
+            "bash -c 'git -C {x}&>f push origin main'",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+    p.let_through(&[
+        "git log 2\\\n>f",
+        "echo a 2\\\n>f b",
+        "echo a 12>f b",
+        "make 2>&1 | tail -5",
+    ]);
+}
+
+/// A script in ANSI-C quotes may spell the brace that closes a named descriptor (#10768).
+#[test]
+fn a_named_descriptor_spelled_in_an_ansi_c_script_hides_no_subcommand() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    p.refused_where(
+        &[
+            "bash -c $'git -C {x\\x7d>f push origin main'",
+            "bash -c $'git -C {x\\175>f push origin main'",
+        ]
+        .map(|line| (line, "git push origin main")),
+    );
+    p.let_through(&["bash -c $'git log -1\\n'", "echo $'a\\x7d'>f b"]);
+}
+
+/// What a placed word of a `find` may run is found behind a wrapper however many options the
+/// wrapper has (#10768).
+#[test]
+fn a_command_behind_a_wrapper_of_many_options_that_xargs_has_a_find_run_is_refused() {
+    purlis_core::unsteered!();
+    let p = Project::new();
+    let options = "-j1 ".repeat(15);
+    let line = format!(
+        "echo -exec | xargs -I% find . -maxdepth 0 % parallel {options}-N0 git push origin main ::: x \\;"
+    );
+    p.refused_where(&[(line.as_str(), "git push origin main")]);
+    p.let_through(&[
+        "ls | xargs -I% find % -type f -name a -o -name b -o -name c -o -name d -o -name e \
+         -o -name f -o -name g",
+        "ls | xargs -I% find % -type f -name a -o -name b -o -name c -o -name d -o -name e \
+         -o -name f -exec grep -l x {} +",
     ]);
 }
