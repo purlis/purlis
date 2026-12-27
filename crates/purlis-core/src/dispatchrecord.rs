@@ -575,6 +575,41 @@ pub fn before_its_start(record: &Record) -> bool {
         && record.worked == 0
 }
 
+/// **The number an orphaned task is listed and cancelled under** (#8371). A task whose chat never
+/// started ([`before_its_start`]) has the number its start was dealt, which no chat holds now
+/// (`held` says which are): a cancel takes it, and ends its dispatch. One orphaned by a restart is
+/// under [`crate::dispatched::NO_NUMBER_KNOWN`], since the number its chat had may be another
+/// chat's now (#3932).
+pub fn orphans_number(record: &Record, held: impl Fn(u32) -> bool) -> u32 {
+    let number = record.worker.chat.chat;
+    if before_its_start(record) && !held(number) {
+        number
+    } else {
+        crate::dispatched::NO_NUMBER_KNOWN
+    }
+}
+
+/// An orphaned task's liveness (#8371): one whose chat never started says so, and is never said
+/// to be a restart's orphan.
+pub fn orphans_liveness(record: &Record) -> crate::dispatchliveness::Liveness {
+    use crate::dispatchliveness::Liveness;
+    if before_its_start(record) {
+        Liveness::not_started()
+    } else {
+        Liveness::orphaned()
+    }
+}
+
+/// **How the task of `record` ended, in its record's word**, where it ended with a report: its
+/// own, or the one the app wrote in its place. A task the person ended says which way (#1488), by
+/// the app's own fact and never its report's word.
+pub fn outcome_word(record: &Record) -> Option<&'static str> {
+    match Finished::of(record) {
+        Some(how @ (Finished::StoppedByThePerson | Finished::ClosedByThePerson)) => Some(how.key()),
+        _ => Some(record.report.as_ref()?.outcome.word()),
+    }
+}
+
 /// **Takes back the record of dispatch `id` opened before its cut** ([`before_its_start`]),
 /// where its start failed and no record of a start that did not happen was written in its
 /// place (#1472). `false` where there is none, or the record is any other.

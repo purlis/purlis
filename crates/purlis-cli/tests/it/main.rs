@@ -122,6 +122,7 @@ mod profile_list;
 mod profile_sign_in;
 mod purlis_landlock_prints_the_kernels_landlock_version;
 mod purlis_queries_lists_the_catalogue;
+mod purlis_serve_answers_a_chats_quick_questions_with_no_window;
 mod purlis_serve_confines_a_chat_with_its_own_proxy;
 mod purlis_serve_hears_a_held_projects_hooks;
 mod purlis_serve_hears_sigterm_as_a_quit;

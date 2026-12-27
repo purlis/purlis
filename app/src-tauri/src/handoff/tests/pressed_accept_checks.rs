@@ -57,6 +57,12 @@ fn a_chat(held: &Held, plane: &Plane, name: &str, above: Option<(&str, &str)>) -
         .expect("it runs")
 }
 
+/// What the app answers chat `chat`'s hook, asking the policy it runs under.
+fn policy_answer(held: &Held, chat: u32) -> Answer {
+    let ask = Ask::Policy(purlis_core::hookwire::PolicyAsk { chat });
+    crate::homefacts::answer(held, held.plane_id(), &ask, &|| true).expect("an answer")
+}
+
 /// What the app answers chat `chat`'s hook: whether it says the person pressed since it started.
 fn answered_pressed(held: &Held, chat: u32) -> bool {
     match policy_answer(held, chat) {
@@ -328,7 +334,7 @@ fn after_an_app_restart_a_lifted_chat_keeps_its_cleared_record_and_is_answered_n
     let held = again.held(&id).expect("held again");
     assert!(!(held.chats().route_floors(&task_id, None).pressed)());
     for chat in [world.0, world.1, world.2] {
-        assert!(!held.chats().pressed_since_started(chat), "chat {chat}");
+        assert!(!answered_pressed(&held, chat), "chat {chat}");
     }
 }
 

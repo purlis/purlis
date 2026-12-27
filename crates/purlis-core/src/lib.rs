@@ -61,6 +61,7 @@ pub mod credguard;
 pub mod curate;
 pub mod curation;
 pub mod datahome;
+pub mod decider;
 pub mod detailedlog;
 pub mod diagnostics;
 pub mod didnotstart;

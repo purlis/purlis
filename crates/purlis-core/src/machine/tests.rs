@@ -2684,6 +2684,18 @@ fn a_named_lock_is_kept_in_the_session_hosts_folder() {
     assert!(!dir(machine.path()).join("a.lock").exists());
 }
 
+#[cfg(unix)]
+#[test]
+fn a_bounded_wait_for_a_named_lock_ends_while_another_holds_it() {
+    let machine = machine();
+    let brief = std::time::Duration::from_millis(30);
+    let lock = Lock::named(machine.path(), "a.lock");
+    assert!(Lock::named_within(machine.path(), "a.lock", brief).is_none());
+    drop(lock);
+    let now = Lock::named_within(machine.path(), "a.lock", brief).expect("let go");
+    assert!(now.held());
+}
+
 // Where a chat runs resolves in one order (#4536, ruled 2026-11-01).
 
 #[test]

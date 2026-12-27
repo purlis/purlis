@@ -2232,6 +2232,7 @@ fn send_up(held: &Held, sender: u32, kind: Kind, said: &str) -> Result<Answer, S
             purlis_core::dispatchliveness::Did::SentANote,
             SystemTime::now(),
         );
+        held.hooks().home().changed();
     }
     if kind == Kind::Question {
         // Its row says whom it is asking from now (#1484): no hook reports a question. The row
