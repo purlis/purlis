@@ -86,7 +86,14 @@ tester.run("purlis/button-at-work", rules["button-at-work"], {
   ],
 });
 
+/** The most files `button-at-work` may still be off in: lowered as files move, never raised. */
+const STILL_TO_MOVE = 85;
+
 describe("the files purlis/button-at-work is still off in (#10789)", () => {
+  it("are no more than were left at the last move, so no file joins them", () => {
+    expect(stillOff["button-at-work"].length).toBeLessThanOrEqual(STILL_TO_MOVE);
+  });
+
   it("each still has something to move, so the list only shrinks", async () => {
     const files: string[] = stillOff["button-at-work"];
     const eslint = new ESLint({
