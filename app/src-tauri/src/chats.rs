@@ -12019,13 +12019,13 @@ pub enum Looked {
 
 /// What the tab of a chat left on an older runner of pool `pool` says once `profile` is signed in
 /// on the pool's new one (#10687). *Resume* carries its conversation over or says why it can't, and
-/// the older runner may be removed soon after its last chat ends, so it is to be pressed at once.
+/// the older runner is kept while it holds one (#10737), so nothing hurries it.
 pub(crate) fn left_on_an_older_runner(pool: &str, profile: &str) -> String {
     format!(
         "'{}' is signed in again on pool {}. purlis did not restart this chat: it seems to run on \
          an older runner of the pool, and a restart would leave its conversation there. To go on, end \
-         this chat and press Resume right away, since the older runner is removed once it has no \
-         chats. Resume brings the conversation over, or says why it can't.",
+         this chat and press Resume, which brings the conversation over, or says why it can't. purlis \
+         keeps the older runner while the conversation is there.",
         purlis_core::shown::short(profile),
         purlis_core::shown::short(pool)
     )

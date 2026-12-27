@@ -880,7 +880,7 @@ for last in "$@"; do :; done
 case "$1 $2" in
 'run --detach') for a in "$@"; do case $a in purlis.runner=*) echo "${a#purlis.runner=}" > 'AT/name' ;; esac; done
   echo MADE ;;
-'run --rm') case "$*" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; esac ;;
+'run --rm') case "$*" in *' --version') echo 'purlis 0.5.1 (release profile)' ;; *'-read '*) echo 'conversations 0 0 0' ;; esac ;;
 'container inspect') [ "$last" = MADE ] && sed "s/SUCCESSOR/$(cat 'AT/name')/g" 'AT/made.json' ;;
 'container ls') for a in "$@"; do case $a in id=*) echo "${a#id=}" ;; esac; done ;;
 'image inspect') echo '[{"Os":"linux","Config":{"User":"10001:10001","Env":["HOME=/home/purlis"],"Entrypoint":["tini","--"],"Cmd":["purlis","serve"]}}]' ;;
