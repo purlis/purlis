@@ -2181,7 +2181,15 @@ impl Ledger {
         report: Handback,
         file: Option<PathBuf>,
     ) {
+        let told = self
+            .landed
+            .get(&task)
+            .is_some_and(|left| left.contains(&Landed::FollowUp));
         self.keep(task, asker, report, file, false);
+        // This report is not of a fix no turn has been handed: it owes one of that fix still.
+        if told {
+            self.landed(task, Landed::FollowUp);
+        }
     }
 
     /// `task` has sent its last report: a question it had open is closed with it, since an answer
