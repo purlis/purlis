@@ -118,7 +118,8 @@ impl Pairing {
             .try_into()
             .map_err(|_| BridgeError::NotALinkKey)?;
         let at = std::net::SocketAddr::new(read.address, read.port).to_string();
-        let (upgrade, request) = Upgrade::asked(&at, websocket::PAIRING).map_err(|_| BridgeError::NoRandomness)?;
+        let (upgrade, request) =
+            Upgrade::asked(&at, websocket::PAIRING).map_err(|_| BridgeError::NoRandomness)?;
         Ok(Arc::new(Self {
             home: ScannedHome {
                 home: read.home.clone(),
@@ -180,6 +181,9 @@ impl Pairing {
             signing_signature: hex(&signing_signature),
             name,
             app,
+            // This app's signing key takes the passcode too, so it is said to be no approval key.
+            approves: None,
+            replaces: None,
         };
         let sealed = going
             .link

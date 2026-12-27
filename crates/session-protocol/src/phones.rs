@@ -9,7 +9,7 @@
 //! computer: the list, taking a phone out of it, turning the route on, and pairing.
 //!
 //! No key crosses here, not even a public one: a phone is named by the device id the host gave
-//! it and by the name it gave itself.
+//! it and by the name it gave itself, and a new key that waits for the person's press by its hash.
 
 use serde::{Deserialize, Serialize};
 
@@ -715,6 +715,44 @@ pub struct PairedPhone {
     pub last_seen: Option<u64>,
     /// Whether it is linked now.
     pub linked: bool,
+    /// What it approves with (1.129). None from a host before it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub approves: Option<PhoneApproves>,
+    /// The new key it made and that waits for the person's press (1.129).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub waiting_key: Option<WaitingKey>,
+}
+
+/// **What a paired phone approves with** (1.129, ADR 0136 as amended 2026-12-26).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "with", rename_all = "snake_case")]
+pub enum PhoneApproves {
+    /// A key that works only with this unlock.
+    ApprovalKey { unlock: PhoneUnlock },
+    /// The key it was paired with before there were approval keys, until `until`, in seconds since
+    /// 1970.
+    OldKey { until: u64 },
+    /// Nothing: it is reading only.
+    Nothing,
+}
+
+/// The unlock an approval key takes, as its phone said: for the words alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PhoneUnlock {
+    Face,
+    Touch,
+}
+
+/// **A new key of a phone's that waits for the person's press** (1.129): it signs nothing until
+/// [`crate::session::Command::SettlePhoneKey`] names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct WaitingKey {
+    /// The key's hash.
+    pub key: String,
+    pub unlock: PhoneUnlock,
+    /// When the phone gave it, in seconds since 1970. It waits 7 days.
+    pub given_at: u64,
 }
 
 /// **The route phones come in on, as it stands** (#9759, ADR 0136 §5).
@@ -791,6 +829,9 @@ pub struct PairingNow {
     /// with nothing hidden in it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub waiting: Option<String>,
+    /// Whether the phone that waits brought no key to approve with, so it is reading only (1.129).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub reads_only: bool,
     /// How many connections failed to prove they held the code.
     #[serde(default)]
     pub tried: u32,
