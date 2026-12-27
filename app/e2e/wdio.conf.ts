@@ -221,7 +221,7 @@ export const config: WebdriverIO.Config = {
   maxInstances: 1,
   // A spec file that fails is started once more in CI, and a pass on that retry is a flake: named
   // as a warning, never silently green (ADR 0127, `flaky.ts`). Every config spreads this one.
-  specFileRetries: SPEC_FILE_RETRIES,
+  specFileRetries: SPEC_FILE_RETRIES * 0, // [PROBE-5615] once: a second hour would be cut anyway
   framework: "mocha",
   reporters: ["spec"],
   logLevel: "warn",

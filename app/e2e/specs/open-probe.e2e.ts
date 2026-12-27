@@ -4,7 +4,7 @@
 // [PROBE-5615] Temporary, never merged: which part of an open grows with the chats open (#5615),
 // and what is left of closed ones (#10589). Writes `logs/open-probe.jsonl`; judges nothing.
 
-import { type ChildProcess, spawn } from "node:child_process";
+import { type ChildProcess, execFileSync, spawn } from "node:child_process";
 import { readFileSync } from "node:fs";
 import process from "node:process";
 import { browser } from "@wdio/globals";
@@ -63,6 +63,57 @@ const ROUNDS_BY = 30;
 const BLOCKS_BY = 62;
 const BEGAN = Date.now();
 const past = (minutes: number) => Date.now() - BEGAN > minutes * 60_000;
+
+/** No more chats are opened with less than this left, so the runner lives to upload its logs: a
+ *  scheduled night's Linux runner died at 180 to 190 chats, and its artifact with it (#10589). */
+const STOP_OPENING_KB = 1_500_000;
+/** Below this the app is ended at once. Under what `underPressure` leaves free on purpose. */
+const END_THE_APP_KB = 350_000;
+
+/** The machine's memory, in kB, from the kernel: what is free, the swap, and what holds the rest. */
+function machineMemory(): Record<string, number> | null {
+  if (process.platform !== "linux") return null;
+  const info = readFileSync("/proc/meminfo", "utf8");
+  const said: Record<string, number> = {};
+  for (const key of [
+    "MemTotal",
+    "MemAvailable",
+    "SwapTotal",
+    "SwapFree",
+    "AnonPages",
+    "Shmem",
+    "Slab",
+    "PageTables",
+    "KernelStack",
+  ])
+    said[key] = Number(new RegExp(`^${key}:\\s+(\\d+)`, "m").exec(info)?.[1] ?? -1);
+  // Since the machine started: how often it pushed pages out and brought them back.
+  const vm = readFileSync("/proc/vmstat", "utf8");
+  for (const key of ["pswpin", "pswpout", "oom_kill"])
+    said[key] = Number(new RegExp(`^${key} (\\d+)`, "m").exec(vm)?.[1] ?? -1);
+  return said;
+}
+const available = () => machineMemory()?.MemAvailable ?? Number.POSITIVE_INFINITY;
+const short = () => available() < STOP_OPENING_KB;
+
+/** Resident memory by program, in kB, with how many run: the ten that hold the most. */
+function byProgram(): Record<string, { kb: number; n: number }> {
+  const all: Record<string, { kb: number; n: number }> = {};
+  for (const line of execFileSync("ps", ["-A", "-o", "rss=,comm="], { encoding: "utf8" }).split(
+    "\n",
+  )) {
+    const row = /^\s*(\d+)\s+(.+)$/.exec(line);
+    if (row === null) continue;
+    const one = (all[row[2]] ??= { kb: 0, n: 0 });
+    one.kb += Number(row[1]);
+    one.n += 1;
+  }
+  return Object.fromEntries(
+    Object.entries(all)
+      .sort(([, a], [, b]) => b.kb - a.kb)
+      .slice(0, 10),
+  );
+}
 
 const log = (record: object) => {
   logLine("open-probe.jsonl", { atMs: Date.now() - BEGAN, ...record });
@@ -131,7 +182,16 @@ async function measuredOpen(how: How, chats: number, phase: string): Promise<voi
   const steps = await open(how);
   const atGone = await read();
   if (!filling) await quiet();
-  log({ phase, how, chats, steps, atGone, settled: await read(), runner: runnerNow() });
+  log({
+    phase,
+    how,
+    chats,
+    steps,
+    atGone,
+    settled: await read(),
+    runner: runnerNow(),
+    machine: machineMemory(),
+  });
 }
 
 /** The web content processes' memory by kind, in kB, from the kernel's own account of it. */
@@ -167,6 +227,8 @@ async function memory(step: string, pid: number): Promise<void> {
     byKind: memoryByKind(web.webContentPids),
     page: await read(),
     runner: runnerNow(),
+    machine: machineMemory(),
+    byProgram: byProgram(),
   });
 }
 
@@ -188,9 +250,6 @@ async function collected(step: string, pid: number): Promise<void> {
   await browser.pause(5_000);
   await memory(`${step}: collected`, pid);
 }
-
-const available = () =>
-  Number(/^MemAvailable:\s+(\d+)/m.exec(readFileSync("/proc/meminfo", "utf8"))?.[1] ?? 0);
 
 /** Fills the runner's memory to its last 700 MB and holds it, so WebKit hears it is short. */
 async function underPressure(pid: number): Promise<void> {
@@ -215,7 +274,19 @@ async function underPressure(pid: number): Promise<void> {
 describe("[PROBE-5615] what an open costs, and what a close leaves", function () {
   this.timeout(80 * 60_000);
 
+  // The last resort: a dead runner uploads nothing, a dead app still leaves every row.
+  let watch: NodeJS.Timeout | undefined;
+  before(() => {
+    watch = setInterval(() => {
+      if (available() >= END_THE_APP_KB) return;
+      clearInterval(watch);
+      log({ step: "ended the app: the machine is out of memory", machine: machineMemory() });
+      for (const pid of appProcesses(app).windows) process.kill(pid, "SIGKILL");
+    }, 1_000);
+  });
+
   after(async () => {
+    clearInterval(watch);
     await setArm("all");
     await endEveryChat(400);
   });
@@ -234,10 +305,15 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
       }
       await setArm(how);
       const from = Date.now();
-      for (let n = 0; n < ROUND_CHATS; n += 1) await open(how);
+      let opened = 0;
+      while (opened < ROUND_CHATS && !short()) {
+        await open(how);
+        opened += 1;
+        if (opened % 10 === 0) await memory(`round ${at + 1} (${how}) ${opened} open`, pid);
+      }
       const openedMs = Date.now() - from;
       await closeEvery(how);
-      log({ step: `round ${at + 1}`, how, openedMs, tookMs: Date.now() - from });
+      log({ step: `round ${at + 1}`, how, opened, openedMs, tookMs: Date.now() - from });
       await memory(`round ${at + 1} (${how}) closed`, pid);
       await collected(`round ${at + 1} (${how}) closed`, pid);
     }
@@ -249,19 +325,19 @@ describe("[PROBE-5615] what an open costs, and what a close leaves", function ()
     const pid = windows[0];
     let chats = 0;
     for (const start of STARTS) {
-      while (chats < start && !past(BLOCKS_BY)) {
+      while (chats < start && !past(BLOCKS_BY) && !short()) {
         await measuredOpen("all", chats, "fill");
         chats += 1;
       }
-      if (past(BLOCKS_BY)) {
-        log({ step: `out of time before the block at ${start}`, chats });
+      if (past(BLOCKS_BY) || short()) {
+        log({ step: `stopped before the block at ${start}`, chats, machine: machineMemory() });
         break;
       }
       for (const how of BLOCK) {
         await setArm(how);
         // The switch of arms draws the list again; that is no part of the next open.
         await browser.pause(1_000);
-        for (let n = 0; n < EACH; n += 1) {
+        for (let n = 0; n < EACH && !short(); n += 1) {
           await measuredOpen(how, chats, `block at ${start}`);
           chats += 1;
         }
