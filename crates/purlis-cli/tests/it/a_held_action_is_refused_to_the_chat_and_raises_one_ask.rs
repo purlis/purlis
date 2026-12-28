@@ -136,12 +136,16 @@ impl Chat {
                             ci: Ci::Passed,
                             why: None,
                             failed: Vec::new(),
+                            each: Vec::new(),
                         },
                         ruleset: mergehold::Ruleset::Protects,
                         gaps: String::new(),
                         approved_by: None,
                         squash: false,
                         read_at: 1_000,
+                        required: purlis_core::forge::checks::Required::Unnamed,
+                        reviews_read: true,
+                        skips_checks: None,
                     };
                     Ok((key, facts))
                 };

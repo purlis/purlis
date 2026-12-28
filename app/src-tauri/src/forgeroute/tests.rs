@@ -6702,12 +6702,16 @@ fn a_chats_retarget_is_refused_through_the_route_and_the_planes_merge_holds() {
             ci: purlis_core::forge::checks::Ci::Passed,
             why: None,
             failed: Vec::new(),
+            each: Vec::new(),
         },
         ruleset: Ruleset::Protects,
         gaps: String::new(),
         approved_by: None,
         squash: false,
         read_at: 40,
+        required: purlis_core::forge::checks::Required::Unnamed,
+        reviews_read: true,
+        skips_checks: None,
     };
     held.merge_holds().raised_for_a_test(
         4,
