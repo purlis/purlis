@@ -1799,17 +1799,27 @@ pub fn kept_open(root: &Path, id: &str) -> io::Result<bool> {
 /// **The report of task `id` reached no chat** (#1513): the chat that asked had gone, and the
 /// report was kept in `kept` for its workspace, or for nobody where `kept` is none. `false`
 /// for a record that is not there, is not a task's, or says so already: the first word is
-/// the one kept. A name that is not one a kept report has is not written.
+/// the one kept. **But a record that says it with no name is given `kept`** (#2226): its session
+/// host marked it owed before any copy was kept, and a copy no record names is never taken back.
+/// A name that is not one a kept report has is not written.
 pub fn kept_undelivered(root: &Path, id: &str, kept: Option<&str>) -> io::Result<bool> {
     let kept = kept.filter(|name| crate::handback::a_kept_name(name));
     change(root, id, |record| {
-        if record.mode != Mode::Task || record.undelivered.is_some() {
+        if record.mode != Mode::Task {
             return false;
         }
-        record.undelivered = Some(Undelivered {
-            kept: kept.map(str::to_owned),
-            rest: Default::default(),
-        });
+        match record.undelivered.as_mut() {
+            Some(owed) if owed.kept.is_none() && kept.is_some() => {
+                owed.kept = kept.map(str::to_owned);
+            }
+            Some(_) => return false,
+            None => {
+                record.undelivered = Some(Undelivered {
+                    kept: kept.map(str::to_owned),
+                    rest: Default::default(),
+                });
+            }
+        }
         true
     })
 }
@@ -3200,6 +3210,37 @@ pub fn ended_unreported(record: &Record, usage: Option<Usage>) -> Ending {
             outcome: Outcome::Failed,
             text: ENDED_WITHOUT_A_REPORT.to_owned(),
             changed: Changed::default(),
+            rest: Default::default(),
+        }),
+        usage,
+    }
+}
+
+/// How `record`'s dispatch ends with its persona chat's report: `outcome` and `text` are the
+/// report's, and `changed` is what it says changed, where it says.
+pub fn ended_reporting(
+    record: &Record,
+    outcome: Outcome,
+    text: &str,
+    changed: Option<&str>,
+    usage: Option<Usage>,
+) -> Ending {
+    Ending {
+        report: Some(Report {
+            outcome,
+            text: text.to_owned(),
+            // What it says changed is the chat's own words, kept as said (#1452). The branch
+            // is the one the app cut for it (#1453), from this record and never from the
+            // report.
+            changed: Changed {
+                said: changed.map(str::to_owned),
+                branch: record
+                    .place
+                    .worktree
+                    .as_ref()
+                    .and_then(|tree| tree.branch.clone()),
+                ..Changed::default()
+            },
             rest: Default::default(),
         }),
         usage,
