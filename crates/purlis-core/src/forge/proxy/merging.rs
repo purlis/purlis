@@ -64,7 +64,7 @@ pub enum MergeHeldBy {
 }
 
 impl MergeHeldBy {
-    /// The sentence the 403 ends with. Only a rule about deleting the head speaks of that.
+    /// The sentence the 403 ends with, and the person's row begins with. Only a rule about deleting the head speaks of that.
     pub(super) fn said(&self) -> String {
         const MAY_DELETE: &str = "the forge may delete the head once merged, and ";
         let deleting = |deletes: bool| if deletes { MAY_DELETE } else { "" };
@@ -124,7 +124,7 @@ fn not_owned(why: Option<&NotOwned>, request: u64) -> String {
 }
 
 /// The chat named `name`, or `unnamed` where purlis has no name for it.
-fn chat_named(name: Option<&str>, unnamed: &str) -> String {
+pub(crate) fn chat_named(name: Option<&str>, unnamed: &str) -> String {
     name.filter(|name| !name.trim().is_empty())
         .map_or_else(|| unnamed.to_owned(), quoted)
 }

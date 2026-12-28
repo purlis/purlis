@@ -2018,6 +2018,13 @@ impl Held {
         {
             self.chats.tell_outcome(session, lost.outcome());
         }
+        // And each whose held merge waited (#10656).
+        for (session, lost) in self
+            .merge_holds()
+            .told_lost(|id| self.chats.session_of_id(id))
+        {
+            self.chats.tell_outcome(session, lost.outcome());
+        }
         // And the push asks the last run left waiting are listed again, each under its chat put
         // back here; one whose chat is not is told as lost (#10507). Where the record of what was
         // open was refused, no chat could come back, so they wait in their file for the reopen
@@ -6389,6 +6396,15 @@ impl Planes {
         // the handoff's reason.
         held.held_acts()
             .keep_record_in(Arc::new(crate::heldlost::Record::new(
+                held.root().to_path_buf(),
+                {
+                    let weak = Arc::downgrade(&held);
+                    Arc::new(move |session| weak.upgrade()?.chats().id_of(session))
+                },
+            )));
+        // And which held merges wait (#10656).
+        held.merge_holds()
+            .keep_record_in(Arc::new(crate::heldlost::Record::of_merges(
                 held.root().to_path_buf(),
                 {
                     let weak = Arc::downgrade(&held);

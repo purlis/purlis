@@ -80,6 +80,8 @@ struct Fake {
     /// Whether chat 4's merges are held only because this machine has not accepted the
     /// project's policy (#9845, #7779).
     unaccepted: bool,
+    /// What purlis's records say of request 12, and `None` where they were not read (#10656).
+    says: Mutex<Option<mergehold::Recorded>>,
     /// The time, where a test pins it (#10508).
     clock: Mutex<Option<u64>>,
 }
@@ -95,6 +97,7 @@ fn at(sha: &str) -> mergehold::Read {
             author: "octo".to_owned(),
             squash: false,
             conflicts: false,
+            from: None,
         },
         facts: facts(),
     }
@@ -170,6 +173,7 @@ impl Fake {
             waits_at_landed: Mutex::new(Vec::new()),
             waits_at_record: Mutex::new(Vec::new()),
             unaccepted: false,
+            says: Mutex::new(None),
             clock: Mutex::new(None),
         };
         fake.lists("o/r", "https://github.com/o/r");
@@ -265,6 +269,14 @@ impl Project for Fake {
             }
             read
         })
+    }
+    fn recorded(&self, on: &OnForge, _number: u64, at: &HeadAt) -> Option<mergehold::Recorded> {
+        assert_eq!(on.path, "o/r");
+        assert!(!at.sha.is_empty());
+        self.says.lock().unwrap().clone()
+    }
+    fn chat_name(&self, id: &str) -> Option<String> {
+        (id == "chat-one").then(|| "Fix `login`".to_owned())
     }
     fn record(&self, chat: u32, stop: Stop) {
         let waits = self.holds.waits_on("github.com", 443, "o/r", 12);
@@ -393,7 +405,7 @@ fn refused(answer: Answer) -> String {
 
 /// [`answer_within`] as a hook asks it: the forge read within the hook's wait.
 fn answer(project: &dyn Project, ask: &MergeAsk) -> Answer {
-    answer_within(project, ask, mergehold::THE_FORGE_IS_READ_WITHIN)
+    answer_within(project, ask, mergehold::THE_FORGE_IS_READ_WITHIN, None)
 }
 
 /// #9317: a hook waits on its merge's read for [`mergehold::THE_FORGE_IS_READ_WITHIN`], but a
@@ -411,7 +423,8 @@ fn only_a_hooks_merge_is_read_within_the_hooks_wait() {
         answer_within(
             &project,
             &project.ask(12),
-            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            None
         ),
         Answer::MergeHeld { .. }
     ));
@@ -631,7 +644,10 @@ fn a_merge_the_app_raises_no_ask_for_is_answered_no_and_held_nowhere() {
         ));
     }
     let why = refused(answer(&project, &project.ask(99)));
-    assert!(why.contains("as many as one chat may"), "{why}");
+    assert_eq!(
+        why,
+        "Three of this chat's merges already wait for the person."
+    );
     assert_eq!(project.holds.every().len(), mergehold::AT_MOST_PER_CHAT);
     assert_eq!(project.holds_recorded(), mergehold::AT_MOST_PER_CHAT);
 }
@@ -3587,4 +3603,108 @@ fn the_watch_ends_an_idle_chats_push_ask_at_four_hours_tells_it_once_and_stops()
     );
     assert!(project.waited.lock().unwrap().is_empty(), "no forge read");
     purlis_core::windowonly::project_ended(&project.root);
+}
+
+/// The one held merge's facts, as its row is given them.
+fn row(project: &Fake) -> crate::asking::MergeShown {
+    match crate::asking::merge_hold(&super::waiting_now(project)[0]).answer {
+        crate::asking::AnswerPath::MergeHold { facts, .. } => *facts,
+        other => panic!("a merge hold's path: {other:?}"),
+    }
+}
+
+fn said(vouch: mergehold::Vouch) -> Option<mergehold::Recorded> {
+    Some(mergehold::Recorded {
+        owner: Some("chat-one".to_owned()),
+        vouch: Some(vouch),
+        ..Default::default()
+    })
+}
+
+/// R-030, R-163, R-164: the row says the rule the route gave, the chat that pushed the head and
+/// what the chats said of it, each chat by what the person calls it.
+#[test]
+fn a_held_merges_row_says_its_reason_its_owner_and_its_vouch() {
+    use crate::asking::VouchShown;
+    let project = Fake::new();
+    *project.says.lock().unwrap() = said(mergehold::Vouch::Ready("chat-gone".to_owned()));
+    let why = "Held whatever `guards.merge` says: purlis could not read that head from the forge.";
+    assert!(matches!(
+        answer_within(
+            &project,
+            &project.ask(12),
+            mergehold::THE_FORGE_IS_READ_OFF_THE_HOOK_WITHIN,
+            Some(why)
+        ),
+        Answer::MergeHeld { .. }
+    ));
+    let shown = row(&project);
+    assert_eq!(shown.reason.as_deref(), Some(why));
+    assert_eq!(shown.owner.as_deref(), Some("`Fix 'login'`"));
+    assert_eq!(
+        shown.vouch,
+        Some(VouchShown::Ready {
+            chat: "a chat that has closed".to_owned()
+        })
+    );
+    assert_eq!(shown.digest, project.holds.every()[0].digest());
+}
+
+/// A hook's own merge gives no reason, and one whose records were read too late is still raised.
+#[test]
+fn a_merge_whose_records_are_late_is_raised_and_the_next_read_fills_them() {
+    let project = Fake::new();
+    assert!(matches!(
+        answer(&project, &project.ask(12)),
+        Answer::MergeHeld { .. }
+    ));
+    let bare = row(&project);
+    assert_eq!((bare.reason, bare.owner, bare.vouch), (None, None, None));
+
+    *project.says.lock().unwrap() = said(mergehold::Vouch::Nobody);
+    let drawn = *project.redrawn.lock().unwrap();
+    super::watched_once(&project);
+    assert_eq!(row(&project).vouch, Some(crate::asking::VouchShown::Nobody));
+    assert!(
+        *project.redrawn.lock().unwrap() > drawn,
+        "the row is drawn again"
+    );
+    assert_eq!(row(&project).changed, None, "it is no change of the merge");
+}
+
+/// R-125: the asks that wait as purlis stops are told their chats at the next start, each once.
+#[test]
+fn a_merge_that_waited_as_purlis_stopped_is_told_its_chat_as_lost() {
+    let project = Fake::new();
+    std::fs::create_dir_all(purlis_core::plane::state_dir(&project.root)).unwrap();
+    let record = || {
+        std::sync::Arc::new(crate::heldlost::Record::of_merges(
+            project.root.clone(),
+            std::sync::Arc::new(|session| (session == 4).then(|| "chat-four".to_owned())),
+        ))
+    };
+    project.holds.keep_record_in(record());
+    assert!(project.holds.told_lost(|_| None).is_empty());
+    answer(&project, &project.ask(12));
+    project.holds.keep_record();
+
+    let next = MergeHolds::default();
+    next.keep_record_in(record());
+    let told = next.told_lost(|id| (id == "chat-four").then_some(9));
+    assert_eq!(told.len(), 1, "{told:?}");
+    let (session, lost) = &told[0];
+    assert_eq!(*session, 9);
+    let outcome = lost.outcome();
+    assert!(
+        matches!(&outcome.about, About::Merge { repo, number: 12 } if repo == "o/r"),
+        "{outcome:?}"
+    );
+    assert!(
+        outcome.line().contains("Lost when purlis restarted"),
+        "{}",
+        outcome.line()
+    );
+    let again = MergeHolds::default();
+    again.keep_record_in(record());
+    assert!(again.told_lost(|_| Some(9)).is_empty(), "told once");
 }

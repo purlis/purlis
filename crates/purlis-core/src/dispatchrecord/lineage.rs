@@ -129,6 +129,13 @@ impl Lineage {
         asker
     }
 
+    /// What the dispatch that gave the chat this was loaded for its task calls it, where one did.
+    pub fn name(&self) -> Option<String> {
+        super::worked_in(&self.records, &self.chat)
+            .last()
+            .map(|record| record.worker.chat.name.clone())
+    }
+
     /// Whether the chat this was loaded for is a task of chat `parent` on `branch`, the branch
     /// purlis cut for it, and whether it has ended. `None` is no link.
     ///
