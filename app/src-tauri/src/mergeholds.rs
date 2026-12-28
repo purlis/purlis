@@ -1195,7 +1195,8 @@ fn to_watch(project: &dyn Project) -> bool {
 /// read. An ask keeps the lock it shows, unless its lock is still to be read
 /// ([`mergehold::Ruleset::still_to_read`]): a raise on a hook's path, whose short wait the lock
 /// read usually outlasts, shows it unknown until this read. So it is with which checks the base
-/// requires, which the same read gives ([`mergehold::Waits::required_unread`], #10785).
+/// requires, which the same read gives ([`mergehold::Waits::required_unread`], #10785), unless
+/// they can't be read as things stand ([`mergehold::Waits::required_refused`]).
 fn watched_once(project: &dyn Project) -> bool {
     purlis_core::windowonly::expire(project.root(), project.now());
     let holds = project.holds();
@@ -1981,6 +1982,7 @@ impl Refused {
             // Nothing the press did: the ask waits, its question as it was (#10785).
             NotMerged::WaitsForChecks { .. }
             | NotMerged::RequiredUnread { .. }
+            | NotMerged::RequiredRefused { .. }
             | NotMerged::Unread { .. } => None,
             NotMerged::NotHeld
             | NotMerged::Performing(_)

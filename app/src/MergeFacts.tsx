@@ -65,7 +65,9 @@ const namesOf = (names: readonly string[]) =>
 /**
  * **The checks, the ones its base requires apart from the rest** (#10785): the word is of the
  * required ones, with those waited for and those that failed by name, and a failed check that
- * isn't required is named as that. Where the forge names no required check, the word is of all.
+ * isn't required is named as that. One a status passed, where the rule names an app, is named too:
+ * only GitHub can tell which app posted it. Where the forge names no required check, the word is of
+ * all.
  */
 const checksSaid = (facts: MergeShown) =>
   [
@@ -73,9 +75,19 @@ const checksSaid = (facts: MergeShown) =>
     ...(facts.required_unread
       ? ["purlis cannot read which checks its base requires, and asks the forge again by itself."]
       : []),
+    ...(facts.required_refused !== null
+      ? [
+          `purlis can't read which checks its base requires: ${facts.required_refused.replace(/[.\s]+$/u, "")}. Merge it on the forge, or put that right and have the chat ask again.`,
+        ]
+      : []),
     ...(facts.failed.length > 0 ? [`Failed: ${namesOf(facts.failed)}.`] : []),
     ...(facts.waiting.length > 0
       ? [`Waiting for required checks: ${namesOf(facts.waiting)}.`]
+      : []),
+    ...(facts.unconfirmed.length > 0
+      ? [
+          `Passed, app not confirmed: ${namesOf(facts.unconfirmed)}. GitHub confirms which app posted a status when it merges.`,
+        ]
       : []),
     ...(facts.other_red.length > 0
       ? [`Failed, but not required: ${namesOf(facts.other_red)}.`]

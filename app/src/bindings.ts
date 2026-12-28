@@ -14275,12 +14275,22 @@ export type MergeShown = {
 	 */
 	required_unread: boolean,
 	/**
+	 *  **Why which checks its base requires can't be read as things stand** (#10785), written out
+	 *  inertly: the row offers no press, and purlis does not ask by itself again.
+	 */
+	required_refused: string | null,
+	/**
 	 *  The required checks still running or not reported, by name, written out inertly: while
 	 *  there is one, the row offers no press.
 	 */
 	waiting: string[],
 	/**  The required checks that failed, by name, written out inertly. */
 	failed: string[],
+	/**
+	 *  The required checks passed by a status that does not say which app posted it, where the
+	 *  rule names one (#10785), by name, written out inertly: GitHub confirms the app.
+	 */
+	unconfirmed: string[],
 	/**
 	 *  The checks that failed and are not required, by name, written out inertly: never the
 	 *  verdict.

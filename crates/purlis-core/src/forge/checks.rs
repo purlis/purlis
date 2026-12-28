@@ -93,11 +93,18 @@ pub struct RequiredCheck {
 }
 
 impl RequiredCheck {
-    /// Whether `check` is this one. **Where the rule names an app, only that app's check is**: a
-    /// check that does not say its app (a commit status, which anyone who may write one posts
-    /// under any name) is never it.
+    /// Whether `check` is this one, as far as purlis can tell. **Where the rule names an app,
+    /// another app's check never is.** A commit status does not say which app posted it, so one of
+    /// this name counts, unconfirmed ([`Judged::unconfirmed`]): the forge, which knows, holds the
+    /// merge to the app.
     fn is(&self, check: &EachCheck) -> bool {
-        self.name == check.name && (self.app.is_none() || self.app == check.app)
+        self.name == check.name
+            && (self.app.is_none() || check.app.is_none() || self.app == check.app)
+    }
+
+    /// Whether `check` is known to be this one's: of the app the rule names, where it names one.
+    fn confirmed_by(&self, check: &EachCheck) -> bool {
+        self.is(check) && (self.app.is_none() || self.app == check.app)
     }
 }
 
@@ -109,9 +116,25 @@ pub enum Required {
     Unnamed,
     /// These, which may be none.
     Named(Vec<RequiredCheck>),
-    /// They were not read, for whatever reason: every read asks for them again, and no press is
-    /// offered until one gives them.
+    /// They were not read this time, in a way that may pass by itself: every read asks for them
+    /// again, and no press is offered until one gives them.
     Unread,
+    /// **They can't be read as things stand, in these words**: the forge refuses the sign-in, or
+    /// its answer is one purlis does not read whole. Asking again gives the same, so nothing does
+    /// by itself, and no press is offered.
+    Refused(String),
+}
+
+impl Required {
+    /// What `read`, a forge's answer to which checks a branch requires, says of them.
+    pub fn of(read: Result<Option<Vec<RequiredCheck>>, ForgeError>) -> Required {
+        match read {
+            Ok(Some(named)) => Required::Named(named),
+            Ok(None) => Required::Unnamed,
+            Err(why) if why.passing() => Required::Unread,
+            Err(why) => Required::Refused(why.to_string()),
+        }
+    }
 }
 
 /// **The checks at a commit, judged by those its base requires** ([`Checks::judged`]).
@@ -124,6 +147,9 @@ pub struct Judged {
     pub waiting: Vec<String>,
     /// The required checks that failed.
     pub failed: Vec<String>,
+    /// **The required checks that passed by a status that does not say its app**, where the rule
+    /// names one: only the forge can tell whether that app posted it.
+    pub unconfirmed: Vec<String>,
     /// The checks that failed and are not required: never the verdict.
     pub other_red: Vec<String>,
 }
@@ -155,6 +181,7 @@ impl Checks {
             by_required: false,
             waiting: Vec::new(),
             failed: Vec::new(),
+            unconfirmed: Vec::new(),
             other_red: Vec::new(),
         };
         let Required::Named(named) = required else {
@@ -182,6 +209,9 @@ impl Checks {
             match ci {
                 Ci::Running | Ci::NotRun => add(&mut judged.waiting, &one.name),
                 Ci::Failed => add(&mut judged.failed, &one.name),
+                Ci::Passed if !self.each.iter().any(|check| one.confirmed_by(check)) => {
+                    add(&mut judged.unconfirmed, &one.name);
+                }
                 Ci::Passed | Ci::Unknown => {}
             }
         }
@@ -792,21 +822,54 @@ mod tests {
         assert_eq!(waiting.ci, Ci::Running);
         assert_eq!(waiting.waiting, ["expected"]);
 
-        // A status of the same name is anyone's to post: it is not the check of the app named.
-        let bound = named(vec![required("legacy", Some(7))]);
+        assert!(passed.unconfirmed.is_empty(), "{:?}", passed.unconfirmed);
+
+        // A status does not say its app: it passes the rule, and the row says who confirms it.
+        let bound = named(vec![required("legacy", Some(7)), required("gate", Some(1))]);
+        assert_eq!((bound.ci, bound.waiting), (Ci::Passed, Vec::new()));
+        assert_eq!(bound.unconfirmed, ["legacy"]);
+        // A check run says its app: another app's is never the one the rule names.
+        let other = named(vec![required("gate", Some(7))]);
         assert_eq!(
-            (bound.ci, bound.waiting),
-            (Ci::Running, vec!["legacy".to_owned()])
+            (other.ci, other.waiting),
+            (Ci::Running, vec!["gate".to_owned()])
         );
 
         for unnamed in [
             Required::Unnamed,
             Required::Named(Vec::new()),
             Required::Unread,
+            Required::Refused("no".to_owned()),
         ] {
             let every = checks.judged(&unnamed);
             assert_eq!((every.ci, every.by_required), (Ci::Failed, false));
         }
+    }
+
+    /// #10785: a read of the required checks that failed is asked for again only where it may
+    /// pass by itself. One the forge refuses, or answers in a way purlis does not read, stands.
+    #[test]
+    fn required_checks_that_cannot_be_read_as_things_stand_are_told_from_those_not_read_yet() {
+        use crate::forge::Failure;
+        for passing in [Failure::Transport, Failure::RateLimited { reset: None }] {
+            let read = Required::of(Err(ForgeError::of(passing, "no answer")));
+            assert_eq!(read, Required::Unread);
+        }
+        let shape = github_required(
+            &[json!({"type": "required_status_checks", "parameters": {}})],
+            None,
+        );
+        for standing in [
+            ForgeError::of(Failure::Forbidden, "HTTP 403"),
+            ForgeError::of(Failure::NotFound, "HTTP 404"),
+            ForgeError::of(Failure::Auth, "HTTP 401"),
+            ForgeError::new("a full page of rules".to_owned()),
+            shape.expect_err("a rule in no known words").into(),
+        ] {
+            let why = standing.to_string();
+            assert_eq!(Required::of(Err(standing)), Required::Refused(why));
+        }
+        assert_eq!(Required::of(Ok(None)), Required::Unnamed);
     }
 
     fn runs(list: &[(&str, Option<&str>)]) -> Checks {

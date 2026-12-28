@@ -1133,9 +1133,8 @@ pub fn read_with(
         Some(Err(_)) => (Ruleset::Unknown(late.to_owned()), String::new()),
     };
     let required = match required.map(|read| read.recv_timeout(left())) {
-        Some(Ok(Ok(Some(named)))) => crate::forge::checks::Required::Named(named),
-        Some(Ok(Ok(None))) => crate::forge::checks::Required::Unnamed,
-        Some(Ok(Err(_)) | Err(_)) | None => crate::forge::checks::Required::Unread,
+        Some(Ok(read)) => crate::forge::checks::Required::of(read),
+        Some(Err(_)) | None => crate::forge::checks::Required::Unread,
     };
     let reviews = reviews.recv_timeout(left());
     let reviews_read = matches!(reviews, Ok(Ok(_)));
@@ -1587,27 +1586,26 @@ pub struct Running {
 
 impl Facts {
     /// **The digest of what these facts show the person** (the follow-up Q269 named): the
-    /// title, the author, the checks' word and the names beside it (those waited for and those
-    /// that failed, #10785), which checks the base requires, the ruleset state, the lock's gaps ([`Facts::gaps`],
-    /// #9480) and who approves (by login,
-    /// Q277) and **the act the press performs** (`act`), never when they were read. The window
+    /// title, the author, the checks' word and the names beside it (those waited for, those that
+    /// failed and those whose app is not confirmed, #10785), which checks the base requires, the
+    /// ruleset state, the lock's gaps ([`Facts::gaps`], #9480), who approves (by login, Q277) and
+    /// **the act the press performs** (`act`), never when they were read. The window
     /// hands it back with a press, which acts only while the ask shows the same
     /// ([`Holds::shows`]), so a press made against a row with another act is refused as changed.
     pub fn digest(&self, act: LandAs) -> String {
         use sha2::Digest;
         let judged = self.judged();
-        let names = [&judged.waiting, &judged.failed, &judged.other_red]
-            .map(|names| names.join("\u{1f}"))
-            .join("\u{1d}");
-        use crate::forge::checks::Required;
-        let required = match &self.required {
-            Required::Unnamed => "none named".to_owned(),
-            Required::Unread => "not read".to_owned(),
-            Required::Named(named) => named
-                .iter()
-                .map(|one| format!("\u{1f}{}\u{1d}{:?}", one.name, one.app))
-                .collect(),
-        };
+        // Written out as Rust quotes them, so no name can stand for two.
+        let names = format!(
+            "{:?}",
+            [
+                &judged.waiting,
+                &judged.failed,
+                &judged.unconfirmed,
+                &judged.other_red
+            ]
+        );
+        let required = format!("{:?}", self.required);
         let shown = [
             self.title.as_str(),
             self.author.as_str(),
@@ -1705,12 +1703,22 @@ impl Waits {
         self.asking.shown.clear();
     }
 
-    /// **Whether which checks its base requires is not known now** (#10785): never read, or not
+    /// **Whether which checks its base requires is still to be read** (#10785): never read, or not
     /// read by the last press. No press is offered or performed until a read gives them, and the
     /// watch asks for them each round.
     pub fn required_unread(&self) -> bool {
         self.facts.required == crate::forge::checks::Required::Unread
             || self.asking.unread.contains(&Unread::Required)
+    }
+
+    /// **Why which checks its base requires can't be read as things stand** (#10785), in the
+    /// forge's words or purlis's. No press is offered or performed, and nothing asks for them
+    /// again until the chat asks for the merge again.
+    pub fn required_refused(&self) -> Option<&str> {
+        match &self.facts.required {
+            crate::forge::checks::Required::Refused(why) => Some(why),
+            _ => None,
+        }
     }
 
     /// **The checks its base requires that it waits for** (#10785): while there is one, no press
@@ -1719,9 +1727,15 @@ impl Waits {
         self.facts.judged().waiting
     }
 
-    /// **The refusal of every press while none is offered**: its required checks are not known
-    /// ([`Self::required_unread`]), or it waits for them ([`NotMerged::WaitsForChecks`]).
+    /// **The refusal of every press while none is offered**: its required checks can't be read
+    /// ([`Self::required_refused`]) or are still to be ([`Self::required_unread`]), or it waits for
+    /// them ([`NotMerged::WaitsForChecks`]).
     pub fn held_back(&self) -> Option<NotMerged> {
+        if let Some(why) = self.required_refused() {
+            return Some(NotMerged::RequiredRefused {
+                why: why.trim_end_matches(['.', ' ']).to_owned(),
+            });
+        }
         if self.required_unread() {
             return Some(NotMerged::RequiredUnread { act: self.act });
         }
@@ -1869,6 +1883,13 @@ pub enum NotMerged {
         .act.button()
     )]
     RequiredUnread { act: LandAs },
+    /// **Which checks its base requires can't be read as things stand** (#10785), in these words:
+    /// no press is offered, and purlis does not ask by itself again.
+    #[error(
+        "purlis can't read which checks its base requires, so nothing was done: {why}. Merge it on \
+         the forge, or put that right and have the chat ask again"
+    )]
+    RequiredRefused { why: String },
     /// **The press could not read a fact the person was asked of** (#10785): whether it changed
     /// is not known, so nothing was done, and what they were asked still stands.
     #[error(
@@ -1978,6 +1999,12 @@ impl Holds {
                 }
                 if pin.is_some() {
                     held[at].pin = pin;
+                }
+                // A chat that asks again is what has required checks that could not be read asked
+                // for again: one whose own read came late leaves them to the watch (#10785).
+                use crate::forge::checks::Required;
+                if held[at].required_refused().is_some() && facts.required == Required::Unread {
+                    held[at].facts.required = Required::Unread;
                 }
                 held[at].replace(facts, self.question());
                 return Raised::Already;

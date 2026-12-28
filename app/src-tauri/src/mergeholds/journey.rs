@@ -114,6 +114,10 @@ struct Journey {
     lock_fails: Mutex<u32>,
     /// How many reads of which checks the base requires fail from now, as a broken connection does.
     required_fails: Mutex<u32>,
+    /// Why the forge refuses to say which checks a base requires, where it does.
+    required_refused: Mutex<Option<String>>,
+    /// How many reads asked for the lock and for which checks the base requires.
+    rules_read: Mutex<u32>,
 }
 
 impl Journey {
@@ -153,6 +157,8 @@ impl Journey {
             told: Mutex::default(),
             lock_fails: Mutex::default(),
             required_fails: Mutex::default(),
+            required_refused: Mutex::default(),
+            rules_read: Mutex::default(),
         }
     }
 
@@ -488,6 +494,12 @@ impl Project for Journey {
         if lock == TheLock::Read && *fails > 0 {
             *fails -= 1;
             read.facts.required = purlis_core::forge::checks::Required::Unread;
+        }
+        if lock == TheLock::Read {
+            *self.rules_read.lock().unwrap() += 1;
+            if let Some(why) = self.required_refused.lock().unwrap().clone() {
+                read.facts.required = purlis_core::forge::checks::Required::Refused(why);
+            }
         }
         Ok(read)
     }
@@ -1218,6 +1230,48 @@ fn required_checks_the_press_cannot_read_are_read_by_the_watch_and_enqueue_comes
     assert!(offers(), "read now");
     assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
     assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: a forge that refuses to say which checks the base requires is asked once by the press
+/// and never by the watch: Enqueue is not offered, and what is said names why and what to do. Once
+/// it says, the chat that asks again has Enqueue offered.
+#[test]
+fn required_checks_the_forge_refuses_to_give_are_not_polled_for_and_the_row_says_what_to_do() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    *journey.required_refused.lock().unwrap() = Some("GitHub answered 403".to_owned());
+    let read = || *journey.rules_read.lock().unwrap();
+    let before = read();
+
+    let said = journey.says_yes_to(&shown).expect_err("it is not known");
+
+    assert!(
+        said.contains("GitHub answered 403. Merge it on the forge"),
+        "{said}"
+    );
+    assert_eq!(read(), before + 1, "asked once: again would say the same");
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+    assert_eq!(read(), before + 1, "the watch does not ask");
+    assert_eq!(journey.offers(), ["dont-merge"]);
+    let facts = &journey.row()["answer"]["facts"];
+    assert_eq!(facts["required_refused"], "GitHub answered 403");
+    assert_eq!(facts["required_unread"], false);
+    assert!(journey.queued().is_empty(), "nothing was queued");
+
+    *journey.required_refused.lock().unwrap() = None;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    super::watched_once(&journey);
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
 }
 
 /// #10785: a job no rule requires that turns red between Enqueue and its yes was not on the row

@@ -22,11 +22,20 @@ came late and to counts that moved, and one merge took three or four presses.
 
 **The base's required checks.** On GitHub the ask reads which checks the base requires, from its
 rulesets and its classic protection. The row's word is of those alone; a failed check that is not
-required is named as that. Where a rule names the app whose check counts, only that app's check does,
-never a commit status of the same name. While a required check runs or has not reported, or purlis
-could not read which are required, the ask offers no press, and a press that comes all the same does
-nothing. The press reads the list once more, and the watch reads it each round until it has it. A press never
+required is named as that. While a required check runs or has not reported, or which are required is
+not known, the ask offers no press, and a press that comes all the same does nothing. A press never
 lands later: this adds no standing press.
+
+**A rule that names an app.** Another app's check run of the same name never counts. A commit status
+does not say which app posted it, so one of that name counts and the row says its app is not
+confirmed: GitHub knows the app and holds the merge to it. Where the app's own check passed when the
+person was asked and only such a status does now, they are asked again.
+
+**A list that could not be read.** Where that may pass by itself (no answer, a spent budget, a fault
+on the forge's side), the press reads it once more and the watch reads it each round until it has
+it. Where it stands (the sign-in is refused, a full page of rules, a rule in words purlis does not
+know), nothing asks again by itself: the row says why and what to do, and the chat's asking again
+reads it again. Both offer no press.
 
 **The guard is as it was.** What is held, the pin, whose ask it is and the forge's own rules are
 untouched, and every forge call still names the head.

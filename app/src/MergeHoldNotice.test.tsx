@@ -49,6 +49,8 @@ const FACTS: MergeShown = {
   checks: "PASSED",
   by_required: false,
   required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
   waiting: [],
   failed: [],
   other_red: [],
@@ -424,6 +426,32 @@ describe("a held merge on its chat's pane", () => {
     expect(notice().textContent).toContain(
       "Since you were asked, its checks went from PASSED to RUNNING.",
     );
+  });
+
+  it("says GitHub confirms the app of a required check a status passed, and offers Merge (#10785)", () => {
+    core();
+    const facts = { by_required: true, unconfirmed: ["codecov/patch", "vercel"] };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[showing(facts)]} />);
+
+    expect(buttons()).toContain("Merge");
+    expect(notice().textContent).toContain(
+      `Required checks PASSED as of ${clock(READ_AT)}. Passed, app not confirmed: codecov/patch, vercel. GitHub confirms which app posted a status when it merges.`,
+    );
+  });
+
+  it("says why the required checks can't be read and what to do, and never that it asks again (#10785)", () => {
+    core();
+    const refused: Shown = {
+      ...showing({ required_refused: "GitHub answered 403." }),
+      options: hold.options.filter((one) => one.id === "dont-merge"),
+    };
+    render(<MergeHoldNotice plane={PLANE} session={SESSION} asks={[refused]} />);
+
+    expect(buttons()).toEqual(["Don't merge", "View changes"]);
+    expect(notice().textContent).toContain(
+      "purlis can't read which checks its base requires: GitHub answered 403. Merge it on the forge, or put that right and have the chat ask again.",
+    );
+    expect(notice().textContent).not.toContain("by itself");
   });
 
   it("offers nothing to remember (R-143)", () => {

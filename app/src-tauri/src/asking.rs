@@ -293,11 +293,17 @@ pub struct MergeShown {
     /// **Whether which checks its base requires is not known now** (#10785): the row offers no
     /// press until purlis, which asks the forge again by itself, has read them.
     pub required_unread: bool,
+    /// **Why which checks its base requires can't be read as things stand** (#10785), written out
+    /// inertly: the row offers no press, and purlis does not ask by itself again.
+    pub required_refused: Option<String>,
     /// The required checks still running or not reported, by name, written out inertly: while
     /// there is one, the row offers no press.
     pub waiting: Vec<String>,
     /// The required checks that failed, by name, written out inertly.
     pub failed: Vec<String>,
+    /// The required checks passed by a status that does not say which app posted it, where the
+    /// rule names one (#10785), by name, written out inertly: GitHub confirms the app.
+    pub unconfirmed: Vec<String>,
     /// The checks that failed and are not required, by name, written out inertly: never the
     /// verdict.
     pub other_red: Vec<String>,
@@ -417,8 +423,13 @@ impl MergeShown {
             checks: judged.ci.word().to_owned(),
             by_required: judged.by_required,
             required_unread: facts.required == purlis_core::forge::checks::Required::Unread,
+            required_refused: match &facts.required {
+                purlis_core::forge::checks::Required::Refused(why) => Some(said_inertly(why)),
+                _ => None,
+            },
             waiting: named(&judged.waiting),
             failed: named(&judged.failed),
+            unconfirmed: named(&judged.unconfirmed),
             other_red: named(&judged.other_red),
             changed: None,
             question: 0,

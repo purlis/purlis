@@ -438,6 +438,140 @@ fn no_press_acts_while_which_checks_the_base_requires_is_not_read() {
     assert!(said.contains("asks the forge again by itself"), "{said}");
 }
 
+/// Which checks the base requires can't be read as things stand: no press is offered or performed,
+/// in words that say why and what to do and never that purlis asks again; a late read is no news
+/// of it. The chat that asks again is what has it read again.
+#[test]
+fn required_checks_that_cannot_be_read_as_things_stand_offer_no_press_and_say_what_to_do() {
+    purlis_core::unsteered!();
+    let with = |required, read_at| Facts {
+        required,
+        read_at,
+        ..shown()
+    };
+    let refuses = || Required::Refused("GitHub answered 403.".to_owned());
+    let why = "GitHub answered 403".to_owned();
+    let refused = (Err(NotMerged::RequiredRefused { why: why.clone() }), 0);
+    let holds = asked_of(&shown());
+    holds
+        .refresh(4, &key(), key(), with(refuses(), 1_060), Reread::Presses)
+        .unwrap();
+    let one = holds.every().remove(0);
+    assert!(!one.required_unread(), "the watch does not ask for them");
+    assert_eq!(press(&holds, Seen::Protects), refused);
+    let said = NotMerged::RequiredRefused { why }.to_string();
+    assert!(
+        said.contains("GitHub answered 403. Merge it on the forge"),
+        "{said}"
+    );
+    assert!(!said.contains("by itself"), "{said}");
+
+    let late = with(Required::Unread, 1_090);
+    holds
+        .refresh(4, &key(), key(), late, Reread::Watches)
+        .unwrap();
+    assert!(!holds.every()[0].required_unread(), "no news");
+    assert_eq!(press(&holds, Seen::Protects), refused);
+
+    holds.raise(4, key(), with(Required::Unread, 1_120), 1_120);
+    assert!(
+        holds.every()[0].required_unread(),
+        "asked again: read again"
+    );
+    holds.raise(4, key(), with(requires(&["gate"]), 1_150), 1_150);
+    assert_eq!(holds.every()[0].held_back(), None);
+    let (answer, merged) = press(&holds, Seen::Protects);
+    assert_eq!(
+        (answer, merged),
+        (Err(NotMerged::NotAsked), 0),
+        "asked anew"
+    );
+}
+
+/// What a press hands back is of which checks the base requires too: facts that differ only in
+/// them are not the same to the person, though every other word of the row is.
+#[test]
+fn facts_that_differ_only_in_which_checks_the_base_requires_have_other_digests() {
+    purlis_core::unsteered!();
+    let app = |app| {
+        Required::Named(vec![RequiredCheck {
+            name: "gate".to_owned(),
+            app,
+        }])
+    };
+    let digests: Vec<String> = [
+        requires(&["gate"]),
+        requires(&["gate", "docs"]),
+        requires(&["gate\u{1f}docs"]),
+        app(Some(7)),
+        app(Some(8)),
+        Required::Named(Vec::new()),
+        Required::Unnamed,
+        Required::Unread,
+        Required::Refused("no".to_owned()),
+    ]
+    .into_iter()
+    .map(|required| {
+        let facts = Facts {
+            checks: checks(&[("gate", Ci::Passed), ("docs", Ci::Passed)]),
+            required,
+            ..shown()
+        };
+        facts.digest(LandAs::Merge)
+    })
+    .collect();
+    let mut told_apart = digests.clone();
+    told_apart.sort();
+    told_apart.dedup();
+    assert_eq!(told_apart.len(), digests.len(), "{digests:?}");
+}
+
+/// A required check passed by its own app when the person was asked, and by a status that names no
+/// app now, is asked of again; one that was waited for is not, since no yes was given over it.
+#[test]
+fn a_check_whose_app_is_no_longer_known_is_asked_of_again() {
+    purlis_core::unsteered!();
+    let by = |app, ci| {
+        let mut checks = checks(&[("gate", ci)]);
+        checks.each[0].app = app;
+        Facts {
+            checks,
+            required: Required::Named(vec![RequiredCheck {
+                name: "gate".to_owned(),
+                app: Some(7),
+            }]),
+            ..shown()
+        }
+    };
+    let watched = |holds: Holds, now: Facts| {
+        let now = Facts {
+            read_at: 1_060,
+            ..now
+        };
+        holds
+            .refresh(4, &key(), key(), now, Reread::Watches)
+            .unwrap();
+        holds.every().remove(0).asking.changed
+    };
+    assert_eq!(
+        watched(asked_of(&by(Some(7), Ci::Passed)), by(None, Ci::Passed)).as_deref(),
+        Some("purlis can no longer tell which app passed gate")
+    );
+    let greener = [
+        (by(None, Ci::Passed), by(Some(7), Ci::Passed)),
+        (by(None, Ci::Passed), by(None, Ci::Passed)),
+    ];
+    for (was, now) in greener {
+        assert_eq!(watched(asked_of(&was), now), None);
+    }
+    let waited = Holds::default();
+    waited.raise(4, key(), by(None, Ci::Running), 1_000);
+    assert_eq!(watched(waited, by(None, Ci::Passed)), None);
+    // Offered, and performed: the forge holds it to the app.
+    let holds = asked_of(&by(None, Ci::Passed));
+    assert_eq!(press(&holds, Seen::Protects), (Ok(()), 1));
+}
+
 /// What the ask says changed is of its last question: gone once the person is asked of it as it
 /// is, and new where the question is put anew by whatever else.
 #[test]

@@ -208,6 +208,10 @@ impl Facts {
             let now: &[_] = match &newer.required {
                 Required::Named(now) => now,
                 Required::Unnamed | Required::Unread => &[],
+                Required::Refused(_) => {
+                    let said = "purlis can no longer read which checks its base requires";
+                    return Some(said.to_owned());
+                }
             };
             let dropped: Vec<String> = was
                 .iter()
@@ -232,6 +236,19 @@ impl Facts {
             if !red.is_empty() {
                 return Some(format!("{} failed", named_all(&red)));
             }
+        }
+        // One waited for offered no press, so no yes was given over it.
+        let unconfirmed: Vec<String> = now
+            .unconfirmed
+            .iter()
+            .filter(|name| !was.unconfirmed.contains(name) && !was.waiting.contains(name))
+            .cloned()
+            .collect();
+        if !unconfirmed.is_empty() {
+            return Some(format!(
+                "purlis can no longer tell which app passed {}",
+                named_all(&unconfirmed)
+            ));
         }
         (was.ci != now.ci && now.ci != Ci::Passed).then(|| {
             format!(

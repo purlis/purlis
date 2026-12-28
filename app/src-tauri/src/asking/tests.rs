@@ -1689,6 +1689,8 @@ fn a_held_merge_is_one_ask_in_asks_offering_merge_and_dont_merge() {
                 checks: "PASSED".to_owned(),
                 by_required: false,
                 required_unread: false,
+                required_refused: None,
+                unconfirmed: Vec::new(),
                 waiting: Vec::new(),
                 failed: Vec::new(),
                 other_red: Vec::new(),

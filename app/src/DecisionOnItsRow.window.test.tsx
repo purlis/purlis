@@ -463,6 +463,8 @@ const FACTS: MergeShown = {
   checks: "PASSED",
   by_required: false,
   required_unread: false,
+  required_refused: null,
+  unconfirmed: [],
   waiting: [],
   failed: [],
   other_red: [],
