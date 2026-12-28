@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798459255997,
+  "lastUpdate": 1798463601256,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90468,6 +90468,48 @@ window.BENCHMARK_DATA = {
             "value": 101.99116599999999,
             "unit": "ms",
             "extra": "median of 5 runs: 100.841, 101.769, 101.991, 102.035, 103.346 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1704e5462d9a8a030c1bbfaa26128b47d1a89790",
+          "message": "A report the session host does not take leaves a chat's prompt known (#10601) (#10846)\n\n* A phone is told why a chat's prompt is not known, and the log names the cause (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Measure what Claude Code's prompt hook reports of a typed line (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* The phone's refusal says what clears each cause, and a turn counts only from the chat's own run (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* Take the prompt hook's measurement out again: it guards nothing (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n* A report the session host does not take leaves a chat's prompt known (#10601)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAXQR8CTM9NPXFZXKXDHDG2X\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T12:21:17Z",
+          "tree_id": "7c3f4f66dd01e9f25583c6bcfbde79c3e94435e2",
+          "url": "https://github.com/purlis/purlis/commit/1704e5462d9a8a030c1bbfaa26128b47d1a89790"
+        },
+        "date": 1798463576356,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5766055,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.563, 0.571, 0.577, 0.582, 0.591 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.362717500000002,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.236, 16.330, 16.363, 16.394, 16.402 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.8173405,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.798, 101.684, 101.817, 101.947, 102.363 ms"
           }
         ]
       }
