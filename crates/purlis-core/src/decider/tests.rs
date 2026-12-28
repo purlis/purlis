@@ -86,6 +86,9 @@ fn a_chat(chat: u32) -> ChatFacts {
         asks_open: false,
         notice_in_turn: None,
         masks_know: false,
+        settles_here: false,
+        smart_closing: false,
+        stepped_in: false,
         hibernated: false,
         heard: Heard::default(),
         restart: Restart::default(),
@@ -96,11 +99,15 @@ fn a_chat(chat: u32) -> ChatFacts {
 #[derive(Default)]
 struct Asks {
     board: Board,
+    connection: u64,
 }
 
 impl Asking for Asks {
     fn board(&self) -> Value {
         serde_json::to_value(self.board.kept()).expect("a board")
+    }
+    fn connection(&self) -> u64 {
+        self.connection
     }
     fn still_waits(&self) -> bool {
         true
@@ -965,3 +972,5 @@ fn a_chat_reported_unattended_and_told_by_nobody_yet_is_answered_so_with_a_windo
     let told = answered(&*home, &attendance(8, false, None));
     assert_eq!(told, Answer::Attended { attended: true });
 }
+
+mod settles;

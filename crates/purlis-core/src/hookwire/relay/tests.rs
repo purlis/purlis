@@ -3023,7 +3023,7 @@ fn the_home_answers_before_the_window_and_for_it_where_none_is_there() {
     };
     // Chat 1 is the home's to answer, chat 2 only where no window is there, chat 3 not at all.
     let decides = || -> Decides {
-        Box::new(|ask, _| match ask.chat() {
+        Box::new(|ask, _, _| match ask.chat() {
             1 => Some(Decision::Answered(Answer::Attended { attended: true })),
             2 => Some(Decision::WithNoWindow(Answer::Attended { attended: false })),
             _ => None,

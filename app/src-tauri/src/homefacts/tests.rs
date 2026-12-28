@@ -102,6 +102,7 @@ fn told_that(held: &Held, unattended: Vec<(u32, Option<String>)>) {
     home.tell_through(Arc::new(move |_| {
         Ok(HomeHolds {
             unattended: unattended.clone(),
+            ..HomeHolds::default()
         })
     }));
     assert!(home.tell(held, &mut Said::default()), "the home was told");

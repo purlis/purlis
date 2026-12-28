@@ -12,10 +12,11 @@ use std::time::SystemTime;
 
 use super::*;
 use crate::attendance::ClaudeCodeMode;
+use crate::brokered::Records;
 use crate::dispatchliveness::Did;
 use crate::dispatchrecord::{Drawing, Running};
-use crate::hookwire::Output;
 use crate::hookwire::relay::Heard as Line;
+use crate::hookwire::{Output, Tickets};
 
 /// **What the window tells the home of its chats**: what changed since it last told it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -45,12 +46,18 @@ pub struct Telling {
 pub struct HomeHolds {
     #[serde(default)]
     pub unattended: Vec<(u32, Option<String>)>,
+    /// Each report the home settled that the window says is still owed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub settled: Vec<Settled>,
+    /// Each session record the home wrote since a window last told it every chat.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub wrote: Vec<WroteRecord>,
 }
 
 /// What a home holds of one project, in memory while the host holds the project.
 #[derive(Default)]
-struct Holds {
-    chats: BTreeMap<u32, ChatFacts>,
+pub(super) struct Holds {
+    pub(super) chats: BTreeMap<u32, ChatFacts>,
     project: ProjectFacts,
     /// When each chat last moved on the board, in seconds since 1970.
     moved: HashMap<u32, i64>,
@@ -67,7 +74,9 @@ struct Holds {
     /// fact is held to it (#10773).
     early: HashMap<u32, Vec<Lowers>>,
     /// Each link that holds the project now.
-    links: BTreeSet<u64>,
+    pub(super) links: BTreeSet<u64>,
+    /// The session records written here since a window last told every chat.
+    pub(super) wrote: Vec<WroteRecord>,
     /// The link whose window told the facts in use.
     by: Option<u64>,
 }
@@ -86,10 +95,19 @@ struct Away {
 
 /// **One held project's decider in its home.**
 pub struct Home {
-    root: PathBuf,
-    holds: Mutex<Holds>,
+    pub(super) root: PathBuf,
+    pub(super) holds: Mutex<Holds>,
     running: Mutex<Running>,
     drawing: Mutex<Drawing>,
+    /// Held while a report or a session record is settled here, and while a window takes the
+    /// project: so what is settled is settled by one of them.
+    pub(super) settling: Mutex<()>,
+    /// The tickets this home minted, which it alone takes.
+    pub(super) tickets: Tickets,
+    /// How many session records each chat asked for here.
+    pub(super) records: Records,
+    /// The chats whose settled report the window was told of, and has not said it knows.
+    pub(super) unknown: Mutex<BTreeSet<u32>>,
 }
 
 impl Home {
@@ -100,6 +118,10 @@ impl Home {
             holds: Mutex::default(),
             running: Mutex::default(),
             drawing: Mutex::default(),
+            settling: Mutex::default(),
+            tickets: Tickets::default(),
+            records: Records::default(),
+            unknown: Mutex::default(),
         }
     }
 
@@ -128,6 +150,10 @@ impl Home {
                 "the home has not every chat of this window's, so it takes no change of one alone"
                     .to_owned(),
             );
+        }
+        lower.settled = self.settled_of(&telling.chats, telling.whole);
+        if telling.whole {
+            lower.wrote = std::mem::take(&mut holds.wrote);
         }
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         holds.by = Some(link);
@@ -177,7 +203,10 @@ impl Home {
 
     /// **`link` holds the project now**: a window took it. Where the one that told the home its
     /// chats is gone, what it told is put aside until this one tells its own (#10773).
+    ///
+    /// It waits for a report being settled here, which that window then takes over.
     pub fn held_by(&self, link: u64) {
+        let _settling = lock(&self.settling);
         let mut holds = lock(&self.holds);
         holds.links.insert(link);
         holds.left_behind();
@@ -295,7 +324,7 @@ impl Holds {
     }
 
     /// Chat `chat`'s facts, where they are answered from.
-    fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
+    pub(super) fn in_use(&self, chat: u32) -> Option<&ChatFacts> {
         self.chats
             .get(&chat)
             .filter(|_| !self.aside.contains(&chat))
@@ -495,6 +524,9 @@ impl purlis_host::Decider for Home {
             }
             board
         };
+        if let Some(answer) = self.settles(&ask, asking.connection(), &board) {
+            return serde_json::to_value(answer).map_or(Decided::NotMine, Decided::Answered);
+        }
         let Some(answer) = self.answer(&ask, &board, &|| asking.still_waits()) else {
             return Decided::NotMine;
         };
@@ -549,6 +581,16 @@ impl purlis_host::Decider for Home {
 
     fn ended(&self, number: u32) {
         Home::ended(self, number);
+    }
+
+    fn ended_with_no_window(&self, number: u32, board: serde_json::Value) {
+        self.tells_of_its_end(number, &|| {
+            let mut read = Board::default();
+            if let Ok(kept) = serde_json::from_value(board.clone()) {
+                read.keep(kept);
+            }
+            read
+        });
     }
 
     fn closed(&self, number: u32) {

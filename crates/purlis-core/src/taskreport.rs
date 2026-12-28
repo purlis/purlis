@@ -18,14 +18,18 @@ use crate::hookwire::TaskReport;
 use crate::reopen::{HandedFrom, Mode, Owed};
 use crate::state::HowFailed;
 
+pub mod comes;
+
 /// How the chat that reports stands with a stop of it. **A cancel by the chat that asked is no
 /// stop here**: the report it asks for is an ordinary one (#1459).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Stop {
     /// The person, or a limit they set, is stopping it.
     pub stopping: bool,
-    /// This is the one report its stop asked for.
+    /// This is the one report its stop, or its cancel, asked for.
     pub asked_for_it: bool,
+    /// The chat that asked is cancelling it.
+    pub cancelling: bool,
 }
 
 /// A report that is taken.
@@ -45,21 +49,17 @@ pub fn taken<'a>(
     task: Option<&'a TaskReport>,
     stop: Stop,
 ) -> Result<Taken<'a>, String> {
+    // **A cancel's one report is an ordinary report** (#1459): its outcome is `cancelled`, and it
+    // carries no word of a stop. Only the person's stop, or purlis's at a limit they set, makes a
+    // report the stop's last words.
     let last_words = stop.asked_for_it;
     // **A task's stop takes a report only while one is owed** (#1488): one that reported
     // before the person's stop was recorded ended by itself, and has no second report. A chat
     // handed its work may send its stop's one report whatever it owed, as before.
     let last_words = last_words && (from.mode == Mode::Handoff || from.report == Owed::Due);
     match (from.report, from.mode) {
-        (Owed::Due, Mode::Task) => {}
+        (report, Mode::Task) if may_still_report(report, stop.stopping) => {}
         _ if last_words => {}
-        // **A task kept open reports once more** (#1768): its report came out blocked, or the
-        // person took it up again after it. Not once the person's stop is recorded: a task
-        // that had reported has no report of its stop's (#1488).
-        (Owed::Again, Mode::Task) if !stop.stopping => {}
-        // **A task waiting on its request reports each fix it was told** (#10641), and goes on
-        // waiting. A cancel of it takes its last report (#10636), which ends the wait.
-        (Owed::Waiting { .. }, Mode::Task) if !stop.stopping => {}
         // **A handoff owes no report** (#1515, #1471): the work moved to a chat the person
         // reads themselves. Whatever its record says it owes, outside its stop's one turn.
         (_, Mode::Handoff) => {
@@ -75,7 +75,8 @@ pub fn taken<'a>(
                 from.name
             ));
         }
-        (Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
+        // One owed is always taken above.
+        (Owed::Due | Owed::Sent | Owed::Again | Owed::Waiting { .. }, Mode::Task) => {
             return Err(format!(
                 "this chat has already reported to '{}', and a dispatched task gets one \
                  report — already reported",
@@ -107,12 +108,40 @@ pub fn taken<'a>(
     Ok(Taken { said, last_words })
 }
 
+/// **Whether a task that owes `report` may still send one**, and so may still talk with the chat
+/// that asked for it: while it owes its report, and while it may send one more. `stopping` says
+/// the person, or a limit they set, is stopping it, after which it sends no more than it owed.
+pub fn may_still_report(report: Owed, stopping: bool) -> bool {
+    match report {
+        Owed::Due => true,
+        // **A task kept open reports once more** (#1768): its report came out blocked, or the
+        // person took it up again after it. **One waiting on its request reports each fix it was
+        // told** (#10641), and goes on waiting; a cancel of it takes its last report (#10636),
+        // which ends the wait. Not once the person's stop is recorded: a task that had reported
+        // has no report of its stop's (#1488).
+        Owed::Again | Owed::Waiting { .. } => !stopping,
+        Owed::Nothing | Owed::Sent | Owed::Failed => false,
+    }
+}
+
+/// **The outcome a task's report is delivered with**, given the one its chat `said` (#1441): a
+/// `cancelled` task's is that whatever it says, and no other task's can be. Nor can any say the
+/// one purlis alone says (#1981).
+pub fn outcome_for(cancelled: bool, said: handback::Outcome) -> Result<handback::Outcome, String> {
+    use handback::Outcome;
+    match (cancelled, said) {
+        (true, _) => Ok(Outcome::Cancelled),
+        (false, Outcome::Cancelled) => Err(crate::dispatched::NOT_CANCELLED.to_owned()),
+        (false, Outcome::LastMessage) => Err(crate::dispatched::NOT_LAST_MESSAGE.to_owned()),
+        (false, said) => Ok(said),
+    }
+}
+
 /// What the holder of a task that reports knows of it, and its chat does not say.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Known {
-    /// How it ended: a cancelled task's outcome is its holder's record, whatever its chat says
-    /// (#1441).
-    pub outcome: handback::Outcome,
+    /// Whether the chat that asked cancelled it, which is then how it ended ([`outcome_for`]).
+    pub cancelled: bool,
     /// Its session record, project-relative, where it has one.
     pub record: Option<String>,
     /// Whether the person typed in its pane, and only the fact (#1442).
@@ -127,7 +156,11 @@ pub struct Known {
 /// the same sentence. What it says of branches rides there, quoted as its words.
 pub fn task_part(from: &HandedFrom, said: &TaskReport, known: Known) -> Result<Task, String> {
     Ok(Task {
-        outcome: known.outcome,
+        outcome: if known.cancelled {
+            handback::Outcome::Cancelled
+        } else {
+            said.outcome
+        },
         changed: match said.changed.as_deref() {
             None => None,
             Some(changed) => {
@@ -199,17 +232,24 @@ pub fn recorded_as(outcome: handback::Outcome, mode: Mode) -> dispatchrecord::Ou
         // work (D-1441-15, D-T59-j5).
         handback::Outcome::Cancelled if mode == Mode::Task => dispatchrecord::Outcome::Cancelled,
         handback::Outcome::Cancelled | handback::Outcome::Done => dispatchrecord::Outcome::Done,
-        // purlis's word alone (#1981), refused from a chat before its report is taken.
+        // purlis's word alone (#1981), refused from a chat: a handoff's by [`taken`], a task's by
+        // [`outcome_for`].
         handback::Outcome::LastMessage => dispatchrecord::Outcome::LastMessage,
     }
 }
 
 /// **What a chat owes once a report of it recorded as `outcome` is delivered.** A task's report
 /// that came out blocked leaves it one more (#1768), unless it is its stop's (`last_words`): the
-/// stop ends it. A task waiting on its request goes on waiting, and is not asked of here.
+/// stop ends it. **So does one purlis made from its last message** (#1981): the task may still
+/// send its own. A task waiting on its request goes on waiting, and is not asked of here.
 pub fn owes_after(mode: Mode, outcome: dispatchrecord::Outcome, last_words: bool) -> Owed {
-    let blocked = mode == Mode::Task && !last_words && outcome == dispatchrecord::Outcome::Blocked;
-    if blocked { Owed::Again } else { Owed::Sent }
+    use dispatchrecord::Outcome;
+    let more = outcome == Outcome::Blocked;
+    if mode == Mode::Task && !last_words && more {
+        Owed::Again
+    } else {
+        Owed::Sent
+    }
 }
 
 /// **Who ended a chat that reported, and how**, for its record. A report a chat sends in the one

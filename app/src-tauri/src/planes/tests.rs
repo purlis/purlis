@@ -6261,6 +6261,69 @@ fn a_picker_s_enter_on_sm_is_a_pass_when_the_harness_ran_smart_close() {
     held.close_chat(session).unwrap();
 }
 
+/// The record chat `session` wrote, as the home that wrote it with no window there tells of it.
+#[cfg(unix)]
+fn written_at_home(
+    held: &Arc<Held>,
+    session: u32,
+    smart_closing: bool,
+) -> purlis_core::decider::WroteRecord {
+    let answer = a_record_asked(held, session, session);
+    let purlis_core::hookwire::Answer::Recorded { record, .. } = answer else {
+        panic!("{answer:?}");
+    };
+    purlis_core::decider::WroteRecord {
+        chat: session,
+        id: held.chats().id_of(session),
+        path: record,
+        smart_closing,
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_whose_record_its_home_wrote_closes_the_tab_once_the_window_is_back() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-wrote-stand-in");
+    let wrote = written_at_home(&held, session, true);
+    crate::smartclose::begin(&held, session).expect("its prompt is sent");
+
+    crate::smartclose::written_at_home(&held, &wrote);
+
+    assert!(becomes(|| !is_open(&held, session)), "its tab stayed open");
+    assert_eq!(
+        phases(&told, session).last(),
+        Some(&crate::smartclose::Phase::Closed)
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn a_smart_close_a_relaunched_window_does_not_know_keeps_the_tab_and_says_so() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let root = a_plane(&dir.path().join("plane"));
+    let (planes, told) = planes_telling_smart_closes();
+    let held = planes.held(&planes.open(&root)).expect("it is held");
+    let session = a_waiting_closable_chat(&held, dir.path(), "home-kept-stand-in");
+
+    let on_its_own = written_at_home(&held, session, false);
+    crate::smartclose::written_at_home(&held, &on_its_own);
+    assert!(
+        phases(&told, session).is_empty(),
+        "nobody asked for a close"
+    );
+
+    let asked_for = written_at_home(&held, session, true);
+    crate::smartclose::written_at_home(&held, &asked_for);
+
+    assert_eq!(phases(&told, session), [crate::smartclose::Phase::KeptOpen]);
+    assert!(is_open(&held, session));
+    held.close_chat(session).unwrap();
+}
+
 #[cfg(unix)]
 #[test]
 fn a_smart_close_with_no_typed_command_behind_it_saves_and_offers_close_tab() {

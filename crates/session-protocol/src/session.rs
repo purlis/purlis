@@ -894,9 +894,16 @@ use crate::view::{Limits, Views};
 /// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
+///
+/// 1.131 has the home settle what its chats say at their end while no window holds the project
+/// (#2226, ADR 0134): the window tells which chats it may settle, whose tab waits on a session
+/// record and what the person stepped into (`settles_here`, `smart_closing` and `stepped_in` of a
+/// chat in [`Command::TellHome`]), and the home says what it settled and which records it wrote
+/// (`settled` and `wrote` in [`Answer::HomeHolds`]). Each is a field more in a frame of 1.130: a
+/// window before 1.131 says none, so nothing is settled for it, and a host before it settles none.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 130,
+    minor: 131,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a

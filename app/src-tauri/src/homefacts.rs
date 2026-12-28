@@ -33,6 +33,13 @@ pub(crate) fn every(held: &Held) -> Vec<ChatFacts> {
         one.hibernated =
             held.hibernated().of(one.chat).is_some() || held.hibernated().in_flight(one.chat);
         (one.heard, one.restart) = held.tasks().ledger().heard_of(one.chat);
+        // A stop or a cancel under way is this window's to finish, and so is what it is told of.
+        one.settles_here = one.from.is_some()
+            && !held.stopping().is_stopping(one.chat)
+            && !held.stopping().is_cancelling(one.chat)
+            && !crate::dispatched::was_cancelled(held, one.chat);
+        one.stepped_in = crate::dispatched::stepped_in(held, one.chat);
+        one.smart_closing = held.closing().waits_on_a_record(one.chat);
     }
     chats
 }
@@ -341,6 +348,16 @@ impl HomeTold {
                 said.told(of, chats, project);
                 for (chat, id) in holds.unattended {
                     held.chats().unattended_at_home(chat, id.as_deref());
+                }
+                for wrote in holds.wrote {
+                    if held.chats().id_of(wrote.chat) == wrote.id {
+                        crate::smartclose::written_at_home(held, &wrote);
+                    }
+                }
+                for settled in holds.settled {
+                    if held.chats().id_of(settled.chat) == settled.id {
+                        crate::handoff::settled_at_home(held, settled.chat);
+                    }
                 }
                 true
             }

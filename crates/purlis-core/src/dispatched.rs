@@ -2250,14 +2250,12 @@ impl Ledger {
     /// The outcome `task`'s report is delivered with, given the one its chat `said`: a
     /// cancelled task's is `cancelled` whatever it says, and no other task's can be.
     pub fn outcome_for(&self, task: u32, said: Outcome) -> Result<Outcome, String> {
-        let cancelled = self.tasks.get(&task).is_some_and(|task| task.cancelled);
-        match (cancelled, said) {
-            (true, _) => Ok(Outcome::Cancelled),
-            (false, Outcome::Cancelled) => Err(NOT_CANCELLED.to_owned()),
-            // purlis's word alone (#1981): no line a chat sends can say it of itself.
-            (false, Outcome::LastMessage) => Err(NOT_LAST_MESSAGE.to_owned()),
-            (false, said) => Ok(said),
-        }
+        crate::taskreport::outcome_for(self.cancelled(task), said)
+    }
+
+    /// Whether the chat that asked cancelled `task`.
+    pub fn cancelled(&self, task: u32) -> bool {
+        self.tasks.get(&task).is_some_and(|task| task.cancelled)
     }
 
     /// `task`'s report was delivered: `report`, left in `file` for the asking chat `asker`'s
