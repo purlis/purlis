@@ -693,10 +693,12 @@ export const commands = {
 	 */
 	usageData: () => typedError<UsageDataStanding, string>(__TAURI_INVOKE("usage_data")),
 	/**
-	 *  Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
-	 *  is refused by a build that has nobody to send it to. The window's alone.
+	 *  Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
+	 *  it to, and answers an empty list. A no deletes everything of Usage data but what stops a repeat,
+	 *  and answers every ID it deleted, oldest first: kept nowhere, so this is the one time the window
+	 *  can offer them for Delete my data. The window's alone.
 	 */
-	answerUsageData: (yes: boolean) => typedError<null, string>(__TAURI_INVOKE("answer_usage_data", { yes })),
+	answerUsageData: (yes: boolean) => typedError<string[], string>(__TAURI_INVOKE("answer_usage_data", { yes })),
 	/**  Whether the detailed remote log is on, and until when. */
 	detailedRemoteLog: () => __TAURI_INVOKE<DetailedRemoteLog>("detailed_remote_log"),
 	/**  Turns the detailed remote log on, for an hour from now, or off now. */

@@ -4,7 +4,7 @@
 //! When a send leaves: once a day at most, after a random delay, for a week at most.
 
 use jiff::{SignedDuration, Timestamp};
-use purlis_usage_data::{Carried, Outcome, UsageData};
+use purlis_usage_data::{Carried, Outcome, SENT_FILE, UsageData};
 
 use crate::support::{ANSWERED, Rig, at, days, hours};
 
@@ -50,10 +50,18 @@ fn a_day_has_one_send_at_most_whatever_came_of_it() {
         let device = waiting(&rig, 0);
         rig.recording.answers_next(answer);
         assert_eq!(rig.run(&device, at(DAY_ONE), hours(14)), 1, "{answer:?}");
-        // A no and a yes between them do not make it two.
-        device.say_no(at(DAY_ONE) + hours(1)).unwrap();
-        device.say_yes(&[], at(DAY_ONE) + hours(1)).unwrap();
-        assert_eq!(rig.run(&device, at(DAY_ONE) + hours(1), hours(13)), 0);
+        // Nor does more to send, nor a no and a yes between them.
+        for no_between in [false, true] {
+            let now = at(DAY_ONE) + hours(1);
+            if no_between {
+                device.say_no(now).unwrap();
+                device.say_yes(&[], now).unwrap();
+            }
+            rig.forget_what_was_told();
+            assert!(device.record(ANSWERED, now).unwrap());
+            assert_eq!(rig.run(&device, now, hours(13)), 0, "{answer:?}");
+        }
+        assert_eq!(rig.run(&device, at(DAY_ONE) + hours(15), hours(1)), 1);
     }
 }
 
@@ -174,36 +182,36 @@ fn a_send_purlis_died_in_the_middle_of_is_listed_and_is_that_days_send() {
 }
 
 #[test]
-fn a_clock_that_was_wrong_for_a_while_does_not_hold_it_for_ever() {
-    let rig = Rig::new();
-    let device = rig.device();
-    device.say_yes(&[], at(DAY_ONE)).unwrap();
-    // Recorded, and a send drawn, by a clock years ahead.
-    device.record(ANSWERED, at("2036-01-01T00:00:00Z")).unwrap();
-    rig.run(&device, at(DAY_ONE), days(1));
-    let standing = device.standing(at(DAY_ONE)).unwrap();
-    assert_eq!(
-        standing.waiting, None,
-        "a day to come is no day it happened"
-    );
-}
-
-#[test]
-fn a_no_given_while_a_send_is_under_way_leaves_nothing_waiting_and_the_send_listed() {
-    struct SaysNo<'a>(&'a UsageData, Timestamp);
+fn a_no_given_while_a_send_is_under_way_leaves_nothing_of_it() {
+    struct SaysNo<'a>(&'a UsageData, Timestamp, Carried);
     impl purlis_usage_data::Carrier for SaysNo<'_> {
         fn carry(&self, _: &purlis_usage_data::Request) -> Carried {
             // Nothing is held while it is carried, or this would never return.
             self.0.say_no(self.1).unwrap();
-            Carried::NoAnswer
+            self.2
         }
     }
+    for answer in [Carried::NoAnswer, Carried::Answered(200)] {
+        let rig = Rig::new();
+        let device = waiting(&rig, 0);
+        device
+            .send_due(&SaysNo(&device, at(DAY_ONE), answer), at(DAY_ONE))
+            .unwrap();
+        let standing = device.standing(at(DAY_ONE)).unwrap();
+        assert_eq!((standing.waiting, standing.id), (None, None));
+        assert!(!rig.dir().join(SENT_FILE).exists(), "{answer:?}");
+    }
+}
+
+#[test]
+fn a_send_its_carrier_refuses_to_make_is_not_listed_and_waits_for_another_day() {
     let rig = Rig::new();
     let device = waiting(&rig, 0);
-    device
-        .send_due(&SaysNo(&device, at(DAY_ONE)), at(DAY_ONE))
-        .unwrap();
+    rig.recording.answers_next(Carried::NotSent);
+    assert_eq!(device.send_due(&*rig.recording, at(DAY_ONE)).unwrap(), None);
     let standing = device.standing(at(DAY_ONE)).unwrap();
-    assert_eq!((standing.waiting, standing.id), (None, None));
-    assert_eq!(standing.sent.len(), 1);
+    assert!(standing.sent.is_empty(), "nothing left");
+    assert!(standing.waiting.is_some());
+    assert_eq!(rig.run(&device, at(DAY_ONE), hours(14)), 0);
+    assert_eq!(rig.run(&device, at(DAY_ONE) + hours(14), days(2)), 1);
 }

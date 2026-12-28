@@ -11,8 +11,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use jiff::{SignedDuration, Timestamp};
 use purlis_usage_data::recording::Recording;
 use purlis_usage_data::{
-    About, Build, Channel, Device, Fact, Host, Milestone, Os, Terms, UsageData,
+    About, Build, Channel, Device, FILE, Fact, Host, Milestone, Os, Terms, UsageData,
 };
+use serde_json::Value;
 
 pub const ANSWERED: Fact = Fact::milestone(Milestone::FirstChatAnswered);
 
@@ -32,6 +33,10 @@ pub fn hours(n: i64) -> SignedDuration {
 
 pub fn days(n: i64) -> SignedDuration {
     hours(24 * n)
+}
+
+pub fn minutes(n: i64) -> SignedDuration {
+    SignedDuration::from_mins(n)
 }
 
 pub struct Rig {
@@ -87,6 +92,24 @@ impl Rig {
             now += SignedDuration::from_mins(15);
         }
         self.recording.received().len() - before
+    }
+
+    /// Forgets what was told once, so the one fact there is can happen again: it stands for a
+    /// second fact, of which this build has none.
+    pub fn forget_what_was_told(&self) {
+        self.edit(FILE, |kept| kept["once"] = Value::Array(Vec::new()));
+    }
+
+    /// Changes `file` on the disk, as another build of purlis would.
+    pub fn edit(&self, file: &str, change: impl FnOnce(&mut Value)) {
+        let mut held = self.json(file);
+        change(&mut held);
+        std::fs::write(self.dir().join(file), held.to_string()).expect("written");
+    }
+
+    pub fn json(&self, file: &str) -> Value {
+        let text = std::fs::read_to_string(self.dir().join(file)).expect("the file");
+        serde_json::from_str(&text).expect("JSON")
     }
 
     /// Every file under the device's folder, as text.

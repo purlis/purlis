@@ -163,17 +163,20 @@ pub async fn usage_data() -> Result<UsageDataStanding, String> {
     .await
 }
 
-/// Keeps the person's answer about Usage data. A no deletes the ID and everything waiting; a yes
-/// is refused by a build that has nobody to send it to. The window's alone.
+/// Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
+/// it to, and answers an empty list. A no deletes everything of Usage data but what stops a repeat,
+/// and answers every ID it deleted, oldest first: kept nowhere, so this is the one time the window
+/// can offer them for Delete my data. The window's alone.
 #[tauri::command]
 #[specta::specta]
-pub async fn answer_usage_data(yes: bool) -> Result<(), String> {
+pub async fn answer_usage_data(yes: bool) -> Result<Vec<String>, String> {
     crate::answer(
         "answer_usage_data",
         "keeping your answer about Usage data",
         move || {
             let (root, data) = here()?;
             usagedata::answer(&data, &root, yes, jiff::Timestamp::now())
+                .map(|deleted| deleted.iter().map(ToString::to_string).collect())
                 .map_err(|err| format!("purlis could not keep your answer about Usage data: {err}"))
         },
     )
@@ -191,7 +194,7 @@ pub fn teller() -> Teller {
     };
     let do_not_track = purlis_core::updates::opted_out_here();
     match usagedata::open(&root, Some(sending.build), do_not_track) {
-        Ok(data) => usagedata::follow(data, sending.carrier, usagedata::LOOK_EVERY),
+        Ok(data) => usagedata::follow(data, &root, sending.carrier, usagedata::LOOK_EVERY),
         Err(why) => {
             tracing::warn!("purlis: Usage data is not kept or sent: {why}");
             usagedata::to_no_one()

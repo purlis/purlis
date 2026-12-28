@@ -1,0 +1,123 @@
+// Copyright 2026 Purlis
+// SPDX-License-Identifier: Apache-2.0
+
+//! A stable build and a dev build share one folder (#10806, as #10696 has it for the other shared
+//! files): what the newer one writes and the older one does not know is never read as "not
+//! answered", never sent by a build that cannot say it whole, and kept when the file is rewritten.
+
+use purlis_usage_data::{FILE, SENT_FILE, Sends};
+use serde_json::{Value, json};
+
+use crate::support::{ANSWERED, Rig, at, days, hours};
+
+const DAY_ONE: &str = "2026-12-27T09:00:00Z";
+
+/// A device with a yes and a fact waiting, and beside it what only a newer build knows: an event
+/// of another kind, a known event with one more field, and a field of each object.
+fn after_a_newer_build() -> (Rig, Vec<Value>) {
+    let rig = Rig::new();
+    rig.device().say_yes(&[], at(DAY_ONE)).unwrap();
+    rig.device().record(ANSWERED, at(DAY_ONE)).unwrap();
+    let mut newer = Vec::new();
+    rig.edit(FILE, |kept| {
+        let ours = kept["waiting"][0].clone();
+        let mut kind = ours.clone();
+        kind["event"] = json!("daily_summary");
+        kind["chats"] = json!("2-5");
+        kind["event_id"] = json!("newer-kind");
+        let mut field = ours;
+        field["internal"] = json!(true);
+        field["event_id"] = json!("00000000-0000-4000-8000-0000000000ff");
+        newer = vec![kind, field];
+        kept["waiting"]
+            .as_array_mut()
+            .unwrap()
+            .extend(newer.clone());
+        kept["of_the_file"] = json!({"a": 1});
+        kept["answer"]["of_the_answer"] = json!("b");
+        kept["answer"]["terms"]["of_the_terms"] = json!("c");
+        kept["id"]["of_the_id"] = json!("d");
+    });
+    (rig, newer)
+}
+
+#[test]
+fn a_kind_or_a_field_it_does_not_know_leaves_the_yes_standing() {
+    let (rig, _) = after_a_newer_build();
+    let standing = rig.device().standing(at(DAY_ONE)).unwrap();
+    assert_eq!(standing.sends, Sends::Yes);
+    assert!(standing.id.is_some());
+}
+
+#[test]
+fn what_it_does_not_know_is_not_sent_and_is_kept_when_it_writes() {
+    let (rig, newer) = after_a_newer_build();
+    let device = rig.device();
+    let shown = device.standing(at(DAY_ONE)).unwrap().waiting.unwrap();
+    // It sends its own, whole, and rewrites the file as it does.
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 1);
+    let sent = &rig.recording.received()[0].body;
+    assert_eq!(*sent, shown);
+    for unknown in ["daily_summary", "internal", "newer-kind"] {
+        assert!(!sent.contains(unknown), "{sent}");
+    }
+    let kept = rig.json(FILE);
+    assert_eq!(kept["waiting"], json!(newer));
+    assert_eq!(kept["last_send"], "2026-12-27", "it was rewritten");
+    assert_eq!(kept["of_the_file"], json!({"a": 1}));
+    assert_eq!(kept["answer"]["of_the_answer"], "b");
+    assert_eq!(kept["answer"]["terms"]["of_the_terms"], "c");
+    assert_eq!(kept["id"]["of_the_id"], "d");
+}
+
+#[test]
+fn what_it_does_not_know_still_waits_seven_days_at_most() {
+    let (rig, _) = after_a_newer_build();
+    let device = rig.device();
+    device
+        .send_due(&*rig.recording, at(DAY_ONE) + days(7))
+        .unwrap();
+    assert_eq!(rig.json(FILE)["waiting"], json!([]));
+}
+
+#[test]
+fn a_no_deletes_what_it_does_not_know_too() {
+    let (rig, _) = after_a_newer_build();
+    rig.device().say_no(at(DAY_ONE)).unwrap();
+    let kept = rig.on_disk();
+    for unknown in ["daily_summary", "internal", "of_the_file", "of_the_id"] {
+        assert!(!kept.contains(unknown), "{unknown}: {kept}");
+    }
+}
+
+#[test]
+fn a_send_it_cannot_read_does_not_empty_the_sent_list() {
+    let rig = Rig::new();
+    let device = rig.device();
+    device.say_yes(&[], at(DAY_ONE)).unwrap();
+    device.record(ANSWERED, at(DAY_ONE)).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), hours(1)), 1);
+    let mut newer = Vec::new();
+    rig.edit(SENT_FILE, |list| {
+        let ours = list["sent"][0].clone();
+        let mut outcome = ours.clone();
+        outcome["outcome"] = json!("taken_in_part");
+        let mut field = ours;
+        field["took_ms"] = json!(12);
+        newer = vec![outcome, field];
+        list["sent"].as_array_mut().unwrap().extend(newer.clone());
+        list["of_the_list"] = json!(1);
+    });
+    // The two it can read are shown.
+    assert_eq!(device.standing(at(DAY_ONE)).unwrap().sent.len(), 2);
+
+    rig.forget_what_was_told();
+    let next = at(DAY_ONE) + days(1);
+    device.record(ANSWERED, next).unwrap();
+    assert_eq!(rig.run(&device, next, hours(1)), 1);
+    let list = rig.json(SENT_FILE);
+    assert_eq!(list["sent"].as_array().unwrap().len(), 4);
+    assert_eq!(list["sent"][1], newer[0]);
+    assert_eq!(list["sent"][2], newer[1]);
+    assert_eq!(list["of_the_list"], 1);
+}
