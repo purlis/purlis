@@ -1096,7 +1096,12 @@ fn past_ascii_rules(
         let mut names: Vec<&str> = crate::names::STATE_DIR.spellings().collect();
         names.extend(super::MANIFESTS);
         names.push(&workspace);
-        names.extend(socket_names.iter().chain(&socket_folders).map(String::as_str));
+        names.extend(
+            socket_names
+                .iter()
+                .chain(&socket_folders)
+                .map(String::as_str),
+        );
         unwritten.extend(names.iter().flat_map(|name| spelled(anywhere, name)));
     }
     (unread, unwritten)
