@@ -308,6 +308,11 @@ pub(crate) struct Repo {
     pub(crate) queues: BTreeMap<String, Vec<super::queue::Entry>>,
     /// The base branches whose ruleset requires the merge queue: a direct merge is refused there.
     pub(crate) queue_required: BTreeSet<String>,
+    /// The checks each base branch's ruleset requires, by name (#10785).
+    pub(crate) checks_required: BTreeMap<String, Vec<String>>,
+    /// The branches the repo's one ruleset restricts, once a test asked for rulesets (#10785);
+    /// `None` leaves `rulesets` a path the fake does not model.
+    pub(crate) rulesets: Option<BTreeSet<String>>,
     /// How the queue merges a group.
     pub(crate) queue_method: MergeMethod,
     /// The repository's "automatically delete head branches" setting, off as GitHub's default.
@@ -348,6 +353,8 @@ impl Default for Repo {
             milestones: BTreeMap::new(),
             queues: BTreeMap::new(),
             queue_required: BTreeSet::new(),
+            checks_required: BTreeMap::new(),
+            rulesets: None,
             queue_method: MergeMethod::Merge,
             delete_branch_on_merge: false,
             auto_merge_allowed: false,

@@ -872,6 +872,120 @@ describe("a button at work", () => {
     }
   });
 
+  it("shows nothing of a press over before it has lasted, however long after (#10789)", async () => {
+    vi.useFakeTimers();
+    try {
+      const { press, end } = slow();
+      render(
+        <Button onPress={press} pendingSays="Saving…">
+          Save
+        </Button>,
+      );
+      const button = screen.getByRole("button");
+      fireEvent.click(button);
+      expect(button).toHaveAttribute("aria-busy", "true");
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS - 1));
+      await act(async () => end());
+      const shown: boolean[] = [];
+      const seen = () => shown.push(button.querySelector(".spinning") !== null);
+      const watch = new MutationObserver(seen);
+      watch.observe(button, { childList: true, subtree: true, attributes: true });
+      await act(async () => void vi.advanceTimersByTime(SHOWN_AFTER_MS * 10));
+      watch.disconnect();
+      seen();
+      expect(shown).not.toContain(true);
+      expect(button).toHaveAccessibleName("Save");
+      expect(button).not.toHaveAttribute("aria-busy");
+      expect(button).not.toHaveAttribute("aria-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stays drawn under the pointer while its press is held, so a fast one never flashes (#10789)", async () => {
+    const { press, end } = slow();
+    render(<Button onPress={press}>Save</Button>);
+    const button = screen.getByRole("button");
+    await userEvent.hover(button);
+    expect(button).toHaveAttribute("data-hovered");
+    fireEvent.click(button);
+    expect(button).toHaveAttribute("data-held");
+    expect(button).toHaveAttribute("data-hovered");
+    // Once it turns, it is no longer drawn as one to press.
+    await waitFor(() => expect(button.querySelector(".spinning")).not.toBeNull());
+    expect(button).not.toHaveAttribute("data-hovered");
+    await act(async () => end());
+  });
+
+  it("fades the buttons beside it no sooner than it turns, though they are off at once (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const pressed = vi.fn();
+      const beside = (busy: boolean) => (
+        <Button unavailable={busy} onPress={pressed}>
+          Cancel
+        </Button>
+      );
+      const { rerender } = render(beside(false));
+      const button = screen.getByRole("button");
+      rerender(beside(true));
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).not.toHaveAttribute("data-disabled");
+      fireEvent.click(button);
+      expect(pressed).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS));
+      expect(button).toHaveAttribute("data-disabled", "true");
+      rerender(beside(false));
+      expect(button).not.toHaveAttribute("data-disabled");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("says its work after a name of its own, once it is shown (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const remove = (pending: boolean) => (
+        <Button aria-label="Remove pool builds" pending={pending} pendingSays="Removing pool…">
+          Remove pool…
+        </Button>
+      );
+      const { rerender } = render(remove(false));
+      const button = screen.getByRole("button");
+      rerender(remove(true));
+      expect(button).toHaveAccessibleName("Remove pool builds");
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS));
+      expect(button).toHaveAccessibleName("Remove pool builds Removing pool…");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("sends its form once, though Enter is pressed again in a field before it turns (#10789)", async () => {
+    const sent = vi.fn();
+    function Add() {
+      const [sending, setSending] = useState(false);
+      return (
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            sent();
+            setSending(true);
+          }}
+        >
+          <input aria-label="Name" />
+          <Button type="submit" pending={sending}>
+            Add
+          </Button>
+        </form>
+      );
+    }
+    render(<Add />);
+    await userEvent.type(screen.getByRole("textbox"), "x{Enter}{Enter}");
+    expect(screen.getByRole("button")).toHaveAttribute("data-held");
+    expect(sent).toHaveBeenCalledTimes(1);
+  });
+
   it("is drawn in its own colours, not faded as an unavailable one is", async () => {
     render(
       <>

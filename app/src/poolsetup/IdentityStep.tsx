@@ -68,7 +68,7 @@ export function IdentityStep({
     changed();
   };
   const skipButton = (
-    <Button variant="ghost" isDisabled={skipping} onPress={() => skip(true)}>
+    <Button variant="ghost" pending={skipping} onPress={() => skip(true)}>
       Skip for now
     </Button>
   );
@@ -86,7 +86,7 @@ export function IdentityStep({
           You can sign in to your forge here, or in Settings › Accounts, at any time.
         </Say>
         {told}
-        <Action main="Set it up now" busy={skipping} onMain={() => skip(false)} />
+        <Action main="Set it up now" pressing={skipping} onMain={() => skip(false)} />
       </>
     );
 
