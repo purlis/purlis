@@ -1691,6 +1691,8 @@ fn end(held: &Held, session: u32, wrote: bool, tell: bool) {
         .handed_from(session)
         .filter(|from| from.mode == purlis_core::dispatchdecision::Mode::Task)
         .map(|from| from.chat);
+    #[cfg(test)]
+    crate::planes::tests_pause::before_a_close_decides(held.root());
     let (closed, waited) = {
         let deciding = held.chats().deciding();
         // A task purlis stops at a limit is not the person's to be said closed.
@@ -1835,6 +1837,8 @@ fn cancel_ends(held: &Held, session: u32) {
         // program is ended at it.
         None => crate::dispatched::cancelled_without_a_report(held, session),
     }
+    // Its program may run on for a while: the tasks held back beside it wait for that no longer.
+    crate::waitends::stop_over(held);
 }
 
 /// The report purlis writes for cancelled task `session`, which sent none, **in the sentence

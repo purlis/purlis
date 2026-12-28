@@ -682,8 +682,136 @@ fn a_waiting_task_being_cancelled_as_its_asking_chat_ends_is_left_to_its_cancel(
     assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
 }
 
+/// Both kinds of close land as the person's stop is about to end the task.
 #[test]
-fn a_waiting_task_with_no_dispatch_record_waits_on_past_its_asking_chat_and_the_log_says_so() {
+fn a_task_the_person_closes_as_their_stop_of_it_ends_is_told_of_once() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, _updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let gate = crate::planes::tests_pause::hold_a_close_before_it_decides(held.root());
+
+    let stopping = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || WAYS_TO_CLOSE[2](&held, task))
+    };
+    gate.reached();
+    assert!(is_open(&held, task), "its stop has not ended it yet");
+    held.close_chat_by_the_person(task).expect("it closes");
+    gate.open();
+    stopping.join().expect("the stop ends");
+    crate::dispatched::woke_later::settled();
+
+    assert!(!is_open(&held, task));
+    let told = told_once(&held, asker);
+    assert!(told.contains("the person closed"), "{told}");
+}
+
+/// Presses a stop of `task` that asks for a report, and answers what it is to carry out.
+fn a_stop_begins(held: &Arc<Held>, task: u32) -> Vec<crate::stopping::Act> {
+    let way = crate::stopping::Way::Report;
+    let acts = crate::stopping::record_in_a_test(held, task, way, false, || ()).expect("pressed");
+    assert!(held.stopping().is_stopping(task));
+    acts
+}
+
+/// The stop is pressed once the look has read the records, and before it decides.
+#[test]
+fn a_stop_that_begins_in_the_middle_of_a_look_leaves_one_update_naming_every_request() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let task = a_task_waiting_on(&host, &held, dir.path(), asker, 12, |_| {});
+    let below = a_task_waiting_on(&host, &held, dir.path(), task, 21, |_| {});
+    let beside = a_task_waiting_on(&host, &held, dir.path(), asker, 15, |_| {});
+    let gate = crate::planes::tests_pause::hold_a_look_before_it_decides(held.root());
+
+    let closing = {
+        let held = Arc::clone(&held);
+        std::thread::spawn(move || closes(&held, asker))
+    };
+    gate.reached();
+    let acts = a_stop_begins(&held, task);
+    gate.open();
+    closing.join().expect("the close ends");
+    crate::dispatched::woke_later::settled();
+    assert!(is_open(&held, task), "its stop ends it, or leaves it");
+    assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
+
+    crate::stopping::carry_out_in_a_test(&held, acts);
+    crate::dispatched::woke_later::settled();
+    for one in [task, below, beside] {
+        assert!(!is_open(&held, one), "no chat is left to wake it");
+    }
+    let kept = kept(&updates);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(
+        kept[0].says.contains("requests 12, 15 and 21 of `app`"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn a_waiting_task_being_stopped_as_a_launch_settles_is_left_to_its_stop_and_ends_after_it() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let gone = dispatchrecord::mint();
+    let [task, beside] = [12, 15].map(|request| {
+        a_task_waiting_on(&host, &held, dir.path(), asker, request, |opening| {
+            opening.asker.chat.id = Some(gone.clone());
+            opening.asker.chat.name = "steward 3".to_owned();
+        })
+    });
+    let acts = a_stop_begins(&held, task);
+
+    crate::waitends::put_back_settled(&held, true);
+    crate::dispatched::woke_later::settled();
+    assert!(is_open(&held, task), "its stop ends it, or leaves it");
+    assert!(kept(&updates).is_empty(), "{:?}", kept(&updates));
+
+    crate::stopping::carry_out_in_a_test(&held, acts);
+    crate::dispatched::woke_later::settled();
+    assert!(!is_open(&held, task));
+    assert!(!is_open(&held, beside));
+    let kept = kept(&updates);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(
+        kept[0].says.contains("requests 12 and 15 of `app`"),
+        "{kept:?}"
+    );
+}
+
+#[test]
+fn a_task_held_back_beside_one_being_cancelled_ends_once_that_cancel_is_over() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let host = Pretend::default();
+    let (_planes, held, updates) = a_project(&host, dir.path());
+    let asker = a_chat(&held, dir.path());
+    let waiting = purlis_core::reopen::Owed::Waiting { request: 12 };
+    let task = a_task_heard_at_rest(&held, dir.path(), asker, waiting);
+    dispatched_by(&held, asker, task, |_| {});
+    let beside = a_task_waiting_on(&host, &held, dir.path(), asker, 15, |_| {});
+    asks_after(&held, asker, What::Cancel { of: task });
+    closes(&held, asker);
+    assert!(is_open(&held, beside), "they are looked at together");
+
+    crate::stopping::clock_ran_out_in_a_test(&held, task, false);
+    crate::dispatched::woke_later::settled();
+
+    assert!(!held.stopping().is_cancelling(task));
+    // Its program is ended a moment later: nothing here waits for that.
+    assert!(!is_open(&held, beside), "no chat is left to wake it");
+    let kept = kept(&updates);
+    assert_eq!(kept.len(), 1, "{kept:?}");
+    assert!(kept[0].says.contains("request 15 of `app`"), "{kept:?}");
+}
+
+#[test]
+fn a_waiting_task_with_no_dispatch_record_waits_on_past_its_asking_chat_and_the_log_says_so_once() {
     let dir = tempfile::tempdir().expect("a directory");
     let host = Pretend::default();
     let (_planes, held, _updates) = a_project(&host, dir.path());
@@ -701,10 +829,15 @@ fn a_waiting_task_with_no_dispatch_record_waits_on_past_its_asking_chat_and_the_
     };
     let says = format!("waiting task {task} waits on");
     assert!(!looks().contains(&says), "its asking chat is open");
+    // Closed while a launch puts chats back, so that only the looks here are made.
+    let record = one_chat_on("/nowhere/a-program");
+    let _begun = held.begin_reopen(Ok(record), purlis_core::reopen::Choice::ReopenAll);
 
     closes(&held, asker);
 
     assert!(is_open(&held, task));
     let logged = looks();
     assert!(logged.contains(&says), "{logged}");
+    assert!(!looks().contains(&says), "once for each task");
+    assert!(is_open(&held, task));
 }

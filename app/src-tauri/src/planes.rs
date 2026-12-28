@@ -407,7 +407,10 @@ pub(crate) mod tests_pause {
         hold(&GATES, root)
     }
 
-    /// Each close by the person in the project at `root` waits, about to take the lock it is
+    /// The gates before the lock a look at waiting tasks decides under.
+    static LOOKING: Gates = Mutex::new(Vec::new());
+
+    /// The next close by the person in the project at `root` waits, about to take the lock it is
     /// decided under, until the answer is opened (#10649).
     pub(crate) fn hold_a_close_before_it_decides(root: &Path) -> Arc<Gate> {
         hold(&DECIDING, root)
@@ -417,8 +420,30 @@ pub(crate) mod tests_pause {
         wait_in(&GATES, root);
     }
 
+    /// The next look at waiting tasks in the project at `root` waits, their records read and the
+    /// lock it decides under not taken yet, until the answer is opened (#10649).
+    pub(crate) fn hold_a_look_before_it_decides(root: &Path) -> Arc<Gate> {
+        hold(&LOOKING, root)
+    }
+
     pub(crate) fn before_a_close_decides(root: &Path) {
-        wait_in(&DECIDING, root);
+        wait_once(&DECIDING, root);
+    }
+
+    pub(crate) fn before_a_look_decides(root: &Path) {
+        wait_once(&LOOKING, root);
+    }
+
+    /// Waits at the gate for `root` and takes it away, so another may pass while this one waits.
+    fn wait_once(gates: &Gates, root: &Path) {
+        let gate = {
+            let mut gates = gates.lock().unwrap_or_else(PoisonError::into_inner);
+            let at = gates.iter().position(|(at, _)| at == root);
+            at.map(|at| gates.remove(at).1)
+        };
+        if let Some(gate) = gate {
+            gate.wait_at();
+        }
     }
 
     fn hold(gates: &Gates, root: &Path) -> Arc<Gate> {

@@ -163,6 +163,9 @@ pub struct Tasks {
     for_room: Mutex<Vec<ForRoom>>,
     /// The chats that ended and whose waiting tasks are still to be looked at (#10649).
     ended: Mutex<Vec<crate::waitends::Ended>>,
+    /// The waiting tasks, by id, whose records do not say who is above them, once the log says so
+    /// (#10649).
+    not_known: Mutex<std::collections::HashSet<String>>,
     /// The reports of earlier runs handed to a chat that came back (`crate::restored`), by their
     /// dispatch record's id: the chat, and the file each was left in for its next turn (#2226).
     handed_over: Mutex<HashMap<String, (u32, std::path::PathBuf)>>,
@@ -224,6 +227,14 @@ impl Tasks {
     /// The chats kept by [`Self::chats_ended`], which are looked at now.
     pub(crate) fn take_ended(&self) -> Vec<crate::waitends::Ended> {
         std::mem::take(&mut *self.ended.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    /// Whether this is the first time task `id` is found waiting on with nothing known above it.
+    pub(crate) fn first_not_known(&self, id: &str) -> bool {
+        self.not_known
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(id.to_owned())
     }
 
     fn for_room(&self) -> MutexGuard<'_, Vec<ForRoom>> {

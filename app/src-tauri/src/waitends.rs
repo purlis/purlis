@@ -45,8 +45,8 @@ pub(crate) fn chats_ended(held: &Held, ended: Vec<Ended>) {
     stop_over(held);
 }
 
-/// **A stop of a waiting task is over and left it waiting**: what was kept for this look
-/// ([`past_stops`]) is looked at.
+/// **A stop or a cancel of a waiting task is over**: what was kept for the look after it
+/// ([`left_for_later`]) is looked at.
 pub(crate) fn stop_over(held: &Held) {
     if !held.chats().ending() && held.chats().still_coming() == 0 {
         crate::dispatched::look_at_waits(held, false);
@@ -58,18 +58,37 @@ fn in_a_stop(held: &Held, chat: u32) -> bool {
     held.stopping().is_stopping(chat) || held.stopping().is_cancelling(chat)
 }
 
-/// `ended`, without each chat above a waiting task that is in a stop: those are kept for the look
-/// made once that stop is over, so all that ends with one chat ends together, in its one Update.
-fn past_stops(held: &Held, waiting: &[Waiting], ended: Vec<Ended>) -> Vec<Ended> {
-    // The lock a stop is let go of under: one still there now is over after these are kept.
-    let _deciding = held.chats().deciding();
-    let (kept, now) = ended.into_iter().partition(|chat| {
-        waiting
+/// **What a look leaves for the one made once a stop is over**: the tasks of `waiting` that are in a
+/// stop, and every one below a chat whose end would end one of those, so all that ends with one
+/// chat ends together, in its one Update. `counts` says which chats' ends this look is about.
+fn left_for_later<'a>(
+    held: &Held,
+    waiting: &'a [Waiting],
+    counts: impl Fn(&str) -> bool,
+) -> HashSet<&'a str> {
+    let mut later: HashSet<&str> = waiting
+        .iter()
+        .filter(|one| in_a_stop(held, one.chat))
+        .map(|one| one.id.as_str())
+        .collect();
+    loop {
+        let before = later.len();
+        let above: HashSet<&str> = waiting
             .iter()
-            .any(|one| in_a_stop(held, one.chat) && one.chain.iter().any(|up| up.id == chat.id))
-    });
-    held.tasks().chats_ended(kept);
-    now
+            .filter(|one| later.contains(one.id.as_str()))
+            .flat_map(|one| one.chain.iter().map(|up| up.id.as_str()))
+            .filter(|up| counts(up))
+            .collect();
+        later.extend(
+            waiting
+                .iter()
+                .filter(|one| one.chain.iter().any(|up| above.contains(up.id.as_str())))
+                .map(|one| one.id.as_str()),
+        );
+        if later.len() == before {
+            return later;
+        }
+    }
 }
 
 /// **The launch's put-back has settled** (#10649): where `settles`, every waiting task is looked
@@ -129,7 +148,8 @@ fn read(held: &Held, (chat, asker, request): (u32, u32, u64)) -> Option<Waiting>
 }
 
 /// **Every waiting task below a chat that ended is looked at**, and at a launch every waiting one:
-/// told on, or ended. Never under a lock.
+/// told on, or ended. Never under a lock. The records are read first, and then all of it is decided
+/// and ended under one hold of the lock a stop is pressed under, so no stop begins in the middle.
 pub(crate) fn look(held: &Held, launch: bool) {
     if held.chats().ending() {
         return;
@@ -138,14 +158,21 @@ pub(crate) fn look(held: &Held, launch: bool) {
     if ended.is_empty() && !launch {
         return;
     }
-    let waiting: Vec<Waiting> = waiting_now(held)
+    let mut waiting: Vec<Waiting> = waiting_now(held)
         .into_iter()
         .filter_map(|one| read(held, one))
         .collect();
-    let ended = past_stops(held, &waiting, ended);
+    #[cfg(test)]
+    crate::planes::tests_pause::before_a_look_decides(held.root());
+    let deciding = held.chats().deciding();
+    if held.chats().ending() {
+        return;
+    }
+    waiting.retain_mut(|one| still_waits(held, one));
     for one in &waiting {
         if held.chats().recorded_chat(one.asker).is_none()
             && waits_for(held, one, &HashSet::new()) == WaitsFor::NotKnown
+            && held.tasks().first_not_known(&one.id)
         {
             tracing::info!(
                 "purlis: waiting task {} waits on though its asking chat is not open: its \
@@ -154,6 +181,25 @@ pub(crate) fn look(held: &Held, launch: bool) {
             );
         }
     }
+    let later = left_for_later(held, &waiting, |up| {
+        launch || ended.iter().any(|chat| chat.id == up)
+    });
+    let is_later = |one: &Waiting| later.contains(one.id.as_str());
+    let (mut kept, ended): (Vec<Ended>, Vec<Ended>) = ended.into_iter().partition(|chat| {
+        waiting
+            .iter()
+            .any(|one| is_later(one) && one.chain.iter().any(|up| up.id == chat.id))
+    });
+    // A launch names no chat that ended, so the look after is given the one it found gone.
+    if launch {
+        let found: Vec<Ended> = waiting
+            .iter()
+            .filter(|one| is_later(one) && ends(held, one, &HashSet::new()))
+            .filter_map(|one| cause(one, &kept))
+            .collect();
+        kept.extend(found);
+    }
+    held.tasks().chats_ended(kept);
     let mut gone: HashSet<&str> = HashSet::new();
     let looked_at = |one: &Waiting, gone: &HashSet<&str>| {
         launch
@@ -165,9 +211,10 @@ pub(crate) fn look(held: &Held, launch: bool) {
     loop {
         let before = gone.len();
         for one in &waiting {
-            if !gone.contains(one.id.as_str())
+            if !is_later(one)
+                && !gone.contains(one.id.as_str())
                 && looked_at(one, &gone)
-                && matches!(waits_for(held, one, &gone), WaitsFor::Nobody { .. })
+                && ends(held, one, &gone)
             {
                 gone.insert(&one.id);
             }
@@ -179,6 +226,20 @@ pub(crate) fn look(held: &Held, launch: bool) {
     let (mut ending, on): (Vec<&Waiting>, Vec<&Waiting>) = waiting
         .iter()
         .partition(|one| gone.contains(one.id.as_str()));
+    // The deepest first, as a stop ends them.
+    ending.sort_by_key(|one| std::cmp::Reverse(one.chain.len()));
+    for one in &ending {
+        // As its report would have ended it, with no wake.
+        if let Err(why) = held.close_chat_held(one.chat, &deciding) {
+            tracing::warn!(
+                "purlis: waiting task {}, with no chat left above it, did not end cleanly ({why})",
+                one.chat
+            );
+        }
+    }
+    drop(deciding);
+
+    held.stops_carry_on();
     for one in on {
         if let WaitsFor::ChatAbove(may_wake) = waits_for(held, one, &gone) {
             // Told of a chat between the two alone: of one above it, nothing changed for it.
@@ -191,16 +252,13 @@ pub(crate) fn look(held: &Held, launch: bool) {
             }
         }
     }
-    // The deepest first, as a stop ends them.
-    ending.sort_by_key(|one| std::cmp::Reverse(one.chain.len()));
     let mut updates: BTreeMap<String, (String, Requests)> = BTreeMap::new();
     for one in ending {
+        held.told_of_a_close(Some(one.asker));
+        held.tell_stop(one.chat, crate::stopping::StopPhase::Stopped);
         let Some(cause) = cause(one, &ended) else {
             continue;
         };
-        if !end(held, one, &gone, &cause) {
-            continue;
-        }
         if let WaitsFor::Nobody { tell: Some(open) } = waits_for(held, one, &gone) {
             let became = Became::EndedWith {
                 ended: cause.name.clone(),
@@ -226,6 +284,21 @@ pub(crate) fn look(held: &Held, launch: bool) {
             baselined: false,
         });
     }
+}
+
+/// Whether `one` still waits on its request, by its id: a wake since it was read gave it another
+/// number, which it is known by from here.
+fn still_waits(held: &Held, one: &mut Waiting) -> bool {
+    let Some(chat) = held.chats().session_of_id(&one.id) else {
+        return false;
+    };
+    one.chat = chat;
+    crate::dispatched::waiting_on_its_request(held, chat).is_some()
+}
+
+/// Whether `one` ends, with the tasks in `gone` counted as ended: no chat is left that may wake it.
+fn ends(held: &Held, one: &Waiting, gone: &HashSet<&str>) -> bool {
+    matches!(waits_for(held, one, gone), WaitsFor::Nobody { .. })
 }
 
 /// Whom `one` waits for, with the tasks in `gone` counted as ended. A chat a launch could not
@@ -256,42 +329,6 @@ fn cause(one: &Waiting, ended: &[Ended]) -> Option<Ended> {
             name: up.name.clone(),
         })
     })
-}
-
-/// Ends waiting task `one` as its report would have, with no wake. False where it waits no more, a
-/// chat that may wake it opened since it was looked at, or the app has begun to quit; and where a
-/// stop of it began since, which keeps `cause`, the chat whose end ends it, for the look after.
-fn end(held: &Held, one: &Waiting, gone: &HashSet<&str>, cause: &Ended) -> bool {
-    let chat = {
-        let deciding = held.chats().deciding();
-        if held.chats().ending() {
-            return false;
-        }
-        // By its id: a wake since the look gave it another number.
-        let Some(chat) = held.chats().session_of_id(&one.id) else {
-            return false;
-        };
-        if crate::dispatched::waiting_on_its_request(held, chat).is_none()
-            || !matches!(waits_for(held, one, gone), WaitsFor::Nobody { .. })
-        {
-            return false;
-        }
-        if in_a_stop(held, chat) {
-            held.tasks().chats_ended(vec![cause.clone()]);
-            return false;
-        }
-        if let Err(why) = held.close_chat_held(chat, &deciding) {
-            tracing::warn!(
-                "purlis: waiting task {chat}, with no chat left above it, did not end cleanly \
-                 ({why})"
-            );
-        }
-        chat
-    };
-    held.stops_carry_on();
-    held.told_of_a_close(Some(one.asker));
-    held.tell_stop(chat, crate::stopping::StopPhase::Stopped);
-    true
 }
 
 fn word(one: &Waiting, became: Became) -> WaitWord {
