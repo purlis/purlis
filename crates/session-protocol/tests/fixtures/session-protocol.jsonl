@@ -467,3 +467,4 @@
 {"reply":{"re":299,"ok":"done"}}
 {"call":{"id":300,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"chats":[],"gone":[7]}}}
 {"reply":{"re":300,"ok":{"home_holds":{"unattended":[3]}}}}
+{"call":{"id":304,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{},"masks":"{\"list\":\"01MAYKZ4G0T7Q2N8R5V3X6B9CD\",\"at\":0,\"of\":1,\"keys\":[],\"records\":\"\"}"}}
