@@ -1249,6 +1249,7 @@ impl Relaying {
         // The asker holds a pulse only if it reads what the pulse says (#4080).
         let alive = super::alive::held().is_some();
         // Until this returns, just before the answer goes back.
+        let only_waits = crate::decider::word::only_waits(&ask);
         let value = self.a_value_may_go_for(&ask);
         let read = match &ask {
             Ask::VaultValueRead(read) => Some(read.chat),
@@ -1281,7 +1282,13 @@ impl Relaying {
             untaken(read);
         }
         let answer = match answered {
-            None if browsing.is_none() => return None,
+            None if browsing.is_none() => {
+                // The window went as the chat waited for it: nothing was done, and nothing said.
+                if only_waits {
+                    nobody_took(value);
+                }
+                return None;
+            }
             answer => answer.unwrap_or_else(nobody),
         };
         Some(match browsing {

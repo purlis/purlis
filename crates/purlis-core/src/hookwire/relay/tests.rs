@@ -3347,6 +3347,44 @@ fn words_said_to_a_chat_that_only_waits_are_some_of_its_answer() {
     assert_eq!(*went.lock().unwrap(), expected);
 }
 
+/// #10619: a window that goes while a chat only waits for it handed the chat nothing.
+#[test]
+fn a_chat_that_only_waits_as_the_window_goes_was_handed_nothing() {
+    let went = Went::default();
+    let relaying = Relaying::new({
+        let went = Arc::clone(&went);
+        Box::new(move |_, _| {
+            went.lock().unwrap().push("handed on");
+            true
+        })
+    });
+    says_what_goes(&relaying, &went);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || {
+        let what = crate::dispatched::What::AwaitAnswer { within_secs: 60 };
+        let task = crate::dispatched::Asked { chat: 3, what };
+        (host.answer)(42, Ask::Task(Box::new(task)))
+    });
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["only waits", "to those there", "handed on"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    relaying.let_go();
+
+    let answer = asking.join().unwrap();
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    let expected = [
+        "only waits",
+        "to those there",
+        "handed on",
+        "nobody took it",
+        "over",
+    ];
+    assert_eq!(*went.lock().unwrap(), expected);
+}
+
 /// #10619: a window learns from the home alone that the home masks a value: no chat's line says so.
 #[test]
 fn a_window_is_told_which_value_its_chats_home_keeps_and_no_line_says_so_itself() {
