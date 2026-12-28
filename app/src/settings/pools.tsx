@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { CircleCheck, Circle, Loader2 } from "lucide-react";
 import { useNow } from "../stateClock";
 import type {
@@ -90,6 +90,7 @@ import { askSettingsAction, settingsPlace, useShownGroup } from "./links";
 import { DEVICES_ID } from "../actions";
 import { useSignInsHeld } from "./SignInsHeld";
 import { notCheckedPoolSaid } from "../notChecked";
+import { OlderRunners } from "./OlderRunners";
 import { PoolSetup } from "../PoolSetup";
 
 /**
@@ -97,7 +98,8 @@ import { PoolSetup } from "../PoolSetup";
  * detail (#10265, the person's pick of variant C on #10240; `PoolCard.tsx`): the pools at the
  * start, each with what it needs in a line ({@link stateOf}), and one of them beside the list, in
  * tabs: **Overview**, its facts and what to do now; **Settings**, what can be changed, with Remove
- * at the end; **Profiles**; and **Older runners**, while there are some. Under them,
+ * at the end; **Profiles**; and **Older runners**, while there are some, each with Remove…
+ * ({@link OlderRunners}, #10184). Under them,
  * Add a pool… and Add a cluster pool….
  *
  * **A new pool is set up here** (#10265, {@link PoolSetup}): New pool stands in the list while its
@@ -317,22 +319,22 @@ export function olderSaid(version: PoolVersion | undefined): string[] {
   if (version.held > 0) {
     lines.push(
       version.held === 1
-        ? "1 older runner stopped with what its chats left in its home. purlis keeps it until you bring their conversations back or discard them in Devices."
-        : `${version.held} older runners stopped with what their chats left in their homes. purlis keeps them until you bring their conversations back or discard them in Devices.`,
+        ? "1 older runner holds its chats' conversations. purlis keeps it until you bring them back in Devices, or remove it here."
+        : `${version.held} older runners hold their chats' conversations. purlis keeps them until you bring those back in Devices, or remove them here.`,
     );
   }
   if (version.draining > 0) {
     lines.push(
       version.draining === 1
-        ? "1 older runner keeps its chats until they end, then purlis removes it once their work is brought back."
-        : `${version.draining} older runners keep their chats until they end, then purlis removes them once their work is brought back.`,
+        ? "1 older runner keeps its chats until they end, then purlis removes it once their work and conversations are brought back."
+        : `${version.draining} older runners keep their chats until they end, then purlis removes them once their work and conversations are brought back.`,
     );
     // What they still wait on, as purlis last found it (#2865).
     if (version.waiting > 0) {
       lines.push(
         version.waiting === 1
-          ? "1 chat still runs there: end it to let purlis remove the older runner."
-          : `${version.waiting} chats still run there: end them to let purlis remove the older runners.`,
+          ? "1 chat still runs there."
+          : `${version.waiting} chats still run there.`,
       );
     }
   }
@@ -386,7 +388,7 @@ export function owedSaid(version: PoolVersion | undefined, now: number): string 
  * **The work an older runner holds that bringing work back does not reach** (ruled 2026-11-07): a
  * stash, a commit on no branch, a clone only on the runner, or one whose folder here was removed
  * or renamed. The runner stays. It is a count that opens to a list (#10240), and says what lets
- * the runner go: Let it go in Devices, which frees that runner alone.
+ * the runner go: Remove… in the list above, which removes that runner alone.
  */
 function HeldWork({ left }: { left: readonly string[] }) {
   if (left.length === 0) return null;
@@ -394,7 +396,7 @@ function HeldWork({ left }: { left: readonly string[] }) {
   return (
     <PoolGroup title="An older runner holds work">
       <p className="ui-setting-help ui-text-secondary">
-        {`purlis can't bring ${count} back on its own, so the runner stays. To keep the work, copy it out of the runner's container with Docker. Let it go in Devices removes only that runner, and deletes the work with it.`}
+        {`purlis can't bring ${count} back on its own, so the runner stays. To keep the work, copy it out of the runner's container with Docker. Remove… above removes only that runner, and deletes the work with it.`}
       </p>
       <Disclosure size="sm" label={`What it holds: ${count}`}>
         <ul className="pool-held-work">
@@ -901,51 +903,6 @@ function ChangeSteps({ change }: { change: PoolChange }) {
   );
 }
 
-/**
- * **Discard runner {name}'s conversations?**, asked twice before a held runner goes with what its
- * chats left (#4633, ruled 2026-11-02): `first`, then `again`, each with Cancel as the way back.
- */
-export function DiscardHeldRunner({
-  name,
-  ask,
-  onGoOn,
-  onCancel,
-}: {
-  name: string;
-  ask: "first" | "again";
-  onGoOn: () => void;
-  onCancel: () => void;
-}) {
-  // Each ask is a dialog of its own, so the second opens with the keyboard on its Cancel and not
-  // on the button the first was answered with: two presses never discard.
-  return ask === "first" ? (
-    <AlertDialog
-      key="first"
-      onClose={onCancel}
-      title={`Discard runner ${name}'s conversations?`}
-      description={
-        <p className="came-back ui-text-secondary">
-          Its container and home are removed from your Docker, with every conversation and
-          everything else its chats left in them.
-        </p>
-      }
-      main={{ children: "Discard…", variant: "danger", onPress: onGoOn }}
-    />
-  ) : (
-    <AlertDialog
-      key="again"
-      onClose={onCancel}
-      title="Discard them for good?"
-      description={
-        <p className="came-back ui-text-secondary">
-          {`Runner ${name}'s conversations cannot be brought back after this. There is no undo.`}
-        </p>
-      }
-      main={{ children: "Discard conversations", variant: "danger", onPress: onGoOn }}
-    />
-  );
-}
-
 /** A pool's tabs, with how many of its profiles are signed out and of its older runners. */
 function tabsOf(out: number, older?: number): readonly (PageTab & { id: PoolTabId })[] {
   return [
@@ -1055,6 +1012,8 @@ function PoolEntry({
   const [refused, setRefused] = useState<string>();
   // The tab a Notice's button showed, for the keyboard to land on.
   const [landing, land] = useState<PoolTabId>();
+  // The older runners' tab goes with the last of them, and the keyboard to the tab shown then.
+  const olderGone = useCallback(() => land("overview"), []);
   const show = (to: PoolTabId) => {
     land(to);
     onTab(to);
@@ -1213,6 +1172,7 @@ function PoolEntry({
   );
   const olderPanel = () => (
     <>
+      <OlderRunners pool={pool.name} older={version?.older ?? []} onGone={olderGone} />
       {olderLines.map((line) => (
         <p key={line} className="ui-setting-help ui-text-secondary">
           {line}

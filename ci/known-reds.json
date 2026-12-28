@@ -23,11 +23,5 @@
     "job": "fedora",
     "ticket": 10598,
     "why": "About 200 tests fail every night, nearly all the same ones."
-  },
-  {
-    "workflow": "scale",
-    "job": "measure",
-    "ticket": 10593,
-    "why": "On Linux the chat-events chats end as they start; on macOS the builds run out of time."
   }
 ]

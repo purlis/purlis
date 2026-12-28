@@ -3255,7 +3255,7 @@ fn probe_says_running(answer: Result<(), rustix::io::Errno>) -> bool {
 /// [`sweep`] with its liveness probe given, so a test can answer as another namespace would.
 fn sweep_with(root: &Path, may_run: &dyn Fn(u32) -> bool) {
     #[cfg(unix)]
-    purlis_core::forgewire::sweep_route_folders(root, may_run);
+    purlis_core::forgewire::sweep_route_folders(root, may_run, &[]);
     #[cfg(not(unix))]
     let _ = (root, may_run);
 }

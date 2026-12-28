@@ -3772,35 +3772,68 @@ purlis-runner-first-home  1           20.48MB
 
 #[test]
 fn the_disk_each_volume_holds_is_read_from_what_docker_system_df_prints() {
-    let held = homes_held(DOCKER_DF);
-    assert_eq!(held.get("purlis-runner-first-home"), Some(&1_234_000_000));
-    assert_eq!(held.get("purlis-runner-second-home"), Some(&0));
-    assert_eq!(held.get("someone-elses"), Some(&512_000));
+    let held = homes_held(DOCKER_DF).unwrap();
+    assert_eq!(
+        held.get("purlis-runner-first-home"),
+        Some(&Some(1_234_000_000))
+    );
+    assert_eq!(held.get("purlis-runner-second-home"), Some(&Some(0)));
+    assert_eq!(held.get("someone-elses"), Some(&Some(512_000)));
     // Nothing of another section is taken for a volume.
     assert_eq!(held.len(), 3, "{held:?}");
 }
 
 #[test]
 fn the_disk_each_volume_holds_is_read_from_what_podman_system_df_prints() {
-    let held = homes_held(PODMAN_DF);
-    assert_eq!(held.get("purlis-runner-first-home"), Some(&20_480_000));
+    let held = homes_held(PODMAN_DF).unwrap();
+    assert_eq!(
+        held.get("purlis-runner-first-home"),
+        Some(&Some(20_480_000))
+    );
     assert_eq!(held.len(), 1, "{held:?}");
 }
 
+/// **A volume Docker lists is listed, whatever it says of its size** (#3856): one whose size is not
+/// written as Docker writes one, or is not there, is kept with no size, never left out.
 #[test]
-fn a_volume_whose_size_is_not_written_as_docker_writes_one_is_left_out() {
+fn a_volume_whose_size_is_not_written_as_docker_writes_one_is_listed_with_none() {
     let held = homes_held(
-        "Local Volumes space usage:\n\nVOLUME NAME LINKS SIZE\na 1 12.3QB\nb 1 N/A\nc 1 -1B\nd 1 7B\n",
-    );
+        "Local Volumes space usage:\n\nVOLUME NAME LINKS SIZE\na 1 12.3QB\nb 1 N/A\nc 1 -1B\nd 1 7B\ne 1\n",
+    )
+    .unwrap();
     assert_eq!(
         held.into_iter().collect::<Vec<_>>(),
-        vec![("d".to_owned(), 7)]
+        vec![
+            ("a".to_owned(), None),
+            ("b".to_owned(), None),
+            ("c".to_owned(), None),
+            ("d".to_owned(), Some(7)),
+            ("e".to_owned(), None),
+        ]
     );
 }
 
+/// An engine with no volume prints the table with its header alone, which is read: none is there.
 #[test]
-fn nothing_is_held_where_docker_printed_no_volumes_section() {
-    assert!(homes_held("Images space usage:\n\nREPOSITORY TAG\n").is_empty());
+fn a_volumes_table_with_no_volume_in_it_is_read_as_none() {
+    let held = homes_held("Local Volumes space usage:\n\nVOLUME NAME   LINKS     SIZE\n\n");
+    assert_eq!(held, Ok(std::collections::BTreeMap::new()));
+}
+
+/// **An answer without the table, or with a header purlis does not know, is not a read** (#3856):
+/// taken as one, every home counted as not listed, and the pool as holding 0 B.
+#[test]
+fn an_answer_with_no_volumes_table_purlis_knows_is_a_read_that_failed() {
+    for printed in [
+        "",
+        "Images space usage:\n\nREPOSITORY TAG\n",
+        "Local Volumes space usage:\n",
+        "Local Volumes space usage:\n\nNAME   DRIVER   USED\npurlis-runner-first-home local 7B\n",
+        "Local Volumes space usage:\n\nVOLUME NAME   SIZE   LINKS\npurlis-runner-first-home 7B 1\n",
+    ] {
+        let why = homes_held(printed).unwrap_err();
+        assert!(why.0.contains("volumes"), "{printed:?}: {why}");
+    }
 }
 
 #[test]
@@ -3808,7 +3841,10 @@ fn the_disk_volumes_hold_is_read_by_system_df_alone_starting_nothing() {
     let fake = FakeDocker::new(&inspected());
     fake.set("df", DOCKER_DF);
     let held = fake.docker().homes_held().unwrap();
-    assert_eq!(held.get("purlis-runner-first-home"), Some(&1_234_000_000));
+    assert_eq!(
+        held.get("purlis-runner-first-home"),
+        Some(&Some(1_234_000_000))
+    );
     assert_eq!(fake.file("log").trim(), "system df --verbose");
 }
 
