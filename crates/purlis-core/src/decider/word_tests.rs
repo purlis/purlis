@@ -12,7 +12,7 @@ const LIST: &str = "a list";
 /// A window's word, the lines it was said after, and the moment it was said.
 struct Relied {
     lines: Arc<Lines>,
-    word: Word,
+    word: Arc<Word>,
     at: Instant,
 }
 
@@ -21,10 +21,11 @@ impl Relied {
     fn on(last: bool) -> Self {
         let mut relied = Self {
             lines: Arc::default(),
-            word: Word::default(),
+            word: Arc::default(),
             at: Instant::now(),
         };
-        relied.word.held_by(WINDOW);
+        relied.word.held_by(WINDOW, relied.at);
+        relied.word.told_by(WINDOW);
         relied.said_again(WINDOW, last);
         assert!(relied.stands(), "it is relied on to begin with");
         relied
@@ -39,6 +40,17 @@ impl Relied {
         self.word.says(link, said, self.at);
     }
 
+    /// A line of the project that may hand a chat a value begins now.
+    fn line(&self) -> Line {
+        self.lines.begins(&self.word, self.at)
+    }
+
+    /// The window on `link` takes the project, and tells the home its chats.
+    fn taken_by(&self, link: u64) {
+        self.word.held_by(link, self.at);
+        self.word.told_by(link);
+    }
+
     fn stands(&self) -> bool {
         self.stands_after(Duration::ZERO)
     }
@@ -50,7 +62,7 @@ impl Relied {
 
 /// A window that gave all it masks, and went in good order.
 fn closed() -> Relied {
-    let mut relied = Relied::on(true);
+    let relied = Relied::on(true);
     relied.word.let_go_by(WINDOW);
     assert!(relied.stands(), "it is relied on with the window gone");
     relied
@@ -59,7 +71,7 @@ fn closed() -> Relied {
 #[test]
 fn a_line_that_may_hand_a_value_ends_it_before_its_answer_goes_back() {
     let mut relied = Relied::on(false);
-    let line = relied.lines.begins();
+    let line = relied.line();
     assert!(!relied.stands(), "from before the window has it");
     // What the window reads as the line runs may not have the value yet.
     relied.said_again(WINDOW, false);
@@ -73,7 +85,7 @@ fn a_line_that_may_hand_a_value_ends_it_before_its_answer_goes_back() {
 #[test]
 fn one_line_of_two_that_ended_is_not_both() {
     let mut relied = Relied::on(false);
-    let (one, other) = (relied.lines.begins(), relied.lines.begins());
+    let (one, other) = (relied.line(), relied.line());
     drop(one);
     relied.said_again(WINDOW, false);
     assert!(!relied.stands());
@@ -84,11 +96,13 @@ fn one_line_of_two_that_ended_is_not_both() {
 
 #[test]
 fn a_line_no_window_took_handed_nothing_over() {
-    let relied = closed();
-    let line = relied.lines.begins();
-    assert!(!relied.stands());
-    line.nobody_took_it();
-    assert!(relied.stands());
+    // With no window, and with one there that hears nothing just then.
+    for relied in [closed(), Relied::on(false)] {
+        let line = relied.line();
+        assert!(!relied.stands());
+        line.nobody_took_it();
+        assert!(relied.stands());
+    }
 }
 
 #[test]
@@ -103,23 +117,110 @@ fn a_chat_that_starts_ends_it_until_it_is_said_again() {
 #[test]
 fn a_value_this_process_could_not_keep_ends_it_for_good() {
     let mut relied = closed();
-    relied.lines.one_was_lost();
+    relied.word.one_was_lost();
     assert!(!relied.stands());
-    relied.word.held_by(WINDOW + 1);
+    relied.taken_by(WINDOW + 1);
     relied.said_again(WINDOW + 1, false);
     assert!(!relied.stands(), "no window knows of it");
 }
 
 #[test]
-fn a_window_whose_link_drops_with_no_last_word_is_relied_on_no_more() {
+fn what_one_project_lost_ends_no_other_projects_trust() {
     let mut relied = Relied::on(false);
+    let other = Relied {
+        lines: Arc::clone(&relied.lines),
+        word: Arc::default(),
+        at: relied.at,
+    };
+    other.word.one_was_lost();
+    assert!(relied.stands());
+    // A line of the other may hand on what this one's chats read too.
+    drop(other.line());
+    assert!(!relied.stands());
+    relied.said_again(WINDOW, false);
+    assert!(relied.stands());
+}
+
+#[test]
+fn a_window_is_relied_on_only_while_it_is_the_only_one() {
+    let mut relied = Relied::on(false);
+    relied.word.held_by(WINDOW + 1, relied.at);
+    relied.said_again(WINDOW, false);
+    assert!(!relied.stands());
+    relied.word.let_go_by(WINDOW + 1);
+    assert!(relied.stands(), "it went, and no line went to it");
+}
+
+#[test]
+fn a_line_two_windows_heard_is_known_to_neither() {
+    let mut relied = Relied::on(false);
+    relied.taken_by(WINDOW + 1);
+    drop(relied.line());
+    relied.word.let_go_by(WINDOW + 1);
+    relied.said_again(WINDOW, false);
+    assert!(!relied.stands(), "the other may have answered it");
+}
+
+#[test]
+fn a_window_that_takes_the_project_as_a_line_is_handed_on_may_have_heard_it() {
+    for (after, stands) in [(Duration::ZERO, false), (Duration::from_secs(60), true)] {
+        let mut relied = Relied::on(false);
+        let line = relied.line();
+        relied.at += after;
+        relied.taken_by(WINDOW + 1);
+        drop(line);
+        relied.word.let_go_by(WINDOW + 1);
+        relied.said_again(WINDOW, false);
+        assert_eq!(relied.stands(), stands, "{after:?} after it began");
+    }
+}
+
+#[test]
+fn a_line_that_went_to_a_window_that_never_told_its_chats_is_known_to_none_that_does() {
+    let relied = |tells: bool| {
+        let mut relied = Relied::on(false);
+        relied.word.let_go_by(WINDOW);
+        relied.word.held_by(WINDOW + 1, relied.at);
+        drop(relied.line());
+        if tells {
+            relied.word.told_by(WINDOW + 1);
+        }
+        relied.word.let_go_by(WINDOW + 1);
+        relied.taken_by(WINDOW + 2);
+        relied.said_again(WINDOW + 2, false);
+        relied.stands()
+    };
+    assert!(!relied(false));
+    assert!(relied(true), "one late to tell them is a window of the app");
+}
+
+#[test]
+fn a_word_from_a_link_that_holds_nothing_is_not_taken() {
+    let mut relied = Relied::on(false);
+    relied.word.let_go_by(WINDOW);
+    relied.said_again(WINDOW, true);
+    assert!(!relied.stands());
+}
+
+#[test]
+fn a_word_ends_as_more_of_the_masks_comes() {
+    let mut relied = Relied::on(false);
+    relied.word.ends();
+    assert!(!relied.stands());
+    relied.said_again(WINDOW, false);
+    assert!(relied.stands());
+}
+
+#[test]
+fn a_window_whose_link_drops_with_no_last_word_is_relied_on_no_more() {
+    let relied = Relied::on(false);
     relied.word.let_go_by(WINDOW);
     assert!(!relied.stands());
 }
 
 #[test]
 fn another_link_that_ends_changes_nothing() {
-    let mut relied = Relied::on(false);
+    let relied = Relied::on(false);
     relied.word.let_go_by(WINDOW + 1);
     assert!(relied.stands());
 }
@@ -144,7 +245,7 @@ fn a_last_word_stands_however_long_no_window_is_there() {
 #[test]
 fn a_last_word_ends_as_a_window_takes_the_project() {
     let mut relied = closed();
-    relied.word.held_by(WINDOW + 1);
+    relied.taken_by(WINDOW + 1);
     assert!(!relied.stands());
     relied.said_again(WINDOW + 1, false);
     assert!(relied.stands());
@@ -166,10 +267,15 @@ fn a_home_told_nothing_relies_on_nothing() {
 }
 
 #[test]
-fn what_reads_a_vault_or_drives_a_browser_may_hand_a_value_and_a_list_of_names_does_not() {
+fn a_vault_read_or_word_from_another_chat_may_hand_a_value_and_a_list_of_names_does_not() {
     let ask = |json: serde_json::Value| serde_json::from_value::<Ask>(json).unwrap();
     let read = ask(serde_json::json!({"vault_value_read": {"chat": 3, "value": "q7z9"}}));
     assert!(may_hand_a_value(&read));
+    let task = crate::dispatched::Asked {
+        chat: 3,
+        what: crate::dispatched::What::Read { of: 4 },
+    };
+    assert!(may_hand_a_value(&Ask::Task(Box::new(task))));
     let names = ask(serde_json::json!({"keys": {"chat": 3, "vault": "one"}}));
     assert!(!may_hand_a_value(&names));
 }

@@ -76,6 +76,9 @@ pub trait Decider: Send + Sync + 'static {
     fn a_value_may_go(&self) -> Option<NobodyTookIt> {
         None
     }
+    /// No window took the value chat `number` said that it read (#10619): none was there, or the
+    /// one that was did not say that it keeps it.
+    fn no_window_took_the_value(&self, _number: u32) {}
     /// Chat `number`'s program starts, before a line of it is read.
     fn starts(&self, _number: u32) {}
     /// The channel admitted `line` of chat `number`.

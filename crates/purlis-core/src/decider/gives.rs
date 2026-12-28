@@ -45,6 +45,8 @@ pub type Tell<'a> = &'a dyn Fn(Telling, Option<&Part>) -> Result<HomeHolds, Stri
 pub struct Gives {
     /// [`HomeHolds::lines_ended`], as the home last said it.
     ended: Option<u64>,
+    /// [`HomeHolds::since`], as the home said it.
+    since: Option<u64>,
     given: Option<List>,
 }
 
@@ -60,6 +62,13 @@ impl Gives {
     /// The home answered `holds`.
     pub fn home_said(&mut self, holds: &HomeHolds) {
         self.ended = holds.lines_ended;
+        self.since = holds.since;
+    }
+
+    /// When the home began, in milliseconds since 1970: none until one that takes masks said so,
+    /// and no chat is said to be known to it before.
+    pub fn since(&self) -> Option<u64> {
+        self.ended.and(self.since)
     }
 
     /// What the home last said had ended, to be read **before** anything the word is about is
@@ -68,43 +77,57 @@ impl Gives {
         self.ended
     }
 
-    /// **Gives the home what `known` masks that it was not given, and says that is all**, as of
-    /// `ended` ([`Self::ended`]), read before the chats' facts it was told. Whether it is to be done
-    /// again at once, as more has ended since.
+    /// **Gives the home what `known` masks that it was not given, then tells it `facts` and says
+    /// that is all, in one telling**, as of `ended` ([`Self::ended`]), read before `facts` were. So
+    /// no fact is told before the masks it relies on are there. Answers what the home holds, where
+    /// it was told anything, and whether it is to be done again at once, as more has ended since.
     ///
-    /// Nothing is said where this window could not keep a value: its last word then runs out.
+    /// `facts` are told with no word where the home takes no masks, or this window could not keep
+    /// a value: what it said before is then not said again.
     pub fn says(
         &mut self,
         ended: Option<u64>,
+        facts: Telling,
         known: &dyn Known,
         tell: Tell<'_>,
-    ) -> Result<bool, String> {
-        let Some(ended) = ended else {
-            return Ok(false);
+    ) -> Result<(Option<HomeHolds>, bool), String> {
+        let word = match ended {
+            Some(ended) => self.word(ended, known, tell)?,
+            None => None,
         };
+        let telling = Telling { word, ..facts };
+        if telling == Telling::default() {
+            return Ok((None, false));
+        }
+        let holds = tell(telling, None)?;
+        self.home_said(&holds);
+        // One heard from for the first time is given the masks at once.
+        let again = self.ended.is_some() && self.ended != ended;
+        Ok((Some(holds), again))
+    }
+
+    /// The word that the home has all `known` masks, once it was given it; none where that cannot
+    /// be said.
+    fn word(
+        &mut self,
+        ended: u64,
+        known: &dyn Known,
+        tell: Tell<'_>,
+    ) -> Result<Option<Said>, String> {
         // Before the masks: what is learned as they are read is given the next time.
         let generation = known.generation();
         if self.given.as_ref().map(|given| given.generation) != Some(generation) {
             let Some(masks) = known.masks() else {
                 self.given = None;
-                return Ok(false);
+                return Ok(None);
             };
             self.gives(masks, generation, tell)?;
         }
-        let Some(given) = &self.given else {
-            return Ok(false);
-        };
-        let word = Telling {
-            word: Some(Said {
-                list: given.name.clone(),
-                ended,
-                last: false,
-            }),
-            ..Telling::default()
-        };
-        let holds = tell(word, None)?;
-        self.home_said(&holds);
-        Ok(self.ended.is_some_and(|now| now != ended))
+        Ok(self.given.as_ref().map(|given| Said {
+            list: given.name.clone(),
+            ended,
+            last: false,
+        }))
     }
 
     /// Gives what of `masks` the home was not given.

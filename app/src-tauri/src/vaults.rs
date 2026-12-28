@@ -498,8 +498,11 @@ pub(crate) fn value_read_in_chat(
     read: &purlis_core::hookwire::VaultValueReadAsk,
 ) -> purlis_core::hookwire::Answer {
     use purlis_core::secrets::seen::NotKept;
-    let no = |why: &str| purlis_core::hookwire::Answer::No {
-        why: why.to_owned(),
+    let no = |why: &str| {
+        held.values_told().refused_one();
+        purlis_core::hookwire::Answer::No {
+            why: why.to_owned(),
+        }
     };
     let is_open = || {
         held.chats()
@@ -542,15 +545,31 @@ pub(crate) fn value_read_in_chat(
 
 /// Each chat of a project that told this app a value it read, until it is closed (#9917).
 #[derive(Default)]
-pub(crate) struct ValuesTold(std::sync::Mutex<Tellers>);
+pub(crate) struct ValuesTold {
+    chats: std::sync::Mutex<Tellers>,
+    /// One was refused: this window does not know every value its chats read (#10619).
+    refused: std::sync::atomic::AtomicBool,
+}
 
 type Tellers = std::collections::BTreeMap<u32, std::sync::Arc<purlis_core::secrets::seen::Teller>>;
 
 impl ValuesTold {
     fn chats(&self) -> std::sync::MutexGuard<'_, Tellers> {
-        self.0
+        self.chats
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// A value a chat read was not taken.
+    fn refused_one(&self) {
+        self.refused
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    /// Whether every value the project's chats told was taken, since it was opened here: only then
+    /// is its home told that it has all this window masks (#10619).
+    pub(crate) fn kept_all(&self) -> bool {
+        !self.refused.load(std::sync::atomic::Ordering::SeqCst)
     }
 
     /// Takes `value`, which chat `chat` read, or says why not.

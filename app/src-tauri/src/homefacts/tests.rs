@@ -105,7 +105,164 @@ fn told_that(held: &Held, unattended: Vec<(u32, Option<String>)>) {
             ..HomeHolds::default()
         })
     }));
-    assert!(home.tell(held, &mut Said::default()), "the home was told");
+    let told = home.tell(held, &mut Said::default(), &mut Unknown::new());
+    assert!(told, "the home was told");
+}
+
+/// What the home was sent, in order: a part of the masks, or of a telling whether it had facts, the
+/// `masks_know` of its one chat, and whether it had a word.
+#[cfg(unix)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Sent {
+    Part,
+    Told { knows: Option<bool>, word: bool },
+}
+
+/// A home that takes masks and began at `since`, and what it was sent. It names `untaken`.
+#[cfg(unix)]
+fn a_home_that_takes_masks(
+    since: u64,
+    untaken: Vec<(u32, Option<String>)>,
+) -> (HomeTold, Arc<Mutex<Vec<Sent>>>) {
+    let sent: Arc<Mutex<Vec<Sent>>> = Arc::default();
+    let home = HomeTold::default();
+    home.tell_through(Arc::new({
+        let sent = Arc::clone(&sent);
+        move |telling, part| {
+            sent.lock().unwrap().push(match part {
+                Some(_) => Sent::Part,
+                None => Sent::Told {
+                    knows: telling.chats.first().map(|one| one.masks_know),
+                    word: telling.word.is_some(),
+                },
+            });
+            Ok(HomeHolds {
+                lines_ended: Some(0),
+                since: Some(since),
+                untaken: untaken.clone(),
+                ..HomeHolds::default()
+            })
+        }
+    }));
+    (home, sent)
+}
+
+/// What a home that began at `since` was last told of the one chat of `held`.
+#[cfg(unix)]
+fn last_told_of(held: &Held, since: u64, untaken: Vec<(u32, Option<String>)>) -> Option<bool> {
+    let (home, sent) = a_home_that_takes_masks(since, untaken);
+    assert!(home.tell(held, &mut Said::default(), &mut Unknown::new()));
+    let sent = sent.lock().unwrap();
+    let knows = sent.iter().filter_map(|one| match one {
+        Sent::Told { knows, .. } => *knows,
+        Sent::Part => None,
+    });
+    knows.last()
+}
+
+/// #10619: no chat is said to be known before the home said it takes masks, nor before those it
+/// relies on are there; and where nothing changed the word alone is said.
+#[cfg(unix)]
+#[test]
+fn a_home_is_told_a_chat_is_known_only_after_its_masks_and_with_the_word() {
+    let (_dir, _planes, held, _session) = a_held_chat();
+    let (home, sent) = a_home_that_takes_masks(0, Vec::new());
+    let (mut said, mut unknown) = (Said::default(), Unknown::new());
+
+    assert!(home.tell(&held, &mut said, &mut unknown));
+
+    {
+        let sent = sent.lock().unwrap();
+        let first = Sent::Told {
+            knows: Some(false),
+            word: false,
+        };
+        assert_eq!(sent.first(), Some(&first));
+        let known = Sent::Told {
+            knows: Some(true),
+            word: true,
+        };
+        assert_eq!(sent.last(), Some(&known));
+        assert!(
+            sent[1..sent.len() - 1].iter().all(|one| *one == Sent::Part),
+            "{sent:?}"
+        );
+    }
+    sent.lock().unwrap().clear();
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    let word_alone = Sent::Told {
+        knows: None,
+        word: true,
+    };
+    let sent = sent.lock().unwrap();
+    assert_eq!(sent.last(), Some(&word_alone));
+    assert!(sent.iter().all(|one| *one
+        != Sent::Told {
+            knows: Some(true),
+            word: true
+        }));
+    held.chats().end_all();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_chat_from_before_its_home_began_or_that_the_home_names_is_never_said_to_be_known() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let id = held.chats().id_of(session);
+    let its = id.as_deref().and_then(purlis_core::eventlog::written_at_ms);
+    let began = its.expect("its id says when it began");
+
+    assert_eq!(last_told_of(&held, began - 1, Vec::new()), Some(true));
+    assert_eq!(last_told_of(&held, began, Vec::new()), Some(false));
+
+    let named = vec![(session, id)];
+    assert_eq!(last_told_of(&held, began - 1, named), Some(false));
+    let by_number = vec![(session, None)];
+    assert_eq!(last_told_of(&held, began - 1, by_number), Some(false));
+    // What one home named stays so for the next one, and for the chat that goes on from it.
+    let mut unknown = Unknown::from([(session + 1, Some("01J9CHAT000000000000000000".to_owned()))]);
+    held.chats()
+        .resumed_from_for_tests(session, "01J9CHAT000000000000000000");
+    let (home, sent) = a_home_that_takes_masks(0, Vec::new());
+    assert!(home.tell(&held, &mut Said::default(), &mut unknown));
+    let known = |one: &Sent| {
+        matches!(
+            one,
+            Sent::Told {
+                knows: Some(true),
+                ..
+            }
+        )
+    };
+    assert!(!sent.lock().unwrap().iter().any(known));
+    held.chats().end_all();
+}
+
+#[cfg(unix)]
+#[test]
+fn a_window_that_refused_a_value_never_says_its_home_has_them_all() {
+    let (_dir, _planes, held, session) = a_held_chat();
+    let (home, sent) = a_home_that_takes_masks(0, Vec::new());
+    let (mut said, mut unknown) = (Said::default(), Unknown::new());
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    assert!(sent.lock().unwrap().iter().any(says_a_word));
+    sent.lock().unwrap().clear();
+
+    let blank = purlis_core::hookwire::VaultValueReadAsk {
+        chat: session,
+        value: String::new(),
+    };
+    let answer = crate::vaults::value_read_in_chat(&held, &blank);
+
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    assert!(home.tell(&held, &mut said, &mut unknown));
+    assert!(!sent.lock().unwrap().iter().any(says_a_word));
+    held.chats().end_all();
+}
+
+#[cfg(unix)]
+fn says_a_word(one: &Sent) -> bool {
+    matches!(one, Sent::Told { word: true, .. })
 }
 
 #[cfg(unix)]
@@ -186,8 +343,10 @@ async fn the_desktops_own_host_is_given_the_decider() {
     };
     let holds: HomeHolds = serde_json::from_value(holds).expect("this host decides");
     // It is purlis's app, so it takes what this window masks (#10619).
+    assert!(holds.since.is_some());
     let expected = HomeHolds {
         lines_ended: Some(0),
+        since: holds.since,
         ..HomeHolds::default()
     };
     assert_eq!(holds, expected);

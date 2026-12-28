@@ -96,9 +96,9 @@ pub struct ChatFacts {
     /// The turn a sandbox block's Notice went up in, while the person's ask over it is open.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub notice_in_turn: Option<u32>,
-    /// **Whether the home's masks know every value it may repeat** (#10619). A window says so only
-    /// once it has given the home every value it knows, which none does yet: until then the
-    /// chat's asks are shown as a mask, and only a window allows one.
+    /// **Whether the home's masks know every value it may repeat** (#10619), as its window judges
+    /// it. The home relies on it only while that window's word stands ([`word::Word::stands`]):
+    /// else the chat's asks are shown as a mask, and only a window allows one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub masks_know: bool,
     /// Whether it is hibernated: its program rests, and it has not ended.

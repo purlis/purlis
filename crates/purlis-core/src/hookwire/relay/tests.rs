@@ -3056,6 +3056,16 @@ type Went = Arc<Mutex<Vec<&'static str>>>;
 /// A host's hearing whose window is there where `open`, answers each ask, and ends each `secret
 /// exec` once it wrote; and what was said of its lines that may hand a value.
 fn a_host_saying_what_goes(open: bool) -> (Hearing, Went) {
+    let said = Answer::Said {
+        lines: Vec::new(),
+        code: 0,
+    };
+    a_host_answered(open, said)
+}
+
+/// `relaying` says what goes to `went`: each line that may hand a value as it begins and is over, and
+/// each value no window took.
+pub(super) fn says_what_goes(relaying: &Relaying, went: &Went) {
     /// Says that the line ended as it is dropped.
     struct Ends(Went);
     impl Drop for Ends {
@@ -3063,16 +3073,35 @@ fn a_host_saying_what_goes(open: bool) -> (Hearing, Went) {
             self.0.lock().unwrap().push("over");
         }
     }
+    relaying.telling_as_a_value_goes({
+        let went = Arc::clone(went);
+        Box::new(move || {
+            went.lock().unwrap().push("goes");
+            let ends = Ends(Arc::clone(&went));
+            Some(Box::new(move || {
+                ends.0.lock().unwrap().push("nobody took it");
+                drop(ends);
+            }))
+        })
+    });
+    relaying.telling_of_values_untaken({
+        let went = Arc::clone(went);
+        Box::new(move |chat| {
+            assert_eq!(chat, 3);
+            went.lock().unwrap().push("untaken");
+        })
+    });
+}
+
+/// [`a_host_saying_what_goes`], whose window answers each ask `said`.
+fn a_host_answered(open: bool, said: Answer) -> (Hearing, Went) {
     let went = Went::default();
     let host: Arc<Mutex<Option<Arc<Relaying>>>> = Arc::default();
     let relaying = Relaying::new({
         let (host, went) = (Arc::clone(&host), Arc::clone(&went));
         Box::new(move |id, heard| {
             let replies = match heard {
-                Heard::Ask { .. } => vec![Replied::Answer(Answer::Said {
-                    lines: Vec::new(),
-                    code: 0,
-                })],
+                Heard::Ask { .. } => vec![Replied::Answer(said.clone())],
                 Heard::SecretExec(_) => {
                     let text = "a value".to_owned();
                     vec![Replied::Wrote { text }, Replied::Ended]
@@ -3092,18 +3121,120 @@ fn a_host_saying_what_goes(open: bool) -> (Hearing, Went) {
         })
     });
     *host.lock().unwrap() = Some(Arc::clone(&relaying));
-    relaying.telling_as_a_value_goes({
+    says_what_goes(&relaying, &went);
+    (relaying.hearing(Arc::new(ChatTokens::default())), went)
+}
+
+/// #10619: a value is known to a window only where one said that it took it.
+#[test]
+fn a_value_no_window_said_it_took_is_told_of_before_its_line_is_over() {
+    let read = || {
+        Ask::VaultValueRead(crate::hookwire::VaultValueReadAsk {
+            chat: 3,
+            value: "q7z9".to_owned(),
+        })
+    };
+    let why = "no room".to_owned();
+    let (host, went) = a_host_answered(true, Answer::No { why });
+    (host.answer)(42, read());
+    let refused = ["goes", "handed on", "untaken", "over"];
+    assert_eq!(*went.lock().unwrap(), refused);
+}
+
+/// #10619: a line counted as handed to a window that never reads it is open until that window is let
+/// go of, and the value it told is then known to no window.
+#[test]
+fn a_line_lost_after_it_was_handed_on_is_open_until_the_window_goes_and_its_value_untaken() {
+    let went = Went::default();
+    let relaying = Relaying::new({
         let went = Arc::clone(&went);
-        Box::new(move || {
-            went.lock().unwrap().push("goes");
-            let ends = Ends(Arc::clone(&went));
-            Some(Box::new(move || {
-                ends.0.lock().unwrap().push("nobody took it");
-                drop(ends);
-            }))
+        Box::new(move |_, _| {
+            went.lock().unwrap().push("handed on");
+            true
         })
     });
-    (relaying.hearing(Arc::new(ChatTokens::default())), went)
+    says_what_goes(&relaying, &went);
+    let host = relaying.hearing(Arc::new(ChatTokens::default()));
+    let asking = std::thread::spawn(move || {
+        let read = crate::hookwire::VaultValueReadAsk {
+            chat: 3,
+            value: "q7z9".to_owned(),
+        };
+        (host.answer)(42, Ask::VaultValueRead(read))
+    });
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["goes", "handed on"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+
+    relaying.let_go();
+
+    let answer = asking.join().unwrap();
+    assert!(matches!(answer, Answer::No { .. }), "{answer:?}");
+    let over = ["goes", "handed on", "untaken", "over"];
+    assert_eq!(*went.lock().unwrap(), over);
+}
+
+/// #10619: each kind of line that may hand a chat a value is told of, whoever answers it: `git` and
+/// a commit the window's, a browser with a window there, and a task.
+#[test]
+fn every_ask_that_may_hand_a_value_is_told_of_before_a_window_has_it() {
+    let commit = Ask::Commit(Box::new(crate::hookwire::CommitAsk {
+        chat: 3,
+        message: "the task".to_owned(),
+        stage: crate::hookwire::Stage::Paths(vec!["done.txt".to_owned()]),
+        folder: None,
+    }));
+    let task = Ask::Task(Box::new(crate::dispatched::Asked {
+        chat: 3,
+        what: crate::dispatched::What::Read { of: 4 },
+    }));
+    let git = update_of_task_1(3, crate::hookwire::UpdateStep::Start { base: None });
+    // One this host may answer itself is told of there too, and nobody there had it.
+    let looked_here_first = [
+        "goes",
+        "nobody took it",
+        "over",
+        "goes",
+        "handed on",
+        "over",
+    ];
+    let asked_at_once = ["goes", "handed on", "over"];
+    for (ask, expected) in [
+        (commit, &looked_here_first[..]),
+        (git, &looked_here_first[..]),
+        (a_browse(3, "c-1", Browsing::New), &asked_at_once[..]),
+        (task, &asked_at_once[..]),
+    ] {
+        let (host, went) = a_host_saying_what_goes(true);
+        let what = format!("{ask:?}");
+        (host.answer)(42, ask);
+        assert_eq!(*went.lock().unwrap(), expected, "{what}");
+    }
+}
+
+/// #10619: a login that waited for a window may fill a value as it is handed on, long after its own
+/// line was answered.
+#[test]
+fn a_login_that_waited_is_told_of_as_it_is_handed_on() {
+    let (window, holding) = a_window();
+    let here = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (host, relaying, _tokens) = now_and_then_with(&window, &holding, &here);
+    let went = Went::default();
+    says_what_goes(&relaying, &went);
+    let _ = (host.answer)(42, a_login(3, "c-1"));
+    assert_eq!(*went.lock().unwrap(), ["goes", "nobody took it", "over"]);
+    went.lock().unwrap().clear();
+
+    here.store(true, std::sync::atomic::Ordering::SeqCst);
+    (host.each)(report(3)).expect("the window is back and takes the report");
+
+    let start = std::time::Instant::now();
+    while *went.lock().unwrap() != ["goes", "over"] {
+        assert!(start.elapsed() < Duration::from_secs(5), "{went:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 /// #10619: the home hears of a line that may hand a chat a value before a window has it, and that it
@@ -3123,7 +3254,7 @@ fn a_line_that_may_hand_a_value_is_told_of_before_a_window_has_it_and_until_it_i
 
     let (host, went) = a_host_saying_what_goes(false);
     (host.answer)(42, read(3));
-    let nobody = ["goes", "handed on", "nobody took it", "over"];
+    let nobody = ["goes", "handed on", "untaken", "nobody took it", "over"];
     assert_eq!(*went.lock().unwrap(), nobody);
 
     let (host, went) = a_host_saying_what_goes(true);

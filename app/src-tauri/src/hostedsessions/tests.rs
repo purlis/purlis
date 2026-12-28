@@ -6022,6 +6022,21 @@ fn a_link_to_an_older_host_lists_not_all_it_holds() {
     assert!(!link.lists_all_it_holds);
 }
 
+/// #10619: this machine's own host of a version that knows them, and no runner's, whatever it says.
+#[test]
+fn what_this_window_masks_is_for_this_machines_own_host_alone() {
+    let knows = session::KNOWS_MASKS;
+    let older = purlis_session_protocol::version::Version {
+        minor: knows.minor - 1,
+        ..knows
+    };
+    assert!(may_be_given_masks(knows, false));
+    assert!(!may_be_given_masks(older, false));
+    for version in [older, knows] {
+        assert!(!may_be_given_masks(version, true), "a runner's");
+    }
+}
+
 /// **Past [`MOST_STARTS_KEPT`] only the oldest Start kept is let go of** (#8805), as past
 /// [`MOST_UNCLAIMED_ENDS`]: a chat started a moment ago still draws its first view as part of its
 /// Start, where every Start kept was once let go of at once.

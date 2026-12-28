@@ -581,11 +581,17 @@ impl Teller {
     /// **Takes `value`**: from now on [`found_for_a_phone`] finds it, trimmed, and any
     /// [`A_TOLD_PART`] bytes together of it. Otherwise why it is not kept.
     pub fn tell(&self, value: &str) -> Result<(), NotKept> {
-        let own = keyed().ok_or(NotKept::NoKey)?;
-        if knows(value) {
+        if keyed().is_some() && knows(value) {
             kept::settles();
             return Ok(());
         }
+        self.tell_as_its_own(value)
+    }
+
+    /// [`Self::tell`], with `value` kept as told by this one also where the process has it already:
+    /// it is then looked for as long as [`keeps_all_of`] says that this one's are.
+    pub fn tell_as_its_own(&self, value: &str) -> Result<(), NotKept> {
+        let own = keyed().ok_or(NotKept::NoKey)?;
         let changed = if let Some((_, key)) = kept::searched() {
             let telling = Telling::of(&key, value);
             let _one_at_a_time = changing();
@@ -609,6 +615,21 @@ impl Teller {
         }
         Ok(())
     }
+}
+
+impl Teller {
+    /// Its number among all, by which it is asked after once it is gone ([`keeps_all_of`]).
+    pub fn number(&self) -> u64 {
+        self.0
+    }
+}
+
+/// **Whether all that each [`Teller`] of `numbers` told is still looked for**, one that closed among
+/// them: what one told is let go of for room, and nothing else says so.
+pub fn keeps_all_of(numbers: &BTreeSet<u64>) -> bool {
+    let (own, kept) = (seen(), told_kept());
+    let keeps = |one| own.told.chats.contains_key(one) || kept.chats.contains_key(one);
+    numbers.iter().all(keeps)
 }
 
 impl Drop for Teller {

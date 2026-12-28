@@ -519,6 +519,8 @@ pub struct Relaying {
     decides: std::sync::OnceLock<Decides>,
     /// What is told as a line that may hand a chat a value goes on (#10619); none, and nobody is.
     value_goes: std::sync::OnceLock<ValueGoes>,
+    /// What is told of a value no window said it keeps (#10619); none, and nobody is.
+    value_untaken: std::sync::OnceLock<ValueUntaken>,
     /// What holds its chats' permission asks here where no window takes them (#10619); none, and
     /// each is left to its pane.
     holds: std::sync::OnceLock<Holds>,
@@ -582,6 +584,9 @@ pub type ValueGoes = Box<dyn Fn() -> Option<NobodyTookIt> + Send + Sync + 'stati
 
 /// Called where no window took such a line: it handed nothing over.
 pub type NobodyTookIt = Box<dyn FnOnce() + Send>;
+
+/// Told each chat that read a value which no window said it keeps (#10619).
+pub type ValueUntaken = Box<dyn Fn(u32) + Send + Sync + 'static>;
 
 /// No window took the line `value` is of.
 fn nobody_took(value: Option<NobodyTookIt>) {
@@ -679,6 +684,7 @@ impl Relaying {
             decides: std::sync::OnceLock::new(),
             holds: std::sync::OnceLock::new(),
             value_goes: std::sync::OnceLock::new(),
+            value_untaken: std::sync::OnceLock::new(),
             carrying: carrying::Carrying::default(),
             carry_waits: std::sync::atomic::AtomicBool::new(false),
             #[cfg(unix)]
@@ -696,6 +702,12 @@ impl Relaying {
     /// it. Given once, as the channel is opened.
     pub fn telling_as_a_value_goes(&self, goes: ValueGoes) {
         let _ = self.value_goes.set(goes);
+    }
+
+    /// **`untaken` is told each chat that read a value no window said it keeps** (#10619). Given
+    /// once, as the channel is opened.
+    pub fn telling_of_values_untaken(&self, untaken: ValueUntaken) {
+        let _ = self.value_untaken.set(untaken);
     }
 
     /// A line that may hand its chat a value is about to go to a window, or to be answered here.
@@ -1199,12 +1211,23 @@ impl Relaying {
         let value = crate::decider::word::may_hand_a_value(&ask)
             .then(|| self.a_value_may_go())
             .flatten();
+        let read = match &ask {
+            Ask::VaultValueRead(read) => Some(read.chat),
+            _ => None,
+        };
+        // Told before the line is over, so the window's next word is said knowing it.
+        let untaken = |chat: Option<u32>| {
+            if let (Some(chat), Some(told)) = (chat, self.value_untaken.get()) {
+                told(chat);
+            }
+        };
         let Some((id, replied)) = self.exchange(&Heard::Ask {
             connection,
             ask,
             alive,
             tells: alive,
         }) else {
+            untaken(read);
             nobody_took(value);
             return browsing.map(|browse| self.wait_for_the_window(connection, browse));
         };
@@ -1212,7 +1235,11 @@ impl Relaying {
         self.hand_on_the_undeclared_that_waited();
         self.hand_on_the_memory_ended_that_waited();
         self.carry_what_waited();
-        let answer = match self.answered(tokens, connection, id, &replied) {
+        let answered = self.answered(tokens, connection, id, &replied);
+        if !matches!(answered, Some(Answer::Said { .. })) {
+            untaken(read);
+        }
+        let answer = match answered {
             None if browsing.is_none() => return None,
             answer => answer.unwrap_or_else(nobody),
         };

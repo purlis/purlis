@@ -5,11 +5,9 @@
 //! the calls a link would carry.
 
 use std::cell::{Cell, RefCell};
-use std::sync::Arc;
 
 use purlis_host::Decider as _;
 
-use super::super::word::Lines;
 use super::super::{ChatFacts, Home};
 use super::*;
 use crate::secrets::seen::given::window;
@@ -38,34 +36,34 @@ impl Known for Reads {
 struct Both {
     _root: tempfile::TempDir,
     home: Home,
-    lines: Arc<Lines>,
     reads: Reads,
     gives: Gives,
     /// How many parts of a list the home was sent.
     parts: Cell<usize>,
+    /// What was sent, in order.
+    sent: RefCell<Vec<&'static str>>,
 }
 
 impl Both {
     /// A window that told its home of [`CHAT`], and has given it nothing yet.
     fn linked() -> Self {
         let root = tempfile::tempdir().unwrap();
-        let lines: Arc<Lines> = Arc::default();
-        let home = Home::of_the_app(root.path(), Arc::clone(&lines));
+        let home = Home::of_the_app(root.path(), Default::default());
         home.held_by(WINDOW);
         let mut both = Self {
             _root: root,
             home,
-            lines,
             reads: Reads::default(),
             gives: Gives::default(),
             parts: Cell::new(0),
+            sent: RefCell::default(),
         };
         both.tells_its_chat();
         both
     }
 
-    fn tells_its_chat(&mut self) {
-        let telling = Telling {
+    fn its_chat() -> Telling {
+        Telling {
             whole: true,
             chats: vec![ChatFacts {
                 chat: CHAT,
@@ -73,29 +71,161 @@ impl Both {
                 ..ChatFacts::default()
             }],
             ..Telling::default()
-        };
-        let holds = self.home.keep(WINDOW, telling).expect("it is taken");
-        self.gives.home_said(&holds);
+        }
+    }
+
+    fn tells_its_chat(&mut self) {
+        let holds = self.home.keep(WINDOW, Self::its_chat());
+        self.gives.home_said(&holds.expect("it is taken"));
     }
 
     fn says(&mut self) -> Result<bool, String> {
+        self.says_with(Telling::default(), &|_| {})
+    }
+
+    /// Tells the home `facts`, with `looks` called after each thing the home was sent.
+    fn says_with(&mut self, facts: Telling, looks: &dyn Fn(&Home)) -> Result<bool, String> {
         let ended = self.gives.ended();
-        self.gives.says(ended, &self.reads, &|telling, part| {
-            let holds = self.home.keep(WINDOW, telling)?;
-            if let Some(part) = part {
-                self.parts.set(self.parts.get() + 1);
-                self.home.takes_masks(WINDOW, part)?;
-            }
-            Ok(holds)
-        })
+        let said = self
+            .gives
+            .says(ended, facts, &self.reads, &|telling, part| {
+                let what = match (&part, telling.word.is_some(), telling.chats.is_empty()) {
+                    (Some(_), _, _) => "a part",
+                    (None, true, false) => "facts and word",
+                    (None, true, true) => "word",
+                    (None, false, _) => "facts",
+                };
+                self.sent.borrow_mut().push(what);
+                let holds = self.home.keep(WINDOW, telling)?;
+                if let Some(part) = part {
+                    self.parts.set(self.parts.get() + 1);
+                    self.home.takes_masks(WINDOW, part)?;
+                }
+                looks(&self.home);
+                Ok(holds)
+            });
+        said.map(|(_, again)| again)
     }
 
     /// Whether the home relies on its masks for [`CHAT`].
     fn relied_on(&self) -> bool {
-        let facts = self.home.chat(CHAT).expect("the home has it");
-        let facts: ChatFacts = serde_json::from_value(facts).unwrap();
-        facts.masks_know
+        relies(&self.home)
     }
+}
+
+fn relies(home: &Home) -> bool {
+    let facts = home.chat(CHAT).expect("the home has it");
+    let facts: ChatFacts = serde_json::from_value(facts).unwrap();
+    facts.masks_know
+}
+
+#[test]
+fn the_masks_are_given_before_the_facts_and_those_with_the_word_in_one_telling() {
+    let mut both = Both::linked();
+    both.says().unwrap();
+    assert!(both.relied_on(), "it is relied on as it learns more");
+    let more = "gives-what-opened-late-Ns5";
+    both.reads.values.borrow_mut().push(more);
+    both.sent.borrow_mut().clear();
+    let early = Cell::new(false);
+
+    let looks = |home: &Home| {
+        early.set(early.get() || (relies(home) && !seen::holds(more)));
+    };
+    both.says_with(Both::its_chat(), &looks).unwrap();
+
+    assert_eq!(*both.sent.borrow(), ["a part", "facts and word"]);
+    assert!(
+        !early.get(),
+        "never relied on before the home had the value"
+    );
+    assert!(both.relied_on());
+}
+
+#[test]
+fn a_part_that_came_or_was_refused_ends_what_was_said_before_it() {
+    let both = |gives: &dyn Fn(&Home) -> bool| {
+        let mut both = Both::linked();
+        both.says().unwrap();
+        assert!(both.relied_on());
+        let taken = gives(&both.home);
+        assert!(!both.relied_on());
+        taken
+    };
+    let more = window("a-window-gives", &["gives-one-part-alone-Pt6"], &[]);
+    let whole = more.as_a_list(None).parts.remove(0);
+    let onto_none = more
+        .as_a_list(Some("no such list".to_owned()))
+        .parts
+        .remove(0);
+    assert!(both(&|home| home.takes_masks(WINDOW, &whole).is_ok()));
+    assert!(!both(&|home| home.takes_masks(WINDOW, &onto_none).is_ok()));
+}
+
+/// A window tells all of it anew where a telling failed.
+#[test]
+fn a_list_told_anew_with_less_in_it_is_not_relied_on_again() {
+    for (then, relied_on) in [
+        (vec!["gives-the-first-of-two-Rv7"], false),
+        (
+            vec![
+                "gives-the-first-of-two-Rv7",
+                "gives-the-second-of-two-Rv8",
+                "gives-one-more-than-two-Rv9",
+            ],
+            true,
+        ),
+    ] {
+        let mut both = Both::linked();
+        let first = ["gives-the-first-of-two-Rv7", "gives-the-second-of-two-Rv8"];
+        both.reads.values.borrow_mut().extend(first);
+        both.says().unwrap();
+        assert!(both.relied_on());
+
+        both.gives = Gives::default();
+        both.tells_its_chat();
+        *both.reads.values.borrow_mut() = then;
+        both.says().unwrap();
+
+        assert_eq!(both.relied_on(), relied_on);
+    }
+}
+
+#[test]
+fn a_window_with_nothing_new_to_say_tells_its_word_alone_and_none_where_no_masks_are_taken() {
+    let mut both = Both::linked();
+    both.says().unwrap();
+    both.sent.borrow_mut().clear();
+    both.says().unwrap();
+    assert_eq!(*both.sent.borrow(), ["word"]);
+
+    both.home = Home::of(both._root.path());
+    both.tells_its_chat();
+    both.sent.borrow_mut().clear();
+    both.says().unwrap();
+    assert!(both.sent.borrow().is_empty());
+}
+
+#[test]
+fn a_full_part_fits_in_a_frame_of_the_control_lane() {
+    // One value whose every run of bytes is another, so its digests fill more than one part.
+    let long: String = (0..4000_u64)
+        .map(|at| format!("{:08x}", (at + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15) >> 32))
+        .collect();
+    let list = window("a-window-gives", &[], &[&long]).as_a_list(None);
+    assert!(list.parts.len() > 1, "{}", list.parts.len());
+    let part = serde_json::to_string(&list.parts[0]).unwrap();
+    let command = purlis_session_protocol::session::Command::TellHome {
+        project: "01J9PRJCT00000000000000000".to_owned(),
+        facts: serde_json::to_value(Telling::default()).unwrap(),
+        masks: Some(purlis_session_protocol::session::GivenMasks::new(part)),
+    };
+    let sent = serde_json::to_vec(&command).unwrap().len();
+    let most = purlis_session_protocol::link::MOST_CONTROL_FRAME_BYTES;
+    assert!(
+        sent * 2 < most,
+        "{sent} of {most} bytes, with room for its envelope"
+    );
 }
 
 #[test]
@@ -137,7 +267,7 @@ fn a_window_that_learned_nothing_more_gives_nothing_again_and_one_that_did_gives
 fn a_line_that_ended_since_the_window_last_heard_has_it_say_so_again_at_once() {
     let mut both = Both::linked();
     both.says().unwrap();
-    drop(both.lines.begins());
+    drop(both.home.a_value_may_go());
     assert!(!both.relied_on());
 
     assert_eq!(both.says(), Ok(true), "it said how many had ended before");

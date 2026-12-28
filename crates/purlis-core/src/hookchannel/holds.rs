@@ -29,7 +29,7 @@ use crate::eventlog::stops::{AskAnswered, AskGroup, AskRaised, Stop};
 use crate::harness::asks::{Asks, Raised, Refused};
 use crate::harness::hooked::{Asker, HookAsks, Source};
 use crate::hookwire::permission::{Left, PermissionAsked, Permitting, held_told_or_given_up};
-use crate::hookwire::relay::HeldHere;
+use crate::hookwire::relay::{HeldHere, NobodyTookIt};
 
 /// The asks of one held project's chats, in its home.
 pub(super) struct HomeAsks {
@@ -132,6 +132,17 @@ impl HomeAsks {
         let told = tells(&**self.decider.get()?);
         self.may_have_moved();
         Some(told)
+    }
+
+    /// A line that may hand a chat a value is about to go: each ask is read again now, and again
+    /// where no window took it, as what the home relied on then stands as before.
+    pub(super) fn a_value_may_go(self: &Arc<Self>) -> Option<NobodyTookIt> {
+        let nobody_took_it = self.telling(|decider| decider.a_value_may_go()).flatten()?;
+        let asks = Arc::clone(self);
+        Some(Box::new(move || {
+            nobody_took_it();
+            asks.may_have_moved();
+        }))
     }
 
     /// What an ask shows may read otherwise.

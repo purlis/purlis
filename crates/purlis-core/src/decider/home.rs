@@ -10,7 +10,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Instant, SystemTime};
 
-use super::word::{Lines, Said, Word};
+use super::word::{Line as Going, Lines, Said, Word};
 use super::*;
 use crate::attendance::ClaudeCodeMode;
 use crate::dispatchliveness::Did;
@@ -18,7 +18,7 @@ use crate::dispatchrecord::{Drawing, Running};
 use crate::hookwire::Output;
 use crate::hookwire::relay::Heard as Line;
 use crate::secrets::seen::Teller;
-use crate::secrets::seen::given::{Given, Part};
+use crate::secrets::seen::given::{Given, Part, Taken};
 
 /// **What the window tells the home of its chats**: what changed since it last told it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -56,6 +56,14 @@ pub struct HomeHolds {
     /// window's next word names; none from a home that takes no masks, which is given none.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lines_ended: Option<u64>,
+    /// When this home began, in milliseconds since 1970, where it takes masks: it knows nothing of
+    /// what a chat did before, so a conversation from before may repeat what neither has.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub since: Option<u64>,
+    /// Each chat that read a value this home learned and no window took, by number and id: the
+    /// window counts it as one that may repeat what it does not know, from then on.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub untaken: Vec<(u32, Option<String>)>,
 }
 
 /// What a home holds of one project, in memory while the host holds the project.
@@ -81,10 +89,12 @@ struct Holds {
     links: BTreeSet<u64>,
     /// The link whose window told the facts in use.
     by: Option<u64>,
-    /// What the window last said of the masks it gave.
-    word: Word,
     /// Each chat, as it tells this process the values it reads.
     tellers: HashMap<u32, Arc<Teller>>,
+    /// The number of each teller that told a value, one of a closed chat among them.
+    told_values: BTreeSet<u64>,
+    /// [`HomeHolds::untaken`].
+    untaken: BTreeSet<(u32, Option<String>)>,
 }
 
 /// **What a home that is purlis's app masks beside what its own process read** (#10619): what its
@@ -92,6 +102,10 @@ struct Holds {
 struct Relies {
     given: Given,
     lines: Arc<Lines>,
+    /// What this project's windows last said of the masks they gave.
+    word: Arc<Word>,
+    /// [`HomeHolds::since`].
+    since: u64,
 }
 
 /// What a report says that may lower its chat's fact, as [`Fact::heard`] reads it: its bypass bit
@@ -135,25 +149,35 @@ impl Home {
             relies: Some(Relies {
                 given: Given::default(),
                 lines,
+                word: Arc::default(),
+                since: u64::try_from(jiff::Timestamp::now().as_millisecond()).unwrap_or(u64::MAX),
             }),
             ..Self::of(root)
         }
     }
 
     /// **Takes `part` of what the window on `link` masks**, or says why not: the window then gives
-    /// all of it again.
+    /// all of it again. Taken or refused, what that window said before is relied on no more: it
+    /// masks more than it had given when it said so.
     pub fn takes_masks(&self, link: u64, part: &Part) -> Result<(), String> {
         let Some(relies) = &self.relies else {
             return Err("this host takes no masks".to_owned());
         };
+        if !relies.word.is_held_by(link) {
+            return Err("this link holds the project no more".to_owned());
+        }
+        relies.word.ends();
         if lock(&self.holds).by != Some(link) {
             return Err("this window has not told the home its chats".to_owned());
         }
-        relies
+        let taken = relies
             .given
             .take(link, part)
-            .map(drop)
-            .map_err(|why| why.to_string())
+            .map_err(|why| why.to_string())?;
+        if taken == Taken::WholeWithLess {
+            relies.word.one_was_lost();
+        }
+        Ok(())
     }
 
     /// **Whether what this process masks is all that a chat can repeat**, at `now`.
@@ -161,23 +185,40 @@ impl Home {
         let Some(relies) = &self.relies else {
             return false;
         };
+        // What a chat told is let go of for room, and nothing says so.
+        if !crate::secrets::seen::keeps_all_of(&lock(&self.holds).told_values) {
+            return false;
+        }
         let list = relies.given.list();
-        lock(&self.holds)
-            .word
-            .stands(&relies.lines, list.as_deref(), now)
+        relies.word.stands(&relies.lines, list.as_deref(), now)
     }
 
-    /// Chat `chat` read `value` from a vault in its own process, or, where that is empty, one too
-    /// long to be told: masked here from now on, or this home relies on its masks no more.
+    /// Chat `chat` read `value` from a vault in its own process, or, where that is empty, one that
+    /// may not be told: masked here from now on, or this home relies on its masks no more.
     fn a_chat_read(&self, chat: u32, value: &str) {
         let Some(relies) = &self.relies else {
             return;
         };
         // Told with nothing held: whoever masks again as it is learned may ask this home.
         let teller = Arc::clone(lock(&self.holds).tellers.entry(chat).or_default());
-        if !crate::secrets::tells::may_be_told(value) || teller.tell(value).is_err() {
-            relies.lines.one_was_lost();
+        let kept =
+            crate::secrets::tells::may_be_told(value) && teller.tell_as_its_own(value).is_ok();
+        if kept {
+            lock(&self.holds).told_values.insert(teller.number());
+        } else {
+            relies.word.one_was_lost();
         }
+    }
+
+    /// No window took the value chat `chat` read: the next one is told that it may repeat what
+    /// that window does not know.
+    pub fn no_window_took_the_value(&self, chat: u32) {
+        if self.relies.is_none() {
+            return;
+        }
+        let mut holds = lock(&self.holds);
+        let id = holds.chats.get(&chat).and_then(|one| one.id.clone());
+        holds.untaken.insert((chat, id));
     }
 
     /// **Keeps what the window tells**, and answers what the home holds against it.
@@ -198,9 +239,14 @@ impl Home {
         let mut holds = lock(&self.holds);
         let mut lower = HomeHolds {
             lines_ended: self.relies.as_ref().map(|relies| relies.lines.ended()),
+            since: self.relies.as_ref().map(|relies| relies.since),
+            untaken: holds.untaken.iter().cloned().collect(),
             ..HomeHolds::default()
         };
-        if !holds.links.is_empty() && !holds.links.contains(&link) {
+        // One on its way as its link ended comes with none there: its word is taken from no link
+        // that holds nothing.
+        let holds_it = holds.links.contains(&link);
+        if !holds_it && (!holds.links.is_empty() || telling.word.is_some()) {
             return Err("this link holds the project no more".to_owned());
         }
         if !telling.whole && holds.by != Some(link) {
@@ -211,6 +257,9 @@ impl Home {
         }
         let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         holds.by = Some(link);
+        if let Some(relies) = &self.relies {
+            relies.word.told_by(link);
+        }
         if telling.whole {
             holds.put_away();
         }
@@ -252,8 +301,9 @@ impl Home {
         for chat in telling.gone {
             holds.close(chat);
         }
-        if let Some(said) = telling.word {
-            holds.word.says(link, said, Instant::now());
+        // Last, and under the same hold: what it says is all is so of these facts.
+        if let (Some(said), Some(relies)) = (telling.word, &self.relies) {
+            relies.word.says(link, said, Instant::now());
         }
         Ok(lower)
     }
@@ -263,7 +313,9 @@ impl Home {
     pub fn held_by(&self, link: u64) {
         let mut holds = lock(&self.holds);
         holds.links.insert(link);
-        holds.word.held_by(link);
+        if let Some(relies) = &self.relies {
+            relies.word.held_by(link, Instant::now());
+        }
         holds.left_behind();
     }
 
@@ -272,9 +324,9 @@ impl Home {
     pub fn let_go_by(&self, link: u64) {
         let mut holds = lock(&self.holds);
         holds.links.remove(&link);
-        holds.word.let_go_by(link);
         holds.left_behind();
         if let Some(relies) = &self.relies {
+            relies.word.let_go_by(link);
             relies.given.link_ended(link);
         }
     }
@@ -412,6 +464,8 @@ impl Holds {
             one.chat != chat || another
         });
         self.early.remove(&chat);
+        // Known by its number alone, which the next chat may have. One with an id may be resumed.
+        self.untaken.remove(&(chat, None));
         self.forget(chat);
     }
 
@@ -645,8 +699,13 @@ impl purlis_host::Decider for Home {
     }
 
     fn a_value_may_go(&self) -> Option<purlis_host::NobodyTookIt> {
-        let line = self.relies.as_ref()?.lines.begins();
+        let relies = self.relies.as_ref()?;
+        let line: Going = relies.lines.begins(&relies.word, Instant::now());
         Some(Box::new(move || line.nobody_took_it()))
+    }
+
+    fn no_window_took_the_value(&self, chat: u32) {
+        Home::no_window_took_the_value(self, chat);
     }
 
     fn starts(&self, _number: u32) {

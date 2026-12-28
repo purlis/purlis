@@ -225,6 +225,15 @@ impl Masks {
         }
     }
 
+    /// Whether it has something `next` does not, made under a key of `next`'s: what is made under
+    /// another is another process's, and is judged by when its chats began.
+    fn has_more_than(&self, next: &Self) -> bool {
+        self.sets.iter().any(|set| {
+            let same = next.sets.iter().find(|one| one.key == set.key);
+            same.is_some_and(|same| !set.records.is_subset(&same.records))
+        })
+    }
+
     /// Whether it looks for nothing.
     pub fn is_empty(&self) -> bool {
         self.sets.iter().all(|set| set.records.is_empty())
@@ -319,6 +328,9 @@ pub enum Taken {
     MoreToCome,
     /// It was the last, and its list is looked for from now on.
     Whole,
+    /// As [`Self::Whole`], and its giver let go of something the list before it had, which is
+    /// looked for no more.
+    WholeWithLess,
 }
 
 /// Why a part was not taken, and its list let go of.
@@ -384,6 +396,7 @@ impl Given {
     /// **Takes `part`, which came over link `link`.** Refused, its list and any other on its way are
     /// let go of, and what is looked for stays as it was.
     pub fn take(&self, link: u64, part: &Part) -> Result<Taken, NotTaken> {
+        let taken;
         {
             let mut state = self.state();
             let Some(whole) = state.takes(link, part)? else {
@@ -391,12 +404,17 @@ impl Given {
             };
             let searched: Option<_> = whole.sets.iter().map(Set::searched).collect();
             let searched = searched.ok_or(NotTaken::NotRead)?;
+            let before = state.now.take();
+            taken = match before {
+                Some((_, before)) if before.has_more_than(&whole) => Taken::WholeWithLess,
+                _ => Taken::Whole,
+            };
             state.now = Some((part.list.clone(), whole));
             all().insert(self.number, Arc::new(searched));
             GENERATION.fetch_add(1, Ordering::SeqCst);
         }
         super::told_remembered();
-        Ok(Taken::Whole)
+        Ok(taken)
     }
 
     /// The name of the list looked for now.

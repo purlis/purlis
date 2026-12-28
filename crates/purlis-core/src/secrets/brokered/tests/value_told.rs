@@ -129,7 +129,7 @@ fn a_value_is_printed_in_a_chat_once_the_app_took_it_and_not_where_it_did_not() 
 }
 
 #[test]
-fn a_value_too_long_to_be_told_is_not_printed_in_a_chat() {
+fn a_value_the_app_does_not_take_is_not_printed_in_a_chat() {
     let project = project();
     let long = "Lw4 ".repeat(crate::hookwire::A_VALUE_TOLD_IS_AT_MOST / 4 + 1);
     let heard = Arc::new(Mutex::new(Vec::new()));

@@ -386,8 +386,10 @@ fn a_board_with_a_turn() -> KeptBoard {
     board
 }
 
-/// The window told `home` that `chats` are every chat it has, and gave it all it masks.
+/// The window that holds the project told `home` that `chats` are every chat it has, and gave it all
+/// it masks.
 fn has_only(home: &Home, chats: Vec<ChatFacts>) {
+    home.held_by(WINDOW);
     home.keep(
         WINDOW,
         Telling {
@@ -594,6 +596,11 @@ fn a_home_left_alone(root: &Path) -> (Arc<Home>, Arc<HomeAsks>, Waiting) {
 
 /// [`CHAT`]'s own process says, on its hook's line, that it read `value`.
 fn reads(asks: &HomeAsks, value: &str) {
+    reads_in(asks, CHAT, value);
+}
+
+/// [`reads`], in chat `chat`.
+fn reads_in(asks: &HomeAsks, chat: u32, value: &str) {
     struct Alone;
     impl purlis_host::Asking for Alone {
         fn board(&self) -> serde_json::Value {
@@ -604,7 +611,7 @@ fn reads(asks: &HomeAsks, value: &str) {
         }
     }
     let read = Ask::VaultValueRead(VaultValueReadAsk {
-        chat: CHAT,
+        chat,
         value: value.to_owned(),
     });
     let read = serde_json::to_value(read).unwrap();
@@ -693,9 +700,10 @@ fn a_value_learned_after_the_window_closed_is_never_shown() {
 }
 
 #[test]
-fn a_value_too_long_to_be_told_leaves_a_deny_only_whoever_comes() {
-    let root = tempfile::tempdir().unwrap();
+fn what_the_home_could_not_keep_leaves_a_deny_only_whoever_comes_in_that_project_alone() {
+    let (root, other) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let (home, asks, waiting) = a_home_left_alone(root.path());
+    let (_other, its_asks, its_waiting) = a_home_left_alone(other.path());
 
     reads(&asks, "");
 
@@ -703,6 +711,136 @@ fn a_value_too_long_to_be_told_leaves_a_deny_only_whoever_comes() {
     home.held_by(WINDOW);
     gives_all_it_masks(&home, WINDOW, false);
     is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    let allowed = its_asks.answer(&to_carry(&its_asks, "allow", Scope::Approval));
+    assert_eq!(allowed, AskOutcome::Done {});
+    assert_eq!(chosen(&its_waiting).as_deref(), Some("allow"));
+}
+
+#[test]
+fn a_chat_that_told_more_than_is_kept_of_one_leaves_a_deny_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    let most = crate::secrets::seen::VALUES_A_CHAT_TELLS;
+    for at in 0..most {
+        reads(&asks, &format!("n{at:04}-of-as-many-as-are-kept"));
+    }
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+
+    reads(&asks, "and-one-more-than-that-Wd7");
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_closed_chats_value_that_is_let_go_of_for_room_leaves_a_deny_only() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    // More chats that read one each and closed than are kept.
+    let closes = |chat: u32| {
+        reads_in(&asks, chat, &format!("read-by-chat-{chat:03}-and-closed"));
+        asks.telling(|home| home.closed(chat));
+    };
+    (100..110).for_each(closes);
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+
+    (110..200).for_each(closes);
+
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_line_no_window_took_shows_every_client_the_ask_whole_again() {
+    let root = tempfile::tempdir().unwrap();
+    let (_home, asks, waiting) = a_home_left_alone(root.path());
+    let moves = Arc::new(AtomicUsize::new(0));
+    asks.moved_tells({
+        let moves = Arc::clone(&moves);
+        Arc::new(move || {
+            moves.fetch_add(1, Ordering::SeqCst);
+        })
+    });
+    let nobody_took_it = asks.a_value_may_go().expect("a line");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+    let before = moves.load(Ordering::SeqCst);
+
+    nobody_took_it();
+
+    assert_eq!(moves.load(Ordering::SeqCst), before + 1);
+    assert_eq!(asks.shown()[0].says, "Run a command: npm test");
+}
+
+#[test]
+fn a_chat_that_read_a_value_no_window_took_is_named_to_the_next_one() {
+    let root = tempfile::tempdir().unwrap();
+    let home = Arc::new(the_apps_home(root.path()));
+    let id = Some("01J9CHAT000000000000000000".to_owned());
+    let chat = ChatFacts {
+        id: id.clone(),
+        ..known(CHAT)
+    };
+    has_only(&home, vec![chat.clone()]);
+    let whole = |link, chats| {
+        let every = Telling {
+            whole: true,
+            chats,
+            ..Telling::default()
+        };
+        home.held_by(link);
+        home.keep(link, every).expect("it is taken")
+    };
+    assert!(whole(WINDOW, vec![chat.clone()]).untaken.is_empty());
+    let asks = the_asks_of(root.path(), &home, KeptBoard::default());
+    home.let_go_by(WINDOW);
+
+    reads(&asks, "read-with-no-window-there-Xe8");
+    asks.telling(|home| home.no_window_took_the_value(CHAT));
+
+    // Named to one that has not put the chat back yet, and again once it did.
+    let named = [(CHAT, id)];
+    assert_eq!(whole(WINDOW + 1, Vec::new()).untaken, named);
+    assert_eq!(whole(WINDOW + 1, vec![chat]).untaken, named);
+}
+
+#[test]
+fn a_home_opened_again_says_when_it_began_and_relies_on_nothing_said_to_the_last() {
+    let root = tempfile::tempdir().unwrap();
+    let (first, _asks, _waiting) = a_home_left_alone(root.path());
+    first.held_by(WINDOW);
+    let its = first.keep(WINDOW, Telling::default()).expect("it is there");
+    std::thread::sleep(std::time::Duration::from_millis(5));
+
+    let again = Arc::new(the_apps_home(root.path()));
+    again.held_by(WINDOW);
+    let every = Telling {
+        whole: true,
+        chats: vec![known(CHAT)],
+        ..Telling::default()
+    };
+    let holds = again.keep(WINDOW, every).expect("it is taken");
+
+    assert!(holds.since > its.since, "{holds:?} after {its:?}");
+    let asks = the_asks_of(root.path(), &again, KeptBoard::default());
+    let waiting = held(&asks, CHAT, "npm test");
+    is_a_mask_nobody_allows_elsewhere(&asks, &waiting);
+}
+
+#[test]
+fn a_telling_on_its_way_as_its_link_ended_brings_no_word_and_no_masks() {
+    let root = tempfile::tempdir().unwrap();
+    let home = the_apps_home(root.path());
+    has_only(&home, vec![known(CHAT)]);
+    home.let_go_by(WINDOW);
+    let list = Masks::default().as_a_list(None);
+    assert!(home.takes_masks(WINDOW, &list.parts[0]).is_err());
+    let late = Telling {
+        word: Some(Said {
+            list: list.name,
+            ended: 0,
+            last: true,
+        }),
+        ..Telling::default()
+    };
+    assert!(home.keep(WINDOW, late).is_err());
 }
 
 #[test]

@@ -1148,7 +1148,13 @@ impl purlis_host::Hear for HookChannels {
         // What an ask shows is read again as a line that may hand a value goes (#10619).
         relaying.telling_as_a_value_goes({
             let holds = Arc::clone(&holds);
-            Box::new(move || holds.telling(|decider| decider.a_value_may_go()).flatten())
+            Box::new(move || holds.a_value_may_go())
+        });
+        relaying.telling_of_values_untaken({
+            let holds = Arc::clone(&holds);
+            Box::new(move |chat| {
+                holds.telling(|decider| decider.no_window_took_the_value(chat));
+            })
         });
         // A `secret exec` of a chat composed here runs here on the values its desktop sends
         // (#2047).
