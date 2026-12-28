@@ -777,10 +777,16 @@ impl AskerComing {
     fn back(self, held: &Held, started: Result<u32, &String>) {
         let _deciding = held.chats().deciding();
         match started {
-            Ok(session) => {
-                dispatchrestart::hand_to(held.root(), &self.0, session);
-            }
+            Ok(session) => Self::hand_over(held, &self.0, session),
             Err(_) => dispatchrestart::give_back(held.root(), &self.0),
+        }
+    }
+
+    /// Each of `owing` is left for chat `session`'s next turn. Which file it waits in is kept: a
+    /// task's end this window is told of later is recorded with it (#2226).
+    fn hand_over(held: &Held, owing: &[Owing], session: u32) {
+        for one in dispatchrestart::hand_to(held.root(), owing, session) {
+            held.tasks().handed_over(one.id, session, one.file);
         }
     }
 
@@ -807,7 +813,7 @@ impl AskerComing {
                 .or_else(|| open.iter().find(|(_, known)| resumed(known)));
             match to {
                 Some((session, _)) => {
-                    dispatchrestart::hand_to(held.root(), std::slice::from_ref(&one), *session);
+                    Self::hand_over(held, std::slice::from_ref(&one), *session);
                 }
                 None => not_open.push(one),
             }
