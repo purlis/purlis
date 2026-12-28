@@ -12035,3 +12035,56 @@ fn claude_code_on_macos_holds_a_later_code_name_spelled_with_a_letter_past_ascii
         }
     }
 }
+
+/// The same for a held path with letters past ASCII of its own, not there yet: Claude Code's globs
+/// hold it in either case, and with its accent written whole or apart.
+#[test]
+fn claude_code_on_macos_holds_a_path_with_letters_past_ascii_under_every_spelling_of_them() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let base = real(dir.path());
+    let denied = Denied {
+        paths: vec![Denial {
+            class: Class::LaterCode,
+            path: base.join("Caf\u{e9} \u{3a3}\u{f8}/state"),
+            access: Access::Write,
+            named: None,
+            reach: Reach::AndBelow,
+            any_case: true,
+        }],
+        ..Denied::default()
+    };
+    let settings = claude::settings(&compiled(denied, Os::MacOs)).expect("compiles");
+    let commands: Vec<regex::Regex> = settings.sandbox["filesystem"]["denyWrite"]
+        .as_array()
+        .expect("a list")
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .map(claude_codes_regex)
+        .collect();
+    let tools: Vec<regex::Regex> = settings
+        .deny
+        .iter()
+        .filter_map(|rule| rule.strip_prefix("Edit(")?.strip_suffix(')'))
+        .map(|glob| claude_codes_regex(glob.strip_prefix('/').unwrap_or(glob)))
+        .collect();
+    let held = |rules: &[regex::Regex], path: &str| rules.iter().any(|it| it.is_match(path));
+    for spelled in [
+        "Caf\u{e9} \u{3a3}\u{f8}/state/x",
+        "CAF\u{c9} \u{3c3}\u{d8}/STATE",
+        "cafe\u{301} \u{3c3}\u{f8}/state",
+        "cafe\u{301} \u{3c2}\u{f8}/state",
+        "CAFE\u{301} \u{3a3}\u{d8}/\u{fb06}ate/x",
+    ] {
+        let path = base.join(spelled).display().to_string();
+        assert!(held(&commands, &path), "commands: {path}");
+        assert!(held(&tools, &path), "file tools: {path}");
+    }
+    for free in [
+        "Cafe \u{3a3}\u{f8}/state/x",
+        "Caf\u{e8} \u{3a3}\u{f8}/state",
+    ] {
+        let path = base.join(free).display().to_string();
+        assert!(!held(&commands, &path), "commands: {path}");
+        assert!(!held(&tools, &path), "file tools: {path}");
+    }
+}

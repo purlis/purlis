@@ -1304,12 +1304,13 @@ pub fn vaults_start_nothing_rules() -> Result<Vec<String>, &'static str> {
     vault_rules("process-exec")
 }
 
-/// **Whether `path` is a project's vault folder or fingerprint key**, in any case: what
+/// **Whether `path` is a project's vault folder or fingerprint key**, under any
+/// spelling a disk that folds case takes for it: what
 /// [`vaults_everywhere_rules`] names, for a rule that can only name what is beneath a folder.
 pub fn is_a_vault(path: &Path) -> bool {
     let named = |part: Option<&std::ffi::OsStr>, name: &str| {
         part.and_then(std::ffi::OsStr::to_str)
-            .is_some_and(|part| part.eq_ignore_ascii_case(name))
+            .is_some_and(|part| crate::casefold::folded(part) == crate::casefold::folded(name))
     };
     let folder = path.parent().and_then(Path::file_name);
     VAULT_TAILS

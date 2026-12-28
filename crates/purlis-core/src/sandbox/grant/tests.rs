@@ -1223,3 +1223,21 @@ fn a_denial_class_keeps_a_held_folder_from_being_lifted() {
         Err(Refused::Never(_))
     ));
 }
+
+/// A manifest is one by each name a disk that folds case takes for it.
+#[test]
+fn a_folder_named_as_a_manifest_is_one_under_every_spelling() {
+    for manifest in crate::sandbox::MANIFESTS {
+        assert!(names_a_manifest(&PathBuf::from("/x").join(manifest)));
+        assert!(names_a_manifest(
+            &PathBuf::from("/x").join(manifest.to_uppercase())
+        ));
+        for spelled in crate::casefold::spelled_alike(manifest) {
+            assert!(
+                names_a_manifest(&PathBuf::from("/x").join(&spelled).join("y")),
+                "{spelled}"
+            );
+        }
+    }
+    assert!(!names_a_manifest(&PathBuf::from("/x/purlis.toml.md")));
+}

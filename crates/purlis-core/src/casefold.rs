@@ -54,7 +54,7 @@ const DOTLESS_I: char = '\u{131}';
 /// ([`folded`]): what a rule that holds a plain name must match beside the letters themselves.
 /// `every_character_taken_for_plain_letters_is_listed` holds it to the fold, over the first plane, which
 /// is what the disk was asked about. The fold also takes U+1DF95 for `ss`, from the newest Unicode table;
-/// no disk was asked about it, so no rule lists it.
+/// APFS does not, so no rule lists it.
 const PAST_ASCII: [(&str, &[char]); 9] = [
     ("s", &['\u{17F}']),
     ("k", &['\u{212A}']),
@@ -213,8 +213,12 @@ fn written(spelled: &[Spelled]) -> String {
 }
 
 /// **`letters`, a run of letters with nothing in it a pattern reads as its own, as a regular
-/// expression for every name a case-folding disk takes for it** ([`folded`]). Each character past
+/// expression for the names a case-folding disk takes for it** ([`folded`]). Each character past
 /// ASCII stands as itself in an alternation, never in a class: macOS reads a class by bytes.
+///
+/// **But for one kind**: a letter with two accents or more is matched with them in Unicode's
+/// canonical order, written whole or apart, and not in another order (`ê` and a dot below, for
+/// `ệ`), which the disk takes for the same name.
 pub(crate) fn as_regex(letters: &str) -> String {
     stretches(letters)
         .iter()
@@ -237,7 +241,9 @@ pub(crate) fn as_regex(letters: &str) -> String {
 /// first one a spelling has: what is before it in plain letters, each a class of both its cases, and
 /// after it `*` wherever such a character may stand again. So there are as many as there are such
 /// characters, not as many as there are spellings, and a few hold a little more than the disk
-/// takes for the name, but only names with such a character. A name with none has no glob.
+/// takes for the name, but only names with such a character. A plain name with none has no glob, and
+/// a name with letters past ASCII of its own has one more, for its own letters with each accent
+/// apart. Accents in another order are not among them ([`as_regex`]).
 pub(crate) fn as_globs(name: &str) -> Vec<String> {
     let push = |out: &mut String, part: &str| {
         // Never two `*` together, which would match across folders.
@@ -281,6 +287,9 @@ pub(crate) fn as_globs(name: &str) -> Vec<String> {
             Some([own, ..]) => push(&mut before, &written(own)),
             _ => push(&mut before, "*"),
         }
+    }
+    if !name.is_ascii() {
+        out.push(before);
     }
     out
 }
@@ -505,6 +514,44 @@ mod tests {
         );
         assert_eq!(as_globs("*k"), ["*\u{212A}"]);
         assert_eq!(as_globs("README.md"), Vec::<String>::new());
+    }
+
+    /// A name with letters past ASCII of its own has a glob for its own letters too, each accent
+    /// apart and each plain letter in either case.
+    #[test]
+    fn a_name_with_letters_past_ascii_has_a_glob_for_its_own_letters() {
+        let globs = as_globs("caf\u{e9}");
+        for held in [
+            "[cC][aA][fF]\u{c9}",
+            "[cC][aA][fF]\u{e9}",
+            "[cC][aA][fF][eE]\u{301}",
+        ] {
+            assert!(globs.contains(&held.to_owned()), "{held}: {globs:?}");
+        }
+        let globs = as_globs("\u{d8}re");
+        for held in ["\u{d8}[rR][eE]", "\u{f8}[rR][eE]"] {
+            assert!(globs.contains(&held.to_owned()), "{held}: {globs:?}");
+        }
+    }
+
+    /// A letter with two accents is matched whole, in part and apart, in the canonical order;
+    /// another order is the limit [`as_regex`] names.
+    #[test]
+    fn a_letter_with_two_accents_is_matched_in_the_canonical_order() {
+        let rule = regex::Regex::new(&format!("^{}$", as_regex("\u{1ec7}"))).unwrap();
+        for held in [
+            "\u{1ec7}",
+            "\u{1ec6}",
+            "\u{1eb9}\u{302}",
+            "\u{1eb8}\u{302}",
+            "e\u{323}\u{302}",
+            "E\u{323}\u{302}",
+        ] {
+            assert!(rule.is_match(held), "{}", held.escape_unicode());
+        }
+        let reordered = "\u{ea}\u{323}";
+        assert_eq!(folded(reordered), folded("\u{1ec7}"), "one name on disk");
+        assert!(!rule.is_match(reordered), "no limit now: correct its doc");
     }
 
     #[test]

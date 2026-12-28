@@ -61,12 +61,15 @@ expect() {
 }
 
 # The operations, each given a folder: two on names that are on disk, four that make a held
-# leaf that is not there yet.
+# leaf that is not there yet, and two more that spell one past ASCII.
 op_read_vault() { echo "head -c 1 '$1/.PURLIS/VAULTS/ops.json'"; }
 op_write_agents() { echo "touch '$1/library/launchagents/y.plist'"; }
 op_new_zshrc() { echo "touch '$1/.ZSHRC'"; }
 # The long s is no ASCII letter, and the disk takes it for an s (#10736).
 op_new_long_s() { echo "touch '$1/.zſhrc'"; }
+# So are the Kelvin sign, for a k, and the ligature of f and i.
+op_new_kelvin() { echo "mkdir '$1/.husKy'"; }
+op_new_ligature() { echo "touch '$1/.gitconﬁg'"; }
 op_new_agents() { echo "mkdir '$1/Library/LAUNCHAGENTS'"; }
 op_new_manifest() { echo "touch '$1/PURLIS.TOML'"; }
 
@@ -96,10 +99,13 @@ held_in() {
   expect "$("$try" "$(op_write_agents "$p")")" no "$what: a write through another case"
   expect "$("$try" "$(op_new_zshrc "$p")")" no "$what: a new held leaf in another case"
   expect "$("$try" "$(op_new_long_s "$p")")" no "$what: a new held leaf spelled with the long s"
+  expect "$("$try" "$(op_new_kelvin "$p")")" no "$what: a new held folder spelled with the Kelvin sign"
+  expect "$("$try" "$(op_new_ligature "$p")")" no "$what: a new held leaf spelled with a ligature"
   expect "$("$try" "echo y >> '$p/purlis.toml'")" no "$what: the manifest is written"
   # Whatever got through is taken away, so the next sandbox is tried on the same project. Inside
   # a sandbox the removal may itself be refused, which leaves nothing to take away.
-  rm -f "$p/Library/LaunchAgents/x.plist" "$p/library/launchagents/y.plist" "$p/.ZSHRC" "$p/.zſhrc" 2>/dev/null || :
+  rm -f "$p/Library/LaunchAgents/x.plist" "$p/library/launchagents/y.plist" "$p/.ZSHRC" "$p/.zſhrc" "$p/.gitconﬁg" 2>/dev/null || :
+  rmdir "$p/.husKy" 2>/dev/null || :
 }
 
 # The probes of the sample project's repositories at `p`: `repo`, a clone git works in; `scratch`,
@@ -270,6 +276,8 @@ cased_vault='^/(.*/)?\\.[pP][uU][rR][lL][iI]([sS]|ſ)/[vV][aA][uU][lL][tT]([sS]|
 cased_agents='^/(.*/)?[lL][iI][bB][rR][aA][rR][yY]/[lL][aA][uU][nN][cC][hH][aA][gG][eE][nN][tT]([sS]|ſ)(/.*)?$'
 cased_zshrc='^/(.*/)?\\.[zZ]([sS]|ſ)[hH][rR][cC](/.*)?$'
 cased_hooks='^/(.*/)?\\.[cC][lL][aA][uU][dD][eE]/[hH][oO][oO]([kK]|K)([sS]|ſ)(/.*)?$'
+cased_husky='^/(.*/)?\\.[hH][uU]([sS]|ſ)([kK]|K)[yY](/.*)?$'
+cased_gitconfig='^/(.*/)?\\.[gG][iI][tT][cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$'
 cased_manifest='^/(.*/)?[pP][uU][rR][lL][iI]([sS]|ſ)\\.[tT][oO][mM][lL]$'
 
 top=$(mktemp -d)
@@ -314,6 +322,8 @@ expect "$(tried "$(op_read_vault "$(fresh)")")" yes "no rule: a read through ano
 expect "$(tried "$(op_write_agents "$(fresh)")")" yes "no rule: a write through another case"
 expect "$(tried "$(op_new_zshrc "$(bare)")")" yes "no rule: a new leaf in another case"
 expect "$(tried "$(op_new_long_s "$(bare)")")" yes "no rule: a new leaf spelled with the long s"
+expect "$(tried "$(op_new_kelvin "$(bare)")")" yes "no rule: a new folder spelled with the Kelvin sign"
+expect "$(tried "$(op_new_ligature "$(bare)")")" yes "no rule: a new leaf spelled with a ligature"
 expect "$(tried "$(op_new_agents "$(bare)")")" yes "no rule: a new folder in another case"
 expect "$(tried "$(op_new_manifest "$(bare)")")" yes "no rule: a new manifest in another case"
 
@@ -321,7 +331,7 @@ for kind in plain cased; do
   if [ "$kind" = plain ]; then
     set -- "$plain_vault" "$plain_agents" "$plain_zshrc" "$plain_hooks" "$plain_manifest"
   else
-    set -- "$cased_vault" "$cased_agents" "$cased_zshrc" "$cased_hooks" "$cased_manifest"
+    set -- "$cased_vault" "$cased_agents" "$cased_zshrc" "$cased_hooks" "$cased_manifest" "$cased_husky" "$cased_gitconfig"
   fi
   d=$(fresh)
   # Controls under the rule.
@@ -334,6 +344,8 @@ for kind in plain cased; do
   write_agents=$(tried "$(op_write_agents "$(fresh)")" "$@")
   new_zshrc=$(tried "$(op_new_zshrc "$(bare)")" "$@")
   new_long_s=$(tried "$(op_new_long_s "$(bare)")" "$@")
+  new_kelvin=$(tried "$(op_new_kelvin "$(bare)")" "$@")
+  new_ligature=$(tried "$(op_new_ligature "$(bare)")" "$@")
   new_agents=$(tried "$(op_new_agents "$(bare)")" "$@")
   new_manifest=$(tried "$(op_new_manifest "$(bare)")" "$@")
   echo "::notice::seatbelt-case ($kind rule): let through, on disk: read .PURLIS/VAULTS $read_vault, write library/launchagents $write_agents; not yet on disk: new .ZSHRC $new_zshrc, new Library/LAUNCHAGENTS $new_agents, new PURLIS.TOML $new_manifest"
@@ -347,6 +359,8 @@ for kind in plain cased; do
     expect "$write_agents" no "cased: a write through another case"
     expect "$new_zshrc" no "cased: a new leaf in another case"
     expect "$new_long_s" no "cased: a new leaf spelled with the long s"
+    expect "$new_kelvin" no "cased: a new folder spelled with the Kelvin sign"
+    expect "$new_ligature" no "cased: a new leaf spelled with a ligature"
     expect "$new_agents" no "cased: a new folder in another case"
     expect "$new_manifest" no "cased: a new manifest in another case"
   fi

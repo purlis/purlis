@@ -513,3 +513,24 @@ fn the_ports_off_lift_is_read_by_the_linux_wrap_and_purlis_own_sockets_stay_deni
         assert!(!reaches(own), "{own} is purlis's own");
     }
 }
+
+/// What a project keeps from every reader is known by each name a disk that folds case takes for it.
+#[test]
+fn what_no_program_reads_is_known_under_every_spelling_of_its_name() {
+    let folder = std::path::Path::new("/p");
+    for (kept, _) in super::VAULT_TAILS {
+        for state in crate::names::STATE_DIR.spellings() {
+            assert!(super::is_a_vault(&folder.join(state).join(kept)));
+            assert!(super::is_a_vault(
+                &folder.join(state.to_uppercase()).join(kept)
+            ));
+            for spelled in crate::casefold::spelled_alike(kept) {
+                assert!(
+                    super::is_a_vault(&folder.join(state).join(&spelled)),
+                    "{spelled}"
+                );
+            }
+        }
+        assert!(!super::is_a_vault(&folder.join("src").join(kept)));
+    }
+}

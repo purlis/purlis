@@ -11,7 +11,9 @@ on disk.
    tests ask a real disk where the volume folds case. Every pattern that holds a name is now written
    from it: `s` matches `s`, `S` and `ſ`, `k` the Kelvin sign too, and `ss`, `st`, `ff`, `fi`, `fl`,
    `ffi` and `ffl` their ligatures and `ß`. Letters past ASCII in a held path match in either case,
-   with an accent written whole or apart. The dotless `ı` stays another letter, as on the disk.
+   with an accent written whole or apart. The dotless `ı` stays another letter, as on the disk. One
+   kind is not matched: a letter with two accents or more, with them in another order than Unicode's
+   canonical one.
 2. **Seatbelt and the Linux wrap read the same patterns**, so the rule is the same on both. On Linux,
    whose disks mostly do not fold case, a name spelled so is refused too, as `.GIT` already was.
 3. **Claude Code's own sandbox on a Mac takes globs**, which have no alternation, and macOS reads a
