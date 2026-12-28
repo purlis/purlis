@@ -216,7 +216,7 @@ function DraftNotice({
     if (busy) return;
     setBusy(true);
     setRefused(undefined);
-    void shown()
+    return shown()
       .then(async (now) => {
         if (now === undefined) return;
         const filed = await commands.fileReportDraft(now.id, now.digest, how);
@@ -284,6 +284,7 @@ function DraftNotice({
         { label: "File", busy, onPress: () => file({ how: "check" }) },
         {
           label: "Always send",
+          busy,
           off: ALWAYS_SEND_OFF[rule],
           onPress: () => (consent.always_send === true ? alwaysSend() : setAsking(true)),
         },
@@ -319,7 +320,7 @@ function DraftNotice({
                       <RowTrail>
                         <Button
                           size="sm"
-                          isDisabled={busy}
+                          unavailable={busy}
                           onPress={() => file({ how: "add-to", issue: issue.number })}
                         >
                           Add to #{issue.number}
@@ -329,7 +330,7 @@ function DraftNotice({
                   )}
                 </List>
                 <ButtonRow size="sm">
-                  <Button size="sm" isDisabled={busy} onPress={() => file({ how: "new" })}>
+                  <Button size="sm" unavailable={busy} onPress={() => file({ how: "new" })}>
                     File as new
                   </Button>
                 </ButtonRow>

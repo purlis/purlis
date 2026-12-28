@@ -96,7 +96,10 @@ describe("get a project by URL (#1815)", () => {
     // The meter family's bar (#3731): the stage is its name, the percent its value.
     const bar = await screen.findByRole("progressbar", { name: "Downloading" });
     await waitFor(() => expect(bar).toHaveAttribute("aria-valuenow", "45"));
-    expect(screen.getByRole("button", { name: "Get project" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Get project" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
 
     clone.finish(HOME_FOLDER);
     await vi.waitFor(() => expect(onOpen).toHaveBeenCalledWith(HOME_FOLDER));

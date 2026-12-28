@@ -280,13 +280,15 @@ export function WorkItemPane({
             <Button
               variant="primary"
               onPress={save}
-              isDisabled={change === undefined || saving}
+              pending={saving}
+              pendingSays="Saving…"
+              isDisabled={change === undefined}
               tooltip={change === undefined ? "Nothing has changed yet" : undefined}
             >
-              {saving ? "Saving…" : `Save to ${forgeSaid(row)}`}
+              {`Save to ${forgeSaid(row)}`}
             </Button>
             <Button
-              isDisabled={saving}
+              unavailable={saving}
               onPress={() => {
                 setDraft(undefined);
                 setTrouble(undefined);

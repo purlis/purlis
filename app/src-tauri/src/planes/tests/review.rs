@@ -238,8 +238,7 @@ fn a_face_changed_with_a_settings_change_is_not_offered_from_the_theme() {
     let why = at
         .planes
         .review(&at.plane)
-        .err()
-        .expect("the review is refused, not asked");
+        .expect_err("the review is refused, not asked");
     assert_eq!(why, MORE_THAN_FONTS);
 }
 
@@ -273,7 +272,7 @@ fn a_project_never_approved_here_is_not_offered_and_says_so() {
         crate::planes::theme_review(&config, &root),
         Some(ThemeReview::Unapproved)
     );
-    let why = planes.review(&plane).err().expect("refused, not asked");
+    let why = planes.review(&plane).expect_err("refused, not asked");
     assert_eq!(why, NOT_APPROVED);
     assert!(!why.contains("since you approved"));
 }

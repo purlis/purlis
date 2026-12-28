@@ -1022,7 +1022,10 @@ describe("the picker a chat starts from", () => {
     it("says the fix is running and cannot be pressed twice", () => {
       withWays({ declares_none: false, ignore_fix: "x", ignore_fix_id: "local-ignore" }, true);
 
-      expect(screen.getByRole("button", { name: "Adding the ignore line…" })).toBeDisabled();
+      expect(screen.getByRole("button", { name: "Adding the ignore line…" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
     });
 
     it("offers no button where one ignore line would not cure it", () => {

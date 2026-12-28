@@ -10,6 +10,7 @@ import {
   type LockShownState,
   type PlaneId,
 } from "../bindings";
+import { whyOf } from "../commandAnswer";
 import { Notice } from "../Notice";
 import { Badge, type BadgeVariant } from "../ui/badge/Badge";
 import { Button } from "../ui/button/Button";
@@ -280,21 +281,21 @@ function LockRepo({
   const [refused, setRefused] = useState<string | undefined>(undefined);
   const [pressing, setPressing] = useState(false);
   const pressable = onPress !== undefined && row.can_accept;
+  /** What a press was refused for, a call that failed included. */
+  const answered = (sent: Promise<string | undefined>) => {
+    setPressing(true);
+    return sent
+      .catch(whyOf)
+      .then(setRefused)
+      .finally(() => setPressing(false));
+  };
   const press = (gap: LockGap, which: LockPress) => {
     if (onPress === undefined) return;
-    setPressing(true);
-    void onPress(row, gap, which).then((said) => {
-      setPressing(false);
-      setRefused(said);
-    });
+    return answered(onPress(row, gap, which));
   };
   const withdrawAll = () => {
     if (onWithdrawAll === undefined) return;
-    setPressing(true);
-    void onWithdrawAll(row).then((said) => {
-      setPressing(false);
-      setRefused(said);
-    });
+    return answered(onWithdrawAll(row));
   };
   const kept = row.kept;
   return (
@@ -327,7 +328,7 @@ function LockRepo({
                   {" "}
                   <Button
                     size="sm"
-                    isDisabled={pressing}
+                    unavailable={pressing}
                     onPress={() => press(gap, "accept")}
                     data-gap={gap.key}
                   >
@@ -350,7 +351,7 @@ function LockRepo({
                   <Button
                     size="sm"
                     variant="ghost"
-                    isDisabled={pressing}
+                    unavailable={pressing}
                     onPress={() => press(gap, "withdraw")}
                     data-gap={gap.key}
                   >
@@ -380,7 +381,7 @@ function LockRepo({
             ))}
           </ul>
           {onWithdrawAll !== undefined && (
-            <Button size="sm" variant="ghost" isDisabled={pressing} onPress={withdrawAll}>
+            <Button size="sm" variant="ghost" unavailable={pressing} onPress={withdrawAll}>
               {WITHDRAW_ALL}
             </Button>
           )}

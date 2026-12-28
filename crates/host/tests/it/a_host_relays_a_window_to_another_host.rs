@@ -926,3 +926,23 @@ async fn a_code_transfer_logs_its_start_bytes_and_take() {
         "no path in the log: {said}"
     );
 }
+
+#[tokio::test]
+async fn which_projects_a_host_is_the_home_of_is_relayed_to_no_other_host() {
+    let window = a_window(over_the_link).await;
+    let path = || "/a/project".to_owned();
+    for asked in [
+        session::Command::OpenAtHome {
+            path: path(),
+            approving: None,
+        },
+        session::Command::LeaveHome { path: path() },
+        session::Command::HomeProjects,
+    ] {
+        let refused = window.client.call(asked).await.unwrap_err();
+        let refusal = refused.refusal().expect("host A's refusal");
+        assert_eq!(refusal.code, session::NOT_ALLOWED);
+        // Host B refuses it too, in other words: this is host A's own.
+        assert!(refusal.why.contains("is relayed to no other"), "{refusal}");
+    }
+}

@@ -127,7 +127,8 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
   /** The read in flight, and whether the branch moved during it. */
   const flight = useRef<{ again: boolean }>(undefined);
   /** A discard on its way: the controls wait for it, and hold their places. */
-  const [discarding, setDiscarding] = useState(false);
+  /** What is being written back: a discard, or a turn's undo. */
+  const [writing, setWriting] = useState<"discard" | "undo">();
   const [warning, setWarning] = useState<Warning>();
   /** What the last discard could not do, or could not record. */
   const [trouble, setTrouble] = useState<string>();
@@ -213,8 +214,8 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
     setWarning(undefined);
     setTrouble(undefined);
     setUntold(undefined);
-    setDiscarding(true);
-    void commands
+    setWriting("discard");
+    return commands
       .discardHunk(
         plane,
         cut.workspace,
@@ -244,12 +245,12 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
         }
       })
       .catch((err: unknown) => setTrouble(String(err)))
-      .finally(() => setDiscarding(false));
+      .finally(() => setWriting(undefined));
   };
   const undo = (turn: TurnPick) => {
     setTrouble(undefined);
     setUntold(undefined);
-    setDiscarding(true);
+    setWriting("undo");
     void commands
       .undoTurn(plane, cut.workspace, cut.repo, cut.piece, turn)
       .then((answer) => {
@@ -271,7 +272,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           setTrouble(`Turn ${turn.number} is undone, but ${unsaid.join(", and ")}`);
       })
       .catch((err: unknown) => setTrouble(String(err)))
-      .finally(() => setDiscarding(false));
+      .finally(() => setWriting(undefined));
   };
   // Offered on the turn drawn, once it is read, never on the one the picker is leaving.
   const undoOffered =
@@ -303,7 +304,8 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
             <UndoTurn
               number={undoOffered.turn.number}
               files={undoOffered.files}
-              undoing={discarding}
+              undoing={writing === "undo"}
+              busy={writing !== undefined}
               onUndo={() => undo(undoOffered.turn)}
             />
           )}
@@ -341,7 +343,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
         cut={cut}
         path={path}
         read={now}
-        discarding={discarding}
+        busy={writing !== undefined}
         onDiscard={discard}
       />
       {now.kind === "read" && (
@@ -356,7 +358,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
           main={{
             children: "Discard anyway",
             variant: "danger",
-            onPress: () => discard({ ...warning, busyToo: true }),
+            onPress: () => void discard({ ...warning, busyToo: true }),
           }}
         />
       )}
@@ -381,7 +383,7 @@ export function PieceDiffTab({ plane, cut, path }: { plane: PlaneId; cut: Place;
             children: "Overwrite",
             variant: "danger",
             onPress: () =>
-              discard({
+              void discard({
                 ...warning,
                 against: { kind: "overwrite", head: warning.head },
               }),
@@ -440,15 +442,16 @@ function ChangedLines({
   cut,
   path,
   read,
-  discarding,
+  busy,
   onDiscard,
 }: {
   plane: PlaneId;
   cut: Place;
   path: string;
   read: Read;
-  discarding: boolean;
-  onDiscard: (ask: Asked) => void;
+  /** Whether something is being written back: every Discard is off, the pressed one at work. */
+  busy: boolean;
+  onDiscard: (ask: Asked) => Promise<void>;
 }) {
   if (read.kind !== "read") return null;
   const { shown } = read;
@@ -459,7 +462,7 @@ function ChangedLines({
       <Button
         size="sm"
         aria-label={label}
-        isDisabled={discarding}
+        unavailable={busy}
         onPress={() => onDiscard({ target, against: againstOpened, head, busyToo: false })}
       >
         Discard

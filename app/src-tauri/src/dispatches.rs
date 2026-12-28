@@ -617,26 +617,7 @@ fn ending_of(
     text: &str,
     changed: Option<&str>,
 ) -> Ending {
-    Ending {
-        report: Some(dispatchrecord::Report {
-            outcome,
-            text: text.to_owned(),
-            // What it says changed is the chat's own words, kept as said (#1452). The branch
-            // is the one the app cut for it (#1453), from this record and never from the
-            // report.
-            changed: dispatchrecord::Changed {
-                said: changed.map(str::to_owned),
-                branch: record
-                    .place
-                    .worktree
-                    .as_ref()
-                    .and_then(|tree| tree.branch.clone()),
-                ..dispatchrecord::Changed::default()
-            },
-            rest: Default::default(),
-        }),
-        usage: spent(held, session),
-    }
+    dispatchrecord::ended_reporting(record, outcome, text, changed, spent(held, session))
 }
 
 /// Dispatch `record` has ended, with its persona chat `session` in the conversation the app

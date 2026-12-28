@@ -836,6 +836,8 @@ pub struct Ledger {
     /// `UserPromptSubmit` or `Stop`. They may have a harness's own picker open, which no hook
     /// reports, so nothing is typed into one until its harness says a turn began or ended.
     keyed: std::collections::HashSet<u32>,
+    /// By chat: how many of its turns were heard to begin ([`Self::begun_so_far`]).
+    begun: HashMap<u32, u64>,
     /// The chats the person sent a line since their last `UserPromptSubmit` or `Stop` (#4562):
     /// the turn that begins next is theirs, and no background turn.
     sent: std::collections::HashSet<u32>,
@@ -1841,6 +1843,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        self.begun.remove(&chat);
         self.sent.remove(&chat);
         for told in self.landed.values_mut() {
             told.retain(|one| match one {
@@ -1922,6 +1925,7 @@ impl Ledger {
         }
         // A fresh program: whatever the person keyed went to the old one.
         self.keyed.remove(&old);
+        self.begun.remove(&old);
         self.talk.followed(old, new);
     }
 
@@ -2977,6 +2981,7 @@ impl Ledger {
         self.landed.remove(&chat);
         self.typed.remove(&chat);
         self.keyed.remove(&chat);
+        *self.begun.entry(chat).or_default() += 1;
         self.sent.remove(&chat);
         self.talk.turn_began(chat);
     }
@@ -3050,6 +3055,41 @@ impl Ledger {
             return Vec::new();
         }
         self.nudged(chat, seen)
+    }
+
+    /// How many turns of chat `chat` were heard to begin: read with [`Self::nudge_step_at`], for
+    /// [`Self::not_nudged`].
+    pub fn begun_so_far(&self, chat: u32) -> u64 {
+        self.begun.get(&chat).copied().unwrap_or_default()
+    }
+
+    /// **The line [`Self::nudge_step_at`] took `landed` for was not typed**, the chat's prompt not
+    /// being empty as it was to be: all of it is left for the next line. A phone's message only
+    /// where one is still kept.
+    ///
+    /// `begun` is what [`Self::begun_so_far`] was then. **Nothing is left where a turn began since**:
+    /// that turn was handed all of it ([`Self::turn_began`]), and needs no line for it.
+    pub fn not_nudged(&mut self, chat: u32, landed: Vec<Landed>, begun: u64) {
+        // A line never typed asked for no report, whatever has begun since.
+        if landed.contains(&Landed::ReportOwed)
+            && let Some(entry) = self.tasks.get_mut(&chat)
+        {
+            entry.report_asked = false;
+        }
+        if self.begun_so_far(chat) != begun {
+            return;
+        }
+        let phone_waits = self.talk.holds_from_a_phone(chat);
+        let since = self.landed.remove(&chat).unwrap_or_default();
+        let mut left: Vec<Landed> = Vec::new();
+        for one in landed.into_iter().chain(since) {
+            if !left.contains(&one) && (one != Landed::FromAPhone || phone_waits) {
+                left.push(one);
+            }
+        }
+        if !left.is_empty() {
+            self.landed.insert(chat, left);
+        }
     }
 
     /// What was left for chat `chat`'s next turn, taken where it takes a line.

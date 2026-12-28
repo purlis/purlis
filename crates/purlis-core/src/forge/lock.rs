@@ -76,7 +76,8 @@ impl Facts {
     /// **Whether the sign-in can bypass a rule that requires checks on `branch`** (#10785), where
     /// the lock was read for it: a ruleset of required checks, or classic protection that is not
     /// enforced for admins where it is one. The forge then takes a merge of the sign-in's whatever
-    /// app posted a check. `None` where the lock was not read.
+    /// app posted a check. `None` where the lock was not read, and where the forge did not say of
+    /// one such ruleset and no other can be bypassed.
     pub fn skips_checks(&self, branch: &str) -> Option<bool> {
         let protection = self.read.as_ref().ok()?;
         let not_enforced = protection.classic.iter().any(|classic| {
@@ -86,8 +87,11 @@ impl Facts {
                         && is_person(&one.actor, &self.who_acts)
                 })
         });
-        let bypassed = protection.checks_bypassed.iter().any(|one| one == branch);
-        Some(not_enforced || bypassed)
+        let names = |branches: &[String]| branches.iter().any(|one| one == branch);
+        if not_enforced || names(&protection.checks_bypassed) {
+            return Some(true);
+        }
+        (!names(&protection.checks_bypass_unsaid)).then_some(false)
     }
 }
 
@@ -113,6 +117,11 @@ pub struct Protection {
     /// often a ruleset of their own. It raises no gap; [`Facts::skips_checks`] reads it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub checks_bypassed: Vec<String>,
+    /// **The branches, of those the lock is read for, with a ruleset of required checks of which
+    /// the forge did not say whether the sign-in can bypass it** (#10785): GitHub's
+    /// `current_user_can_bypass` was null or missing. Unknown, and never "cannot".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub checks_bypass_unsaid: Vec<String>,
     /// **The CI route** (#7214): what a pipeline on a branch a chat pushes reaches, where this
     /// forge's reader reads it (GitLab's). `None` where it is not read (GitHub's reader today).
     #[serde(default, skip_serializing_if = "Option::is_none")]

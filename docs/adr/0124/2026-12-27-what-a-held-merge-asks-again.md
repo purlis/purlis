@@ -35,7 +35,8 @@ GitHub does not hold a merge to the app where the sign-in can bypass the rule: a
 checks that lets it, or classic protection not enforced for the admin it is. A chat can post a status
 itself, so there a status alone offers no press, and the row says why. It is read of the request's
 own base, from the rulesets that require checks: a bypass of another rule changes nothing. Where it
-could not be read, the press is offered as above.
+could not be read, or GitHub did not say, the press is offered as above, unless an earlier read of
+the same ask said the sign-in can bypass it.
 
 **A list that could not be read.** Where that may pass by itself (no answer, a spent budget, a fault
 on the forge's side), the press reads it once more and the watch reads it each round until it has
