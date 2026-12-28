@@ -689,7 +689,13 @@ pub fn standing(root: &Path) -> Standing {
     // before any other block, since a save refuses it first and auto-save waits while it is.
     let stopped = gitstate::stopped(root);
     // Asked of the files as they are, so a file mended is one to save at once.
+    let reads = unread.is_none();
     let holding = blockedby::holding(root, &changed);
+    // Every changed file was asked, so what is remembered is exactly what is held now. A status that
+    // failed names no file, and says nothing of any.
+    if reads {
+        heldbefore::looked(root, &changed, &holding.files, true);
+    }
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
     }
@@ -3125,20 +3131,6 @@ fn last_held(root: &Path) -> Vec<serde_json::Value> {
         .unwrap_or_default()
 }
 
-/// The paths the last save that looked held back for a value in them, or because it could not
-/// read them.
-fn held_at_the_last_save(root: &Path) -> std::collections::HashSet<String> {
-    last_held(root)
-        .iter()
-        .filter(|one| {
-            ["value", "unreadable"]
-                .iter()
-                .any(|reason| one["reason"] == *reason)
-        })
-        .filter_map(|one| one["path"].as_str().map(str::to_owned))
-        .collect()
-}
-
 /// What a file holds that looks like a credential: shared, since the standing keeps it.
 type Sightings = std::sync::Arc<[secretshape::Sighting]>;
 
@@ -3705,6 +3697,10 @@ fn save_staging(
         0
     } else {
         let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
+        // One held back once it was staged is remembered as one held before it was.
+        if let Some(held) = &attempt.held {
+            heldbefore::also(request.root, held);
+        }
         // A file held back stays untracked, so what git remembers of its folder has to be right.
         // A save of named files looks at no other, so it cannot say that nothing else is held.
         if matches!(staging, Staging::Named(_))
@@ -4200,6 +4196,7 @@ fn commit_push(
     let mut asked = paths.clone();
     asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
     let mut holding = blockedby::holding(root, &asked);
+    heldbefore::looked(root, &asked, &holding.files, false);
     let mut unstage: Vec<&str> = earlier
         .iter()
         .map(String::as_str)
@@ -4859,6 +4856,7 @@ pub fn push_saved(root: &Path, sign: bool, say: Sink) -> PushResult {
 mod blockedby;
 mod bringin;
 pub mod heldacts;
+mod heldbefore;
 pub mod merging;
 pub(crate) mod ondisk;
 mod prsave;

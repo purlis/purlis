@@ -257,7 +257,7 @@ impl<'r> Judge<'r> {
         if read.unread
             && self
                 .held_before
-                .get_or_init(|| super::held_at_the_last_save(root))
+                .get_or_init(|| super::heldbefore::paths(root))
                 .contains(path)
         {
             return Some(HeldFile::whole(path, HeldFor::Unreadable));

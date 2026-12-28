@@ -869,9 +869,9 @@ fn holds_no_secret(
     }
     let found = match super::found_in(path, bytes) {
         Ok(found) => found,
-        Err(_) if super::held_at_the_last_save(root).contains(path) => {
+        Err(_) if super::heldbefore::held(root, path) => {
             return Err(Settled::Refused(format!(
-                "`{path}` was held back from the last save, and purlis can no longer read it as \
+                "`{path}` was held back, and purlis can no longer read it as \
                  text. Make it plain text in the resolve folder, then Continue."
             )));
         }

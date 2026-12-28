@@ -5902,6 +5902,58 @@ mod held_back {
         assert_eq!(fixture.save_with("other.bin", &bytes).0, 0);
     }
 
+    /// Seen by the standing alone, with no save since: it stays held once it cannot be read, and is
+    /// let go of once it reads clean or is gone.
+    #[test]
+    fn a_file_the_standing_saw_held_stays_held_once_it_cannot_be_read() {
+        let mut not_text = b"\0\0\x01".to_vec();
+        not_text.extend_from_slice(SECRET.as_bytes());
+        let mut too_long = SECRET.as_bytes().to_vec();
+        too_long.resize(SCAN_LIMIT + 1, b'x');
+        for unread in [not_text, too_long] {
+            let fixture = committing();
+            write(&fixture, "held.md", SECRET);
+            assert_eq!(held_paths(&fixture), ["held.md"]);
+            assert!(journal(&fixture.root).is_empty(), "no save looked");
+            std::fs::write(fixture.root.join("held.md"), &unread).unwrap();
+
+            let (code, said) = fixture.just_save();
+
+            assert_eq!(code, 1, "{said}");
+            assert_eq!(ask(&fixture.root, &["ls-files", "held.md"]), "", "{said}");
+            assert_eq!(standing(&fixture.root).held[0].reason, HeldFor::Unreadable);
+
+            write(&fixture, "held.md", "# the deploy\n");
+            assert_eq!(held_paths(&fixture), Vec::<String>::new());
+            std::fs::write(fixture.root.join("held.md"), &unread).unwrap();
+            assert_eq!(held_paths(&fixture), Vec::<String>::new(), "it was let go");
+        }
+    }
+
+    /// What is remembered of it is its name and why, never what it holds.
+    #[test]
+    fn what_is_remembered_of_a_held_file_is_its_name_and_reason() {
+        let fixture = committing();
+        write(&fixture, "held.md", SECRET);
+        assert_eq!(held_paths(&fixture), ["held.md"]);
+        let file = crate::plane::state_dir(&fixture.root).join("held-files.json");
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(
+            kept,
+            serde_json::json!({
+                "version": 1,
+                "files": [{ "path": "held.md", "reason": "value" }],
+            })
+        );
+
+        std::fs::remove_file(fixture.root.join("held.md")).unwrap();
+        assert_eq!(held_paths(&fixture), Vec::<String>::new());
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&file).unwrap()).unwrap();
+        assert_eq!(kept["files"], serde_json::json!([]));
+    }
+
     /// A save of one file says nothing of the others: what they were held for is still so.
     #[test]
     fn a_save_of_one_file_forgets_no_other_held_file() {

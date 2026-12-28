@@ -388,6 +388,7 @@ prose under another heading, which is why every store gets a heading or a row.
   - [`plane-push.json`](#plane-pushjson)
   - [`save-branch.json`](#save-branchjson)
   - [`save-journal.jsonl`](#save-journaljsonl)
+  - [`held-files.json`](#held-filesjson)
   - [`resolve/` — a save's resolve folder](#resolve--a-saves-resolve-folder)
   - [`skills-deleted/<stamp>-<name>/`](#skills-deletedstamp-name)
   - [`skills-deleted-gone/<commit>-<digest>`](#skills-deleted-gonecommit-digest)
@@ -9859,10 +9860,25 @@ rewritten.
     `reason` (`value`, `allowlist`, `link`, `outside` or `unreadable`), `was` (the name it is still
     committed under, where it was moved, or null) and `found`, every value in it that looks like a
     secret, each with its `line` (a number, or null), `kind` (the scan's words) and `certainty`
-    (`definite` or `guess`). Never the value. The next save reads the newest list: a file held for a
-    value, or as unreadable, stays held while purlis cannot read it as text. A save of named files
+    (`definite` or `guess`). Never the value. A save of named files
     alone carries on the entries of the files it did not look at. Null on a line whose save stopped
     before it looked. An empty list when none; absent on a line an older build wrote
+
+### `held-files.json`
+
+- **Format:** one JSON object, `{"version": 1, "files": [{"path": …, "reason": …}]}`, rewritten whole
+  and only when it changes.
+- **Status:** **internal**. The files purlis holds back from a save for a value in them (ADR 0141),
+  from when one is first seen: `path` from the top of the project, and `reason`, `value` or
+  `unreadable`. Never the value, a line of the file or anything made from either. A file here that
+  can no longer be read as text stays held. It leaves the list once it reads clean, is let through
+  by the allowlist, or is gone.
+- **Tier:** Clone state — rebuilt from the files as they are, except for one that can no longer be
+  read. Deleted ⇒ the newest `held` list of [`save-journal.jsonl`](#save-journaljsonl) stands in.
+- **Written by:** `crates/purlis-core/src/planegit/heldbefore.rs`, from every look at the project's
+  standing and every save.
+- **Read by:** the standing, a save, and Continue in a resolve folder.
+- **Git:** gitignored (under `/.charter/`).
 
 ### `resolve/` — a save's resolve folder
 
