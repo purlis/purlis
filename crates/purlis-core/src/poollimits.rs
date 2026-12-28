@@ -144,6 +144,17 @@ impl Group {
     }
 }
 
+/// **What a pool runs chats on**, which decides the limits it has ([`Limit::not_on`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PoolKind {
+    /// A runner this machine makes, on this machine's Docker or another's.
+    Docker,
+    /// A runner claimed from a team's cluster.
+    Cluster,
+    /// A native SSH host: a machine reached over SSH, with no runner to make (#10847).
+    Host,
+}
+
 /// When a changed value takes effect (Q13).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TakesEffect {
@@ -261,7 +272,7 @@ const ALL: [Limit; 12] = [
         key: "codeSize",
         plain: "Largest code sent to a runner",
         unit: Unit::Mib,
-        default: 1024,
+        default: 2048,
         least: 1,
         // What a runner's end takes (`code::HIGHEST_BUNDLE_BYTES`): a bundle is streamed to a
         // file, so what bounds it is the runner's disk, never its memory.
@@ -271,13 +282,15 @@ const ALL: [Limit; 12] = [
         clusters_only: false,
         takes_effect: TakesEffect::NextAttempt,
         measured: Measurement {
-            on: "a whole bundle of purlis itself, on 2026-11-01; and one forge fetch of this \
+            on: "a whole bundle of purlis itself, on 2026-11-01, and a chat start's send of it \
+                 to a native SSH pool, on 2026-12-28 (#10847); and one forge fetch of this \
                  project's repository into an empty repository, 2026-12-16 (#9341, Actions \
                  run 49773484891)",
-            found: "235 MiB over the link; the forge fetch kept 2770 MiB",
-            chosen_because: "over four times a large real repository, and what purlis has always \
-                             carried; on the forge path it bounds what a runner's host may take \
-                             from the forge, and a repository past it goes over the link",
+            found: "235 MiB, then 1167 MiB, over the link; the forge fetch kept 2770 MiB",
+            chosen_because: "holds a large real repository with room to grow, which 1024 MiB no \
+                             longer did, and is the most a desktop keeps to resume a send with; \
+                             on the forge path it bounds what a runner's host may take from the \
+                             forge, and a repository past it goes over the link",
         },
     },
     Limit {
@@ -296,9 +309,11 @@ const ALL: [Limit; 12] = [
         measured: Measurement {
             on: "a start sending bytes that do not compress, debug builds through docker exec on a CI runner, 2026-11-01",
             found: "64 MiB in 20 s, 256 MiB in 101 s, 512 MiB in 273 s: about half a second a MiB",
-            chosen_because: "holds the default largest code even on that slow build, about 9 \
-                             minutes; a fetch from a forge has a clock of its own of this \
-                             length, and the send over the link starts its clock after it",
+            chosen_because: "holds 1024 MiB even on that slow build, about 9 minutes, and the \
+                             default largest code at 3.5 MiB a second; a send out of time is \
+                             resumed by the next; a fetch from a forge has a clock of its own \
+                             of this length, and the send over the link starts its clock after \
+                             it",
         },
     },
     Limit {
@@ -521,16 +536,27 @@ impl Limit {
         }
     }
 
-    /// **Why pool `name`, a Docker pool, can't hold this limit**, where only a cluster pool has it:
-    /// the words the file, the command and the window all give.
+    /// **Why pool `name`, of kind `kind`, can't hold this limit**, where that kind has it not: the
+    /// words the file, the command and the window all give.
     #[must_use]
-    pub fn not_on_docker(&self, name: &str) -> Option<String> {
-        self.clusters_only.then(|| {
-            format!(
-                "{} is a cluster pool's, and {name} is a Docker pool",
-                self.plain
-            )
-        })
+    pub fn not_on(&self, kind: PoolKind, name: &str) -> Option<String> {
+        let plain = self.plain;
+        match kind {
+            PoolKind::Docker if self.clusters_only => Some(format!(
+                "{plain} is a cluster pool's, and {name} is a Docker pool"
+            )),
+            PoolKind::Cluster if self.shapes_runner() => Some(format!(
+                "{plain} of a cluster pool's runner is its team's to set, in its cluster"
+            )),
+            PoolKind::Host if self.clusters_only => Some(format!(
+                "{plain} is a cluster pool's, and {name} is a machine without Docker"
+            )),
+            PoolKind::Host if self.shapes_runner() => Some(format!(
+                "{plain} shapes a runner purlis makes, and {name} is a machine without Docker, \
+                 where it makes none"
+            )),
+            PoolKind::Docker | PoolKind::Cluster | PoolKind::Host => None,
+        }
     }
 
     /// **The value in the words `typed`**, or why they aren't one this limit can be: [`Self::check`]
@@ -1108,12 +1134,13 @@ impl Chosen {
 
     /// **The values a pool's row holds, and those it can't** (#4381): a value [`Limit::check`]
     /// refuses costs only that limit, which follows purlis's default and says why, so a typo
-    /// never stops the file being read. `docker` names a Docker pool, which holds no limit only
-    /// a cluster pool has.
+    /// never stops the file being read. The row is pool `name`'s, of kind `kind`, which holds no
+    /// limit that kind has not ([`Limit::not_on`]).
     #[must_use]
     pub fn read_row(
         fields: &Map<String, Value>,
-        docker: Option<&str>,
+        kind: PoolKind,
+        name: &str,
     ) -> (Chosen, Vec<RefusedValue>) {
         let mut chosen = Chosen::default();
         let mut refused = Vec::new();
@@ -1126,12 +1153,10 @@ impl Chosen {
                 .as_u64()
                 .ok_or_else(|| format!("{} is a whole number", limit.plain))
                 .and_then(|value| limit.check(value, None).map(|()| value))
-                .and_then(
-                    |value| match docker.and_then(|name| limit.not_on_docker(name)) {
-                        Some(why) => Err(why),
-                        None => Ok(value),
-                    },
-                );
+                .and_then(|value| match limit.not_on(kind, name) {
+                    Some(why) => Err(why),
+                    None => Ok(value),
+                });
             match read {
                 Ok(value) => chosen = chosen.with(limit.id, Some(value)),
                 Err(why) => refused.push(RefusedValue {
@@ -1519,13 +1544,22 @@ mod tests {
 
     /// What the list says a runner's end takes is what it takes.
     #[test]
-    fn the_largest_code_is_what_a_runners_end_takes_and_the_defaults_are_todays() {
+    fn the_largest_code_is_what_a_runners_end_takes() {
         use purlis_session_protocol::code;
         let size = LimitId::CodeSize.limit();
         assert_eq!(size.most << 20, code::HIGHEST_BUNDLE_BYTES);
-        assert_eq!(size.default << 20, code::MOST_BUNDLE_BYTES);
         let time = LimitId::CodeSendTime.limit();
         assert_eq!(time.most * 60, code::LONGEST_TRANSFER_SECS);
+    }
+
+    /// #10847: a new pool takes the 1167 MiB a send of purlis itself needed on 2026-12-28, with the
+    /// margin a raise would have offered, and the desktop keeps a send that large to resume it.
+    #[test]
+    fn a_new_pool_takes_a_large_real_repository_and_a_send_of_it_can_be_resumed() {
+        let size = LimitId::CodeSize.limit();
+        let raised_to = size.hit(1024, 1167, None).suggested.unwrap();
+        assert!(size.default >= raised_to, "{raised_to}");
+        assert!(size.default << 20 <= crate::codelink::kept::MOST_BYTES);
     }
 
     /// **#5175**: raising the limit can't help a profile over what an older runner takes, so it
@@ -1612,7 +1646,7 @@ mod tests {
         chosen.to_row(&mut row);
         assert_eq!(row, json!({"name": "builds", "profileFiles": 9000}));
         assert_eq!(
-            Chosen::read_row(row.as_object().unwrap(), None),
+            Chosen::read_row(row.as_object().unwrap(), PoolKind::Cluster, "team"),
             (chosen, Vec::new())
         );
     }
@@ -1763,7 +1797,8 @@ mod tests {
             (json!(-1), "-1"),
         ] {
             let row = json!({"profileSize": bad, "profileFiles": 9000});
-            let (chosen, refused) = Chosen::read_row(row.as_object().unwrap(), None);
+            let (chosen, refused) =
+                Chosen::read_row(row.as_object().unwrap(), PoolKind::Cluster, "team");
             assert_eq!(chosen.get(LimitId::ProfileSize), None, "{bad}");
             assert_eq!(chosen.in_force(LimitId::ProfileSize), size.default);
             assert_eq!(chosen.get(LimitId::ProfileFiles), Some(9000), "{bad}");
@@ -1778,14 +1813,16 @@ mod tests {
     fn a_docker_pools_row_refuses_only_the_limit_only_a_cluster_pool_has() {
         let row = json!({"vouchWait": 10, "answerWait": 45});
         let row = row.as_object().unwrap();
-        let (chosen, refused) = Chosen::read_row(row, Some("builds"));
+        let (chosen, refused) = Chosen::read_row(row, PoolKind::Docker, "builds");
         assert_eq!(chosen.get(LimitId::VouchWait), None);
         assert_eq!(chosen.get(LimitId::AnswerWait), Some(45));
         assert_eq!(
             Some(refused[0].why.clone()),
-            LimitId::VouchWait.limit().not_on_docker("builds")
+            LimitId::VouchWait
+                .limit()
+                .not_on(PoolKind::Docker, "builds")
         );
-        let (on_a_cluster, none) = Chosen::read_row(row, None);
+        let (on_a_cluster, none) = Chosen::read_row(row, PoolKind::Cluster, "team");
         assert_eq!(on_a_cluster.get(LimitId::VouchWait), Some(10));
         assert!(none.is_empty());
     }
