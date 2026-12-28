@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798433324711,
+  "lastUpdate": 1798435662274,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89838,6 +89838,48 @@ window.BENCHMARK_DATA = {
             "value": 100.73883950000001,
             "unit": "ms",
             "extra": "median of 5 runs: 99.805, 100.451, 100.739, 101.479, 101.966 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "504fda10dd3a060104b3bb95d7739cf6893180d8",
+          "message": "An older runner's conversations are carried by purlis, so it goes without a press (#10753) (#10816)\n\n* An older runner's conversations are carried by purlis, so it goes without a press (#10753)\n\nAt the look that would have held it, purlis copies the older runner's\nconversations to the pool's runner itself, having it keep their profiles\nfirst. What cannot be carried still holds the runner, and its Notice in\nDevices names those chats and why.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* What a held runner's Notice says of the chats not carried, and the change's note (#10753)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Review fixes: the newest older runner is carried first, and a look copies nothing from a runner made before the mark (#10753)\n\nA memory that differs is put beside the new one, so it holds no runner.\nBring back has the pool's runner keep a missing profile, and no longer\nsays it is done for a runner that is still held. Let it go takes the\nrunner's turn, a carry's container is swept as a leftover, and a sign-in\nnoted during a copy does not undo it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A sign-in noted during a carry does not undo it, and a whole look whose copy is cut short is tested (#10753)\n\nThe narrower comparison of the two runners had gone into the read of the\nhome alone; the read and the carry now share one. An error while a copy\nis compared is a failed copy, not a conversation that differs.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Two carry tests look for what Docker was asked, not for a word of the copy script (#10753)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Story baselines for the Notice that names the chats not carried (#10753)\n\nDrawn by the stories run of 385adaee, 12 themes in Chromium and WebKit, each looked at.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T03:39:06Z",
+          "tree_id": "22fdec9b2bc781124d1960999c23ae381c165d50",
+          "url": "https://github.com/purlis/purlis/commit/504fda10dd3a060104b3bb95d7739cf6893180d8"
+        },
+        "date": 1798435641153,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.6927915,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.648, 0.691, 0.693, 0.696, 0.705 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.4927365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.382, 16.461, 16.493, 16.599, 16.716 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.425621,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.388, 101.415, 101.426, 101.861, 102.508 ms"
           }
         ]
       }
