@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798423965852,
+  "lastUpdate": 1798424509471,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89628,6 +89628,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3235895,
             "unit": "ms",
             "extra": "median of 5 runs: 100.256, 100.972, 101.324, 101.513, 102.480 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": true,
+          "id": "3773551c86f5026d86065833595683b6eeee932b",
+          "message": "The home answers its chats' quick questions itself, window or no window (#10777)\n\n* The home answers its chats' quick questions itself, window or no window (#10617)\n\nThe session host is given a decider, written once in purlis-core and injected\nby the desktop's host and by purlis serve. It is asked before the window:\nattendance, policy, prerequisites, where everyone works, which chats.\n\nThe window tells the home the facts only it knows (TellHome, protocol 1.128).\nAttendance only goes down. A policy the home cannot verify runs strict, and\nits refusal says so.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Hold a lowered attendance and a replaced key across a new window (#10617)\n\nThe reviews' findings. A chat a new window puts back late keeps the\nattendance the home lowered. A press of Accept has the home read the seal's\nkey again, whatever it had found, and a read of it waits a bounded time for\nanother process. A starting task is no orphan, liveness is the later of the\ntwo, a log line is written once, and a failed telling is made again.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The decider's tests build and run: moved imports, a fenced project, and a name of its own (#10617)\n\nThe window's policy tests take the moved types from the core. The serve test keeps its project in the host's own TMPDIR, the fence of a test build, and starts git through support. The seal's Busy is KeyBusy, as the repos model has a Busy, and one comment no longer reads as a deferral.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* The home's telling test hands its one chat over as a slice of a reference, as clippy asks (#10617)\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* The UI RPC's client is generated again, as the bindings were (#10617)\n\nOnly the comments of the policy types that moved to the core change.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n* The serve test commits its project's settings, where the policy is read from (#10617)\n\nA project with no commit runs strict on its own merits, so its refusal rightly named no acceptance nobody could check.\n\nCo-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T00:27:26Z",
+          "tree_id": "309f7c4cb5b3504d8bbe760a4cf010540a07fcf0",
+          "url": "https://github.com/purlis/purlis/commit/3773551c86f5026d86065833595683b6eeee932b"
+        },
+        "date": 1798424488553,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.563535,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.550, 0.559, 0.564, 0.575, 0.576 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.367398,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.294, 16.361, 16.367, 16.423, 16.423 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.043994,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.882, 101.133, 102.044, 102.097, 102.510 ms"
           }
         ]
       }
