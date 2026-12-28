@@ -1,0 +1,36 @@
+# Copyright 2026 Purlis
+# SPDX-License-Identifier: Apache-2.0
+
+[package]
+name = "purlis-usage-data"
+version.workspace = true
+description = "What purlis's opt-in Usage data keeps and sends: the answer, the ID, the events, what waits, what is due, and the bytes"
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[features]
+# The recording stand-in (`recording`): a recipient and carrier for tests, in no build that ships.
+test-support = []
+
+# No crate of purlis's own, no network client and no runtime: the iPhone app's bridge links it too
+# (#10706), so each one added is one more the phone builds. `tests/it/the_phone_can_link_it.rs`
+# holds the list.
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# The day, and 13 months from one. No time zone data: every day here is UTC's.
+jiff = { version = "0.2", default-features = false, features = ["std", "serde"] }
+# A file written whole beside its target, `0600`, and renamed over it.
+tempfile = "3"
+# The shape of the ID and of an event's: the randomness is handed in.
+uuid = { version = "1", default-features = false, features = ["std", "serde"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+purlis-usage-data = { path = ".", features = ["test-support"] }
+toml = "1"

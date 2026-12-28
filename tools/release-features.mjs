@@ -76,6 +76,7 @@ export const TEST_ONLY = [
   { crate: "purlis-host", feature: TEST_SUPPORT },
   { crate: "purlis-skills", feature: TEST_SUPPORT },
   { crate: "purlis-terminal", feature: TEST_SUPPORT },
+  { crate: "purlis-usage-data", feature: TEST_SUPPORT },
 ];
 
 /**
@@ -90,6 +91,7 @@ export const CANARY = {
   "purlis-host/test-support": "purlis-app",
   "purlis-skills/test-support": "purlis-core",
   "purlis-terminal/test-support": "purlis-core",
+  "purlis-usage-data/test-support": "purlis-core",
 };
 
 /**

@@ -376,6 +376,7 @@ pub mod tui;
 pub mod unknownkeys;
 pub mod updates;
 pub mod usage;
+pub mod usagedata;
 pub mod version;
 pub mod wakeline;
 pub mod wallclock;
