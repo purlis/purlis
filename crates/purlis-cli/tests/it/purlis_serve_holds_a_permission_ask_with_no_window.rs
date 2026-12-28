@@ -4,7 +4,8 @@
 //! **A chat's permission ask waits in `purlis serve` with no window there, and a client answers
 //! it** (#10619, ADR 0134): a window holds a project, starts a chat, tells the host what it knows
 //! of it and goes. The chat's own permission hook then asks, and what the hook prints is what the
-//! client chose.
+//! client chose. With no window the ask shows only a mask, and a client denies it; one that waits
+//! as a window comes back is shown whole, and a client allows it.
 //!
 //! It binds sockets and runs a program in a terminal, which a sandboxed agent cannot: it first
 //! runs on CI. Linux only, as `purlis_serve_is_this_users_one_session_host` is.
@@ -21,6 +22,7 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use purlis_core::decider::{ChatFacts, ProjectFacts, Telling};
+use purlis_core::secrets::forphone::MASK;
 use purlis_session_protocol::asks::{AnswerOnce, AskAnswered, AsksSnapshot, OutcomeClass};
 use purlis_session_protocol::auth::{Credential, Scope};
 use purlis_session_protocol::link;
@@ -91,7 +93,7 @@ fn asks_to_run(project: &Path, command: &str) -> String {
 /// each hook is given and takes what it prints.
 const ASKS_ONCE_ALONE: &str = r#"
 cd "$2"
-for ask in plain secret; do
+for ask in secret plain; do
   while [ ! -e "go-$ask" ]; do sleep 0.1; done
   "$1" hook permissionrequest < "$ask.in" > "$ask.out" 2> "$ask.err"
   touch "done-$ask"
@@ -165,15 +167,15 @@ async fn a_window_comes_and_goes<T>(
     made
 }
 
-/// Tells the home of chat `number`, whose every value its masks know where `masks_know`.
-async fn tells(window: &Client, number: u32, masks_know: bool) {
+/// Tells the home of chat `number`, whose every value its masks know while this window is there.
+async fn tells(window: &Client, number: u32) {
     let telling = Telling {
         whole: true,
         chats: vec![ChatFacts {
             chat: number,
             name: "ship it".to_owned(),
             harness: Some("claude-code".to_owned()),
-            masks_know,
+            masks_know: true,
             ..ChatFacts::default()
         }],
         project: Some(ProjectFacts::default()),
@@ -258,46 +260,61 @@ async fn a_chats_ask_waits_with_no_window_and_the_answer_reaches_its_hook() {
             .await
             .expect("it starts");
         let number = started.number.expect("its number");
-        tells(window, number, true).await;
+        tells(window, number).await;
         number
     })
     .await;
     let (client, mut heard) = a_client(dir.path(), Scope::Approval).await;
     client.subscribe(Since::new()).await.unwrap();
 
-    std::fs::write(papers.join("go-plain"), "").unwrap();
+    // With no window it shows no word of itself, and which chat asks.
+    std::fs::write(papers.join("go-secret"), "").unwrap();
     let asked = an_ask(&client, &mut heard).await;
     let shown = &asked.asks[0].shown;
     assert_eq!(shown.chat, number);
-    assert_eq!(shown.says, "Run a command: npm test");
+    assert_eq!(shown.says, MASK);
+    let whole = serde_json::to_string(&asked).unwrap();
+    assert!(!whole.contains(VALUE), "{whole}");
+    assert!(!whole.contains("deploy"), "{whole}");
 
-    // A window that opens and closes meanwhile leaves it waiting, and what it tells next holds.
+    // A window that opens and closes meanwhile leaves it waiting.
     a_window_comes_and_goes(dir.path(), &project, async |window| {
-        tells(window, number, true).await;
+        tells(window, number).await;
     })
     .await;
     let still = an_ask(&client, &mut heard).await;
     assert_eq!(still.asks, asked.asks);
 
-    let answered = answers(&client, &still, "allow", 1).await;
-    assert_eq!(answered.class, OutcomeClass::Done, "{answered:?}");
-    let said = printed(&papers, "plain").await;
-    assert!(said.contains(r#""behavior":"allow""#), "{said}");
-
-    // One that may repeat a value the host does not know shows no word of itself.
-    a_window_comes_and_goes(dir.path(), &project, async |window| {
-        tells(window, number, false).await;
-    })
-    .await;
-    std::fs::write(papers.join("go-secret"), "").unwrap();
-    let asked = an_ask(&client, &mut heard).await;
-    let whole = serde_json::to_string(&asked).unwrap();
-    assert!(!whole.contains(VALUE), "{whole}");
-    assert!(!whole.contains("deploy"), "{whole}");
-    let refused = answers(&client, &asked, "allow", 2).await;
+    let refused = answers(&client, &still, "allow", 1).await;
     assert_ne!(refused.class, OutcomeClass::Done, "{refused:?}");
-    let denied = answers(&client, &asked, "deny", 3).await;
+    let denied = answers(&client, &still, "deny", 2).await;
     assert_eq!(denied.class, OutcomeClass::Done, "{denied:?}");
     let said = printed(&papers, "secret").await;
     assert!(said.contains(r#""behavior":"deny""#), "{said}");
+
+    // One raised with no window is shown whole once a window is there and tells of its chat, and
+    // a client's allow reaches the hook.
+    std::fs::write(papers.join("go-plain"), "").unwrap();
+    let alone = an_ask(&client, &mut heard).await;
+    assert_eq!(alone.asks[0].shown.says, MASK);
+    let (window, _window_heard) = a_client(dir.path(), Scope::LocalUi).await;
+    window
+        .hold_project(PROJECT, project.to_str().unwrap())
+        .await
+        .expect("held");
+    tells(&window, number).await;
+    let until = Instant::now() + PATIENCE;
+    let whole = loop {
+        let asked = an_ask(&client, &mut heard).await;
+        if asked.asks[0].shown.says == "Run a command: npm test" {
+            break asked;
+        }
+        assert!(Instant::now() < until, "it is still a mask: {asked:?}");
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    };
+    assert_eq!(whole.asks[0].shown.ask, alone.asks[0].shown.ask);
+    let answered = answers(&client, &whole, "allow", 3).await;
+    assert_eq!(answered.class, OutcomeClass::Done, "{answered:?}");
+    let said = printed(&papers, "plain").await;
+    assert!(said.contains(r#""behavior":"allow""#), "{said}");
 }
