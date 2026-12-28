@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798469740642,
+  "lastUpdate": 1798471373860,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90594,6 +90594,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3863845,
             "unit": "ms",
             "extra": "median of 5 runs: 101.145, 101.182, 101.386, 101.757, 102.866 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "aeab3f40cb565bf7732cb73173bf9420666211cd",
+          "message": "A permission ask waits in the home when no window is open (#10619, part 1) (#10825)\n\n* The host holds the asks a project's home raises itself, window or none\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The home raises, masks and answers a permission ask no window takes\n\nNot yet compiled in the core: its first build is running.\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* An ask is handed over between the home and a window once, and never twice\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Name every chat fact in the decider's tests, and an answer's next question for what it is\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Test how an ask is drawn where it is drawn, in the core\n\nPart of #10619\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Answer the review of the asks that wait in the home\n\nA home's list past the most leaves out what timed out first, a second answer hears who came first, and a request a window took ends what the home kept of it.\n\nThe desktop's half of the same rule as its link ends is here too; its core half is still an empty hook, with its tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* WIP: review fixes for #10825\n\nA window whose link to its host ended lets go of the asks that came over it, and of what it kept of those that timed out. Not compiled or tested yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The purlis serve test follows what the home shows with no window\n\nWith no window the ask shows a mask and a deny reaches the hook. One still\nwaiting as a window comes back is shown whole, and a client's allow reaches it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The purlis serve test is as it was: what the last window told outlives it\n\nWhat a window told is put aside only where another window holds the\nproject (Holds::left_behind), so with none there the home still answers\nfrom it. This puts the test back as it was at a460fa4f3.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAY5MSVJN409F5RV1FS9MEZ1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T14:27:57Z",
+          "tree_id": "a1d124339650632e669295f275ff5919538f8b59",
+          "url": "https://github.com/purlis/purlis/commit/aeab3f40cb565bf7732cb73173bf9420666211cd"
+        },
+        "date": 1798471349817,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.574365,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.571, 0.574, 0.574, 0.578, 0.590 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.431904499999998,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.320, 16.372, 16.432, 16.435, 16.558 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.608047,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.908, 100.050, 100.608, 100.904, 102.475 ms"
           }
         ]
       }
