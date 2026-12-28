@@ -3182,6 +3182,14 @@ impl Stamp {
             changed: (meta.ctime(), meta.ctime_nsec()),
         })
     }
+
+    /// Whether the file was last modified long enough ago for an answer about it to be kept
+    /// ([`SETTLED`]).
+    fn settled(&self) -> bool {
+        self.modified
+            .and_then(|at| SystemTime::now().duration_since(at).ok())
+            .is_some_and(|age| age >= SETTLED)
+    }
 }
 
 /// The most files whose standing answer is remembered; past it the memory starts again.
@@ -3221,11 +3229,7 @@ fn remembered(file: &Path, ask: impl FnOnce() -> OnDiskRead) -> OnDiskRead {
     }
     let answer = ask();
     // Remembered only for a file that has settled and did not change while it was read.
-    let settled = before
-        .modified
-        .and_then(|at| SystemTime::now().duration_since(at).ok())
-        .is_some_and(|age| age >= SETTLED);
-    if settled && Stamp::of(file) == Some(before) {
+    if before.settled() && Stamp::of(file) == Some(before) {
         let mut answers = answers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -4352,8 +4356,16 @@ fn commit_push(
     tests::at_the_secret_guard(root);
 
     // The secret guard again, over what is staged now: a file that changed between the look above
-    // and its staging is held back by what git holds of it.
-    let (late, skipped) = guarded(root, &staged, &held_back);
+    // and its staging is held back by what git holds of it. Asked by both names of a file that was
+    // moved: the allowlist's old name is a change to it too.
+    let names = match staged_names(root) {
+        Ok(listed) => listed,
+        Err(said) => {
+            unstage_flagged(root, attempt, say);
+            return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
+        }
+    };
+    let (mut late, skipped) = guarded(root, &names, &held_back);
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
@@ -4367,8 +4379,33 @@ fn commit_push(
     }
     // Out of the index before anything else is said or done, so nothing after this commits one.
     if !late.is_empty() {
-        let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
-        let taken_out = ondisk::hold_back(root, &paths);
+        // Its old name stays committed, as one's held before the staging does.
+        let removed = ondisk::listed(
+            root,
+            &[
+                "diff",
+                "--cached",
+                "--name-only",
+                "-z",
+                "--no-renames",
+                "--diff-filter=D",
+            ],
+        );
+        let taken_out = removed.or_else(|said| {
+            // Refused below, and still with none of them left staged.
+            let paths: Vec<&str> = late.iter().map(|one| one.path.as_str()).collect();
+            let _ = ondisk::hold_back(root, &paths);
+            Err(said)
+        });
+        let taken_out = taken_out.and_then(|removed| {
+            movedfrom::name_before(root, &mut late, &removed.iter().collect::<Vec<_>>());
+            let paths: Vec<&str> = late
+                .iter()
+                .flat_map(|one| [Some(one.path.as_str()), one.was.as_deref()])
+                .flatten()
+                .collect();
+            ondisk::hold_back(root, &paths)
+        });
         say_held(&late, say);
         attempt
             .held
@@ -4858,6 +4895,7 @@ mod bringin;
 pub mod heldacts;
 mod heldbefore;
 pub mod merging;
+mod movedfrom;
 pub(crate) mod ondisk;
 mod prsave;
 pub mod recover;

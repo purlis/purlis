@@ -5802,6 +5802,134 @@ mod held_back {
         }
     }
 
+    /// A short note whose text changed more than it stayed: known by its text inside the new one, by
+    /// being the only one of its file name, or by its workspace's folder being gone.
+    #[test]
+    fn a_short_note_moved_and_held_keeps_its_old_name_committed() {
+        let note = "# Deploy\n\nask the release chat\n";
+        let more = format!("{SECRET}{}", "another line of words\n".repeat(20));
+        for (old, new, kept) in [
+            ("a.md", "b.md", true),
+            ("notes/a.md", "other/a.md", false),
+            (
+                "workspaces/a/memory/note.md",
+                "workspaces/b/memory/note.md",
+                false,
+            ),
+        ] {
+            let fixture = committing();
+            write(&fixture, old, note);
+            write(&fixture, "gone.md", "something else altogether\n");
+            if old.starts_with("workspaces/") {
+                // Another removed file of the same name, which the workspace's folder tells apart.
+                write(&fixture, "aside/note.md", "not that one either\n");
+            }
+            assert_eq!(fixture.just_save().0, 0);
+            let folder = old.split('/').take(2).collect::<Vec<_>>().join("/");
+            if old.starts_with("workspaces/") {
+                std::fs::remove_dir_all(fixture.root.join(folder)).unwrap();
+                std::fs::remove_file(fixture.root.join("aside/note.md")).unwrap();
+            } else {
+                std::fs::remove_file(fixture.root.join(old)).unwrap();
+            }
+            std::fs::remove_file(fixture.root.join("gone.md")).unwrap();
+            let text = if kept {
+                format!("{note}{more}")
+            } else {
+                more.clone()
+            };
+            write(&fixture, new, &text);
+
+            let (code, said) = fixture.just_save();
+
+            assert_eq!(code, 0, "{old}: {said}");
+            assert_eq!(ask(&fixture.root, &["show", &format!("HEAD:{old}")]), note);
+            assert_eq!(ask(&fixture.root, &["ls-files", "gone.md"]), "", "{said}");
+            assert_eq!(standing(&fixture.root).held[0].was.as_deref(), Some(old));
+        }
+    }
+
+    /// Two removed files of its name: nothing says which it was, so neither is kept.
+    #[test]
+    fn a_file_name_two_removed_files_had_says_nothing_of_where_a_held_one_was() {
+        let fixture = committing();
+        write(&fixture, "a/note.md", "the first of the two notes\n");
+        write(&fixture, "b/note.md", "the second of the two notes\n");
+        assert_eq!(fixture.just_save().0, 0);
+        for old in ["a/note.md", "b/note.md"] {
+            std::fs::remove_file(fixture.root.join(old)).unwrap();
+        }
+        write(&fixture, "c/note.md", SECRET);
+
+        assert_eq!(standing(&fixture.root).held[0].was, None);
+    }
+
+    /// The same for a file that gains a value between the look and its staging.
+    #[test]
+    fn a_moved_file_held_once_it_was_staged_keeps_its_old_name_committed() {
+        let fixture = committing();
+        let body = "a line of ordinary words\n".repeat(20);
+        write(&fixture, "old.md", &body);
+        assert_eq!(fixture.just_save().0, 0);
+        std::fs::rename(fixture.root.join("old.md"), fixture.root.join("new.md")).unwrap();
+        write(&fixture, "other.md", "more\n");
+        let held = format!("{body}password: hunter2is\n");
+
+        let (code, said) = doing_at(
+            &BEFORE_THE_ADD,
+            move |root| std::fs::write(root.join("new.md"), &held).unwrap(),
+            || fixture.just_save(),
+        );
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:old.md"]), body, "{said}");
+        assert_eq!(ask(&fixture.root, &["show", "HEAD:other.md"]), "more\n");
+        assert_eq!(ask(&fixture.root, &["ls-files", "new.md"]), "", "{said}");
+        assert!(said.contains("old name, old.md"), "{said}");
+        assert_eq!(
+            standing(&fixture.root).held[0].was.as_deref(),
+            Some("old.md")
+        );
+    }
+
+    /// Where a moved file came from is remembered: a second look opens no file.
+    #[test]
+    fn a_second_look_at_a_moved_and_held_file_opens_no_file() {
+        let fixture = committing();
+        let body = "a line of ordinary words\n".repeat(20);
+        write(&fixture, "old.md", &body);
+        assert_eq!(fixture.just_save().0, 0);
+        std::fs::remove_file(fixture.root.join("old.md")).unwrap();
+        write(&fixture, "new.md", &format!("{body}password: hunter2is\n"));
+        let file = fixture.root.join("new.md");
+        std::fs::File::options()
+            .write(true)
+            .open(&file)
+            .unwrap()
+            .set_modified(SystemTime::now() - Duration::from_secs(60))
+            .unwrap();
+        let opened = || {
+            READS
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|one| **one == file)
+                .count()
+        };
+
+        assert_eq!(
+            standing(&fixture.root).held[0].was.as_deref(),
+            Some("old.md")
+        );
+        let first = opened();
+        assert!(first > 0, "the premise: the first look reads it");
+        assert_eq!(
+            standing(&fixture.root).held[0].was.as_deref(),
+            Some("old.md")
+        );
+        assert_eq!(opened(), first, "the second look opened it again");
+    }
+
     /// A held file made in the second git's untracked cache was written, in a folder nothing
     /// touches after, is still named once the save has written the index in a later second.
     #[test]

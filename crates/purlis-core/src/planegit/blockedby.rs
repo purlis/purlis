@@ -14,7 +14,7 @@
 //! names.
 
 use std::cell::OnceCell;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use crate::secretshape::{Certainty, Sighting};
@@ -192,7 +192,7 @@ pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
                 && !files.iter().any(|one| one.path == **path)
         })
         .collect();
-    name_before(root, &mut files, gone);
+    super::movedfrom::name_before(root, &mut files, &gone);
     let mut out = Holding {
         waiting: files.iter().filter_map(|one| one.was.clone()).collect(),
         ..Holding::default()
@@ -275,63 +275,6 @@ impl<'r> Judge<'r> {
             .get_or_init(|| crate::diffscan::allowlist_at_head(self.root));
         super::not_allowed(allowlist, path, found)
     }
-}
-
-/// The most removed files looked at for a held one's old name.
-const OLD_NAMES_ASKED: usize = 64;
-
-/// Names, in each of `files`, the one of `gone` it was before: a removed
-/// file of the same text, by git's own measure of a rename (half of the longer one), one of its
-/// own file name asked first. Where a text cannot be read, the file name alone decides. A file
-/// `HEAD` has under its name already was moved there only where it is no longer like that one.
-fn name_before(root: &Path, files: &mut [HeldFile], mut gone: Vec<&String>) {
-    let base = |path: &str| path.rsplit('/').next().unwrap_or_default().to_owned();
-    for one in files {
-        if gone.is_empty() {
-            return;
-        }
-        if one.reason == HeldFor::Allowlist {
-            continue;
-        }
-        let name = base(&one.path);
-        gone.sort_by_key(|old| base(old) != name);
-        let file = root.join(&one.path);
-        let now = std::fs::symlink_metadata(&file)
-            .is_ok_and(|meta| meta.is_file())
-            .then(|| std::fs::read(&file).ok())
-            .flatten();
-        if let Some(own) = super::at_head(root, &one.path)
-            && now.as_ref().is_none_or(|now| alike(now, &own))
-        {
-            continue;
-        }
-        let was = gone.iter().take(OLD_NAMES_ASKED).position(|old| {
-            match (&now, super::at_head(root, old)) {
-                (Some(now), Some(then)) => alike(now, &then),
-                (None, Some(_)) => base(old) == name,
-                (_, None) => false,
-            }
-        });
-        if let Some(at) = was {
-            one.was = Some(gone.remove(at).clone());
-        }
-    }
-}
-
-/// Whether at least half of the longer of two texts is lines the other has too.
-fn alike(one: &[u8], other: &[u8]) -> bool {
-    let mut lines: HashMap<&[u8], usize> = HashMap::new();
-    for line in one.split_inclusive(|byte| *byte == b'\n') {
-        *lines.entry(line).or_default() += 1;
-    }
-    let mut common = 0;
-    for line in other.split_inclusive(|byte| *byte == b'\n') {
-        if let Some(left) = lines.get_mut(line).filter(|left| **left > 0) {
-            *left -= 1;
-            common += line.len();
-        }
-    }
-    common > 0 && common * 2 >= one.len().max(other.len())
 }
 
 /// The folder of the memory store `path` is the index of, with its `/`: `None` for another file.
