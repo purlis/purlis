@@ -899,7 +899,7 @@ use crate::view::{Limits, Views};
 /// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
 /// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
 /// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.132 passes over it, and its phone
-/// is told to open the chat on the computer, as before.
+/// is told to open the chat on the computer, as before. 131 is held for #10618.
 pub const VERSION: Version = Version {
     major: 1,
     minor: 132,
