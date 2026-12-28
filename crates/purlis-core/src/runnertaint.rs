@@ -18,21 +18,28 @@
 //! whether or not this machine keeps the host now (#10267).
 //!
 //! **A start whose answer was lost is kept apart, in `"lost"`, until its runner says what it
-//! did** (#10845): it counts as a mark all the while, and only [`withdraw_lost_start`], on the
-//! runner's own word that nothing started or that the chat started in a sandbox that holds its
-//! files, takes it away. [`confirm_lost_start`] makes it a mark like any other. `"why"` keeps
-//! which chat set a mark, when and why, and is only ever read to say so.
+//! did** (#10845): it counts as a mark all the while, of the one runner it was sent to where that
+//! is known. Only [`withdraw_lost_start`] takes it away, on the word of the very host that was
+//! asked before the start that nothing started, or that the chat started in a sandbox that holds
+//! its files, and only within [`WITHDRAWN_WITHIN`]. [`confirm_lost_start`] makes it a mark like any
+//! other, as does that time passing, and one no host could speak for is a mark from the first.
+//! `"why"` keeps which chat set a mark, when and why, and is only ever read to say so.
 //!
 //! **It fails closed**: a file that cannot be read safely, or is not as this module writes it,
 //! counts every runner as one a chat ran on without the sandbox.
 
 use std::path::Path;
+use std::time::Duration;
 
 use crate::dockerpool::ContainerId;
 use crate::runners::now;
 
 /// The file, in the machine store's folder.
 pub const FILE: &str = "runners-unsandboxed.json";
+
+/// **How long after it was sent a lost start's mark may still be withdrawn** (#10845, ADR 0089 as
+/// amended 2026-12-29). Past it the mark is one like any other, whatever is said of the start then.
+pub const WITHDRAWN_WITHIN: Duration = Duration::from_secs(10 * 60);
 
 /// **Why a runner is marked** (#10845).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -42,7 +49,8 @@ pub enum Cause {
     Ran,
     /// Its host did not say how a chat there runs.
     NotSaid,
-    /// The answer to the chat's start was lost, and its runner could not say what the start did.
+    /// The answer to the chat's start was lost, and its runner did not say in time what the start
+    /// did, or could not.
     StartLost,
 }
 
@@ -105,20 +113,41 @@ pub struct LostStart {
     pub chat: u32,
     /// When it was sent, in seconds since 1970.
     pub at: u64,
-    /// The runner's host as it named itself before the start was sent, where it did: only that
-    /// very host can say that nothing started.
+    /// The runner's host that was asked before the start was sent, as [`instance_of`] keeps its
+    /// name: only that very host can say what takes the mark away. None where no host can: it gave
+    /// no name, the start named no run, or the start was sent without the sandbox.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub host: Option<String>,
+    pub instance: Option<String>,
+    /// The runner it was sent to, where that is known: no other of its pool is marked for it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runner: Option<SentTo>,
+}
+
+/// **The runner a start was sent to**, as it is marked here ([`runner_reached`]).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct SentTo {
+    id: String,
+    /// It is a native SSH host.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    native: bool,
+}
+
+/// What a host's name for itself is kept as here: its SHA-256, in hex, never the name. None of an
+/// empty one, which names no host.
+pub fn instance_of(host: &str) -> Option<String> {
+    (!host.is_empty()).then(|| sha256_of(host))
 }
 
 impl LostStart {
-    /// The start of `run`, of chat `chat` of `project` at `root`, sent now to the host `host`.
+    /// The start of `run`, of chat `chat` of `project` at `root`, sent now to `runner`, whose host
+    /// is the `instance` that was asked before it.
     pub fn now(
         run: String,
         project: String,
         root: &Path,
         chat: u32,
-        host: Option<String>,
+        runner: Option<SentTo>,
+        instance: Option<String>,
     ) -> LostStart {
         LostStart {
             run,
@@ -126,13 +155,16 @@ impl LostStart {
             root: root.to_string_lossy().into_owned(),
             chat,
             at: now(),
-            host,
+            instance,
+            runner,
         }
     }
 
-    /// How long ago it was sent, in seconds: none for one a clock set back says is to come.
-    pub fn age_secs(&self) -> u64 {
-        now().saturating_sub(self.at)
+    /// **Whether nothing said of it can take its mark away**: no host can speak for it, or it was
+    /// sent longer than [`WITHDRAWN_WITHIN`] ago. One a clock set back says is to come counts by
+    /// how far off it is.
+    pub fn is_settled(&self) -> bool {
+        false
     }
 }
 
@@ -167,12 +199,13 @@ impl Standing {
             Standing::Checking(lost) => {
                 return format!(
                     "the start of chat {} of {}{} was not answered, and purlis is checking what \
-                     it did. This ends by itself once the runner shows that nothing started, or \
-                     that the chat started in the sandbox. If it lasts, open that project, so \
-                     purlis can ask the runner.",
+                     it did. If the runner does not show within {} minutes that nothing started, \
+                     or that the chat started in the sandbox, it counts as run without it. \
+                     purlis can ask the runner only while that project is open.",
                     lost.chat,
                     lost.root,
-                    on_the(lost.at)
+                    on_the(lost.at),
+                    WITHDRAWN_WITHIN.as_secs() / 60
                 );
             }
             Standing::NotReadable => {
@@ -202,7 +235,7 @@ impl Standing {
             ),
             Cause::StartLost => format!(
                 "{chat} may have run there without the sandbox: its start was not answered{at}, \
-                 and the runner could not say what it did. {ANEW}"
+                 and the runner could not say what it did in time. {ANEW}"
             ),
         }
     }
@@ -284,6 +317,18 @@ struct Lost {
 }
 
 impl Lost {
+    /// Counts it against the runner kept as `id`, once.
+    fn may_have_run_on(&mut self, id: String, native: bool) {
+        if self.holds(&id) {
+            return;
+        }
+        if native {
+            self.hosts.push(id);
+        } else {
+            self.containers.push(id);
+        }
+    }
+
     fn holds(&self, id: &str) -> bool {
         self.containers
             .iter()
@@ -329,6 +374,28 @@ impl Marks {
             runner: id.to_owned(),
             marked: marked.clone(),
         }));
+    }
+
+    /// Makes each lost start that is `settled` a mark like any other, for `cause`.
+    fn confirm_lost(&mut self, settled: impl Fn(&LostStart) -> bool, cause: Cause) {
+        let (settled, left): (Vec<Lost>, Vec<Lost>) = std::mem::take(&mut self.lost)
+            .into_iter()
+            .partition(|lost| settled(&lost.start));
+        self.lost = left;
+        for lost in settled {
+            let marked = Marked {
+                cause,
+                chat: Some(lost.start.chat),
+                at: Some(lost.start.at),
+                root: Some(lost.start.root),
+            };
+            for id in &lost.containers {
+                self.confirm(id, false, Some(&marked));
+            }
+            for id in &lost.hosts {
+                self.confirm(id, true, Some(&marked));
+            }
+        }
     }
 
     /// Lets go of each mark of a runner that is not in `still` nor `just_marked`, but a native host's.
@@ -443,13 +510,27 @@ pub fn mark_pool(config_root: &Path, pool: &str, marked: &Marked) -> Result<(), 
     })
 }
 
-/// **Keeps that `start`'s answer was lost on pool `pool`** (#10845): every runner kept for the
-/// pool counts as marked, as [`mark_pool`] marks them, until the start is withdrawn or
-/// confirmed. Refused as a mark is. A pool marked for good already is left as it is.
+/// **Keeps that `start`'s answer was lost on pool `pool`** (#10845): the runner it was sent to
+/// counts as marked until the start is withdrawn or confirmed, or for good from now on where no
+/// host can speak for it ([`LostStart::is_settled`]). No other runner of the pool is marked for it,
+/// and none at all where that one is kept no more. Where it is not known which one it was, every
+/// runner kept for the pool counts, as [`mark_pool`] marks them. Refused as a mark is.
 pub fn mark_lost_start(config_root: &Path, pool: &str, start: &LostStart) -> Result<(), String> {
     change(config_root, None, |marks, still| {
-        let of_pool = runners_of(still, pool)?;
-        if of_pool.iter().all(|runner| marks.confirmed(&runner.id)) {
+        let any: Option<SentTo> = None;
+        let mut sent_to: Vec<SentTo> = match &any {
+            // A machine stays the same one, kept here now or not.
+            Some(one) if one.native || still.iter().any(|kept| kept.id == one.id) => {
+                vec![one.clone()]
+            }
+            Some(_) => Vec::new(),
+            None => runners_of(still, pool)?
+                .into_iter()
+                .map(KeptRunner::sent_to)
+                .collect(),
+        };
+        sent_to.retain(|runner| !marks.confirmed(&runner.id));
+        if sent_to.is_empty() {
             return Ok(());
         }
         // One run lost twice is asked of once, on every runner of either.
@@ -462,25 +543,18 @@ pub fn mark_lost_start(config_root: &Path, pool: &str, start: &LostStart) -> Res
                 hosts: Vec::new(),
             });
         }
-        let lost = &mut marks.lost[at];
-        for runner in of_pool {
-            if lost.holds(&runner.id) {
-                continue;
-            }
-            let list = if runner.native {
-                &mut lost.hosts
-            } else {
-                &mut lost.containers
-            };
-            list.push(runner.id.clone());
+        for runner in sent_to {
+            marks.lost[at].may_have_run_on(runner.id, runner.native);
         }
+        marks.confirm_lost(LostStart::is_settled, Cause::StartLost);
         Ok(())
     })
 }
 
-/// **The runner showed that the lost start of `run` started nothing, or started it in a sandbox
-/// that holds its files** (#10845): its mark goes, and no other's with it. Nothing where no such
-/// start is kept.
+/// **The host that was asked before the lost start of `run` showed that it started nothing, or
+/// started in a sandbox that holds its files** (#10845): its mark goes, and no other's with it.
+/// Nothing where no such start is kept, and one that is settled ([`LostStart::is_settled`]) stays
+/// a mark: a change makes it one before anything else.
 pub fn withdraw_lost_start(config_root: &Path, run: &str) -> Result<(), String> {
     change(config_root, None, |marks, _| {
         marks.lost.retain(|lost| lost.start.run != run);
@@ -493,38 +567,24 @@ pub fn withdraw_lost_start(config_root: &Path, run: &str) -> Result<(), String> 
 /// start is kept.
 pub fn confirm_lost_start(config_root: &Path, run: &str, cause: Cause) -> Result<(), String> {
     change(config_root, None, |marks, _| {
-        let (settled, left): (Vec<Lost>, Vec<Lost>) = std::mem::take(&mut marks.lost)
-            .into_iter()
-            .partition(|lost| lost.start.run == run);
-        marks.lost = left;
-        for lost in settled {
-            let marked = Marked {
-                cause,
-                chat: Some(lost.start.chat),
-                at: Some(lost.start.at),
-                root: Some(lost.start.root),
-            };
-            for id in &lost.containers {
-                marks.confirm(id, false, Some(&marked));
-            }
-            for id in &lost.hosts {
-                marks.confirm(id, true, Some(&marked));
-            }
-        }
+        marks.confirm_lost(|start| start.run == run, cause);
         Ok(())
     })
 }
 
+fn sha256_of(text: &str) -> String {
+    use sha2::Digest as _;
+    crate::runnerlink::hex_of(&sha2::Sha256::digest(text.as_bytes()))
+}
+
 /// What a cluster runner is kept as here: the SHA-256 of its claim's uid, in hex (#4071).
 fn cluster_runner_id(claim_uid: &str) -> String {
-    use sha2::Digest as _;
-    crate::runnerlink::hex_of(&sha2::Sha256::digest(claim_uid.as_bytes()))
+    sha256_of(claim_uid)
 }
 
 /// What a native SSH host is kept as here: the SHA-256 of its device id, in hex (#10266).
 fn native_host_id(device: &str) -> String {
-    use sha2::Digest as _;
-    crate::runnerlink::hex_of(&sha2::Sha256::digest(device.as_bytes()))
+    sha256_of(device)
 }
 
 /// A runner this machine keeps, as it is marked here.
@@ -533,6 +593,37 @@ struct KeptRunner {
     id: String,
     /// It is a native SSH host.
     native: bool,
+    /// What a link to it reports ([`crate::runners::Kept::reached`]).
+    reached: String,
+}
+
+impl KeptRunner {
+    fn sent_to(&self) -> SentTo {
+        SentTo {
+            id: self.id.clone(),
+            native: self.native,
+        }
+    }
+
+    /// Whether a link of its pool that reports `reached` reaches it. A native SSH host's older
+    /// version, which drains, reports a name of its own and is the same machine; a host from
+    /// before links reported their key reports none.
+    fn is_reached_as(&self, reached: &str) -> bool {
+        self.native
+            || self.reached == reached
+            || self.reached.split_once('@').map(|(name, _)| name) == Some(reached)
+    }
+}
+
+/// **The runner of pool `pool` that a link which reports `reached` reaches**, as this machine
+/// keeps its runners in `config_root` (#10845): none where it keeps none that is reached so, or
+/// they cannot be read.
+pub fn runner_reached(config_root: &Path, pool: &str, reached: &str) -> Option<SentTo> {
+    kept_runners(config_root)
+        .ok()?
+        .iter()
+        .find(|kept| kept.pool == pool && kept.is_reached_as(reached))
+        .map(KeptRunner::sent_to)
 }
 
 /// Every runner kept in `config_root`, of any kind, or why they cannot be read.
@@ -544,27 +635,26 @@ fn kept_runners(config_root: &Path) -> Result<Vec<KeptRunner>, String> {
     let mut cluster = crate::runners::cluster_runners(config_root).map_err(said)?;
     cluster.extend(crate::runners::fresh_runners(config_root).map_err(said)?);
     let native = crate::runners::host_runners(config_root).map_err(said)?;
-    let kept = |pool: &str, id: String, native: bool| KeptRunner {
+    let kept = |pool: &str, id: String, native: bool, reached: String| KeptRunner {
         pool: pool.to_owned(),
         id,
         native,
+        reached,
     };
     Ok(docker
         .iter()
         .map(|runner| {
             let id = runner.made.container.as_str().to_owned();
-            kept(runner.pool(), id, false)
+            kept(runner.pool(), id, false, runner.reached())
         })
-        .chain(
-            cluster
-                .iter()
-                .map(|one| kept(&one.name, cluster_runner_id(&one.claimed.uid), false)),
-        )
-        .chain(
-            native
-                .iter()
-                .map(|one| kept(&one.name, native_host_id(&one.pinned.device), true)),
-        )
+        .chain(cluster.iter().map(|one| {
+            let id = cluster_runner_id(&one.claimed.uid);
+            kept(&one.name, id, false, one.reached())
+        }))
+        .chain(native.iter().map(|one| {
+            let id = native_host_id(&one.pinned.device);
+            kept(&one.name, id, true, one.reached())
+        }))
         .collect())
 }
 
@@ -597,6 +687,8 @@ fn change(
             crate::machine::dir(config_root).join(FILE).display()
         ));
     };
+    // Before anything said of them is taken in.
+    marks.confirm_lost(LostStart::is_settled, Cause::StartLost);
     changes(&mut marks, &still)?;
     marks.let_go_of_all_but(&still, just_marked);
     // Each list but the first is there only while it holds something.
@@ -615,8 +707,8 @@ fn change(
         .map_err(|why| format!("purlis could not keep that a chat ran without the sandbox: {why}"))
 }
 
-/// **The lost starts pool `pool`'s runners may have run, not known of yet** (#10845). None where
-/// either record cannot be read, which says nothing of whether there are any.
+/// **The lost starts pool `pool`'s runners may have run, not known of yet** (#10845), and any that
+/// the time that passed has settled since, until that is written down. None where either record cannot be read, which says nothing of whether there are any.
 pub fn lost_starts(config_root: &Path, pool: &str) -> Option<Vec<LostStart>> {
     let kept = kept_runners(config_root).ok()?;
     let marks = read(config_root)?;
@@ -637,11 +729,13 @@ pub fn runners_kept(config_root: &Path, pool: &str) -> Option<usize> {
 
 /// **Why pool `pool`'s runners are not trusted** (#10845), as this machine keeps its runners in
 /// `config_root`, or `None` where they are: a mark kept for good before a start not known of
-/// yet, on any runner the pool keeps, the ones still draining after an update too.
+/// yet, on any runner the pool keeps, the ones still draining after an update too. A lost start is
+/// a mark once it is settled ([`LostStart::is_settled`]), whether or not that is written down yet.
 pub fn standing(config_root: &Path, pool: &str) -> Option<Standing> {
-    let (Ok(kept), Some(marks)) = (kept_runners(config_root), read(config_root)) else {
+    let (Ok(kept), Some(mut marks)) = (kept_runners(config_root), read(config_root)) else {
         return Some(Standing::NotReadable);
     };
+    marks.confirm_lost(LostStart::is_settled, Cause::StartLost);
     let of_pool: Vec<&KeptRunner> = kept.iter().filter(|kept| kept.pool == pool).collect();
     if of_pool.iter().any(|kept| marks.confirmed(&kept.id)) {
         let why = marks

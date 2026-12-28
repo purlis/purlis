@@ -10,8 +10,7 @@ fn window(name: &str) -> OpenedBy {
 }
 
 fn asked(starts: &mut StartsSeen, run: &str, by: &OpenedBy) -> StartCameTo {
-    let host = starts.host().to_owned();
-    starts.came_to(run, PROJECT, by, Some(&host), None)
+    starts.came_to(run, PROJECT, by, None)
 }
 
 #[test]
@@ -78,4 +77,13 @@ fn past_the_most_kept_a_start_it_does_not_know_is_not_known() {
     assert_eq!(asked(&mut starts, "0", &ours), StartCameTo::NotKnown {});
     assert_eq!(asked(&mut starts, "never", &ours), StartCameTo::NotKnown {});
     assert_ne!(asked(&mut starts, "1", &ours), StartCameTo::NotKnown {});
+}
+
+/// Each host is another one, and what a log prints of one never holds its name.
+#[test]
+fn a_host_is_named_anew_each_time_and_no_log_prints_its_name() {
+    let (one, another) = (StartsSeen::default(), StartsSeen::default());
+    assert_eq!(one.host().len(), 64);
+    assert_ne!(one.host(), another.host());
+    assert!(!format!("{one:?}").contains(one.host()));
 }

@@ -301,6 +301,15 @@ fn every_command() -> Vec<Command> {
             project: "01J9PRJCT00000000000000000".into(),
             facts: serde_json::json!({}),
         },
+        // Which projects the host is the home of: a device with full rights alone (1.131).
+        Command::OpenAtHome {
+            path: "/home/dev/ledger".into(),
+            approving: None,
+        },
+        Command::LeaveHome {
+            path: "/home/dev/ledger".into(),
+        },
+        Command::HomeProjects,
         // A browser driven for a chat: the window's alone (1.11).
         Command::Browse {
             program: CHAT.into(),
@@ -313,12 +322,11 @@ fn every_command() -> Vec<Command> {
         Command::ProgramsOf {
             project: "01J9PRJCT00000000000000000".into(),
         },
-        // And what a start it had no answer to came to (1.134, #10845).
+        // And what a start it had no answer to came to (1.132, #10845).
         Command::WhichHost,
         Command::StartCameTo {
             project: "01J9PRJCT00000000000000000".into(),
             run: "01J9ZQ3V7K8M2N4P6R8T0V2X5A".into(),
-            host: None,
         },
         Command::Quit,
         // A host of another build making way (1.128, #10478): the window's alone, as a quit is.
@@ -727,6 +735,9 @@ fn granted(scope: Scope) -> &'static [&'static str] {
             "board_moved",
             "board",
             "tell_home",
+            "open_at_home",
+            "leave_home",
+            "home_projects",
             "browse",
             "programs_of",
             "which_host",

@@ -895,20 +895,19 @@ use crate::view::{Limits, Views};
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
 ///
-/// 1.134 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
+/// 1.131 has a session host be the home of a project (#10618, ADR 0134): it opens it with no
+/// window, and again each time the host starts ([`Command::OpenAtHome`], [`HOMES`]). A project
+/// nobody approved on that machine stays closed and is asked about ([`HomeStands::Asks`]).
+///
+/// 1.132 has a host say what a start it was sent came to (#10845), by the run it was to begin, past
 /// its program's end and close ([`Command::StartCameTo`], [`SAYS_WHAT_STARTED`]): what a window
-/// asks where the start's answer was lost. Only the host the start was sent to can say that nothing
-/// started, so a host names itself, anew each time it starts ([`Command::WhichHost`]). A host
-/// before 1.134 refuses both `unknown_command`, and a window has only `programs_of` to go by.
+/// asks where the start's answer was lost. A host names itself anew each time it starts
+/// ([`Command::WhichHost`]) and in each such answer, so the window knows whether the host that
+/// answers is the one it asked before the start. A host before 1.132 refuses both
+/// `unknown_command`.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 134,
-};
-
-/// The version that first says what a start came to (#10845).
-pub const SAYS_WHAT_STARTED: Version = Version {
-    major: 1,
-    minor: 134,
+    minor: 132,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a
@@ -916,6 +915,18 @@ pub const SAYS_WHAT_STARTED: Version = Version {
 pub const KNOWS_STAND_DOWN: Version = Version {
     major: 1,
     minor: 128,
+};
+
+/// The version that first says what a start came to (#10845).
+pub const SAYS_WHAT_STARTED: Version = Version {
+    major: 1,
+    minor: 132,
+};
+
+/// The version whose host may be the home of a project (#10618).
+pub const HOMES: Version = Version {
+    major: 1,
+    minor: 131,
 };
 
 /// The version whose host answers its chats' quick questions itself (#10617).
@@ -1854,6 +1865,23 @@ pub enum Command {
     },
     /// A held project's kept board, whole (1.10): answered [`Answer::Board`].
     Board { project: String },
+    /// **Open the project at `path` on the host's machine with this host as its home** (1.131,
+    /// #10618): held with no window, and opened again each time the host starts. Answered
+    /// [`Answer::AtHome`]. A project that must be approved first is not opened and stands
+    /// [`HomeStands::Asks`]: sent again with that ask's `digest` as `approving`, it is
+    /// approved as it was shown, and refused where it changed since. A device with full rights
+    /// alone ([`crate::grants::Power::Home`]).
+    OpenAtHome {
+        path: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        approving: Option<String>,
+    },
+    /// This host is the home of the project at `path` no more (1.131): it is not opened as the
+    /// host starts again. Its chats go on, and a window that holds it holds it still.
+    LeaveHome { path: String },
+    /// Each project this host is the home of, and how it stands (1.131): answered
+    /// [`Answer::HomeProjects`].
+    HomeProjects,
     /// Start a chat's confinement, its proxy and what runs beside it, from the window's plan
     /// (1.4): answered [`Answer::Confined`]. The window's alone ([`crate::grants::Power::Confine`]).
     /// A plan from a link other than this machine's window is refused [`NOT_ALLOWED`] unless it
@@ -1909,23 +1937,18 @@ pub enum Command {
     /// the window that link named (#4271). Each confinement it answers is named to the link that asked, which may act on it and hear it
     /// from then on (#2444).
     ProgramsOf { project: String },
-    /// **Which host this is** (1.134, #10845): the name it gave itself as it started, another one
-    /// each time, so a window can tell the host it sent a start to from one that took its place.
-    /// Answered [`Answer::ThisHost`]. The window's, as `programs_of` is
-    /// ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
+    /// **Which host this is** (1.132, #10845): the name it gave itself as it started, another one
+    /// each time and kept in its memory alone, so a window can tell the host it is about to send a
+    /// start to from one that took its place. Answered [`Answer::ThisHost`]. The window's, as
+    /// `programs_of` is ([`crate::grants::Power::ProgramsOf`]), and relayed as it is.
     WhichHost,
-    /// **What the start that was to begin `run` came to** (1.134, #10845), asked by the window that
-    /// sent it and had no answer. `host` is what the host the start was sent to had named itself
-    /// before ([`Command::WhichHost`]), where the window knows it: only that very host says that
-    /// nothing started, and it refuses that start if it comes after. Answered
-    /// [`Answer::StartCameTo`]. The window's, as `programs_of` is
+    /// **What the start that was to begin `run` came to** (1.132, #10845), asked by the window that
+    /// sent it and had no answer. The answer names the host that gives it, for the window to hold
+    /// against the one it asked [`Command::WhichHost`] before the start; the question does not say
+    /// which that was. A host that says nothing started refuses that start if it comes after.
+    /// Answered [`Answer::StartCameTo`]. The window's, as `programs_of` is
     /// ([`crate::grants::Power::ProgramsOf`]), and answered only of the window's own starts.
-    StartCameTo {
-        project: String,
-        run: String,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
-        host: Option<String>,
-    },
+    StartCameTo { project: String, run: String },
     /// **Who is open in a held project** (1.104, H1.1): each chat program the host runs there
     /// that no client has closed, ended or not, with its chat's own id where its start named it,
     /// its number and the folder it stands in. Answered [`Answer::OpenChats`]. Asked by the
@@ -3728,12 +3751,17 @@ pub enum Answer {
     /// What the home holds of its chats that the window should too, as the core says it:
     /// [`Command::TellHome`] (1.130). `null` where the host decides nothing.
     HomeHolds(serde_json::Value),
+    /// How the project stands at its home now: [`Command::OpenAtHome`] (1.131).
+    AtHome(AtHome),
+    /// The projects this host is the home of: [`Command::HomeProjects`] (1.131).
+    HomeProjects(Vec<AtHome>),
     /// The programs a held project still has: [`Command::ProgramsOf`] (1.13).
     Programs(Vec<HeldProgram>),
-    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.134).
+    /// The name this host gave itself as it started: [`Command::WhichHost`] (1.132).
     ThisHost { host: String },
-    /// What a start came to: [`Command::StartCameTo`] (1.134).
-    StartCameTo(StartCameTo),
+    /// What a start came to, and the name of the host that says so, as [`Command::WhichHost`]
+    /// answers it: [`Command::StartCameTo`] (1.132).
+    StartCameTo { host: String, came_to: StartCameTo },
     /// The chats open in a held project: [`Command::OpenChatsOf`] (1.104).
     OpenChats(Vec<OpenChat>),
     /// The machine's build slots, who holds them and who waits: [`Command::BuildSlots`]
@@ -3946,7 +3974,7 @@ pub struct OpenChat {
     pub ended: bool,
 }
 
-/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.134).
+/// **What a start came to**, as the host that was sent it says ([`Command::StartCameTo`], 1.132).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum StartCameTo {
@@ -3956,7 +3984,7 @@ pub enum StartCameTo {
     Ran { sandbox: RunSandbox },
     /// Nothing started, and nothing will: the host refuses that start if it comes now.
     Nothing {},
-    /// This host cannot say: it is not the one the start was sent to, or no longer knows.
+    /// This host cannot say: the start is not the asking window's, or it no longer knows.
     NotKnown {},
 }
 
@@ -4173,6 +4201,35 @@ pub struct Attached {
     /// the person scrolls past the top. Absent where the snapshot drew all of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub older: Option<u32>,
+}
+
+/// A project a session host is the home of, or was asked to be (1.131, #10618).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AtHome {
+    /// The id the host holds it by.
+    pub project: String,
+    /// Its folder on the host's machine, resolved.
+    pub path: String,
+    pub stands: HomeStands,
+}
+
+/// How a project stands at its home (1.131).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum HomeStands {
+    /// Open.
+    Open,
+    /// Not opened: the person approves it first, having read what it contributes.
+    Asks {
+        /// What names exactly this contribution, for [`Command::OpenAtHome`]'s `approving`.
+        digest: String,
+        /// Whether it was never approved here, rather than having changed since it was.
+        first: bool,
+        /// What opening it would put in force, as the core says it.
+        contributes: serde_json::Value,
+    },
+    /// Not open, and why.
+    Closed { why: String },
 }
 
 /// Why the host refused a command: a code a program reads, and a sentence a person reads.
@@ -4731,6 +4788,9 @@ wire_words!(Command {
     ReplyHeard => "reply_heard",
     BoardMoved => "board_moved",
     TellHome => "tell_home",
+    OpenAtHome => "open_at_home",
+    LeaveHome => "leave_home",
+    HomeProjects => "home_projects",
     Board => "board",
     Confine => "confine",
     LetGoOfConfinement => "let_go_of_confinement",
@@ -4844,6 +4904,9 @@ impl Command {
             Command::ReplyHeard { .. } => Power::Heard,
             Command::BoardMoved { .. } | Command::Board { .. } | Command::TellHome { .. } => {
                 Power::Board
+            }
+            Command::OpenAtHome { .. } | Command::LeaveHome { .. } | Command::HomeProjects => {
+                Power::Home
             }
             Command::Confine(_)
             | Command::LetGoOfConfinement { .. }
@@ -4971,6 +5034,8 @@ wire_words!(Answer {
     Dealt => "dealt",
     Board => "board",
     HomeHolds => "home_holds",
+    AtHome => "at_home",
+    HomeProjects => "home_projects",
     Programs => "programs",
     ThisHost => "this_host",
     StartCameTo => "start_came_to",
@@ -5483,6 +5548,10 @@ impl Lane {
             | Command::StartCameTo { .. }
             // As is the machine's build slots (#9561).
             | Command::BuildSlots
+            // Each reads the project's folder, and the host's list keeps their order (1.131).
+            | Command::OpenAtHome { .. }
+            | Command::LeaveHome { .. }
+            | Command::HomeProjects
             // Never behind the answer it ends the wait of (1.115), nor the message (1.117).
             | Command::AnswerCarried { .. }
             | Command::MessageDelivered { .. }

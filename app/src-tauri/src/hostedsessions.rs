@@ -7745,18 +7745,27 @@ impl HostedSessions {
         // says what the start did (#10845). A host that refused it with a code that says so
         // ([`NOTHING_STARTED`]) started nothing.
         // The start as it is asked of, where it is of a kind that taints a pool's runner: one that
-        // names no run cannot be.
-        let lost = start
-            .run
-            .clone()
-            .filter(|_| {
-                self.connection.pool().is_some() && purlis_core::runnertaint::taints(kind, None)
-            })
-            .map(|run| {
-                let project = start.project.clone();
-                let host = link.its_host();
-                purlis_core::runnertaint::LostStart::now(run, project, &self.root, id, host)
-            });
+        // names no run cannot be, nor is one sent without the sandbox.
+        let without_sandbox = pooltrust::goes_without_the_sandbox(&start);
+        let lost =
+            if self.connection.pool().is_some() && purlis_core::runnertaint::taints(kind, None) {
+                let instance = if without_sandbox || start.run.is_none() {
+                    None
+                } else {
+                    // Not answered, the start is never sent, and marks nothing.
+                    link.its_instance()?
+                };
+                Some(purlis_core::runnertaint::LostStart::now(
+                    start.run.clone().unwrap_or_else(purlis_core::reopen::mint),
+                    start.project.clone(),
+                    &self.root,
+                    id,
+                    self.connection.runner_of(link),
+                    instance,
+                ))
+            } else {
+                None
+            };
         // Before the program exists, so its very first hook lands somewhere, and with nothing
         // asked of the host between it and the start.
         announce(id);
@@ -7769,20 +7778,13 @@ impl HostedSessions {
             }
         };
         let may_have_run = {
-            use purlis_core::runnertaint::{Cause, taints};
             let (connection, root) = (Arc::clone(&self.connection), self.root.clone());
             let lost = lost.clone();
             move || {
-                if !taints(kind, None) {
+                let Some(lost) = &lost else {
                     return;
-                }
-                let kept = match &lost {
-                    Some(lost) => connection.lost_a_start(lost.clone()),
-                    None => connection.ran_unsandboxed(
-                        &Marked::now(Cause::StartLost, Some(id)).in_project(&root),
-                    ),
                 };
-                if let Err(kept) = kept {
+                if let Err(kept) = connection.lost_a_start(lost.clone()) {
                     tracing::warn!("purlis: {kept}");
                 }
                 connection.checks_lost_starts(&root);
@@ -7812,8 +7814,8 @@ impl HostedSessions {
                         {
                             tracing::warn!("purlis: {kept}");
                         }
-                        if let Some(lost) = &lost {
-                            connection.answered_late(lost, marks.map(|marked| marked.cause));
+                        if let (Some(lost), Some(marked)) = (&lost, &marks) {
+                            connection.ran_after_all(lost, marked.cause);
                         }
                         Some(program)
                     }
@@ -7822,9 +7824,6 @@ impl HostedSessions {
                             .refusal()
                             .is_some_and(|said| says_nothing_started(&said.code)) =>
                     {
-                        if let Some(lost) = &lost {
-                            connection.answered_late(lost, None);
-                        }
                         None
                     }
                     _ => {
@@ -7908,9 +7907,11 @@ impl HostedSessions {
                     asked_to_run.unmark();
                 }
                 // The runner was too busy to say in time: it is asked of from now on, whatever
-                // comes to `late` (#10845). One that cannot be is left to `late` alone, as a
-                // cancelled one is: its answer is still awaited.
-                if refused.code == WAITED_OUT && lost.is_some() {
+                // comes to `late` (#10845), and one sent without the sandbox marks it at once. One
+                // that cannot be asked of is left to `late` alone, as a cancelled one is: its
+                // answer is still awaited.
+                let asked_of = lost.as_ref().is_some_and(|lost| lost.instance.is_some());
+                if refused.code == WAITED_OUT && (asked_of || without_sandbox) {
                     may_have_run();
                 }
                 return Err(refused.why.into());

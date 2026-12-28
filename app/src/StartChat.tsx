@@ -30,6 +30,7 @@ import {
 import { useChatsHere } from "./chatState";
 import { profileCommand, profilePage } from "./settings/profileAddress";
 import { Button } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { Checkbox } from "./ui/choice/Checkbox";
 import { OptionCard, OptionCards } from "./ui/choice/Radio";
 import { Dialog } from "./ui/dialog/Dialog";
@@ -582,6 +583,8 @@ export function StartChat({
   // dialog's own flag answers from the press, before the window's busy comes back.
   const [answering, setAnswering] = useState(false);
   const askBusy = answering || secretAsk?.busy === true;
+  /** Which of an unreachable pool's two ways started the chat now starting. */
+  const [started, startedBy] = usePressed<"again" | "here">(starting);
   // As of the latest render, for a start called from a press made in an earlier one.
   const byKey =
     !approves && withoutSandbox === null && !unavailable && !starting && !savingLimit && !askBusy;
@@ -1054,15 +1057,25 @@ export function StartChat({
             {trouble && poolUnavailable !== undefined && (
               <div className="start-chat-offers">
                 <Button
-                  isDisabled={starting || savingLimit || unavailable || askBusy}
-                  onPress={() => start()}
+                  pending={started === "again"}
+                  unavailable={starting || savingLimit || askBusy}
+                  isDisabled={unavailable}
+                  onPress={() => {
+                    startedBy("again");
+                    start();
+                  }}
                 >
                   Try again
                 </Button>
                 {onPoolSetup && <Button onPress={() => onPoolSetup()}>Pool setup…</Button>}
                 <Button
-                  isDisabled={starting || savingLimit || unavailable || askBusy}
-                  onPress={() => start({ pool: null })}
+                  pending={started === "here"}
+                  unavailable={starting || savingLimit || askBusy}
+                  isDisabled={unavailable}
+                  onPress={() => {
+                    startedBy("here");
+                    start({ pool: null });
+                  }}
                 >
                   Run on this machine this once
                 </Button>
@@ -1074,16 +1087,9 @@ export function StartChat({
                 key={limitOffer.hits.map((hit) => `${hit.key}:${hit.needed}`).join()}
                 offer={limitOffer}
                 action="Save to the pool and start"
-                // Held in its own words while the start's Secret ask is answered (#5670 review).
-                working={
-                  savingLimit
-                    ? "Saving…"
-                    : starting
-                      ? "Starting…"
-                      : askBusy
-                        ? "Save to the pool and start"
-                        : undefined
-                }
+                working={savingLimit ? "Saving…" : starting ? "Starting…" : undefined}
+                // Off in its own words while the start's Secret ask is answered (#5670 review).
+                held={askBusy}
                 onApply={(values) => {
                   // Nothing is saved, and so nothing started, while the ask's answer is sent.
                   if (askBusy) return;
@@ -1122,10 +1128,11 @@ export function StartChat({
           {options.ignore_fix_id && onFix && (
             <div>
               <Button
-                isDisabled={fixing}
+                pending={fixing}
+                pendingSays="Adding the ignore line…"
                 onPress={() => options.ignore_fix_id && onFix(options.ignore_fix_id)}
               >
-                {fixing ? "Adding the ignore line…" : "Add the ignore line"}
+                Add the ignore line
               </Button>
             </div>
           )}

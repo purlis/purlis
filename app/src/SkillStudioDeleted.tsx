@@ -9,6 +9,7 @@ import { NewNameField, newNameProblem } from "./SkillNameTaken";
 import { BUSY } from "./SkillRead";
 import { Badge } from "./ui/badge/Badge";
 import { Button, ButtonRow } from "./ui/button/Button";
+import { usePressed } from "./ui/button/pressed";
 import { Disclosure } from "./ui/disclosure/Disclosure";
 import { List, ListRow, ListRowSection, type Selection } from "./ui/list/List";
 import { RowBelow, RowLabel, RowLead, RowTrail } from "./ui/list/Row";
@@ -249,7 +250,9 @@ export function DeletedPage({
   const taken = deleted.clash !== null;
   const [under, setUnder] = useState(() => deleted.clash?.offered ?? "");
   const wanted = under.trim();
-  const ready = !busy && (!taken || newNameProblem(deleted, under, []) === undefined);
+  /** Its own press at work, where the studio may be busy with another change. */
+  const [sent, send] = usePressed<"back">(busy);
+  const ready = !taken || newNameProblem(deleted, under, []) === undefined;
   const readIt = () => {
     setAsked(true);
     setRead(undefined);
@@ -276,9 +279,11 @@ export function DeletedPage({
             aria-label={
               taken ? `Bring back ${deleted.name} as ${wanted}` : `Bring back ${deleted.name}`
             }
+            pending={sent !== undefined}
+            unavailable={busy}
             isDisabled={!ready}
             onPress={() => {
-              if (!ready) return;
+              send("back");
               if (taken) onBringBack(deleted, wanted);
               else onBringBack(deleted);
             }}

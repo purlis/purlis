@@ -27,9 +27,8 @@ Docker, which stays the same runner, could not sign in again at all. **Decided i
    "purlis is checking what it did" from "chat 7 ran there without the sandbox". What it says is
    never what decides whether a runner is trusted. *D-10845-4.*
 
-A runner whose host is older lists only the programs it has. One it lists under this start's run
-says how it runs. One it does not list may have ended, so five minutes after the start was sent the
-mark holds.
+**Amended 2026-12-29:** [who may withdraw a mark, for how long, and which runner it is
+on](2026-12-29-what-withdraws-a-lost-starts-mark.md).
 
 *Rejected:* letting a mark be cleared by hand. Nobody can see what a chat outside the sandbox
 left on a machine. *Rejected:* taking a program missing from the host's list as never started, since

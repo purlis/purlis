@@ -606,9 +606,9 @@ function Row({
               <Button
                 key={action.id}
                 size="sm"
-                aria-disabled={actsOff !== undefined || undefined}
+                unavailable={actsOff !== undefined}
                 tooltip={actsOff}
-                onPress={actsOff === undefined ? () => onAct(row, action) : undefined}
+                onPress={() => onAct(row, action)}
                 className="row-action"
               >
                 {action.title}

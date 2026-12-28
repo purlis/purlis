@@ -1,7 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! A window whose start's answer was lost asks the host what it came to (1.134, #10845), by the
+//! A window whose start's answer was lost asks the host what it came to (1.132, #10845), by the
 //! run it was to begin: whether it ran, and in which sandbox, past its end and its close; whether
 //! nothing started; or that this host cannot say. Spoken to over the session protocol on
 //! in-memory links, the programs stand-ins.
@@ -29,13 +29,24 @@ static HELD: std::sync::LazyLock<Credentials> =
 /// one for `waits`, which it holds until it is told to go on.
 struct InLandlock {
     waits: Mutex<mpsc::Receiver<()>>,
+    /// Told as a start for `waits` is held.
+    holds: tokio::sync::mpsc::UnboundedSender<()>,
+}
+
+/// A test's end of what [`InLandlock`] holds.
+struct Holding {
+    go_on: mpsc::Sender<()>,
+    held: tokio::sync::mpsc::UnboundedReceiver<()>,
 }
 
 impl Compose for InLandlock {
     fn compose(&self, starting: &ToCompose<'_>) -> Result<Spec, String> {
         match starting.start.profile.as_deref() {
             Some("refused") => return Err("there is no such profile".into()),
-            Some("waits") => self.waits.lock().unwrap().recv().unwrap(),
+            Some("waits") => {
+                self.holds.send(()).unwrap();
+                self.waits.lock().unwrap().recv().unwrap();
+            }
             _ => {}
         }
         Ok(Spec::new("/bin/echo", starting.size))
@@ -47,11 +58,13 @@ impl Compose for InLandlock {
 }
 
 /// A window on a host of its own that holds the project, and what lets a held start go on.
-async fn a_window() -> (Arc<Client>, mpsc::Sender<()>, tempfile::TempDir) {
+async fn a_window() -> (Arc<Client>, Holding, tempfile::TempDir) {
     let (go_on, waits) = mpsc::channel();
+    let (holds, held) = tokio::sync::mpsc::unbounded_channel();
     let hosting = Hosting::running_with(
         InLandlock {
             waits: Mutex::new(waits),
+            holds,
         },
         StandIns::default(),
     );
@@ -72,7 +85,7 @@ async fn a_window() -> (Arc<Client>, mpsc::Sender<()>, tempfile::TempDir) {
         .hold_project(PROJECT, project.path().to_str().unwrap())
         .await
         .expect("the project is held");
-    (Arc::new(client), go_on, project)
+    (Arc::new(client), Holding { go_on, held }, project)
 }
 
 fn a_start(run: &str, profile: Option<&str>) -> StartProgram {
@@ -90,28 +103,32 @@ async fn host_of(window: &Client) -> String {
     }
 }
 
-async fn came_to(window: &Client, run: &str, host: Option<&str>) -> StartCameTo {
+/// What the host `window` is on says of `run`, and the name it says it under.
+async fn said_by(window: &Client, run: &str) -> (String, StartCameTo) {
     let asked = Command::StartCameTo {
         project: PROJECT.into(),
         run: run.into(),
-        host: host.map(str::to_owned),
     };
     match window.call(asked).await {
-        Ok(Answer::StartCameTo(came_to)) => came_to,
+        Ok(Answer::StartCameTo { host, came_to }) => (host, came_to),
         other => panic!("{other:?}"),
     }
+}
+
+async fn came_to(window: &Client, run: &str) -> StartCameTo {
+    said_by(window, run).await.1
 }
 
 /// `programs_of` no longer lists it, and it ran all the same.
 #[tokio::test]
 async fn a_start_that_ran_is_said_with_its_sandbox_even_once_it_is_closed() {
-    let (window, _go_on, _project) = a_window().await;
+    let (window, _holding, _project) = a_window().await;
     let program = window.start_program(a_start("R1", None)).await.unwrap();
     window.close(&program).await.unwrap();
     assert!(window.programs_of(PROJECT).await.unwrap().is_empty());
 
     assert_eq!(
-        came_to(&window, "R1", None).await,
+        came_to(&window, "R1").await,
         StartCameTo::Ran {
             sandbox: RunSandbox::By("landlock".into())
         }
@@ -120,45 +137,33 @@ async fn a_start_that_ran_is_said_with_its_sandbox_even_once_it_is_closed() {
 
 #[tokio::test]
 async fn a_start_the_host_refused_started_nothing() {
-    let (window, _go_on, _project) = a_window().await;
+    let (window, _holding, _project) = a_window().await;
     window
         .start_program(a_start("R1", Some("refused")))
         .await
         .expect_err("it is refused");
-    assert_eq!(came_to(&window, "R1", None).await, StartCameTo::Nothing {});
+    assert_eq!(came_to(&window, "R1").await, StartCameTo::Nothing {});
 }
 
 #[tokio::test]
 async fn a_start_still_under_way_is_said_to_be() {
-    let (window, go_on, _project) = a_window().await;
+    let (window, mut holding, _project) = a_window().await;
     let starting = tokio::spawn({
         let window = Arc::clone(&window);
         async move { window.start_program(a_start("R1", Some("waits"))).await }
     });
-    let host = host_of(&window).await;
-    // The start may not have been taken up yet: asked with no host named, that is not known.
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    while came_to(&window, "R1", None).await != (StartCameTo::Starting {}) {
-        assert!(std::time::Instant::now() < deadline, "it never began");
-        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    }
-    assert_eq!(
-        came_to(&window, "R1", Some(&host)).await,
-        StartCameTo::Starting {}
-    );
-    go_on.send(()).unwrap();
+    // Asked before the start is taken up, the host would close it off.
+    holding.held.recv().await.unwrap();
+    assert_eq!(came_to(&window, "R1").await, StartCameTo::Starting {});
+    holding.go_on.send(()).unwrap();
     starting.await.unwrap().expect("it starts");
 }
 
 /// The answer would be worth nothing if the start could still come after it.
 #[tokio::test]
 async fn a_start_that_never_came_started_nothing_and_is_refused_if_it_comes_after() {
-    let (window, _go_on, _project) = a_window().await;
-    let host = host_of(&window).await;
-    assert_eq!(
-        came_to(&window, "R1", Some(&host)).await,
-        StartCameTo::Nothing {}
-    );
+    let (window, _holding, _project) = a_window().await;
+    assert_eq!(came_to(&window, "R1").await, StartCameTo::Nothing {});
     let refused = window
         .start_program(a_start("R1", None))
         .await
@@ -173,18 +178,13 @@ async fn a_start_that_never_came_started_nothing_and_is_refused_if_it_comes_afte
         .expect("another run starts");
 }
 
-/// The host before this one may have run it, so this one closes nothing off either.
+/// The window tells the host it asked before a start from one that took its place by that name.
 #[tokio::test]
-async fn a_start_sent_to_another_host_is_not_known() {
-    let (window, _go_on, _project) = a_window().await;
-    let (another, _other_go_on, _other_project) = a_window().await;
-    let before = host_of(&another).await;
-    assert_ne!(before, host_of(&window).await);
-    for host in [Some(before.as_str()), None] {
-        assert_eq!(came_to(&window, "R1", host).await, StartCameTo::NotKnown {});
-    }
-    window
-        .start_program(a_start("R1", None))
-        .await
-        .expect("nothing was closed off");
+async fn each_answer_names_the_host_that_gives_it() {
+    let (window, _holding, _project) = a_window().await;
+    let (another, _other_holding, _other_project) = a_window().await;
+    let host = host_of(&window).await;
+    assert_eq!(said_by(&window, "R1").await.0, host);
+    assert_eq!(host_of(&window).await, host, "the same while it runs");
+    assert_ne!(said_by(&another, "R1").await.0, host);
 }

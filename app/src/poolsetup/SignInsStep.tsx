@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   commands,
@@ -166,10 +167,13 @@ export function SignInsStep({
   const skip = (skipped: boolean) => {
     setSaid(undefined);
     setLines(false);
-    void commands.poolSetupSkip(pool, "signins", skipped).then((done) => {
-      if (done.status === "error") setSaid(done.error);
-      else changed();
-    });
+    return commands
+      .poolSetupSkip(pool, "signins", skipped)
+      .then((done) => {
+        if (done.status === "error") setSaid(done.error);
+        else changed();
+      })
+      .catch((why: unknown) => setSaid(whyOf(why)));
   };
   const told = said && (
     <p className="pool-setup-does" role="status">

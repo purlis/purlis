@@ -1,16 +1,16 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
-//! **What each start this host was sent came to** (1.134, #10845): kept by the run it was to
+//! **What each start this host was sent came to** (1.132, #10845): kept by the run it was to
 //! begin, past the program's end and its close, so a window whose start's answer was lost can ask
 //! whether it ran, and in which sandbox. `programs_of` cannot say it: a program closed since is
 //! in no list, and one not there yet may still come.
 //!
 //! **A start this host never saw is closed off as it says so**: once it has answered that nothing
-//! started, the same start, late on its way, is refused. It says so only to a window that names
-//! this very host as the one it sent the start to ([`StartsSeen::host`]), since the host before
-//! this one may have run it; and never once it has let go of any start, since that may be the one
-//! asked of. Every doubt is answered `not_known`.
+//! started, the same start, late on its way, is refused. It never says so once it has let go of any
+//! start, since that may be the one asked of. The host before this one may have run a start this
+//! one never saw, so every answer names this host ([`StartsSeen::host`]), and the window takes it
+//! only from the host it asked before the start.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -44,11 +44,41 @@ struct Seen {
     came_to: CameTo,
 }
 
+/// **This host's name for itself**, made up anew as it starts from the system's random source. It
+/// is held in this process's memory alone: never written to a file or a log, nor handed to a
+/// program the host starts. A window's link is told it, and nothing else is.
+struct ThisHost(String);
+
+impl ThisHost {
+    /// How many random bytes it is made of.
+    const BYTES: usize = 32;
+
+    /// A new one, or an empty one where the system gives no random bytes: no window takes a host
+    /// with none for the one it asked before.
+    fn anew() -> ThisHost {
+        let mut bytes = [0u8; ThisHost::BYTES];
+        let name = match getrandom::fill(&mut bytes) {
+            Ok(()) => bytes.iter().map(|byte| format!("{byte:02x}")).collect(),
+            Err(why) => {
+                tracing::warn!("purlis: this host could not name itself: {why}");
+                String::new()
+            }
+        };
+        ThisHost(name)
+    }
+}
+
+/// Never the name itself, which a log must not hold.
+impl std::fmt::Debug for ThisHost {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("ThisHost(..)")
+    }
+}
+
 /// Every start this host was sent, by its run, since the host started.
 #[derive(Debug)]
 pub(super) struct StartsSeen {
-    /// This host, named anew each time it starts.
-    host: String,
+    host: ThisHost,
     seen: HashMap<String, Seen>,
     /// The runs in `seen`, the oldest first.
     order: VecDeque<String>,
@@ -59,7 +89,7 @@ pub(super) struct StartsSeen {
 impl Default for StartsSeen {
     fn default() -> Self {
         StartsSeen {
-            host: ulid::Ulid::generate().to_string(),
+            host: ThisHost::anew(),
             seen: HashMap::new(),
             order: VecDeque::new(),
             let_go: false,
@@ -70,7 +100,7 @@ impl Default for StartsSeen {
 impl StartsSeen {
     /// This host's name for itself, another one each time it starts.
     pub(super) fn host(&self) -> &str {
-        &self.host
+        &self.host.0
     }
 
     fn keep(&mut self, run: &str, seen: Seen) {
@@ -131,8 +161,7 @@ impl StartsSeen {
         }
     }
 
-    /// **What the start of `run` in `project` came to**, for the window `asked_for`, which sent it
-    /// to the host that named itself `sent_to`. `held` is how a program of that run this host
+    /// **What the start of `run` in `project` came to**, for the window `asked_for`. `held` is how a program of that run this host
     /// holds is sandboxed, where it holds one for that window: one it took back from the host
     /// before it was never sent here.
     pub(super) fn came_to(
@@ -140,7 +169,6 @@ impl StartsSeen {
         run: &str,
         project: &str,
         asked_for: &OpenedBy,
-        sent_to: Option<&str>,
         held: Option<RunSandbox>,
     ) -> StartCameTo {
         // A link that named no window can be answered of no window's start.
@@ -163,7 +191,7 @@ impl StartsSeen {
                 if let Some(sandbox) = held {
                     return StartCameTo::Ran { sandbox };
                 }
-                if self.let_go || sent_to != Some(self.host.as_str()) {
+                if self.let_go {
                     return StartCameTo::NotKnown {};
                 }
                 self.closes_off(run, project, asked_for)

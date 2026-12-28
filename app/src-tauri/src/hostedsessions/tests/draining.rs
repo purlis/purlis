@@ -56,7 +56,7 @@ pub(super) fn keep_runners(config: &Path, followed: bool) {
 }
 
 /// `text` at `path`, as this machine keeps its runners: readable by this user alone.
-fn write_private(path: &Path, text: &str) {
+pub(super) fn write_private(path: &Path, text: &str) {
     use std::os::unix::fs::PermissionsExt as _;
     std::fs::write(path, text).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600)).unwrap();
@@ -4235,7 +4235,7 @@ fn a_short_tasks_start_says_so_only_while_it_runs() {
 }
 
 /// Pool `builds` under `config` waits `secs` for its runner's answer (spec #4275).
-fn answers_awaited_for(config: &Path, secs: u64) {
+pub(super) fn answers_awaited_for(config: &Path, secs: u64) {
     let path = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
     let mut kept: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
@@ -4244,7 +4244,7 @@ fn answers_awaited_for(config: &Path, secs: u64) {
 }
 
 /// The pool's least answer wait, which a test waits through for real.
-const LEAST_ANSWER_WAIT: u64 = 5;
+pub(super) const LEAST_ANSWER_WAIT: u64 = 5;
 
 /// `sessions`' start, on a thread of its own, given `at_most` before the test says it hung.
 fn started_within(

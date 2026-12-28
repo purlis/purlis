@@ -94,6 +94,7 @@ export function LeaveQuestion({
           : {
               children: "Save and leave",
               working: "Leaving…",
+              // eslint-disable-next-line purlis/button-at-work -- the view's check is still to run: what the save lacks
               isDisabled: blocked || checking,
               "aria-disabled": busy || undefined,
               "aria-busy": busy && pressed === "save",

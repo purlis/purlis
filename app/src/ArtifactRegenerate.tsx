@@ -109,7 +109,8 @@ export function ArtifactRegenerate({
       </span>
       <Button
         size="sm"
-        isDisabled={busy || about.refused !== null}
+        pending={busy}
+        isDisabled={about.refused !== null}
         onPress={press}
         data-testid="artifact-regenerate-button"
       >

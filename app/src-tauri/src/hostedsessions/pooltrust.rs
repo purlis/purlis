@@ -4,18 +4,24 @@
 //! **Which pools the window holds untrusted** (D-2050-27, as amended for #10845): one a chat ran on
 //! without the sandbox, for good, and one a chat's start was sent to whose answer was lost, until
 //! it is known what the start did. The pool is untrusted from the moment the answer is lost, and
-//! the runner's host is asked what the start came to until it says: only its word that nothing
-//! started, or that the chat started in a sandbox that holds its files, makes the pool trusted
-//! again. Its word that the chat ran without one, or that it cannot say, marks the pool for good.
+//! the runner's host is asked what the start came to until it says, for as long as a mark may be
+//! withdrawn ([`runnertaint::WITHDRAWN_WITHIN`]): only the word of the very host that was asked
+//! before the start, that nothing started or that the chat started in a sandbox that holds its
+//! files, makes the pool trusted again. Its word that the chat ran without one, or that it cannot
+//! say, any other host's in its place, and that time running out each mark the runner for good. So
+//! does losing a start that was sent without the sandbox, at once.
 
 use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
-use purlis_core::runnertaint::{self, Cause, LostStart, Marked};
-use purlis_session_protocol::session::{self, Answer, Command, ProgramKind};
+use purlis_core::runnertaint::{self, Cause, LostStart, Marked, SentTo};
+use purlis_session_protocol::session::{self, Answer, Command, ProgramKind, StartProgram};
 
-use super::{ANSWER_WITHIN, Connection, HostLink, lock, pool_named};
+use super::{
+    ANSWER_WITHIN, Connection, HostLink, NOT_IN_TIME, Unanswered, can_be_cancelled, lock,
+    pool_named,
+};
 
 /// How long the check waits before it asks again, the last of them from then on.
 const ASKED_AGAIN_AFTER: [Duration; 5] = [
@@ -25,14 +31,6 @@ const ASKED_AGAIN_AFTER: [Duration; 5] = [
     Duration::from_secs(10),
     Duration::from_secs(30),
 ];
-
-/// How long a runner's host is given to say which one it is before a start is sent to it: past it
-/// the start goes without, and the host cannot say of it that nothing started.
-const NAMES_ITSELF_WITHIN: Duration = Duration::from_secs(5);
-
-/// How long after it was sent a start may still come to be listed by a host before 1.134, which
-/// says only what it runs: longer than the three minutes a relay gives a start (#7187).
-const LISTED_WITHIN_SECS: u64 = 5 * 60;
 
 /// Why the window itself holds a pool untrusted, whatever could be written down.
 #[derive(Default)]
@@ -80,10 +78,11 @@ impl Connection {
         kept
     }
 
-    /// **The answer to `start` on this connection's pool's runner was lost** (#10845): the pool
-    /// is untrusted as [`Self::ran_unsandboxed`] leaves it, until [`Self::checks_lost_starts`] has
-    /// it from the runner what the start did. One that could not be kept is not asked of, and
-    /// leaves the pool untrusted.
+    /// **The answer to `start` on this connection's pool's runner was lost** (#10845): the runner
+    /// it was sent to is untrusted, and its pool with it, until [`Self::checks_lost_starts`] has it
+    /// from that runner what the start did, or for good where nothing can say it
+    /// ([`LostStart::is_settled`]). One that could not be kept is not asked of, and leaves the pool
+    /// untrusted.
     pub(super) fn lost_a_start(&self, start: LostStart) -> Result<(), String> {
         let Some((window, pool)) = self.window_and_pool() else {
             return Ok(());
@@ -159,21 +158,27 @@ impl Connection {
         Some(lost)
     }
 
-    /// The answer to `start` came after the window had given up on it: what it says is as good as
-    /// the check's. It is `marks` where the chat ran without the sandbox.
-    pub(super) fn answered_late(&self, start: &LostStart, marks: Option<Cause>) {
-        if let Err(why) = self.settles(start, marks) {
+    /// The answer to `start` came after the window had given up on it, and says that the chat ran
+    /// without the sandbox, by `cause`. One that says it did no harm settles nothing: it does not
+    /// say which host gives it, so that is left to the check.
+    pub(super) fn ran_after_all(&self, start: &LostStart, cause: Cause) {
+        if let Err(why) = self.settles(start, Some(cause)) {
             tracing::warn!("purlis: {why}");
         }
     }
 
-    /// `start` is known of: marked for good by `marks`, or, for none, as if it had been answered.
+    /// `start` is known of: marked for good by `marks`, or, for none, shown to have done no
+    /// harm.
     fn settles(&self, start: &LostStart, marks: Option<Cause>) -> Result<(), String> {
         let Some((window, pool)) = self.window_and_pool() else {
             return Ok(());
         };
+        // What is said past the time a mark may be withdrawn in changes nothing.
+        let marks = marks.or_else(|| start.is_settled().then_some(Cause::StartLost));
         let _settling = lock(&window.settling);
-        if let Some(config) = window.runners_config() {
+        let config = window.runners_config();
+        let kept = config.is_some();
+        if let Some(config) = config {
             match marks {
                 Some(cause) => runnertaint::confirm_lost_start(&config, &start.run, cause)?,
                 None => runnertaint::withdraw_lost_start(&config, &start.run)?,
@@ -182,7 +187,9 @@ impl Connection {
         let mut untrusted = lock(&window.untrusted);
         if let Some(held) = untrusted.get_mut(pool) {
             held.lost.retain(|one| one.run != start.run);
-            held.for_good |= marks.is_some();
+            // What is kept says which runner it is: the window holds the whole pool only where
+            // nothing is.
+            held.for_good |= marks.is_some() || !kept;
         }
         trusted_again(&mut untrusted, pool);
         Ok(())
@@ -241,7 +248,12 @@ impl Connection {
     fn asks_of_lost_starts(&self, root: &Path) {
         let links = self.links_of(root);
         for start in self.lost_starts_in(root).unwrap_or_default() {
-            let marks = match self.what_it_did(&links, &start) {
+            let said = if start.is_settled() {
+                Said::Marks(Cause::StartLost)
+            } else {
+                self.what_it_did(&links, &start)
+            };
+            let marks = match said {
                 Said::NotYet | Said::NotKnown => continue,
                 Said::Harmless => None,
                 Said::Marks(cause) => Some(cause),
@@ -261,28 +273,46 @@ impl Connection {
         }
     }
 
-    /// What the hosts `links` reach say `start` did: the first that knows, or, where none of them
-    /// ever will, as [`Self::cannot_say`] has it.
+    /// What the hosts `links` reach say `start` did, asked of the runner it was sent to alone where
+    /// that is known: the first that knows, or, where none of them ever will, as
+    /// [`Self::cannot_say`] has it.
     fn what_it_did(&self, links: &[Arc<HostLink>], start: &LostStart) -> Said {
-        let mut asked_again = links.is_empty();
+        let (mut asked, mut asked_again) = (false, false);
         for link in links {
+            if start.runner.is_some() && self.runner_of(link) != start.runner {
+                continue;
+            }
             match said_of(link, start) {
                 Said::NotYet => asked_again = true,
                 Said::NotKnown => {}
                 known => return known,
             }
+            asked = true;
         }
-        if asked_again {
+        if asked_again || !asked {
             Said::NotYet
         } else {
-            self.cannot_say()
+            self.cannot_say(start)
         }
     }
 
-    /// No host asked can say. Where the pool keeps another runner, which drains after an
-    /// update, that one may be the one that was sent the start: it is asked of on, until one of
-    /// them is left.
-    fn cannot_say(&self) -> Said {
+    /// **The runner `link` reaches**, as this machine keeps it: none where its host did not name
+    /// it, or this machine keeps no such runner.
+    pub(super) fn runner_of(&self, link: &HostLink) -> Option<SentTo> {
+        runnertaint::runner_reached(
+            &self.runners_config()?,
+            self.pool()?,
+            link.reached.as_deref()?,
+        )
+    }
+
+    /// No host asked can say. Where it is not known which runner was sent the start and the pool
+    /// keeps another, which drains after an update, that one may be the one: it is asked of on,
+    /// until one of them is left or a mark may no longer be withdrawn.
+    fn cannot_say(&self, start: &LostStart) -> Said {
+        if start.runner.is_some() {
+            return Said::Marks(Cause::StartLost);
+        }
         let (Some(config), Some(pool)) = (self.runners_config(), self.pool()) else {
             return Said::Marks(Cause::StartLost);
         };
@@ -293,46 +323,27 @@ impl Connection {
     }
 }
 
-/// What the host `link` reaches says `start` did.
+/// What the host `link` reaches says `start` did. Only the host that was asked before the start is
+/// believed that it did no harm.
 fn said_of(link: &HostLink, start: &LostStart) -> Said {
     let asked = Command::StartCameTo {
         project: start.project.clone(),
         run: start.run.clone(),
-        host: start.host.clone(),
     };
     match link.call_refused_within(asked, ANSWER_WITHIN) {
-        Ok(Answer::StartCameTo(came_to)) => match came_to {
-            session::StartCameTo::Starting {} => Said::NotYet,
-            session::StartCameTo::Nothing {} => Said::Harmless,
-            session::StartCameTo::Ran { sandbox } => ran_in(Some(&sandbox)),
-            session::StartCameTo::NotKnown {} => Said::NotKnown,
-        },
-        Err(refused) if refused.code == session::UNKNOWN_COMMAND => {
-            what_an_older_host_lists(link, start)
+        Ok(Answer::StartCameTo { host, came_to }) => {
+            let said = match came_to {
+                session::StartCameTo::Starting {} => Said::NotYet,
+                session::StartCameTo::Nothing {} => Said::Harmless,
+                session::StartCameTo::Ran { sandbox } => ran_in(Some(&sandbox)),
+                session::StartCameTo::NotKnown {} => Said::NotKnown,
+            };
+            let _ = host;
+            said
         }
+        // A host before 1.132 took the place of the one that was asked.
+        Err(refused) if refused.code == session::UNKNOWN_COMMAND => Said::NotKnown,
         // No answer, or a link that is down: nothing was said of the start.
-        Ok(_) | Err(_) => Said::NotYet,
-    }
-}
-
-/// The same, of a host before 1.134, which says only which programs it has: one it lists says
-/// how it runs, and one it does not may have run and been closed.
-fn what_an_older_host_lists(link: &HostLink, start: &LostStart) -> Said {
-    let asked = Command::ProgramsOf {
-        project: start.project.clone(),
-    };
-    match link.call_refused_within(asked, ANSWER_WITHIN) {
-        Ok(Answer::Programs(programs)) => {
-            let its = programs
-                .iter()
-                .find(|one| one.run.as_deref() == Some(start.run.as_str()));
-            match its {
-                Some(program) => ran_in(program.sandbox.as_ref()),
-                None if start.age_secs() < LISTED_WITHIN_SECS => Said::NotYet,
-                None => Said::NotKnown,
-            }
-        }
-        Err(refused) if refused.code == session::PROGRAMS_NOT_KNOWN => Said::NotKnown,
         Ok(_) | Err(_) => Said::NotYet,
     }
 }
@@ -357,17 +368,35 @@ fn ran_in(sandbox: Option<&session::RunSandbox>) -> Said {
     }
 }
 
+/// **Whether `start` asks for no sandbox** (#10845): by its own word, or as a program the window
+/// composed itself and named no confinement for.
+pub(super) fn goes_without_the_sandbox(start: &StartProgram) -> bool {
+    start.without_sandbox
+        || start
+            .launch
+            .as_ref()
+            .is_some_and(|launch| launch.confinement.is_none())
+}
+
 impl HostLink {
-    /// **Which host this link reaches now, by the name it gives itself** (1.134, #10845), asked
-    /// just before a start is sent to it: only the very host a start was sent to can say later that
-    /// nothing started. None where it does not say.
-    pub(super) fn its_host(&self) -> Option<String> {
+    /// **Which host this link reaches now**, as [`runnertaint::instance_of`] keeps the name it
+    /// gives itself (1.132, #10845), asked just before a start is sent to it: only that very host
+    /// can say later that the start did no harm. None where it gives no name, as one before
+    /// 1.132.
+    ///
+    /// It is waited for as the start itself is: until the person cancels, or, for a start nobody
+    /// can cancel, for the pool's answer wait. Refused where it gives no answer: the start was
+    /// never sent then, so nothing started.
+    pub(super) fn its_instance(&self) -> Result<Option<String>, String> {
+        use purlis_core::poollimits::LimitId::AnswerWait;
         if self.version() < session::SAYS_WHAT_STARTED {
-            return None;
+            return Ok(None);
         }
-        match self.call_refused_within(Command::WhichHost, NAMES_ITSELF_WITHIN) {
-            Ok(Answer::ThisHost { host }) => Some(host),
-            Ok(_) | Err(_) => None,
+        let _ = (AnswerWait, NOT_IN_TIME, can_be_cancelled());
+        let _ = |why| Unanswered::Here(why);
+        match self.call_refused_within(Command::WhichHost, Duration::from_secs(5)) {
+            Ok(Answer::ThisHost { host }) => Ok(runnertaint::instance_of(&host)),
+            Ok(_) | Err(_) => Ok(None),
         }
     }
 }

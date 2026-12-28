@@ -2,17 +2,19 @@
 // SPDX-License-Identifier: Apache-2.0
 
 //! **A chat's start on a pool's runner whose answer was lost** (#10845): the pool is untrusted
-//! until the runner's host says what the start did, and then only where it did harm, or where
-//! nobody can say.
+//! until the host that was asked before the start says that it did no harm.
 
 use purlis_core::runnertaint::{self, Cause, Standing};
 use purlis_host::{Compose, ToCompose};
 use purlis_session_protocol::session::RunSandbox;
 
-use super::draining::keep_runners;
+use super::draining::{LEAST_ANSWER_WAIT, answers_awaited_for, keep_runners, write_private};
 use super::*;
 
 const POOL: &str = "builds";
+
+/// What the tests' links report they reach: the runner [`keep_runners`] keeps for the pool.
+const REACHED: &str = "builds/builds";
 
 /// A runner's host whose programs all run in `sandbox`, as it says.
 struct SandboxedBy(RunSandbox);
@@ -45,10 +47,13 @@ struct Losing {
     loses: Loses,
     /// Whether it answers what a start came to: until then the link is down.
     says: Arc<std::sync::atomic::AtomicBool>,
-    /// A host before 1.134, which knows neither command.
+    /// A host before 1.132, which knows neither command.
     older: bool,
-    /// How often it was asked for its programs once a start was sent to it.
-    listed: Arc<std::sync::atomic::AtomicUsize>,
+    /// It never says which host it is.
+    silent: bool,
+    /// Whether it was asked which host it is.
+    asked: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether a start was sent to it.
     sent: Arc<std::sync::atomic::AtomicBool>,
 }
 
@@ -69,21 +74,28 @@ fn refused(code: &str) -> session::Refusal {
 impl session::Host for Losing {
     async fn call(
         &self,
-        command: Command,
+        mut command: Command,
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
         let asks = matches!(command, Command::StartCameTo { .. });
         if self.older && (asks || matches!(command, Command::WhichHost)) {
             return Err(refused(session::UNKNOWN_COMMAND));
         }
+        if matches!(command, Command::WhichHost) {
+            self.asked.store(true, Ordering::SeqCst);
+            if self.silent {
+                std::future::pending::<()>().await;
+            }
+        }
         if asks && !self.says.load(Ordering::SeqCst) {
             return Err(refused(session::NOT_LINKED));
         }
-        if matches!(command, Command::ProgramsOf { .. }) && self.sent.load(Ordering::SeqCst) {
-            self.listed.fetch_add(1, Ordering::SeqCst);
-        }
-        if let Command::StartProgram(_) = &command {
+        if let Command::StartProgram(start) = &mut command {
             self.sent.store(true, Ordering::SeqCst);
+            // The host here holds no such confinement: `sandbox` says how its programs run.
+            if let Some(launch) = &mut start.launch {
+                launch.confinement = None;
+            }
             if self.loses == Loses::TheAnswer {
                 self.now().call(command, peer).await.expect("it starts");
             }
@@ -131,33 +143,61 @@ impl Lost {
                 loses,
                 says: Arc::default(),
                 older: false,
-                listed: Arc::default(),
+                silent: false,
+                asked: Arc::default(),
                 sent: Arc::default(),
             },
         }
     }
 
     fn window(&self) -> Arc<Connection> {
-        let window = in_memory_with_a_runner(
-            Hosting::running_with(ComposesNothing, StandIns::default()),
-            self.runner.clone(),
-            &self.runtime,
+        let hosting = Hosting::running_with(ComposesNothing, StandIns::default());
+        let link = Arc::new(
+            self.runtime
+                .block_on(a_link_to(hosting.clone(), || {}))
+                .expect("the window speaks to the host"),
         );
+        let handle = self.runtime.handle().clone();
+        let dial: Dial = Arc::new({
+            let handle = handle.clone();
+            move |within, naming| {
+                open_within(&handle, within, a_named_link_to(hosting.clone(), naming))
+            }
+        });
+        let relayed: RelayedDial = Arc::new({
+            let (runner, config) = (self.runner.clone(), self.config.path().to_path_buf());
+            move |within, naming, _pool: &str| {
+                let (runner, config) = (runner.clone(), config.clone());
+                open_within(&handle, within, async move {
+                    let mut link = a_named_link_to(runner, naming).await?;
+                    link.pool = Some(POOL.to_owned());
+                    link.pools_in = Some(config);
+                    link.reached = Some(REACHED.to_owned());
+                    Ok(link)
+                })
+            }
+        });
+        let window = Arc::new(Connection::default());
+        window.ready_relaying(link, dial, relayed);
         window.runners_in(self.config.path().to_path_buf());
         window
     }
 
     /// Starts a chat there from `window`, whose answer is lost.
     fn starts_a_chat(&self, window: &Arc<Connection>) -> HostedSessions {
+        let (sessions, said) = self.starts(window, &a_chat_in_the_sandbox());
+        said.expect_err("its answer is lost");
+        sessions
+    }
+
+    fn starts(
+        &self,
+        window: &Arc<Connection>,
+        chat: &Opening,
+    ) -> (HostedSessions, Result<u32, String>) {
         let sessions = HostedSessions::on_a_runner(window.to_a_pool(POOL), &self.root);
-        let chat = Opening {
-            run: Some(purlis_core::reopen::mint()),
-            ..a_shell("true")
-        };
-        sessions
-            .open(Some(12), &chat, &|_| {})
-            .expect_err("its answer is lost");
-        sessions
+        let said = sessions.open(Some(12), chat, &|_| {});
+        (sessions, said)
     }
 
     fn standing(&self) -> Option<Standing> {
@@ -173,6 +213,19 @@ impl Lost {
             !matches!(self.standing(), Some(Standing::Checking(_)))
         });
     }
+}
+
+/// A chat that asks for the sandbox, as every chat a window starts on a runner does.
+fn a_chat_in_the_sandbox() -> Opening {
+    Opening {
+        run: Some(purlis_core::reopen::mint()),
+        confinement: Some("the-sandbox".to_owned()),
+        ..a_shell("true")
+    }
+}
+
+fn container(of: char) -> purlis_core::dockerpool::ContainerId {
+    purlis_core::dockerpool::ContainerId::new(&of.to_string().repeat(64)).unwrap()
 }
 
 fn landlock() -> RunSandbox {
@@ -221,10 +274,10 @@ fn a_lost_start_that_ran_without_the_sandbox_marks_its_pool_for_good() {
         panic!("{:?}", lost.standing());
     };
     assert_eq!((marked.cause, marked.chat), (Cause::Ran, Some(12)));
-    assert!(window.untrusts(POOL));
 }
 
-/// The runner's host was started again since: it holds no such chat, and that says nothing.
+/// Another host answers in the place of the one that was asked before the start: it says that
+/// nothing started there, and only the host that was asked is believed.
 #[test]
 fn a_lost_start_its_runners_new_host_cannot_speak_for_marks_its_pool_for_good() {
     let lost = Lost::on(landlock(), Loses::TheStart);
@@ -267,29 +320,114 @@ fn a_window_started_again_asks_of_the_start_the_last_one_lost() {
     assert_eq!(lost.standing(), None);
 }
 
-/// A runner not updated yet lists the chat with its sandbox, which says as much.
+/// A runner not updated yet cannot say which host it is, so nothing it says later is asked for.
 #[test]
-fn a_lost_start_an_older_runner_lists_in_the_sandbox_leaves_its_pool_trusted() {
+fn a_lost_start_on_a_runner_that_names_no_host_marks_it_at_once() {
     let mut lost = Lost::on(landlock(), Loses::TheAnswer);
     lost.runner.older = true;
     let window = lost.window();
     let _sessions = lost.starts_a_chat(&window);
+    let Some(Standing::Marked(Some(marked))) = lost.standing() else {
+        panic!("{:?}", lost.standing());
+    };
+    assert_eq!((marked.cause, marked.chat), (Cause::StartLost, Some(12)));
+}
+
+/// A start sent without the sandbox is not asked of: the runner is marked as its answer is lost.
+#[test]
+fn a_lost_start_sent_without_the_sandbox_marks_its_runner_at_once() {
+    let lost = Lost::on(landlock(), Loses::TheStart);
+    lost.answers();
+    let window = lost.window();
+    let chat = Opening {
+        confinement: None,
+        ..a_chat_in_the_sandbox()
+    };
+    let (_sessions, said) = lost.starts(&window, &chat);
+    said.expect_err("its answer is lost");
+    let Some(Standing::Marked(Some(marked))) = lost.standing() else {
+        panic!("{:?}", lost.standing());
+    };
+    assert_eq!((marked.cause, marked.chat), (Cause::StartLost, Some(12)));
+}
+
+/// The pool's other runner, which that start never reached, is not marked for it, and the pool is
+/// trusted again once the one it was sent to has gone.
+#[test]
+fn a_lost_start_marks_the_runner_it_was_sent_to_and_no_other_of_its_pool() {
+    let lost = Lost::on(RunSandbox::Off, Loses::TheAnswer);
+    let config = lost.config.path();
+    keep_runners(config, true);
+    let kept = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
+    let mut runners: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
+    runners["runners"][1]["container"] = "b".repeat(64).into();
+    write_private(&kept, &runners.to_string());
+    let window = lost.window();
+    let _sessions = lost.starts_a_chat(&window);
+    lost.answers();
     lost.is_checked();
+
+    assert!(runnertaint::ran_unsandboxed(config, &container('a')));
+    assert!(!runnertaint::ran_unsandboxed(config, &container('b')));
+    until("the window holds no more than what is kept", || {
+        !window.untrusts(POOL)
+    });
+    runners["runners"].as_array_mut().unwrap().remove(0);
+    runners["runners"][0].as_object_mut().unwrap().remove("of");
+    runners["runners"][0]["name"] = POOL.into();
+    write_private(&kept, &runners.to_string());
     assert_eq!(lost.standing(), None);
 }
 
-/// One it does not list may have run and been closed, or may still come.
+/// The runner never says which host it is: Cancel ends that wait as it ends a start's, and the
+/// start, which was never sent, marks nothing.
 #[test]
-fn a_lost_start_an_older_runner_does_not_list_leaves_its_pool_untrusted() {
+fn a_cancel_ends_the_wait_for_a_runner_to_name_its_host_and_marks_nothing() {
     let mut lost = Lost::on(landlock(), Loses::TheStart);
-    lost.runner.older = true;
+    lost.runner.silent = true;
     let window = lost.window();
-    let _sessions = lost.starts_a_chat(&window);
-    // Asked twice: what the first answer came to is settled by then.
-    until("the runner is asked", || {
-        lost.runner.listed.load(Ordering::SeqCst) > 1
+    let cancel = a_cancellable_start(&lost.root);
+    let cancelling = std::thread::spawn({
+        let (root, asked) = (lost.root.clone(), Arc::clone(&lost.runner.asked));
+        move || {
+            until("it is asked which host it is", || {
+                asked.load(Ordering::SeqCst)
+            });
+            cancel_starts(&root);
+            Instant::now()
+        }
     });
-    assert!(matches!(lost.standing(), Some(Standing::Checking(_))));
+    let (_sessions, said) = cancelled_by(cancel, || lost.starts(&window, &a_chat_in_the_sandbox()));
+    let ended = Instant::now();
+    let cancelled = cancelling.join().unwrap();
+    assert!(
+        ended.duration_since(cancelled) < Duration::from_secs(4),
+        "it waited on for {:?}",
+        ended.duration_since(cancelled)
+    );
+    assert_eq!(said.expect_err("it was cancelled"), START_CANCELLED);
+    assert!(!lost.runner.sent.load(Ordering::SeqCst), "never sent");
+    assert_eq!(lost.standing(), None);
+    assert!(!window.untrusts(POOL));
+}
+
+/// Nobody can cancel this one, so its pool's answer wait ends it. Waits that long, for real.
+#[test]
+fn a_start_whose_runner_never_names_its_host_is_never_sent_and_marks_nothing() {
+    let mut lost = Lost::on(landlock(), Loses::TheStart);
+    lost.runner.silent = true;
+    answers_awaited_for(lost.config.path(), LEAST_ANSWER_WAIT);
+    let window = lost.window();
+    let (_sessions, said) = lost.starts(&window, &a_chat_in_the_sandbox());
+    let said = said.expect_err("it is not sent");
+    assert!(
+        said.starts_with("the runner did not answer in time"),
+        "{said}"
+    );
+    assert!(!lost.runner.sent.load(Ordering::SeqCst), "never sent");
+    assert_eq!(lost.standing(), None);
+    assert!(!window.untrusts(POOL));
 }
 
 /// Two clones of one project have one id, and the runner answers each for its own starts alone:
@@ -301,7 +439,8 @@ fn a_start_another_clone_of_the_project_lost_is_not_asked_of_for_this_one() {
     let project = purlis_core::scaffold::planefile::id_to_hold_by(&lost.root).unwrap();
     let elsewhere = Path::new("/home/me/another-clone");
     let run = purlis_core::reopen::mint();
-    let start = runnertaint::LostStart::now(run, project, elsewhere, 12, None);
+    let asked = runnertaint::instance_of("a host");
+    let start = runnertaint::LostStart::now(run, project, elsewhere, 12, None, asked);
     runnertaint::mark_lost_start(lost.config.path(), POOL, &start).unwrap();
 
     let window = lost.window();

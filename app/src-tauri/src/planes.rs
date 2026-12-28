@@ -29,6 +29,8 @@ use purlis_core::engine::Size;
 use purlis_core::instructions::Stamp;
 use purlis_core::machine;
 use purlis_core::planemodel::Model;
+pub use purlis_core::projectgate::Asking;
+use purlis_core::projectgate::{self, Gate, asking_of, project_at};
 use purlis_core::reopen;
 use purlis_core::reopen::Choice;
 
@@ -1537,13 +1539,17 @@ impl Held {
     /// before, and waiting for the host's answer. A pane's own keys go by
     /// [`Self::queue_operator_input`] instead, which waits on nothing.
     pub fn operator_input(&self, session: u32, bytes: &[u8]) -> Result<(), String> {
+        let mut typing = crate::smartclose::typed_by_the_operator(bytes)
+            .then(|| Typing::sets_off(&self.closing, session));
         self.operator_typing(session, bytes);
         let typed = self.typed_in_turn(session, bytes, false);
+        if typed.is_ok()
+            && let Some(typing) = &mut typing
+        {
+            typing.reached = true;
+        }
+        drop(typing);
         if let Err(why) = &typed {
-            // They were followed as they were typed.
-            if crate::smartclose::typed_by_the_operator(bytes) {
-                self.closing.no_longer_known(session);
-            }
             self.input_refusals
                 .say(session, why, std::time::Instant::now());
         }
@@ -1567,18 +1573,14 @@ impl Held {
     fn queue_key(self: &Arc<Self>, session: u32, bytes: Vec<u8>, timed: bool) {
         let now = move || timed.then(std::time::Instant::now);
         let asked = now();
-        self.operator_typing(session, &bytes);
-        let entered = asked.map(|asked| asked.elapsed());
-        let held = Arc::clone(self);
         // The terminal's own answer (a focus report, a cursor or device reply, a mouse report)
         // is nothing the person typed: it never holds a hibernation back (SC-4d, #7633), and one
         // that is not taken changes nothing of what the prompt is known to hold (#10601).
         let answering = !crate::smartclose::typed_by_the_operator(&bytes);
-        let mut typing = (!answering).then(|| Typing {
-            held: Arc::clone(self),
-            session,
-            reached: false,
-        });
+        let mut typing = (!answering).then(|| Typing::sets_off(&self.closing, session));
+        self.operator_typing(session, &bytes);
+        let entered = asked.map(|asked| asked.elapsed());
+        let held = Arc::clone(self);
         let key = match entered {
             Some(entered) if !answering => tracing::info_span!(
                 "key",
@@ -1697,15 +1699,44 @@ impl Held {
         self.typed_in_turn(session, bytes, true)
     }
 
+    /// [`Self::type_in_turn`], where chat `session`'s prompt is known to be empty as the turn comes
+    /// ([`crate::smartclose::Closing::prompt_is_empty`]). Where it is not, nothing is typed.
+    pub fn type_at_an_empty_prompt(&self, session: u32, bytes: &[u8]) -> Result<(), NotTyped> {
+        let mut not_empty = None;
+        let typed = self.typed_in_turn_if(session, bytes, true, || {
+            not_empty = self.closing.prompt_is_empty(session).err();
+            not_empty.is_none()
+        });
+        match not_empty {
+            Some(why) => Err(NotTyped::NotEmpty(why)),
+            None => typed.map_err(NotTyped::Refused),
+        }
+    }
+
     /// [`Self::type_in_turn`], where `by_purlis` says the bytes are purlis's own and not the
     /// person's: a line of purlis's begins a turn that takes no line of theirs.
     fn typed_in_turn(&self, session: u32, bytes: &[u8], by_purlis: bool) -> Result<(), String> {
+        self.typed_in_turn_if(session, bytes, by_purlis, || true)
+    }
+
+    /// [`Self::typed_in_turn`], where `may` answers yes, asked as the turn comes.
+    fn typed_in_turn_if(
+        &self,
+        session: u32,
+        bytes: &[u8],
+        by_purlis: bool,
+        may: impl FnOnce() -> bool,
+    ) -> Result<(), String> {
         let started = std::time::Instant::now();
         let mut host = None;
         let typed =
             self.lanes
                 .in_turn_within(session, crate::inputlanes::A_TURN_WAITS_AT_MOST, || {
                     let sent = std::time::Instant::now();
+                    if !may() {
+                        host = Some(std::time::Duration::ZERO);
+                        return Ok(());
+                    }
                     // A line begins a turn the board does not show yet: no hibernation, which
                     // takes its turn in this lane, ends the program under it (#7677).
                     if submits_a_line(bytes) {
@@ -1721,6 +1752,18 @@ impl Held {
                 });
         typed_slowly(session, started.elapsed(), host);
         typed?
+    }
+
+    /// Runs `work` as the holder of chat `session`'s lane.
+    #[cfg(test)]
+    pub(crate) fn in_its_lane<T>(&self, session: u32, work: impl FnOnce() -> T) -> T {
+        self.lanes.in_turn(session, work)
+    }
+
+    /// How much waits in chat `session`'s lane.
+    #[cfg(test)]
+    pub(crate) fn waits_in_its_lane(&self, session: u32) -> usize {
+        self.lanes.waiting(session)
     }
 
     /// Whether chat `session` can be sent anything now: not while its runner is reconnecting,
@@ -3953,7 +3996,7 @@ impl MachineStore {
     /// Pins or unpins a project, or one of its workspaces, in the machine store.
     ///
     /// **This one refuses rather than shrugging**, unlike [`Planes`]' `remember` and
-    /// `record_approval`, and the difference is who is waiting. Those two are charter's own bookkeeping
+    /// `approving`, and the difference is who is waiting. Those two are charter's own bookkeeping
     /// on a path the operator is already walking; this is a button they just pressed, and a
     /// pin that silently did not happen is a control that does not work. So the store's own
     /// sentence travels back — including the one a machine with no store gives
@@ -6871,7 +6914,7 @@ impl Planes {
             .collect();
         for path in restoring {
             // A project that is no longer a plane is the restore's own news, and it says so.
-            if let Ok(root) = plane_at(path)
+            if let Ok(root) = project_at(path)
                 && !roots.contains(&root)
             {
                 roots.push(root);
@@ -6906,7 +6949,7 @@ impl Planes {
     /// hook socket bound in a stranger's directory. So the ask arm touches the plane only to
     /// read what it would contribute.
     pub fn open_if_approved(&self, root: &Path) -> Result<Opening, String> {
-        let root = plane_at(root)?;
+        let root = project_at(root)?;
         // A close of it still letting go of it is waited for, a while (#1949).
         self.not_closing(&root)?;
         // **A plane this process is already holding is answered, not asked about.** "Open it"
@@ -6924,11 +6967,10 @@ impl Planes {
         // record away on purpose: nothing is started, and by the time the operator clicks,
         // `approve_and_open` reads again to compare what they read against what is there now.
         // The open arm keeps it, because it is about to run it.
-        let reading = machine::Contribution::read(&root);
-        if let Some(asking) = self.asking(&root, reading.contributes) {
-            return Ok(Opening::Ask(asking));
+        match projectgate::pass(self.config.as_deref(), &root) {
+            Gate::Asks(asking) => Ok(Opening::Ask(asking)),
+            Gate::Passes(passed) => Ok(Opening::Open(self.minted(passed))),
         }
-        Ok(Opening::Open(self.minted(&root, reading.record)))
     }
 
     /// **The trust ask about a project this process already holds, when it asks about font
@@ -7013,19 +7055,17 @@ impl Planes {
         shown: &machine::Contribution,
         between: impl FnOnce(),
     ) -> Result<PlaneId, String> {
-        let root = plane_at(root)?;
+        let root = project_at(root)?;
         self.not_closing(&root)?;
-        let reading = machine::Contribution::read(&root);
-        if &reading.contributes != shown {
-            return Err(format!(
-                "{} changed while you were reading it, so nothing was approved and nothing was \
-                 opened. Open it again to see what it contributes now.",
-                purlis_core::shown::short(&root.display().to_string())
-            ));
+        let passed = projectgate::approve_with(self.config.as_deref(), &root, shown, between)?;
+        if let Some(why) = passed.unfiled() {
+            tracing::warn!(
+                "purlis: {} was opened, but your approval of it was not recorded ({why}); \
+                 purlis will ask about it again",
+                root.display()
+            );
         }
-        between();
-        self.record_approval(&root, reading.contributes);
-        Ok(self.minted(&root, reading.record))
+        Ok(self.minted(passed))
     }
 
     /// Attaches the plane, remembers that it was opened, and puts its record back.
@@ -7044,11 +7084,11 @@ impl Planes {
     /// plane this process is already holding would start a second copy of every chat the
     /// record names, beside the copies already running — so the question is asked here, where
     /// both callers pass, rather than at each of them.
-    fn minted(&self, root: &Path, record: Read) -> PlaneId {
-        let already = self.held(&PlaneId::of(root)).is_ok();
-        let id = self.open(root);
+    fn minted(&self, passed: projectgate::Passed) -> PlaneId {
+        let already = self.held(&PlaneId::of(passed.root())).is_ok();
+        let id = self.open(passed.root());
         if !already {
-            self.reopen(&id, &Approved(()), record);
+            self.reopen(&id, &Approved(()), passed.record());
         }
         id
     }
@@ -7081,31 +7121,6 @@ impl Planes {
         {
             tracing::warn!(
                 "purlis: {} was opened but not added to the list of recent planes ({why})",
-                root.display()
-            );
-        }
-    }
-
-    /// Writes the operator's answer down, so they are asked once per plane per machine.
-    ///
-    /// Best effort, and never worth refusing the open over: an approval that could not be
-    /// filed costs one more question at the next launch, and refusing here would cost the
-    /// operator the project they just said yes to. `Unsupported` is silent because it is not
-    /// a fault — it is a platform with no store, and the opener says so in its own words
-    /// rather than on a standard error nobody double-clicking an icon can read.
-    fn record_approval(&self, root: &Path, contributed: machine::Contribution) {
-        let Some(config) = self.config.as_deref() else {
-            return;
-        };
-        let when = now();
-        let plane = root.to_path_buf();
-        if let Err(why) = machine::update(config, move |store| {
-            store.approve(&plane, when, contributed);
-        }) && why.kind() != std::io::ErrorKind::Unsupported
-        {
-            tracing::warn!(
-                "purlis: {} was opened, but your approval of it was not recorded ({why}); \
-                 purlis will ask about it again",
                 root.display()
             );
         }
@@ -8535,39 +8550,6 @@ pub enum Opening {
     Ask(Asking),
 }
 
-/// What the store in `config` says about opening `root` as it stands right now.
-///
-/// **Every unreadable state is "ask".** No config home, a store charter would not read, a
-/// platform charter keeps no store on: [`machine::read`] answers with an empty store in each
-/// case, and an empty store's [`machine::Store::consent`] is [`machine::Consent::New`].
-/// Silence is never a yes — `profiletrust` opens its module documentation refusing exactly
-/// that, and this is the same answer about a bigger grant.
-fn consent_of(
-    config: Option<&Path>,
-    root: &Path,
-    contributes: &machine::Contribution,
-) -> machine::Consent {
-    let Some(config) = config else {
-        return machine::Consent::New;
-    };
-    machine::read(config).store.consent(root, contributes)
-}
-
-/// The question about `root`, which contributes `contributes` as just read, when the store in
-/// `config` does not already hold the yes to it.
-fn asking_of(
-    config: Option<&Path>,
-    root: &Path,
-    contributes: machine::Contribution,
-) -> Option<Asking> {
-    let consent = consent_of(config, root, &contributes);
-    consent.must_ask().then(|| Asking {
-        root: root.to_path_buf(),
-        contributes,
-        consent,
-    })
-}
-
 /// Why a refused theme's Review and allow is not offered, and where the project is reviewed
 /// instead (#2647).
 pub(crate) const MORE_THAN_FONTS: &str = "this project asks for more than font files since you \
@@ -8622,61 +8604,6 @@ pub(crate) fn font_themes(consent: &machine::Consent) -> Vec<(String, Option<Str
         }
     }
     themes
-}
-
-/// What the operator is being asked about, when a plane must be approved before it opens.
-pub struct Asking {
-    /// The plane's root as charter resolved it — canonical, and the spelling the approval is
-    /// recorded against. Never the one the caller typed: an approval filed under one spelling
-    /// of a directory and read back under another is an approval nobody gets to use.
-    pub root: PathBuf,
-    /// What it would contribute, as it is on this disk at this instant.
-    pub contributes: machine::Contribution,
-    /// Whether nothing has approved it, or it now does more than what was approved — and, for
-    /// the second, every way it differs.
-    pub consent: machine::Consent,
-}
-
-impl Asking {
-    /// Whether nothing has approved this plane at all, rather than its having changed since it
-    /// was approved.
-    ///
-    /// The two read differently to an operator — one is "open this?" and the other is "this is
-    /// not what you said yes to" — so the difference is named once, here, and not spelled out
-    /// again by every caller that has to tell them apart.
-    pub fn first(&self) -> bool {
-        matches!(self.consent, machine::Consent::New)
-    }
-}
-
-/// The plane a path names, resolved to the one spelling everything downstream uses.
-///
-/// **`find_root`, never `resolve`.** `resolve` honours `$CHARTER_ROOT`, so a window built on
-/// it would answer "the plane you picked" with a completely different directory whenever that
-/// variable happened to be set — an operator picking a folder and being handed somebody else's
-/// plane. `find_root` walks up from the directory itself and looks at nothing else, which is
-/// what "open this folder" means. (The launch's own resolution is the opposite case and stays
-/// on `resolve`: there the variable IS the operator saying which plane they meant.)
-///
-/// **Canonicalised first, and a symlink is followed rather than refused** — which is the
-/// other way round from [`machine::still_a_plane`], deliberately. A path the operator is
-/// picking right now has no approval behind it yet, so following the link and approving what
-/// it really points at is honest. A REMEMBERED path that has become a link is the case where
-/// an approval already exists for whatever it pointed at before, and charter cannot tell the
-/// two apart, so that one is dropped.
-fn plane_at(root: &Path) -> Result<PathBuf, String> {
-    let shown = purlis_core::shown::short(&root.display().to_string());
-    let here = root
-        .canonicalize()
-        .map_err(|why| format!("purlis cannot open {shown}: {why}"))?;
-    purlis_core::plane::find_root(&here).map_err(|_| {
-        format!(
-            "{shown} is not a plane: purlis found no {} or {} there or in any directory above \
-             it",
-            purlis_core::names::PLANE_MANIFEST.reads[0],
-            purlis_core::names::PLANE_MANIFEST.write,
-        )
-    })
 }
 
 /// Now, in seconds since the epoch — and zero on a clock that says it is before 1970, because
@@ -9314,19 +9241,38 @@ const TYPING_IS_SLOW_PAST: std::time::Duration = std::time::Duration::from_milli
 
 /// **What the person typed in a pane, on its way to the chat's program** (#10601). It was followed
 /// into the chat's prompt as it was typed, so where it does not get there, what the prompt holds is
-/// not known: refused, or dropped behind another send that was.
+/// not known: refused, dropped behind another send that was, or cut off by a panic.
 struct Typing {
-    held: Arc<Held>,
+    closing: Arc<crate::smartclose::Closing>,
     session: u32,
     reached: bool,
 }
 
-impl Drop for Typing {
-    fn drop(&mut self) {
-        if !self.reached {
-            self.held.closing.no_longer_known(self.session);
+impl Typing {
+    /// Said before the keys are followed ([`crate::smartclose::Closing::keys_set_off`]).
+    fn sets_off(closing: &Arc<crate::smartclose::Closing>, session: u32) -> Self {
+        closing.keys_set_off(session);
+        Self {
+            closing: Arc::clone(closing),
+            session,
+            reached: false,
         }
     }
+}
+
+impl Drop for Typing {
+    fn drop(&mut self) {
+        self.closing.keys_arrived(self.session, self.reached);
+    }
+}
+
+/// Why a line was not typed at an empty prompt ([`Held::type_at_an_empty_prompt`]).
+#[derive(Debug)]
+pub enum NotTyped {
+    /// The prompt is not known to be empty.
+    NotEmpty(crate::smartclose::NotEmpty),
+    /// It was not taken, as [`Held::type_in_turn`] says it.
+    Refused(String),
 }
 
 /// **Whether `bytes` typed into a chat submit a line**, which begins a turn of it (#7677): every

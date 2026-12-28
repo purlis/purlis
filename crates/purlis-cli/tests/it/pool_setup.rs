@@ -330,7 +330,14 @@ fn doctor_says_what_a_lost_start_is_checked_for_and_which_chat_ran_without_the_s
     assert!(!said.contains("sandbox"), "{said}");
 
     let run = purlis_core::reopen::mint();
-    let start = LostStart::now(run.clone(), "a-project".into(), Path::new("/p"), 7, None);
+    let start = LostStart::now(
+        run.clone(),
+        "a-project".into(),
+        Path::new("/p"),
+        7,
+        None,
+        runnertaint::instance_of("a host"),
+    );
     runnertaint::mark_lost_start(&kept, "builds", &start).unwrap();
     let (code, said) = says();
     assert_eq!(code, Some(1), "{said}");

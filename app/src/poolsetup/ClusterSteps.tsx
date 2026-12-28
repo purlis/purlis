@@ -1,6 +1,7 @@
 // Copyright 2026 Purlis
 // SPDX-License-Identifier: Apache-2.0
 
+import { whyOf } from "../commandAnswer";
 import { GetHelp } from "./GetHelp";
 import { useEffect, useRef, useState } from "react";
 import {
@@ -331,10 +332,13 @@ function OperatorImage({ open, changed }: { open: boolean; changed: () => void }
 function PartLine({
   part,
   busy,
+  held,
   onApply,
 }: {
   part: PoolSetupPart;
   busy: boolean;
+  /** Another part is being applied: one at a time. */
+  held: boolean;
   onApply: (part: PoolSetupPart) => void;
 }) {
   const next = part.next;
@@ -345,7 +349,7 @@ function PartLine({
       title={part.name}
       trail={
         pressable && (
-          <Button variant="primary" pending={busy} onPress={() => onApply(part)}>
+          <Button variant="primary" pending={busy} unavailable={held} onPress={() => onApply(part)}>
             {next.label}
           </Button>
         )
@@ -378,11 +382,14 @@ export function InstallStep({
     if (applying !== undefined) return;
     setFailed(undefined);
     setApplying(part.id);
-    void commands.poolSetupInstall(part.id).then((answer) => {
-      setApplying(undefined);
-      if (answer.status === "error") setFailed({ part, why: answer.error });
-      changed();
-    });
+    void commands
+      .poolSetupInstall(part.id)
+      .then((answer) => {
+        if (answer.status === "error") setFailed({ part, why: answer.error });
+        changed();
+      })
+      .catch((why: unknown) => setFailed({ part, why: whyOf(why) }))
+      .finally(() => setApplying(undefined));
   };
   const naming = step.parts.some((part) => part.next?.id === "choose-operator-image");
   return (
@@ -396,7 +403,13 @@ export function InstallStep({
       {step.parts.length > 0 && (
         <CheckList aria-label="Parts of the install">
           {step.parts.map((part) => (
-            <PartLine key={part.id} part={part} busy={applying === part.id} onApply={apply} />
+            <PartLine
+              key={part.id}
+              part={part}
+              busy={applying === part.id}
+              held={applying !== undefined && applying !== part.id}
+              onApply={apply}
+            />
           ))}
         </CheckList>
       )}
