@@ -277,13 +277,7 @@ impl<'a> Outcomes<'a> {
         // **A task the person ended says which way** (#1488), by the app's own fact and never
         // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
         // record's outcome word, as it was.
-        Some(match dispatchrecord::Finished::of(newest) {
-            Some(
-                how @ (dispatchrecord::Finished::StoppedByThePerson
-                | dispatchrecord::Finished::ClosedByThePerson),
-            ) => how.key(),
-            _ => newest.report.as_ref()?.outcome.word(),
-        })
+        dispatchrecord::outcome_word(newest)
     }
 }
 

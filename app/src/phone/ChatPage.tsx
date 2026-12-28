@@ -116,6 +116,8 @@ export function ChatPage({
               home.act(...doing).finally(refresh)
             }
             unlock={unlock}
+            approval={shown.approval}
+            ways={home.approvals}
           />
         </div>
       }

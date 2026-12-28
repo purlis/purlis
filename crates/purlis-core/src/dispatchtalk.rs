@@ -801,6 +801,10 @@ pub enum PersonSaid {
     /// **What became of a tell of this chat's that waited for room under a task limit**
     /// (#10646): purlis's own note. `number` is minted for it alone ([`Talk::went_out_word`]).
     WentOut { number: u32, word: WentOutWord },
+    /// **The disk a task this chat dispatched works on is almost full** (#9010): purlis's own
+    /// note, sent whether or not the task can start a command. `number` is minted for it alone
+    /// ([`Talk::disk_word`]).
+    DiskFull { number: u32, word: DiskWord },
     /// **A question this task asked before the app restarted did not read back** (#4553):
     /// purlis's own fixed words, and nothing of the question. `number` is minted for it alone.
     QuestionLost { number: u32 },
@@ -911,6 +915,15 @@ pub struct WentOutWord {
     pub waits_for: Option<String>,
 }
 
+/// purlis's note that the disk a task works on is almost full (#9010): the app's number for the
+/// task, its name, and the bytes free as purlis read them.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct DiskWord {
+    pub chat: u32,
+    pub task: String,
+    pub free: u64,
+}
+
 /// A persona's MCP server that could not start for a chat (qw381): its name, held to a server
 /// name's rule, and its own error as the app shows it (bounded and masked,
 /// [`crate::secrets::mcpstart::error_shown`]).
@@ -957,6 +970,7 @@ impl PersonSaid {
             | Self::Quiet { number, .. }
             | Self::StoppedWaiting { number, .. }
             | Self::WentOut { number, .. }
+            | Self::DiskFull { number, .. }
             | Self::QuestionLost { number }
             | Self::Proposal { number, .. }
             | Self::Drafted { number, .. }
@@ -2113,6 +2127,20 @@ impl Talk {
         }
     }
 
+    /// **Keeps purlis's note to chat `chat` that the disk its task `word.chat` works on is
+    /// almost full** (#9010), as [`Self::quiet_word`] keeps its own: one note a task, the latest.
+    /// It is purlis's word and no message of the task's, so the task's queue and its limits
+    /// (`crate::dispatchqueue`) are never asked.
+    pub fn disk_word(&mut self, chat: u32, word: DiskWord) {
+        self.network = self.network.wrapping_add(1) % NETWORK_NUMBERS;
+        let number = NETWORK_NUMBERS + self.network;
+        let said = self.person.entry(chat).or_default();
+        said.retain(
+            |one| !matches!(one, PersonSaid::DiskFull { word: was, .. } if was.chat == word.chat),
+        );
+        said.push(PersonSaid::DiskFull { number, word });
+    }
+
     /// **Keeps a message the person sent chat `chat` from their paired phone** (#9764), for its
     /// next turn, as the person's other words are, until it has it. Each is kept: two messages
     /// are two.
@@ -2401,6 +2429,11 @@ impl Talk {
                 word.chat = new;
             }
             if let PersonSaid::WentOut { word, .. } = said
+                && word.chat == old
+            {
+                word.chat = new;
+            }
+            if let PersonSaid::DiskFull { word, .. } = said
                 && word.chat == old
             {
                 word.chat = new;
@@ -3095,6 +3128,7 @@ pub fn person_said(said: &PersonSaid) -> String {
         PersonSaid::Quiet { word, .. } => quiet_said(word),
         PersonSaid::StoppedWaiting { word, .. } => stopped_said(word),
         PersonSaid::WentOut { word, .. } => went_out_said(word),
+        PersonSaid::DiskFull { word, .. } => disk_said(word),
         PersonSaid::QuestionLost { .. } => QUESTION_LOST.to_owned(),
         PersonSaid::Proposal { word, .. } => proposal_said(word),
         PersonSaid::Drafted { word, .. } => drafted_said(word),
@@ -3223,6 +3257,21 @@ pub fn went_out_said(word: &WentOutWord) -> String {
             crate::shown::one_line(why, crate::shown::NO_CLIP).trim_end_matches('.')
         ),
     }
+}
+
+/// **purlis's note that the disk a task this chat dispatched works on is almost full** (#9010):
+/// purlis's sentence, the task by its name and the app's number, and what the chat may do.
+pub fn disk_said(word: &DiskWord) -> String {
+    let chat = word.chat;
+    format!(
+        "⬢ purlis: The disk task '{}' (chat {chat}) works on is almost full: {} free. Its \
+         commands may fail. purlis says so because the task may be unable to, and ends nothing \
+         for it. `purlis dispatch read {chat}` shows what it said last and the commands it ran. \
+         The person sees this on the task's row. Delete nothing to make room unless they ask. \
+         This line is purlis's own.",
+        crate::handback::in_purlis_s_line(&crate::personas::one_line(&word.task)),
+        crate::taskdisk::free_said(word.free)
+    )
 }
 
 /// **purlis's note that a task this chat dispatched has gone quiet** (#1981): purlis's sentence,
@@ -3461,6 +3510,8 @@ pub fn removal_said(word: &RemovalWord) -> String {
     }
 }
 
+#[cfg(test)]
+mod disk_tests;
 #[cfg(test)]
 mod override_tests;
 #[cfg(test)]

@@ -1361,8 +1361,10 @@ impl Held {
     }
 
     /// The gate of automatic hibernation: something it reads may have changed (SC-4g, #7636).
+    /// So may something the project's home is told of its chats (#10617).
     pub fn poke_the_gate(&self) {
         self.gate.poke();
+        self.hooks.home().changed();
     }
 
     /// The window is told chat `session` is hibernated.
@@ -5474,6 +5476,8 @@ impl Planes {
         }
         let held = Arc::new(self.hold(id.clone(), root));
         let _ = held.me.set(Arc::downgrade(&held));
+        // The project's home is told what this window knows of its chats, as it changes (#10617).
+        held.hooks.home().follows(Arc::downgrade(&held));
         // This machine's session host is given its permission asks each time they move, and has
         // this window carry out each answer it takes (#9756).
         held.chats.sessions().keeps_asks_of(Arc::new(AsksOf(
@@ -5485,6 +5489,7 @@ impl Planes {
             move |asking| {
                 if let Some(held) = held.upgrade() {
                     held.chats.sessions().asks_moved();
+                    held.hooks.home().changed();
                     crate::turnfeed::asks_waiting(&held);
                 }
                 asks(asking);
@@ -5568,8 +5573,13 @@ impl Planes {
                 .spawn(move || warm(&config, &root));
         }
         // Stuck? and work left behind (#6014): told to the window with the chats' other news.
-        held.noticed
-            .held_as(Arc::downgrade(&held), Arc::clone(&self.noticed));
+        held.noticed.held_as(Arc::downgrade(&held), {
+            let (told, home) = (Arc::clone(&self.noticed), Arc::clone(held.hooks.home()));
+            Arc::new(move |noticed| {
+                home.changed();
+                told(noticed);
+            })
+        });
         // What becomes of its chats' browsers, in its event log (#2842). A `Weak`, as the
         // answer below holds one: the plane's browsers must not keep a closed plane alive.
         held.browsers.saying({
@@ -6283,6 +6293,7 @@ impl Planes {
             let asks = Arc::clone(&self.asks);
             Arc::new(move || {
                 if let Some(strong) = weak.upgrade() {
+                    strong.hooks.home().changed();
                     asks(strong.asks());
                 }
             })
@@ -7258,7 +7269,19 @@ impl Planes {
         let mut host = (self.hosting)(reporting, &root);
         // On the host itself, before the chats share it (#6508's review): every start reaches it.
         host.stopped_by(Arc::clone(&self.kill_switch));
+        // Every change of the chats' record may be one the project's home is told of (#10617).
+        let recorder: Box<dyn Fn(&reopen::Record) + Send + Sync> = {
+            let home = Arc::clone(hooks.home());
+            Box::new(move |record| {
+                recorder(record);
+                home.changed();
+            })
+        };
         let mut chats = Chats::on_host(recorder, host, root.clone());
+        chats.tell_starts_to(Box::new({
+            let home = Arc::clone(hooks.home());
+            move || home.changed()
+        }));
         // What the session host hands on from the hook channel it owns for this plane (#2000).
         if let Some(relayed) = hooks.relayed_from_the_host() {
             chats.sessions().hear_through(relayed);
@@ -7937,11 +7960,14 @@ impl Planes {
         // restart, as a task's open question is (#5079).
         let secret_asks = Arc::new(purlis_core::secrets::ask::Asks::kept(&root));
         chats.ask_secrets_in(Arc::clone(&secret_asks));
+        let home_told = Arc::clone(hooks.home());
         // Its prerequisites, each change told whole to every window (ADR 0130 §2), evaluated
         // first by their watch, off this thread: the project's open.
         let prerequisites = Arc::new(purlis_core::prerequisites::Kept::new({
             let (told, plane) = (Arc::clone(&self.prerequisites_told), id.clone());
+            let home = Arc::clone(&home_told);
             Arc::new(move |list: &purlis_core::prerequisites::List| {
+                home.changed();
                 told(crate::prerequisites::Prerequisites::of(plane.clone(), list));
             })
         }));
@@ -8060,7 +8086,13 @@ impl Planes {
             lines_typed: crate::hibernation::LinesTyped::default(),
             shown_for_phones: crate::phonereads::ShownByThePage::default(),
             values_told: crate::vaults::ValuesTold::default(),
-            hibernation_told: Arc::clone(&self.hibernation_told),
+            hibernation_told: {
+                let told = Arc::clone(&self.hibernation_told);
+                Arc::new(move |changed| {
+                    home_told.changed();
+                    told(changed);
+                })
+            },
             looked: crate::autohibernate::LookedAt::default(),
             rests_for: purlis_core::hibernateafter::Kept::default(),
             gate: Arc::clone(&self.hibernate_gate),

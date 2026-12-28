@@ -1373,11 +1373,22 @@ impl Ground {
     /// ([`shellseg::large_texts_read_cold`]). The gate has to let `cmd` through: a refusal ends
     /// the verdict before every arm has read it, so its count would hold only the first few.
     fn cold_readings(&self, asked: Asked, cmd: &str, mode: &str) -> shellseg::ColdReadings {
-        let (refused, read) = self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
-            (verdict(), shellseg::large_texts_read_cold())
-        });
+        let (refused, read) = self.refusal_and_cold_readings(asked, cmd, mode);
         assert_eq!(refused, None, "{asked:?}, {mode}: {cmd:.60}");
         read
+    }
+
+    /// Why the gate refuses `cmd` asked from `asked` in `mode`, or none, and what the arms it
+    /// asked on the way there read of large texts from the start.
+    fn refusal_and_cold_readings(
+        &self,
+        asked: Asked,
+        cmd: &str,
+        mode: &str,
+    ) -> (Option<String>, shellseg::ColdReadings) {
+        self.on_a_thread_of_its_own(asked, cmd, mode, |verdict| {
+            (verdict(), shellseg::large_texts_read_cold())
+        })
     }
 
     /// `around` on a new thread, handed the whole verdict on `cmd` asked from `asked` in `mode`:
@@ -1983,6 +1994,82 @@ fn an_issue_number_in_an_ordinary_large_body_costs_at_most_a_second_reading() {
                         with.read, without.read, counts.0, counts.1
                     ));
                 }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// How many large texts the gate reads from the start before the branch guard refuses a commit
+/// message that leaves a quote open, asked in a project, in each of [`MODES`]: with a `#` in its
+/// body, then without one. Exact, as [`COLD_READINGS`] is, and the same at both sizes.
+const COLD_READINGS_BEFORE_AN_OPEN_QUOTE: [(usize, usize); 2] = [(5, 3), (5, 3)];
+
+/// **A commit message that leaves a quote open costs no text a second reading in a project
+/// either** (#10333). [`ordinary_lines`] asks it only outside one: in a project the branch guard
+/// refuses it, so no arm after that guard reads it. The arms up to there still do, and a slow
+/// refusal is as late for the hook as a slow pass.
+#[test]
+fn a_commit_message_that_leaves_a_quote_open_is_refused_in_a_project_on_one_reading_of_each_text() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let mut wrong = Vec::new();
+    for bytes in [SMALL, SMALL * GROWTH] {
+        let [_, _, (_, _, hashed)] = ordinary_lines(true, bytes);
+        let [_, _, (_, _, plain)] = ordinary_lines(false, bytes);
+        for (mode, counts) in MODES.into_iter().zip(COLD_READINGS_BEFORE_AN_OPEN_QUOTE) {
+            for (cmd, count) in [(&hashed, counts.0), (&plain, counts.1)] {
+                let (refused, read) =
+                    ground.refusal_and_cold_readings(Asked::InTheProject, cmd, mode);
+                let at = format!("{mode}, {} KB", cmd.len() / 1024);
+                let refused = refused.unwrap_or_default();
+                if !refused.contains("a quote in it is never closed") {
+                    wrong.push(format!("{at}: not the open quote's refusal: {refused:?}"));
+                }
+                if (read.read, read.again) != (count, 0) {
+                    wrong.push(format!(
+                        "{at}: {} texts read from the start and {} of them again, not {count} \
+                         and none",
+                        read.read, read.again
+                    ));
+                }
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// A paragraph of a commit message whose double quotes all close and whose one apostrophe does
+/// not.
+const APOSTROPHE_PARAGRAPH: &str = "The guard didn't read \"eval\" as bash does (see #917), so \
+                                    `echo \"$(date)\"` was refused.\n\n";
+
+/// **A commit message is refused as one that leaves a quote open for its quotes, never for its
+/// size** (#10333). Its body is read as commands too, as bash 3.2 may run it (#7131), and there
+/// the apostrophe of a "didn't" opens a quote that the next one closes: an odd count of them is
+/// refused at a hundred bytes and an even count is let through at 64 KB. Repeating a paragraph
+/// to reach a size changes that count, which reads as a cut-off between two sizes.
+#[test]
+fn a_commit_message_is_refused_for_an_open_quote_by_its_quotes_and_never_by_its_size() {
+    purlis_core::unsteered!();
+    let ground = Ground::new();
+    let mut wrong = Vec::new();
+    for bytes in [0, 2 * SMALL, SMALL * GROWTH - 1024] {
+        let even = (bytes / APOSTROPHE_PARAGRAPH.len()).max(2) & !1;
+        for (count, open) in [(even, false), (even - 1, true)] {
+            let body = APOSTROPHE_PARAGRAPH.repeat(count);
+            let cmd = format!("git commit -m \"$(cat <<'EOF'\n{body}EOF\n)\"");
+            let (refused, _) =
+                ground.refusal_and_cold_readings(Asked::InTheProject, &cmd, MODES[0]);
+            let as_expected = match &refused {
+                Some(why) => open && why.contains("a quote in it is never closed"),
+                None => !open,
+            };
+            if !as_expected {
+                wrong.push(format!(
+                    "{count} apostrophes, {} bytes: {refused:?}",
+                    cmd.len()
+                ));
             }
         }
     }

@@ -42,6 +42,7 @@ import {
   byMark,
   chatOf,
   keptFor,
+  type ApprovalWays,
   type Ask,
   type ChangedFile,
   type Home,
@@ -87,6 +88,7 @@ function AskAt({
   act: Home["act"];
   unlock: Unlock;
   settleMs?: number;
+  ways?: ApprovalWays;
   onChat: (chat: string) => void;
 }) {
   const { snapshot, reached } = shown;
@@ -104,6 +106,7 @@ function AskAt({
       now={snapshot.now}
       project={projectSaid(ask.project, shown)}
       reached={reached}
+      approval={shown.approval}
       gone={live === undefined}
       kept={keptFor(ask, shown.answers)}
       onChat={chat === undefined ? undefined : () => onChat(chat.chat)}
@@ -242,6 +245,7 @@ export function Phone({
             act={home.act}
             unlock={unlock}
             settleMs={settleMs}
+            ways={home.approvals}
             onChat={(chat) => open(toChat(chat))}
           />
         );
@@ -294,6 +298,7 @@ export function Phone({
             back={back}
             act={home.act}
             unlock={unlock}
+            ways={home.approvals}
             onStarted={(chat) => setStack(tab, (was) => [...was.slice(0, -1), toChat(chat)])}
           />
         );
@@ -331,6 +336,7 @@ export function Phone({
               standing={<Standing shown={shown} />}
               conversation={reads.ahead}
               act={home.act}
+              ways={home.approvals}
               heading={(element) => {
                 headings.current.inbox = element;
               }}

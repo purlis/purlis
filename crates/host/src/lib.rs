@@ -59,6 +59,8 @@ mod confining;
 #[cfg(unix)]
 mod connector;
 #[cfg(unix)]
+mod deciding;
+#[cfg(unix)]
 mod grading;
 #[cfg(unix)]
 mod hearing;
@@ -113,6 +115,8 @@ pub use confining::{
 pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
+#[cfg(unix)]
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
 #[cfg(unix)]
 pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
 #[cfg(unix)]

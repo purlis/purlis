@@ -269,6 +269,51 @@ fn check(
     }
 }
 
+/// The fixture's base directory, under a name no letter of which is random.
+///
+/// The guard asks the text of a line it cannot split whether it may name `git`, and a recorded
+/// line holds this directory's path. `tempfile`'s own names are random letters, so about one run
+/// in 7,000 drew one that spells `git` in some case, and an unclosed quote the recording lets
+/// through was refused.
+fn fixture_dir() -> tempfile::TempDir {
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .expect("a clock past 1970");
+    let name = format!("planeroot-{}-{}", std::process::id(), since.as_nanos());
+    tempfile::Builder::new()
+        .prefix(&name)
+        .rand_bytes(0)
+        .tempdir()
+        .expect("a temporary directory")
+}
+
+#[test]
+fn the_fixture_s_own_path_never_makes_a_recorded_line_name_git() {
+    purlis_core::unsteered!();
+    // `planeroot-generated.jsonl.gz:1087`, the row whose answer moved with the directory's name.
+    let refused = |base: &str| {
+        purlis_core::planeroot::plane_root_branch_reason(
+            &format!("\" -C {base}/ws/redirected mainlpasw :/"),
+            &format!("{base}/ws/subsec"),
+            &format!("{base}/plane-both"),
+        )
+    };
+    assert_eq!(refused("/nowhere/.tmpAb12cD"), None);
+    assert!(
+        refused("/nowhere/.tmpxGiT1a")
+            .is_some_and(|said| said.contains("cannot read this command")),
+        "a path that spells git no longer moves the answer, so `fixture_dir` need not avoid one"
+    );
+
+    let dir = fixture_dir();
+    let name = dir.path().file_name().unwrap().to_str().unwrap();
+    let drawn = name.strip_prefix("planeroot-").expect("the fixed prefix");
+    assert!(
+        drawn.chars().all(|c| c.is_ascii_digit() || c == '-'),
+        "{name} holds a letter that changes from run to run"
+    );
+}
+
 #[test]
 fn the_recorded_plane_root_cases_answer_what_the_python_answered() {
     purlis_core::unsteered!();
@@ -282,8 +327,13 @@ fn the_recorded_plane_root_cases_answer_what_the_python_answered() {
         );
         return;
     }
-    let dir = tempfile::tempdir().unwrap();
+    let dir = fixture_dir();
     let base = purlis_core::pypath::realpath(dir.path().to_str().unwrap());
+    assert!(
+        !base.to_lowercase().contains("git"),
+        "the temporary directory's path spells git ({base}), which moves recorded answers: run \
+         this with a TMPDIR that does not"
+    );
     build(Path::new(&base));
     let mut cmd = std::process::Command::new(std::env::current_exe().unwrap());
     cmd.args([

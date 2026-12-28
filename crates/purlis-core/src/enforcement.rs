@@ -139,6 +139,18 @@ pub fn unaccepted_said(on: AcceptedOn<'_>) -> String {
     )
 }
 
+/// **Why a refusal was made where nobody could check what the person accepted** (#10617): the
+/// chat's home is not purlis's app, which alone can verify it, and no window is there to. A clause
+/// to follow "because ". Never "isn't accepted": it may well be.
+pub fn unchecked_said(on: AcceptedOn<'_>) -> String {
+    format!(
+        "purlis could not check {} what the person accepted of this project's policy, so every rule is \
+         enforced. It is checked again once {} is open; a chat cannot do that.",
+        on.on(),
+        on.window()
+    )
+}
+
 /// One family of purlis's refusals (Q308, from the #6970 inventory).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Family {
@@ -1238,6 +1250,9 @@ pub struct Resolved {
     /// it lets [`in_force`] run the answer without the start's floor. A fact about the answer, not
     /// how anything runs: equality ignores it.
     pressed: bool,
+    /// **Whether nobody could check what the person accepted** ([`unchecked`], #10617): what a
+    /// refusal says in place of a policy not accepted. A cause, as [`Self::unaccepted`] is.
+    unchecked: bool,
 }
 
 /// Equal where they run the same: the cause of an enforced family ([`Resolved::unaccepted`]) is
@@ -1310,6 +1325,7 @@ impl Resolved {
             unaccepted: BTreeSet::new(),
             unaccepted_denies: crate::dispatchgrant::Denied::default(),
             pressed: false,
+            unchecked: false,
         }
     }
 
@@ -1420,6 +1436,7 @@ impl Resolved {
             .filter(|family| !own_merits(self, *family) && !own_merits(other, *family))
             .collect();
         stricter.unaccepted_denies = self.unaccepted_denies.with(&other.unaccepted_denies);
+        stricter.unchecked = self.unchecked || other.unchecked;
         stricter
     }
 
@@ -1485,6 +1502,25 @@ impl Resolved {
     /// started ([`Self::with_pressed`]).
     pub fn pressed(&self) -> bool {
         self.pressed
+    }
+
+    /// **This answer, saying nobody could check what the person accepted** ([`unchecked`]), as
+    /// the Policy answer carries it.
+    #[must_use]
+    pub fn with_unchecked(mut self, unchecked: bool) -> Self {
+        self.unchecked = unchecked;
+        self
+    }
+
+    /// **Why a family this policy enforces without its own merits is enforced**
+    /// ([`Self::unaccepted`]), and the way out, as a clause to follow "because ": the policy is
+    /// not accepted where it lives (`on`), or nobody could check that it is.
+    pub fn cause_said(&self, on: AcceptedOn<'_>) -> String {
+        if self.unchecked {
+            unchecked_said(on)
+        } else {
+            unaccepted_said(on)
+        }
     }
 
     /// **The dispatch denies held only because the acceptance is Broken or Waiting**: what the
@@ -2445,6 +2481,16 @@ fn under_start(asked: Resolved, started: &Resolved) -> Resolved {
     }
     let level = asked.level().max(started.level());
     asked.at_level(level)
+}
+
+/// **What runs where nobody can verify what the person accepted** (#10617): every family enforced,
+/// as a process with no answer runs ([`Resolved::all`]), with each family the committed file alone
+/// would not enforce marked, so its refusal says why ([`Resolved::cause_said`]). `root` is read
+/// for that word alone and loosens nothing.
+pub fn unchecked(root: &Path) -> Resolved {
+    let strict = Resolved::all(Mode::Enforce);
+    let marked = Resolved::accepting(&committed(root), &strict).unaccepted_keys();
+    strict.with_unaccepted(&marked).with_unchecked(true)
 }
 
 /// **The sandbox level a chat starting in the project at `root` runs at** before a person's own

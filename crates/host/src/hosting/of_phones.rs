@@ -29,7 +29,7 @@ use crate::asks::answers::{Known, Named};
 use crate::asks::{By, age_of};
 use crate::phones::route::Route;
 use crate::phones::view::View;
-use crate::phones::{NewKey, NotHeld, Phones, RanOut, from_hex, key_is, words_of};
+use crate::phones::{NotHeld, Phones, RanOut, from_hex, key_is, words_of};
 use crate::recording::{Choice, NotWorkedOn, PhoneEvent, RemovedBy, Stopped};
 
 /// What a host that pairs no phone says.
@@ -354,19 +354,9 @@ impl Hosting {
                 why: "this phone did not prove the new key it made, so it was not taken".into(),
             };
         };
-        if !phones.may_give_a_key(&device) {
-            return AskOutcome::Refused {
-                why: "this phone made too many new keys in an hour. Wait, and try again".into(),
-            };
-        }
         let (signed_by, now) = (by.signed_by.clone(), self.phones_clock());
-        let new = NewKey {
-            key: crate::asks::answers::hex(&new.written()),
-            unlock,
-            given_at: now,
-        };
         let held = tokio::task::spawn_blocking(move || {
-            phones.waits_with(&device, signed_by.as_deref(), now, new)
+            phones.waits_with(&device, signed_by.as_deref(), now, &new, unlock)
         })
         .await;
         match held {
