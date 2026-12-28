@@ -122,7 +122,7 @@ export function statesOf(project: number, size: Size): Moved[] {
     return {
       plane: rootOf(project), session: s, state: running ? "running" : "waiting",
       needs_you: asks || failed, asking: asks, queue, moved_at: ago((s % 40) / 10), sequence: at + 1,
-      reports: [], refusals: size.noise && s % 17 === 0 ? ["A file outside the project was not written"] : [],
+      reports: [], refusals: size.noise && s % 41 === 0 ? ["A file outside the project was not written"] : [],
       children: s % 10 === 1 && running ? [{ agent: "helper-1", state: "running" }, { agent: "helper-2", state: "running" }] : [],
       needs: failed
         ? [{ kind: "task_failed" as const, id: `t${s}`, chat: null, task: pick(TASK_NAMES, s), how: "failed" as const, why: "The suite could not start: its database never answered." }]
@@ -240,6 +240,16 @@ export function alertsOf(size: Size): AlertRow[] {
   return size.noise ? all : [];
 }
 
+export const MEMORIES = [...TASK_NAMES, ...ROOT_NAMES];
+type Row = [key: string, text: string, note: string, runs: string | null];
+const list = (key: string, title: string, mark: string, rows: Row[]) => ({
+  key, title, order: 10, mark, from: null, about: null,
+  blocks: [{
+    kind: "list" as const, empty: { headline: "Nothing kept yet", body: null, offer: null },
+    rows: rows.map(([row, text, note, runs]) => ({ key: row, text, note, mark, tone: row === "steward" ? "default" : "plain", detail: null, runs, actions: [] })),
+  }],
+});
+
 export function panelsOf(project: number, workspace: string, size: Size): Panels {
   const todo = (title: string, at: number) => ({ slug: `todo-${at}`, title, stamp: iso(at * 20).slice(0, 10) });
   const n = size.noise ? 3 : 1;
@@ -252,15 +262,15 @@ export function panelsOf(project: number, workspace: string, size: Size): Panels
     sessions: titles.slice(0, 7 * n).map((title, at) => ({
       path: `sessions/${at}.md`, title, when: iso(at * 9), persona: pick(PERSONAS, at), harness: "Claude Code", resumable: at % 2 === 0,
     })),
-    contributed: [{
-      key: "memory", title: "Memory", order: 10, mark: "memory", from: null, about: null,
-      blocks: [{
-        kind: "list", empty: { headline: "Nothing kept yet", body: null, offer: null },
-        rows: titles.slice(0, 7 * n).map((text, at) => ({
-          key: `memory:${at}`, text, note: iso(at * 30).slice(0, 10), mark: "none", tone: "none", detail: null, runs: null, actions: [],
-        })),
-      }],
-    }],
+    contributed: [
+      list("charter/memory", "Memory", "note", MEMORIES.slice(0, 7 * n).map((text, at): Row => [`memory:${at}`, text, iso(at * 30).slice(0, 10), `memory.open:workspace/${workspace}/m${at}`])),
+      list("charter/todos", "Todos", "todo", [
+        ...titles.slice(0, 6 * n).map((text, at): Row => [`todo-${at}`, text, iso(at * 20).slice(0, 10), null]),
+        ...titles.slice(18, 18 + 2 * n).map((text, at): Row => [`done/done-${at}`, text, iso(400 + at * 20).slice(0, 10), null]),
+      ]),
+      list("charter/sessions", "Sessions", "note", titles.slice(0, 7 * n).map((text, at): Row => [`sessions/${at}.md`, text, iso(at * 9).slice(0, 16).replace("T", " "), null])),
+      list("charter/personas", "Personas", "persona", PERSONAS.map((name, at): Row => [name, name, `${at + 1} memories`, `persona.show:${name}`])),
+    ],
   };
 }
 

@@ -47,12 +47,10 @@ export async function launch(name = "chromium") {
 }
 
 /** A page showing the window: `query` is `{ scene, theme, settings }`. Its errors are kept in
- *  `page.troubles`. */
+ *  `page.troubles`. Show the next scene in the same page with `show`: closing the last page ends
+ *  a single-process Chromium. */
 export async function openWindow(browser, query = {}, { width = 1440, height = 900 } = {}) {
-  const page = await browser.newPage({
-    viewport: { width, height },
-    colorScheme: query.theme === "light" ? "light" : "dark",
-  });
+  const page = await browser.newPage({ viewport: { width, height } });
   page.troubles = [];
   page.on("pageerror", (error) => page.troubles.push(String(error.stack ?? error).slice(0, 600)));
   page.on("console", (said) => {
@@ -67,6 +65,14 @@ export async function openWindow(browser, query = {}, { width = 1440, height = 9
       contentType: TYPES[extname(file)] ?? "application/octet-stream",
     });
   });
+  await show(page, query);
+  return page;
+}
+
+/** Shows another scene in `page`, once its reads are in. */
+export async function show(page, query = {}) {
+  page.troubles.length = 0;
+  await page.emulateMedia({ colorScheme: query.theme === "light" ? "light" : "dark" });
   const asked = new URLSearchParams(Object.entries(query).filter(([, value]) => value));
   await page.goto(`${ORIGIN}/window.html?${asked}`);
   await page.waitForFunction(() => document.querySelector("#root")?.childElementCount > 0);
@@ -82,7 +88,6 @@ export async function openWindow(browser, query = {}, { width = 1440, height = 9
     { timeout: 45_000, polling: 100 },
   );
   if (query.settings) await page.waitForTimeout(1500);
-  return page;
 }
 
 async function main() {
@@ -97,27 +102,32 @@ async function main() {
   const out = String(given.out ?? join(APP, "prototype/shots"));
   mkdirSync(out, { recursive: true });
   const [width, height] = list(given.size, "1440x900")[0].split("x").map(Number);
-  for (const name of list(given.browser, "chromium"))
-    for (const scene of list(given.scene, "busy"))
-      for (const theme of list(given.theme, "dark"))
-        for (const settings of list(given.settings, "")) {
-          const browser = await launch(name);
-          try {
-            const page = await openWindow(browser, { scene, theme, settings }, { width, height });
+  for (const name of list(given.browser, "chromium")) {
+    const browser = await launch(name);
+    let page;
+    try {
+      for (const scene of list(given.scene, "busy"))
+        for (const theme of list(given.theme, "dark"))
+          for (const settings of list(given.settings, "")) {
+            const query = { scene, theme, settings };
+            if (page === undefined) page = await openWindow(browser, query, { width, height });
+            else await show(page, query);
             if (typeof given.press === "string") {
               await page.locator(given.press).first().click();
               await page.waitForTimeout(500);
             }
-            const file = join(out, `${[scene, settings, theme, name].filter(Boolean).join("-")}.png`);
+            const said = [scene, settings, theme, name].filter(Boolean).join("-");
+            const file = join(out, `${said}.png`);
             await page.screenshot({ path: file });
             console.log(file);
             const unknown = await page.evaluate(() => [...globalThis.purlisPrototype.unknown]);
             if (unknown.length) console.log("  no answer for:", unknown.join(" "));
             if (given.errors) for (const one of page.troubles) console.log("  !", one);
-          } finally {
-            await browser.close().catch(() => undefined);
           }
-        }
+    } finally {
+      await browser.close().catch(() => undefined);
+    }
+  }
 }
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) await main();

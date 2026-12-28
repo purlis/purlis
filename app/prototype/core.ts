@@ -78,7 +78,7 @@ export function invent(scene: Scene, light: boolean): void {
     pending_asks: asks,
     answer_ask: (args) => {
       answered.add(String(args.ask));
-      setTimeout(() => say("asks-changed", args.plane), 50);
+      setTimeout(() => say("asks-changed", { plane: args.plane }), 50);
       return null;
     },
     inbox_updates: (args) => world.updatesOf(at(args), size),
