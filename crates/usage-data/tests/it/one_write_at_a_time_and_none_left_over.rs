@@ -121,13 +121,15 @@ fn a_send_that_could_not_be_listed_does_not_leave_and_is_not_tried_again_that_da
 }
 
 #[test]
-fn a_no_answers_the_ids_even_where_the_sent_list_will_not_go() {
+fn a_no_whose_sent_list_will_not_go_answers_the_ids_and_says_so() {
     let rig = Rig::new();
     let device = rig.device();
     device.say_yes(&[], at(DAY_ONE)).unwrap();
     let id = device.standing(at(DAY_ONE)).unwrap().id.unwrap();
     std::fs::create_dir(rig.dir().join(SENT_FILE)).unwrap();
-    assert_eq!(device.say_no(at(DAY_ONE)).unwrap(), [id]);
+    let deleted = device.say_no(at(DAY_ONE)).unwrap();
+    assert_eq!(deleted.ids, [id]);
+    assert!(deleted.sent_list_left.is_some(), "it is still there");
     assert_eq!(device.standing(at(DAY_ONE)).unwrap().sends, Sends::SaidNo);
 }
 

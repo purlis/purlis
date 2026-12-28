@@ -342,3 +342,12 @@ fn a_milestone_reached_under_a_clock_that_is_behind_is_told_the_next_time() {
     assert!(!device.record(ANSWERED, at("2001-01-01T00:00:00Z")).unwrap());
     assert!(device.record(ANSWERED, at(DAY_ONE)).unwrap());
 }
+
+#[test]
+fn what_a_clock_years_ahead_recorded_does_not_leave_with_the_look_that_corrects_the_id() {
+    let rig = Rig::new();
+    // No wait at all: what is there to send at a look leaves at it.
+    let device = said_yes(&rig, minutes(0));
+    device.record(ANSWERED, at("2036-01-01T00:00:00Z")).unwrap();
+    assert_eq!(rig.run(&device, at(DAY_ONE), days(2)), 0);
+}

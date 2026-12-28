@@ -118,8 +118,10 @@ fn a_no_deletes_every_id_what_waits_and_the_sent_list_and_hands_the_ids_back_onc
     assert_eq!(device.standing(now).unwrap().previous_ids, [first]);
     let second = device.standing(now).unwrap().id.unwrap();
 
-    assert_eq!(device.say_no(now).unwrap(), [first, second]);
-    assert!(device.say_no(now).unwrap().is_empty(), "kept nowhere");
+    let deleted = device.say_no(now).unwrap();
+    assert_eq!(deleted.ids, [first, second]);
+    assert!(deleted.sent_list_left.is_none());
+    assert!(device.say_no(now).unwrap().ids.is_empty(), "kept nowhere");
 
     let standing = device.standing(now).unwrap();
     assert_eq!((standing.id, standing.waiting), (None, None));

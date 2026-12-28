@@ -136,6 +136,16 @@ pub enum Sends {
     OtherTerms,
 }
 
+/// What a no deleted ([`UsageData::say_no`]).
+#[derive(Debug, Default)]
+pub struct Deleted {
+    /// Every ID, oldest first. They are kept nowhere, so it is the one time they are told.
+    pub ids: Vec<Uuid>,
+    /// Why the list of what was sent is still on the disk, where it would not go. It is shown no
+    /// more, and the next look for a due send or the next answer deletes it.
+    pub sent_list_left: Option<io::Error>,
+}
+
 /// Everything a person can be shown of Usage data on this device.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Standing {
@@ -220,9 +230,10 @@ impl UsageData {
     }
 
     /// **The person said no**, or turned it off: everything of Usage data is deleted but what stops
-    /// a repeat. Answers every ID that was deleted, oldest first, for the person to have what was
-    /// sent under them deleted too. They are kept nowhere, so it is the one time they are told.
-    pub fn say_no(&self, now: Timestamp) -> io::Result<Vec<Uuid>> {
+    /// a repeat. Answers every ID that was deleted, for the person to have what was sent under them
+    /// deleted too, and whether the sent list would not go. An error is a no that was not kept:
+    /// nothing was deleted, and the IDs are where they were.
+    pub fn say_no(&self, now: Timestamp) -> io::Result<Deleted> {
         let _held = kept::lock(&self.dir)?;
         let was = kept::read(&self.dir)?;
         // The no first: whatever fails after it, nothing more is kept or sent.
@@ -244,15 +255,12 @@ impl UsageData {
                 ..Kept::default()
             },
         )?;
-        // One that will not go is no reason to lose the IDs: it is shown no more, and the next look
-        // or the next answer deletes it.
-        let _ = kept::delete_sent(&self.dir);
-        Ok(was
-            .previous
-            .into_iter()
-            .map(|held| held.id)
-            .chain(was.id.map(|held| held.id))
-            .collect())
+        let sent_list_left = kept::delete_sent(&self.dir).err();
+        let previous = was.previous.into_iter().map(|held| held.id);
+        Ok(Deleted {
+            ids: previous.chain(was.id.map(|held| held.id)).collect(),
+            sent_list_left,
+        })
     }
 
     /// **Notes `passed` as already happened**, where facts are kept: none is told from now on. To

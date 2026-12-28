@@ -32,10 +32,10 @@ use jiff::Timestamp;
 #[cfg(feature = "test-support")]
 pub use purlis_usage_data::recording;
 pub use purlis_usage_data::{
-    About, Agreed, Answer, Build, Carried, Carrier, Channel, Device, Event, Fact, LOOK_EVERY,
-    Milestone, NotKept, Os, Outcome, Recipient, Request, Sends, Sent, Standing, Terms, UsageData,
+    About, Agreed, Answer, Build, Carried, Carrier, Channel, Deleted, Device, Event, Fact,
+    LOOK_EVERY, Milestone, NotKept, Os, Outcome, Recipient, Request, Sends, Sent, Standing, Terms,
+    UsageData,
 };
-use uuid::Uuid;
 
 use crate::hookwire::Report;
 use crate::netlog;
@@ -130,16 +130,16 @@ fn random() -> io::Result<u128> {
 }
 
 /// **The person's answer, kept.** A yes notes what has already happened on this machine. A no
-/// answers every ID it deleted ([`UsageData::say_no`]), which are kept nowhere; a yes answers none.
+/// answers what it deleted ([`UsageData::say_no`]); a yes deletes nothing.
 pub fn answer(
     data: &UsageData,
     config_root: &Path,
     yes: bool,
     now: Timestamp,
-) -> Result<Vec<Uuid>, NotKept> {
+) -> Result<Deleted, NotKept> {
     if yes {
         data.say_yes(&passed(config_root, now), now)?;
-        Ok(Vec::new())
+        Ok(Deleted::default())
     } else {
         Ok(data.say_no(now)?)
     }

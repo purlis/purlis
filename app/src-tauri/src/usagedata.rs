@@ -58,6 +58,15 @@ pub struct UsageDataTerms {
     pub notice: u32,
 }
 
+/// What a no deleted. A yes deletes nothing: an empty list, and no error.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct UsageDataDeleted {
+    /// Every ID, oldest first. Kept nowhere, so this is the one time they are told.
+    pub ids: Vec<String>,
+    /// Why the list of what was sent is still on the disk, or none where it is gone too.
+    pub sent_list_left: Option<String>,
+}
+
 /// What came of a send.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -164,19 +173,27 @@ pub async fn usage_data() -> Result<UsageDataStanding, String> {
 }
 
 /// Keeps the person's answer about Usage data. A yes is refused by a build that has nobody to send
-/// it to, and answers an empty list. A no deletes everything of Usage data but what stops a repeat,
-/// and answers every ID it deleted, oldest first: kept nowhere, so this is the one time the window
-/// can offer them for Delete my data. The window's alone.
+/// it to. A no deletes everything of Usage data but what stops a repeat, and answers every ID it
+/// deleted: kept nowhere, so this is the one time the window can offer them for Delete my data. It
+/// answers them also where the sent list would not go, and says so. The window's alone.
 #[tauri::command]
 #[specta::specta]
-pub async fn answer_usage_data(yes: bool) -> Result<Vec<String>, String> {
+pub async fn answer_usage_data(yes: bool) -> Result<UsageDataDeleted, String> {
     crate::answer(
         "answer_usage_data",
         "keeping your answer about Usage data",
         move || {
             let (root, data) = here()?;
             usagedata::answer(&data, &root, yes, jiff::Timestamp::now())
-                .map(|deleted| deleted.iter().map(ToString::to_string).collect())
+                .map(|deleted| UsageDataDeleted {
+                    ids: deleted.ids.iter().map(ToString::to_string).collect(),
+                    sent_list_left: deleted.sent_list_left.map(|err| {
+                        format!(
+                            "purlis could not delete the list of what this machine sent: {err}. It \
+                             tries again by itself."
+                        )
+                    }),
+                })
                 .map_err(|err| format!("purlis could not keep your answer about Usage data: {err}"))
         },
     )
