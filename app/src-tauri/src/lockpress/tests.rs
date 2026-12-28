@@ -86,6 +86,7 @@ impl LockReads for Forge {
                 classic: vec![],
                 sign_in_can_bypass: Some(false),
                 checks_bypassed: Vec::new(),
+                checks_bypass_unsaid: Vec::new(),
                 ci: None,
                 roles_only: false,
                 unread_group_rules: None,

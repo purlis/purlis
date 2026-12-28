@@ -108,7 +108,6 @@ export function WhoCanSignIn({
         <Button
           aria-label={`Save who can sign in to ${host}`}
           pending={saving}
-          pendingSays="Saving…"
           unavailable={unchanged}
           onPress={press}
         >

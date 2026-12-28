@@ -122,6 +122,14 @@ afterEach(() => {
   clearMocks();
 });
 
+/** The press at work is the button called `name`, with its mark, and it takes no second press. */
+const atWork = (name: string) =>
+  waitFor(() => {
+    const button = screen.getByRole("button", { name: new RegExp(`^${name}`) });
+    expect(button.querySelector(".spinning")).not.toBeNull();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+  });
+
 describe("ConnectStep", () => {
   it("never says Connected, or ready to run chats, beside a pool whose add was not taken", () => {
     core();
@@ -1440,5 +1448,82 @@ describe("ConnectStep", () => {
       await screen.findByRole("textbox", { name: "Its address" });
       expect(screen.queryByRole("radiogroup", { name: /Who can sign in/ })).toBeNull();
     });
+  });
+});
+
+describe("a press beside a finding (#10789)", () => {
+  const next = (id: string, label: string) => ({ id, label, does: "", command: null, url: null });
+  const pinChanged = step({
+    state: "attention",
+    cause: "pool-pin-changed",
+    findings: ["build-box shows a different key than the one you trusted."],
+    next: next("check-and-trust-again", "Check and trust again"),
+  });
+  const made = (one: PoolSetupStep): PoolSetupShown => ({ ...shown(one), pool: "builds" });
+  const draw = (one: PoolSetupStep) =>
+    render(
+      <ConnectStep
+        step={one}
+        shown={made(one)}
+        plane="p"
+        onShown={() => {}}
+        changed={() => {}}
+        onNext={() => {}}
+      />,
+    );
+  const sent = (calls: { cmd: string }[], cmd: string) =>
+    calls.filter((one) => one.cmd === cmd).length;
+
+  it.each([
+    ["Check and trust again", "pool_setup_check_and_trust_again", "Check again"],
+    ["Check again", "pool_setup_check_again", "Check and trust again"],
+  ])(
+    "shows %s at work, takes no second press and holds the one beside it",
+    async (name, cmd, other) => {
+      const calls = core({ [cmd]: () => new Promise(() => {}) });
+      draw(pinChanged);
+      await userEvent.click(await screen.findByRole("button", { name }));
+      await atWork(name);
+      const beside = screen.getByRole("button", { name: other });
+      expect(beside).toHaveAttribute("aria-disabled", "true");
+      expect(beside.querySelector(".spinning")).toBeNull();
+      await userEvent.click(screen.getByRole("button", { name: new RegExp(`^${name}`) }));
+      await userEvent.click(beside);
+      expect(
+        sent(calls, "pool_setup_check_and_trust_again") + sent(calls, "pool_setup_check_again"),
+      ).toBe(1);
+    },
+  );
+
+  it("shows Keep the pool as it is at work, and sends it once", async () => {
+    const calls = core({ pool_setup_keep_pool_as_it_is: () => new Promise(() => {}) });
+    draw(
+      step({
+        state: "attention",
+        cause: "context-moved",
+        findings: ["The context moved."],
+        next: next("connect-again", "Connect again"),
+        other: next("keep-as-it-is", "Keep the pool as it is"),
+      }),
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Keep the pool as it is" }));
+    await atWork("Keep the pool as it is");
+    await userEvent.click(screen.getByRole("button", { name: /^Keep the pool as it is/ }));
+    expect(sent(calls, "pool_setup_keep_pool_as_it_is")).toBe(1);
+  });
+
+  it("says why a call was rejected, and can be pressed again", async () => {
+    core({
+      pool_setup_check_again: () => {
+        throw new Error("the core went away");
+      },
+    });
+    draw(pinChanged);
+    await userEvent.click(await screen.findByRole("button", { name: "Check again" }));
+    expect(await screen.findByText(/the core went away/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Check again" })).not.toHaveAttribute(
+      "aria-disabled",
+    );
+    expect(screen.queryByText(/^Checking build-box again/)).toBeNull();
   });
 });

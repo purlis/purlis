@@ -123,7 +123,7 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
       });
   };
 
-  const waiting = step.at === "code" ? (step.now?.waiting ?? null) : null;
+  const phone = step.at === "code" ? (step.now?.waiting ?? null) : null;
   const readsOnly = step.at === "code" && step.now?.reads_only === true;
   const used = step.at === "code" && step.text === null;
   return (
@@ -140,7 +140,8 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
             : {
                 children: "Pair phone",
                 variant: "grants",
-                isDisabled: waiting === null || number.length !== DIGITS,
+                // eslint-disable-next-line purlis/button-at-work -- `waiting` is the name of a phone that asks: what the press lacks
+                isDisabled: phone === null || number.length !== DIGITS,
                 "aria-disabled": sending || undefined,
                 "aria-busy": sending,
                 onPress: confirm,
@@ -169,16 +170,16 @@ export function PairPhone({ onClose }: { onClose: () => void }) {
         </>
       )}
 
-      {used && waiting === null && (
+      {used && phone === null && (
         <p className="pending" role="status" aria-busy="true">
           A phone scanned the code. Use Face ID or Touch ID on it to go on…
         </p>
       )}
 
-      {waiting !== null && (
+      {phone !== null && (
         <>
           <p role="status">
-            <bdi>{waiting}</bdi> asks to be paired. Type the six digits it shows.
+            <bdi>{phone}</bdi> asks to be paired. Type the six digits it shows.
           </p>
           {readsOnly && <p>This phone can read here, and can't approve.</p>}
           <TextField

@@ -148,7 +148,7 @@ export const Saving: Story = {
     );
     await expect(
       await within(canvasElement).findByRole("button", { name: "Saving…" }),
-    ).toBeDisabled();
+    ).toHaveAttribute("aria-disabled", "true");
   },
 };
 

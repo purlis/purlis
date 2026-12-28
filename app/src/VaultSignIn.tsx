@@ -273,7 +273,7 @@ export function VaultSignIn({
                   }
                 }}
               />
-              <Button isDisabled={busy} onPress={give}>
+              <Button pending={busy} onPress={give}>
                 Use this token
               </Button>
             </>
@@ -328,10 +328,7 @@ export function VaultSignIn({
             />
           )}
           <SettingActions>
-            <Button
-              isDisabled={busy}
-              onPress={() => void begin(null, pinned === "" ? null : pinned)}
-            >
+            <Button pending={busy} onPress={() => void begin(null, pinned === "" ? null : pinned)}>
               Use this account
             </Button>
           </SettingActions>
@@ -343,7 +340,7 @@ export function VaultSignIn({
           {how === "token"
             ? "purlis has the token for this set-up, and it is not on this page."
             : "purlis signs in through the 1Password app for this set-up."}{" "}
-          <Button size="sm" isDisabled={busy} onPress={again}>
+          <Button size="sm" unavailable={busy} onPress={again}>
             {how === "token" ? "Give another token" : "Choose another account"}
           </Button>
         </p>

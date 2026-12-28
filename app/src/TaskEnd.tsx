@@ -286,19 +286,10 @@ export function TaskEndConfirm({
       </Tooltip>
       {/* The way out first, then the answer at the edge: the answer bar's order, which every
           question keeps, inline ones too (#1719). */}
-      <Button ref={keep} isDisabled={busy} onPress={onKeep}>
+      <Button ref={keep} unavailable={busy} onPress={onKeep}>
         Keep
       </Button>
-      {/* Unavailable while it is answered, never disabled: the keyboard stays on it, for a
-          refusal (#9850). */}
-      <Button
-        variant="danger"
-        aria-disabled={busy || undefined}
-        aria-busy={busy}
-        onPress={() => {
-          if (!busy) onAnswer();
-        }}
-      >
+      <Button variant="danger" pending={busy} onPress={onAnswer}>
         {answer}
       </Button>
       {trouble && (

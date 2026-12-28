@@ -139,13 +139,19 @@ export function SandboxChoose({ block, id }: { block: ChatBlocked; id: string })
             />
           )}
           <ButtonRow size="sm" className="block-allow-actions">
-            <Button size="sm" variant="grants" isDisabled={busy || target === ""} onPress={choose}>
+            <Button
+              size="sm"
+              variant="grants"
+              pending={busy}
+              isDisabled={target === ""}
+              onPress={choose}
+            >
               {what === "socket" ? "Use this socket" : "Use this service"}
             </Button>
           </ButtonRow>
         </>
       )}
-      {said !== undefined && <p>{said}</p>}
+      {said !== undefined && <p role="alert">{said}</p>}
     </div>
   );
 }
