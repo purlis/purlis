@@ -767,7 +767,7 @@ impl Book {
         answer: &str,
         tell: Tell<'_>,
     ) -> Option<(u64, oneshot::Receiver<AskOutcome>)> {
-        let (Giver::Window(link), carry) = self.to_carry(project, ask, answer)? else {
+        let (Giver::Window(link), carry) = self.next_to_carry(project, ask, answer)? else {
             return None;
         };
         let question = carry.question;
@@ -787,7 +787,7 @@ impl Book {
         ask: &str,
         answer: &str,
     ) -> Option<(PathBuf, AnswerToCarry)> {
-        match self.to_carry(project, ask, answer)? {
+        match self.next_to_carry(project, ask, answer)? {
             (Giver::Home(path), carry) => Some((path, carry)),
             (Giver::Window(_), _) => None,
         }
@@ -795,7 +795,7 @@ impl Book {
 
     /// The accepted answer to `project`'s ask `ask`, under a question of its own, and who carries
     /// it out.
-    fn to_carry(
+    fn next_to_carry(
         &mut self,
         project: &str,
         ask: &str,
