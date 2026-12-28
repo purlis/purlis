@@ -634,7 +634,7 @@ impl Recorded for ConfirmedRecorded {
             project_id.as_deref(),
             chat,
             head,
-            &|owner| purlis_core::dispatchrecord::task_on(project, chat, owner, head.branch),
+            &|owner| purlis_core::dispatchrecord::link_on(project, chat, owner, head.branch),
         )
     }
 
@@ -1259,12 +1259,17 @@ mod tests {
             Standing::RunningTask("1".repeat(40))
         );
         assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
-        for (chat, branch) in [("parent", "task/other"), ("stranger", "task/work")] {
-            assert_eq!(
-                stands(chat, branch, "1"),
-                not(NotOwned::DoesNotCount),
-                "{chat} {branch}"
-            );
+        let not_cut = NotOwned::NotCut {
+            branch: "task/other".to_owned(),
+        };
+        let not_above = NotOwned::NotAbove {
+            owner: Some("a chat".to_owned()),
+        };
+        for (chat, branch, why) in [
+            ("parent", "task/other", not_cut),
+            ("stranger", "task/work", not_above),
+        ] {
+            assert_eq!(stands(chat, branch, "1"), not(why), "{chat} {branch}");
             assert_eq!(
                 stands(chat, branch, "2"),
                 not(NotOwned::MovedSince),

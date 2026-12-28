@@ -107,7 +107,8 @@ pub enum Cause {
 /// A vault failure: its kind, the sentence charter prints for it, and its diagnosed cause.
 ///
 /// **The sentence never holds a value.** Every constructor in this module is handed names —
-/// a vault, a key, a URI, an exit status — and nothing a resolver printed.
+/// a vault, a key, a URI, an exit status — and nothing a resolver printed, but for what `op` said
+/// of a write it refused, every value of the item masked ([`onepassword`]).
 ///
 /// **The sentence is [`Markup`](crate::tui::Markup)** (#3321): purlis's own words go in as
 /// they are, and a name or a path spliced into one is escaped, its line ends too, so it cannot
@@ -129,7 +130,8 @@ impl VaultError {
     /// what to run); it was built as [`Markup`](crate::tui::Markup), so the only line ends it
     /// holds are purlis's own, and a name's are marked. What a provider's program printed never
     /// goes into one: `op`'s and a resolver's output are withheld, because they can hold the
-    /// secret.
+    /// secret. The one exception is `op`'s stderr for a write it refused, whose values purlis
+    /// knows and masks, each line of it escaped as any value is.
     pub fn said(&self) -> crate::tui::Markup {
         self.message.clone()
     }
