@@ -1202,9 +1202,12 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
         .any(|word| named.eq_ignore_ascii_case(word));
     // A password may start with a `$`, so after its key a bare `$NAME` is a variable only where the
     // name is a credential's own ([`is_a_variable_name`]).
+    let of_a_password = ["password", "passwd"]
+        .iter()
+        .any(|word| named.eq_ignore_ascii_case(word));
     let stands_for_one = |one: &str| {
         is_a_placeholder(one)
-            && (lenient
+            && (!of_a_password
                 || one
                     .strip_prefix('$')
                     .is_none_or(|name| name.starts_with('{') || is_a_variable_name(name)))
@@ -1242,7 +1245,8 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
     let closed = after.trim_start_matches(|c: char| CLOSING.contains(&c) || matches!(c, ']' | '`'));
     let marked = closed.len() < after.len();
     // A quoted value ends at its quote: a minified line goes straight on after a comma.
-    // Beside a password's placeholder, what goes on may hold the password under any name.
+    // Beside a password's placeholder, what goes on may hold the password under any name. A date
+    // is none.
     if quoted && after.starts_with([',', ';', ')', ']', '}']) {
         let beside = after
             .split(|c: char| {
@@ -1252,7 +1256,7 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
                         '"' | '\'' | ',' | ':' | ';' | '{' | '}' | '[' | ']' | '(' | ')'
                     )
             })
-            .any(looks_like_a_value);
+            .any(|word| looks_like_a_value(word) && !is_a_date(word));
         return (lenient || !beside).then_some(end);
     }
     let spaced = closed
@@ -1267,6 +1271,19 @@ fn no_credential_len(text: &str, key: std::ops::Range<usize>, at: usize) -> Opti
         });
     let worded = !lenient && !marked && next.starts_with(char::is_alphanumeric);
     (spaced && !joined && !worded && !any_reads_as_a_value(next)).then_some(end)
+}
+
+/// Whether `word` is a day, or a day and what a split at `:` leaves of its time:
+/// `2026-12-28T10`.
+fn is_a_date(word: &str) -> bool {
+    static ONCE: OnceLock<Regex> = OnceLock::new();
+    ONCE.get_or_init(|| {
+        Regex::new(
+            r"\A(?:19|20)\d\d-?(?:0[1-9]|1[0-2])-?(?:0[1-9]|[12]\d|3[01])(?:[Tt](?:[01]\d|2[0-3])(?:[0-5]\d){0,2}(?:\.\d{1,9})?[Zz]?)?\z",
+        )
+        .expect("a pattern this module wrote")
+    })
+    .is_match(word)
 }
 
 /// A key that says only that it holds a value, next on the line: its name, in quotes or not, and
@@ -4718,6 +4735,33 @@ mod narrowed_tests {
         ] {
             clean(text);
         }
+    }
+
+    #[test]
+    fn a_date_beside_a_masked_password_is_no_value_and_an_api_key_may_name_a_variable() {
+        for beside in [
+            "2026-12-28",
+            "2026-12-28T10:00:00Z",
+            "2026-12-28T10:00:00.123+04:00",
+            "20261228T100000Z",
+        ] {
+            clean(&format!(
+                "{{\"password\":\"********\",\"created\":\"{beside}\"}}"
+            ));
+        }
+        clean("api_key: $MY_THING");
+        clean("apikey: '$MY_THING'");
+        let random = ["x9f2", "k1m7Qz"].concat();
+        for beside in [
+            // As long as a date, and none.
+            "2026-99-28T10".to_owned(),
+            format!("2026-12-28T{random}"),
+            format!("2026-12-28T10\",\"actual\":\"{random}"),
+        ] {
+            let text = format!("{{\"password\":\"********\",\"created\":\"{beside}\"}}");
+            assert_eq!(secret_kind(&text), ASSIGNMENT, "{text}");
+        }
+        assert_eq!(secret_kind("passwd: '$UMMER24'"), ASSIGNMENT);
     }
 
     #[test]
