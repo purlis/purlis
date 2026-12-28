@@ -246,7 +246,7 @@ pub(super) fn carry_out(
             workspace: one.workspace.clone(),
             id: one.id.clone(),
         };
-        if ended.iter().any(|gone| gone.id == at.id) {
+        if ended.contains(&at) {
             continue;
         }
         let row = known.get(&(one.workspace.clone(), one.id.clone()));
@@ -267,9 +267,6 @@ pub(super) fn carry_out(
                     |stays| stays.reason.clone(),
                 ),
         };
-        if reason.kind == ReasonKind::Unread {
-            continue;
-        }
         applied.kept.push((at, reason));
     }
     Some(ActOutcome::Applied(applied))
