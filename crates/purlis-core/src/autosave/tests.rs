@@ -192,6 +192,7 @@ fn repo_standing(stage: Stage, changed: u32) -> crate::reposave::Standing {
         stage,
         branch: Some("feature/x".into()),
         changed,
+        held: 0,
         ahead: None,
         pr: None,
         merge: None,

@@ -15210,7 +15210,7 @@ export type RepoSaving = {
 	stage: string,
 	/**  The branch the clone is on; `null` on none. */
 	branch: string | null,
-	/**  Files a save would take. */
+	/**  Files changed in it. A save takes all but the scan's allowlist. */
 	changed: number,
 	/**  Commits the remote's copy of the branch lacks; `null` for a branch never pushed. */
 	ahead: number | null,

@@ -181,6 +181,109 @@ fn a_save_pushes_its_commit_by_id() {
     );
 }
 
+/// A chat's own push asks the allowlist on the remote, so no save sends a change to it: it stays
+/// on disk, it is named, and the rest is saved.
+#[test]
+fn no_save_of_a_repo_takes_a_change_to_the_scans_allowlist() {
+    for name in crate::scanallow::spellings() {
+        for (trigger, staged) in [
+            (Trigger::Manual, true),
+            (Trigger::Cli, false),
+            (Trigger::Quiet, false),
+            (Trigger::Quit, true),
+        ] {
+            let f = Fixture::new("[repos.widget]\nmode = \"push\"\nautosave = true\n");
+            run(&f.clone, &["checkout", "-q", "-b", "feature/x"]);
+            std::fs::write(f.clone.join("src.rs"), "fn main() {}\n").unwrap();
+            std::fs::write(f.clone.join(name), "# mine\n").unwrap();
+            if staged {
+                run(&f.clone, &["add", "-A"]);
+            }
+
+            let (code, said) = f.save_with(trigger, &[]);
+
+            assert_eq!(code, 0, "{trigger:?}: {said}");
+            assert_eq!(f.remote_has("feature/x"), Some(f.head()), "{said}");
+            assert_eq!(
+                run(&f.clone, &["ls-tree", "-r", "--name-only", "HEAD"]),
+                "README.md\nsrc.rs\n",
+                "{trigger:?}: {said}"
+            );
+            assert_eq!(run(&f.clone, &["diff", "--cached", "--name-only"]), "");
+            assert_eq!(
+                std::fs::read_to_string(f.clone.join(name)).unwrap(),
+                "# mine\n"
+            );
+            assert!(
+                said.contains(name) && said.contains(planegit::ALLOWLIST_CHANGED),
+                "{trigger:?}: {said}"
+            );
+            // Said to be changed, and nothing for a save to try again.
+            let seen = f.standing();
+            assert_eq!((seen.changed, seen.held), (1, 1));
+            assert_eq!(seen.stage, Stage::Changed);
+            assert!(!seen.worth_saving(), "auto-save would try for ever");
+        }
+    }
+}
+
+/// An edit and a removal alike, and one staged while the save works.
+#[test]
+fn what_a_repo_has_of_the_allowlist_stays_as_it_was_committed() {
+    let name = crate::scanallow::NEW_FILE;
+    let edit: fn(&Path) = |clone| {
+        std::fs::write(clone.join(crate::scanallow::NEW_FILE), "# mine\n").unwrap();
+        run(clone, &["add", "-A"]);
+    };
+    let remove: fn(&Path) = |clone| {
+        std::fs::remove_file(clone.join(crate::scanallow::NEW_FILE)).unwrap();
+        run(clone, &["add", "-A"]);
+    };
+    for change in [edit, remove] {
+        for meanwhile in [false, true] {
+            let f = Fixture::new("[repos.widget]\nmode = \"commit\"\n");
+            std::fs::write(f.clone.join(name), "# as committed\n").unwrap();
+            run(&f.clone, &["add", "-A"]);
+            run(&f.clone, &["commit", "-q", "-m", "the allowlist"]);
+            std::fs::write(f.clone.join("a.md"), "a").unwrap();
+
+            let (code, said) = if meanwhile {
+                doing_at(&AFTER_THE_ADD, change, || f.save())
+            } else {
+                change(&f.clone);
+                f.save()
+            };
+
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(run(&f.clone, &["show", "HEAD:a.md"]), "a", "{said}");
+            assert_eq!(
+                run(&f.clone, &["show", &format!("HEAD:{name}")]),
+                "# as committed\n",
+                "{said}"
+            );
+            assert!(said.contains(planegit::ALLOWLIST_CHANGED), "{said}");
+        }
+    }
+}
+
+/// Alone, it makes no commit, and the save says why it saved nothing.
+#[test]
+fn a_repo_with_only_a_change_to_the_allowlist_makes_no_commit() {
+    let f = Fixture::new("[repos.widget]\nmode = \"commit\"\nautosave = true\n");
+    std::fs::write(f.clone.join(crate::scanallow::NEW_FILE), "# mine\n").unwrap();
+    let before = f.head();
+
+    let (code, said) = f.save();
+
+    assert_eq!(code, 1, "{said}");
+    assert_eq!(f.head(), before, "{said}");
+    let line = &f.journal()[0];
+    assert_eq!(line["outcome"], "held", "{line}");
+    assert_eq!(line["detail"], planegit::HELD_BACK, "{line}");
+    assert_eq!(f.standing().stage, Stage::Changed);
+    assert!(!f.standing().worth_saving());
+}
+
 #[test]
 fn a_repo_nobody_configured_is_left_exactly_as_it_is() {
     // The default is `off` (ADR 0051, amended 2026-09-25): no commit, no push, no PR, whoever
@@ -856,6 +959,7 @@ fn at_rest() -> Standing {
         stage: Stage::Saved,
         branch: Some("main".into()),
         changed: 0,
+        held: 0,
         ahead: Some(0),
         pr: None,
         merge: None,

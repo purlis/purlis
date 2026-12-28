@@ -282,7 +282,7 @@ pub fn repo_at_quit(
         no_push,
         mid_turn: &crate::reposave::nobody_working,
     };
-    if standing.changed > 0 {
+    if standing.changed > standing.held {
         let code = crate::reposave::save_claimed(
             &request(true),
             crate::planegit::Trigger::Quit,

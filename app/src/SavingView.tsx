@@ -619,8 +619,8 @@ function ConfirmSaveAll({
       title={title}
       description={
         <p className="came-back ui-text-secondary">
-          A repo&apos;s save commits every file changed in it on the branch it is on, then goes as
-          far as its mode says.
+          A repo&apos;s save commits every file changed in it on the branch it is on, except the
+          secret scan&apos;s allowlist, then goes as far as its mode says.
         </p>
       }
       // `danger`: a save commits, and goes as far as each repo's mode says, a push included, and
