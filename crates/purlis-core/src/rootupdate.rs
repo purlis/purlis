@@ -292,12 +292,13 @@ fn found_in(root: &Path, names: &[&str]) -> Vec<String> {
             continue;
         }
         let (above, last) = name.rsplit_once('/').unwrap_or(("", name));
+        let last = crate::casefold::folded(last);
         let mut there: Vec<String> = std::fs::read_dir(root.join(above))
             .into_iter()
             .flatten()
             .flatten()
             .filter_map(|entry| entry.file_name().into_string().ok())
-            .filter(|entry| sandbox::is_part(last, entry))
+            .filter(|entry| sandbox::is_part(&last, &crate::casefold::folded(entry)))
             .map(|entry| Path::new(above).join(entry).display().to_string())
             .collect();
         there.sort();
@@ -331,9 +332,10 @@ pub fn path_is_denied(path: &str, root: &Path) -> bool {
     let Some(last) = names.last() else {
         return false;
     };
+    let last = crate::casefold::folded(last);
     let manifest = sandbox::MANIFESTS
         .iter()
-        .any(|name| name.eq_ignore_ascii_case(last));
+        .any(|name| crate::casefold::folded(name) == last);
     manifest && (names.len() == 1 || climbs) && (inside.is_some() || !spelled.is_absolute())
 }
 

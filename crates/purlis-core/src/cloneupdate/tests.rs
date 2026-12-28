@@ -3897,3 +3897,18 @@ fn a_variable_program_is_not_a_clone_on_a_line_that_never_spells_clone() {
         assert_eq!(sub, "clone", "{line}");
     }
 }
+
+/// A file git could not write is a held one by each name a disk that folds case takes for it.
+#[test]
+fn a_file_git_could_not_write_is_told_under_every_spelling_of_a_held_name() {
+    for spelled in [
+        "PURLIS.toml",
+        "purli\u{17f}.toml",
+        ".v\u{17f}code/tasks.json",
+    ] {
+        let text = format!("error: unable to create file {spelled}: Operation not permitted\n");
+        assert!(stopped("git pull", &text).is_some(), "{spelled}");
+    }
+    let free = "error: unable to create file notes.md: Operation not permitted\n";
+    assert_eq!(stopped("git pull", free), None);
+}

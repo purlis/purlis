@@ -1314,12 +1314,12 @@ pub fn guard(root: &Path, target: &Path, after: Option<&str>) -> Result<(), Stri
     let said = || shown(&base, &lands);
     let parts: Vec<String> = inside
         .components()
-        .map(|part| part.as_os_str().to_string_lossy().to_lowercase())
+        .map(|part| crate::casefold::folded(&part.as_os_str().to_string_lossy()))
         .collect();
     let manifests: Vec<String> = [crate::names::PLANE_MANIFEST, crate::names::LOCAL_SETTINGS]
         .iter()
         .flat_map(|n| std::iter::once(n.write).chain(n.reads.iter().copied()))
-        .map(str::to_lowercase)
+        .map(crate::casefold::folded)
         .collect();
     for (at, part) in parts.iter().enumerate() {
         if part == ".gitignore" {
@@ -1357,15 +1357,15 @@ pub fn guard(root: &Path, target: &Path, after: Option<&str>) -> Result<(), Stri
     Ok(())
 }
 
-/// Whether `name`, already lower-cased, is the first name of one the sandbox denies a chat as
-/// later code ([`crate::sandbox::PLANTED`]).
+/// Whether `name`, already folded ([`crate::casefold::folded`]), is the first name of one the
+/// sandbox denies a chat as later code ([`crate::sandbox::PLANTED`]).
 fn planted_name(name: &str) -> bool {
     crate::sandbox::PLANTED.iter().any(|planted| {
         planted
             .path
             .split('/')
             .next()
-            .is_some_and(|first| crate::sandbox::is_part(&first.to_lowercase(), name))
+            .is_some_and(|first| crate::sandbox::is_part(&crate::casefold::folded(first), name))
     })
 }
 
