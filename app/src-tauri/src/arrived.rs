@@ -66,22 +66,19 @@ pub fn heard(
     if held_as(root)? != found.project {
         return Ok(());
     }
-    found
-        .keep(root, pool, name)
-        .or(Ok(()))
-        .map_err(|why: std::io::Error| {
-            format!(
-                "what appeared in the folders of chat {} on a runner was not kept: {why}",
-                found.chat
-            )
-        })
+    found.keep(root, pool, name).map_err(|why| {
+        format!(
+            "what appeared in the folders of chat {} on a runner was not kept: {why}",
+            found.chat
+        )
+    })
 }
 
 /// **Lines of `pool`'s runner's log were not kept for this window to read** (#10542): what a look
 /// found may have been among them, so each of `chats`, those the window has on that pool by id and
 /// name, is told of as one whose check is incomplete.
 pub fn missed(root: &Path, pool: Option<&str>, chats: &[(String, String)]) -> Result<(), String> {
-    if chats.is_empty() || cfg!(all()) {
+    if chats.is_empty() {
         return Ok(());
     }
     let project = held_as(root)?;

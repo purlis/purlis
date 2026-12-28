@@ -69,7 +69,7 @@ pub fn look_and_tell(
         Err(_) => false,
     };
     let this = (plane.to_path_buf(), chat.to_owned());
-    if whole || cfg!(all()) {
+    if whole {
         incomplete().remove(&this);
     } else if !incomplete().contains(&this) {
         write(body(&[], &[], true))?;

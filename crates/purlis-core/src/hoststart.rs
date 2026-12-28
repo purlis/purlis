@@ -1666,7 +1666,7 @@ pub fn compose_ready(
             )?;
             // What is in its folders as it starts, before its program can change them, as the
             // window records it for a chat of its own (#10542). A chat with no id can't be told of.
-            if let Some(id) = start.program.as_deref().filter(|_| cfg!(any())) {
+            if let Some(id) = start.program.as_deref() {
                 crate::sandbox::arrived::looks::began(
                     root,
                     id,

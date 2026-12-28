@@ -262,8 +262,10 @@ means.
   between those and the rest of your project; opening an unpacked crate or package in an editor, or
   a link to one, trusts what a chat could have written. What git runs from, and mise's config, stay refused in a
   `node_modules`. The Inbox names such a link when the chat's turn ends, for a chat on a runner or a
-  machine you reach over SSH too, once its link is up. The project's cargo home is seeded with
-  where your crates come from
+  machine you reach over SSH too, once its link is up. That machine takes the look itself, so one
+  that runs a purlis from before this was added names nothing until it is updated. The Inbox says
+  that a check is incomplete where a look could not be taken in full or its result did not reach
+  your desktop. The project's cargo home is seeded with where your crates come from
   (registries and source replacements), never your tokens or credential providers, so a
   private registry that needs a login is not reached from a sandboxed chat. The cost is disk,
   and a first download in each project. The tools mise installs are kept apart by persona too, so a

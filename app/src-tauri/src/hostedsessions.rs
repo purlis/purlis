@@ -2786,7 +2786,7 @@ impl Shared {
                     let keep = line
                         .keep
                         .as_ref()
-                        .filter(|kept| cfg!(all()) || !lock(&behind).contains(&kept.project));
+                        .filter(|kept| !lock(&behind).contains(&kept.project));
                     if let Some(kept) = keep
                         && let Err(why) = purlis_core::runnercursors::keep(
                             &kept.config,
@@ -2906,7 +2906,7 @@ impl Shared {
                 keep: KeptCursor::of(config.as_deref(), device.as_deref(), &project, seq),
             });
         }
-        if cfg!(all()) || matches!(run, purlis_core::runnerlines::RunnerLine::SkillRun(_)) {
+        if matches!(run, purlis_core::runnerlines::RunnerLine::SkillRun(_)) {
             lines.heard.push_back((seq, run));
         } else {
             lines.found.push_back((seq, run));
@@ -5915,7 +5915,7 @@ async fn hear(mut events: Events, client: Arc<Client>, shared: Arc<Shared>, line
             }) => {
                 let last = lock(&shared.runner_log).missed(&device, resumes_at);
                 // What a look found may have been among them: told as a finding is (#10542).
-                if let Some(last) = last.filter(|_| cfg!(any())) {
+                if let Some(last) = last {
                     shared.skill_line(last, purlis_core::runnerlines::RunnerLine::Missed);
                 }
             }

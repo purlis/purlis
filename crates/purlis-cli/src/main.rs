@@ -7037,6 +7037,7 @@ fn hooks_heard_here(
         .recording_turns_here()
         // What appeared in a sandboxed chat's folders, looked for here and read by the window
         // from this host's event log (#10542).
+        .looking_at_folders()
         // And its chats share the runner's memory (#10429).
         .sharing_memory()
 }

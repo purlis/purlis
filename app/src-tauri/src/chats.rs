@@ -8686,11 +8686,7 @@ impl Chats {
                 .iter()
                 .map(|one| one.chat.clone()),
         );
-        let Some(config) = self
-            .pools_in
-            .as_ref()
-            .filter(|_| !recorded.is_empty() && cfg!(any()))
-        else {
+        let Some(config) = self.pools_in.as_ref().filter(|_| !recorded.is_empty()) else {
             return on;
         };
         let store = purlis_core::machine::read(config).store;

@@ -1153,7 +1153,7 @@ impl purlis_host::Hear for HookChannels {
         }
         // A turn of theirs may have ended while no host heard it.
         if let Some(looks) = &looks {
-            for one in ran_on.iter().filter(|one| one.sandboxed && cfg!(any())) {
+            for one in ran_on.iter().filter(|one| one.sandboxed) {
                 // Under no number where its run is not known: the log would begin one for it.
                 looks.look(&one.chat, one.run.is_some().then_some(one.number), true);
             }
