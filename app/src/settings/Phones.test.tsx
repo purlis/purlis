@@ -304,7 +304,7 @@ describe("a phone's new key", () => {
     const drop = within(row).getByRole("button", { name: "Don't use it for Sam's iPhone" });
     await userEvent.click(use);
     await waitFor(() => expect(use).toHaveAttribute("aria-busy", "true"));
-    expect(use.querySelector(".spinning")).not.toBeNull();
+    await waitFor(() => expect(use.querySelector(".spinning")).not.toBeNull());
     expect(drop).toHaveAttribute("aria-disabled", "true");
     expect(drop).not.toHaveAttribute("aria-busy");
     await userEvent.click(drop);

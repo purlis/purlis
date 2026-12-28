@@ -765,8 +765,14 @@ export function PoolImageChoice({
             {`New chats start on a new runner. Chats running now finish on the old one. ${signInsMoveSaid(signedIn)}`}
           </p>
           <ButtonRow size="sm">
-            <Button variant="primary" aria-disabled={!ready} onPress={go}>
-              {changing ? "Changing…" : "Change runner"}
+            <Button
+              variant="primary"
+              unavailable={!ready}
+              pending={changing}
+              pendingSays="Changing…"
+              onPress={go}
+            >
+              Change runner
             </Button>
           </ButtonRow>
         </>
@@ -1299,10 +1305,11 @@ function RemoveButton({
       size="sm"
       variant="danger"
       aria-label={removing ? `Removing pool ${name}` : `Remove pool ${name}`}
-      aria-disabled={removing}
-      onPress={removing ? undefined : onAsk}
+      pending={removing}
+      pendingSays="Removing pool…"
+      onPress={onAsk}
     >
-      {removing ? "Removing pool…" : "Remove pool…"}
+      Remove pool…
     </Button>
   );
 }
