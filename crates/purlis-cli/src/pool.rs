@@ -1030,7 +1030,7 @@ fn listed(held: &runners::PoolLimitsHeld) -> impl Iterator<Item = &'static Limit
     let kind = held.kind;
     let refused: Vec<_> = held.refused.iter().map(|one| one.limit).collect();
     let has = move |limit: &Limit| match kind {
-        PoolKind::Docker | PoolKind::Host => limit.not_on(kind, "").is_none(),
+        PoolKind::Docker | PoolKind::Host => limit.is_on(kind),
         // Its team's shape of the runner is listed too, on purlis's defaults.
         PoolKind::Cluster => true,
     };

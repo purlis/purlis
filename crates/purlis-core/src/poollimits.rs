@@ -218,7 +218,7 @@ pub struct Limit {
     pub group: Group,
     /// Under Advanced on the pool's page.
     pub advanced: bool,
-    /// Only a cluster pool has it: a Docker pool's page leaves it out, and refuses a value.
+    /// Only a cluster pool has it: any other pool's page leaves it out, and refuses a value.
     pub clusters_only: bool,
     pub takes_effect: TakesEffect,
     pub measured: Measurement,
@@ -534,6 +534,12 @@ impl Limit {
             )),
             _ => Ok(()),
         }
+    }
+
+    /// **Whether a pool of kind `kind` has this limit** ([`Self::not_on`]).
+    #[must_use]
+    pub fn is_on(&self, kind: PoolKind) -> bool {
+        self.not_on(kind, "").is_none()
     }
 
     /// **Why pool `name`, of kind `kind`, can't hold this limit**, where that kind has it not: the

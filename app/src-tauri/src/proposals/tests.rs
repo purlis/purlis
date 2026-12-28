@@ -729,6 +729,7 @@ mod limit {
     }
 
     /// #10847: a native SSH pool's limit is proposed, shown and saved as any pool's is.
+    #[cfg(unix)]
     #[test]
     fn a_native_ssh_pools_limit_is_held_and_apply_saves_it() {
         use purlis_core::poollimits::LimitId::CodeSize;

@@ -16,6 +16,9 @@ had.
 3. **`codeSize` defaults to 2048 MiB**, from 1024. A send of purlis's own repository needed 1167 MiB
    on 2026-12-28, so a new pool of any kind refused the first chat of the project purlis is built
    in. A pool whose limit the person set keeps it, and a team's highest still holds.
-4. **What does not move**: a runner before session protocol 1.65 takes at most 1 GiB whatever the
+4. **Going back a version**: a purlis from before this refuses `runners.json` while a native SSH
+   host's row holds a limit, as it refuses any key it does not know. Resetting the host's limits
+   first lets it read the file.
+5. **What does not move**: a runner before session protocol 1.65 takes at most 1 GiB whatever the
    limit is, and what a runner writes back stays held to 1 GiB and 10 minutes. `codeSendTime` stays
    10 minutes: a send cut off is resumed, so a slow link costs another try and not the code.

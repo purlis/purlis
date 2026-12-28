@@ -709,6 +709,7 @@ export const TheLimitsOfAMachineWithoutDocker: Story = {
     await openTab(detail, /^Settings/);
     const limits = await within(detail).findByRole("button", { name: /^Limits of pool box/ });
     await tabInto(() => limits);
+    expectFocusInSight();
     await userEvent.keyboard("{Enter}");
     const code = await within(detail).findByRole("region", { name: "Code" });
     await expect(within(code).getByText("Where history comes from")).toBeVisible();
@@ -716,6 +717,12 @@ export const TheLimitsOfAMachineWithoutDocker: Story = {
     await expect(size).toHaveValue("2944");
     await expect(within(detail).queryByRole("region", { name: "Runner" })).toBeNull();
     await tabInto(() => size);
+    expectFocusInSight();
+    await userEvent.tab();
+    await untilFocused(
+      () => within(code).getByRole("button", { name: /^Reset to 2048 MiB: Largest code sent/ }),
+      "Tab goes on to its Reset",
+    );
     expectFocusInSight();
   },
 };
