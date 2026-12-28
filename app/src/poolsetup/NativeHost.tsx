@@ -130,6 +130,7 @@ export function NativeHost({
           main="Trust and add"
           icon={<KeyRound aria-hidden size={16} />}
           pressing={now.at === "adding"}
+          pressingSays="Adding…"
           onMain={() => {
             if (now.at === "checking") add(now.key);
           }}

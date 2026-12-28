@@ -737,6 +737,7 @@ function NewPool({
         main={step.next?.label ?? "Create the pool"}
         lacks={reading}
         pressing={adding.making}
+        pressingSays="Creating the pool…"
         onMain={create}
       />
     </>
