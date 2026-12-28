@@ -689,7 +689,7 @@ pub fn standing(root: &Path) -> Standing {
     // before any other block, since a save refuses it first and auto-save waits while it is.
     let stopped = gitstate::stopped(root);
     // Asked of the files as they are, so a file mended is one to save at once.
-    let holding = blockedby::holding(root, &changed, false);
+    let holding = blockedby::holding(root, &changed);
     if !holding.files.is_empty() {
         changed.retain(|path| !holding.leaves_out(path));
     }
@@ -3258,46 +3258,11 @@ fn secrets_in(path: &str, text: &str) -> Sightings {
     secretshape::sightings(secretshape::Structured::of(path), text).into()
 }
 
-/// Whether what is staged of the scan's allowlist is only its move to another of its names, the
-/// same file byte for byte (ADR 0141): `HEAD` and the index each have it once. That changes
-/// nothing a scan lets through, so any save takes it, both names together. Removing it is a change.
-fn allowlist_only_moved(root: &Path) -> bool {
-    // One `<mode> <type or nothing> <object>` a side, whichever of the names it is under.
-    let one = |listing: &[&'static str]| -> Option<(String, String)> {
-        let mut args = listing.to_vec();
-        args.push("--");
-        args.extend(crate::scanallow::spellings());
-        let run = git::run(root, &args, git::READ).ok().filter(git::Run::ok)?;
-        let mut rows = run.out.split('\0').filter(|row| !row.is_empty());
-        let (meta, _) = rows.next()?.split_once('\t')?;
-        let mut meta = meta.split(' ').filter(|word| *word != "blob");
-        let row = (meta.next()?.to_owned(), meta.next()?.to_owned());
-        rows.next().is_none().then_some(row)
-    };
-    let staged = one(&["ls-files", "-s", "-z"]);
-    staged.is_some() && staged == one(&["ls-tree", "-z", "HEAD"])
-}
-
-/// [`allowlist_only_moved`], of the files on disk: what a save asks before it stages anything.
-fn allowlist_only_moved_on_disk(root: &Path) -> bool {
-    let mut committed = crate::scanallow::spellings().filter_map(|name| at_head(root, name));
-    let mut here = crate::scanallow::spellings()
-        .map(|name| root.join(name))
-        .filter(|file| std::fs::symlink_metadata(file).is_ok());
-    let (Some(was), None) = (committed.next(), committed.next()) else {
-        return false;
-    };
-    let (Some(file), None) = (here.next(), here.next()) else {
-        return false;
-    };
-    std::fs::symlink_metadata(&file).is_ok_and(|meta| meta.is_file())
-        && std::fs::read(&file).is_ok_and(|now| now == was)
-}
-
-/// What a save says of a change to the scan's allowlist that the person's own press did not
-/// save (ADR 0141): whoever changes it decides what every scan lets through.
-pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which only your own press \
-     of Save takes";
+/// What a save says of a change to the scan's allowlist (ADR 0141): whoever changes it decides what
+/// every scan lets through, so no save takes one, the window's Save included. The window's own
+/// *Not a secret* and its removal change it ([`heldacts`]), and so does the person's own commit.
+pub const ALLOWLIST_CHANGED: &str = "a change to the scan's allowlist, which no save takes: \
+     commit an edit of your own from your own terminal";
 
 /// Why the file at `path` is one purlis will not read, so a save holds it back unexamined: it
 /// leads out of the plane, or it is a link. `None` for a file it reads.
@@ -4217,7 +4182,6 @@ fn commit_push(
 
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
-    let pressed = trigger == Trigger::Manual;
     let earlier = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say),
@@ -4225,17 +4189,17 @@ fn commit_push(
     let mut paths = match ondisk::to_stage(root, &staging.pathspec(), ondisk::Listing::All) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
     paths.retain(|path| !kept_out(path));
     // One staged before this save is judged as it is staged too: a file git is told not to look
     // at on disk is staged as it was, whatever is there now.
-    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new(), pressed).0;
+    let as_staged = guarded(root, &earlier, &std::collections::HashSet::new()).0;
     let mut asked = paths.clone();
     asked.extend(earlier.iter().filter(|path| !paths.contains(path)).cloned());
-    let mut holding = blockedby::holding(root, &asked, pressed);
+    let mut holding = blockedby::holding(root, &asked);
     let mut unstage: Vec<&str> = earlier
         .iter()
         .map(String::as_str)
@@ -4310,7 +4274,7 @@ fn commit_push(
     let held = match staged {
         Ok(held) => held,
         Err(said) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(root, &git_dir, "staging the files failed", &said, say);
         }
     };
@@ -4319,7 +4283,7 @@ fn commit_push(
     // A file whose own descriptor showed a second name was not staged, and is refused as one
     // found once staged is.
     if let Some(refusal) = ondisk::refused(root, &Ok(held)) {
-        unstage_flagged(root, pressed, attempt, say);
+        unstage_flagged(root, attempt, say);
         return refuse_not_as_staged(refusal, attempt, say);
     }
 
@@ -4329,7 +4293,7 @@ fn commit_push(
     let probe = match git::run(root, &["diff", "--cached", "--quiet"], git::READ) {
         Ok(run) => run,
         Err(unavailable) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4345,7 +4309,7 @@ fn commit_push(
         }
         Some(1) => {}
         other => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(
                 root,
                 &git_dir,
@@ -4361,7 +4325,7 @@ fn commit_push(
     let mut staged = match staged_paths(root) {
         Ok(listed) => listed,
         Err(said) => {
-            unstage_flagged(root, pressed, attempt, say);
+            unstage_flagged(root, attempt, say);
             return refuse_unreadable(root, &git_dir, LISTING_STAGED, &said, say);
         }
     };
@@ -4392,7 +4356,7 @@ fn commit_push(
 
     // The secret guard again, over what is staged now: a file that changed between the look above
     // and its staging is held back by what git holds of it.
-    let (late, skipped) = guarded(root, &staged, &held_back, pressed);
+    let (late, skipped) = guarded(root, &staged, &held_back);
     let refusal = ondisk::Refusal::joined(refused_first, ondisk::refused(root, &Ok(after)));
     if !skipped.is_empty() {
         say(Say::Info(
@@ -4528,7 +4492,7 @@ fn commit_push(
 /// A save refused before it looks at any file (git stopped part-way through a merge, a project
 /// purlis may not write) leaves the index as the person has it: nothing is committed or sent, and
 /// what is staged there is theirs to finish.
-fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink) {
+fn unstage_flagged(root: &Path, attempt: &mut Attempt, say: Sink) {
     let staged = match staged_names(root) {
         Ok(listed) => listed,
         Err(said) => {
@@ -4539,7 +4503,7 @@ fn unstage_flagged(root: &Path, pressed: bool, attempt: &mut Attempt, say: Sink)
             return;
         }
     };
-    let flagged = guarded(root, &staged, &std::collections::HashSet::new(), pressed).0;
+    let flagged = guarded(root, &staged, &std::collections::HashSet::new()).0;
     if flagged.is_empty() {
         return;
     }
@@ -4589,7 +4553,6 @@ fn guarded(
     root: &Path,
     staged: &[String],
     not_asked: &std::collections::HashSet<String>,
-    pressed: bool,
 ) -> (Vec<HeldFile>, Vec<(String, &'static str)>) {
     let (mut flagged, mut skipped) = (Vec::new(), Vec::new());
     if staged.is_empty() {
@@ -4618,16 +4581,10 @@ fn guarded(
             .collect()
     })
     .unwrap_or_default();
-    // The person's press is the window's Save button and nothing else: a command can be a chat's,
-    // and auto-save is nobody's. Deleting the allowlist changes it too.
-    let allowlist_is_theirs = pressed
-        || !staged
-            .iter()
-            .any(|path| crate::scanallow::is_the_file(path))
-        || allowlist_only_moved(root);
     let mut to_read: Vec<&String> = Vec::new();
     for path in staged.iter().filter(|path| !not_asked.contains(*path)) {
-        if !allowlist_is_theirs && crate::scanallow::is_the_file(path) {
+        // Asked before whether it is deleted: taking the allowlist away changes it too.
+        if crate::scanallow::is_the_file(path) {
             flagged.push(HeldFile::whole(path, HeldFor::Allowlist));
             continue;
         }

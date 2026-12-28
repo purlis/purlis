@@ -6247,40 +6247,67 @@ mod the_allowlist {
     }
 
     #[test]
-    fn only_the_persons_own_press_saves_a_change_to_the_allowlist() {
+    fn no_save_takes_a_change_to_the_allowlist_not_even_the_windows() {
         for name in crate::scanallow::spellings() {
-            let fixture = Fixture::plane();
-            std::fs::write(fixture.root.join(name), entry("hunter2is")).unwrap();
-            let request = || Request {
-                root: &fixture.root,
-                message: Some("a save"),
-                sign: false,
-                no_push: true,
-                cwd: &fixture.root,
-                provenance: None,
-                for_a_chat: false,
-            };
             for trigger in [
                 Trigger::Cli,
                 Trigger::Quiet,
                 Trigger::SessionEnd,
                 Trigger::Quit,
+                Trigger::Manual,
             ] {
-                let mut said = String::new();
-                super::super::save_as(&request(), trigger, &mut |line| {
-                    said.push_str(&format!("{line}\n"));
-                });
+                let fixture = Fixture::plane();
+                std::fs::write(fixture.root.join(name), entry("hunter2is")).unwrap();
+
+                let (_, said) = saved_as(&fixture.root, trigger);
+
                 assert!(said.contains(name), "{trigger:?}: {said}");
                 assert!(said.contains(ALLOWLIST_CHANGED), "{trigger:?}: {said}");
                 assert_eq!(fixture.head_subject(), "one", "{trigger:?}: {said}");
+                assert_eq!(fixture.staged(), "", "{trigger:?}: {said}");
             }
-            let mut said = String::new();
-            let code = super::super::save_as(&request(), Trigger::Manual, &mut |line| {
-                said.push_str(&format!("{line}\n"));
-            });
-            assert_eq!(code, 0, "{said}");
-            assert_eq!(fixture.head_subject(), "a save", "{said}");
         }
+    }
+
+    /// A chat's edit of it beside an ordinary file: the window's Save takes the file, leaves the
+    /// edit on disk and names it, and the project is not blocked by it.
+    #[test]
+    fn the_windows_save_takes_the_rest_and_leaves_an_edit_of_the_allowlist() {
+        let fixture = Fixture::plane();
+        let name = crate::scanallow::NEW_FILE;
+        commit(&fixture, name, &entry("one-value"));
+        let edited = [entry("one-value"), entry("hunter2is")].concat();
+        std::fs::write(fixture.root.join(name), &edited).unwrap();
+        std::fs::write(fixture.root.join("other.md"), "more\n").unwrap();
+        // Staged by hand as well: what is staged is no way past it.
+        run(&fixture.root, &["add", name]);
+
+        let (code, said) = saved_as(&fixture.root, Trigger::Manual);
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(
+            ask(&fixture.root, &["show", "HEAD:other.md"]),
+            "more\n",
+            "{said}"
+        );
+        assert_eq!(
+            ask(&fixture.root, &["show", &format!("HEAD:{name}")]),
+            entry("one-value")
+        );
+        assert_eq!(
+            std::fs::read_to_string(fixture.root.join(name)).unwrap(),
+            edited
+        );
+        assert!(
+            said.contains(name) && said.contains(ALLOWLIST_CHANGED),
+            "{said}"
+        );
+        let seen = standing(&fixture.root);
+        assert_ne!(seen.stage, Stage::Blocked);
+        assert_eq!(
+            (seen.held[0].path.as_str(), seen.held[0].reason),
+            (name, HeldFor::Allowlist)
+        );
     }
 }
 
@@ -8111,9 +8138,9 @@ mod marking {
         assert_eq!(code, 1, "{said}");
     }
 
-    /// Moving the file to its new name changes nothing a scan lets through; removing it does.
+    /// Moved, moved and changed, or removed: each is a change to it, under both of its names.
     #[test]
-    fn a_move_of_the_allowlist_to_its_new_name_is_saved_by_any_save_and_its_removal_by_none() {
+    fn a_move_of_the_allowlist_and_its_removal_are_saved_by_no_save() {
         let entry = crate::scanallow::with_entry(None, "a.md", &crate::scanallow::fingerprint("a"));
         let old = crate::scanallow::FILE;
         for (moved, changed) in [(true, false), (true, true), (false, false)] {
@@ -8127,13 +8154,13 @@ mod marking {
                 std::fs::write(fixture.root.join(NAME), text).unwrap();
             }
 
-            let (code, said) = fixture.just_save();
+            let (code, said) = saved_as(&fixture.root, Trigger::Manual);
 
-            let taken = moved && !changed;
-            assert_eq!(code == 0, taken, "{moved} {changed}: {said}");
+            assert_eq!(code, 1, "{moved} {changed}: {said}");
+            assert!(said.contains(old), "{moved} {changed}: {said}");
             let names = ask(&fixture.root, &["ls-tree", "--name-only", "HEAD"]);
-            assert_eq!(names.contains(NAME), taken, "{names}");
-            assert_eq!(names.contains(old), !taken, "{names}");
+            assert!(!names.contains(NAME), "{names}");
+            assert!(names.contains(old), "{names}");
         }
     }
 }

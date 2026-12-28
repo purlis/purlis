@@ -3900,11 +3900,10 @@ forge (map #7990, design §3.4 step 13, D9.6, D10.4).
   standing, **as it is at `HEAD`** (`git show HEAD:.charter-scan-allow.toml`), never
   from the working tree or the index. A chat's `pre-push` reads the remote's copy (ADR 0074). Each
   value found in a file is asked about on its own, so an allowed one never answers for another.
-- **Saved by:** the person's own press of Save in the window, and no other save: auto-save, a save
-  for a chat and every `purlis save` hold a change to it back and name it, its removal included,
-  under either name, since a chat can run that command. From a terminal, the person commits it with
-  git. A move to its new name with the same content changes nothing it lets through, so any save
-  takes it.
+- **Saved by:** no save. Every save, the window's Save included, holds a change to it back, names it
+  and saves the rest: an edit, a new file, its removal and a move, under either name. The person
+  commits an edit of their own with git, from their own terminal. A change that arrives in the
+  remote's commits comes in with them.
 - **Merged:** as a set of entries. A save that brings in the remote's changes keeps what either side
   has, less what either took out, so two machines that each add an entry have nothing to settle.
   Where both changed `[builtin]`, the remote's stands; a side that is not TOML gives way to the

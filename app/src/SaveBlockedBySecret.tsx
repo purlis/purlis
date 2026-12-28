@@ -115,7 +115,7 @@ function wayOut(one: SecretAt): string {
     case "value":
       return "If it is a credential, keep it in a vault and name the vault entry here. If it is not, reword the line. Then save again.";
     case "allowlist":
-      return "Read the change, then save it yourself, or undo it.";
+      return "Read the change. If it is yours, commit it from your own terminal. If it is not, undo it.";
     case "link":
       return "Put the file itself there in place of the link, then save again.";
     case "outside":

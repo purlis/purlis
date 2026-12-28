@@ -26,7 +26,7 @@ pub enum HeldFor {
     /// It holds what looks like a secret ([`HeldFile::found`]): the one reason a person can answer
     /// with *Not a secret*.
     Value,
-    /// It is the scan's allowlist, which only the person's own press of Save takes.
+    /// It is the scan's allowlist, which no save takes ([`super::ALLOWLIST_CHANGED`]).
     Allowlist,
     /// It is a link in memory or refs.
     Link,
@@ -178,17 +178,13 @@ impl Holding {
     }
 }
 
-/// **What a save of `paths`, changed at `root`, holds back.** `pressed` where the person's own
-/// press of Save in the window asks, which alone takes a change to the scan's allowlist. The
+/// **What a save of `paths`, changed at `root`, holds back**, whoever asked for the save. The
 /// allowlist is read from `HEAD`, and only when a file holds something.
-pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
+pub(super) fn holding(root: &Path, paths: &[String]) -> Holding {
     let judge = Judge::new(root);
     let (indexes, others): (Vec<&String>, Vec<&String>) =
         paths.iter().partition(|path| store_of(path).is_some());
-    let mut files: Vec<HeldFile> = others
-        .iter()
-        .filter_map(|path| judge.one(path, pressed))
-        .collect();
+    let mut files: Vec<HeldFile> = others.iter().filter_map(|path| judge.one(path)).collect();
     let gone: Vec<&String> = others
         .into_iter()
         .filter(|path| {
@@ -205,7 +201,7 @@ pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
     for index in indexes {
         match index_without_held(root, index, &files) {
             // Nothing of a held memory is in it, so it is a file like any other.
-            None => held_indexes.extend(judge.one(index, pressed)),
+            None => held_indexes.extend(judge.one(index)),
             Some(Index::AsCommitted) => out.waiting.push(index.clone()),
             Some(Index::With(text)) => {
                 match HeldFile::of(
@@ -229,7 +225,6 @@ pub(super) fn holding(root: &Path, paths: &[String], pressed: bool) -> Holding {
 struct Judge<'r> {
     root: &'r Path,
     allowlist: OnceCell<crate::scanallow::Allowlist>,
-    only_moved: OnceCell<bool>,
     held_before: OnceCell<HashSet<String>>,
 }
 
@@ -238,20 +233,14 @@ impl<'r> Judge<'r> {
         Self {
             root,
             allowlist: OnceCell::new(),
-            only_moved: OnceCell::new(),
             held_before: OnceCell::new(),
         }
     }
 
-    fn one(&self, path: &str, pressed: bool) -> Option<HeldFile> {
+    fn one(&self, path: &str) -> Option<HeldFile> {
         let root = self.root;
         // Removing the allowlist changes it too, so it is asked about before whether it is there.
-        if crate::scanallow::is_the_file(path)
-            && !pressed
-            && !*self
-                .only_moved
-                .get_or_init(|| super::allowlist_only_moved_on_disk(root))
-        {
+        if crate::scanallow::is_the_file(path) {
             return Some(HeldFile::whole(path, HeldFor::Allowlist));
         }
         std::fs::symlink_metadata(root.join(path)).ok()?;
@@ -489,7 +478,7 @@ mod tests {
     }
 
     fn among(root: &Path, paths: &[String]) -> Vec<HeldFile> {
-        holding(root, paths, false).files
+        holding(root, paths).files
     }
 
     /// `path` held back for one guess at `line`.
