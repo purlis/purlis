@@ -8306,6 +8306,11 @@ fn a_line_the_host_refused_still_holds_hibernate_back() {
     .expect_err("the host refused it");
 
     host.refuses_input(None);
+    assert_eq!(
+        held.closing().left_in_prompt(session),
+        purlis_core::dispatched::InPrompt::NotKnown,
+        "some of the line may be there"
+    );
     assert!(crate::hibernation::facts_of(&held, session, false).line_coming);
     assert_eq!(
         held.hibernate_chat(session),

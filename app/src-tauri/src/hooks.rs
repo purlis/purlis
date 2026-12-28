@@ -3941,6 +3941,13 @@ impl Hooks {
         tell_a_tool_began(&self.prompt_unheard, &self.board, said);
     }
 
+    /// Whoever is told of a prompt no hook was heard to say as it was sent
+    /// ([`Self::when_prompt_unheard`]), told `unheard` as the socket tells them.
+    #[cfg(test)]
+    pub(crate) fn prompt_unheard_as_the_socket_does(&self, unheard: PromptUnheard) {
+        tell_prompt_unheard(&self.prompt_unheard, unheard);
+    }
+
     /// Whoever is told what a chat's turn put out ([`Self::when_output`]), told `output` as the
     /// socket tells them once the board has judged it the chat's own run's: a test's line reaches
     /// what a harness's line reaches.

@@ -4,6 +4,8 @@
 //! **The prompt is never said to be empty where it may not be**, in any order of keys, hooks, ends
 //! of turns, tools and prompts heard late (#10601): random orders of them are played to a simple
 //! model of a chat, which knows what its prompt holds, and to [`Followed`], which only hears of it.
+//! Ends may be held back by a hook, lost, or said twice; a line may be a command, or begin no turn;
+//! words may be put aside; and an idle chat says so, sometimes late.
 //!
 //! The orders are drawn from fixed seeds, so a run that fails fails again, and says its order.
 
@@ -54,14 +56,23 @@ struct Chat {
     /// Prompts a hook kept, to be heard late.
     kept: usize,
     order: Vec<&'static str>,
+    /// How many characters are put aside, to come back once a line is sent.
+    aside: usize,
+    /// Whether a hook stopped the turn from ending, with no tool since, and whether one did at all.
+    goes_on: bool,
+    went_on: bool,
+    idle_since: Instant,
+    /// When its harness said it sits idle, where that is still to be heard.
+    nudged: Option<Instant>,
 }
 
 impl Chat {
     fn new(seed: u64) -> Self {
+        let at = Instant::now();
         Self {
             draw: Draw(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)),
             told: Followed::default().without_words(),
-            at: Instant::now(),
+            at,
             holds: 0,
             waits: 0,
             purlis_waits: 0,
@@ -72,6 +83,11 @@ impl Chat {
             to_say: 0,
             kept: 0,
             order: Vec::new(),
+            aside: 0,
+            goes_on: false,
+            went_on: false,
+            idle_since: at,
+            nudged: None,
         }
     }
 
@@ -98,16 +114,32 @@ impl Chat {
         self.waits + self.purlis_waits + usize::from(self.wake_waits)
     }
 
-    /// Everything that waits for a turn is taken by one, each saying its prompt first.
+    /// Everything that waits is taken, each saying its prompt.
     fn takes_what_waits(&mut self) {
         let prompts = self.waiting();
         self.waits = 0;
         self.purlis_waits = 0;
         self.wake_waits = false;
-        self.runs = prompts > 0;
         for _ in 0..prompts {
             self.prompt_hook();
         }
+    }
+
+    /// The turn is over, and what waits begins the next.
+    fn next_turn(&mut self) {
+        self.goes_on = false;
+        self.went_on = false;
+        self.idle_since = self.at;
+        self.runs = self.waiting() > 0;
+        self.takes_what_waits();
+    }
+
+    fn tool(&mut self) {
+        self.order.push("a tool");
+        self.goes_on = false;
+        self.told.own_tool_began();
+        self.told.moved(self.at);
+        self.reads = ChatIs::InATurn;
     }
 
     /// A turn begins at rest, and its prompt's hook is yet to say so.
@@ -134,9 +166,13 @@ impl Chat {
             for _ in 0..std::mem::take(&mut self.to_say) {
                 self.prompt_hook();
             }
+            // A turn that goes on starts a tool well within it too.
+            if self.goes_on {
+                self.tool();
+            }
         }
         self.at += Duration::from_secs(passes);
-        match self.draw.below(14) {
+        match self.draw.below(16) {
             0 | 1 => {
                 self.types("a letter", b"x");
                 self.holds += 1;
@@ -155,6 +191,15 @@ impl Chat {
                     self.takes_what_waits();
                 }
             }
+            14 => {
+                self.types("Ctrl+S", b"\x13");
+                if self.holds > 0 {
+                    self.aside = std::mem::take(&mut self.holds);
+                } else {
+                    self.holds = std::mem::take(&mut self.aside);
+                }
+            }
+            15 => self.sits_idle(),
             _ if self.to_say > 0 => {
                 self.to_say -= 1;
                 self.prompt_hook();
@@ -162,10 +207,7 @@ impl Chat {
             6 | 7 => self.turn_ends(),
             8 => {
                 if self.runs {
-                    self.order.push("a tool");
-                    self.told.own_tool_began();
-                    self.told.moved(self.at);
-                    self.reads = ChatIs::InATurn;
+                    self.tool();
                 }
             }
             _ => {
@@ -181,14 +223,48 @@ impl Chat {
 
     fn enter(&mut self) {
         self.types("Enter", b"\r");
-        if std::mem::take(&mut self.holds) == 0 {
+        if self.holds == 0 {
             return;
         }
-        if self.runs {
+        self.holds = std::mem::take(&mut self.aside);
+        let what = self.draw.below(8);
+        if what == 0 {
+            self.order.push("it was a command");
+        } else if self.runs {
             self.waits += 1;
+        } else if what == 1 {
+            self.order.push("it begins no turn");
+            self.prompt_hook();
+            self.idle_since = self.at;
         } else {
             self.begins();
         }
+    }
+
+    /// Its harness says it sits idle, or that is heard, or comes too late to matter.
+    fn sits_idle(&mut self) {
+        let Some(nudged) = self.nudged.take() else {
+            let idle = self.at.duration_since(self.idle_since) >= WITHIN;
+            self.nudged = (idle && !self.runs && self.to_say == 0).then_some(self.at);
+            return;
+        };
+        if self.at.duration_since(nudged) >= WITHIN / super::A_NUDGE_IS_LATE_WITHIN {
+            return;
+        }
+        self.order.push("it is heard to sit idle");
+        self.told.sits_idle(self.at, WITHIN);
+        if !self.runs {
+            self.rests();
+        }
+    }
+
+    /// The board shows it at rest.
+    fn rests(&mut self) {
+        self.reads = if self.work_is_out {
+            ChatIs::AtRestWithWorkOut
+        } else {
+            ChatIs::AtRest
+        };
     }
 
     /// Its own work ends, or some of it, and its report begins a turn or waits for one.
@@ -213,6 +289,7 @@ impl Chat {
         self.order.push("a line of purlis's");
         self.told.purlis_sent();
         self.told.moved(self.at);
+        self.holds = std::mem::take(&mut self.aside);
         if self.runs {
             self.purlis_waits += 1;
         } else {
@@ -246,25 +323,50 @@ impl Chat {
             if !self.draw.one_in(2) {
                 self.holds += 1;
             }
-            self.takes_what_waits();
+            self.next_turn();
         }
     }
 
-    /// What waits says its prompts before the end of the turn it waited for is said.
+    /// What waits says its prompts before the end of the turn it waited for is said. A hook may
+    /// stop the turn from ending, which its end does not say.
     fn turn_ends(&mut self) {
         if !self.runs {
             return;
         }
-        self.takes_what_waits();
-        self.order.push("the turn before ends");
-        self.work_is_out = self.work_is_out || self.draw.one_in(4);
-        self.reads = ChatIs::AtRest;
-        if self.work_is_out {
-            self.told.work_is_out();
-            self.reads = ChatIs::AtRestWithWorkOut;
+        let another = self.went_on;
+        let held_back = self.draw.one_in(5);
+        let said = self.draw.below(10);
+        if !held_back {
+            self.next_turn();
         }
-        self.told.own_turn_ended();
-        self.told.moved(self.at);
+        let was_out = self.work_is_out;
+        self.work_is_out = was_out || self.draw.one_in(6);
+        if said == 0 && !held_back && self.work_is_out == was_out {
+            self.order.push("the turn before ends, unheard");
+            return;
+        }
+        self.order.push(match (another, held_back) {
+            (false, false) => "the turn before ends",
+            (true, false) => "the turn that went on ends",
+            (false, true) => "the turn ends and goes on",
+            (true, true) => "the turn that went on ends and goes on",
+        });
+        let times = if said == 1 { 2 } else { 1 };
+        for _ in 0..times {
+            if self.work_is_out {
+                self.told.work_is_out();
+            }
+            if another {
+                self.told.next_end_is_another();
+            }
+            self.told.own_turn_ended();
+            self.told.moved(self.at);
+        }
+        self.rests();
+        if held_back {
+            self.goes_on = true;
+            self.went_on = true;
+        }
     }
 }
 
@@ -289,5 +391,5 @@ fn the_prompt_is_never_said_to_be_empty_where_it_may_not_be_in_any_order() {
         }
     }
     // A rule that never says so would pass, and no message from a phone would ever be typed.
-    assert!(said_empty * 10 > said, "{said_empty} of {said}");
+    assert!(said_empty * 20 > said, "{said_empty} of {said}");
 }

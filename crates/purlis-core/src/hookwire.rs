@@ -330,6 +330,13 @@ impl Report {
                 // And whether that was its sign-in (#10438).
                 sign_in_refused: event == Event::StopFailure
                     && field("error").as_deref() == Some("authentication_failed"),
+                // Whether a hook had stopped this turn from ending before (#10601).
+                went_on: event == Event::Stop
+                    && read
+                        .as_ref()
+                        .and_then(|payload| payload.get("stop_hook_active"))
+                        .and_then(serde_json::Value::as_bool)
+                        == Some(true),
                 // The folder it works in now (#6367), read by its own harness's adapter alone:
                 // where a relative path in its pane starts, and nothing more.
                 folder: chat_harness(env)

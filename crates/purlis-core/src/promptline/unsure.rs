@@ -31,11 +31,13 @@ pub enum Unsure {
     NotDelivered,
     /// A line typed while the chat was hibernated was handed to it as it woke.
     HandedAsItWoke,
+    /// Ctrl+S may have put words aside, which come back once the next line is sent.
+    PutAside,
 }
 
 impl Unsure {
     /// Every cause.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
         Self::NotFromItsStart,
         Self::SentInATurn,
         Self::SentWithWorkOut,
@@ -47,6 +49,7 @@ impl Unsure {
         Self::AnsweredWithWords,
         Self::NotDelivered,
         Self::HandedAsItWoke,
+        Self::PutAside,
     ];
 
     /// What makes the prompt known again, as the person is told it. A line sent while work is out
@@ -57,10 +60,10 @@ impl Unsure {
             Self::SentWithWorkOut => {
                 "A minute after that work ends, send it a message on your computer, then yours again"
             }
-            Self::NotFollowed
-            | Self::StoppedWithWords
-            | Self::AnsweredWithWords
-            | Self::NotDelivered => {
+            Self::PutAside => {
+                "Send it two messages on your computer, one after the other's turn, then yours again"
+            }
+            Self::NotFollowed | Self::AnsweredWithWords | Self::NotDelivered => {
                 "Finish what is open there, send it a message on your computer, then yours again"
             }
             Self::NotFromItsStart
@@ -68,6 +71,7 @@ impl Unsure {
             | Self::SentBeforeAnotherWasTaken
             | Self::NotTakenYet
             | Self::BeganNoTurn
+            | Self::StoppedWithWords
             | Self::HandedAsItWoke => {
                 "After a minute at rest, send it a message on your computer, then yours again"
             }
@@ -88,6 +92,7 @@ impl Unsure {
             Self::AnsweredWithWords => "words were typed into a question it asked",
             Self::NotDelivered => "what was typed did not reach the chat",
             Self::HandedAsItWoke => "the chat woke with a message typed in it",
+            Self::PutAside => "words there may have been put aside",
         }
     }
 }

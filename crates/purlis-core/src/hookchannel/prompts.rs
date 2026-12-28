@@ -151,11 +151,19 @@ impl Prompts {
                 if report.detail.work_is_out() {
                     kept.line.work_is_out();
                 }
+                if report.detail.went_on {
+                    kept.line.next_end_is_another();
+                }
                 kept.line.own_turn_ended();
                 kept.line.moved(at);
                 kept.in_a_turn = false;
             }
             Event::SessionStart | Event::SessionEnd => kept.in_a_turn = false,
+            Event::Notification if report.detail.idle => {
+                if kept.line.sits_idle(at, A_LINE_IS_TAKEN_WITHIN) {
+                    kept.in_a_turn = false;
+                }
+            }
             Event::Notification | Event::SubagentStop => {}
         }
     }
@@ -318,6 +326,47 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_that_sits_idle_after_its_turn_was_stopped_is_at_rest_here_too() {
+        for heard_idle in [true, false] {
+            let (prompts, mut board) = at_rest();
+            says(&prompts, &mut board, Event::UserPromptSubmit);
+            typed(&prompts, &board, Some(Whose::Person), b"\x1b");
+            let later = Instant::now() + A_LINE_IS_TAKEN_WITHIN;
+            let Heard::Report(mut nudge) = report(Event::Notification, ITS_PID, None) else {
+                unreachable!("a report")
+            };
+            nudge.detail.idle = heard_idle;
+            let nudge = Heard::Report(nudge);
+            board.hear_at(&nudge, 0);
+            prompts.heard(CHAT, &nudge, later, &board);
+            prompts.typed(CHAT, Some(Whose::Person), b"go on\r", later, ChatIs::AtRest);
+            says(&prompts, &mut board, Event::UserPromptSubmit);
+            let known = prompts.left(CHAT) == InPrompt::Nothing;
+            assert_eq!(known, heard_idle);
+        }
+    }
+
+    #[test]
+    fn a_turn_said_to_have_gone_on_leaves_ctrl_c_not_trusted() {
+        for went_on in [true, false] {
+            let (prompts, mut board) = at_rest();
+            says(&prompts, &mut board, Event::UserPromptSubmit);
+            let Heard::Report(mut ended) = report(Event::Stop, ITS_PID, None) else {
+                unreachable!("a report")
+            };
+            ended.detail.went_on = went_on;
+            let ended = Heard::Report(ended);
+            board.hear_at(&ended, 0);
+            prompts.heard(CHAT, &ended, Instant::now(), &board);
+            let later = Instant::now() + A_LINE_IS_TAKEN_WITHIN;
+            let person = Some(Whose::Person);
+            prompts.typed(CHAT, person, b"half\x03", later, chat_is(&board, CHAT));
+            let known = prompts.left(CHAT) == InPrompt::Nothing;
+            assert_eq!(known, !went_on);
+        }
+    }
+
+    #[test]
     fn a_line_typed_as_the_chat_woke_leaves_its_prompt_not_known() {
         let (prompts, mut board) = at_rest();
         typed(&prompts, &board, Some(Whose::PersonAsItWoke), b"go on\r");
@@ -436,7 +485,14 @@ mod tests {
     #[test]
     fn a_tool_begun_outside_a_turn_clears_the_line_and_its_late_prompt_clears_no_other() {
         let (prompts, mut board) = at_rest();
-        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        // Long enough after the last turn that the tool is not of that turn, gone on.
+        prompts.typed(
+            CHAT,
+            Some(Whose::Person),
+            b"go on\r",
+            Instant::now() + A_LINE_IS_TAKEN_WITHIN,
+            chat_is(&board, CHAT),
+        );
         for other in [tool(ITS_PID + 1, None), tool(ITS_PID, Some("a-helper"))] {
             prompts.heard(CHAT, &other, Instant::now(), &board);
             assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);

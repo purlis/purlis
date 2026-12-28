@@ -1420,6 +1420,31 @@ fn only_a_refused_sign_in_says_so_and_an_older_line_says_nothing_of_it() {
 }
 
 #[test]
+fn only_a_stop_after_one_a_hook_held_back_says_its_turn_went_on() {
+    let env = env_of(&[(SOCKET_ENV, "/tmp/s.sock"), (CHAT_ENV, "7")]);
+    let detail = |event: Event, active: serde_json::Value| {
+        let payload = serde_json::json!({
+            "session_id": "11111111-2222-4333-8444-555555555555",
+            "stop_hook_active": active,
+        });
+        Report::read(event, &payload.to_string(), &env)
+            .expect("a report")
+            .detail
+    };
+    let again = detail(Event::Stop, true.into());
+    assert!(again.went_on);
+    for active in [false.into(), serde_json::Value::Null, "true".into()] {
+        assert!(!detail(Event::Stop, active).went_on);
+    }
+    assert!(!detail(Event::UserPromptSubmit, true.into()).went_on);
+
+    let line = serde_json::to_value(&again).unwrap();
+    assert_eq!(line["went_on"], true);
+    let first = serde_json::to_value(detail(Event::Stop, false.into())).unwrap();
+    assert!(first.get("went_on").is_none(), "{first}");
+}
+
+#[test]
 fn a_turn_an_error_ended_says_which_kind_by_the_harnesses_own_category() {
     // #5718: Claude Code's `StopFailure` names its error's category in `error`; what it printed
     // (`error_details`) is never read.

@@ -4965,7 +4965,13 @@ fn heard_now(held: &Held, report: &Report) {
                 if report.detail.work_is_out() {
                     held.closing().work_is_out(report.chat);
                 }
+                if report.detail.went_on {
+                    held.closing().next_end_is_another(report.chat);
+                }
                 held.closing().own_turn_ended(report.chat, now);
+            }
+            Event::Notification if report.detail.idle => {
+                held.closing().sits_idle(report.chat, now);
             }
             _ => {}
         }

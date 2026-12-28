@@ -202,6 +202,11 @@ pub struct Detail {
     /// not read. Absent on every other event, and from an older hook.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub sign_in_refused: bool,
+    /// On a `Stop`: the harness said this turn ended before, and that a hook had stopped it from
+    /// ending (`stop_hook_active`), so what was heard between belongs to it (#10601). Absent on
+    /// every other event, and from an older hook.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub went_on: bool,
     /// The folder the chat's harness says it works in now, as its adapter reads the payload's
     /// `cwd` ([`crate::harness::HarnessAdapter::reported_folder`], #6367): where a relative path
     /// in its pane starts ([`crate::panelinks::folder`]), and nothing else. Never kept at rest

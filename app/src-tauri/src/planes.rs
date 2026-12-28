@@ -1762,6 +1762,10 @@ impl Held {
                     }
                     let typed = self.chats.sessions().input_of(session, whose, bytes);
                     host = Some(sent.elapsed());
+                    // Some of it may have reached the prompt.
+                    if typed.is_err() {
+                        self.closing.no_longer_known(session);
+                    }
                     typed
                 });
         typed_slowly(session, started.elapsed(), host);

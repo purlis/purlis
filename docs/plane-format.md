@@ -9057,6 +9057,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   of the error is its sign-in (Claude Code's `authentication_failed`) and absent otherwise, so the
   window names the profile to sign in again on the chat's pool. It holds no word of the sign-in, and
   is spooled with its report.
+  A `Stop` report carries `went_on` (#10601), `true` where the harness says a hook had stopped the
+  same turn from ending before (`stop_hook_active`) and absent otherwise, so what was heard between
+  is read as that turn's. It is spooled with its report.
   A `UserPromptSubmit` report carries `prompt_marks` (#2775): a 256-bit Bloom filter of the
   HMAC-SHA256 digests, keyed by the chat's prompt key (`PURLIS_PROMPT_KEY`, #3369), of the stretches
   of each line of the prompt (from any word, up to 6 words; at most 36), and never the prompt's

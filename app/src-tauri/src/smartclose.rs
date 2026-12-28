@@ -474,6 +474,22 @@ impl Closing {
         }
     }
 
+    /// The end heard next of chat `session` is another of a turn that went on past one
+    /// ([`line::Followed::next_end_is_another`]).
+    pub fn next_end_is_another(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.next_end_is_another();
+        }
+    }
+
+    /// Chat `session`'s harness said at `at` that it sits idle ([`line::Followed::sits_idle`]).
+    pub fn sits_idle(&self, session: u32, at: Instant) {
+        let within = self.lines_lapse_after();
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.sits_idle(at, within);
+        }
+    }
+
     /// A prompt of chat `session`'s own was heard late, at `at`
     /// ([`line::Followed::prompt_heard_late`]).
     pub fn prompt_heard_late(&self, session: u32, at: Instant) {

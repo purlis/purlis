@@ -1058,6 +1058,23 @@ impl purlis_host::Hear for HookChannels {
         path: &Path,
         hand_on: purlis_host::HandOn,
     ) -> Result<Option<Arc<dyn purlis_host::Channel>>, String> {
+        Ok(Some(Arc::new(self.opened(project, path, hand_on)?)))
+    }
+
+    #[cfg(unix)]
+    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
+        Some(crate::buildslots::listed(&self.build_slots))
+    }
+}
+
+impl HookChannels {
+    /// The channel [`purlis_host::Hear::open`] answers.
+    fn opened(
+        &self,
+        project: &str,
+        path: &Path,
+        hand_on: purlis_host::HandOn,
+    ) -> Result<HookChannel, String> {
         // What a runner's host that was killed left of its chats' temporary folders (#10429), once,
         // before a chat is started here, and never while a chat of another host here runs.
         if let Some(sharing) = &self.sharing {
@@ -1217,7 +1234,7 @@ impl purlis_host::Hear for HookChannels {
             }
         }
         let reading = listener.hear(relaying.hearing(Arc::clone(&tokens)));
-        Ok(Some(Arc::new(HookChannel {
+        Ok(HookChannel {
             socket,
             root: path.to_path_buf(),
             log,
@@ -1231,12 +1248,7 @@ impl purlis_host::Hear for HookChannels {
             holds,
             sharing,
             reading: Mutex::new(Some(reading)),
-        })))
-    }
-
-    #[cfg(unix)]
-    fn build_slots(&self) -> Option<purlis_session_protocol::session::BuildSlots> {
-        Some(crate::buildslots::listed(&self.build_slots))
+        })
     }
 }
 
