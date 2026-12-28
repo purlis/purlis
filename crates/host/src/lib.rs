@@ -118,7 +118,9 @@ pub use connector::{
 #[cfg(unix)]
 pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
 #[cfg(unix)]
-pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
+pub use hearing::{
+    AsksMoved, Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo,
+};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
