@@ -806,6 +806,8 @@ struct Inner {
     /// Which projects this host is the home of (#10618): none until the binary says
     /// ([`Hosting::being_home_with`]).
     homes: OnceLock<Arc<dyn crate::Homes>>,
+    /// One project is opened at its home, or left, at a time: what is held here is what is kept.
+    homes_turn: tokio::sync::Mutex<()>,
     hear: Box<dyn Hear>,
     /// What starts a browser (#2012).
     browsers: Box<dyn Browsers>,
@@ -1227,25 +1229,25 @@ fn held_by<'a>(state: &'a State, project: &str, link: u64) -> Option<&'a HeldAt>
         .map(|(at, _)| at)
 }
 
-/// The places a link holds `project` at: not one kept only for the programs in it the window
-/// has not closed (#2194).
-fn held_by_a_link<'a>(state: &'a State, project: &'a str) -> impl Iterator<Item = &'a HeldAt> {
+/// The places `project` is held at, by a link or by this host as its home (#10618): not one kept
+/// only for the programs in it the window has not closed (#2194).
+fn held_places<'a>(state: &'a State, project: &'a str) -> impl Iterator<Item = &'a HeldAt> {
     state
         .projects
         .iter()
-        .filter(move |(at, held)| at.project == project && !held.links.is_empty())
+        .filter(move |(at, held)| at.project == project && held.is_held())
         .map(|(at, _)| at)
 }
 
 /// Where `project` is for a command from `link`: the place the link holds it at, or, for a link
-/// that holds it nowhere, the one place a link holds it at. A project held at two places,
-/// neither the link's, is not guessed at; nothing starts, is dealt or is confined in a place no
-/// link holds.
+/// that holds it nowhere, the one place it is held at, by a link or by this host as its home. A
+/// project held at two places, neither the link's, is not guessed at; nothing starts, is dealt or
+/// is confined in a place nothing holds.
 fn held_at(state: &State, project: &str, link: u64) -> Result<HeldAt, Refusal> {
     if let Some(at) = held_by(state, project, link) {
         return Ok(at.clone());
     }
-    let mut places = held_by_a_link(state, project);
+    let mut places = held_places(state, project);
     match (places.next(), places.next()) {
         (None, _) => Err(no_such_project(project)),
         (Some(at), None) => Ok(at.clone()),
@@ -1264,7 +1266,7 @@ fn held_at(state: &State, project: &str, link: u64) -> Result<HeldAt, Refusal> {
 /// holds it, or, once nobody holds it any more (a window that ended leaves it saved), the one
 /// place it is still saved, if there is one.
 fn saved_at(state: &State, project: &str, link: u64) -> Result<Option<HeldAt>, Refusal> {
-    if held_by_a_link(state, project).next().is_some() {
+    if held_places(state, project).next().is_some() {
         return held_at(state, project, link).map(Some);
     }
     let mut saved = state.saving.keys().filter(|at| at.project == project);
@@ -1609,6 +1611,7 @@ impl Hosting {
                 save: std::sync::OnceLock::new(),
                 decide: OnceLock::new(),
                 homes: OnceLock::new(),
+                homes_turn: tokio::sync::Mutex::new(()),
                 hear: Box::new(hear),
                 browsers: Box::new(NoBrowsers),
                 record: OnceLock::new(),
@@ -3006,11 +3009,13 @@ impl Hosting {
             None => return Err(no_such_project(project)),
         }
         let holds_it_still = held.links.contains_key(&link);
-        // Another link holds it still: its channel goes on, and is told this one does not.
-        let goes_on = (!holds_it_still && !held.links.is_empty())
+        // Another link or its home holds it still: its channel goes on, and is told this one
+        // does not.
+        let goes_on = (!holds_it_still && held.is_held())
             .then(|| held.channel.clone())
             .flatten();
-        let gone = held.links.is_empty().then(|| state.projects.remove(&at));
+        let no_window = held.links.is_empty();
+        let gone = (!held.is_held()).then(|| state.projects.remove(&at));
         // Nobody holds it now: it is saved no more. A link that ended is not a let go
         // ([`Self::let_go_of_the_links`]), so a crashed window's project goes on saving.
         let saving = gone.is_some().then(|| state.saving.remove(&at)).flatten();
@@ -3031,6 +3036,10 @@ impl Hosting {
         drop(gone);
         if let Some(channel) = goes_on {
             channel.link_let_go(link);
+            // Its home holds it still, and answers its chats with no window there.
+            if no_window {
+                channel.no_window();
+            }
         }
         if let Some(saving) = saving {
             tokio::task::spawn_blocking(move || drop(saving));
@@ -3064,12 +3073,12 @@ impl Hosting {
                     }
                     (at, held)
                 })
-                .partition(|(at, held)| !held.links.is_empty() || unclosed.contains(at));
+                .partition(|(at, held)| held.is_held() || unclosed.contains(at));
             // Kept by no link from now, or saved by no link: each is let go of when its grace
             // period passes, where the host waits for its window (#2006, #2262).
             let now = Instant::now();
             for (at, held) in &kept {
-                if held.links.is_empty() {
+                if !held.is_held() {
                     state.unheld_since.entry(at.clone()).or_insert(now);
                 }
             }
@@ -4403,7 +4412,7 @@ impl Hosting {
                 || !state.starting.is_empty()
                 || state.browsers_starting > 0
                 || !state.saving.is_empty()
-                || state.projects.values().any(|held| !held.links.is_empty());
+                || state.projects.values().any(Held::is_held);
             if needed {
                 return goes_on(
                     "chats or a project are still open in this session host, so it goes on",
@@ -6600,12 +6609,12 @@ impl Hosting {
             && state.starting.is_empty()
             && state.browsers_starting == 0
             && state.saving.is_empty()
-            && state.projects.values().all(|held| held.links.is_empty())
+            && !state.projects.values().any(Held::is_held)
     }
 
     /// Whether this host has nothing more to wait for at `now`: no window is linked since one
     /// was, and either nothing is left a window could come back for, or the grace period has
-    /// passed since the last one went.
+    /// passed since the last one went. The home of a project it holds goes on (#10618).
     pub(crate) fn nobody_to_come_back_for(&self, grace: Duration, now: Instant) -> bool {
         let state = self.state();
         let nothing_kept =
@@ -6613,7 +6622,10 @@ impl Hosting {
         let waited_out = state
             .windowless_since
             .is_some_and(|since| now.saturating_duration_since(since) >= grace);
-        state.windows.is_empty() && state.had_a_window && (nothing_kept || waited_out)
+        !at_home::is_a_home(&state)
+            && state.windows.is_empty()
+            && state.had_a_window
+            && (nothing_kept || waited_out)
     }
 
     /// When the next grace period passes, if one is running: a project's no link holds, or the
@@ -6624,7 +6636,12 @@ impl Hosting {
             .unheld_since
             .values()
             .copied()
-            .chain(state.windowless_since)
+            // A home does not end for want of a window, so it waits for no such moment.
+            .chain(
+                state
+                    .windowless_since
+                    .filter(|_| !at_home::is_a_home(&state)),
+            )
             .min()
             .map(|since| since + grace)
     }
@@ -6641,10 +6658,7 @@ impl Hosting {
                 .iter()
                 .filter(|(at, since)| {
                     now.saturating_duration_since(**since) >= grace
-                        && state
-                            .projects
-                            .get(*at)
-                            .is_none_or(|held| held.links.is_empty())
+                        && state.projects.get(*at).is_none_or(|held| !held.is_held())
                 })
                 .map(|(at, _)| at.clone())
                 .collect();

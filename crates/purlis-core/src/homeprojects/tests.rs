@@ -3,7 +3,6 @@
 
 use super::*;
 use crate::projectgate::{self, Gate};
-use purlis_session_protocol::session::AtHome;
 
 fn a_project(at: &Path) -> Kept {
     std::fs::create_dir_all(at).unwrap();

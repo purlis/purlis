@@ -149,14 +149,45 @@ pub fn approve(
     approve_with(config, root, shown, || {})
 }
 
-/// `contributes` as a person is shown it on another device.
-pub fn as_shown(_contributes: &machine::Contribution) -> serde_json::Value {
-    serde_json::Value::Null
+/// **`contributes`, as a person is shown it on another device**: everything the approval is of,
+/// by the names the store keeps it under.
+pub fn as_shown(contributes: &machine::Contribution) -> serde_json::Value {
+    // Every field named, so one added later is shown and digested or does not compile.
+    let machine::Contribution {
+        plugins,
+        env,
+        starts,
+        profiles,
+        grants,
+        fonts,
+    } = contributes;
+    serde_json::json!({
+        "plugins": plugins,
+        "env": env,
+        "starts": starts,
+        "profiles": profiles,
+        "grants": grants,
+        "fonts": fonts,
+    })
 }
 
-/// What names exactly `contributes`.
-pub fn digest_of(_contributes: &machine::Contribution) -> String {
-    String::new()
+/// **What names exactly `contributes`**: the SHA-256 of what is shown of it. A device sends it
+/// back as the person's yes, so what is approved is what they read.
+pub fn digest_of(contributes: &machine::Contribution) -> String {
+    use sha2::{Digest, Sha256};
+    crate::extension::hex(&Sha256::digest(
+        as_shown(contributes).to_string().as_bytes(),
+    ))
+}
+
+/// [`approve`], for a device that was shown the contribution `digest` names
+/// ([`digest_of`]).
+pub fn approve_the_shown(
+    config: Option<&Path>,
+    root: &Path,
+    digest: &str,
+) -> Result<Passed, String> {
+    approving(config, root, |now| digest_of(now) == digest, || {})
 }
 
 /// [`approve`], with a seam between the read and the record of it, for a test to land a write in.
@@ -167,8 +198,17 @@ pub fn approve_with(
     shown: &machine::Contribution,
     between: impl FnOnce(),
 ) -> Result<Passed, String> {
+    approving(config, root, |now| now == shown, between)
+}
+
+fn approving(
+    config: Option<&Path>,
+    root: &Path,
+    was_shown: impl FnOnce(&machine::Contribution) -> bool,
+    between: impl FnOnce(),
+) -> Result<Passed, String> {
     let reading = machine::Contribution::read(root);
-    if &reading.contributes != shown {
+    if !was_shown(&reading.contributes) {
         return Err(format!(
             "{} changed while you were reading it, so nothing was approved and nothing was \
              opened. Open it again to see what it contributes now.",
