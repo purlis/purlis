@@ -269,8 +269,9 @@ describe("a file the save holds back", () => {
     const [pressed, other] = screen.getAllByRole("button", { name: "Not a secret" });
     await userEvent.click(pressed);
     await waitFor(() => expect(other).toHaveAttribute("aria-disabled", "true"));
+    // It shows that it is at work only once the press has lasted (#10789).
+    await waitFor(() => expect(pressed).toHaveAttribute("data-pending"));
     expect(pressed).toHaveFocus();
-    expect(pressed).toHaveAttribute("data-pending");
     expect(other).not.toHaveAttribute("data-pending");
   });
 
