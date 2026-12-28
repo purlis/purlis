@@ -1544,3 +1544,70 @@ fn a_chat_that_ran_on_has_its_share_of_the_runners_memory() {
     drop(program.stdin.take());
     program.wait().unwrap();
 }
+
+/// #10773: the channel a host opens tells its project's home which link holds it and which let it
+/// go, so a window that takes the project over is waited for.
+#[test]
+fn the_home_is_told_by_its_channel_as_one_window_takes_over_from_another() {
+    use crate::decider::{ChatFacts, Decides, Telling};
+    use crate::hookwire::{Ask, AttendanceAsk};
+    use purlis_host::{Asking, Decide as _, Decided, Hear as _};
+
+    struct NoBoard;
+    impl Asking for NoBoard {
+        fn board(&self) -> serde_json::Value {
+            serde_json::Value::Null
+        }
+        fn still_waits(&self) -> bool {
+            true
+        }
+    }
+
+    let (logs, project) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let root = std::fs::canonicalize(project.path()).unwrap();
+    std::fs::create_dir_all(root.join(".purlis").join("app")).unwrap();
+    let channel = HookChannels::keeping(a_log_in(logs.path()))
+        .open("project", &root, std::sync::Arc::new(|_, _| false))
+        .expect("it opens")
+        .expect("a channel");
+    let home = Decides::default().open("project", &root).expect("a home");
+    channel.decides_with(std::sync::Arc::clone(&home));
+    let answers = || {
+        let ask = Ask::Attendance(AttendanceAsk {
+            chat: 4,
+            unattended: false,
+            claude_code_mode: None,
+        });
+        home.decide(&serde_json::to_value(ask).unwrap(), &NoBoard) != Decided::NotMine
+    };
+    let every_chat = || {
+        serde_json::to_value(Telling {
+            whole: true,
+            chats: vec![ChatFacts {
+                chat: 4,
+                attendance: Some(crate::attendance::Fact::at_start(
+                    crate::attendance::Begun::Person,
+                    Some(crate::harness::Harness::ClaudeCode),
+                    &[],
+                )),
+                ..ChatFacts::default()
+            }],
+            ..Telling::default()
+        })
+        .unwrap()
+    };
+
+    channel.window_holds(1);
+    channel.home_told(1, every_chat()).unwrap();
+    channel.window_holds(2);
+    assert!(answers(), "the window that told it is there");
+    channel.link_let_go(1);
+    assert!(!answers(), "and now it is not");
+    channel.home_told(1, every_chat()).unwrap_err();
+    channel.home_told(2, every_chat()).unwrap();
+    assert!(answers());
+    // The next takes over with the last one gone already.
+    channel.link_let_go(2);
+    channel.window_holds(3);
+    assert!(!answers());
+}

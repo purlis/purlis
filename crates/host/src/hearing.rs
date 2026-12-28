@@ -170,7 +170,11 @@ pub trait Channel: Send + Sync + 'static {
     /// The window on `link` told `facts` of this project's chats, for its decider (1.130):
     /// answers what the home holds that the window should too, `null` where nothing decides here, or why
     /// nothing was kept, in a sentence.
-    fn home_told(&self, _link: u64, _facts: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn home_told(
+        &self,
+        _link: u64,
+        _facts: serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         Ok(serde_json::Value::Null)
     }
     /// **Undo `turn`** (1.78, #5427): its files put back under this channel's idle check of the

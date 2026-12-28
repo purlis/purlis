@@ -109,18 +109,27 @@ impl Home {
     /// telling: what the home heard while no window was there stands, also where a window puts
     /// the chat back only after it told every chat it had.
     ///
-    /// `link` is the window's. One that tells less than every chat it has, before it told them
-    /// all, vouches for those alone: no other chat is answered from what another window told.
-    pub fn keep(&self, link: u64, telling: Telling) -> HomeHolds {
+    /// `link` is the window's. Refused, with nothing kept, from a link that holds the project no
+    /// more while another does; and for a change alone, from a window that is not the one the
+    /// facts in use are from. Refused, a window tells every chat it has, which is taken whoever
+    /// told last: so two windows there at once each tell twice at most for a change of their own,
+    /// and neither tells again for the other's.
+    pub fn keep(&self, link: u64, telling: Telling) -> Result<HomeHolds, String> {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
         }
         let mut holds = lock(&self.holds);
         let mut lower = HomeHolds::default();
-        let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
-        if !telling.whole && holds.by.is_some_and(|by| by != link) {
-            holds.put_aside();
+        if !holds.links.is_empty() && !holds.links.contains(&link) {
+            return Err("this link holds the project no more".to_owned());
         }
+        if !telling.whole && holds.by != Some(link) {
+            return Err(
+                "the home has not every chat of this window's, so it takes no change of one alone"
+                    .to_owned(),
+            );
+        }
+        let told: Vec<u32> = telling.chats.iter().map(|one| one.chat).collect();
         holds.by = Some(link);
         if telling.whole {
             holds.put_away();
@@ -163,7 +172,7 @@ impl Home {
         for chat in telling.gone {
             holds.close(chat);
         }
-        lower
+        Ok(lower)
     }
 
     /// **`link` holds the project now**: a window took it. Where the one that told the home its
@@ -357,8 +366,13 @@ impl Holds {
         fact
     }
 
-    /// Whether chat `chat` is held only as one no window there names now, and is unattended.
+    /// Whether chat `chat` is held only as one no window there names now, and is unattended: by
+    /// the fact kept of it, or, with none, by what it reported however it was started.
     fn away_unattended(&self, chat: u32) -> bool {
+        let early = self.early.get(&chat).into_iter().flatten();
+        if Fact::unattended_by(early.filter_map(|(_, mode)| *mode)) {
+            return true;
+        }
         match self.chats.get(&chat) {
             Some(one) => self.aside.contains(&chat) && one.attendance.is_some_and(Fact::unattended),
             None => self
@@ -508,7 +522,7 @@ impl purlis_host::Decider for Home {
         // A fixed message: serde's own text can quote what the window sent.
         let telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
-        serde_json::to_value(self.keep(link, telling)).map_err(|why| why.to_string())
+        serde_json::to_value(self.keep(link, telling)?).map_err(|why| why.to_string())
     }
 
     fn heard(&self, _number: u32, line: &serde_json::Value) {

@@ -2907,6 +2907,18 @@ impl Hosting {
         let link = link_of(peer);
         let at = HeldAt { project, path };
         let mut state = self.state();
+        // Its link ended while the hold was on its way: nothing would let go of it again. Asked
+        // under the hold a link's end lets go under, so one that ends after this finds it.
+        if peer.has_ended() {
+            return Err(Refusal {
+                code: session::NOT_ALLOWED.into(),
+                why: format!(
+                    "the link that asked for project {} has ended, so it is not held for it",
+                    at.project
+                ),
+                data: None,
+            });
+        }
         // A project held is where this link first held it until the link lets go: a link holds
         // each project at one place, and no hold moves where another link holds it (#2178).
         if let Some(elsewhere) =
@@ -2950,6 +2962,11 @@ impl Hosting {
         // to it now, not at some chat's next line (#10009).
         if let Some(channel) = channel {
             channel.window_holds(link);
+            // The link may have ended meanwhile, its let go told before this: told again, so the
+            // last word on it is that it holds nothing.
+            if peer.has_ended() {
+                channel.link_let_go(link);
+            }
         }
         Ok(Answer::Done)
     }

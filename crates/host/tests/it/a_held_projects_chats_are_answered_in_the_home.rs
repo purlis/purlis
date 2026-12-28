@@ -9,7 +9,9 @@
 #![cfg(unix)]
 
 use std::path::Path;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex};
+use std::time::Duration;
 
 use purlis_host::standin::StandIns;
 use purlis_host::{
@@ -17,7 +19,7 @@ use purlis_host::{
 };
 use purlis_session_protocol::auth::{Credentials, Scope};
 use purlis_session_protocol::link;
-use purlis_session_protocol::session::{self, Answer, Client, Command, Reporting};
+use purlis_session_protocol::session::{self, Answer, Client, Command, Peer, Refusal, Reporting};
 use purlis_terminal::session::Spec;
 use serde_json::{Value, json};
 use tokio::io::duplex;
@@ -35,17 +37,22 @@ impl Compose for NothingRuns {
     }
 }
 
-struct Hears;
+/// Opens each project's channel, which waits for the gate, where there is one, as a window's hold
+/// is told to it.
+#[derive(Default)]
+struct Hears(Option<Arc<Gate>>);
 
 impl Hear for Hears {
     fn open(&self, _: &str, _: &Path, _: HandOn) -> Result<Option<Arc<dyn Channel>>, String> {
-        Ok(Some(Arc::new(AskingChannel::default())))
+        Ok(Some(Arc::new(AskingChannel(
+            Mutex::default(),
+            self.0.clone(),
+        ))))
     }
 }
 
 /// A channel that keeps the decider it is given.
-#[derive(Default)]
-struct AskingChannel(Mutex<Option<Arc<dyn Decider>>>);
+struct AskingChannel(Mutex<Option<Arc<dyn Decider>>>, Option<Arc<Gate>>);
 
 impl Channel for AskingChannel {
     fn report_to(&self, number: u32) -> Result<Reporting, String> {
@@ -59,6 +66,9 @@ impl Channel for AskingChannel {
     fn forget(&self, _: u32) {}
     fn replied(&self, _: u64, _: Value) {}
     fn window_holds(&self, link: u64) {
+        if let Some(gate) = &self.1 {
+            gate.passes();
+        }
         if let Some(decider) = &*self.0.lock().unwrap() {
             decider.held_by(link);
         }
@@ -140,6 +150,109 @@ impl Decider for SaysBack {
     fn no_window(&self) {}
 }
 
+/// Shut until it is opened: what a test holds a command at.
+#[derive(Default)]
+struct Gate {
+    open: Mutex<bool>,
+    opened: Condvar,
+    /// How many have come to it.
+    came: AtomicUsize,
+}
+
+impl Gate {
+    fn opens(&self) {
+        *self.open.lock().unwrap() = true;
+        self.opened.notify_all();
+    }
+
+    /// Waits until it is open, no longer than [`PATIENCE`].
+    fn passes(&self) {
+        self.came.fetch_add(1, Ordering::SeqCst);
+        let shut = self.open.lock().unwrap();
+        let (_open, late) = self
+            .opened
+            .wait_timeout_while(shut, PATIENCE, |open| !*open)
+            .unwrap();
+        assert!(!late.timed_out(), "the gate never opened");
+    }
+
+    /// Resolves once something waits at it.
+    async fn has_someone(&self) {
+        let until = tokio::time::Instant::now() + PATIENCE;
+        while self.came.load(Ordering::SeqCst) == 0 {
+            assert!(tokio::time::Instant::now() < until, "nothing came to it");
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+const PATIENCE: Duration = Duration::from_secs(20);
+
+/// A host whose link holds a project only once the gate opens, which it does as that link's end
+/// has been dealt with.
+struct HoldsLate {
+    hosting: Hosting,
+    /// Where a hold waits before the host takes it up, or none where its channel waits.
+    before: Option<Arc<Gate>>,
+    gate: Arc<Gate>,
+}
+
+impl session::Host for HoldsLate {
+    async fn call(&self, command: Command, peer: &Peer) -> Result<Answer, Refusal> {
+        if let (Command::HoldProject { .. }, Some(gate)) = (&command, &self.before) {
+            let gate = Arc::clone(gate);
+            tokio::task::spawn_blocking(move || gate.passes())
+                .await
+                .unwrap();
+        }
+        self.hosting.call(command, peer).await
+    }
+
+    async fn subscribe(
+        &self,
+        since: session::Since,
+        peer: &Peer,
+    ) -> Result<tokio::sync::mpsc::Receiver<session::Pushed>, Refusal> {
+        self.hosting.subscribe(since, peer).await
+    }
+
+    async fn link_ended(&self, peer: &Peer) {
+        self.hosting.link_ended(peer).await;
+        self.gate.opens();
+    }
+}
+
+/// A window asks `hosting` to hold the project at `path` and goes, and its hold is carried out
+/// only once its link has ended.
+async fn holds_as_it_goes(hosting: &Hosting, path: &Path, before: bool, gate: &Arc<Gate>) {
+    let (a, b) = duplex(256 * 1024);
+    let (client, served) = tokio::join!(
+        link::connect(
+            a,
+            session::speaks(),
+            Scope::LocalUi,
+            HELD.of(Scope::LocalUi)
+        ),
+        link::serve_any(b, session::speaks(), &HELD)
+    );
+    let host = HoldsLate {
+        hosting: hosting.clone(),
+        before: before.then(|| Arc::clone(gate)),
+        gate: Arc::clone(gate),
+    };
+    let serving = tokio::spawn(session::serve(served.unwrap(), host, None));
+    let window = Client::new(client.unwrap()).0;
+    let path = path.to_str().unwrap().to_owned();
+    let holding = tokio::spawn(async move { window.hold_project(PROJECT, &path).await });
+    gate.has_someone().await;
+    // Its client goes, and with it the link.
+    holding.abort();
+    let _ = tokio::time::timeout(PATIENCE, serving)
+        .await
+        .expect("the link's commands are carried out")
+        .unwrap();
+}
+
 async fn linked(hosting: &Hosting) -> Client {
     let (a, b) = duplex(256 * 1024);
     let (client, served) = tokio::join!(
@@ -168,7 +281,7 @@ async fn tells(client: &Client, facts: Value) -> Result<Answer, String> {
 #[tokio::test]
 async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
     let project = tempfile::tempdir().unwrap();
-    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears)
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
         .deciding_with(SaysBack(String::new()));
     let window = linked(&hosting).await;
     window
@@ -185,7 +298,7 @@ async fn what_the_window_tells_of_its_chats_reaches_the_projects_decider() {
 
 #[tokio::test]
 async fn a_link_that_does_not_hold_the_project_tells_its_home_nothing() {
-    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears)
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
         .deciding_with(SaysBack(String::new()));
     let window = linked(&hosting).await;
     assert!(tells(&window, json!({"chats": []})).await.is_err());
@@ -194,7 +307,7 @@ async fn a_link_that_does_not_hold_the_project_tells_its_home_nothing() {
 #[tokio::test]
 async fn a_host_given_no_decider_keeps_nothing_it_is_told() {
     let project = tempfile::tempdir().unwrap();
-    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears);
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default());
     let window = linked(&hosting).await;
     window
         .hold_project(PROJECT, project.path().to_str().unwrap())
@@ -210,7 +323,7 @@ async fn a_host_given_no_decider_keeps_nothing_it_is_told() {
 async fn the_decider_is_told_which_link_holds_the_project_tells_it_and_lets_it_go() {
     let project = tempfile::tempdir().unwrap();
     let links = Links::default();
-    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears)
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
         .deciding_with(KeepsLinks(Arc::clone(&links)));
     let (one, other) = (linked(&hosting).await, linked(&hosting).await);
     for window in [&one, &other] {
@@ -240,4 +353,72 @@ async fn the_decider_is_told_which_link_holds_the_project_tells_it_and_lets_it_g
             ("let go", first),
         ]
     );
+}
+
+#[tokio::test]
+async fn a_window_whose_link_ends_while_another_holds_the_project_lets_go_of_it_in_the_home() {
+    let project = tempfile::tempdir().unwrap();
+    let links = Links::default();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(KeepsLinks(Arc::clone(&links)));
+    let (one, other) = (linked(&hosting).await, linked(&hosting).await);
+    for window in [&one, &other] {
+        window
+            .hold_project(PROJECT, project.path().to_str().unwrap())
+            .await
+            .unwrap();
+    }
+    let first = links.lock().unwrap()[0].1;
+    drop(one);
+    let until = tokio::time::Instant::now() + PATIENCE;
+    while links.lock().unwrap().last() != Some(&("let go", first)) {
+        assert!(
+            tokio::time::Instant::now() < until,
+            "the home was never told: {:?}",
+            links.lock().unwrap()
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+    tells(&other, json!({})).await.unwrap();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_told_to_the_home_after_its_link_ended_does_not_stay_there() {
+    let project = tempfile::tempdir().unwrap();
+    let (links, gate) = (Links::default(), Arc::<Gate>::default());
+    let hosting = Hosting::hearing_with(
+        NothingRuns,
+        StandIns::default(),
+        Hears(Some(Arc::clone(&gate))),
+    )
+    .deciding_with(KeepsLinks(Arc::clone(&links)));
+
+    holds_as_it_goes(&hosting, project.path(), false, &gate).await;
+
+    let told = links.lock().unwrap().clone();
+    let held = told.iter().rposition(|(what, _)| *what == "held");
+    let let_go = told.iter().rposition(|(what, _)| *what == "let go");
+    assert!(held.is_some(), "it was told of the hold: {told:?}");
+    assert!(let_go > held, "and that it is held no more: {told:?}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_hold_carried_out_after_its_link_ended_holds_nothing() {
+    let project = tempfile::tempdir().unwrap();
+    let (links, gate) = (Links::default(), Arc::<Gate>::default());
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears::default())
+        .deciding_with(KeepsLinks(Arc::clone(&links)));
+
+    holds_as_it_goes(&hosting, project.path(), true, &gate).await;
+
+    assert_eq!(*links.lock().unwrap(), [], "the home hears of no such hold");
+    // A project held at one place takes a start from a link that does not hold it.
+    let window = linked(&hosting).await;
+    window
+        .start_program(session::StartProgram {
+            number: Some(1),
+            ..session::StartProgram::of(PROJECT, session::ProgramKind::Harness)
+        })
+        .await
+        .expect_err("nothing holds the project");
 }
