@@ -198,6 +198,9 @@ pub fn sent_as() -> String {
 /// close. The terminal's own answers are not ([`crate::curation::only_the_terminal_answering`]),
 /// and nor is the mouse: a wheel over a harness that tracks it sends reports, and scrolling
 /// back to read what the chat is doing is not taking the chat back.
+///
+/// **Only whole reports are not typing**: one cut short, one with a key beside it and anything not
+/// recognised is. What the prompt is known to hold goes by it too (#10601).
 pub fn typed_by_the_operator(bytes: &[u8]) -> bool {
     !crate::curation::only_the_terminal_answering(bytes) && !only_the_mouse(bytes)
 }
@@ -1285,6 +1288,23 @@ mod tests {
             b"\x1b[200~hi\x1b[201~",
         ] {
             assert!(typed_by_the_operator(bytes), "a key read as not typed");
+        }
+    }
+
+    #[test]
+    fn a_report_cut_short_mixed_with_a_key_or_not_recognised_is_the_operator_typing() {
+        for bytes in [
+            &b"\x1b["[..],
+            b"\x1b[<64;10;5",
+            b"\x1b[M`!",
+            b"\x1b[12;1",
+            b"\x1b]11;rgb:0000",
+            b"\x1b[Ix",
+            b"x\x1b[I",
+            b"\x1b[<64;10;5M\r",
+            b"\x1b[99z",
+        ] {
+            assert!(typed_by_the_operator(bytes), "{bytes:?} read as a report");
         }
     }
 
