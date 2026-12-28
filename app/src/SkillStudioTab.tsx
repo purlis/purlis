@@ -659,7 +659,7 @@ export function SkillStudioTab({
 
   const change: Change = (label, run, then, refusedIn) => {
     setBusy(true);
-    void run()
+    return run()
       .then(async (answer) => {
         if (answer.status === "error") {
           if (refusedIn !== undefined) refusedIn(answer.error);
@@ -779,7 +779,7 @@ export function SkillStudioTab({
    *  review opens instead, for its new name (#5457). */
   const bringAllBack = (group: DeletedGroup) => {
     if (group.skills.every((skill) => skill.clash === null))
-      bringSetBack(group.skills, group.from, change);
+      return bringSetBack(group.skills, group.from, change);
     else
       setSelected({
         page: "deleted",
@@ -801,7 +801,7 @@ export function SkillStudioTab({
     const ids = back.map((skill) => skill.id);
     const nameOf = (skill: DeletedSkill) =>
       under.find((one) => one.id === skill.id)?.to ?? skill.name;
-    asked(
+    return asked(
       "The skills were not brought back",
       () => commands.skillSetRestore(plane, ids, null, [...under]),
       async (notes) => ({
@@ -1707,7 +1707,7 @@ export function SkillStudioTab({
                         <Button
                           size="sm"
                           variant="ghost"
-                          isDisabled={busy}
+                          unavailable={busy}
                           onPress={() => setCopying({})}
                         >
                           {`${MAKE_MY_OWN_COPY}…`}

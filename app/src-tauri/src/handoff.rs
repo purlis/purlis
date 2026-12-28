@@ -997,6 +997,8 @@ pub(crate) struct Delivered {
     pub kept_for: Option<String>,
     /// Whether it waits for the asking chat's own next turn.
     pub reached_the_chat: bool,
+    /// The file it waits in, for that chat or for the place; none where it was left nowhere.
+    pub file: Option<std::path::PathBuf>,
 }
 
 /// **The one delivery from a chat to the chat that started it** (charter-app#259, #1448):
@@ -1083,6 +1085,7 @@ pub(crate) fn deliver(
             to,
             kept_for: Some(handback::FOR_THE_PERSON.to_owned()),
             reached_the_chat: false,
+            file: None,
         });
     }
     // A waiting task's report of a fix ends nothing, and is the latest of several (#10641).
@@ -1106,10 +1109,10 @@ pub(crate) fn deliver(
     // wait may take back: one kept for a workspace is the next chat's there.
     if from.mode == Mode::Task {
         if waits {
-            let file = parent_open.then_some(kept);
+            let file = parent_open.then(|| kept.clone());
             crate::dispatched::reported_while_waiting(held, chat, from.chat, report.clone(), file);
         } else if parent_open {
-            crate::dispatched::reported(held, chat, from.chat, report.clone(), Some(kept));
+            crate::dispatched::reported(held, chat, from.chat, report.clone(), Some(kept.clone()));
         } else {
             // **And it ends at its report, as every other task does** (#1510, V100-64): the
             // report is on its dispatch record, where the person reads it.
@@ -1144,6 +1147,7 @@ pub(crate) fn deliver(
         // By `Place::word`: a workspace's name, or the plane root's word (SI-1b).
         kept_for: (!parent_open).then(|| from.workspace.word().to_owned()),
         reached_the_chat: parent_open,
+        file: Some(kept),
     })
 }
 
@@ -1237,6 +1241,17 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
     let Some(from) = held.chats().owed_task_report(chat) else {
         return;
     };
+    let settled = settled_by_its_host(held, chat);
+    // Its host marks a report it settles as owed, and a hand-over takes that mark. **But never
+    // for a task the person started** (D-1443-9): it is owed to no chat, so none was told.
+    if let Some(settled) = settled
+        .as_ref()
+        .filter(|one| one.undelivered.is_none() && !one.asker.by_person)
+    {
+        told_already(held, chat, &from, settled);
+        return;
+    }
+    let was_owed = settled.is_some_and(|one| one.undelivered.is_some());
     let record = crate::restored::its_session_record(held, chat)
         .and_then(|path| handback::record_path(&path));
     // What the app says in a chat's place names the branch it cut for it, as that chat's own
@@ -1256,6 +1271,12 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
                 Some(purlis_core::dispatchrecord::EndedBy::Unreported),
                 None,
             );
+            // Left first, then claimed, as every late hand-over is. **Only now that the record has
+            // ended**, by this window or by its host: a host that was still settling this end as
+            // the window linked can mark it owed up to here.
+            if let Some(left) = delivered.file.filter(|_| delivered.reached_the_chat) {
+                owed_no_more(held, chat, was_owed, &left);
+            }
             tracing::info!(
                 "purlis: chat {chat} {text}, so '{}' is told{}",
                 delivered.to,
@@ -1269,6 +1290,78 @@ fn unreported_as(held: &Held, chat: u32, text: &'static str) {
             "purlis: chat {chat} {text}, and its asking chat could not be told yet ({why})"
         ),
     }
+}
+
+/// **The dispatch of task `chat`, where its session host ended it as unreported** (#2226): its
+/// program ended while no window held the project (`dispatchrecord::ended_unwatched`), and this
+/// window, which still holds the report as owed, is now told of that same end.
+fn settled_by_its_host(held: &Held, chat: u32) -> Option<purlis_core::dispatchrecord::Record> {
+    use purlis_core::dispatchrecord::{EndedBy, latest_for};
+
+    let me = crate::dispatches::chat_ref(held, chat)?;
+    latest_for(held.root(), &me)
+        .filter(|record| !record.running() && record.ended_by == Some(EndedBy::Unreported))
+}
+
+/// **Task `chat`'s report was left in `left` for the chat that asked**: its ended dispatch owes it
+/// no more, and a copy kept for the workspace goes. `was_owed` says the record owed it before it
+/// was left: one that owes none now was handed over by another meanwhile, and `left` is taken back
+/// ([`purlis_core::dispatchrestart::hand_to`] does the same).
+fn owed_no_more(held: &Held, chat: u32, was_owed: bool, left: &std::path::Path) {
+    use purlis_core::{dispatchrecord, handback};
+
+    let Some(record) = crate::dispatches::chat_ref(held, chat)
+        .and_then(|me| dispatchrecord::latest_for(held.root(), &me))
+    else {
+        return;
+    };
+    if !was_owed && record.undelivered.is_none() {
+        return;
+    }
+    match dispatchrecord::delivered_late(held.root(), &record.id) {
+        Ok(Some(owed)) => {
+            if let Some(name) = owed.kept {
+                handback::withdraw(held.root(), &name);
+            }
+        }
+        Ok(None) => handback::took(held.root(), left),
+        Err(why) => tracing::warn!("purlis: a report handed over is still marked owed ({why})"),
+    }
+}
+
+/// **The chat that asked was handed its host's word already**, as it came back
+/// ([`crate::restored`]): nothing is left for it a second time. What it waits on, and what the
+/// person is shown, move as they do for any task that ended without its report, and **while that
+/// word still waits for its next turn it is told so**, as of any report.
+fn told_already(
+    held: &Held,
+    chat: u32,
+    from: &HandedFrom,
+    settled: &purlis_core::dispatchrecord::Record,
+) {
+    held.chats().owes(chat, Owed::Failed);
+    if let Some(report) = purlis_core::dispatchrestart::report_of(held.root(), settled) {
+        let asker = match held.tasks().still_handed_over(&settled.id) {
+            // Its file is recorded, so a wait that answers with the report takes it back.
+            Some((asker, file)) => {
+                crate::dispatched::reported(held, chat, asker, report.clone(), Some(file));
+                held.reported_back(asker, &report.from);
+                asker
+            }
+            // A turn read it already: there is no file for a wait to take back, and no news.
+            None => {
+                let asker = from.chat;
+                crate::dispatched::reported_with_its_asker_gone(held, chat, asker, report.clone());
+                asker
+            }
+        };
+        if held.chats().recorded_chat(asker).is_some()
+            && let Some(failed) = came_to_nothing(held, chat, report.task.as_ref(), &report.summary)
+        {
+            held.task_failed(asker, failed);
+        }
+    }
+    held.rows_changed();
 }
 
 /// **A report purlis made from its last message** (#1981): task `chat` ended a turn without its

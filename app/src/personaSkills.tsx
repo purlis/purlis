@@ -87,8 +87,13 @@ export function PersonaSkillAdd({
         onChange={setWritten}
         data-testid="persona-skill-name"
       />
-      <Button type="submit" isDisabled={busy || readOnly !== undefined || written.trim() === ""}>
-        {busy ? "Adding…" : "Add"}
+      <Button
+        type="submit"
+        isDisabled={readOnly !== undefined || written.trim() === ""}
+        pending={busy}
+        pendingSays="Adding…"
+      >
+        Add
       </Button>
       {refused !== undefined && (
         <Notice

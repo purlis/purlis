@@ -10469,6 +10469,159 @@ fn keys_dropped_behind_a_report_that_failed_leave_the_prompt_not_known() {
 }
 
 #[test]
+fn what_is_refused_is_logged_the_same_for_a_key_and_a_report_on_both_paths() {
+    for (why, logged) in [
+        (
+            "the session host did not answer",
+            "the session host did not answer",
+        ),
+        (
+            crate::inputlanes::LANE_STILL_BUSY,
+            "its host has not yet taken what was sent before",
+        ),
+        (
+            crate::hibernation::HOLDS_NO_MORE,
+            "purlis can hold no more for it until it is ready",
+        ),
+    ] {
+        for (sent, queued) in [
+            (&b"x"[..], true),
+            (b"x", false),
+            (FOCUS_IN, true),
+            (FOCUS_IN, false),
+        ] {
+            let dir = tempfile::tempdir().expect("a directory");
+            let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+            host.refuses_input(Some(why));
+
+            if queued {
+                the_pane_sends(&held, session, sent);
+                held.lanes.in_turn(session, || {});
+            } else {
+                assert!(held.operator_input(session, sent).is_err(), "it is taken");
+            }
+
+            assert_eq!(
+                held.input_refusals.lines(),
+                [format!(
+                    "purlis: what a pane sent chat {session} did not reach it: {logged}"
+                )],
+                "queued: {queued}"
+            );
+        }
+    }
+}
+
+#[test]
+fn keys_are_no_longer_on_their_way_once_they_are_there_refused_or_cut_off_by_a_panic() {
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+
+    held.operator_input(session, b"x").expect("it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "there");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::Words);
+
+    host.panics_at_next_input();
+    let cut_off = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        held.operator_input(session, b"\x7f")
+    }));
+    assert!(cut_off.is_err(), "precondition: it panicked");
+    assert_eq!(held.closing().keys_under_way(session), 0, "cut off");
+    assert_eq!(held.closing().left_in_prompt(session), InPrompt::NotKnown);
+
+    host.refuses_next_input("the session host did not answer");
+    assert!(held.operator_input(session, b"x").is_err(), "it is taken");
+    assert_eq!(held.closing().keys_under_way(session), 0, "refused");
+}
+
+/// What typing `line` at chat `session`'s empty prompt comes to, asked while the lane is held, with
+/// `meanwhile` done once it waits there.
+fn typed_at_an_empty_prompt(
+    held: &Arc<Held>,
+    session: u32,
+    line: &[u8],
+    meanwhile: impl FnOnce(),
+) -> Result<(), super::NotTyped> {
+    std::thread::scope(|scope| {
+        let typing = held.lanes.in_turn(session, || {
+            let waiting = held.lanes.waiting(session);
+            let typing = scope.spawn(|| held.type_at_an_empty_prompt(session, line));
+            assert!(becomes(|| held.lanes.waiting(session) == waiting + 1));
+            meanwhile();
+            typing
+        });
+        typing.join().expect("it types")
+    })
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_where_the_prompt_is_empty_as_its_turn_comes() {
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        // A report is no key.
+        the_pane_sends(&held, session, FOCUS_IN);
+    });
+    assert!(typed.is_ok(), "{typed:?}");
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"a line\r".to_vec(), FOCUS_IN.to_vec()]
+    );
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_only_where_it_is_still_empty_as_its_turn_comes() {
+    use crate::smartclose::NotEmpty;
+    use purlis_core::dispatched::InPrompt;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"x");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::Holds(
+                InPrompt::Words,
+                _
+            )))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(host.typed(session), [b"x".to_vec()]);
+}
+
+#[test]
+fn a_line_for_an_empty_prompt_is_typed_only_where_nothing_typed_is_still_on_its_way() {
+    use crate::smartclose::NotEmpty;
+    let dir = tempfile::tempdir().expect("a directory");
+    let (host, _planes, held, session) = a_chat_with_an_empty_prompt(dir.path());
+    the_pane_sends(&held, session, b"abc");
+    held.lanes.in_turn(session, || {});
+    let typed = typed_at_an_empty_prompt(&held, session, b"a line\r", || {
+        the_pane_sends(&held, session, b"\x7f\x7f\x7f");
+    });
+    assert!(
+        matches!(
+            typed,
+            Err(super::NotTyped::NotEmpty(NotEmpty::BeingTypedIn))
+        ),
+        "{typed:?}"
+    );
+    held.lanes.in_turn(session, || {});
+    assert_eq!(
+        host.typed(session),
+        [b"abc".to_vec(), b"\x7f\x7f\x7f".to_vec()]
+    );
+    // Once they are there, it is typed.
+    held.type_at_an_empty_prompt(session, b"a line\r")
+        .expect("the prompt is empty");
+}
+
+#[test]
 fn a_wheel_over_a_hibernated_chat_neither_wakes_it_nor_is_held() {
     // #10601: held as if typed, it woke the chat, and was then followed as keys in its prompt.
     let dir = tempfile::tempdir().expect("a directory");

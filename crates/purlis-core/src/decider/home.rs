@@ -525,6 +525,18 @@ impl purlis_host::Decider for Home {
         serde_json::to_value(self.keep(link, telling)?).map_err(|why| why.to_string())
     }
 
+    fn chat(&self, number: u32) -> Option<serde_json::Value> {
+        // One put aside is a chat of the home's still, but what it may repeat was said by a window
+        // that is there no more.
+        let facts = {
+            let holds = lock(&self.holds);
+            let mut facts = holds.chats.get(&number)?.clone();
+            facts.masks_know &= holds.in_use(number).is_some();
+            facts
+        };
+        serde_json::to_value(facts).ok()
+    }
+
     fn heard(&self, _number: u32, line: &serde_json::Value) {
         if let Ok(line) = serde_json::from_value(line.clone()) {
             Home::heard(self, &line);

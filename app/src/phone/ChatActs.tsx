@@ -30,7 +30,8 @@ import type { Approval, ApprovalWays, Chat, Doing, Home, Outcome, Unlock } from 
 import { asASentence, NOT_KNOWN } from "./said";
 
 /** Where sending or stopping is. */
-type At = { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" };
+type At =
+  { is: "ready"; said?: string } | { is: "unlocking" } | { is: "sending" } | { is: "stopping" };
 
 /** What came of a message. */
 export function sentSaid(outcome: Outcome): string {
@@ -142,7 +143,7 @@ export function ChatActs({
     turn.current += 1;
     const mine = turn.current;
     const ready = (said: string) => turn.current === mine && setAt({ is: "ready", said });
-    setAt({ is: "sending" });
+    setAt({ is: "stopping" });
     act({ stop: { chat: chat.chat, run } }).then(
       (acted) => ready(stoppedSaid(acted.outcome)),
       () => ready(NOT_KNOWN),
@@ -162,7 +163,8 @@ export function ChatActs({
           size="touch"
           variant="ghost"
           icon={<CircleStop />}
-          isDisabled={busy}
+          pending={at.is === "stopping"}
+          unavailable={busy}
           onPress={() => setAsking(true)}
         >
           Stop…
@@ -188,7 +190,9 @@ export function ChatActs({
               // Quiet until there is something to send, and in the same place.
               variant={readsOnly || words.trim() === "" ? "ghost" : "primary"}
               icon={<ArrowUp />}
-              isDisabled={busy || readsOnly || words.trim() === ""}
+              isDisabled={readsOnly || words.trim() === ""}
+              pending={at.is === "unlocking" || at.is === "sending"}
+              unavailable={busy}
               onPress={send}
             />
           }
@@ -198,7 +202,7 @@ export function ChatActs({
       <p role="status" className="phone-line ui-text-secondary">
         {at.is === "unlocking"
           ? `Use ${name} to send this message.`
-          : at.is === "sending"
+          : at.is === "sending" || at.is === "stopping"
             ? "Sending to your computer…"
             : at.said}
       </p>

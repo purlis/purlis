@@ -36,6 +36,7 @@ use crate::{Compose, Ended, Hosting, PhoneEvent, Record, ToCompose};
 
 mod approval_keys;
 mod follows;
+mod home_asks;
 mod screens;
 
 const HOME: &str = "01J9HME0000000000000000000";

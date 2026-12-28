@@ -173,7 +173,9 @@ export function NewChat({
                     size="touch"
                     variant={empty || readsOnly ? "ghost" : "primary"}
                     icon={<ArrowUp />}
-                    isDisabled={busy || empty || readsOnly}
+                    isDisabled={empty || readsOnly}
+                    pending={busy && !(at.is === "started" && at.late === true)}
+                    unavailable={busy}
                     onPress={start}
                   />
                 }

@@ -432,7 +432,7 @@ function SkillsViewDrawn({
     if (!("label" in asked) || where === undefined) return;
     setBusy(true);
     // The pin is the studio's own command (SK-15d), for this workspace's chats: one commit.
-    void (
+    return (
       what === "pin"
         ? commands.skillPin(plane, { at: "workspace", name: where }, row.skill.name, asked.on)
         : commands.skillTurn(plane, where, row.skill.name, asked.on)
@@ -459,8 +459,8 @@ function SkillsViewDrawn({
     else change(row, what);
   };
   const fix = (row: ListedSkill, one: SkillFix) => {
-    if (one.act === "turn") change(row, "turn");
-    else if (one.act === "routing") studioAt("routing");
+    if (one.act === "turn") return change(row, "turn");
+    if (one.act === "routing") studioAt("routing");
     else openRow(row);
   };
   // **The chat's own needs** (S8): its budget, pins, router, what it started without and what
@@ -471,8 +471,7 @@ function SkillsViewDrawn({
     const one = need.fix;
     if (one.act === "restart") {
       if (acting === undefined || onRestart === undefined) return;
-      void Promise.resolve(onRestart(acting.session)).then(() => setRestarted((was) => was + 1));
-      return;
+      return Promise.resolve(onRestart(acting.session)).then(() => setRestarted((was) => was + 1));
     }
     onOpenView(skillStudioAt(one.scope, one.page), SKILL_STUDIO_TITLE);
   };

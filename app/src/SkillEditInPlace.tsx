@@ -191,7 +191,7 @@ export function useSkillEditInPlace({
   const save = (then?: () => void) => {
     if (skillEditIn(tab) === undefined) return;
     setBusy(true);
-    void saveSkillEdit(tab).then((refused) => {
+    return saveSkillEdit(tab).then((refused) => {
       setBusy(false);
       if (refused === undefined) return then?.();
       // Not saved: a leave from afar is asked again, so the person can go back to it.
