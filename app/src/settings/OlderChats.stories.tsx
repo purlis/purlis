@@ -8,7 +8,7 @@
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
-import { expect, userEvent, within } from "storybook/test";
+import { expect, userEvent, waitFor, within } from "storybook/test";
 import type { ChatFromBefore } from "../bindings";
 import { expectFocusInSight, pictureNow, untilFocused } from "../stories.testkit";
 import { olderChats } from "./olderChats";
@@ -94,7 +94,10 @@ export const OneShown: Story = {
     await untilFocused(() => first, "The first chat's press");
     await userEvent.keyboard("{Enter}");
     await expect(await canvas.findByText("Phones are now shown Footer links.")).toBeVisible();
-    await expect(canvas.queryByRole("button", { name: "Show on phones: Footer links" })).toBeNull();
+    // The line is there first, and the row goes once the list is read again.
+    await waitFor(() =>
+      expect(canvas.queryByRole("button", { name: "Show on phones: Footer links" })).toBeNull(),
+    );
     const group = canvas.getByRole("group", { name: "Older chats" });
     await untilFocused(() => group, "The list keeps the keyboard");
     await userEvent.tab();
