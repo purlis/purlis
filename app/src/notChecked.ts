@@ -9,15 +9,15 @@ import type { NotChecked } from "./bindings";
  * stopped before its drain or because its container was removed outside purlis and only its saved
  * home is left. Each line names the runner and what is left of it, what purlis does (checks it
  * once it runs again, or cannot check it at all) and what the person can do: start it, or let it
- * go and lose whatever it holds. Written once here, so Settings › Pools, Devices and the ask
- * before Let it go say the same thing.
+ * go and lose whatever it holds. Written once here, so Settings › Pools, Devices and the asks
+ * say the same thing: Settings names its own Remove… (#10184), and Devices its Let it go….
  */
 
 /** The Pools group's line for runner `runner`, one line each. */
 export function notCheckedPoolSaid(runner: string, left: NotChecked): string {
   return left === "stopped"
-    ? `Older runner ${runner} stays, since it stopped before purlis could check it for work only it holds. Its stopped container is still in Docker. Start it there and purlis checks it, or let it go in Devices, which deletes whatever it holds.`
-    : `Older runner ${runner} stays, since only its saved home is left: its container was removed outside purlis, so purlis can't check the home for work only it holds. Let it go in Devices to delete the home, with whatever it holds.`;
+    ? `Older runner ${runner} stays, since it stopped before purlis could check it for work only it holds. Its stopped container is still in Docker. Start it there and purlis checks it, or remove it here, which deletes whatever it holds.`
+    : `Older runner ${runner} stays, since only its saved home is left: its container was removed outside purlis, so purlis can't check the home for work only it holds. Remove it here to delete the home, with whatever it holds.`;
 }
 
 /** The Devices Notice's line for runner `runner` of pool `pool`. */

@@ -436,6 +436,10 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       ACTION +
       ". A held act's own row (one login F2): the sign-in a CI-file push waits on, with Allow CI files beside it (#8265), the question its first press asks once more, what a press that did nothing refused with, and what the second press made, said beside the row's answers",
   },
+  "WorkingFor.tsx": {
+    count: 1,
+    why: 'aria-live="off", which announces nothing: the seconds an act has run, inside a Notice or a row, never read out as they count (#10789)',
+  },
   "KillSwitch.tsx": {
     count: 1,
     why: "the kill switch's refusal, on the title bar control it belongs to",
@@ -837,6 +841,13 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "way, that the chat no longer waits, that the computer is not reached, and why an Allow " +
       "did nothing yet; the card's own answers and Back are the ways on",
   },
+  "phone/Approvals.tsx": {
+    count: 3,
+    why:
+      "what this phone approves with (ADR 0136 as amended 2026-12-26), beside the control it is " +
+      "about: why the phone is reading only, with its Open Settings or Pair again; that the " +
+      "computer waits for a press; and what came of making a new key, over its Continue",
+  },
   "phone/ChangesPage.tsx": {
     count: 1,
     why: "a file's change being opened, in the place it is drawn in (#9763)",
@@ -912,10 +923,11 @@ const NOT_NOTICES: Record<string, { count: number; why: string }> = {
       "it is paired, and why it ended; its New code, Cancel and Done are the ways on",
   },
   "settings/phones.tsx": {
-    count: 1,
+    count: 2,
     why:
       "what the phones' route does now (#9759), or why it listens on nothing, a polite line " +
-      "under the switch and beside the network and port that change it",
+      "under the switch and beside the network and port that change it; and that a phone's new " +
+      "key changed before the press (ADR 0136), beside the buttons to press again",
   },
   "settings/HostForge.tsx": {
     count: 2,

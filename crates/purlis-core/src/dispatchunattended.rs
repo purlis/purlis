@@ -68,7 +68,8 @@ use crate::sandbox::policy::Locks;
 use crate::start::Start;
 
 /// How the asking chat runs, as the app holds it: never as a dispatch says.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Attendance {
     /// A person answers its prompts.
     #[default]

@@ -22,7 +22,9 @@ on:
       # What the clippy step compiles (`-p purlis-core --all-targets`), so an error in any of it is
       # met on the pull request and not on main (#10474): the workspace crates purlis-core is built
       # with, its dev-dependencies too, without their own tests, which it does not build; then all of
-      # purlis-core. The order matters: a later line overrides an earlier one.
+      # purlis-core. The order matters: a later line overrides an earlier one. ci.yml's lint job
+      # fails when a crate, or a file below that is built into them, is missing here
+      # (`tools/listener-paths.mjs`, #10537).
       - crates/browser-engine/**
       - crates/changelog/**
       - crates/client-protocol/**
@@ -39,6 +41,16 @@ on:
       - crates/unicode/**
       - "!crates/*/tests/**"
       - crates/purlis-core/**
+      - Cargo.lock
+      - Cargo.toml
+      - rust-toolchain.toml
+      - CHANGELOG.md
+      - app/src-tauri/plugin/**
+      - operator/deploy/**
+      - operator/tests/app_key/**
+      - operator/vendor/agent-sandbox/**
+      - tests/fixtures/harness-versions/claude.txt
+      - tools/runner-image-contract.sh
       - tests/fixtures/one-login-graphql/**
       - .github/workflows/one-login-proxy-listener.yml
       - .github/actions/pinned-gh/**
@@ -63,15 +75,24 @@ jobs:
     name: does the change need this
     if: github.event_name == 'merge_group'
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     permissions:
       contents: read
     outputs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The token stays: `change-base` fetches the group's base by its SHA.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - id: scope
         uses: ./.github/actions/workflow-scope
@@ -96,6 +117,15 @@ jobs:
       PURLIS_CAPTURE_GRAPHQL: ${{ github.workspace }}/captured-graphql
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       # `gh` is on both images; `glab` is on neither (as in the spike's job).

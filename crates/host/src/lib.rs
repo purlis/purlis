@@ -59,6 +59,8 @@ mod confining;
 #[cfg(unix)]
 mod connector;
 #[cfg(unix)]
+mod deciding;
+#[cfg(unix)]
 mod grading;
 #[cfg(unix)]
 mod hearing;
@@ -114,12 +116,14 @@ pub use connector::{
     BeforeEach, BeforeEachChecked, CommandConnector, Connected, NotChecked, Prepare, Prepared,
 };
 #[cfg(unix)]
+pub use deciding::{Asking, Decide, Decided, Decider, DecidesNothing};
+#[cfg(unix)]
 pub use hearing::{Channel, HandOn, Hear, HearsNothing, InABranchFolder, RunsOn, TurnToUndo};
 #[cfg(unix)]
 pub use hosting::{
     ASK_WITHIN, AskTheWindow, Beside, Compose, ComposesNothing, ENDS_WITHIN, HeldForIt,
-    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, Run, Running, Save,
-    SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
+    HeldToForget, Hosting, Looked, Older, Poke, ReachOf, RouteAgain, RouteDoor, RouteOpenedAgain,
+    Run, Running, Save, SavesNothing, Saving, Terminals, ToCompose, ToSave, Working,
 };
 #[cfg(target_os = "linux")]
 pub use hosting::{Restarting, ToTakeOver};

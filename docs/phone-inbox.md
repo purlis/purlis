@@ -74,7 +74,10 @@ limits and a daily budget held by the home.
   build and keep, not two (#9763).
 - A thin native layer adds what a web page cannot, such as keeping the phone's key, scanning the
   pairing code and notifications. Widgets and sharing are later work.
-- The app asks for the phone's unlock before an Allow, a start or a send.
+- The app asks for Face ID, or for Touch ID on a phone that has that, before an Allow, a start or a
+  send, and never for the passcode in its place. While it can't be used the phone is reading only,
+  and still sends a Deny, a stop and a mark
+  ([ADR 0136, amended 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md)).
 - A demo mode with sample data shows the app before pairing (#9773).
 - iPhone first. A trial decides whether this approach holds before the rest is built on it (#9761).
   It reaches testers through TestFlight (#9762).

@@ -63,7 +63,7 @@ pub enum Restart {
 }
 
 /// When a task last ran a command or sent a note, as this run of the app heard it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Heard {
     last: Option<(SystemTime, Did)>,
 }
@@ -74,6 +74,12 @@ impl Heard {
         if self.last.is_none_or(|(kept, _)| at >= kept) {
             self.last = Some((at, did));
         }
+    }
+
+    /// The later of the two, of one chat as two heard it.
+    pub fn or_later(self, other: Self) -> Self {
+        let at = |heard: Self| heard.last.map(|(at, _)| at);
+        if at(other) > at(self) { other } else { self }
     }
 
     /// Its liveness at `now`: `running` is the app's board, `restart` the app's record.

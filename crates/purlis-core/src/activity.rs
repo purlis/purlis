@@ -81,7 +81,7 @@ impl Kind {
 
     fn of(sent: dispatchtalk::Kind) -> Self {
         match sent {
-            dispatchtalk::Kind::FollowUp => Self::FollowUp,
+            dispatchtalk::Kind::FollowUp | dispatchtalk::Kind::FromAbove => Self::FollowUp,
             dispatchtalk::Kind::Note => Self::Note,
             dispatchtalk::Kind::Question => Self::Question,
             dispatchtalk::Kind::Answer => Self::Answer,

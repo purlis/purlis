@@ -56,6 +56,9 @@ set; `docs/ui-primitives.md#every-control-is-a-familys` says which control is wh
   `app/eslint.ui-rules.js`) refuse a hand-drawn control of every family that has moved, at error.
   A lint error is the answer: draw it from the family. A raw `<button>` passes only as a control
   of a family still to move, said by its role or class in `OTHER_FAMILIES`.
+- A button whose press is at work is `pending`, and the ones off beside it are `unavailable`:
+  `purlis/button-at-work` refuses `aria-busy`, `aria-disabled` and a busy `isDisabled` set by hand
+  (`docs/ui-primitives.md#the-button-family`).
 - Something no family draws yet is that family's ticket: build it in `app/src/ui`, under the
   family definition of done (step 5), rather than inline in a screen.
 
