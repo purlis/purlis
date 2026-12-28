@@ -10343,7 +10343,7 @@ export type Disk = {
 	 */
 	waiting_for_disk: WaitingTask[],
 	/**
-	 *  **The 5 GB step**, [`crate::sweep::Limits::hysteresis`] in bytes (H-12): pressure turns
+	 *  **This disk's step**, [`crate::sweep::DiskLimits::step`] in bytes (H-12): pressure turns
 	 *  off at its threshold plus this, and a dismissed notice comes back once free space falls a
 	 *  further step. The window reads it here and never holds the number.
 	 */
