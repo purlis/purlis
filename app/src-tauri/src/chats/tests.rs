@@ -13476,14 +13476,14 @@ fn the_sandboxed_chats_of_a_pool_are_those_open_on_it_and_those_coming_back_to_i
             .map(|(id, _)| id)
             .collect()
     };
-    let record = left_running_in(
+    let mut record = left_running_in(
         plane.path(),
         Chat {
-            cwd: Some(workspace),
             runs_on: Some(purlis_core::machine::StartChoice::Pool("builds".into())),
             ..a_resumable_chat_in(plane.path())
         },
     );
+    record.chats[0].cwd = Some(workspace);
     chats.begin_put_back(&record, &|_| None, &|_| false);
     assert_eq!(ids("builds"), [CHAT_ID]);
     assert_eq!(ids("other"), Vec::<String>::new());
