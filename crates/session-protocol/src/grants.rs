@@ -380,10 +380,6 @@ pub enum Power {
     /// holds, what its chats are answered from in the home, and the
     /// window's moves of it.
     Board,
-    /// `open_at_home`, `leave_home` and `home_projects` (1.131, #10618): which projects a host is
-    /// the home of, and the person's yes to one. A device with full rights on this machine's own
-    /// host: never relayed, since a runner's projects are its desktop's.
-    Home,
     /// `programs_of` (1.13): a held project's programs, with what a window takes each back by,
     /// its confinement's place among them. A link between hosts is answered its window's alone
     /// (#4271).

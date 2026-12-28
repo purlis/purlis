@@ -2229,17 +2229,6 @@ impl session::Host for Relay {
                 data: None,
             });
         }
-        // A runner is no project's home (1.131, #10618): its projects are its desktop's.
-        if command.power() == Power::Home {
-            return Err(Refusal {
-                code: session::NOT_ALLOWED.into(),
-                why: format!(
-                    "`{}` is for the host on the person's own machine, and is relayed to no other",
-                    command.word()
-                ),
-                data: None,
-            });
-        }
         // The phones are this machine's own (1.116, ADR 0136 §5): a runner has none.
         if matches!(command.power(), Power::Phones | Power::LetPhonesIn) {
             return Err(Refusal {

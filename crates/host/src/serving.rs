@@ -195,12 +195,7 @@ pub async fn serve_answering(
     // What the last host left running, settled before anyone is served (#2007): its lock is
     // ours now, so it is not writing its host record any more.
     let settling = hosting.clone();
-    let _ = tokio::task::spawn_blocking(move || {
-        settling.take_over_from_the_last_host();
-        // Then the projects it is the home of, held before anyone is served (#10618).
-        settling.open_its_projects();
-    })
-    .await;
+    let _ = tokio::task::spawn_blocking(move || settling.take_over_from_the_last_host()).await;
     let listener = bind(&place.socket)?;
     let links = match pairing {
         Some(pairing) => Some((bind(&place.link())?, pairing)),

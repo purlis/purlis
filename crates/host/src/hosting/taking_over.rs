@@ -894,7 +894,6 @@ impl Hosting {
                 at.clone(),
                 Held {
                     links: HashMap::new(),
-                    home: false,
                     channel,
                 },
             );
