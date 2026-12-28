@@ -2,29 +2,14 @@
 //
 //   npm run window:count -- --scene busy --surface chats
 //   npm run window:count -- --scene busy --surface asks --press "text=Deny"   what one press does
-//   npm run window:count -- --scene busy --keys 60                            the Tab walk
+//   npm run window:count -- --scene busy --surface chats --keys 40            the Tab walk, the stops in it
 //
 // Also --theme and --settings, as `window:shoot` takes them. Prints JSON.
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
-import { build, launch, openWindow } from "./shoot.mjs";
+import { PNG } from "pngjs";
+import { build, launch, openWindow, SURFACES } from "./shoot.mjs";
 
-/** The surfaces by name, each the element that holds it. */
-export const SURFACES = {
-  window: "body",
-  "title-bar": "header.title-bar",
-  rail: 'nav[aria-label="Projects"]',
-  left: '[role="region"][aria-label="Navigation"]',
-  chats: '[role="region"][aria-label="Navigation"]',
-  tabs: "header.bar",
-  pane: '[role="region"][aria-label="Left pane"], [role="region"][aria-label="Editor"]',
-  right: '[role="region"][aria-label="Attention"]',
-  asks: '[role="region"][aria-label="Attention"]',
-  "panel-left": '[role="region"][aria-label="Panel, left half"]',
-  "panel-right": '[role="region"][aria-label="Panel, right half"]',
-  "status-bar": 'footer[aria-label="Status"]',
-  settings: '.view-pane[aria-label="Settings"]',
-};
 
 const given = {};
 const argv = process.argv.slice(2);
@@ -80,8 +65,8 @@ function count(selector) {
   const texts = all.filter((e) => words(e).length > 0);
   const style = new Map(all.map((e) => [e, getComputedStyle(e)]));
   const said = (e) => (e.getAttribute("aria-label") ?? e.textContent ?? "").trim().replace(/\s+/g, " ").slice(0, 60);
-  const control = 'button,a[href],input,select,textarea,summary,[role="button"],[role="tab"],[role="switch"],[role="checkbox"],[role="radio"],[role="menuitem"],[role="option"],[role="combobox"],[role="separator"][tabindex]';
-  const controls = all.filter((e) => e.matches(control));
+  const control = 'label:has(input),button,a[href],input,select,textarea,summary,[role="button"],[role="tab"],[role="switch"],[role="checkbox"],[role="radio"],[role="menuitem"],[role="option"],[role="combobox"],[role="separator"][tabindex]';
+  const controls = all.filter((e) => e.matches(control) && !(e.tagName !== "LABEL" && e.matches("input,[role=radio],[role=checkbox],[role=switch]") && e.closest("label") !== null));
   const rows = all.filter((e) => e.matches('[role="row"],[role="listitem"],li'));
   const starts = texts.map((e) => {
     const range = document.createRange();
@@ -172,6 +157,17 @@ function score(out, big) {
   };
 }
 
+/** How many pixels of two pictures differ enough to see, within `box`. */
+function differing(one, other, box = [0, 0, one.width, one.height]) {
+  let n = 0;
+  for (let y = Math.max(0, box[1]); y < Math.min(one.height, box[3]); y++)
+    for (let x = Math.max(0, box[0]); x < Math.min(one.width, box[2]); x++) {
+      const at = (y * one.width + x) * 4;
+      if ([0, 1, 2].some((c) => Math.abs(one.data[at + c] - other.data[at + c]) > 12)) n += 1;
+    }
+  return n;
+}
+
 build();
 const browser = await launch(typeof given.browser === "string" ? given.browser : "chromium");
 try {
@@ -184,22 +180,31 @@ try {
   if (given.keys !== undefined) {
     // The Tab walk: each stop, and whether anything about it changes to show the focus.
     out = [];
+    const rest = PNG.sync.read(await page.screenshot());
+    let stop = 0;
     for (let at = 0; at < Number(given.keys === true ? 60 : given.keys); at++) {
       // Tab is the terminal's own key there; Ctrl+Tab is the window's way out of it.
       const inTerminal = await page.evaluate(() => document.activeElement?.closest(".xterm") !== null);
       await page.keyboard.press(inTerminal ? "Control+Tab" : "Tab");
-      out.push(
-        await page.evaluate(() => {
-          const e = document.activeElement;
-          if (e === null || e === document.body) return "nothing";
-          const s = getComputedStyle(e);
-          const ring = (s.outlineStyle !== "none" && parseFloat(s.outlineWidth) > 0) || s.boxShadow !== "none";
-          const r = e.getBoundingClientRect();
-          const where = e.closest('[role="region"][aria-label],nav[aria-label],header,footer')?.getAttribute("aria-label") ?? "";
-          const said = (e.getAttribute("aria-label") ?? e.textContent ?? "").trim().slice(0, 50);
-          return `${where} › ${e.getAttribute("role") ?? e.tagName.toLowerCase()} "${said}" at ${Math.round(r.x)},${Math.round(r.y)}${ring ? "" : " (no ring on it: look)"}`;
-        }),
-      );
+      const at_ = await page.evaluate((selector) => {
+        const e = document.activeElement;
+        if (e === null || e === document.body) return null;
+        // A field's ring is drawn on the box around it, and a hidden input's on its label.
+        const drawn = e.matches("input,textarea") ? (e.closest("label") ?? e.parentElement ?? e) : e;
+        const r = drawn.getBoundingClientRect();
+        const said = (e.getAttribute("aria-label") ?? e.closest("label")?.textContent ?? e.textContent ?? "").trim().slice(0, 50);
+        return {
+          said: `${e.getAttribute("role") ?? e.tagName.toLowerCase()} "${said}" at ${Math.round(r.x)},${Math.round(r.y)}`,
+          inside: document.querySelector(selector)?.contains(e) ?? false,
+          box: [r.left - 4, r.top - 4, r.right + 4, r.bottom + 4].map(Math.round),
+        };
+      }, selector);
+      if (at_ === null) continue;
+      await page.waitForTimeout(120);
+      const moved = differing(rest, PNG.sync.read(await page.screenshot()), at_.box);
+      if (surface !== "window" && !at_.inside) continue;
+      stop += 1;
+      out.push(`${stop}. ${at_.said}${moved < 20 ? " SHOWS NO FOCUS" : ""}`);
     }
   } else if (typeof given.press === "string") {
     // One press: what was asked of the core, what moved, how soon and for how long.
@@ -217,25 +222,39 @@ try {
         }).observe(document.body, { subtree: true, childList: true, attributes: true, characterData: true });
         const look = () => {
           for (const one of document.getAnimations()) {
-            const name = one.transitionProperty ?? one.animationName ?? "?";
-            seen.moving[name] = one.effect?.getComputedTiming().duration ?? 0;
+            const ms = one.effect?.getComputedTiming().duration ?? 0;
+            for (const frame of one.effect?.getKeyframes() ?? [])
+              for (const property of Object.keys(frame))
+                if (!["offset", "computedOffset", "easing", "composite"].includes(property))
+                  seen.moving[property] = Math.max(seen.moving[property] ?? 0, ms);
           }
           if (performance.now() - from < 1200) requestAnimationFrame(look);
         };
         look();
       }, { once: true, capture: true });
     });
+    const before = PNG.sync.read(await page.screenshot());
     await target.click();
-    await page.waitForTimeout(1500);
-    out = await page.evaluate(() => ({
+    // Away again, so the look of being pointed at is not taken for an answer.
+    await page.mouse.move(1, 899);
+    await page.waitForTimeout(600);
+    const changedPixels = differing(before, PNG.sync.read(await page.screenshot()));
+    await page.waitForTimeout(700);
+    out = await page.evaluate((changedPixels) => ({
+      changedPixels,
       firstChangeMs: globalThis.__press.first,
       lastChangeMs: globalThis.__press.last,
       changes: globalThis.__press.changes,
       moving: globalThis.__press.moving,
-      asked: globalThis.purlisPrototype.asked.slice(globalThis.__askedBefore),
+      asked: Object.fromEntries(
+        [...new Set(globalThis.purlisPrototype.asked.slice(globalThis.__askedBefore))].slice(0, 8).map((cmd) => [
+          cmd,
+          globalThis.purlisPrototype.asked.slice(globalThis.__askedBefore).filter((one) => one === cmd).length,
+        ]),
+      ),
       focusNow: (document.activeElement?.getAttribute("aria-label") ?? document.activeElement?.textContent ?? "").trim().slice(0, 60),
       dialogs: [...document.querySelectorAll('[role="dialog"],[role="menu"],[role="alertdialog"]')].map((e) => e.getAttribute("aria-label") ?? e.textContent.trim().slice(0, 60)),
-    }));
+    }), changedPixels);
   } else {
     out = await page.evaluate(`(${count})(${JSON.stringify(selector)})`);
     // WCAG, by axe-core, in the surface.

@@ -11,17 +11,20 @@ what they are working on is visible; the rest is quiet or one step away.
 1. Work in `app/`. Use the window at rest: scene `busy`, dark, 1440 x 900, Chromium. Say so if
    you used anything else.
 2. Take the pictures:
-   `npm run window:shoot -- --scene busy` and `npm run window:shoot -- --scene busy --squint --out prototype/shots/squint`
+   `npm run window:shoot -- --scene busy --surface <surface>` and the same with `--squint`.
+   Take one of the whole window too, without `--surface`.
 3. Get the numbers: `npm run window:count -- --scene busy --surface <surface>`. Its `scores` are
    checks 1, 2, 4, 5, 7, 12, 13 and 14. **Copy them; do not adjust them.** If a number is
    wrong, say why beside the score.
 4. Score the other eight yourself, in the order below, from the limits written there. Count
    first, then read the score off the table. If you are between two scores, take the lower one.
+   For a page of Settings, add `--settings <page>` to **every** command, the Tab walk included.
 5. Hand in the table at the end, with the evidence for each score: what you counted, by name.
 
-Surfaces: `window`, `title-bar`, `rail`, `left`, `tabs`, `pane`, `right`, `panel-left`,
-`panel-right`, `status-bar`, `settings`. Choose which view a side shows with the scene
-(`left-explorer`, `right-updates`). Limits are for one panel. For `window` and `settings` the
+Surfaces: `window`, `title-bar`, `rail`, `chats`, `tabs`, `pane`, `asks`, `updates`,
+`panel-left`, `panel-right`, `status-bar`, `settings`. `left` and `right` are the same places as
+`chats` and `asks` when another view is there. The scene chooses the view: `left-explorer` with
+`--surface left`, `right-updates` with `--surface updates`. Limits are for one panel. For `window` and `settings` the
 script multiplies the limits of checks 1, 2, 4 and 14 by four, since they hold about four panels.
 
 **A surface is only what is inside its element.** Its icons in the bar beside it belong to that
@@ -46,17 +49,23 @@ and words in a strong colour.
 
 **3. Is the same fact said twice?** Take the facts below in turn. For each one, count every place
 **inside this surface** that says it about the same thing, in words, a number, an icon or a
-colour. Each place after the first is one repeat. An icon beside the word it stands for is one
-place, not two.
+colour. Each place after the first is one repeat.
 
-- the surface's own name
-- the name of the workspace or project
+- the name of the surface, or of the page shown
+- where you are: the project, the workspace, the level
 - the name of a chat, task or file
 - the state of one chat (working, needs you, failed)
 - how many things wait
 - when it happened
+- which value is chosen, for one setting
 
-Count a repeat once for a kind of row, not once for each row.
+What counts:
+
+- An icon beside the word it stands for is one place, not two. So is a chosen row or card and its
+  own fill, mark or outline.
+- A list you choose from does not repeat the heading of the page it opened, whatever its row says.
+- A mark passed up to a parent row is a repeat when the row it came from is drawn too.
+- Count a repeat once for a kind of row, not once for each row.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -87,16 +96,17 @@ this table:
 | window | the ask that waits on the person |
 | title-bar | which workspace is in front |
 | rail | which project is in front |
-| chats | the chats that need the person |
+| chats | the first chat that itself waits on the person, not a parent that carries its mark |
 | tabs, pane | the chat in front |
 | asks | what is asked, in its own words |
 | updates | the newest update not read yet |
 | any list | the row that is chosen, or the first row when none is |
-| settings | the name of the page shown |
+| settings | the name of the page shown, as its heading |
 
-Then look at the `--squint` picture, only at this surface. List the three strongest shapes, from
-the strongest: the largest area of strong contrast first, then a strong colour. Find the one
-thing in your list.
+Then look at the `--squint` picture of this surface. List the three strongest shapes, from the
+strongest: what your eye goes to first, whatever makes it strong. Find the one thing in your
+list. A shape counts as the one thing only if it is that thing's own row, words or mark. Only the
+first place and "not in the list" are sure by eye; say so if second and third were close.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -112,10 +122,12 @@ together.
 ### Consistency between surfaces
 
 **8. Is it built like its neighbours?** Compare it with the Memory panel (`panel-right`, scene
-`busy`) on these six, and count the ones that differ. One the surface has no use for does not
-count.
+`busy`; run `window:count` on it for its sizes) on these six, and count the ones that differ. One
+that does not apply does not count: 4, 5 and 6 when the surface has no rows or no numbers, and 2
+only for `title-bar`, `rail`, `tabs`, `pane` and `status-bar`, which cannot be closed. For
+`settings`, compare the page's own heading, and its nav for 3 to 5.
 
-1. Heading: same size and weight, sentence case, on the left.
+1. Heading: same size and weight, sentence case, on the left, on one line.
 2. Close: an × at the right end of the heading's line.
 3. Search or filter: a full-width field directly under the heading.
 4. Rows: 30 px high, one line each.
@@ -128,14 +140,19 @@ count.
 
 ### What a press does
 
-**9. Can you tell what a press will do?** Take three controls: the surface's main button or first
-row, the first control that has only an icon, and the last control in it. Before pressing each,
-write down what you expect from the picture alone, with no tooltip. Press it
-(`--press "<selector>"`, as below), and compare. If a surface has no icon-only control, take the
-second control.
+**9. Can you tell what a press will do?** Take three controls, going by the picture from the top
+left, across and then down, and only those wholly on screen:
+
+1. the first row, card or setting **that is not already chosen**
+2. the first control that has only an icon, a fold arrow not included; if none, the first control
+3. the last control that is not one of those two
+
+Before pressing each, write down what you expect from the picture alone, with no tooltip. Press it
+(`--press "<selector>"`, as below), and compare.
 
 A guess is right when the thing that opens, moves or changes is the one you named. "Opens a menu"
-is right for ⋯, whatever is in the menu.
+is right for ⋯, whatever is in the menu. The core here is invented, so an act may be asked for
+and not happen: when `asked` names the act you guessed, the guess is right.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -143,20 +160,21 @@ is right for ⋯, whatever is in the menu.
 
 ### Feedback
 
-**10. Does the thing you pressed answer?** For the same three presses, look at the pressed thing,
-or at what it opened, in the picture taken half a second later (`window:shoot --press`). An
-answer is any visible change that says the press arrived.
+**10. Does the thing you pressed answer?** _Counted: `changedPixels` in what `--press` prints_,
+with the pointer moved away again, so the look of being pointed at does not count. Use the same
+three presses. Under 20 is no answer. If the answer is only the act the invented core did not do,
+the press is left out, and the score is of the presses that are left.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
-| All three answer, and `firstChangeMs` is 100 or less for each | All three answer, one or more slower than that | One does not answer | Two or more do not |
+| All answer, and `firstChangeMs` is 100 or less for each | All answer, one or more slower than that | One does not answer | Two or more do not |
 
 A loaded machine is slow: run a slow press three times and take the fastest.
 
 ### Motion
 
-**11. Is movement short, and still at rest?** From `--press` read `moving` (what moved, and for
-how many ms), and from the numbers read `motion.loopsAtRest`. Count each of these once:
+**11. Is movement short, and still at rest?** From `--press` read `moving` (each property that
+moved, and for how many ms), and from the numbers read `motion.loopsAtRest`. Count each of these once:
 
 - something loops at rest
 - something moves for longer than 200 ms
@@ -191,10 +209,12 @@ Nothing moving at all is a 3: check 10 already asks for an answer.
 
 ### Keyboard
 
-**15. How far is the content by keyboard?** Run `npm run window:count -- --scene busy --keys 90`.
-Count the stops **inside this surface** before the first stop on its content: a row, a card, a
-setting or the terminal. A line marked "no ring on it" needs a look at a picture; take one point
-off, once, if a stop truly shows no focus.
+**15. How far is the content by keyboard?** Run
+`npm run window:count -- --scene busy --surface <surface> --keys 60`. It lists the stops inside
+this surface, in order. Count the stops **before** the first stop on its content: a row, a card,
+the terminal or, in `settings`, the first control of the page itself, not of the list beside it.
+**Take one point off, once, if any stop up to there says SHOWS NO FOCUS.** The script finds that by
+comparing pictures, so there is nothing to judge.
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -203,16 +223,18 @@ off, once, if a stop truly shows no focus.
 ### Copy
 
 **16. Would a new person understand the words?** Take the first ten different pieces of the
-window's own text in the surface, from the top left, reading across and then down. Skip names
-and text a person or a chat wrote. If there are fewer than ten, take them all. A piece fails if
-any of these is true:
+window's own text in the surface, from the top left, across and then down by height on screen. A
+piece is any drawn words: labels, placeholders, headings, sentences and counts with words. Skip
+icons with no words, a piece you already have, and names and text a person or a chat wrote. If
+there are fewer than ten, take them all. A piece fails if any of these is true:
 
-- it needs a word a new person has not met on this screen ("persona", "forge" and "pool" fail
-  unless something beside them explains them)
-- a button does not start with a verb, and is not a noun that names the place it opens
+- it holds one of these words with nothing **in this surface** that explains it: persona, forge,
+  pool, vault, harness, runner, workspace, level, dispatch, sandbox, "part" or "ctx"
+- it is a button that acts, and does not start with a verb. Done, Cancel and a tab, choice, filter
+  or link that names what it shows all pass
 - a number or a mark stands alone with nothing that says what it counts
 - a sentence has more than 25 words
-- it is cut, so its meaning is lost
+- it is cut
 
 | 3 | 2 | 1 | 0 |
 | --- | --- | --- | --- |
@@ -221,9 +243,10 @@ any of these is true:
 ## Pressing something
 
 `npm run window:count -- --surface asks --press "text=Deny"` presses it and prints what changed,
-how soon, what moved and what the core was asked. `npm run window:shoot -- --press "text=Deny"`
-takes the picture after it. The value is a Playwright selector:
-`[aria-label="New chat"]`, `role=button[name="Deny"]`, `[role=row] >> nth=0`.
+how soon, what moved and what the core was asked.
+`npm run window:shoot -- --surface asks --press "text=Deny"` takes a picture of the whole window
+after it. Both look for the control inside the surface. The value is a Playwright selector:
+`[aria-label="New chat"]`, `role=button[name="Deny"]`, `[role=row] >> nth=1`.
 
 ## What to hand in
 

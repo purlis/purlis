@@ -5,6 +5,7 @@
 //
 // Also: --settings you.theme (a Settings page), --size 1440x900, --out <folder>, --press "<css>"
 // (clicks it, then takes the picture), --rebuild, --errors (prints the console's errors),
+// --surface <name> (only that surface, by a name in SURFACES; a press is looked for in it),
 // --squint (blurred, for the hierarchy check).
 // `openWindow` is for a session's own script: it hands back a Playwright page.
 import { execFileSync } from "node:child_process";
@@ -46,6 +47,24 @@ export async function launch(name = "chromium") {
     });
   }
 }
+
+/** The surfaces by name, each the element that holds it. */
+export const SURFACES = {
+  window: "body",
+  "title-bar": "header.title-bar",
+  rail: 'nav[aria-label="Projects"]',
+  left: '[role="region"][aria-label="Navigation"]',
+  chats: '[role="region"][aria-label="Navigation"]',
+  tabs: "header.bar",
+  pane: '[role="region"][aria-label="Left pane"], [role="region"][aria-label="Editor"]',
+  right: '[role="region"][aria-label="Attention"]',
+  updates: '[role="region"][aria-label="Attention"]',
+  asks: '[role="region"][aria-label="Attention"]',
+  "panel-left": '[role="region"][aria-label="Panel, left half"]',
+  "panel-right": '[role="region"][aria-label="Panel, right half"]',
+  "status-bar": 'footer[aria-label="Status"]',
+  settings: '.view-pane[aria-label="Settings"]',
+};
 
 /** A page showing the window: `query` is `{ scene, theme, settings }`. Its errors are kept in
  *  `page.troubles`. Show the next scene in the same page with `show`: closing the last page ends
@@ -89,6 +108,8 @@ export async function show(page, query = {}) {
     { timeout: 45_000, polling: 100 },
   );
   if (query.settings) await page.waitForTimeout(1500);
+  // At rest: opening Settings leaves the keyboard on its heading, with a ring right across.
+  await page.evaluate(() => document.activeElement?.blur());
 }
 
 async function main() {
@@ -113,15 +134,19 @@ async function main() {
             const query = { scene, theme, settings };
             if (page === undefined) page = await openWindow(browser, query, { width, height });
             else await show(page, query);
+            const surface = SURFACES[given.surface] ?? given.surface;
+            const within = page.locator(typeof surface === "string" ? surface : "body").first();
             if (typeof given.press === "string") {
-              await page.locator(given.press).first().click();
+              await within.locator(given.press).first().click();
+              await page.mouse.move(1, height - 1);
               await page.waitForTimeout(500);
             }
-            const said = [scene, settings, theme, name].filter(Boolean).join("-");
+            const said = [scene, settings, given.surface, given.squint && "squint", given.press && "pressed", theme, name].filter(Boolean).join("-");
             const file = join(out, `${said}.png`);
             // --squint: only what stands out is left, for the hierarchy check.
             if (given.squint) await page.addStyleTag({ content: "#root { filter: blur(6px) }" });
-            await page.screenshot({ path: file });
+            const clip = given.surface && !given.press ? await within.boundingBox() : null;
+            await page.screenshot({ path: file, ...(clip ? { clip } : {}) });
             console.log(file);
             const unknown = await page.evaluate(() => [...globalThis.purlisPrototype.unknown]);
             if (unknown.length) console.log("  no answer for:", unknown.join(" "));
