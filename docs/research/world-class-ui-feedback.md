@@ -186,7 +186,7 @@ Undo stands for 8 s (`app/src/undo.ts:9`). We found no source for that length.
   and never to make them wait for it.
 
 For a tool used all day that points to the low end: `quick` 100, `enter` and `swap` 150, and 200 for `reveal`,
-`open` and `slide`. Three steps that can be told apart are easier to keep even than five between 160 and 260.
+`open` and `slide`. Three steps that can be told apart are easier to keep even than six between 160 and 260 (`leave`, 200, is the sixth and may stay).
 `settle` (280) marks an answer arriving and may stay. **[Inferred]**
 
 ### The curve
