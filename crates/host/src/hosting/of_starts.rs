@@ -161,9 +161,9 @@ impl StartsSeen {
         }
     }
 
-    /// **What the start of `run` in `project` came to**, for the window `asked_for`. `held` is how a program of that run this host
-    /// holds is sandboxed, where it holds one for that window: one it took back from the host
-    /// before it was never sent here.
+    /// **What the start of `run` in `project` came to**, for the window `asked_for`. `held` is how
+    /// a program of that run this host holds is sandboxed, where it holds one for that window: one
+    /// it took back from the host before it was never sent here.
     pub(super) fn came_to(
         &mut self,
         run: &str,
@@ -220,7 +220,7 @@ pub(super) struct StartSeen {
 }
 
 impl StartSeen {
-    /// The start of `run` in `project`, sent by `peer`; or false where it must not begin.
+    /// The start of `run` in `project`, sent by `peer`; or none where it must not begin.
     pub(super) fn begins(
         hosting: &super::Hosting,
         run: Option<&str>,

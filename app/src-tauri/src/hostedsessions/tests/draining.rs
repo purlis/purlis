@@ -265,6 +265,7 @@ fn a_runner_host(
         .with_browsers(browsers.clone())
         .keeping_projects_in(projects_in.to_path_buf()),
         after,
+        held_back: Arc::default(),
         closed: Arc::default(),
         close_takes: Arc::default(),
         next_hold_takes: Arc::default(),
@@ -3220,6 +3221,8 @@ fn a_chat_lost_on_a_forgotten_pool_is_never_said_lost_with_its_runner() {
 struct SlowToStart<H> {
     inner: H,
     after: Duration,
+    /// How many starts it holds back now: it says of a start that it is starting meanwhile.
+    held_back: Arc<AtomicU32>,
     closed: Arc<Mutex<Vec<String>>>,
     /// How long each Close takes to be answered, where it is slow: a host that does not answer
     /// a close in time (#6227).
@@ -3239,7 +3242,22 @@ impl<H: session::Host + Clone + Send + Sync + 'static> session::Host for SlowToS
         peer: &session::Peer,
     ) -> Result<Answer, session::Refusal> {
         match &command {
-            session::Command::StartProgram(_) => tokio::time::sleep(self.after).await,
+            session::Command::StartProgram(_) => {
+                self.held_back.fetch_add(1, Ordering::SeqCst);
+                tokio::time::sleep(self.after).await;
+                self.held_back.fetch_sub(1, Ordering::SeqCst);
+            }
+            session::Command::StartCameTo { .. } if self.held_back.load(Ordering::SeqCst) > 0 => {
+                let Answer::ThisHost { host } =
+                    self.inner.call(session::Command::WhichHost, peer).await?
+                else {
+                    panic!("it says which host it is");
+                };
+                return Ok(Answer::StartCameTo {
+                    host,
+                    came_to: session::StartCameTo::Starting {},
+                });
+            }
             session::Command::HoldProject { .. } => {
                 self.holds.fetch_add(1, Ordering::SeqCst);
                 let takes = self.next_hold_takes.lock().unwrap().take();
@@ -3304,6 +3322,7 @@ fn a_host_slow_by(after: Duration, runtime: &tokio::runtime::Runtime) -> SlowToS
             )
         }),
         after,
+        held_back: Arc::default(),
         closed: Arc::default(),
         close_takes: Arc::default(),
         next_hold_takes: Arc::default(),

@@ -567,6 +567,35 @@ fn a_lost_start_marks_only_the_runner_it_was_sent_to() {
     assert!(!ran_unsandboxed(config.path(), &container('b')));
 }
 
+/// An answer that comes late and says the chat ran without the sandbox marks the runner it was sent
+/// to alone, also where the start was never kept as lost, as a cancelled one is not.
+#[test]
+fn a_late_answer_marks_only_the_runner_its_start_was_sent_to() {
+    let config = tempfile::tempdir().unwrap();
+    keep_runners(config.path());
+    let start = LostStart {
+        runner: runner_reached(
+            config.path(),
+            "first",
+            &kept_runners(config.path())
+                .unwrap()
+                .into_iter()
+                .find(|kept| kept.id == container('a').as_str())
+                .unwrap()
+                .reached,
+        ),
+        ..a_lost_start("R1", 12)
+    };
+    assert!(start.runner.is_some(), "the runner is known");
+    mark_late_start(config.path(), "first", &start, Cause::Ran).unwrap();
+    assert!(ran_unsandboxed(config.path(), &container('a')));
+    assert!(!ran_unsandboxed(config.path(), &container('b')));
+    let Some(Standing::Marked(Some(marked))) = standing(config.path(), "first") else {
+        panic!("{:?}", standing(config.path(), "first"));
+    };
+    assert_eq!((marked.cause, marked.chat), (Cause::Ran, Some(12)));
+}
+
 /// What a host calls itself is never written here, only its digest.
 #[test]
 fn a_hosts_name_is_kept_only_as_its_digest() {

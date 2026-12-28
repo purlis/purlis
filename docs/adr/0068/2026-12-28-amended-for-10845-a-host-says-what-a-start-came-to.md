@@ -11,7 +11,7 @@ implementation** (D-10845-5 and D-10845-6). What the window makes of it is
 2. **`which_host` answers a name the host makes up each time it starts**, 32 random bytes that it
    holds in memory alone, and the window asks it before it sends a start. Every answer to
    `start_came_to` carries the same name, so the window knows whether the host that answers is the
-   one it asked; the question does not say which name is expected. A host never saw a start its
+   one it asked. A host never saw a start its
    predecessor took, so it is the window that decides whose `nothing` counts. The host keeps the
    last 4,096 starts, and once it has let one go it answers `not_known` of any it does not have.
    *D-10845-6, amended 2026-12-29.*

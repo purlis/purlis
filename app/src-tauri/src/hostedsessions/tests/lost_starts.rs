@@ -36,6 +36,8 @@ enum Loses {
     TheAnswer,
     /// It never reaches the runner.
     TheStart,
+    /// The runner is sent it, and answers only once the window has given up on it.
+    ItsTime,
 }
 
 /// **A runner's host behind a link that loses a start or its answer**, as its relay then says
@@ -55,6 +57,8 @@ struct Losing {
     asked: Arc<std::sync::atomic::AtomicBool>,
     /// Whether a start was sent to it.
     sent: Arc<std::sync::atomic::AtomicBool>,
+    /// Whether it was told to close a program.
+    closed: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Losing {
@@ -96,12 +100,22 @@ impl session::Host for Losing {
             if let Some(launch) = &mut start.launch {
                 launch.confinement = None;
             }
+            if self.loses == Loses::ItsTime {
+                let answered = self.now().call(command, peer).await;
+                tokio::time::sleep(Duration::from_secs(LEAST_ANSWER_WAIT + 2)).await;
+                return answered;
+            }
             if self.loses == Loses::TheAnswer {
                 self.now().call(command, peer).await.expect("it starts");
             }
             return Err(refused(session::NOT_ANSWERED));
         }
-        self.now().call(command, peer).await
+        let closes = matches!(command, Command::Close { .. });
+        let answered = self.now().call(command, peer).await;
+        if closes {
+            self.closed.store(true, Ordering::SeqCst);
+        }
+        answered
     }
 
     async fn link_ended(&self, peer: &session::Peer) {
@@ -146,6 +160,7 @@ impl Lost {
                 silent: false,
                 asked: Arc::default(),
                 sent: Arc::default(),
+                closed: Arc::default(),
             },
         }
     }
@@ -351,18 +366,61 @@ fn a_lost_start_sent_without_the_sandbox_marks_its_runner_at_once() {
     assert_eq!((marked.cause, marked.chat), (Cause::StartLost, Some(12)));
 }
 
-/// The pool's other runner, which that start never reached, is not marked for it, and the pool is
-/// trusted again once the one it was sent to has gone.
-#[test]
-fn a_lost_start_marks_the_runner_it_was_sent_to_and_no_other_of_its_pool() {
-    let lost = Lost::on(RunSandbox::Off, Loses::TheAnswer);
-    let config = lost.config.path();
+/// Keeps a second runner for the pool under `config`, of container `b`: the record's file, and what
+/// it holds.
+fn two_runners(config: &Path) -> (PathBuf, serde_json::Value) {
     keep_runners(config, true);
     let kept = purlis_core::machine::dir(config).join(purlis_core::machine::RUNNERS_FILE);
     let mut runners: serde_json::Value =
         serde_json::from_str(&std::fs::read_to_string(&kept).unwrap()).unwrap();
     runners["runners"][1]["container"] = "b".repeat(64).into();
     write_private(&kept, &runners.to_string());
+    (kept, runners)
+}
+
+/// The runner is too busy to answer within the pool's answer wait: the pool is untrusted, and
+/// trusted again once the runner shows that the chat started in its sandbox. Waits that long, for
+/// real.
+#[test]
+fn a_start_given_up_on_at_the_answer_wait_leaves_its_pool_trusted_once_shown_sandboxed() {
+    let lost = Lost::on(landlock(), Loses::ItsTime);
+    answers_awaited_for(lost.config.path(), LEAST_ANSWER_WAIT);
+    let window = lost.window();
+    let _sessions = lost.starts_a_chat(&window);
+    assert!(matches!(lost.standing(), Some(Standing::Checking(_))));
+    lost.answers();
+    until("the pool is trusted again", || lost.standing().is_none());
+    until("the late answer's chat is closed", || {
+        lost.runner.closed.load(Ordering::SeqCst)
+    });
+    assert_eq!(lost.standing(), None, "the late answer changes nothing");
+}
+
+/// The late answer itself says that the chat ran without the sandbox: only the runner that gave it
+/// is marked. Waits the pool's answer wait, for real.
+#[test]
+fn a_late_answer_marks_the_runner_that_gave_it_and_no_other_of_its_pool() {
+    let lost = Lost::on(RunSandbox::Off, Loses::ItsTime);
+    let config = lost.config.path();
+    two_runners(config);
+    answers_awaited_for(config, LEAST_ANSWER_WAIT);
+    let window = lost.window();
+    let _sessions = lost.starts_a_chat(&window);
+    // The runner is never asked what the start did: its late answer alone says it.
+    until("the late answer's chat is closed", || {
+        lost.runner.closed.load(Ordering::SeqCst)
+    });
+    assert!(runnertaint::ran_unsandboxed(config, &container('a')));
+    assert!(!runnertaint::ran_unsandboxed(config, &container('b')));
+}
+
+/// The pool's other runner, which that start never reached, is not marked for it, and the pool is
+/// trusted again once the one it was sent to has gone.
+#[test]
+fn a_lost_start_marks_the_runner_it_was_sent_to_and_no_other_of_its_pool() {
+    let lost = Lost::on(RunSandbox::Off, Loses::TheAnswer);
+    let config = lost.config.path();
+    let (kept, mut runners) = two_runners(config);
     let window = lost.window();
     let _sessions = lost.starts_a_chat(&window);
     lost.answers();

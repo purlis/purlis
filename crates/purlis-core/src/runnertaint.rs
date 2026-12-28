@@ -235,7 +235,7 @@ impl Standing {
             ),
             Cause::StartLost => format!(
                 "{chat} may have run there without the sandbox: its start was not answered{at}, \
-                 and the runner could not say what it did in time. {ANEW}"
+                 and nothing showed that it did not. {ANEW}"
             ),
         }
     }
@@ -243,7 +243,8 @@ impl Standing {
 
 /// [`Standing::said`] of `pool` as `config_root` keeps it now.
 fn why_on(config_root: Option<&Path>, pool: &str) -> String {
-    // None kept: the window holds the pool untrusted where it could not be written down.
+    // None kept: the window holds the pool untrusted where it could not be written down, or a mark
+    // was withdrawn since the caller looked.
     config_root
         .and_then(|config_root| standing(config_root, pool))
         .unwrap_or(Standing::Marked(None))
@@ -272,10 +273,19 @@ pub fn sent_nothing_on(config_root: &Path, pool: &str) -> String {
 /// **Why purlis signs nothing in on pool `pool`'s runner**, by [`pool_ran_unsandboxed`], and what
 /// to do.
 pub fn signs_nothing_in_on(config_root: &Path, pool: &str) -> String {
-    format!(
-        "purlis signs nothing in on pool {pool}'s runner: {}",
-        why_on(Some(config_root), pool)
-    )
+    signs_nothing_in(pool, &why_on(Some(config_root), pool))
+}
+
+impl Standing {
+    /// [`signs_nothing_in_on`], in the words of this standing of `pool`: for a caller that goes by
+    /// both, so that they are of one reading.
+    pub fn signs_nothing_in_on(&self, pool: &str) -> String {
+        signs_nothing_in(pool, &self.said())
+    }
+}
+
+fn signs_nothing_in(pool: &str, why: &str) -> String {
+    format!("purlis signs nothing in on pool {pool}'s runner: {why}")
 }
 
 /// Whether a program of `kind` that its host says runs `sandboxed` makes its runner one a chat
@@ -376,6 +386,46 @@ impl Marks {
         }));
     }
 
+    /// Keeps `start` as lost on the runner it was sent to, or, where that is not known, on every
+    /// one of `pool`'s in `still`: on none that is marked already, or is kept no longer.
+    fn may_have_run(
+        &mut self,
+        still: &[KeptRunner],
+        pool: &str,
+        start: &LostStart,
+    ) -> Result<(), String> {
+        let any: Option<SentTo> = None;
+        let mut sent_to: Vec<SentTo> = match &any {
+            // A machine stays the same one, kept here now or not.
+            Some(one) if one.native || still.iter().any(|kept| kept.id == one.id) => {
+                vec![one.clone()]
+            }
+            Some(_) => Vec::new(),
+            None => runners_of(still, pool)?
+                .into_iter()
+                .map(KeptRunner::sent_to)
+                .collect(),
+        };
+        sent_to.retain(|runner| !self.confirmed(&runner.id));
+        if sent_to.is_empty() {
+            return Ok(());
+        }
+        // One run lost twice is asked of once, on every runner of either.
+        let known = self.lost.iter().position(|one| one.start.run == start.run);
+        let at = known.unwrap_or(self.lost.len());
+        if known.is_none() {
+            self.lost.push(Lost {
+                start: start.clone(),
+                containers: Vec::new(),
+                hosts: Vec::new(),
+            });
+        }
+        for runner in sent_to {
+            self.lost[at].may_have_run_on(runner.id, runner.native);
+        }
+        Ok(())
+    }
+
     /// Makes each lost start that is `settled` a mark like any other, for `cause`.
     fn confirm_lost(&mut self, settled: impl Fn(&LostStart) -> bool, cause: Cause) {
         let (settled, left): (Vec<Lost>, Vec<Lost>) = std::mem::take(&mut self.lost)
@@ -398,7 +448,8 @@ impl Marks {
         }
     }
 
-    /// Lets go of each mark of a runner that is not in `still` nor `just_marked`, but a native host's.
+    /// Lets go of each mark of a runner that is not in `still` nor `just_marked`, but a native
+    /// host's.
     fn let_go_of_all_but(&mut self, still: &[KeptRunner], just_marked: Option<&str>) {
         let kept = |id: &str| still.iter().find(|kept| kept.id == id);
         // A host marked before it had a list of its own is among the containers.
@@ -517,36 +568,24 @@ pub fn mark_pool(config_root: &Path, pool: &str, marked: &Marked) -> Result<(), 
 /// runner kept for the pool counts, as [`mark_pool`] marks them. Refused as a mark is.
 pub fn mark_lost_start(config_root: &Path, pool: &str, start: &LostStart) -> Result<(), String> {
     change(config_root, None, |marks, still| {
-        let any: Option<SentTo> = None;
-        let mut sent_to: Vec<SentTo> = match &any {
-            // A machine stays the same one, kept here now or not.
-            Some(one) if one.native || still.iter().any(|kept| kept.id == one.id) => {
-                vec![one.clone()]
-            }
-            Some(_) => Vec::new(),
-            None => runners_of(still, pool)?
-                .into_iter()
-                .map(KeptRunner::sent_to)
-                .collect(),
-        };
-        sent_to.retain(|runner| !marks.confirmed(&runner.id));
-        if sent_to.is_empty() {
-            return Ok(());
-        }
-        // One run lost twice is asked of once, on every runner of either.
-        let known = marks.lost.iter().position(|one| one.start.run == start.run);
-        let at = known.unwrap_or(marks.lost.len());
-        if known.is_none() {
-            marks.lost.push(Lost {
-                start: start.clone(),
-                containers: Vec::new(),
-                hosts: Vec::new(),
-            });
-        }
-        for runner in sent_to {
-            marks.lost[at].may_have_run_on(runner.id, runner.native);
-        }
+        marks.may_have_run(still, pool, start)?;
         marks.confirm_lost(LostStart::is_settled, Cause::StartLost);
+        Ok(())
+    })
+}
+
+/// **The start whose answer came late ran without the sandbox after all**, as `cause` has it
+/// (#10845): the runner it was sent to is marked for good, as [`mark_lost_start`] finds it, whether
+/// the start was kept as lost or not.
+pub fn mark_late_start(
+    config_root: &Path,
+    pool: &str,
+    start: &LostStart,
+    cause: Cause,
+) -> Result<(), String> {
+    change(config_root, None, |marks, still| {
+        marks.may_have_run(still, pool, start)?;
+        marks.confirm_lost(|one| one.run == start.run, cause);
         Ok(())
     })
 }
@@ -682,8 +721,8 @@ fn change(
     let still = kept_runners(config_root)?;
     let Some(mut marks) = read(config_root) else {
         return Err(format!(
-            "purlis could not keep that a chat ran without the sandbox: {} is not as purlis \
-             writes it, so it is left as it is and counts every runner as one",
+            "purlis could not change its record of the runners a chat ran on without the sandbox: \
+             {} is not as purlis writes it, so it is left as it is and counts every runner as one",
             crate::machine::dir(config_root).join(FILE).display()
         ));
     };
@@ -704,11 +743,12 @@ fn change(
     }
     purlis_same_user::PrivateDirectory::open(&crate::machine::dir(config_root))
         .and_then(|folder| folder.replace_file(FILE, format!("{text:#}\n").as_bytes()))
-        .map_err(|why| format!("purlis could not keep that a chat ran without the sandbox: {why}"))
+        .map_err(|why| format!("purlis could not change its record of the runners a chat ran on without the sandbox: {why}"))
 }
 
 /// **The lost starts pool `pool`'s runners may have run, not known of yet** (#10845), and any that
-/// the time that passed has settled since, until that is written down. None where either record cannot be read, which says nothing of whether there are any.
+/// the time that passed has settled since, until that is written down. None where either record
+/// cannot be read, which says nothing of whether there are any.
 pub fn lost_starts(config_root: &Path, pool: &str) -> Option<Vec<LostStart>> {
     let kept = kept_runners(config_root).ok()?;
     let marks = read(config_root)?;

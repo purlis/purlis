@@ -7744,8 +7744,10 @@ impl HostedSessions {
         // that runs without the sandbox counts as one that did (D-2050-27), until the runner
         // says what the start did (#10845). A host that refused it with a code that says so
         // ([`NOTHING_STARTED`]) started nothing.
-        // The start as it is asked of, where it is of a kind that taints a pool's runner: one that
-        // names no run cannot be, nor is one sent without the sandbox.
+        //
+        // `lost` is that start, where it is of a kind that taints a pool's runner. No host is asked
+        // for its name before one that nothing can be asked of later: one that names no run, or is
+        // sent without the sandbox.
         let without_sandbox = pooltrust::goes_without_the_sandbox(&start);
         let lost =
             if self.connection.pool().is_some() && purlis_core::runnertaint::taints(kind, None) {
@@ -7780,10 +7782,15 @@ impl HostedSessions {
         let may_have_run = {
             let (connection, root) = (Arc::clone(&self.connection), self.root.clone());
             let lost = lost.clone();
+            // Once for a start: a late error says nothing new of one the check may have cleared.
+            let counted = Arc::new(std::sync::atomic::AtomicBool::new(false));
             move || {
                 let Some(lost) = &lost else {
                     return;
                 };
+                if counted.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                    return;
+                }
                 if let Err(kept) = connection.lost_a_start(lost.clone()) {
                     tracing::warn!("purlis: {kept}");
                 }
@@ -7801,21 +7808,20 @@ impl HostedSessions {
         // runner counted as it ran. One whose start is lost counts as one that may have run.
         let late = {
             let connection = Arc::clone(&self.connection);
-            let (may_have_run, marked, lost) = (may_have_run.clone(), marked.clone(), lost.clone());
+            let (may_have_run, lost) = (may_have_run.clone(), lost.clone());
             move |said: Result<Answer, session::CallError>, client: Arc<Client>| {
                 let closes = match said {
                     Ok(Answer::ProgramStarted {
                         program, sandbox, ..
                     }) => {
-                        let marks = purlis_core::runnertaint::taints(kind, sandbox.as_ref())
-                            .then(|| marked(sandbox.as_ref()));
-                        if let Some(marked) = &marks
-                            && let Err(kept) = connection.ran_unsandboxed(marked)
+                        if let Some(lost) = &lost
+                            && purlis_core::runnertaint::taints(kind, sandbox.as_ref())
+                            && let Err(kept) = connection.ran_after_all(
+                                lost,
+                                purlis_core::runnertaint::Cause::of(sandbox.as_ref()),
+                            )
                         {
                             tracing::warn!("purlis: {kept}");
-                        }
-                        if let (Some(lost), Some(marked)) = (&lost, &marks) {
-                            connection.ran_after_all(lost, marked.cause);
                         }
                         Some(program)
                     }

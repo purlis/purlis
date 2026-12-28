@@ -159,12 +159,25 @@ impl Connection {
     }
 
     /// The answer to `start` came after the window had given up on it, and says that the chat ran
-    /// without the sandbox, by `cause`. One that says it did no harm settles nothing: it does not
-    /// say which host gives it, so that is left to the check.
-    pub(super) fn ran_after_all(&self, start: &LostStart, cause: Cause) {
-        if let Err(why) = self.settles(start, Some(cause)) {
-            tracing::warn!("purlis: {why}");
+    /// without the sandbox, by `cause`: the runner it was sent to is marked for good, and the
+    /// browsers there are ended. One that says it did no harm settles nothing: it does not say
+    /// which host gives it, so that is left to the check.
+    pub(super) fn ran_after_all(&self, start: &LostStart, cause: Cause) -> Result<(), String> {
+        let Some((window, pool)) = self.window_and_pool() else {
+            return Ok(());
+        };
+        let kept = {
+            let _settling = lock(&window.settling);
+            window
+                .runners_config()
+                .map(|config| runnertaint::mark_late_start(&config, pool, start, cause))
+        };
+        // What is kept says which runner it is. Where nothing is, the window holds the whole pool.
+        if !matches!(kept, Some(Ok(()))) {
+            window.untrusted_for_good(pool);
         }
+        window.ends_the_browsers_on(pool);
+        kept.unwrap_or(Ok(()))
     }
 
     /// `start` is known of: marked for good by `marks`, or, for none, shown to have done no

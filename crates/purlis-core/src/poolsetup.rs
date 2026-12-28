@@ -1832,9 +1832,9 @@ pub fn read_pool(here: &Here<'_>, name: &str) -> Result<PoolFacts, Refused> {
 /// How the sign-ins of pool `name` stand where its runners are not trusted, or `None` where they
 /// are (D-2050-27, #10845).
 fn untrusted(config: &Path, name: &str) -> Option<SignIns> {
-    use crate::runnertaint::{Standing, signs_nothing_in_on, standing};
+    use crate::runnertaint::{Standing, standing};
     standing(config, name).map(|standing| {
-        let why = signs_nothing_in_on(config, name);
+        let why = standing.signs_nothing_in_on(name);
         match standing {
             Standing::Checking(_) | Standing::NotReadable => SignIns::Checking(why),
             Standing::Marked(_) => SignIns::Tainted(why),
