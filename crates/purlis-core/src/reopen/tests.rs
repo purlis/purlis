@@ -472,6 +472,35 @@ fn a_chat_s_current_conversation_is_read_by_the_number_it_answers_to() {
     assert_eq!(conversation(9), None, "a chat the record does not hold");
 }
 
+/// #10640: what a record's `lineage_root` reads as, and what a record without it does.
+#[test]
+fn a_carried_root_survives_a_quit_and_a_word_that_is_no_id_is_a_root_not_known() {
+    let resumed = |root: Option<CarriedRoot>| Chat {
+        identity: Identity {
+            id: Some(CHAT.to_owned()),
+            resumed_from: Some(RESUMED.to_owned()),
+            root,
+            ..Default::default()
+        },
+        ..claude("ide.7", Some(ID))
+    };
+    for root in [
+        Some(CarriedRoot::Of(RESUMED.to_owned())),
+        Some(CarriedRoot::Unknown),
+        None,
+    ] {
+        let back = chat_from_json(chat_to_json(&resumed(root.clone()))).expect("it reads");
+        assert_eq!(back.identity.root, root);
+    }
+    let mut json = chat_to_json(&claude("ide.8", None));
+    assert!(json.get("lineage_root").is_none(), "absent for other chats");
+    json["id"] = CHAT.into();
+    json["lineage_root"] = "me".into();
+    let back = chat_from_json(json).expect("it reads");
+    assert_eq!(back.identity.root, Some(CarriedRoot::Unknown));
+    assert_eq!(back.lineage_root(), None, "never its own id");
+}
+
 #[test]
 fn a_chat_s_id_and_current_run_survive_a_quit_and_are_read_by_its_number() {
     let plane = tempfile::tempdir().unwrap();
@@ -480,6 +509,7 @@ fn a_chat_s_id_and_current_run_survive_a_quit_and_are_read_by_its_number() {
         device: Some(DEVICE.to_owned()),
         run: Some(RUN.to_owned()),
         resumed_from: Some(RESUMED.to_owned()),
+        root: Some(CarriedRoot::Of(CHAT.to_owned())),
     };
     write(
         plane.path(),
@@ -3688,4 +3718,41 @@ fn a_plane_whose_workspaces_cannot_be_listed_keeps_every_focus() {
     write(plane.path(), &record).expect("the record is written");
 
     assert_eq!(read(plane.path()).focuses, record.focuses);
+}
+
+#[test]
+fn a_task_waiting_on_its_request_comes_back_waiting_on_the_same_one() {
+    let plane = tempfile::tempdir().unwrap();
+    let waiting = HandedFrom {
+        id: None,
+        report: Owed::Waiting { request: 4_123 },
+        mode: crate::dispatchdecision::Mode::Task,
+        depth: 1,
+        ..handed()
+    };
+    let record = Record {
+        chats: vec![Chat {
+            from: Some(waiting.clone()),
+            ..claude("3", None)
+        }],
+        ..Default::default()
+    };
+    write(plane.path(), &record).unwrap();
+
+    let text = std::fs::read_to_string(path(plane.path())).unwrap();
+    assert!(text.contains(r#""report": "waiting""#), "{text}");
+    assert!(text.contains(r#""request": 4123"#), "{text}");
+    assert_eq!(read(plane.path()).chats[0].from, Some(waiting));
+
+    // One that names no request waits on nothing: it has reported, and no more.
+    std::fs::write(
+        path(plane.path()),
+        text.replace(r#""request": 4123"#, r#""request": 0"#),
+    )
+    .unwrap();
+    let from = read(plane.path()).chats[0]
+        .from
+        .clone()
+        .expect("its lineage");
+    assert_eq!(from.report, Owed::Sent);
 }

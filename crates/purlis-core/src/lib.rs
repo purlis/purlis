@@ -176,6 +176,7 @@ pub mod leakguard;
 pub mod leftovers;
 pub mod leftwork;
 pub(crate) mod lfsupload;
+pub mod lineageroot;
 #[cfg(test)]
 mod lineartime;
 #[cfg(unix)]
@@ -367,6 +368,7 @@ pub mod toolhooks;
 pub mod touching;
 pub mod trace;
 pub mod tui;
+pub mod unknownkeys;
 pub mod updates;
 pub mod usage;
 pub mod version;

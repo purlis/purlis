@@ -797,6 +797,8 @@ pub const WINDOW_ONLY: &[&str] = &[
     // log is the person's to say, never a chat's or a link's.
     "detailed_remote_log",
     "set_detailed_remote_log",
+    // And its Time typing: what a window measures of its own keys is the person's to say.
+    "time_typing",
     // The sample bytes of each kind of report (#5688): shown to the person before they answer.
     "report_samples",
     // The report drafts chats wrote for the person (#5694): only the person reads, edits, files
@@ -1213,6 +1215,9 @@ pub const WINDOW_ONLY: &[&str] = &[
     // Letting an older runner go with work no fetch brings (ruled 2026-11-07): that work goes
     // with it, so the person's press alone.
     "docker_pool_let_runner_go",
+    // Removing an older runner by hand (#10184): its home goes with it, and what only it holds, so
+    // the person's press alone.
+    "docker_pool_remove_older_runner",
     // The runner image this version's release names (2026-10-30): the Add a pool dialog's
     // default image, read through the updater, for the person's own window.
     "runner_image_of_this_version",
@@ -1900,6 +1905,8 @@ pub const SERVED_ON_A_LINK: &[&str] = &[
     // How much of a view its pane has drawn, which paces the view (#4733): beside
     // `watch_session`, a link's pane reports its own.
     "session_drawn",
+    // The other build of the session host the window goes on with, while it is one (#10478).
+    "session_host_another_build",
     // Whether the session host is failing, and what the window says of it (#2007).
     "session_host_failing",
     // Why the session host is not run in the background, if it could not be (FD-17).

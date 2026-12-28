@@ -330,9 +330,10 @@ impl Recorder {
 }
 
 /// The kinds of event a paired phone has (#9758): it was paired (#9760), linked, was removed,
-/// watched a chat's screen (#9918), followed its conversation (#10351), did something, or was refused before it did; and that of a
-/// pairing that paired none.
-pub(super) const PHONE_KINDS: [&str; 8] = [
+/// watched a chat's screen (#9918), followed its conversation (#10351), did something, or was refused before it did; its
+/// new key was settled by the person or waited too long, or its old one was past its last day (ADR
+/// 0136 as amended 2026-12-26); and that of a pairing that paired none.
+pub(super) const PHONE_KINDS: [&str; 11] = [
     "phone.paired",
     "phone.linked",
     "phone.removed",
@@ -340,6 +341,9 @@ pub(super) const PHONE_KINDS: [&str; 8] = [
     "phone.followed",
     "phone.acted",
     "phone.refused",
+    "phone.key_settled",
+    "phone.key_past_its_day",
+    "phone.key_wait_over",
     "phone.not_paired",
 ];
 

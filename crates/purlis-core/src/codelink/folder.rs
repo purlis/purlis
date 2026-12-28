@@ -81,6 +81,8 @@ pub fn stand(root: &Path, workspace: &str, folder: &BranchFolder) -> Result<Path
             if std::fs::symlink_metadata(&path).is_ok() {
                 return its_own(root, workspace, folder, &path);
             }
+            worktree::let_go_where_gone(root, workspace, repo, &folder.branch)
+                .map_err(|why| why.in_window())?;
             // An earlier task's folder may hold work nothing has fetched, so it is left as it is.
             if let Some(tree) = worktree::fresh::checked_out_in(&clone, &folder.branch)
                 .map_err(|why| why.in_window())?

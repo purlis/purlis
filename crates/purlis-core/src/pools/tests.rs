@@ -292,6 +292,7 @@ fn work_is_owed_from_a_draining_runner_until_its_fetch_and_a_chat_on_the_next_ru
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     let owed = || -> Vec<std::path::PathBuf> {
         work_owed_from(config.path(), "first", "first-old")
@@ -350,6 +351,7 @@ fn a_chat_recorded_with_no_runner_is_listed_for_its_pool_alone() {
         pool: pool.to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     let listed = || -> Vec<std::path::PathBuf> {
         chats_of_no_recorded_runner(config.path(), "first")
@@ -389,6 +391,7 @@ fn a_chat_kept_again_on_another_runner_of_its_pool_owes_what_it_left_on_the_firs
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     store.keep_chat_on_pool(plane, 1, chat(Some("first-old")));
     assert!(store.recent(plane).unwrap().branches_to_fetch.is_empty());
@@ -5349,6 +5352,7 @@ fn fetch_back_asks_a_workspace_following_the_projects_pool_only_once_it_ran_ther
         pool: "first".to_owned(),
         workspace: workspace.to_owned(),
         runner: None,
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -5424,6 +5428,7 @@ fn a_first_chat_on_a_pool_is_one_nothing_of_the_workspace_has_run_or_come_back_f
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: None,
+                rest: Default::default(),
             },
         );
     })
@@ -6283,6 +6288,7 @@ fn a_chat_whose_recorded_runner_is_kept_no_more_has_its_runner_gone() {
         pool: pool.to_owned(),
         workspace: "ide".to_owned(),
         runner: runner.map(str::to_owned),
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -6348,6 +6354,7 @@ fn a_chat_whose_runner_was_left_behind_on_another_engine_is_not_said_gone() {
         pool: "first".to_owned(),
         workspace: "ide".to_owned(),
         runner: Some(runner.to_owned()),
+        rest: Default::default(),
     };
     crate::machine::update(config.path(), |store| {
         store.remember(plane, 1);
@@ -6490,6 +6497,7 @@ fn a_list_of_runners_left_behind_that_cannot_be_read_says_nothing_of_a_runner() 
                 pool: "first".to_owned(),
                 workspace: "ide".to_owned(),
                 runner: Some("first-old".to_owned()),
+                rest: Default::default(),
             },
         );
     })

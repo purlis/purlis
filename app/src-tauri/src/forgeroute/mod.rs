@@ -253,29 +253,20 @@ pub trait Recorded: Send + Sync {
     ) -> Option<purlis_core::forge::createdbranches::OwnedTip> {
         None
     }
-    /// The tip a task `chat` dispatched, running now, last pushed to `branch`, the branch purlis
-    /// cut for it (#9745; ADR 0128, amended 2026-12-25). **Asked at a merge alone**: no push and no
-    /// other write is let through by it. Any doubt is none.
-    fn running_tasks_tip(
+    /// How `chat` stands to the head of one merge (#10639): the tip [`Self::own_tip`] would answer,
+    /// or that of a task `chat` dispatched, running now, on the branch purlis cut for it (#9745;
+    /// ADR 0128, amended 2026-12-25), or why neither, each record read once. **Asked at a merge
+    /// alone**: no push and no other write is let through by it. Any doubt is no standing. By
+    /// default only what [`Self::own_tip`] answers, and no word of why not.
+    fn standing(
         &self,
-        _project: &Path,
-        _chat: &str,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-    ) -> Option<String> {
-        None
-    }
-    /// Why the record gives a chat no tip of `branch`, at `head` on the forge, for the words a
-    /// held merge is told with (#9745); it lets nothing through. `None` is not said.
-    fn why_not_owned(
-        &self,
-        _host: &str,
-        _repo_id: u64,
-        _branch: &str,
-        _head: &str,
-    ) -> Option<purlis_core::forge::createdbranches::NotOwned> {
-        None
+        project: &Path,
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+    ) -> purlis_core::forge::createdbranches::Standing {
+        use purlis_core::forge::createdbranches::Standing;
+        self.own_tip(project, chat, head.host, head.repo_id, head.branch)
+            .map_or(Standing::Not(None), Standing::Own)
     }
     /// The branches of the repo with forge id `repo_id` on `host` whose record is `chat`'s now,
     /// **asked each time the forge's advertisement is read**: any of them the forge no longer
@@ -642,6 +633,22 @@ pub struct Seams {
     /// credential, before its proxy lets a push make or move it. The stub reads no rule: a build
     /// with no sign-ins has no route to push through. The app's is the forge's own read.
     pub protection: ProtectionOf,
+    /// What asks the forge about an object a run's request names (which repo a node id is in, a
+    /// pull request's head), with the run's credential. The stub is the app's: the forge's own
+    /// read ([`forge_lookup`]).
+    pub lookup: LookupOf,
+}
+
+/// What asks the forge about the objects a run's requests name, from the run's credential source.
+pub type LookupOf = Arc<
+    dyn Fn(Arc<dyn purlis_core::forge::proxy::CredentialSource>) -> Arc<dyn objects::NodeRepos>
+        + Send
+        + Sync,
+>;
+
+/// The app's [`Seams::lookup`]: the forge's own read, as the run's credential.
+pub fn forge_lookup() -> LookupOf {
+    Arc::new(|credentials| Arc::new(objects::ForgeLookup::new(credentials)))
 }
 
 /// What reads the forge's protection rules for a run, from the run's credential source.
@@ -699,6 +706,7 @@ impl Seams {
             pin: Arc::new(|_| Arc::new(purlis_core::forge::pin::NoPin)),
             merges: Arc::new(|_, _| Arc::new(purlis_core::forge::mergestance::HoldMerges)),
             protection: Arc::new(|_| Arc::new(NoForgeRules)),
+            lookup: forge_lookup(),
         }
     }
 }
@@ -1390,7 +1398,7 @@ impl ForgeRoutes {
         let objects = objects::RunObjects::new(
             ChatId::new(run),
             repos.clone(),
-            Arc::new(objects::ForgeLookup::new(credentials.clone())),
+            (self.seams.lookup)(credentials.clone()),
         );
         // Whether the forge's own rules protect a branch, read before a push makes or moves it
         // (#9296), with this run's own credential, and kept briefly.
@@ -2297,6 +2305,19 @@ impl ForgeRoutes {
         self.live().get(&run).map(Self::route_of)
     }
 
+    /// **The run chat `session` is, and the stand-in its route takes**, for a test that sends a
+    /// request as that chat's `gh` would: `None` where the session has no live route.
+    #[cfg(all(test, unix))]
+    pub(crate) fn run_and_sentinel(&self, session: &ChatSession) -> Option<(String, String)> {
+        use purlis_core::forgewire::ExposeSecret as _;
+        let run = self.sessions().of_run.get(session).cloned()?;
+        let sentinel = self
+            .live()
+            .get(&run)
+            .map(|live| live.inputs.sentinel.expose_secret().to_owned())?;
+        Some((run, sentinel))
+    }
+
     /// The route git takes for a live run, read from the one snapshot of it the caller holds.
     fn route_of(live: &Live) -> std::io::Result<purlis_core::worktree::git::NetworkRoute> {
         keep_ca(live)?;
@@ -2820,8 +2841,8 @@ impl RouteRow {
 }
 
 /// **Whose a branch is, as every route of the app reads it for `chat`**: the tip the chat may move
-/// it from, the tip a running task of the chat's pushed, which a merge alone reads, and the words
-/// for a head that is not the chat's (#9745). Each is asked of the app's record at the request.
+/// it from, and, for a merge alone, how the chat stands to the head (#9745, #10639). Each is asked
+/// of the app's record at the request.
 fn owning_by_the_record(
     proxy: ForgeProxy,
     recorded: &Arc<dyn Recorded>,
@@ -2829,8 +2850,7 @@ fn owning_by_the_record(
     chat: &str,
 ) -> ForgeProxy {
     let (tips, tip_project, tip_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let (tasks, task_project, task_chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
-    let whys = recorded.clone();
+    let (stands, project, chat) = (recorded.clone(), project.to_owned(), chat.to_owned());
     proxy
         // A branch is this chat's to move only from the tip it last put there, read from the
         // app's record at each update: a push of another chat through the route moves it, so
@@ -2838,12 +2858,7 @@ fn owning_by_the_record(
         .with_tips(Arc::new(move |host, repo_id, branch| {
             tips.own_tip(&tip_project, &tip_chat, host, repo_id, branch)
         }))
-        .with_running_task_tips(Arc::new(move |host, repo_id, branch| {
-            tasks.running_tasks_tip(&task_project, &task_chat, host, repo_id, branch)
-        }))
-        .with_why_not_owned(Arc::new(move |host, repo_id, branch, head| {
-            whys.why_not_owned(host, repo_id, branch, head)
-        }))
+        .with_standing(Arc::new(move |head| stands.standing(&project, &chat, head)))
 }
 
 /// **Where the forge refusals of a route in the project at `project` are counted** (#7779): each
@@ -3240,7 +3255,7 @@ fn probe_says_running(answer: Result<(), rustix::io::Errno>) -> bool {
 /// [`sweep`] with its liveness probe given, so a test can answer as another namespace would.
 fn sweep_with(root: &Path, may_run: &dyn Fn(u32) -> bool) {
     #[cfg(unix)]
-    purlis_core::forgewire::sweep_route_folders(root, may_run);
+    purlis_core::forgewire::sweep_route_folders(root, may_run, &[]);
     #[cfg(not(unix))]
     let _ = (root, may_run);
 }

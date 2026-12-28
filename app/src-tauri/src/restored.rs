@@ -646,6 +646,10 @@ pub(crate) fn unread_at_close(
 /// one of its tasks that lands later reaches the new chat ([`kept_for_its_asker`]). The reports
 /// kept for it already are taken from the workspace before the start and left for the new
 /// chat's next turn once it has started. What `start` answers is answered.
+///
+/// **It carries the lineage root of the chat that wrote the record** (#10640), and that chat is
+/// the one the app's own records name. A session record is a file a chat may write, so where
+/// only the record says whose it is, or says another chat than the app does, the root is unknown.
 pub(crate) fn resuming(
     held: &Held,
     path: &str,
@@ -664,14 +668,32 @@ pub(crate) fn resuming(
         .and_then(|record| record.asker.chat.id)
         .or_else(|| dispatchrecord::askers::wrote(held.root(), path));
     if chat.identity.resumed_from.is_none() {
-        chat.identity.resumed_from = wrote.clone();
+        // One that cannot be named is said to be one, so the chat never reads as having resumed none.
+        chat.identity.resumed_from = wrote
+            .clone()
+            .or_else(|| Some(purlis_core::reopen::A_CHAT_NOT_NAMED.to_owned()));
     }
+    let source = wrote
+        .as_deref()
+        .filter(|_| chat.identity.resumed_from == wrote);
+    chat.identity.root = Some(root_carried_from(held, source));
     let coming = AskerComing::take(held, |record| {
         named(record) || (wrote.is_some() && record.asker.chat.id == wrote)
     });
     let started = start(&chat);
     coming.back(held, started.as_ref().copied());
     started
+}
+
+/// The lineage root a chat started from chat `source` carries (#10640), by the app's records of
+/// it ([`purlis_core::lineageroot::read`]): unknown where they do not say, or name no chat.
+pub(crate) fn root_carried_from(
+    held: &Held,
+    source: Option<&str>,
+) -> purlis_core::reopen::CarriedRoot {
+    purlis_core::reopen::CarriedRoot::read(source.and_then(|id| {
+        purlis_core::lineageroot::read(held.root(), &held.chats().record().chats, id)
+    }))
 }
 
 /// **Retry now** (or a task row's **Try to start again**) on the chat with id `id` that a

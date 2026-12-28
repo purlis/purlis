@@ -563,9 +563,11 @@ its row in Settings or on its Ask in the Inbox, opens a shell that runs `claude 
 `purlis profile sign-in <name>` runs the same in your own terminal (`--provider openai` or
 `--provider github-copilot` for opencode, which is never signed in to a Claude plan: the plans its declaration's `[sign_in] plans` lists, and `anthropic` is refused in any declaration but Claude Code's own). You drive the harness's own
 browser page or code there; the harness keeps the result in the profile's folder, and purlis
-reads none of what it prints and opens no file it writes. Whether a profile is signed in on
-this device is the harness's own answer: how `claude auth status` or `codex login status`
-exits, or whether opencode's `auth.json` is there, by its name. A chat on a made profile its
+reads none of what it prints, and never copies or keeps what is in a file it writes. Whether a
+profile is signed in on this device is the harness's own answer: how `claude auth status` or
+`codex login status` exits, or whether opencode's `auth.json` is there, by its name. Where that
+status says signed out and Claude Code's or Codex's sign-in file is still there, purlis looks in it
+for whether a sign-in is there and not blank, and for nothing else: with none, it is signed out. A chat on a made profile its
 harness says is signed out is refused before it starts and leaves one Ask, Sign in <profile>,
 in the Inbox, which goes once the harness says it is signed in; where the harness cannot say,
 the chat starts. What the harness says is remembered for a minute. `purlis profile sign-in <name> --check` says which,

@@ -234,7 +234,7 @@ missing. A dev build with the notarization group set does not notarize and says 
 |---|---|---|
 | `APPLE_CERTIFICATE` | the Developer ID Application certificate and its private key, as a `.p12`, base64 on one line | signing, every build |
 | `APPLE_CERTIFICATE_PASSWORD` | the password the `.p12` was exported with | signing, every build |
-| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: Purlis, Inc (TEAMID)` | signing, every build |
+| `APPLE_SIGNING_IDENTITY` | the certificate's identity string, `Developer ID Application: EasyDMARC, Inc. (TEAMID)` | signing, every build |
 | `APPLE_API_ISSUER` | the App Store Connect issuer ID (a UUID) | notarizing, stable only |
 | `APPLE_API_KEY` | the API key's **key ID** (ten characters, not the file name) | notarizing, stable only |
 | `APPLE_API_KEY_P8` | the text of the `AuthKey_<KEYID>.p8` file | notarizing, stable only |
@@ -250,7 +250,7 @@ as a base64 `.p12`.** Only the account holder can create a Developer ID certific
 2. On developer.apple.com: **Certificates, Identifiers & Profiles → Certificates → +**, choose
    **Developer ID Application**, upload the request and download the `.cer`. Double-click it to
    add it to the login keychain, the same one that holds the request's private key.
-3. In Keychain Access, under **My Certificates**, find **Developer ID Application: Purlis, Inc
+3. In Keychain Access, under **My Certificates**, find **Developer ID Application: EasyDMARC, Inc.
    (TEAMID)** with the key nested under it. Right-click it and **Export**, as `purlis-devid.p12`,
    with a password you will keep. Exporting the certificate without its key gives a `.p12` that
    cannot sign.
@@ -269,10 +269,10 @@ your keychain:
 
 ```sh
 security find-identity -v -p codesigning
-#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: Purlis, Inc (ABCDE12345)"
+#   1) 0123456789ABCDEF0123456789ABCDEF01234567 "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 
 gh secret set APPLE_SIGNING_IDENTITY --repo purlis/purlis --env release \
-  --body "Developer ID Application: Purlis, Inc (ABCDE12345)"
+  --body "Developer ID Application: EasyDMARC, Inc. (ABCDE12345)"
 ```
 
 Copy what is between the quotes, whole. The signing job refuses to start if the string matches no
@@ -672,13 +672,14 @@ offers **Update runner**. The pool moves after an update past that contract, or 
 presses Update runner or Replace the runner…. A Docker pool of
 purlis's own image then gets a runner of that image beside its old one. New chats start on the
 new runner, and the old one keeps its chats until they end, then is removed once every project its
-chats ran for has brought back what they did there. Only a project open in a window does, so the
+chats ran for has brought back what they did there and its home holds none of their conversations. Only a project open in a window does, so the
 pool's row in Settings names each project the old runner waits on, says when a closed one was last
-opened, and says that opening it, or removing the pool, lets the runner go. If it stops during that, it is
-kept with its home. If it had stopped already, for a suspend, or its container was removed outside
-purlis, it is kept only where its home holds a chat's conversation. Devices then offers to bring
+opened, and says that opening it, or removing the pool, lets the runner go. Where its home holds a
+chat's conversation, it is kept, whether it runs, stopped or had its container removed outside
+purlis (#10737). Devices then offers to bring
 those conversations back to the new runner, where their chats pick up again, or to discard them,
-which asks twice. A pool of a team's
+which asks twice. The pool's **Older runners** tab in Settings lists each old runner with how it
+stands, and **Remove…** there removes any of them by hand, asking first (#10184). A pool of a team's
 own image is never moved: its row in the window says its runner is behind. A manifest of another
 version, or one from before the image was named, moves nothing.
 

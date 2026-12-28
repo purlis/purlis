@@ -52,6 +52,12 @@ fn shapes(deep: usize) -> Vec<Shape> {
             }),
         ),
         (
+            // A redirection before the words of its command, again and again: the gate writes
+            // each after its command's last word, all in one text (#10319).
+            "a run of commands each with a redirection before its words",
+            Box::new(|b| fill("ls >f x; echo $(ls 2>&1 y) z\n", b)),
+        ),
+        (
             // Every word of a program that is no reader is opened from the place (#8627).
             "a long place in the state folder before many words",
             Box::new(|b| {

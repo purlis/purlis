@@ -21,6 +21,9 @@ export const DIAGNOSTICS_ALSO: readonly string[] = [
   "verbose",
   "remote log",
   "troubleshooting",
+  "typing",
+  "slow",
+  "lag",
 ];
 
 /** What else a person calls You › Attention (#6019), as its builder lists them. */

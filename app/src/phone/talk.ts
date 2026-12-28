@@ -285,6 +285,18 @@ export function follow(
     return got.shown.entries;
   };
 
+  /** Lets go of each message still waiting from `from` to `to` that `page`, all the home holds
+   *  there, has no more: the chat never took it, so the home took it back. */
+  const letsGoOfTakenBack = (from: number, to: number, page: readonly Entry[]) => {
+    if (talk.is !== "shown") return;
+    const isThere = new Set(page.map(({ id }) => id));
+    const entries = talk.entries.filter(
+      (one) =>
+        !("sent" in one.kind && isOpen(one)) || one.id < from || one.id > to || isThere.has(one.id),
+    );
+    if (entries.length < talk.entries.length) change({ entries });
+  };
+
   const newer = async (open: boolean) => {
     if (talk.is !== "shown" || isOld) return first();
     const held = talk.entries;
@@ -302,6 +314,7 @@ export function follow(
         const page = await pageAfter(id - 1);
         if (page === undefined) return;
         past = Math.max(id, newestIn(page));
+        letsGoOfTakenBack(id, past, page);
       }
       change({ newer: undefined, isBehind: undefined });
     } catch {

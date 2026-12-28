@@ -539,6 +539,7 @@ pub fn keep_chat_on_pool(
                         runners::Reached::Docker(kept) => Some(kept.name().to_owned()),
                         runners::Reached::Cluster(..) | runners::Reached::Host(..) => None,
                     },
+                    rest: Default::default(),
                 },
             );
         }
@@ -566,6 +567,7 @@ pub fn keep_chat_found_on_pool(
                     pool: pool.to_owned(),
                     workspace: workspace.to_owned(),
                     runner: None,
+                    rest: Default::default(),
                 },
             );
         }
@@ -2034,10 +2036,9 @@ pub fn remove_held(
     drain_locked(config_root, docker, name, unpair, true, &locked)
 }
 
-/// **Holds the stopped draining runner `name` where its home holds a chat's conversation**
-/// (#4633, ruled 2026-11-02), before a look removes it: one that stopped before its drain began,
-/// after an update or a Replace, or whose container was removed outside purlis. Whether it is
-/// held now. Its home is read by a container of its pool's runner's image
+/// **Holds the draining runner `name` where its home holds a chat's conversation** (#4633, ruled
+/// 2026-11-02), before a look removes it: one that stopped, one that runs and whose last chat
+/// ended (#10737), or one whose container was removed outside purlis. Whether it is held now. Its home is read by a container of its pool's runner's image
 /// ([`Docker::conversations`]), so it is not started. A home made of its name since its container
 /// went is not its own and holds nothing of it. Refused where the home could not be read, which
 /// says nothing of it: the runner then stays as it is until a look reads it.
@@ -2052,6 +2053,27 @@ pub fn held_for_its_conversations(
     config_root: &Path,
     docker: &Docker,
     name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, true)
+}
+
+/// **Whether the home of the draining runner `name` holds a chat's conversation** (#10184), read
+/// as [`held_for_its_conversations`] reads it, and the runner left as it is: one that also holds
+/// work no fetch brings is not held, since a held runner goes by Bring back, which names no such
+/// work.
+pub fn holds_conversations(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+) -> Result<bool, Refused> {
+    look_in_its_home(config_root, docker, name, false)
+}
+
+fn look_in_its_home(
+    config_root: &Path,
+    docker: &Docker,
+    name: &str,
+    hold: bool,
 ) -> Result<bool, Refused> {
     let before = runners::named(config_root, name)?
         .filter(|kept| kept.draining)
@@ -2095,7 +2117,7 @@ pub fn held_for_its_conversations(
     if !holds? {
         return Ok(false);
     }
-    if now.held {
+    if now.held || !hold {
         return Ok(true);
     }
     let stands = now == before

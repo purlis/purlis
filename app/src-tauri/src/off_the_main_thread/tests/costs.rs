@@ -438,6 +438,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             // filter reloaded in memory, and at most one watcher thread spawned, never joined.
             "detailed_remote_log",
             "set_detailed_remote_log",
+            // Whether this window times typing: a label in a set, and a flag.
+            "time_typing",
             "activity_chat",
             "pending_asks",
             "forget_sandbox_block",
@@ -507,6 +509,8 @@ const SYNCHRONOUS: &[(&str, &[&str])] = &[
             "start_the_session_host_again",
             // Why the session host is not run in the background (FD-17): in memory.
             "session_host_not_in_the_background",
+            // Whether the session host is of another build (#10478): in memory.
+            "session_host_another_build",
             // A task's quiet note, read and put away (#1981): in memory.
             "task_quiet",
             "put_away_task_quiet",

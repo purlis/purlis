@@ -253,8 +253,10 @@ Everything below holds only from two computers up.
   cleared and it says "This screen can't be shown here. Open it on your computer.", with "Try
   again". When the link
   goes, or the app leaves the front, it stops, and starts again only when the person presses
-  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone never
-  types into a terminal.
+  "Follow it again". "Show earlier lines" reads what scrolled off, up to 200 lines. The phone
+  types nothing into a terminal today. **Type here**, drawn under
+  [Fit to phone](#fit-to-phone), is step two of ADR 0139 (#10569), which is not built and waits for
+  its own ruling.
 - **The composer** stays at the bottom, over the home indicator's safe area, and rides on the
   keyboard when it is up.
   - **One line at rest, growing to five, then it scrolls.** A rounded box on the raised ground, in
@@ -272,6 +274,101 @@ Everything below holds only from two computers up.
   must be, and **Stop** at its end, a button with its words and a
   square. The line is 32 points tall, and Stop's 44 reach past it, above and below. Stop asks first, in an alert dialog whose Cancel holds the keyboard. The first round put
   Stop in the bar as an empty square with no words.
+
+### Fit to phone
+
+*Accepted by the operator on 2026-12-26, and not built. The decision and the case against it are
+[ADR 0140](adr/0140-a-phone-may-fit-a-chats-terminal-to-its-width-while-it-is-open-there-and-the-computer-wins.md).
+It replaces the earlier rule that a phone never resizes a terminal, for this case only. The build
+waits: the new width goes through the host, and where a project's home runs is still being
+discussed. Typing (**Type here**, the key bar and **Insert** below) is the phone's second step,
+#10569. It is drawn here as the prototype had it, under the safeguards of ADR 0139 §3, and waits for
+a ruling of its own.*
+
+- **The Screen tab opens at the computer's width**, as now, and changes nothing there.
+- **One line over the terminal** says whose width it has, with one button: "As wide as on Studio
+  Mac" with **Fit to phone**, or "Fitted to this phone" with **Full width**.
+- **Fitted, the terminal is as many columns as the phone shows** at the terminal's own text size,
+  about 46 on a phone 390 points wide, and never fewer than 40. It scrolls up and down, not
+  sideways. The rows stay the computer's, so the phone's keyboard never resizes it.
+- **The computer's pane says so** in a line at its top: "Sized for Sam's iPhone", with **Use full
+  size**.
+- **While someone types at the computer** the phone has no fit, and its typing has ended. The line
+  says "You're typing on Studio Mac", the key bar is gone, and **Fit to phone** and **Type here**
+  are drawn as off. **Fit to phone** comes back 30 seconds after the last key there. The prototype
+  held **Type here** back as long. ADR 0139 does not say that, so it is a proposal for #10569, to be
+  settled with typing's ruling.
+- **Type here** opens typing with Face ID, and **Done** ends it. It is off while the chat waits on
+  an ask, which is answered on its own screen.
+- **The key bar** is under the terminal while typing is open: Esc, Tab, Ctrl, the four arrows and
+  Enter, each 44 points tall. Ctrl opens a short list: Ctrl+O, Ctrl+R, Ctrl+U and Ctrl+L, and never
+  Ctrl+C or Ctrl+D. The four are drawn as off while the chat's prompt is not known to be empty, so
+  none clears words typed at the computer, and a key that fails its test in a harness is not offered
+  there ([ADR 0139, as amended](adr/0139/2026-12-26-the-key-bar-may-send-four-ctrl-keys.md)).
+- **A line is written in a box first, then put in the terminal** with **Insert**. Enter is a press of
+  its own, so the person sees the words on the screen before they are sent. Delete in an empty box
+  is Backspace in the terminal.
+- **The message box is not on this tab.** It stays on Conversation, and is the usual way to talk to
+  a chat.
+
+## A message that waits
+
+*Accepted by the operator on 2026-12-27, and not built. The decision is
+[ADR 0142](adr/0142-a-phones-message-waits-in-its-home-until-the-chat-can-take-it.md). Until it is
+built, a message to a chat at work is refused.*
+
+**A message sent to a chat at work waits, and the phone shows it between the status line and the box.**
+It is not in the conversation until the chat has it, so the conversation keeps its true order.
+
+- **One raised card holds what waits**, oldest first: a message's words on one line, *Waiting to send*
+  with a clock under them, and **Cancel** at its end, 44 points tall. The box under it is empty and
+  ready for the next message. The status line counts them, as today: "Working · 2 queued".
+- **A message that was not sent** stays in the card with its words, why, and **Use again** and
+  **Dismiss**. Where the chat has ended there is no box, so **Copy** stands in place of Use again.
+- **Use again and Cancel put the words in the box**, on the phone that wrote them. Words already there
+  are never written over: the others go after them.
+- **Another phone's message** has its masked words, or *A message from another phone*, and Cancel. There
+  Cancel only takes the message away. The phone that wrote it keeps the words, and is notified.
+- **The why is the home's own sentence**, the one a message sent now is refused with.
+- **The phone that sent it gets a notification when a message is not sent**, or when another device
+  cancelled it, without its words. A press opens the chat, where the card says why.
+- **At the largest text sizes** the card scrolls inside itself, and the box stays in view.
+- **It is drawn with what is there**: Card, Button, and the status line's words. The list of waiting
+  messages is the one new part.
+
+| State | In the card | Under the box |
+|---|---|---|
+| **Queued** | Waiting to send · **Cancel** | Goes to the chat when it waits for you, within 4 hours. |
+| Being sent | Sending, with no Cancel | |
+| Several queued | the same, for each | They go together, in this order, when the chat waits for you. |
+| Behind a question | the same | Answer the chat's question first. A message never answers it. |
+| Held at the computer | the same | This chat has words not sent on your computer. Send or delete them there. |
+| Out of reach | Waiting to send, with no Cancel | Your computer sends it when the chat waits for you, also while this phone is away. To cancel it, get back in reach first. |
+| **Sent** | gone: it is in the conversation, "You · just now" | Sent. |
+| **Not sent** | Not sent · the words · why · **Use again** · **Dismiss** | |
+| Not known | Not known if it was sent · Your computer stopped while sending it. Look at the chat before you send it again. · **Copy** · **Dismiss** | |
+| **Cancelled** | gone: the words are in the box | Cancelled. Nothing was sent. |
+| Cancelled on another device | Cancelled on Studio Mac · the words · **Use again** · **Dismiss** | |
+| Cancelled while being sent | Sending | Too late to cancel: it is being sent. |
+| Cancelled too late | gone: it is in the conversation | Too late to cancel: the chat already has it. |
+
+**Why a message was not sent**, where the gate has no sentence for it:
+
+- *This chat ended before it could take the message.*
+- *This chat was hibernated before it could take the message.*
+- *This chat was started again before it could take the message.*
+- *You stopped this chat before it could take the message.*
+- *The chat didn't wait for you within 4 hours.*
+- *The chat didn't take the message after three tries.*
+- *This phone's key changed after you sent it.*
+- *Your computer couldn't read the messages that waited.*
+
+**Why one is refused at once**, with the words left in the box: *5 messages already wait for this chat.
+Cancel one, or send this later.* Or: *50 messages already wait on this computer. Cancel one, or send
+this later.*
+
+**Stop** asks as today. With messages waiting it says: *The chat ends its run now, and your queued
+messages are not sent. You can start it again on your computer.*
 
 ## The whole tree
 
@@ -358,6 +455,24 @@ other: its name and line are masked by the window before they are sent, and its 
 and screen are read through the same check. The counts come from Chat states, which are eight fixed
 words. A task whose line cannot be masked is listed and counted with no line. `parent_name` would be
 masked and cut as a chat's name is.
+
+## Approvals use Face ID or Touch ID only
+
+*Accepted by the operator on 2026-12-27, in
+[ADR 0136's amendment of 2026-12-26](adr/0136/2026-12-26-approvals-use-face-id-only.md), and not
+built yet. Until it is, an approval takes the phone's own unlock.*
+
+- **Allow once, Reply, Send, New chat and Remove pairing ask for Face ID, or for Touch ID on a phone
+  that has that**, and never for the passcode in its place. The words name the one the phone has.
+- **While it can't be used the phone is reading only.** Everything stays readable, and Deny, Stop and
+  marks still work. The button that would sign is off, and one line says why and what to do: unlock
+  the iPhone again, open Settings, pair again, or answer on your computer. Words already typed stay
+  in the box.
+- **A phone paired before this is offered one step**, "Approve with Face ID only", on the Inbox and
+  in Settings, with the day after which it is reading only. Then it says that it waits for one press
+  at the computer, in the window's list of phones.
+- **An iPhone with neither set up** pairs as reading only, and says so before the code is scanned.
+- These states are drawn with the `Notice` the phone has already. None needs a new piece.
 
 ## Type sizes, and larger text
 

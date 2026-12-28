@@ -871,6 +871,7 @@ pub(crate) mod fixtures {
                 workspace: None,
                 by_person: true,
                 session_record: None,
+                rest: Default::default(),
             },
             persona: Some("steward".to_owned()),
             worker: Worker {
@@ -883,6 +884,7 @@ pub(crate) mod fixtures {
                 harness: Some("claude".to_owned()),
                 profile: None,
                 session_record: None,
+                rest: Default::default(),
             },
             task: Some("Tidy the changelog".to_owned()),
             place: Place::default(),
@@ -896,6 +898,7 @@ pub(crate) mod fixtures {
                 outcome: Outcome::Done,
                 text: "Tidied.".to_owned(),
                 changed: Changed::default(),
+                rest: Default::default(),
             }),
             usage: None,
         };
@@ -1252,6 +1255,7 @@ mod tests {
                     workspace: None,
                     by_person: false,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 persona: Some("devops".to_owned()),
                 worker: Worker {
@@ -1259,6 +1263,7 @@ mod tests {
                     harness: Some("claude".to_owned()),
                     profile: None,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 task: Some("check prod".to_owned()),
                 place: Place::default(),
@@ -1360,6 +1365,7 @@ mod tests {
             outcome: dispatchrecord::Outcome::Done,
             text: "prod is green".to_owned(),
             changed: dispatchrecord::Changed::default(),
+            rest: Default::default(),
         };
         dispatchrecord::close(
             &root,
@@ -1455,6 +1461,7 @@ mod tests {
                     workspace: None,
                     by_person: false,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 persona: Some("devops".to_owned()),
                 worker: Worker {
@@ -1467,6 +1474,7 @@ mod tests {
                     harness: None,
                     profile: None,
                     session_record: None,
+                    rest: Default::default(),
                 },
                 task: Some("check prod".to_owned()),
                 place: Place::default(),
@@ -1484,6 +1492,7 @@ mod tests {
                     outcome: dispatchrecord::Outcome::Done,
                     text: "prod is green".to_owned(),
                     changed: dispatchrecord::Changed::default(),
+                    rest: Default::default(),
                 }),
                 usage: None,
             },

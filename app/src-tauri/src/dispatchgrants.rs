@@ -3672,6 +3672,7 @@ fn keep_standing(
             level: level.word().to_owned(),
             at: ground.at,
             chat,
+            rest: Default::default(),
         },
     ) {
         // The grant stands, and is audited; only the list's "when" is lost.

@@ -3,10 +3,10 @@
 
 import { memo, useRef, type ReactNode } from "react";
 import { Globe } from "lucide-react";
-import type { Catalogued, Offer } from "./actions";
+import type { Offer } from "./actions";
 import type { BrowserDriver, ChatBrowser } from "./bindings";
 import { addressChip, chatBrowserTitle, deviceOf } from "./browsers";
-import { catalogueMenu } from "./Menus";
+import { useCatalogueMenu } from "./catalogueHere";
 import { THUMBNAIL_ACROSS, useBrowserOrigin, useBrowserWatch, useWindowSeen } from "./browserWatch";
 import { useProjectShown } from "./projectShown";
 import { onAMac } from "./tabKeys";
@@ -58,8 +58,6 @@ export function browserSaid(
   ];
 }
 
-/** No rows of the catalogue: rows drawn without a menu, in a test. */
-const NO_OFFERS: Catalogued = new Map();
 const NO_CHATS: readonly number[] = [];
 
 /**
@@ -175,14 +173,12 @@ function PaneBrowser({
 export function browserRows({
   browsers,
   onOpen,
-  offers = NO_OFFERS,
   onPress,
   handTo = NO_CHATS,
 }: {
   browsers: readonly BrowserShown[];
   onOpen: (shown: BrowserShown) => void;
-  /** The catalogue, for each row's menu (#2022): Pin, Hand to a chat, Stop. */
-  offers?: Catalogued;
+  /** Carries out a row of its menu (#2022): Pin, Hand to a chat, Stop. */
   onPress?: (offer: Offer) => void;
   /** The open chats a browser no chat uses may be handed to, by number. */
   handTo?: readonly number[];
@@ -192,7 +188,6 @@ export function browserRows({
       key={shown.browser.program}
       shown={shown}
       onOpen={onOpen}
-      offers={offers}
       onPress={onPress}
       handTo={handTo}
     />
@@ -204,18 +199,28 @@ export function browserRows({
 function BrowserRow({
   shown,
   onOpen,
-  offers,
   onPress,
   handTo,
 }: {
   shown: BrowserShown;
   onOpen: (shown: BrowserShown) => void;
-  offers: Catalogued;
   onPress?: (offer: Offer) => void;
   handTo: readonly number[];
 }) {
   const origin = useBrowserOrigin(shown.browser.program);
   const driver = shown.browser.driver;
+  const menu = useCatalogueMenu(
+    {
+      on: "browser",
+      program: shown.browser.program,
+      handTo,
+      // Its chat's browser timeline, while that chat is open (#2017).
+      ...(shown.browser.was === null && !shown.browser.unended
+        ? { session: shown.browser.session }
+        : {}),
+    },
+    onPress,
+  );
   /** Its marks, in words: what a reader hears after its name. */
   const marks = [
     shown.browser.was,
@@ -239,19 +244,7 @@ function BrowserRow({
         ...(shown.browser.unended ? [NOT_ENDED_YET] : []),
         ...(shown.browser.pinned ? [PINNED] : []),
       ].join("\n")}
-      menu={catalogueMenu(
-        {
-          on: "browser",
-          program: shown.browser.program,
-          handTo,
-          // Its chat's browser timeline, while that chat is open (#2017).
-          ...(shown.browser.was === null && !shown.browser.unended
-            ? { session: shown.browser.session }
-            : {}),
-        },
-        offers,
-        onPress ?? (() => undefined),
-      )}
+      menu={menu}
       onAction={() => onOpen(shown)}
       content={
         <>

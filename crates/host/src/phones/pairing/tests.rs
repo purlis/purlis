@@ -13,7 +13,11 @@ fn record() -> PhoneRecord {
         name: "Sam's iPhone".into(),
         link_key: "aa".into(),
         device_key: "bb".into(),
-        signing_key: "cc".into(),
+        approves: HeldKey::OldKey {
+            key: "cc".into(),
+            until: u64::MAX,
+        },
+        waiting: None,
         paired_at: 5,
         last_seen: None,
     }
@@ -123,7 +127,9 @@ async fn the_right_number_writes_the_record_and_then_tells_the_phone() {
     let (pairing, spent) = waiting();
     let phones = phones();
 
-    assert_eq!(pairing.confirmed(NUMBER, &phones), Ok(PHONE.to_owned()));
+    let paired_as = pairing.confirmed(NUMBER, &phones).unwrap();
+    assert_eq!(paired_as.device, PHONE);
+    assert_eq!(paired_as.replaced, None);
 
     assert_eq!(paired(&phones), 1);
     assert_eq!(*spent.heard.borrow(), Heard::Paired(PHONE.into()));

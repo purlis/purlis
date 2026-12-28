@@ -1,0 +1,233 @@
+# Disk: who holds it, and what gives it back
+
+The plan for purlis keeping its own disk in check, on the Mac and on runner pools. Written
+2026-12-27 against `main` at 938276a48b. The person confirmed every decision the same day, as
+written. **Built today** below says what already works; everything else is planned.
+
+The rules for branch folders on the Mac come from the Repos view map (#7990) and its tickets. This
+page adds what that map left open: runners, images, caches, small disks, and what happens to build
+outputs when a chat ends.
+
+## The problem, in numbers
+
+| Where | What was seen |
+| --- | --- |
+| The Mac, 2026-11-28 (#7990) | 168 branch folders held 253 GB; the disk was 93% full |
+| The Mac, 2026-12-19 (#6388) | Four active tasks took free space from 93 GB to 43 GB in about 80 minutes; their `target/` folders were 49, 16, 13 and 9 GB |
+| A pool server, 2026-12-27 (#10742) | Its 387 GB disk was 98% full. One runner with no chat running held 329 GB of branch folders, mostly `target/`. Three older runners and two unused images were still there. A send of code failed, and the person cleaned up over SSH |
+
+Build outputs are nearly all of it. They are also the one thing that can always be made again.
+
+## Three kinds of bytes
+
+1. **Work**: uncommitted changes, commits that are nowhere else, stashes, and ignored files no build
+   wrote, such as `.env`. purlis never deletes work to make room, however full the disk is.
+2. **Kept for the person**: conversations and sign-ins. They leave a runner only by being carried to
+   another, or by the person's own act.
+3. **Rebuildable**: build outputs, package and compile caches, and images. Losing them costs time
+   and nothing else. Only these are cleared to make room.
+
+## Who holds what, and what gives it back
+
+| Bytes | Where | Owner | Given back when |
+| --- | --- | --- | --- |
+| Build outputs (`target/`, `node_modules/`, `dist/`) | in each branch folder, Mac and runner | the host of that disk | the chat ended and they are unused for an hour; or the disk is low and they are the longest unused |
+| Branch folder, Mac | `workspaces/<ws>/.worktrees/` | the app | it is a **finished folder** (ADR 0110) |
+| Branch folder, runner | the same path, in the runner's home | the runner's session host | its chat ended, and the desktop has fetched everything in it |
+| Trash | `<data>/app-state/<clone key>/trash/` | the app, or the runner's host | at once, in the background |
+| Compile cache (sccache) | `<data>/cache-homes/<project key>/sccache/` | sccache | sccache drops the least recently used entries past its size limit |
+| Package caches (cargo, npm and others) | `<data>/cache-homes/<project key>/` | the host of that disk | the project is gone; or the disk is low and no chat of the project started for 30 days |
+| Conversations and sign-ins on a runner | the runner's home volume | the person | they are carried to the pool's current runner, or the person discards them |
+| An older runner: container and home volume | the pool's Docker engine | the desktop that made it | it has no chat, its work is fetched and its conversations are carried |
+| Runner images | the pool's Docker engine | the desktop that pulled them | no kept runner and no pool uses them |
+| A workspace nobody uses | `workspaces/<ws>/` | the person | #7618, a separate effort |
+
+## Built today
+
+**On the Mac**
+
+- One test says whether a folder is finished, for every caller (`crates/purlis-core/src/finished.rs`).
+- `purlis worktree prune` removes a workspace's finished folders (`prune.rs`, a front end over
+  `sweep.rs`). An ended task's folder goes when its chat closes, its task merges or its project
+  opens (`dispatchplace.rs`, `tidy`).
+- A removal is written down first, moved to the trash, and deleted by a child process that checks
+  each entry (`sweep/intent.rs`, `sweep/trash.rs`, `sweep/deleter.rs`). A folder that changed since
+  it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
+- Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
+  `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+- Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
+  processors, not disk.
+- An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).
+- The caches of a project that is gone are removed (`leftovers.rs`, `sweep_homes`).
+- **Nothing clears build outputs.** `sweep::clear` is designed in #8206 and not built.
+
+**On a runner**
+
+- A send of code that names more bytes than are free is refused `no_room`, with both numbers
+  (`crates/host/src/code.rs`, `Room`). It makes no room, and does not say what holds the disk.
+- An older runner is removed with its home once no chat is on it, its work is fetched and its home
+  holds no conversation (`app/src-tauri/src/poolfollow.rs`, `pools::drain`). One found stopped whose
+  home holds a conversation waits for the person.
+- Devices shows what each pool's runner homes hold (`dockerpool::homes_held`).
+- **Nothing removes an ended chat's folder or its build outputs**, and no code removes an image.
+
+That explains the pool server: its 329 GB was left by chats no longer running, on a machine where
+nothing looks for it.
+
+## Decisions
+
+### Who cleans, and by which rules
+
+- **D-DISK-1. The host of a disk cleans that disk.** The app cleans the Mac. A runner's session host
+  cleans its own home, also while no desktop is linked. The desktop cleans what only the Docker
+  engine can see: containers, volumes and images. A runner that is stopped, or too old to clean
+  itself, is cleaned by a short-lived container the desktop runs over its home, as its sign-ins are
+  carried today. *Confirmed by the person on 2026-12-27.*
+- **D-DISK-2. One set of rules, in `purlis-core`'s `sweep`.** The app and the runner's host call the
+  same functions with the same limits, so a runner gets no cleaner of its own. *Confirmed by the
+  person on 2026-12-27.*
+
+### Build outputs
+
+- **D-DISK-3. Each branch folder keeps its own `target/`. purlis does not share one.** Cargo locks a
+  build folder while it builds, so chats sharing one would wait for each other. Chats would also
+  overwrite each other's results, and one chat could change a program another chat runs. ADR 0086
+  already turned down a shared target. The cost of clearing comes down through sccache instead,
+  which Cargo's own guide points to for sharing builds. Look at this again when Cargo ships its
+  planned [cache across workspaces](https://rust-lang.github.io/rust-project-goals/2026/cargo-cross-workspace-cache.html).
+  *Confirmed by the person on 2026-12-27.*
+- **D-DISK-4. When a chat ends, its build outputs can go.** A chat has ended when it is closed, or
+  its task has ended. Once they have been unused for an hour, its folder's build outputs are cleared
+  whatever the free space, merged or not. The folder and its branch stay. At the floor (D-DISK-7)
+  they do not wait the hour. Opening the chat again costs one full build. This goes further than the
+  Repos view's D3.3, which clears an unmerged folder only when the disk is low. *Confirmed by the
+  person on 2026-12-27.*
+- **D-DISK-5. Clearing build outputs needs no first yes.** The Repos view asks for one yes before
+  purlis removes folders by itself, and D17.5 put clearing behind the same yes. Clearing loses no
+  work, and a runner has no list to say yes on. The yes stays for removing folders. Until #10749
+  builds this, the Mac clears before that yes only below the floor, as D17.5 allows. *Confirmed by
+  the person on 2026-12-27.*
+- **D-DISK-6. When the disk is low, the longest unused go first.** The order is: folders whose
+  commits reached their base, then ended chats, then open chats idle for an hour; within each, the
+  longest unused, then the largest. Clearing stops once free space is one step past the threshold.
+  *Confirmed by the person on 2026-12-27.*
+
+### Limits
+
+- **D-DISK-7. The limits scale down on a small disk.** Today's numbers suit a big disk and would
+  keep a 40 GB one low for ever. Disks of 200 GB and more are unchanged. This also settles #8347.
+  *Confirmed by the person on 2026-12-27.*
+
+  | Limit | Today | Planned | On 1 TB | On 100 GB | On 20 GB |
+  | --- | --- | --- | --- | --- | --- |
+  | Low | 50 GB or 10%, the larger | 50 GB or 25%, the smaller, and never under 10% | 100 GB | 25 GB | 5 GB |
+  | Floor | 15 GB | 15 GB or 10%, the smaller | 15 GB | 10 GB | 2 GB |
+  | Step | 5 GB | 5 GB or 5%, the smaller | 5 GB | 5 GB | 1 GB |
+
+- **D-DISK-8. Short of room, purlis makes room first and only then says no.** Before a send of code
+  or a start, the runner's host reads its free space. If the disk is below the floor, or the send
+  needs more than is free, it clears build outputs by D-DISK-6 and reads again. If it is still
+  short, it refuses, naming the free space and the three largest holders. On the Mac a task waits
+  for disk instead (#8208). *Confirmed by the person on 2026-12-27.*
+
+### Runners and pools
+
+- **D-DISK-9. An ended chat's folder leaves the runner once its work is on the desktop.** The
+  desktop names the folder and the commit it has fetched. The runner's host removes the folder only
+  if no chat is in it, its branch is at that commit, and it holds no uncommitted change, stash or
+  ignored file a build did not write. In any doubt it stays, without its build outputs. *Confirmed
+  by the person on 2026-12-27.*
+- **D-DISK-10. purlis carries an older runner's conversations itself.** Today a stopped older runner
+  that holds a conversation waits for **Bring back conversations**, so it can stay for days. purlis
+  would do that copy as the runner drains, as it already does for sign-ins. The person is asked only
+  about what could not be carried. This changes the ruling of 2026-11-02 (#4633). *Confirmed by the
+  person on 2026-12-27.*
+- **D-DISK-11. purlis removes only images it pulled, one at a time, by digest.** It does so once no
+  pool, kept runner or container uses one, and never by force. It never runs `docker system prune`
+  or `docker builder prune`: the machine may be shared, and pools pull images rather than build
+  them, so any build cache there is somebody else's. #10742 asked for the build cache to go too;
+  this narrows it. *Confirmed by the person on 2026-12-27.*
+
+### Caches
+
+- **D-DISK-12. Caches are kept, and bounded.** They are what makes a cleared folder cheap to build
+  again, so they go last. The compile cache gets a stated size limit. When the disk is still low
+  after build outputs are cleared, the cache home of a project goes if no chat of it started for 30
+  days and none is open. *Confirmed by the person on 2026-12-27.*
+
+### What the person sees
+
+- **D-DISK-13. Low disk is said before anything fails, and says what holds the space.** The title
+  bar's workspace chip says it for the Mac, and the pool's row and Pool page say it for a pool. Both
+  name the disk, its free space and its largest holders by kind: branch folders, build outputs,
+  caches, older runners, images. *Confirmed by the person on 2026-12-27.*
+- **D-DISK-14. purlis reports a full disk; the chat does not have to.** A chat on a full disk may be
+  unable to start any command (#9010). At the floor, the host that runs a task tells its asking chat
+  once, and the person sees the Notice. *Confirmed by the person on 2026-12-27.*
+
+No new ADR is needed. Every choice here can be undone by a later release, because it clears only
+what can be made again or is already somewhere else. The tickets for D-DISK-5, 7 and 9 each amend
+the ADR they change (0110, 0086 and 0078) in the pull request that builds them. D-DISK-10 changes a
+ruling of the person's, so ADR 0089 already has its
+[amendment](adr/0089/2026-12-27-purlis-carries-an-older-runners-conversations-itself.md).
+
+## Safety rules
+
+A change that breaks one of these is wrong, whatever it frees.
+
+1. **Work is never deleted to make room.** Pressure clears rebuildable bytes only.
+2. **What cannot be read is kept.** An unreadable status, record, claim or home keeps its folder or
+   runner, and says why.
+3. **A build in progress is never touched.** An hour without a turn does not prove a folder is idle:
+   a build can outlast it in the background. An output is in use while a chat's build slot is held
+   there, or while Cargo's own lock in it is taken.
+4. **Nothing is deleted through a link, or outside the folder**, and nothing another folder links
+   into.
+5. **A folder leaves a runner only at the commit the desktop says it has fetched.** The runner
+   checks that itself, on its own disk, at that moment.
+6. **An older runner is removed only when nothing on it is owed**: no chat, no commit to fetch, no
+   conversation left to carry.
+7. **On an engine, purlis removes only what this desktop made or pulled**, by id or digest.
+8. **Each clearing is written down** with what went, why and how much, and said where the person
+   looks.
+
+## The order of work
+
+"Decisions" names the decisions a ticket builds, all confirmed on 2026-12-27. The others follow
+rules already ruled on.
+
+| # | Ticket | Blocked by | Decisions |
+| --- | --- | --- | --- |
+| 1 | The title bar says when the disk is low, before anything fails (#10747) | nothing | |
+| 2 | `sweep::clear` clears a folder's build outputs safely (#8206) | nothing | |
+| 3 | The disk limits scale down on a small disk (#8347) | nothing | D-DISK-7 |
+| 4 | A runner clears an ended chat's build outputs by itself (#10748) | #8206, #8347 | D-DISK-1, 2, 4, 5, 6 |
+| 5 | The Mac clears build outputs at the floor, and after the yes when the disk is low (#8207) | #8206 | |
+| 6 | An older runner is kept until its chats' conversations are carried over (#10737) | nothing | |
+| 7 | An older runner's conversations are carried by purlis (#10753) | #10737 | D-DISK-10 |
+| 8 | A pool's engine keeps only the runner images in use (#10755) | nothing | D-DISK-11 |
+| 9 | A runner that cannot clean itself has its build outputs cleared for it (#10754) | #10748 | D-DISK-1 |
+| 10 | A runner makes room before a send of code or a start (#10752) | #10748 | D-DISK-8 |
+| 11 | An ended chat's folder leaves the runner once its work is fetched (#10328) | #10748 | D-DISK-9 |
+| 12 | An ended chat's build outputs are cleared on the Mac, with no first yes (#10749) | #8207, #10748 | D-DISK-4, 5 |
+| 13 | A full disk is told to the asking chat by purlis (#9010) | nothing | D-DISK-14 |
+| 14 | Caches have a size limit, and an idle project's go (#10751) | #8207 | D-DISK-12 |
+| 15 | Devices: Disk held says not read, or size not known (#3856) | nothing | |
+| 16 | The Pool page lists older runners and removes one by hand (#10184) | nothing | |
+| 17 | A pool's disk shows in the window, with a Notice (#10756) | #10752, #3856 | D-DISK-13, 14 |
+| 18 | Clear build outputs, when the person asks (#10750) | #8207, #8164 | |
+| 19 | A new task waits for disk below the floor (#8208) | #8200 | |
+| 20 | Free space and the notices in the Repos view (#8217) | #8208, #8189, #8206, #10747 | |
+
+Removing finished folders by themselves on the Mac stays with the Repos view's phase 3 (#8190),
+which starts once #8171 is done.
+
+**Tickets 2 to 5 give the most back.** #8206 and #8207 no longer wait for the Repos view's third
+phase: below the floor no yes is needed, and every part they need for that has landed. What does
+need the yes switches on when #8194 lands.
+
+**Read, and left as they are:** #9647 (how long a fresh runner's check may take) still waits for the
+person's ruling, though smaller homes make the check faster. #10509 and #1391 do not change what
+holds the disk; a hibernated chat counts as open and idle. #9403 (a prune that never answers on 465
+folders) stays a bug of its own. #7618 is about whole workspaces; its lighter step, dropping build
+caches of idle workspaces, is covered by D-DISK-4 and D-DISK-12.

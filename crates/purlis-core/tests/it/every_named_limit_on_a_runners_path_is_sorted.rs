@@ -1054,6 +1054,12 @@ const SORTED: &[(&str, &str, Group, &str)] = &[
         "how purlis waits or looks",
     ),
     (
+        "crates/purlis-core/src/profilestore/sign_in/usable.rs",
+        "LONGEST",
+        Security,
+        "bounds what signed or untrusted input can claim",
+    ),
+    (
         "crates/purlis-core/src/runnerlink.rs",
         "MOST_LINE",
         Fixed,

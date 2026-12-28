@@ -13,16 +13,6 @@ use purlis_core::hookwire::{Output, TurnOutput};
 
 use super::*;
 
-/// A steward chat and the one task it dispatched, on a pretend host.
-fn a_steward_and_its_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
-    let plane = a_plane_with_personas();
-    let host = Pretend::default();
-    let (planes, id, steward) = a_steward_chat(&host, &plane);
-    let held = planes.held(&id).expect("held");
-    let task = a_task_of(&held, &id, steward, "check prod");
-    (plane, host, planes, id, held, steward, task)
-}
-
 /// Chat `chat`'s harness says a prompt began a turn, and the app hears it.
 fn a_turn_begins(held: &Held, chat: u32) {
     the_board_hears(held, chat, Event::UserPromptSubmit);
@@ -801,7 +791,7 @@ pub(super) fn closes_counting_reads(
 
 /// A steward chat and its task, which has reported (purlis made its report from its last
 /// message) and stays open: a finished task its asking chat may close.
-fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
+pub(super) fn a_finished_open_task() -> (Plane, Pretend, Planes, PlaneId, Arc<Held>, u32, u32) {
     let (plane, host, planes, id, held, steward, task) = a_steward_and_its_task();
     a_turn_begins(&held, task);
     its_turn_ends_saying(&held, task, "Looked.");

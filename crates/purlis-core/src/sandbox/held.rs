@@ -78,7 +78,8 @@ fn later_code_files() -> Vec<&'static str> {
     super::PLANTED
         .iter()
         .map(|planted| planted.path)
-        .filter(|path| !path.contains("**"))
+        // Nor a pattern, which names no one file.
+        .filter(|path| !path.contains('*'))
         .collect()
 }
 

@@ -99,6 +99,7 @@ fn snapshot(revision: u64) -> Snapshot {
         marks: Marks::default(),
         projects: Vec::new(),
         home_name: None,
+        approves: None,
     }
 }
 

@@ -37,6 +37,7 @@ fn remembered(config: &Path, plane: &Path, other: &Path) {
         store.windows = vec![machine::Window {
             planes: vec![other.to_path_buf(), plane.to_path_buf()],
             active: 1,
+            rest: Default::default(),
         }];
     })
     .unwrap();
@@ -75,7 +76,8 @@ fn a_located_project_keeps_its_place_pins_and_tab_but_is_asked_about_again() {
         back.windows,
         [machine::Window {
             planes: vec![other.clone(), moved.clone()],
-            active: 1
+            active: 1,
+            rest: Default::default(),
         }],
         "its tab is put back where it was"
     );
@@ -164,7 +166,8 @@ fn locating_a_project_charter_already_remembers_folds_the_gone_one_into_it() {
         back.windows,
         [machine::Window {
             planes: vec![other.clone()],
-            active: 0
+            active: 0,
+            rest: Default::default(),
         }],
         "one project is one tab"
     );
