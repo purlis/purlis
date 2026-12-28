@@ -567,7 +567,7 @@ fn no_rule_for_a_spelling_past_ascii_shuts_a_chats_own_folders() {
         let mut open = vec![
             own.clone(),
             own.join("00000000000000000001.json"),
-            PathBuf::from("/Users/someone/work/purlis/purlis/tools/seatbelt-case.sh"),
+            PathBuf::from("/Users/someone/work/purlis/checkout/tools/seatbelt-case.sh"),
             PathBuf::from("/Users/someone/work/workspaces/notes.md"),
             PathBuf::from("/Users/someone/work/config/settings.json"),
         ];
