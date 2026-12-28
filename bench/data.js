@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798437691608,
+  "lastUpdate": 1798441244607,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90048,6 +90048,48 @@ window.BENCHMARK_DATA = {
             "value": 100.5486525,
             "unit": "ms",
             "extra": "median of 5 runs: 100.201, 100.324, 100.549, 101.606, 102.019 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "2e7b08da7206247d404db39db079711bd976c3c0",
+          "message": "B-06b: a chat above may wake a waiting task, and a tell past a task limit waits for room (#10646) (#10829)\n\n* B-06b: tests for who may wake a waiting task and the task limits (#10646)\n\nThe tests alone, with the names they call declared and doing nothing.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVF0NWQ7VCY20V7XPVHNXAK\nPurlis-Persona: steward\n\n* B-06b: the wake tests build a place with main's new field\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVF0NWQ7VCY20V7XPVHNXAK\nPurlis-Persona: steward\n\n* B-06b: chats above may wake a waiting task, and woken tasks count against the limits (#10646)\n\nA tell is taken from the asking chat or an open chat above it. A woken task\ncounts until it sleeps again; a tell past a limit is queued, goes out in order\nonce there is room, and its sender is told both times.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVF0NWQ7VCY20V7XPVHNXAK\nPurlis-Persona: steward\n\n* B-06b: queued tells are recounted at the wake, sent when a hibernation gives way, and closed with their task (#10646)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVF0NWQ7VCY20V7XPVHNXAK\nPurlis-Persona: steward\n\n* B-06b: wrap a doc line under 100 columns (#10646)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVF0NWQ7VCY20V7XPVHNXAK\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T06:04:13Z",
+          "tree_id": "7428b580d3cc9dd14b6a0327ade118230895bc62",
+          "url": "https://github.com/purlis/purlis/commit/2e7b08da7206247d404db39db079711bd976c3c0"
+        },
+        "date": 1798441224103,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5704480000000001,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.557, 0.569, 0.570, 0.572, 0.574 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.2610925,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.189, 16.237, 16.261, 16.311, 16.320 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 102.393708,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.857, 100.994, 102.394, 102.509, 103.621 ms"
           }
         ]
       }
