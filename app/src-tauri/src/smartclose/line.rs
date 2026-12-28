@@ -101,6 +101,9 @@ pub struct Followed {
     moved: Option<Instant>,
     /// Whether purlis put text in the prompt for the person to send, with no line sent since.
     put_there: bool,
+    /// Whether a turn ended with a line sent since the last one still to be taken
+    /// ([`Self::own_turn_ended`]).
+    said_not_taken: bool,
 }
 
 impl Followed {
@@ -156,9 +159,13 @@ impl Followed {
     /// The person's lines `bytes` holds are typed as the chat wakes: the turn that begins next may
     /// be its wake line's.
     pub fn handed(&mut self, bytes: &[u8]) {
+        let sent = self.sent;
         if self.follow_while(ChatIs::InATurn, bytes).is_some() {
             self.may_take_no_line = true;
-            self.lost = Some(Unsure::HandedAsItWoke);
+            // An Enter on an empty line sent nothing, and leaves the prompt as it was known.
+            if self.sent > sent {
+                self.lost = Some(Unsure::HandedAsItWoke);
+            }
         }
     }
 
@@ -195,6 +202,14 @@ impl Followed {
         } else {
             self.sent = self.sent.saturating_sub(1);
         }
+    }
+
+    /// A turn of the chat's own ended. Answers [`Unsure::NotTakenYet`] the first time one ends
+    /// with a line still to be taken and nothing else the matter: its turn was not heard to begin.
+    pub fn own_turn_ended(&mut self) -> Option<Unsure> {
+        let not_taken = self.sent > 0 && self.lost.is_none();
+        let first = not_taken && !std::mem::replace(&mut self.said_not_taken, not_taken);
+        first.then_some(Unsure::NotTakenYet)
     }
 
     /// [`Self::follow_while`], in a chat at rest.
@@ -252,6 +267,7 @@ impl Followed {
                             ChatIs::InATurn | ChatIs::ShowingAPrompt => Some(Unsure::SentInATurn),
                         };
                         self.put_there = false;
+                        self.said_not_taken = false;
                         self.sent = self.sent.saturating_add(1);
                         self.may_take_no_line |= chat_is == ChatIs::AtRestWithWorkOut;
                     }

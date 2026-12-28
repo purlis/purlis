@@ -339,19 +339,124 @@ const WORDS_NOT_SENT: &str = "this chat has words not sent on your computer, so 
                               Open the chat there and press Enter to send them or Backspace to \
                               delete them, then send it again";
 
+/// What a phone is told of a chat whose prompt is not known to be empty, for `cause`.
+fn told_of(cause: Unsure) -> &'static str {
+    match cause {
+        Unsure::NotFromItsStart => {
+            "Nothing was sent: the prompt may not be empty, as purlis was restarted. After a \
+             minute at rest, send it a message on your computer, then yours again."
+        }
+        Unsure::SentInATurn => {
+            "Nothing was sent: the prompt may not be empty, as a message was sent while it was not \
+             at rest. After a minute at rest, send it a message on your computer, then yours again."
+        }
+        Unsure::SentWithWorkOut => {
+            "Nothing was sent: the prompt may not be empty, as a message was sent during \
+             background work. A minute after that work ends, send it a message on your computer, \
+             then yours again."
+        }
+        Unsure::SentBeforeAnotherWasTaken => {
+            "Nothing was sent: the prompt may not be empty, as a message was sent before the last \
+             one began. After a minute at rest, send it a message on your computer, then yours \
+             again."
+        }
+        Unsure::NotTakenYet => {
+            "Nothing was sent: the prompt may not be empty, as purlis did not hear the last \
+             message's turn. After a minute at rest, send it a message on your computer, then \
+             yours again."
+        }
+        Unsure::BeganNoTurn => {
+            "Nothing was sent: the prompt may not be empty, as no turn was heard for a message \
+             sent there. After a minute at rest, send it a message on your computer, then yours \
+             again."
+        }
+        Unsure::NotFollowed => {
+            "Nothing was sent: the prompt may not be empty, as a key or paste there could not be \
+             followed. Finish what is open there, send it a message on your computer, then yours \
+             again."
+        }
+        Unsure::StoppedWithWords => {
+            "Nothing was sent: the prompt may not be empty, as words may be left from when it was \
+             stopped. Finish what is open there, send it a message on your computer, then yours \
+             again."
+        }
+        Unsure::AnsweredWithWords => {
+            "Nothing was sent: the prompt may not be empty, as words were typed into a question it \
+             asked. Finish what is open there, send it a message on your computer, then yours \
+             again."
+        }
+        Unsure::NotDelivered => {
+            "Nothing was sent: the prompt may not be empty, as what was typed did not reach the \
+             chat. Finish what is open there, send it a message on your computer, then yours again."
+        }
+        Unsure::HandedAsItWoke => {
+            "Nothing was sent: the prompt may not be empty, as the chat woke with a message typed \
+             in it. After a minute at rest, send it a message on your computer, then yours again."
+        }
+    }
+}
+
 /// A phone is told `why` its message is refused: the chat's prompt is not known to be empty, for
-/// `cause`, with what to do, all of it within what the session host keeps of a refusal.
+/// `cause`, with what to do.
 #[track_caller]
 fn is_not_known_to_be_empty(why: &str, cause: Unsure) {
-    assert_eq!(
-        why,
-        format!(
-            "Nothing was sent: the prompt may not be empty, as {}. Send it a message on your \
-             computer, then yours again. If still refused, repeat after a minute at rest.",
-            cause.said()
-        )
-    );
-    assert!(why.chars().count() <= 200, "the host cuts it: {why}");
+    assert_eq!(why, told_of(cause));
+}
+
+#[test]
+fn a_phone_is_told_each_cause_and_what_to_do_within_what_the_host_keeps_of_a_refusal() {
+    for cause in Unsure::ALL {
+        let why = crate::dispatched::not_known(cause);
+        assert_eq!(why, told_of(cause), "{cause:?}");
+        assert!(why.chars().count() <= 200, "the host cuts it: {why}");
+    }
+}
+
+/// Another run than chat `chat`'s own reports `event` with the chat's number: `pid` and
+/// `conversation` are what it names.
+fn another_run_reports(
+    held: &Held,
+    chat: u32,
+    event: Event,
+    pid: u32,
+    conversation: purlis_core::hookwire::Conversation,
+) {
+    let report = purlis_core::hookwire::Report {
+        chat,
+        event,
+        conversation,
+        pid: Some(pid),
+        agent: None,
+        detail: purlis_core::state::Detail::default(),
+    };
+    crate::dispatched::heard(held, &report);
+}
+
+#[test]
+fn a_turn_counts_for_the_prompt_only_where_the_chat_s_own_run_began_it() {
+    use purlis_core::hookwire::Conversation;
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    reports_event(&held, chat, Event::Stop);
+    held.operator_input(chat, b"go on\r").expect("typed");
+
+    // Another process, and another conversation in the chat's own.
+    let own = 4000 + chat;
+    for (pid, named) in [
+        (own + 1, Conversation::Unknown),
+        (own, Conversation::Named("another".to_owned())),
+    ] {
+        another_run_reports(&held, chat, Event::UserPromptSubmit, pid, named.clone());
+        another_run_reports(&held, chat, Event::Stop, pid, named);
+        assert_eq!(held.closing().left_in_prompt(chat), InPrompt::NotKnown);
+        is_not_known_to_be_empty(&refused_at_once(&held, chat), Unsure::NotTakenYet);
+    }
+
+    reports_event(&held, chat, Event::UserPromptSubmit);
+    assert_eq!(held.closing().left_in_prompt(chat), InPrompt::Nothing);
 }
 
 /// A line the person sends that may be a command of the harness's own, and begin no turn.

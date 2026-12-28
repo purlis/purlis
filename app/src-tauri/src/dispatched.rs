@@ -4483,7 +4483,8 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
                 .to_owned(),
         );
     }
-    let why = match held.closing().left_in_prompt(chat) {
+    let (left, cause) = held.closing().left_in_prompt_and_why(chat);
+    let why = match left {
         InPrompt::Nothing => return None,
         InPrompt::Words => {
             "this chat has words not sent on your computer, so nothing was sent. Open the chat \
@@ -4500,7 +4501,7 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
              nothing was sent. Open the chat there and send it a message, then send yours again"
         }
         // Only a line sent there, and its turn, make it known again.
-        InPrompt::NotKnown => return Some(not_known(held.closing().why_not_known(chat))),
+        InPrompt::NotKnown => return Some(not_known(cause)),
     };
     Some(why.to_owned())
 }
@@ -4508,11 +4509,11 @@ fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
 /// What a phone is told of a chat whose prompt is not known to be empty: why, and what makes it
 /// known. **Within the 200 characters the session host keeps of a refusal**, so what to do is
 /// never what is cut.
-fn not_known(cause: crate::smartclose::Unsure) -> String {
+pub(crate) fn not_known(cause: crate::smartclose::Unsure) -> String {
     format!(
-        "Nothing was sent: the prompt may not be empty, as {}. Send it a message on your \
-         computer, then yours again. If still refused, repeat after a minute at rest.",
-        cause.said()
+        "Nothing was sent: the prompt may not be empty, as {}. {}.",
+        cause.said(),
+        cause.cleared_by()
     )
 }
 
@@ -4811,8 +4812,13 @@ fn heard_now(held: &Held, report: &Report) {
         report.chat,
         report.event == Event::Stop && report.agent.is_none(),
     );
-    // A helper's turn takes no line the person sent the chat.
-    if report.agent.is_none() {
+    // **A turn counts for the prompt only where the chat's own run began it**: a helper's takes no
+    // line the person sent the chat, and nor does one the board does not follow.
+    let speaker = purlis_core::hookwire::Speaker {
+        pid: report.pid,
+        conversation: report.conversation.clone(),
+    };
+    if report.agent.is_none() && held.hooks().board().spoken_by(report.chat, &speaker) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),

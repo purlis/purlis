@@ -323,6 +323,15 @@ impl Default for Closing {
     }
 }
 
+/// Logs that what chat `session`'s prompt holds is not known, for `cause`: its name, and nothing of
+/// what was typed.
+fn no_longer_known_for(session: u32, cause: Unsure) {
+    tracing::info!(
+        "purlis: what chat {session}'s prompt holds is no longer known: {}",
+        cause.said()
+    );
+}
+
 /// Chat `session`'s line in `lines`: one followed from now where none was from its start.
 fn line_of(lines: &mut HashMap<u32, line::Followed>, session: u32) -> &mut line::Followed {
     lines
@@ -428,27 +437,28 @@ impl Closing {
 
     /// A turn of chat `session`'s own ended at `at`: a line sent during it may begin the next.
     pub fn own_turn_ended(&self, session: u32, at: Instant) {
-        if let Some(line) = self.lines().get_mut(&session) {
+        let not_taken = self.lines().get_mut(&session).and_then(|line| {
             line.moved(at);
+            line.own_turn_ended()
+        });
+        if let Some(cause) = not_taken {
+            no_longer_known_for(session, cause);
         }
     }
 
     /// Makes `change` to chat `session`'s line, answering what it answers. **Logged once where what
-    /// its prompt holds stops being known**, by the cause's name alone ([`Unsure`]), and after the
-    /// lines are let go of.
+    /// its prompt holds stops being known, or another cause takes the place of the one before**,
+    /// by the cause's name alone ([`Unsure`]), and after the lines are let go of.
     fn change<T>(&self, session: u32, change: impl FnOnce(&mut line::Followed) -> T) -> T {
         let (answer, lost) = {
             let mut lines = self.lines();
             let line = line_of(&mut lines, session);
-            let was_known = line.lost().is_none();
+            let before = line.lost();
             let answer = change(line);
-            (answer, line.lost().filter(|_| was_known))
+            (answer, line.lost().filter(|now| before != Some(*now)))
         };
         if let Some(cause) = lost {
-            tracing::info!(
-                "purlis: what chat {session}'s prompt holds is no longer known: {}",
-                cause.said()
-            );
+            no_longer_known_for(session, cause);
         }
         answer
     }
@@ -613,12 +623,14 @@ impl Closing {
             .map_or(InPrompt::NotSeen, line::Followed::left)
     }
 
-    /// Why what chat `session`'s prompt holds is not known, where [`Self::left_in_prompt`] says it
-    /// is not.
-    pub fn why_not_known(&self, session: u32) -> Unsure {
+    /// [`Self::left_in_prompt`], and why it is not known where it is not: one read, so the cause is
+    /// of the answer it stands beside.
+    pub fn left_in_prompt_and_why(&self, session: u32) -> (InPrompt, Unsure) {
         self.lines()
             .get(&session)
-            .map_or(Unsure::NotFromItsStart, line::Followed::unsure)
+            .map_or((InPrompt::NotSeen, Unsure::NotFromItsStart), |line| {
+                (line.left(), line.unsure())
+            })
     }
 
     /// Takes the person's `/purlis-smart-close` in chat `session`, answering whether they submitted
@@ -1454,8 +1466,10 @@ mod tests {
                 // Another cause after it is no change from known.
                 closing.no_longer_known(7);
             });
-            assert_eq!(closing.why_not_known(7), cause);
-            assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown, "{cause:?}");
+            assert_eq!(
+                closing.left_in_prompt_and_why(7),
+                (InPrompt::NotKnown, cause)
+            );
             assert_eq!(log.matches("no longer known").count(), 1, "{log}");
             assert!(log.contains("chat 7's prompt"), "{log}");
             assert!(log.contains(cause.said()), "{cause:?}: {log}");
@@ -1464,16 +1478,75 @@ mod tests {
     }
 
     #[test]
-    fn a_line_that_only_waits_for_its_turn_is_not_logged() {
+    fn a_line_waiting_for_its_turn_is_logged_once_a_turn_ends_with_it_still_waiting() {
         let closing = followed_from_its_start();
         let now = Instant::now();
         let log = logged(|| {
             closing.person_typed(7, b"go on\r", now, || ChatIs::AtRest);
         });
-        assert_eq!(closing.why_not_known(7), Unsure::NotTakenYet);
+        assert_eq!(
+            closing.left_in_prompt_and_why(7),
+            (InPrompt::NotKnown, Unsure::NotTakenYet)
+        );
         assert_eq!(log, "");
+        // Its turn's beginning was not heard, and ends of turns are.
+        let log = logged(|| {
+            closing.own_turn_ended(7, now);
+            closing.own_turn_ended(7, now);
+        });
+        assert_eq!(log.matches("no longer known").count(), 1, "{log}");
+        assert!(log.contains(Unsure::NotTakenYet.said()), "{log}");
+        // The end of a turn does not make it known. Its own beginning does.
+        assert_eq!(closing.left_in_prompt(7), InPrompt::NotKnown);
         closing.own_turn_began(7, now);
         assert_eq!(closing.left_in_prompt(7), InPrompt::Nothing);
+        assert_eq!(logged(|| closing.own_turn_ended(7, now)), "");
+    }
+
+    #[test]
+    fn a_cause_that_takes_another_s_place_is_logged_too() {
+        let now = Instant::now();
+        // Followed from now, as a reattached chat is: not known from the first.
+        let closing = Closing::default();
+        let log = logged(|| {
+            closing.person_typed(7, b"x", now, || ChatIs::AtRest);
+            closing.person_typed(7, b"\r", now, || ChatIs::InATurn);
+            closing.person_typed(7, b"two\r", now, || ChatIs::AtRestWithWorkOut);
+        });
+        let causes: Vec<_> = log
+            .lines()
+            .filter_map(|line| line.split_once("no longer known: "))
+            .map(|(_, cause)| cause)
+            .collect();
+        assert_eq!(
+            causes,
+            [Unsure::SentInATurn.said(), Unsure::SentWithWorkOut.said()]
+        );
+    }
+
+    #[test]
+    fn a_line_let_go_of_with_no_turn_heard_for_it_is_said_to_have_begun_none() {
+        let closing = followed_from_its_start();
+        let mut at = Instant::now();
+        closing.person_typed(7, b"/a-command\r", at, || ChatIs::AtRest);
+        at += closing.lines_lapse_after();
+        // An Enter on an empty line sends nothing, and lets go of the line before it.
+        let log = logged(|| {
+            closing.person_typed(7, b"\r", at, || ChatIs::AtRest);
+        });
+        assert_eq!(
+            closing.left_in_prompt_and_why(7),
+            (InPrompt::NotKnown, Unsure::BeganNoTurn)
+        );
+        assert!(log.contains(Unsure::BeganNoTurn.said()), "{log}");
+    }
+
+    #[test]
+    fn an_enter_alone_handed_to_a_woken_chat_leaves_its_prompt_known() {
+        let closing = followed_from_its_start();
+        let log = logged(|| closing.handed_what_was_typed(7, b"\r", Instant::now()));
+        assert_eq!(closing.left_in_prompt(7), InPrompt::Nothing);
+        assert_eq!(log, "");
     }
 
     #[test]
