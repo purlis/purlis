@@ -92,7 +92,7 @@ impl Home {
     /// A chat the home already holds, by its number and its id, is never made more attended by a
     /// telling: what the home heard while no window was there stands, also where a window puts
     /// the chat back only after it told every chat it had.
-    pub fn keep(&self, telling: Telling) -> HomeHolds {
+    pub fn keep(&self, _link: u64, telling: Telling) -> HomeHolds {
         if telling.accepted {
             crate::secrets::seal::read_the_key_again();
         }
@@ -139,6 +139,12 @@ impl Home {
         }
         lower
     }
+
+    /// `link` holds the project now.
+    pub fn held_by(&self, _link: u64) {}
+
+    /// `link` holds the project no more.
+    pub fn let_go_by(&self, _link: u64) {}
 
     /// The board said `chat` moved, at `now` in seconds since 1970.
     pub fn moved(&self, chat: u32, now: i64) {
@@ -406,11 +412,19 @@ impl purlis_host::Decider for Home {
         }
     }
 
-    fn told(&self, facts: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn held_by(&self, link: u64) {
+        Home::held_by(self, link);
+    }
+
+    fn let_go_by(&self, link: u64) {
+        Home::let_go_by(self, link);
+    }
+
+    fn told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         // A fixed message: serde's own text can quote what the window sent.
         let telling = serde_json::from_value(facts)
             .map_err(|_| "what the window told of its chats could not be read".to_owned())?;
-        serde_json::to_value(self.keep(telling)).map_err(|why| why.to_string())
+        serde_json::to_value(self.keep(link, telling)).map_err(|why| why.to_string())
     }
 
     fn heard(&self, _number: u32, line: &serde_json::Value) {

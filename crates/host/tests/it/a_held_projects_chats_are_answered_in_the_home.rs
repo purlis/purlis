@@ -58,12 +58,22 @@ impl Channel for AskingChannel {
     fn ended(&self, _: u32, _: u32) {}
     fn forget(&self, _: u32) {}
     fn replied(&self, _: u64, _: Value) {}
+    fn window_holds(&self, link: u64) {
+        if let Some(decider) = &*self.0.lock().unwrap() {
+            decider.held_by(link);
+        }
+    }
+    fn link_let_go(&self, link: u64) {
+        if let Some(decider) = &*self.0.lock().unwrap() {
+            decider.let_go_by(link);
+        }
+    }
     fn decides_with(&self, decider: Arc<dyn Decider>) {
         *self.0.lock().unwrap() = Some(decider);
     }
-    fn home_told(&self, facts: Value) -> Result<Value, String> {
+    fn home_told(&self, link: u64, facts: Value) -> Result<Value, String> {
         match &*self.0.lock().unwrap() {
-            Some(decider) => decider.told(facts),
+            Some(decider) => decider.told(link, facts),
             None => Ok(Value::Null),
         }
     }
@@ -71,6 +81,39 @@ impl Channel for AskingChannel {
 
 /// A decider that says back what it was told, and for which project.
 struct SaysBack(String);
+
+/// Each link a [`KeepsLinks`] was told of, in order.
+type Links = Arc<Mutex<Vec<(&'static str, u64)>>>;
+
+/// A decider that keeps which links held the project, told it and let it go.
+struct KeepsLinks(Links);
+
+impl Decide for KeepsLinks {
+    fn open(&self, _: &str, _: &Path) -> Option<Arc<dyn Decider>> {
+        Some(Arc::new(KeepsLinks(Arc::clone(&self.0))))
+    }
+}
+
+impl Decider for KeepsLinks {
+    fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
+        Decided::NotMine
+    }
+    fn told(&self, link: u64, _: Value) -> Result<Value, String> {
+        self.0.lock().unwrap().push(("told", link));
+        Ok(Value::Null)
+    }
+    fn held_by(&self, link: u64) {
+        self.0.lock().unwrap().push(("held", link));
+    }
+    fn let_go_by(&self, link: u64) {
+        self.0.lock().unwrap().push(("let go", link));
+    }
+    fn heard(&self, _: u32, _: &Value) {}
+    fn moved(&self, _: u32) {}
+    fn ended(&self, _: u32) {}
+    fn closed(&self, _: u32) {}
+    fn no_window(&self) {}
+}
 
 impl Decide for SaysBack {
     fn open(&self, project: &str, _: &Path) -> Option<Arc<dyn Decider>> {
@@ -82,7 +125,9 @@ impl Decider for SaysBack {
     fn decide(&self, _: &Value, _: &dyn Asking) -> Decided {
         Decided::NotMine
     }
-    fn told(&self, facts: Value) -> Result<Value, String> {
+    fn held_by(&self, _: u64) {}
+    fn let_go_by(&self, _: u64) {}
+    fn told(&self, _: u64, facts: Value) -> Result<Value, String> {
         if facts == json!("nonsense") {
             return Err("those are no facts of a chat".to_owned());
         }
@@ -158,5 +203,41 @@ async fn a_host_given_no_decider_keeps_nothing_it_is_told() {
     assert_eq!(
         tells(&window, json!({"chats": []})).await.unwrap(),
         Answer::HomeHolds(Value::Null)
+    );
+}
+
+#[tokio::test]
+async fn the_decider_is_told_which_link_holds_the_project_tells_it_and_lets_it_go() {
+    let project = tempfile::tempdir().unwrap();
+    let links = Links::default();
+    let hosting = Hosting::hearing_with(NothingRuns, StandIns::default(), Hears)
+        .deciding_with(KeepsLinks(Arc::clone(&links)));
+    let (one, other) = (linked(&hosting).await, linked(&hosting).await);
+    for window in [&one, &other] {
+        window
+            .hold_project(PROJECT, project.path().to_str().unwrap())
+            .await
+            .unwrap();
+        tells(window, json!({})).await.unwrap();
+    }
+    one.call(Command::LetGoOfProject {
+        project: PROJECT.into(),
+    })
+    .await
+    .unwrap();
+    let told = links.lock().unwrap().clone();
+    let [(_, first), _, (_, second), ..] = told[..] else {
+        panic!("{told:?}");
+    };
+    assert_ne!(first, second);
+    assert_eq!(
+        told,
+        [
+            ("held", first),
+            ("told", first),
+            ("held", second),
+            ("told", second),
+            ("let go", first),
+        ]
     );
 }

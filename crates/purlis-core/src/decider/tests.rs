@@ -22,6 +22,9 @@ fn plane(committed: &str) -> tempfile::TempDir {
     dir
 }
 
+/// The link of the window that tells the home, in every test with one window.
+const WINDOW: u64 = 1;
+
 const OPEN: &str = "[policy]\ntemplate = \"open\"\n";
 
 /// A home of the project at `root`, as a host with no window opens it, told of `chats`.
@@ -41,8 +44,13 @@ fn a_home(root: &Path, chats: Vec<ChatFacts>) -> Arc<dyn purlis_host::Decider> {
 }
 
 fn tell(home: &dyn purlis_host::Decider, telling: Telling) -> HomeHolds {
+    tell_from(WINDOW, home, telling)
+}
+
+/// What the window on `link` tells `home`.
+fn tell_from(link: u64, home: &dyn purlis_host::Decider, telling: Telling) -> HomeHolds {
     let told = serde_json::to_value(telling).expect("told");
-    serde_json::from_value(home.told(told).expect("kept")).expect("what the home holds")
+    serde_json::from_value(home.told(link, told).expect("kept")).expect("what the home holds")
 }
 
 /// Chat `chat`, which the person started, in workspace `site`.
@@ -356,7 +364,7 @@ fn a_telling_that_cannot_be_read_is_refused_without_quoting_it() {
     let root = plane("");
     let home = a_home(root.path(), vec![a_chat(4)]);
     assert_eq!(
-        home.told(json!({"chats": "a word of the window's"})),
+        home.told(WINDOW, json!({"chats": "a word of the window's"})),
         Err("what the window told of its chats could not be read".to_owned())
     );
 }
@@ -407,7 +415,7 @@ fn where_chats_work_and_which_there_are_are_answered_with_no_window() {
 fn a_window_that_goes_leaves_no_ask_or_stuck_mark_behind() {
     let root = plane("");
     let home = Home::of(root.path());
-    home.keep(Telling {
+    home.keep(WINDOW, Telling {
         chats: vec![ChatFacts {
             stuck: true,
             asks_open: true,
@@ -533,7 +541,7 @@ fn a_turn_whose_hook_hung_up_is_told_its_roster_again() {
         ..a_chat(4)
     };
     let home = Home::of(root.path());
-    home.keep(Telling {
+    home.keep(WINDOW, Telling {
         chats: vec![a_chat(3), task],
         ..Telling::default()
     });
@@ -609,7 +617,7 @@ fn a_chat_no_window_put_back_yet_is_asked_of_the_window_for_all_but_a_lowered_at
 fn a_command_the_home_heard_is_not_forgotten_for_an_older_telling() {
     let root = plane("");
     let home = Home::of(root.path());
-    home.keep(telling(true, vec![a_chat(4)]));
+    home.keep(WINDOW, telling(true, vec![a_chat(4)]));
     let ran: crate::hookwire::TurnOutput = serde_json::from_value(json!({
         "chat": 4,
         "turn_output": serde_json::to_value(crate::hookwire::Output::Ran {
@@ -623,7 +631,7 @@ fn a_command_the_home_heard_is_not_forgotten_for_an_older_telling() {
     home.heard(&Line::Output(ran));
     let heard = home.held(4).expect("held").heard;
     assert_ne!(heard, Heard::default());
-    home.keep(telling(false, vec![a_chat(4)]));
+    home.keep(WINDOW, telling(false, vec![a_chat(4)]));
     assert_eq!(home.held(4).expect("held").heard, heard);
 }
 
@@ -661,7 +669,7 @@ fn a_task_still_starting_is_no_orphan_though_its_record_is_written() {
     .expect("its record");
     let listed = |starting: Vec<u32>| {
         let home = Home::of(root.path());
-        home.keep(Telling {
+        home.keep(WINDOW, Telling {
             project: Some(ProjectFacts {
                 starting,
                 ..ProjectFacts::default()
@@ -696,4 +704,112 @@ fn a_log_line_is_written_by_the_home_alone_whether_or_not_it_can_verify_the_poli
     let decided = asked(&*home, &line);
     set_in_the_app_for_this_test(true);
     assert!(matches!(decided, Decided::Answered(_)), "{decided:?}");
+}
+
+/// Whether the home answers chat `chat`'s attendance and policy from what it was told.
+fn answers_for(home: &dyn purlis_host::Decider, chat: u32) -> bool {
+    let policy = Ask::Policy(crate::hookwire::PolicyAsk { chat });
+    let answered = |ask: &Ask| !matches!(asked(home, ask), Decided::NotMine);
+    let attended = answered(&attendance(chat, false, None));
+    let policy = answered(&policy);
+    assert_eq!(attended, policy, "chat {chat}");
+    policy
+}
+
+#[test]
+fn a_window_that_takes_the_project_and_has_not_told_it_all_stops_the_last_ones_facts_being_used() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4), a_chat(5)]);
+    home.held_by(WINDOW);
+    assert!(answers_for(&*home, 4));
+    home.let_go_by(WINDOW);
+    home.no_window();
+    assert!(answers_for(&*home, 4), "with no window, the home answers");
+
+    home.held_by(2);
+    assert!(!answers_for(&*home, 4));
+    // One chat told is that chat alone.
+    tell_from(2, &*home, telling(false, vec![a_chat(5)]));
+    assert!(answers_for(&*home, 5));
+    assert!(!answers_for(&*home, 4));
+    tell_from(2, &*home, telling(true, vec![a_chat(4), a_chat(5)]));
+    assert!(answers_for(&*home, 4));
+}
+
+#[test]
+fn a_window_whose_link_ends_after_the_next_one_took_the_project_leaves_no_facts_in_use() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4)]);
+    home.held_by(WINDOW);
+    home.held_by(2);
+    assert!(answers_for(&*home, 4), "the window that told it is there");
+    home.let_go_by(WINDOW);
+    assert!(!answers_for(&*home, 4));
+}
+
+#[test]
+fn a_window_whose_link_ends_after_the_next_one_told_it_all_changes_nothing() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4)]);
+    home.held_by(WINDOW);
+    home.held_by(2);
+    tell_from(2, &*home, telling(true, vec![a_chat(4)]));
+    home.let_go_by(WINDOW);
+    assert!(answers_for(&*home, 4));
+}
+
+#[test]
+fn what_the_home_heard_itself_outlasts_the_facts_a_window_told_it() {
+    let root = plane("");
+    let home = a_home(root.path(), vec![a_chat(4)]);
+    let no = Answer::Attended { attended: false };
+    home.held_by(WINDOW);
+    home.let_go_by(WINDOW);
+    home.no_window();
+    home.heard(4, &a_report(4, json!({"unattended": true})));
+    home.held_by(2);
+    let ask = attendance(4, false, None);
+    assert_eq!(answered(&*home, &ask), no, "before it is told");
+    let holds = tell_from(2, &*home, telling(true, vec![a_chat(4)]));
+    assert_eq!(holds.unattended, vec![(4, a_chat(4).id)]);
+    assert_eq!(answered(&*home, &ask), no);
+}
+
+#[test]
+fn a_lowered_report_heard_before_a_chat_is_told_lowers_it_once_it_is() {
+    let root = plane("");
+    let home = a_home(root.path(), Vec::new());
+    let no = Answer::Attended { attended: false };
+    home.heard(4, &a_report(4, json!({"unattended": true})));
+    home.heard(5, &a_report(5, json!({"claude_code_mode": "bypassPermissions"})));
+    home.heard(6, &a_report(6, json!({"claude_code_mode": "default"})));
+    // A window that takes the project meanwhile does not lose it.
+    tell(&*home, telling(true, Vec::new()));
+    let holds = tell(
+        &*home,
+        telling(false, vec![a_chat(4), a_chat(5), a_chat(6)]),
+    );
+    assert_eq!(
+        holds.unattended,
+        vec![(4, a_chat(4).id), (5, a_chat(5).id)],
+        "the window lowers its own"
+    );
+    for chat in [4, 5] {
+        assert_eq!(answered(&*home, &attendance(chat, false, None)), no);
+    }
+    let as_started = answered(&*home, &attendance(6, false, None));
+    assert_eq!(as_started, Answer::Attended { attended: true });
+}
+
+#[test]
+fn a_lowered_report_of_a_closed_chat_is_not_the_next_ones_of_its_number() {
+    let root = plane("");
+    let home = a_home(root.path(), Vec::new());
+    home.heard(4, &a_report(4, json!({"unattended": true})));
+    home.closed(4);
+    tell(&*home, telling(false, vec![a_chat(4)]));
+    assert_eq!(
+        answered(&*home, &attendance(4, false, None)),
+        Answer::Attended { attended: true }
+    );
 }

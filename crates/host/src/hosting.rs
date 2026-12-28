@@ -2949,7 +2949,7 @@ impl Hosting {
         // Told outside the hold, once the link holds it: what waited for a window is handed on
         // to it now, not at some chat's next line (#10009).
         if let Some(channel) = channel {
-            channel.window_holds();
+            channel.window_holds(link);
         }
         Ok(Answer::Done)
     }
@@ -2972,6 +2972,10 @@ impl Hosting {
             None => return Err(no_such_project(project)),
         }
         let holds_it_still = held.links.contains_key(&link);
+        // Another link holds it still: its channel goes on, and is told this one does not.
+        let goes_on = (!holds_it_still && !held.links.is_empty())
+            .then(|| held.channel.clone())
+            .flatten();
         let gone = held.links.is_empty().then(|| state.projects.remove(&at));
         // Nobody holds it now: it is saved no more. A link that ended is not a let go
         // ([`Self::let_go_of_the_links`]), so a crashed window's project goes on saving.
@@ -2991,6 +2995,9 @@ impl Hosting {
         // Its hook channel stops outside the hold: a line it is handing on waits for the hold.
         drop(state);
         drop(gone);
+        if let Some(channel) = goes_on {
+            channel.link_let_go(link);
+        }
         if let Some(saving) = saving {
             tokio::task::spawn_blocking(move || drop(saving));
         }
@@ -3003,7 +3010,8 @@ impl Hosting {
     /// ended included (#2194).
     fn let_go_of_the_links(&self, peer: &Peer) {
         let link = link_of(peer);
-        let mut no_window: Vec<Arc<dyn Channel>> = Vec::new();
+        // Each channel this link held, and whether no link holds it now.
+        let mut let_go: Vec<(Arc<dyn Channel>, bool)> = Vec::new();
         let gone: Vec<Held> = {
             let mut state = self.state();
             let held = std::mem::take(&mut state.projects);
@@ -3016,9 +3024,9 @@ impl Hosting {
             let (kept, gone): (Vec<_>, Vec<_>) = held
                 .into_iter()
                 .map(|(at, mut held)| {
-                    // This link was the last that held it: its channel is told no window does.
-                    if held.links.remove(&link).is_some() && held.links.is_empty() {
-                        no_window.extend(held.channel.clone());
+                    if held.links.remove(&link).is_some() {
+                        let last = held.links.is_empty();
+                        let_go.extend(held.channel.clone().map(|channel| (channel, last)));
                     }
                     (at, held)
                 })
@@ -3042,8 +3050,11 @@ impl Hosting {
         // Their hook channels stop outside the hold, as a let go's does; the ones kept are told
         // outside it too.
         drop(gone);
-        for channel in no_window {
-            channel.no_window();
+        for (channel, last) in let_go {
+            channel.link_let_go(link);
+            if last {
+                channel.no_window();
+            }
         }
     }
 
@@ -5844,7 +5855,7 @@ impl session::Host for Hosting {
             }
             Command::TellHome { project, facts } => match self.held_channel(&project, peer)? {
                 Some(channel) => channel
-                    .home_told(facts)
+                    .home_told(link_of(peer), facts)
                     .map(Answer::HomeHolds)
                     .map_err(|why| Refusal {
                         code: session::NOT_ALLOWED.into(),

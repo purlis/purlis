@@ -1460,16 +1460,27 @@ impl purlis_host::Channel for HookChannel {
         let _ = self.decider.set(decider);
     }
 
-    fn home_told(&self, facts: serde_json::Value) -> Result<serde_json::Value, String> {
+    fn home_told(&self, link: u64, facts: serde_json::Value) -> Result<serde_json::Value, String> {
         self.decider
             .get()
-            .map_or(Ok(serde_json::Value::Null), |decider| decider.told(facts))
+            .map_or(Ok(serde_json::Value::Null), |decider| {
+                decider.told(link, facts)
+            })
     }
 
     /// A window holds the project: the logins and undeclared runs that waited for one are
     /// handed on to it now (#10009).
-    fn window_holds(&self) {
+    fn window_holds(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.held_by(link);
+        }
         self.relaying.a_window_holds();
+    }
+
+    fn link_let_go(&self, link: u64) {
+        if let Some(decider) = self.decider.get() {
+            decider.let_go_by(link);
+        }
     }
 
     /// Each slot a chat's server dials in on goes only to a window the host links now.
