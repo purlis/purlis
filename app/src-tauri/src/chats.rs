@@ -4192,7 +4192,11 @@ impl Chats {
     pub fn show_on_phones_whole_no_more(&self, session: u32, id: &str) -> bool {
         let is_it = self.id_of(session).as_deref() == Some(id);
         if is_it {
-            while let Some(shown) = self.shown_whole_by(session) {
+            // Itself, and each it goes on from: no more than are followed back over.
+            for _ in 0..=MOST_GONE_ON_FROM {
+                let Some(shown) = self.shown_whole_by(session) else {
+                    break;
+                };
                 purlis_core::secrets::seen::show_whole_no_more(&shown);
             }
         }
