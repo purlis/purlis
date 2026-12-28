@@ -324,6 +324,12 @@ impl Homes for HomeOf {
     fn is_the_home(&self) -> Result<bool, String> {
         Ok(true)
     }
+    fn is_a_runners(&self) -> Result<bool, String> {
+        Ok(false)
+    }
+    fn still_there(&self, _: &AtHome) -> Result<(), String> {
+        Ok(())
+    }
     fn kept(&self) -> Result<Vec<AtHome>, String> {
         let path = self.0.lock().unwrap().clone();
         Ok(path

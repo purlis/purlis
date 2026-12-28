@@ -26,6 +26,12 @@ pub trait Homes: Send + Sync + 'static {
     /// says so until it ends. False while a host of another version is, whose chats' hooks are
     /// heard at the very sockets this one would take; or why it can be none.
     fn is_the_home(&self) -> Result<bool, String>;
+    /// Whether this machine is a desktop's runner now, whose projects are that desktop's: a host
+    /// paired while it runs is the home of none from then on.
+    fn is_a_runners(&self) -> Result<bool, String>;
+    /// Whether `one`, which may open, is still the project it was judged as, at the folder it was
+    /// approved at: asked as its hook channel is about to open. Reads its folder, so it blocks.
+    fn still_there(&self, one: &AtHome) -> Result<(), String>;
     /// Each project this host is the home of, in the order they were kept, and whether it may
     /// open as it is on this disk now ([`purlis_session_protocol::session::HomeStands::Closed`]
     /// where it may not), or why they cannot be told.

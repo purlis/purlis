@@ -128,16 +128,7 @@ pub fn forget(config: &Path, path: &Path) -> Result<bool, String> {
 /// reached another way or is another project is not the one the person made this machine the home
 /// of.
 pub fn opens(config: &Path, one: &Kept) -> Result<Passed, String> {
-    crate::machine::still_a_plane(&one.path).map_err(|why| format!("it {why}"))?;
-    let found = std::fs::canonicalize(&one.path)
-        .map_err(|why| format!("its folder could not be read: {why}"))?;
-    if found != one.path {
-        return Err("its path does not lead to the folder it was approved at any more".to_owned());
-    }
-    let id = held_by(&one.path)?;
-    if id != one.project {
-        return Err("another project is in its folder now".to_owned());
-    }
+    still_there(one)?;
     match projectgate::pass(Some(config), &one.path) {
         Gate::Passes(passed) => Ok(passed),
         Gate::Asks(asking) if asking.first() => {
@@ -148,6 +139,21 @@ pub fn opens(config: &Path, one: &Kept) -> Result<Passed, String> {
                 .to_owned(),
         ),
     }
+}
+
+/// Whether `one` is still the project it was kept as, at the folder it was approved at.
+fn still_there(one: &Kept) -> Result<(), String> {
+    crate::machine::still_a_plane(&one.path).map_err(|why| format!("it {why}"))?;
+    let found = std::fs::canonicalize(&one.path)
+        .map_err(|why| format!("its folder could not be read: {why}"))?;
+    if found != one.path {
+        return Err("its path does not lead to the folder it was approved at any more".to_owned());
+    }
+    let id = held_by(&one.path)?;
+    if id != one.project {
+        return Err("another project is in its folder now".to_owned());
+    }
+    Ok(())
 }
 
 fn held_by(root: &Path) -> Result<String, String> {
@@ -161,7 +167,9 @@ type Paired = Box<dyn Fn() -> Result<bool, String> + Send + Sync>;
 /// What a session host on this machine asks of its homes.
 ///
 /// **One host is the home on a machine**, of all the versions that may run side by side there: the
-/// one that holds the lock beside the list, from when it first asks until it ends.
+/// one that holds the lock beside the list, from when it first asks until it ends. **None takes
+/// it while a chat another version's host started still runs in a project of the list**: chats
+/// outlive a host that fails, which is started again and hears them at the same socket.
 pub struct Homes {
     config: PathBuf,
     paired: Paired,
@@ -171,8 +179,8 @@ pub struct Homes {
 
 /// Why a host opens nothing, and changes nothing, while one of another version is the home.
 const ANOTHER_IS_THE_HOME: &str = "a session host of another version of purlis is the home of this \
-                                   machine's projects until its last chat has ended, and this one \
-                                   is then";
+                                   machine's projects, or its chats still run in them. This one is \
+                                   the home once those have ended and that host has stopped";
 
 impl Homes {
     /// The homes kept in `config`.
@@ -222,6 +230,13 @@ impl Homes {
         });
         match taken {
             Ok(held) => {
+                let listed: Vec<PathBuf> = kept(&self.config)?
+                    .into_iter()
+                    .map(|one| one.path)
+                    .collect();
+                if self.runs_elsewhere_in(&listed)? {
+                    return Ok(false);
+                }
                 *home = Some(held);
                 Ok(true)
             }
@@ -231,6 +246,52 @@ impl Homes {
                  machine's projects: {why}"
             )),
         }
+    }
+
+    /// Whether a program the host of another version started still runs in one of the projects at
+    /// `roots`, by the host record each version keeps. One that cannot be read is an error.
+    fn runs_elsewhere_in(&self, roots: &[PathBuf]) -> Result<bool, String> {
+        use crate::runnerinstall::{SERVER_DIR, prune};
+        if roots.is_empty() {
+            return Ok(false);
+        }
+        let shared = crate::machine::charterd(&self.config);
+        let own = crate::machine::host_folder(&self.config);
+        let unread = |at: &Path, why: &str| {
+            format!(
+                "whether chats of another version of purlis still run on this machine could not \
+                 be told ({}: {why})",
+                at.display()
+            )
+        };
+        let versions = shared.join(SERVER_DIR);
+        let mut hosts = vec![shared];
+        match std::fs::read_dir(&versions) {
+            Ok(entries) => {
+                for entry in entries {
+                    let host = entry
+                        .map_err(|why| unread(&versions, &why.to_string()))?
+                        .path();
+                    if host.is_dir() {
+                        hosts.push(host);
+                    }
+                }
+            }
+            Err(why) if why.kind() == std::io::ErrorKind::NotFound => {}
+            Err(why) => return Err(unread(&versions, &why.to_string())),
+        }
+        for host in hosts.iter().filter(|host| **host != own) {
+            let record = host.join(prune::HOST_RECORD);
+            let running = prune::still_running(&record)
+                .ok_or_else(|| unread(&record, "it is not a record a host wrote"))?;
+            if running
+                .iter()
+                .any(|started| roots.contains(&started.project_path))
+            {
+                return Ok(true);
+            }
+        }
+        Ok(false)
     }
 
     /// Refuses where this host is not the home.
@@ -252,6 +313,17 @@ impl purlis_host::Homes for Homes {
     fn is_the_home(&self) -> Result<bool, String> {
         self.no_runner()?;
         self.has_the_lock()
+    }
+
+    fn is_a_runners(&self) -> Result<bool, String> {
+        (self.paired)()
+    }
+
+    fn still_there(&self, one: &AtHome) -> Result<(), String> {
+        still_there(&Kept {
+            project: one.project.clone(),
+            path: PathBuf::from(&one.path),
+        })
     }
 
     fn kept(&self) -> Result<Vec<AtHome>, String> {
@@ -281,9 +353,13 @@ impl purlis_host::Homes for Homes {
             project: held_by(&root)?,
             path: root,
         };
+        // It may not be on the list yet, whose projects alone were looked at for the lock.
+        if self.runs_elsewhere_in(std::slice::from_ref(&one.path))? {
+            return Err(ANOTHER_IS_THE_HOME.to_owned());
+        }
         let config = Some(self.config.as_path());
         if let Some(digest) = approving {
-            let passed = projectgate::approve_the_shown(config, &one.path, digest)?;
+            let passed = projectgate::approve_the_shown(config, &one.project, &one.path, digest)?;
             // Unlike a window's open, this one is to last: an approval that is not kept would
             // open now and be found closed at the next start.
             if let Some(why) = passed.unfiled() {
@@ -294,7 +370,7 @@ impl purlis_host::Homes for Homes {
         }
         if let Gate::Asks(asking) = projectgate::pass(config, &one.path) {
             let stands = HomeStands::Asks {
-                digest: projectgate::digest_of(&asking.contributes),
+                digest: projectgate::digest_of(&one.project, &one.path, &asking.contributes),
                 first: asking.first(),
                 contributes: projectgate::as_shown(&asking.contributes),
             };

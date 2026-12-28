@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 
 use purlis_session_protocol::session::{self, Answer, AtHome, HomeStands, Refusal};
 
-use super::{Held, HeldAt, Hosting, Saving};
+use super::{Held, HeldAt, Hosting, Saving, State};
 
 impl Held {
     /// Whether anything holds it: a link, or this host as its home. One held by neither is kept
@@ -25,8 +25,8 @@ impl Held {
     }
 }
 
-/// How often a host that is not the home yet asks whether it is: another version's host drains
-/// for as long as its last chat runs, and nothing tells this one that it ended.
+/// How often a host asks whether it is the home, or is a runner's now: nothing tells it that
+/// another version's host ended, or that this machine was paired.
 const ASKS_AGAIN_AFTER: Duration = Duration::from_secs(1);
 
 impl Hosting {
@@ -41,53 +41,82 @@ impl Hosting {
         let Some(homes) = self.inner.homes.get() else {
             return;
         };
-        match homes.is_the_home() {
-            Ok(false) => {
-                crate::say(
-                    "a session host of another version is the home of this machine's projects, \
-                     so this one opens them once that one has ended",
-                );
-                self.opens_them_once_it_is_the_home();
-            }
+        let is_home = homes.is_the_home();
+        if is_home == Ok(false) {
+            crate::say(
+                "a session host of another version is the home of this machine's projects, or its \
+                 chats still run in them, so this one opens them once that is over",
+            );
+        } else {
             // Why it can be none is said of each project there is.
-            Ok(true) | Err(_) => self.opens_each_that_may(homes.as_ref()),
+            self.opens_each_that_may(homes.as_ref());
         }
+        self.goes_on_asking(Arc::clone(homes), is_home == Ok(true));
     }
 
-    /// Waits, on a thread of its own, to be the home, and opens its projects then.
-    fn opens_them_once_it_is_the_home(&self) {
+    /// Asks on, on a thread of its own, for as long as this host lives: a host that is not the home
+    /// yet, or could not tell, opens its projects once it is, and one whose machine is paired
+    /// meanwhile is the home of none. `opened` says whether it opened them already.
+    fn goes_on_asking(&self, homes: Arc<dyn crate::Homes>, mut opened: bool) {
         let host = Arc::downgrade(&self.inner);
         // What a project's channel asks of the runtime later is asked of the one opening it.
         let runtime = tokio::runtime::Handle::try_current().ok();
-        let waits = std::thread::Builder::new()
-            .name("purlisd-waits-to-be-home".into())
+        let asks = std::thread::Builder::new()
+            .name("purlisd-asks-if-home".into())
             .spawn(move || {
                 loop {
                     std::thread::sleep(ASKS_AGAIN_AFTER);
                     // It ends with its host.
+                    if host.strong_count() == 0 {
+                        return;
+                    }
+                    let paired = homes.is_a_runners() == Ok(true);
+                    let moved = if opened {
+                        paired
+                    } else {
+                        !paired && homes.is_the_home() == Ok(true)
+                    };
+                    if !moved {
+                        continue;
+                    }
                     let Some(inner) = host.upgrade() else {
                         return;
                     };
                     let hosting = Hosting { inner };
-                    let Some(homes) = hosting.inner.homes.get() else {
-                        return;
-                    };
-                    if homes.is_the_home() == Ok(false) {
-                        continue;
-                    }
                     // Devices are served by now: none opens or leaves one meanwhile.
                     let _turn = hosting.inner.homes_turn.blocking_lock();
                     let _runtime = runtime.as_ref().map(tokio::runtime::Handle::enter);
-                    hosting.opens_each_that_may(homes.as_ref());
-                    return;
+                    if paired {
+                        hosting.is_the_home_of_none();
+                    } else {
+                        hosting.opens_each_that_may(homes.as_ref());
+                    }
+                    opened = !paired;
                 }
             });
-        if let Err(why) = waits {
+        if let Err(why) = asks {
             crate::say(&format!(
-                "this host cannot wait to be the home of its projects, so they stay closed until \
-                 it starts again: {why}"
+                "this host cannot ask again whether it is the home of its projects, so what it \
+                 opened now stays as it is until it starts again: {why}"
             ));
         }
+    }
+
+    /// Ends every hold this host has as its home: this machine is a desktop's runner now.
+    fn is_the_home_of_none(&self) {
+        let gone = {
+            let mut state = self.state();
+            let homes: Vec<HeldAt> = state
+                .projects
+                .iter()
+                .filter(|(_, held)| held.home)
+                .map(|(at, _)| at.clone())
+                .collect();
+            self.held_at_home_no_more(&mut state, &homes)
+        };
+        drop(gone);
+        self.inner.changed.notify_one();
+        crate::say("this machine is a desktop's runner now, so it is the home of no project");
     }
 
     fn opens_each_that_may(&self, homes: &dyn crate::Homes) {
@@ -103,7 +132,14 @@ impl Hosting {
         };
         for one in kept {
             match &one.stands {
-                HomeStands::Open => self.hold_at_home(&one),
+                HomeStands::Open => {
+                    if let Err(why) = self.hold_at_home(&one) {
+                        crate::say(&format!(
+                            "project {} at {} is not opened: {why}",
+                            one.project, one.path
+                        ));
+                    }
+                }
                 HomeStands::Asks { .. } => crate::say(&format!(
                     "project {} at {} is not opened: it must be approved first",
                     one.project, one.path
@@ -116,31 +152,112 @@ impl Hosting {
         }
     }
 
-    /// Holds `one`, which may open, as its home.
-    fn hold_at_home(&self, one: &AtHome) {
+    /// Holds `one`, which may open, as its home, or says why it stays closed, which is kept for
+    /// whoever asks ([`Self::home_projects`]). It blocks.
+    fn hold_at_home(&self, one: &AtHome) -> Result<(), String> {
         let at = HeldAt {
             project: one.project.clone(),
             path: PathBuf::from(&one.path),
         };
+        let held = self.held_at_home(&at, one);
         let mut state = self.state();
-        if !state.projects.contains_key(&at) {
-            // Opened under the hold, as a window's is: no place has two channels.
-            let channel = self.opened_channel(&at);
-            state.projects.insert(
-                at.clone(),
-                Held {
-                    links: HashMap::new(),
-                    home: false,
-                    channel,
-                },
-            );
-        }
-        if let Some(held) = state.projects.get_mut(&at) {
-            held.home = true;
-        }
-        state.unheld_since.remove(&at);
+        match &held {
+            Ok(()) => state.not_at_home.remove(&at),
+            Err(why) => state.not_at_home.insert(at, why.clone()),
+        };
         drop(state);
         self.inner.changed.notify_one();
+        held
+    }
+
+    fn held_at_home(&self, at: &HeldAt, one: &AtHome) -> Result<(), String> {
+        self.settles_who_was_there(at)?;
+        let mut state = self.state();
+        let heard = state.projects.get(at).and_then(|held| held.channel.clone());
+        let channel = match heard {
+            Some(channel) => Some(channel),
+            None => {
+                if let Some(homes) = self.inner.homes.get() {
+                    homes.still_there(one)?;
+                }
+                // Opened under the hold, as a window's is: no place has two channels.
+                self.opened_channel(at)
+                    .map_err(|why| format!("its chats' hooks could not be heard: {why}"))?
+            }
+        };
+        let held = state.projects.entry(at.clone()).or_insert_with(|| Held {
+            links: HashMap::new(),
+            home: false,
+            channel: None,
+        });
+        held.home = true;
+        held.channel = channel;
+        state.unheld_since.remove(at);
+        Ok(())
+    }
+
+    /// Lets go of any other project held in the folder of `at`: its folder has another id now, and
+    /// two channels on one socket would leave the first one's chats unheard. One with a chat in
+    /// it, or that a window holds, stays, and the one that is there now is not opened.
+    fn settles_who_was_there(&self, at: &HeldAt) -> Result<(), String> {
+        let gone = {
+            let mut state = self.state();
+            let others: Vec<HeldAt> = state
+                .projects
+                .keys()
+                .filter(|held| held.path == at.path && held.project != at.project)
+                .cloned()
+                .collect();
+            let used = others.iter().any(|other| {
+                !state.projects[other].links.is_empty()
+                    || state.programs.values().any(|hosted| hosted.at == *other)
+            });
+            if used {
+                return Err(
+                    "another project was opened in its folder, and a chat or a window still has \
+                     that one open: close it, then open this one again"
+                        .to_owned(),
+                );
+            }
+            self.held_at_home_no_more(&mut state, &others)
+        };
+        // Its channel's socket is let go of before the next one binds it.
+        drop(gone);
+        Ok(())
+    }
+
+    /// Ends this host's hold, as its home, on each project of `ends`. What is let go of is
+    /// answered, to be dropped with nothing of the host locked: a hook channel stops, and a saver
+    /// blocks.
+    fn held_at_home_no_more(
+        &self,
+        state: &mut State,
+        ends: &[HeldAt],
+    ) -> (Vec<Held>, Vec<Box<dyn Saving>>) {
+        let mut gone: Vec<Held> = Vec::new();
+        let mut saving: Vec<Box<dyn Saving>> = Vec::new();
+        for at in ends {
+            let in_it = state.programs.values().any(|hosted| hosted.at == *at);
+            let Some(held) = state.projects.get_mut(at) else {
+                continue;
+            };
+            held.home = false;
+            if !held.links.is_empty() {
+                continue;
+            }
+            if in_it {
+                state
+                    .unheld_since
+                    .entry(at.clone())
+                    .or_insert(Instant::now());
+            } else {
+                gone.extend(state.projects.remove(at));
+                // Nobody holds it now: it is saved no more, as after a let go.
+                saving.extend(state.saving.remove(at));
+                self.home_asks_let_go(state, [at]);
+            }
+        }
+        (gone, saving)
     }
 
     /// Opens the project at `path` with this host as its home, where it may open; else answers
@@ -151,7 +268,7 @@ impl Hosting {
         approving: Option<String>,
     ) -> Result<Answer, Refusal> {
         let _turn = self.inner.homes_turn.lock().await;
-        let one = self
+        let mut one = self
             .asks_its_homes(path, move |homes, path| {
                 homes.open(path, approving.as_deref())
             })
@@ -159,11 +276,9 @@ impl Hosting {
         if one.stands == HomeStands::Open {
             // Opening a channel binds a socket and reads what the project kept.
             let (hosting, opened) = (self.clone(), one.clone());
-            off_the_runtime(move || {
-                hosting.hold_at_home(&opened);
-                Ok(())
-            })
-            .await?;
+            if let Err(why) = off_the_runtime(move || Ok(hosting.hold_at_home(&opened))).await? {
+                one.stands = HomeStands::Closed { why };
+            }
         }
         Ok(Answer::AtHome(one))
     }
@@ -213,29 +328,10 @@ impl Hosting {
             if left.root != said && (ends.is_empty() || left.was == Ok(true)) {
                 ends.extend(homes_at(&left.root));
             }
-            let mut gone: Vec<Held> = Vec::new();
-            let mut saving: Vec<Box<dyn Saving>> = Vec::new();
-            for at in &ends {
-                let in_it = state.programs.values().any(|hosted| hosted.at == *at);
-                let Some(held) = state.projects.get_mut(at) else {
-                    continue;
-                };
-                held.home = false;
-                if !held.links.is_empty() {
-                    continue;
-                }
-                if in_it {
-                    state
-                        .unheld_since
-                        .entry(at.clone())
-                        .or_insert(Instant::now());
-                } else {
-                    gone.extend(state.projects.remove(at));
-                    // Nobody holds it now: it is saved no more, as after a let go.
-                    saving.extend(state.saving.remove(at));
-                    self.home_asks_let_go(state, [at]);
-                }
-            }
+            state
+                .not_at_home
+                .retain(|at, _| at.path != said && at.path != left.root);
+            let (gone, saving) = self.held_at_home_no_more(state, &ends);
             (!ends.is_empty(), gone, saving)
         };
         // Its hook channel stops outside the hold, as a let go's does, and its saver off the
@@ -262,10 +358,16 @@ impl Hosting {
             if held {
                 one.stands = HomeStands::Open;
             } else if one.stands == HomeStands::Open {
+                let at = HeldAt {
+                    project: one.project.clone(),
+                    path: PathBuf::from(&one.path),
+                };
                 one.stands = HomeStands::Closed {
-                    why: "it could not be opened as this session host started, and can be now: \
-                          open it again"
-                        .into(),
+                    why: state.not_at_home.get(&at).cloned().unwrap_or_else(|| {
+                        "it could not be opened as this session host started, and can be now: \
+                         open it again"
+                            .into()
+                    }),
                 };
             }
         }

@@ -171,23 +171,34 @@ pub fn as_shown(contributes: &machine::Contribution) -> serde_json::Value {
     })
 }
 
-/// **What names exactly `contributes`**: the SHA-256 of what is shown of it. A device sends it
-/// back as the person's yes, so what is approved is what they read.
-pub fn digest_of(contributes: &machine::Contribution) -> String {
+/// **What names exactly the project `project` at `root`, contributing `contributes`**: the SHA-256
+/// of all three. A device sends it back as the person's yes, which is to that project, in that
+/// folder, as it was shown.
+pub fn digest_of(project: &str, root: &Path, contributes: &machine::Contribution) -> String {
     use sha2::{Digest, Sha256};
-    crate::extension::hex(&Sha256::digest(
-        as_shown(contributes).to_string().as_bytes(),
-    ))
+    // The folder's own bytes, in hexadecimal: no two folders are said alike.
+    let asked = serde_json::json!({
+        "project": project,
+        "root": crate::extension::hex(root.as_os_str().as_encoded_bytes()),
+        "contributes": as_shown(contributes),
+    });
+    crate::extension::hex(&Sha256::digest(asked.to_string().as_bytes()))
 }
 
-/// [`approve`], for a device that was shown the contribution `digest` names
-/// ([`digest_of`]).
+/// [`approve`], for a device that was shown what `digest` names ([`digest_of`]), of the project
+/// whose id is `project`.
 pub fn approve_the_shown(
     config: Option<&Path>,
+    project: &str,
     root: &Path,
     digest: &str,
 ) -> Result<Passed, String> {
-    approving(config, root, |now| digest_of(now) == digest, || {})
+    approving(
+        config,
+        root,
+        |now| digest_of(project, root, now) == digest,
+        || {},
+    )
 }
 
 /// [`approve`], with a seam between the read and the record of it, for a test to land a write in.

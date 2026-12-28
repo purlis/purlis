@@ -288,3 +288,116 @@ fn a_list_is_never_written_longer_than_it_is_read() {
         "each one kept but the one too many"
     );
 }
+
+/// A checkout at `at` of the project whose id is `id`.
+fn a_checkout(at: PathBuf, id: &str) -> PathBuf {
+    std::fs::create_dir_all(&at).unwrap();
+    std::fs::write(
+        at.join(crate::plane::MANIFEST),
+        format!("[project]\nid = \"{id}\"\n"),
+    )
+    .unwrap();
+    at
+}
+
+const AN_ID: &str = "01J0000000000000000000000A";
+const ANOTHER_ID: &str = "01J0000000000000000000000B";
+
+#[test]
+fn a_home_waits_while_a_chat_of_another_versions_host_runs_in_a_project_of_the_list() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let config = dir.path().join("config");
+    let (one, other) = (
+        a_project(&dir.path().join("project")),
+        a_project(&dir.path().join("other")),
+    );
+    approve(&config, &one);
+    keep(&config, &one).unwrap();
+    // The other version's host failed: it holds no lock, and its chat runs on.
+    let host = crate::runnerinstall::host_folder_of(&crate::machine::charterd(&config), "1.0.0");
+    std::fs::create_dir_all(&host).unwrap();
+    let record = host.join(purlis_host::HOST_RECORD);
+    let this = std::process::id();
+    let runs_in = |project: &Kept| {
+        let started = serde_json::json!({"started": {
+            "program": "a-chat",
+            "project": project.project,
+            "project_path": project.path,
+            "number": 1,
+            "process": this,
+            "process_started": purlis_same_user::Parents::started(this).unwrap(),
+            "boot": purlis_host::this_boot(),
+        }});
+        std::fs::write(&record, format!("{started}\n")).unwrap();
+    };
+    let homes = homes(&config, Ok(false));
+
+    runs_in(&one);
+    assert_eq!(homes.is_the_home(), Ok(false));
+    assert!(matches!(
+        homes.kept().unwrap()[0].stands,
+        HomeStands::Closed { .. }
+    ));
+    std::fs::write(&record, "").unwrap();
+    std::fs::remove_file(&record).unwrap();
+    std::fs::create_dir(&record).unwrap();
+    homes.is_the_home().expect_err("a record it cannot read");
+    std::fs::remove_dir(&record).unwrap();
+
+    // One in a project it is not the home of keeps it from that one alone.
+    runs_in(&other);
+    assert_eq!(homes.is_the_home(), Ok(true));
+    assert_eq!(homes.kept().unwrap()[0].stands, HomeStands::Open);
+    let why = homes.open(&other.path, None).unwrap_err();
+    assert!(why.contains("another version"), "{why}");
+}
+
+#[test]
+fn a_yes_is_to_the_project_and_the_folder_it_was_shown_for() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let config = base.join("config");
+    let shown = a_checkout(base.join("shown"), AN_ID);
+    let copy = a_checkout(base.join("copy"), AN_ID);
+    let homes = homes(&config, Ok(false));
+    let HomeStands::Asks { digest, .. } = homes.open(&shown, None).unwrap().stands else {
+        panic!("nobody approved it");
+    };
+
+    homes.open(&copy, Some(&digest)).unwrap_err();
+    a_checkout(shown.clone(), ANOTHER_ID);
+    homes.open(&shown, Some(&digest)).unwrap_err();
+    assert_eq!(kept(&config).unwrap(), []);
+
+    a_checkout(shown.clone(), AN_ID);
+    assert_eq!(
+        homes.open(&shown, Some(&digest)).unwrap().stands,
+        HomeStands::Open
+    );
+}
+
+#[test]
+fn a_project_is_looked_at_again_as_its_hooks_are_about_to_be_heard() {
+    use purlis_host::Homes as _;
+    let dir = tempfile::tempdir().unwrap();
+    let base = dir.path().canonicalize().unwrap();
+    let config = base.join("config");
+    let root = a_checkout(base.join("work/project"), AN_ID);
+    let one = Kept {
+        project: held_by(&root).unwrap(),
+        path: root.clone(),
+    };
+    approve(&config, &one);
+    let homes = homes(&config, Ok(false));
+    let judged = homes.open(&root, None).unwrap();
+    homes.still_there(&judged).unwrap();
+
+    a_checkout(root.clone(), ANOTHER_ID);
+    homes.still_there(&judged).unwrap_err();
+    a_checkout(root, AN_ID);
+    std::fs::rename(base.join("work"), base.join("moved")).unwrap();
+    std::os::unix::fs::symlink(base.join("moved"), base.join("work")).unwrap();
+    homes.still_there(&judged).unwrap_err();
+}

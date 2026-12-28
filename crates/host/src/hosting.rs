@@ -929,6 +929,9 @@ struct State {
     /// a group of its own the close did not reach, and is still inside that chat. Keeping a
     /// number past its session errs towards refusing a peer, never towards admitting one.
     closed: Vec<u32>,
+    /// Why each project this host is the home of could not be held as it was last opened, by where
+    /// it is (#10618).
+    not_at_home: HashMap<HeldAt, String>,
     /// Each held place's highest number dealt: it only rises, so a number names one chat of
     /// that clone, as the clone's own record keeps them.
     dealt: HashMap<HeldAt, u32>,
@@ -2860,9 +2863,9 @@ impl Hosting {
         chats
     }
 
-    /// The hook channel of the project at `at`, opened; none where the host hears no hooks, or it
-    /// could not be opened, which is said.
-    fn opened_channel(&self, at: &HeldAt) -> Option<Arc<dyn Channel>> {
+    /// The hook channel of the project at `at`, opened; none where the host hears no hooks. Why it
+    /// could not be opened is said too.
+    fn opened_channel(&self, at: &HeldAt) -> Result<Option<Arc<dyn Channel>>, String> {
         match self
             .inner
             .hear
@@ -2881,7 +2884,7 @@ impl Hosting {
                         channel.decides_with(decider);
                     }
                 }
-                channel
+                Ok(channel)
             }
             Err(why) => {
                 crate::say(&format!(
@@ -2890,7 +2893,7 @@ impl Hosting {
                     at.project,
                     at.path.display()
                 ));
-                None
+                Err(why)
             }
         }
     }
@@ -2956,7 +2959,7 @@ impl Hosting {
         if !state.projects.contains_key(&at) {
             // Opened under the hold, so two holds of a place never open two channels on one
             // socket. Opening binds a socket: no wait on anything else.
-            let channel = self.opened_channel(&at);
+            let channel = self.opened_channel(&at).unwrap_or(None);
             state.projects.insert(
                 at.clone(),
                 Held {
