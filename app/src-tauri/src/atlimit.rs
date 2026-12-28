@@ -227,6 +227,7 @@ fn binds(
 ) -> Option<AtLimit> {
     let root = held.root();
     let default = purlis_core::start::persona_for_a_new_chat(root);
+    let at_work = crate::dispatched::at_work(held);
     let (pair, cwd, lineage) = held.chats().deciding_over(|open, starting| {
         let (_, asking) = open.iter().find(|(number, _)| *number == chat)?;
         let pair = dispatchdecision::pair_of(asking, to, default.as_deref());
@@ -234,7 +235,7 @@ fn binds(
             chat,
             open,
             default.as_deref(),
-            &|n| starting(n) || crate::handoff::still_working(held, n),
+            &|n| starting(n) || at_work(n),
             &pair,
             counted,
         );

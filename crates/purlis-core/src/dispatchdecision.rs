@@ -819,6 +819,8 @@ pub fn root_of(number: u32, open: &[(u32, &crate::reopen::Chat)]) -> Option<Stri
 /// **The counts are of chats that still owe work** (D-1436-18): one that has not reported and
 /// whose program has not ended. A chat that reported is ended once that turn is over (#1485)
 /// and costs nothing; one whose program ended without a report has failed, and is not running.
+/// **A task waiting on its request counts too while `working` says it is awake** (#10646), in
+/// `running` and in `lineage`: asleep it costs nothing, and told of a fix it works again.
 pub fn lineage_of(
     asking: u32,
     open: &[(u32, &crate::reopen::Chat)],
@@ -944,6 +946,14 @@ pub fn lineage_counting(
                 })
             })
     };
+    // Or awake again while it waits on its request (#10646).
+    let at_work = |number: u32| {
+        owes_work(number)
+            || working(number)
+                && record(number)
+                    .and_then(|chat| chat.from.as_ref())
+                    .is_some_and(|from| from.report.request().is_some())
+    };
     let counted = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
     // A task some chat dispatched that still owes it work. A handoff's work is not the asking
     // chat's to wait on.
@@ -959,7 +969,7 @@ pub fn lineage_counting(
         chat.from
             .as_ref()
             .filter(|from| {
-                (from.mode == Mode::Task || which == Counted::HandoffsToo) && owes_work(number)
+                (from.mode == Mode::Task || which == Counted::HandoffsToo) && at_work(number)
             })
             .map(|from| from.chat)
     };
@@ -989,7 +999,7 @@ pub fn lineage_counting(
     };
     let lineage = lineage
         .into_iter()
-        .filter(|number| owes_work(*number))
+        .filter(|number| at_work(*number))
         .count();
     Lineage {
         depth,
@@ -1000,6 +1010,61 @@ pub fn lineage_counting(
         as_target: counted(as_target),
         by_asking: counted(by_asking),
     }
+}
+
+/// **The task limit that leaves no room to wake task `task` now** (#10646), which waits on its
+/// request asleep, or `None` where there is room: the `running-per-chat` of the chat that asked
+/// for it, whoever tells it, then the lineage's `live-per-lineage`. `open`, `default` and
+/// `working` are as [`lineage_of`] takes them.
+///
+/// The limits are those in force where the asking chat works, for the persona it runs as, and
+/// the task's own where that chat has closed. `[policy] limits` lifts them as it lifts a
+/// dispatch's ([`asked_by_a_chat`]).
+pub fn no_room_to_wake(
+    root: &std::path::Path,
+    task: u32,
+    open: &[(u32, &crate::reopen::Chat)],
+    default: Option<&str>,
+    working: &dyn Fn(u32) -> bool,
+) -> Option<crate::dispatchlimits::Refused> {
+    let its = record(task, open)?;
+    let asker = its.from.as_ref()?.chat;
+    let by = record(asker, open).unwrap_or(its);
+    let pair = pair_of(by, None, default);
+    let workspace = by
+        .cwd
+        .as_deref()
+        .and_then(|cwd| crate::active::workspace_of_tree(root, cwd));
+    let limits =
+        crate::dispatchlimits::of(root, workspace.as_deref(), pair.asking.as_deref(), None);
+    // The others: one going to sleep as it is told is not its own reason to wait.
+    let working = &|number: u32| number != task && working(number);
+    let counts = Lineage {
+        running: lineage_of(asker, open, default, working, &pair).running,
+        // Counted from the task, which names its lineage's root whether or not its asking chat
+        // is still open.
+        lineage: lineage_of(task, open, default, working, &pair).lineage,
+        ..Lineage::default()
+    };
+    let reached = crate::dispatchlimits::no_room_to_wake(&limits, &counts)?;
+    if crate::dispatchlimits::no_room_to_wake(&limits.lifted(), &counts).is_some() {
+        return Some(reached);
+    }
+    let rule = format!(
+        "{}{}",
+        crate::enforcement::RULE_DISPATCH_LIMIT,
+        reached.counted()?.word()
+    );
+    let family = crate::enforcement::Family::Limits;
+    crate::enforcement::judged(
+        root,
+        by.identity.id.as_deref(),
+        family,
+        crate::enforcement::mode(root, family),
+        &rule,
+        None,
+        reached,
+    )
 }
 
 /// How many dispatches a chain of personas above a chat stands for: one each.
@@ -1534,6 +1599,87 @@ mod tests {
             lineage_of(4, &open, None, &|number| number != 2, &own).chain,
             vec![Some("steward".to_owned()), Some("steward".to_owned())]
         );
+    }
+
+    /// A task of chat 1's waiting on its request, in the lineage of the chat whose id is `root`.
+    fn waiting_under(root: &str) -> Chat {
+        let mut task = under(root, 1, 1, Some("steward"));
+        if let Some(from) = task.from.as_mut() {
+            from.report = Owed::Waiting { request: 4_123 };
+        }
+        task
+    }
+
+    #[test]
+    fn a_task_waiting_on_its_request_counts_while_it_is_awake_and_not_while_it_sleeps() {
+        let one = started(Some("steward"), ROOT_ID);
+        let two = waiting_under(ROOT_ID);
+        let three = waiting_under(ROOT_ID);
+        let open = [(1, &one), (2, &two), (3, &three)];
+        let own = pair(Some("steward"), Some("steward"));
+
+        let asleep = lineage_of(1, &open, None, &|number| number == 1, &own);
+        assert_eq!((asleep.running, asleep.lineage), (0, 1));
+        let one_awake = lineage_of(1, &open, None, &|number| number != 3, &own);
+        assert_eq!((one_awake.running, one_awake.lineage), (1, 2));
+        // The two counts a persona has are of tasks that owe their report.
+        assert_eq!((one_awake.as_target, one_awake.by_asking), (1, 0));
+    }
+
+    #[test]
+    fn a_waiting_task_has_room_to_wake_until_its_askers_or_its_lineages_limit_is_reached() {
+        use dispatchlimits::Refused::{LineageFull, TooManyRunning};
+        let one = started(Some("steward"), ROOT_ID);
+        let two = waiting_under(ROOT_ID);
+        let three = waiting_under(ROOT_ID);
+        let open = [(1, &one), (2, &two), (3, &three)];
+        let room = |manifest: &str, open: &[(u32, &Chat)], awake: &[u32]| {
+            let root = a_project(manifest);
+            no_room_to_wake(root.path(), 3, open, None, &|number| {
+                number == 1 || awake.contains(&number)
+            })
+        };
+        let one_at_once = "[dispatch]\nrunning-per-chat = 1\n";
+        assert_eq!(room(one_at_once, &open, &[]), None);
+        let running = Some(TooManyRunning {
+            limit: 1,
+            running: 1,
+        });
+        assert_eq!(room(one_at_once, &open, &[2]), running);
+        // The chat that asked has closed: what it asked for still counts together.
+        assert_eq!(room(one_at_once, &open[1..], &[2]), running);
+
+        let two_live = "[dispatch]\nlive-per-lineage = 2\n";
+        assert_eq!(room(two_live, &open, &[]), None);
+        assert_eq!(
+            room(two_live, &open, &[2]),
+            Some(LineageFull {
+                limit: 2,
+                lineage: 2
+            })
+        );
+        // Asked for by a chat that has closed, and counted by the root it still names.
+        assert_eq!(room(two_live, &open[1..], &[2]), None);
+    }
+
+    #[test]
+    fn a_limit_a_policy_only_counts_leaves_room_to_wake() {
+        let one = started(Some("steward"), ROOT_ID);
+        let two = waiting_under(ROOT_ID);
+        let three = waiting_under(ROOT_ID);
+        let open = [(1, &one), (2, &two), (3, &three)];
+        let root = a_project(
+            "[dispatch]\nrunning-per-chat = 1\n[policy]\ntemplate = \"strict\"\nlimits = \"log\"\n",
+        );
+        assert_eq!(
+            no_room_to_wake(root.path(), 3, &open, None, &|number| number != 3),
+            None
+        );
+        let rules: Vec<String> = crate::enforcement::read_log(root.path(), ROOT_ID)
+            .into_iter()
+            .map(|line| line.rule)
+            .collect();
+        assert_eq!(rules, ["dispatch.running-per-chat"]);
     }
 
     #[test]

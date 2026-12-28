@@ -2407,6 +2407,9 @@ impl Held {
         crate::chatlisting::closed(&self.id, session);
         // Nothing else is remembered of it, and a command waiting on it is told (#1441).
         crate::dispatched::closed(self, session, task_of);
+        if let Some(id) = &ended {
+            crate::dispatched::never_woken(self, id);
+        }
         // **Whatever waited on it waits no more** (#1491): the chat that asked for it and
         // every chat above that one may have held an end of turn for it, and a task of its
         // own may have been paused on a question to it. However it went: stopped, closed,
@@ -2589,9 +2592,7 @@ impl Held {
     /// offered, only once the host has answered. Where the act fails the latch goes again,
     /// unless the program's end was already heard as the hibernation.
     pub fn hibernate_chat(&self, session: u32) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(None))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(None))
     }
 
     /// **Hibernates rested chat `session` by the app's own hand** (SC-4g, #7636), with cause
@@ -2605,9 +2606,7 @@ impl Held {
         session: u32,
         over: &dyn Fn() -> bool,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Idle(over))
-        })
+        self.hibernate_in_turn(session, Asked::Idle(over))
     }
 
     /// [`Self::hibernate_chat`], once its caller has asked the person about the chat's own work,
@@ -2620,9 +2619,7 @@ impl Held {
         session: u32,
         named: &[String],
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Operator(Some(named)))
-        })
+        self.hibernate_in_turn(session, Asked::Operator(Some(named)))
     }
 
     /// **Ends the program of a task waiting on its request, by the person's Stop of it**
@@ -2634,9 +2631,7 @@ impl Held {
         &self,
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
-        self.lanes.in_turn(session, || {
-            self.hibernate_in_its_turn(session, Asked::Stopped)
-        })?;
+        self.hibernate_in_turn(session, Asked::Stopped)?;
         // A turn still open ended with its program (#5405).
         if let Some((id, cwd)) = self.turn_place(session) {
             self.turns.program_ended(self.root(), &id, &cwd);
@@ -2652,6 +2647,22 @@ impl Held {
         session: u32,
     ) -> Result<(), crate::hibernation::Refused> {
         self.hibernate_in_its_turn(session, Asked::Operator(None))
+    }
+
+    /// [`Self::hibernate_in_its_turn`], in the chat's lane. Where it gave way, a tell queued while
+    /// it was under way is for a chat that is awake, and goes out now (#10646).
+    fn hibernate_in_turn(
+        &self,
+        session: u32,
+        asked: Asked<'_>,
+    ) -> Result<(), crate::hibernation::Refused> {
+        let hibernated = self
+            .lanes
+            .in_turn(session, || self.hibernate_in_its_turn(session, asked));
+        if hibernated.is_err() {
+            crate::dispatched::room_later(self);
+        }
+        hibernated
     }
 
     fn hibernate_in_its_turn(
