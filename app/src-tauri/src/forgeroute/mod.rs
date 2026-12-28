@@ -1321,8 +1321,9 @@ impl ForgeRoutes {
         let pin = (self.seams.pin)(project);
         // **What its merge stance reads of the chat** (#7729): a runner's chat carries no record
         // here, so it keeps the chain it is given for the route's life and no press reaches it.
+        // Nor does it carry a merge without the person (#10651).
         let floors = if peer.is_some() {
-            purlis_core::forge::mergestance::ChatFloors::fixed(chain)
+            purlis_core::forge::mergestance::ChatFloors::away(chain)
         } else {
             self.seams.held.floors(project, chat, chain)
         };

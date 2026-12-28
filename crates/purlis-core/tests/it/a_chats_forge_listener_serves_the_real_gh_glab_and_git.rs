@@ -1468,9 +1468,14 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
         || purlis_core::enforcement::Mode::Log,
         move |_, said| kept.lock().unwrap().push(said.to_owned()),
     );
-    let s = setup_in(None, World::with_merge_stance(Arc::new(stance)));
-    // The fake merges only a pull request it holds, at its head (#9036).
+    let pushed = Arc::new(OnceLock::new());
+    let s = setup_in(
+        None,
+        World::with_merge_stance(Arc::new(stance), pushed.clone()),
+    );
+    // The fake merges only a pull request it holds, at its head (#9036), which the chat pushed.
     let head = seed_a_pull_request_and_an_issue(&s.forge);
+    pushed.set(head.clone()).expect("set once");
     if have_gh {
         let (ok, text) = s.gh(&[
             "api",
@@ -1502,7 +1507,7 @@ fn gh_and_glab_merge_where_guards_merge_is_log_and_are_still_refused_another_rep
             "PUT",
             "projects/group%2Fproj/merge_requests/1/merge",
             "-f",
-            "sha=abc1234def5678abc1234def5678abc1234def56",
+            &format!("sha={head}"),
         ]);
         assert!(
             !text.contains("purlis refused"),
@@ -1542,9 +1547,10 @@ impl purlis_core::forge::proxy::HeldSink for Asks {
 }
 
 /// [`setup_with`]'s proxy, under `guards.merge` = `mode`, with a person to ask, as the app wires
-/// it: what it asked is kept in the [`Asked`].
-fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
+/// it: what it asked is kept in the [`Asked`]. The third is the head the chat pushed, once set.
+fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>, Arc<OnceLock<String>>) {
     let asked = Arc::new(Asked::default());
+    let pushed = Arc::new(OnceLock::new());
     let forge = Arc::new(OnceLock::new());
     let stance =
         purlis_core::forge::mergestance::PolicyMergeStance::reading(move || mode, |_, _| {});
@@ -1554,10 +1560,11 @@ fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
             Box::new(AsksTheForge(Arc::clone(&forge))),
             Box::new(Asks(Arc::clone(&asked))),
             Arc::new(stance),
+            pushed.clone(),
         ),
     );
     assert!(forge.set(Arc::clone(&s.forge)).is_ok(), "set once");
-    (s, asked)
+    (s, asked, pushed)
 }
 
 /// **`gh pr merge N` where the base lands through a merge queue** (#8678). gh sends
@@ -1566,9 +1573,8 @@ fn setup_holding(mode: Mode) -> (Setup, Arc<Asked>) {
 /// pins the head only as it is turned on. So the refusal names the route that does reach the
 /// person: an `enqueuePullRequest` pinned to the head, which `enforce` holds as an Ask to enqueue
 /// and `log` carries. Followed as said, that route does what it says. `log` carries it because the
-/// forge says it keeps the head once merged (`deleteBranchOnMerge` false, read through
-/// [`AsksTheForge::pull_head`]): the head is not the chat's own push, so one it would delete is
-/// held whatever the mode (#7848).
+/// chat pushed that head itself, and the forge still has it there (read through
+/// [`AsksTheForge::pull_head`]): anybody else's is held whatever the mode (#10651).
 #[test]
 fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_that_reaches_the_person()
  {
@@ -1577,8 +1583,9 @@ fn gh_pr_merge_where_the_base_has_a_merge_queue_is_refused_naming_the_enqueue_th
         return;
     }
     for mode in [Mode::Enforce, Mode::Log] {
-        let (s, asked) = setup_holding(mode);
+        let (s, asked, pushed) = setup_holding(mode);
         let head = seed_a_pull_request_and_an_issue(&s.forge);
+        pushed.set(head.clone()).expect("set once");
         s.forge.merge_queue().require("main");
 
         let before = s.refusals();
