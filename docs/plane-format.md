@@ -6655,9 +6655,12 @@ set = { PURLIS_HARNESS = "codex" }
   **A runner's host that takes over a chat the last one left** (#10465; ADR 0068 as amended
   2026-12-26) adds `held-by`, its own pid in decimal, `0600`: a sweep leaves a folder that a running
   process made or holds. That host writes the chat's copy of its certificate, `ca.pem`, again in
-  place. A host whose chats outlive it adds `used-by` as the chat starts, the pid of the chat's
-  program, the same way (#10603): a sweep leaves the folder while that program runs, its host
-  crashed or not. A runner's host removes the folder as the chat ends.
+  place. A host whose chats outlive it adds `used-by` as the chat starts, which names the chat's
+  program (#10603), `0600`: `{"process":…,"process_started":…,"boot":…}`, its pid, when it started
+  as the kernel says it, and the boot of the machine that was in, as the host record has them, the
+  last two left out where the system names none. A sweep leaves the folder while that very program
+  runs, its host crashed or not, and not for a later process given its pid (#10781). A runner's
+  host removes the folder as the chat ends.
 - **Written by:** `crates/purlis-core/src/forgewire.rs` (`compose`), where the `forge-wiring`
   feature is on, which it is by default (ADR 0128 D3c, "One login", slices B and K). **Under the app's state,
   which every chat is denied writing**, never in the chat's own temporary folder: `bin/` goes
@@ -9228,9 +9231,9 @@ from then on it is recorded, and a relaunch runs `codex resume <id>` or `opencod
   name this does not make. **purlis only.**
   **On a runner whose chats outlive a restart of their host** (#10465; ADR 0068 as amended
   2026-12-26), the next host opens the route again in the same folder and adds `held-by`, its own
-  pid in decimal, `0600`. The host the chat starts on adds `used-by`, the pid of the chat's program,
-  the same way (#10603). The app and the host remove only a folder that no running process made,
-  holds or uses.
+  pid in decimal, `0600`. The host the chat starts on adds `used-by`, which names the chat's program
+  as it does in the chat's forge wiring (`.purlis/app/forge-wire/`, #10603, #10781). The app and the
+  host remove only a folder that no running process made, holds or uses.
 - **Tier:** Machine, device-bound, transient — it lasts as long as the run; the app sweeps it.
 - **Written by:** `forgeroute::ForgeRoutes::start_scoped`, which `ForgeRoutes::guard` and a
   runner's forward start a route through, makes the folder, and the route's end removes it

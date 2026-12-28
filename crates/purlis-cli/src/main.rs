@@ -1697,8 +1697,13 @@ impl purlis_host::Compose for Composes {
         }
     }
 
-    fn notes_who_uses_its_route(&self, kept: &serde_json::Value, process: u32) {
-        if let Err(why) = purlis_core::forge::reopened::note_used(kept, process) {
+    fn notes_who_uses_its_route(
+        &self,
+        project: &std::path::Path,
+        kept: &serde_json::Value,
+        process: u32,
+    ) {
+        if let Err(why) = purlis_core::forge::reopened::note_used_here(project, kept, process) {
             voice::err(format!(
                 "a chat's forge route may not outlive a crash of this host: {why}"
             ));
