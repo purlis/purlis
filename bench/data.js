@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798464664397,
+  "lastUpdate": 1798469740642,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90552,6 +90552,48 @@ window.BENCHMARK_DATA = {
             "value": 101.1789425,
             "unit": "ms",
             "extra": "median of 5 runs: 100.489, 101.017, 101.179, 102.004, 102.263 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "83e49429b6c91ad140aa739b261cadc5960febe8",
+          "message": "The merge Ask waits for required checks and takes two presses (#10785) (#10791)\n\n* Red tests: a held enqueue waits for required checks and takes two presses (#10785)\n\nThe fake forge gains required checks and a ruleset a test can lift.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* A held merge waits for its required checks and takes two presses (#10785)\n\nThe ask judges the checks by the ones its base requires, offers no press while\none is pending, and names a failed check that is not required as that. A read\nthat came late is read once more inside the press and never counts as a change;\nstill unread, nothing is performed and the yes stands. Only a decision fact that\nchanged, and not for the tighter or greener, asks again, in one line that says\nwhat changed. ADR 0124 is amended.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* A held merge never acts while its required checks are unread, and unread facts stay unread (#10785)\n\nReview round: the question's digest covers the required list, what changed is\nsaid of the last question only, a fact stays unread until a read gives it, a\nrule bound to an app is met by that app's check alone, an unreadable required\nlist withdraws the press and is read again by the watch, and the Inbox drops a\nconfirmation whose option is withdrawn. Adds the forge contract case for\nrequired_checks.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* A status whose app purlis can't know still offers the press, and a refused list of required checks says what to do (#10785)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* A status alone offers no press where the sign-in skips the check of its app, and an unread list of required checks says only what applies (#10785)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* Marker: this run draws the guard oracle's whole list; the next commit removes it (#10785)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n* Remove the guard oracle's marker: the whole list ran on the commit before (#10785)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVZJGBS9Q9WXWVHFZC06ZH4\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T13:59:34Z",
+          "tree_id": "0be03d206bace7332540983de44f3e0f256c543a",
+          "url": "https://github.com/purlis/purlis/commit/83e49429b6c91ad140aa739b261cadc5960febe8"
+        },
+        "date": 1798469719296,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7367825,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.712, 0.720, 0.737, 0.739, 0.745 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.443403,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.329, 16.335, 16.443, 16.472, 16.542 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3863845,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.145, 101.182, 101.386, 101.757, 102.866 ms"
           }
         ]
       }
