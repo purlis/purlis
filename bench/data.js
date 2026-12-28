@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798448732136,
+  "lastUpdate": 1798449817078,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90216,6 +90216,48 @@ window.BENCHMARK_DATA = {
             "value": 100.7516415,
             "unit": "ms",
             "extra": "median of 5 runs: 100.032, 100.538, 100.752, 100.854, 101.271 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "ced682277d957d8445c0130947430c0a25a080fe",
+          "message": "B-03: a chat can vouch for a request's head, where it is above the head owner or in another lineage (#10835)\n\n* B-03: the tests for who may vouch, with stubs (#10645)\n\nThe tests alone, each to fail on its own assertion: nothing judges or records a vouch yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE6KHR151EBQD5ZT4687DH\nPurlis-Persona: steward\n\n* B-03: a chat can vouch for a request's head (#10645)\n\nThe vouch tool hands the app a verdict on a request at a commit. The app records it only when the\ncommit is the head now, and only for a chat above the head owner or in another lineage, read by\nlineageroot::read for both chats. A record that does not read whole refuses it.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE6KHR151EBQD5ZT4687DH\nPurlis-Persona: steward\n\n* B-03: the pool's refusal and the wire's are shown red (#10645)\n\nBoth were in the first commit, so their two tests passed there. They are out of this one, to be\nseen to fail, and back in the next. The vouching tests move to their module's own folder, where\nthe provisioning scan knows them for tests.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE6KHR151EBQD5ZT4687DH\nPurlis-Persona: steward\n\n* B-03: a vouch from a pool, or one that names a project, is refused (#10645)\n\nA chat on a runner or a native host is refused by the link its line came over, before anything is\nread. A line that names what it may not name is not read at all.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAVE6KHR151EBQD5ZT4687DH\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T08:26:08Z",
+          "tree_id": "d87efe17a16623296b9298eea78dba49edb5dac6",
+          "url": "https://github.com/purlis/purlis/commit/ced682277d957d8445c0130947430c0a25a080fe"
+        },
+        "date": 1798449792519,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5669795,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.544, 0.560, 0.567, 0.575, 0.578 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.223527500000003,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.158, 16.208, 16.224, 16.241, 16.328 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.859232,
+            "unit": "ms",
+            "extra": "median of 5 runs: 99.759, 100.321, 100.859, 101.129, 101.627 ms"
           }
         ]
       }
