@@ -517,6 +517,47 @@ export const AScreenNotMasked: Story = {
   },
 };
 
+/** The screen of a chat from before what the home knows of its secrets: the way to it, and no Try
+ *  again. */
+export const AScreenFromBefore: Story = {
+  args: {
+    home: sampleHome({
+      screen: ((_chat, told) => {
+        told({ is: "withheld", fromBefore: true });
+        return () => undefined;
+      }) satisfies Home["screen"],
+    }),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await toTab(userEvent, "Screen");
+    await waitFor(() => expect(canvas.getByText(/press Show on phones/)).toBeVisible());
+    await expect(canvas.queryByRole("button", { name: "Try again" })).toBeNull();
+    await untilFocused(
+      () => canvas.getByRole("tab", { name: "Screen" }),
+      "The tab keeps the keyboard",
+    );
+    expectFocusInSight();
+  },
+};
+
+/** The changes of such a chat. */
+export const ChangesFromBefore: Story = {
+  args: {
+    home: sampleHome({ changes: () => Promise.resolve({ masked: false, fromBefore: true }) }),
+  },
+  play: async ({ canvas, userEvent }) => {
+    await openFooter(userEvent);
+    await toTab(userEvent, "Changes");
+    await waitFor(() => expect(canvas.getByText(/press Show on phones/)).toBeVisible());
+    await untilFocused(
+      () => canvas.getByRole("tab", { name: "Changes" }),
+      "The tab keeps the keyboard",
+    );
+    expectFocusInSight();
+  },
+};
+
 /**
  * **The Chats tab**: the large title and the chats; a chat opened from it is pushed with no tab
  * bar and Back says "Chats", and the Inbox keeps where it was meanwhile.

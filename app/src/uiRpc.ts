@@ -721,6 +721,8 @@ export const commands = {
 	confirmPhone: __WINDOW_ONLY_RESULT,
 	cancelPhonePairing: __WINDOW_ONLY_RESULT,
 	phoneChatStates: __WINDOW_ONLY_RESULT,
+	chatsFromBefore: __WINDOW_ONLY_RESULT,
+	showChatOnPhones: __WINDOW_ONLY_RESULT,
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	stuckFine: __WINDOW_ONLY_RESULT,
@@ -5289,6 +5291,19 @@ export type ChatEvent =
 export type ChatEvents = {
 	plane: PlaneId,
 	events: ChatEvent[],
+};
+
+/**  **An open chat a phone is shown the conversation of only**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
 };
 
 /**  **What the window shows for a chat link opened.** */

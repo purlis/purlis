@@ -337,7 +337,12 @@ pub enum PhoneScreen {
     /// told whether the phone still watches; the phone is sent nothing.
     Unchanged {},
     /// Not sent: the window could not be sure every secret on it is masked.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether that is because the chat began before what the window knows of its secrets
+        /// (1.132, #10585).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_before: bool,
+    },
     /// Not sent: larger than a phone is sent.
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
@@ -364,7 +369,10 @@ impl std::fmt::Debug for PhoneScreen {
                 .field("learned", learned)
                 .finish(),
             Self::Unchanged {} => f.write_str("Unchanged"),
-            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::OpenOnYourComputer { from_before } => f
+                .debug_struct("OpenOnYourComputer")
+                .field("from_before", from_before)
+                .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
         }
@@ -421,7 +429,12 @@ pub enum PhoneRead {
         earlier: Option<u64>,
     },
     /// Not sent: the window could not be sure every secret in it is masked.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether that is because the chat began before what the window knows of its secrets
+        /// (1.132, #10585).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_before: bool,
+    },
     /// Not sent: larger than [`MOST_READ_BYTES`].
     TooLarge {},
     /// The chat, or the run the phone saw, is there no more.
@@ -454,7 +467,10 @@ impl std::fmt::Debug for PhoneRead {
                 .field("rows", &rows.len())
                 .field("earlier", earlier)
                 .finish(),
-            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::OpenOnYourComputer { from_before } => f
+                .debug_struct("OpenOnYourComputer")
+                .field("from_before", from_before)
+                .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
         }

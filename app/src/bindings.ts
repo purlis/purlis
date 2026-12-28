@@ -1591,6 +1591,18 @@ export const commands = {
 	 *  came into it (#10130): what a paired phone's Chats tab is told of it. Kept in memory only.
 	 */
 	phoneChatStates: (plane: PlaneId, chats: ChatStateForAPhone[]) => typedError<null, string>(__TAURI_INVOKE("phone_chat_states", { plane, chats })),
+	/**
+	 *  **The open chats a phone is shown the conversation of only**, in every project open here (#10585,
+	 *  ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from the
+	 *  records of those it goes on from.
+	 */
+	chatsFromBefore: () => typedError<ChatFromBefore[], string>(__TAURI_INVOKE("chats_from_before")),
+	/**
+	 *  **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
+	 *  before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
+	 *  what is known now. The press names the chat by its own id `chat`. The window's alone.
+	 */
+	showChatOnPhones: (plane: PlaneId, session: number, chat: string) => typedError<null, string>(__TAURI_INVOKE("show_chat_on_phones", { plane, session, chat })),
 	/**  What each chat of a project last told: Stuck? and work left behind. */
 	chatsNoticed: (plane: PlaneId) => typedError<ChatNoticed[], string>(__TAURI_INVOKE("chats_noticed", { plane })),
 	/**  **"It's fine"**: chat `session` is not stuck until it changes state. */
@@ -9283,6 +9295,19 @@ export type ChatEvent =
 export type ChatEvents = {
 	plane: PlaneId,
 	events: ChatEvent[],
+};
+
+/**  **An open chat a phone is shown the conversation of only**, as Settings lists it (#10585). */
+export type ChatFromBefore = {
+	/**  The project it is in. */
+	plane: PlaneId,
+	/**  The chat, by its number. */
+	session: number,
+	/**  Its own id, which the press names. */
+	chat: string,
+	name: string,
+	/**  The project's folder, by its name. */
+	project: string,
 };
 
 /**  **What the window shows for a chat link opened.** */

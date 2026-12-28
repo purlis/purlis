@@ -32,18 +32,16 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use purlis_client_protocol::{
-    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow, Followed, FromClient,
-    FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads, ScreenShown, Snapshot,
-    signed,
-};
 use purlis_client_protocol::signed::PhoneKey;
+use purlis_client_protocol::{
+    self as protocol, Act, Acted, Approves, ApprovesWith, ChatCursor, Cursor, Doing, Follow,
+    Followed, FromClient, FromHome, Moved, Outcome, PageOf, ReadOf, ReadShown, Reading, Reads,
+    ScreenShown, Snapshot, signed,
+};
 use zeroize::Zeroizing;
 
 use crate::BridgeError;
-use crate::approval::{
-    self, Biometry, BiometryStands, Going, HeldKeys, KeysNow, Phone,
-};
+use crate::approval::{self, Biometry, BiometryStands, Going, HeldKeys, KeysNow, Phone};
 use crate::kept::{self, Kept, Named, ShownAnswer, Written};
 use crate::link::Broke;
 use crate::pairing::hex;
@@ -589,7 +587,11 @@ impl Client {
     pub fn forget(&self, action: String) {
         let mut state = self.state();
         state.prepared.remove(&action);
-        if state.giving.as_ref().is_some_and(|new| new.action == action) {
+        if state
+            .giving
+            .as_ref()
+            .is_some_and(|new| new.action == action)
+        {
             state.giving = None;
         }
     }
@@ -910,7 +912,11 @@ impl Client {
             .as_ref()
             .is_some_and(|connection| connection.viewed_at.is_some());
         // From here the pending action itself says that the key is being given.
-        if state.giving.as_ref().is_some_and(|new| new.action == action) {
+        if state
+            .giving
+            .as_ref()
+            .is_some_and(|new| new.action == action)
+        {
             state.giving = None;
         }
         state.pending.push(Pending {
@@ -1052,8 +1058,7 @@ impl State {
         let Some(approves) = self.view.as_mut().and_then(|view| view.approves.as_mut()) else {
             return false;
         };
-        let is_in_use =
-            matches!(&approves.with, ApprovesWith::ApprovalKey { key } if Some(key) == name.as_ref());
+        let is_in_use = matches!(&approves.with, ApprovesWith::ApprovalKey { key } if Some(key) == name.as_ref());
         if name.is_none() || is_in_use || approves.waiting == name {
             return false;
         }
@@ -1874,7 +1879,10 @@ pub(crate) fn for_the_page(what: Reads, reading: Reading) -> Option<String> {
             }
             serde_json::json!({ "masked": true, "shown": shown })
         }
-        Reading::OpenOnYourComputer {} => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: false } => return open_on_your_computer(),
+        Reading::OpenOnYourComputer { from_before: true } => {
+            serde_json::json!({ "masked": false, "fromBefore": true })
+        }
         Reading::TooLarge {} => serde_json::json!({ "masked": false, "tooLarge": true }),
         Reading::Shown(_) | Reading::Gone {} | Reading::Refused { .. } => return None,
     };
@@ -1902,7 +1910,10 @@ fn screen_for_the_page(screen: ScreenShown) -> String {
             }
             said.to_string()
         }
-        ScreenShown::OpenOnYourComputer {} => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: false } => SCREEN_WITHHELD.to_owned(),
+        ScreenShown::OpenOnYourComputer { from_before: true } => {
+            r#"{"is":"withheld","fromBefore":true}"#.to_owned()
+        }
         ScreenShown::TooLarge {} => r#"{"is":"too_large"}"#.to_owned(),
         ScreenShown::Gone {} => r#"{"is":"gone"}"#.to_owned(),
     }

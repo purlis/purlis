@@ -30,9 +30,11 @@
 //! the phone saw, but a shell tab, of whose words nothing is told ([`is_read`]). A line the masks
 //! cannot be sure of is hidden by itself. A chat begun before the time from which purlis knows what it
 //! remembered shows its conversation alone ([`may_have_drawn_what_is_not_known`]), and its asks as a
-//! mask (`hostedasks`). A text whose doubt has no lines to be kept to, and a change outside a branch of
-//! the chat's own, each answer *open it on your computer*. A read larger than a frame carries, or
-//! slower to make than a phone waits, answers *too large*.
+//! mask (`hostedasks`), and the phone is told that this is why. It is shown whole again once the person
+//! says so of it in Settings, under Phones ([`show_chat_on_phones`], #10585). A text whose doubt has no
+//! lines to be kept to, and a change outside a branch of the chat's own, each answer *open it on your
+//! computer*. A read larger than a frame carries, or slower to make than a phone waits, answers *too
+//! large*.
 
 use std::collections::HashMap;
 use std::sync::Mutex;
@@ -535,7 +537,7 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     if read.what != PhoneReads::Conversation
         && may_have_drawn_what_is_not_known(held.chats(), read.chat)
     {
-        return PhoneRead::OpenOnYourComputer {};
+        return PhoneRead::OpenOnYourComputer { from_before: true };
     }
     let until = Instant::now() + MOST_READ_TIME;
     let shown = match read.what {
@@ -556,7 +558,7 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
     match shown {
         Some(shown) if fits(&shown) => shown,
         Some(_) => PhoneRead::TooLarge {},
-        None => PhoneRead::OpenOnYourComputer {},
+        None => PhoneRead::OpenOnYourComputer { from_before: false },
     }
 }
 
@@ -565,6 +567,93 @@ fn read_of_the_chat(held: &Held, read: &ReadForAPhone) -> PhoneRead {
 /// ([`crate::chats::Chats::began_at`]).
 pub(crate) fn may_have_drawn_what_is_not_known(chats: &crate::chats::Chats, chat: u32) -> bool {
     unknown_before().is_some_and(|unknown| chats.began_at(chat).is_none_or(|began| began < unknown))
+}
+
+/// **An open chat a phone is shown the conversation of only**, as Settings lists it (#10585).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, specta::Type)]
+pub struct ChatFromBefore {
+    /// The project it is in.
+    pub plane: PlaneId,
+    /// The chat, by its number.
+    pub session: u32,
+    /// Its own id, which the press names.
+    pub chat: String,
+    pub name: String,
+    /// The project's folder, by its name.
+    pub project: String,
+}
+
+/// **The open chats of `held` a phone is shown the conversation of only**, in the strip's order: each
+/// may have drawn what the masks do not know, and has an id to say so of.
+fn from_before(held: &Held) -> Vec<ChatFromBefore> {
+    let chats = held.chats();
+    let project = held
+        .root()
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let open = chats.open_now().into_iter().map(|one| one.session);
+    open.filter(|chat| is_read(chats, *chat) && may_have_drawn_what_is_not_known(chats, *chat))
+        .filter_map(|session| {
+            Some(ChatFromBefore {
+                plane: held.plane_id().clone(),
+                session,
+                chat: chats.id_of(session)?,
+                name: chats.shown_name(session)?,
+                project: project.clone(),
+            })
+        })
+        .collect()
+}
+
+/// **The person lets phones be shown chat `session` of `held` whole**, where it is still the chat with
+/// id `chat`, as the press was drawn.
+fn shown_on_phones(held: &Held, session: u32, chat: &str) -> Result<(), String> {
+    if held.chats().show_on_phones_whole(session, chat) {
+        Ok(())
+    } else {
+        Err("Nothing was changed: that chat has closed.".to_owned())
+    }
+}
+
+/// **The open chats a phone is shown the conversation of only**, in every project open here (#10585,
+/// ADR 0138 as amended 2026-12-28). Off the window's thread, as when a chat began is read from the
+/// records of those it goes on from.
+#[tauri::command]
+#[specta::specta]
+pub async fn chats_from_before(
+    planes: tauri::State<'_, Planes>,
+) -> Result<Vec<ChatFromBefore>, String> {
+    let mut open = planes.every_held();
+    crate::answer(
+        "chats_from_before",
+        "the chats phones are shown less of",
+        move || {
+            open.sort_by(|one, other| one.root().cmp(other.root()));
+            Ok(open.iter().flat_map(|held| from_before(held)).collect())
+        },
+    )
+    .await
+}
+
+/// **The person's press that lets phones be shown chat `session` whole** (#10585), though it began
+/// before what purlis knows of its secrets: its screen, history, report, changes and asks, masked by
+/// what is known now. The press names the chat by its own id `chat`. The window's alone.
+#[tauri::command]
+#[specta::specta]
+pub async fn show_chat_on_phones(
+    planes: tauri::State<'_, Planes>,
+    plane: PlaneId,
+    session: u32,
+    chat: String,
+) -> Result<(), String> {
+    let held = planes.held(&plane)?;
+    crate::answer(
+        "show_chat_on_phones",
+        "showing the chat on phones",
+        move || shown_on_phones(&held, session, &chat),
+    )
+    .await
 }
 
 /// **What chat `chat` said last, and whether it may hold a value the masks do not know**, by the rule
@@ -601,7 +690,7 @@ pub(crate) fn not_read(chats: &crate::chats::Chats, chat: u32, run: &str) -> Opt
     if !forphone::may_read(chats.run_of(chat).as_deref(), run) {
         return Some(PhoneRead::Gone {});
     }
-    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer {})
+    (!is_read(chats, chat)).then_some(PhoneRead::OpenOnYourComputer { from_before: false })
 }
 
 /// **The page `page` of what this process heard of chat `chat` in its run `run`**, and whether that
@@ -1366,9 +1455,15 @@ mod tests {
         assert_eq!(line(), said);
 
         UNKNOWN_BEFORE.set(Some(began + 1));
-        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+        assert_eq!(
+            report(),
+            PhoneRead::OpenOnYourComputer { from_before: true }
+        );
         for what in [PhoneReads::Changes, PhoneReads::History] {
-            assert_eq!(reads(&held, lead, what), PhoneRead::OpenOnYourComputer {});
+            assert_eq!(
+                reads(&held, lead, what),
+                PhoneRead::OpenOnYourComputer { from_before: true }
+            );
         }
         // An earlier process heard what it said last.
         assert!(said_last(&held, lead).is_some_and(|(_, unknown)| unknown));
@@ -1387,7 +1482,7 @@ mod tests {
         UNKNOWN_BEFORE.set(Some(u64::MAX));
         assert_eq!(
             reads(&held, lead, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer {},
+            PhoneRead::OpenOnYourComputer { from_before: true },
             "it is one from before"
         );
         let shown = "It works with *** now.";
@@ -1440,7 +1535,7 @@ mod tests {
         ));
         assert_eq!(
             reads(&held, back, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer {}
+            PhoneRead::OpenOnYourComputer { from_before: true }
         );
         assert_eq!(conversation_read(&held, back).0, ["The build is fixed."]);
 
@@ -1450,7 +1545,7 @@ mod tests {
         held.chats().resumed_from_for_tests(lead, &closed);
         assert_eq!(
             reads(&held, lead, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer {}
+            PhoneRead::OpenOnYourComputer { from_before: true }
         );
     }
 
@@ -1471,7 +1566,10 @@ mod tests {
         UNKNOWN_BEFORE.set(Some(began(resumed) + 1));
         assert_eq!(report(), shown, "it resumed none");
         held.chats().resumed_from_for_tests(lead, resumed);
-        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+        assert_eq!(
+            report(),
+            PhoneRead::OpenOnYourComputer { from_before: true }
+        );
 
         UNKNOWN_BEFORE.set(Some(began(resumed)));
         assert_eq!(report(), shown);
@@ -1535,7 +1633,10 @@ mod tests {
         assert!(matches!(report(), PhoneRead::Report { .. }));
 
         UNKNOWN_BEFORE.set(Some(began(first) + 1));
-        assert_eq!(report(), PhoneRead::OpenOnYourComputer {});
+        assert_eq!(
+            report(),
+            PhoneRead::OpenOnYourComputer { from_before: true }
+        );
     }
 
     #[test]
@@ -1551,7 +1652,11 @@ mod tests {
 
             makes_it_so(&held, lead);
 
-            assert_eq!(report(), PhoneRead::OpenOnYourComputer {}, "{how}");
+            assert_eq!(
+                report(),
+                PhoneRead::OpenOnYourComputer { from_before: true },
+                "{how}"
+            );
             let (said, _) = conversation_read(&held, lead);
             assert_eq!(said, ["The build is fixed."], "{how}");
         };
@@ -1577,6 +1682,65 @@ mod tests {
     }
 
     #[test]
+    fn a_chat_from_before_is_shown_whole_once_the_person_says_so_and_no_other_is() {
+        let (_dir, held, lead, task) = two_chats();
+        held.chats()
+            .runs_a_harness_for_tests(task, purlis_core::harness::Harness::ClaudeCode);
+        for chat in [lead, task] {
+            answered(&held, chat, "The build is fixed.");
+        }
+        UNKNOWN_BEFORE.set(Some(u64::MAX - 1));
+        let withheld = PhoneRead::OpenOnYourComputer { from_before: true };
+        let report = |chat| reads(&held, chat, PhoneReads::Report);
+        let listed = || from_before(&held);
+        assert_eq!(
+            (report(lead), report(task)),
+            (withheld.clone(), withheld.clone())
+        );
+        let before = listed();
+        let sessions: Vec<u32> = before.iter().map(|one| one.session).collect();
+        assert_eq!(sessions, [lead, task]);
+        assert_eq!(before[0].project, "project");
+        assert_eq!(&before[0].plane, held.plane_id());
+
+        // A press drawn for another chat of that number does nothing.
+        let another = purlis_core::reopen::mint();
+        assert!(shown_on_phones(&held, lead, &another).is_err());
+        assert_eq!(report(lead), withheld);
+        assert_eq!(listed(), before);
+
+        shown_on_phones(&held, lead, &before[0].chat).expect("it is that chat");
+
+        let shown = PhoneRead::Report {
+            text: Some("The build is fixed.".to_owned()),
+        };
+        assert_eq!((report(lead), report(task)), (shown, withheld));
+        assert!(!may_have_drawn_what_is_not_known(held.chats(), lead));
+        assert_eq!(listed(), before[1..]);
+    }
+
+    #[test]
+    fn a_chat_resumed_from_one_the_person_shows_whole_is_shown_whole_too() {
+        let (_dir, held, lead, task) = two_chats();
+        answered(&held, lead, "The build is fixed.");
+        let resumed = held.chats().id_of(task).expect("it has an id");
+        // It goes on from a chat purlis keeps no record of.
+        let first = "01K5XWB3QZ0000000000000000";
+        held.chats().resumed_from_for_tests(task, first);
+        held.chats().resumed_from_for_tests(lead, &resumed);
+        UNKNOWN_BEFORE.set(Some(1_000));
+        let report = || reads(&held, lead, PhoneReads::Report);
+        assert_eq!(
+            report(),
+            PhoneRead::OpenOnYourComputer { from_before: true }
+        );
+
+        shown_on_phones(&held, task, &resumed).expect("it is that chat");
+
+        assert!(matches!(report(), PhoneRead::Report { .. }));
+    }
+
+    #[test]
     fn a_shell_tab_has_neither_its_branch_nor_a_line_told_nor_is_it_finished() {
         let (_dir, held, _lead, task) = two_chats();
         held.tasks()
@@ -1597,7 +1761,7 @@ mod tests {
         assert!(!finished());
         assert_eq!(
             reads(&held, task, PhoneReads::Report),
-            PhoneRead::OpenOnYourComputer {}
+            PhoneRead::OpenOnYourComputer { from_before: false }
         );
 
         // The same of a chat a harness runs is told.
@@ -1654,7 +1818,7 @@ mod tests {
         let run = chats.run_of(task).expect("it is in a run");
         assert_eq!(
             not_read(chats, task, &run),
-            Some(PhoneRead::OpenOnYourComputer {}),
+            Some(PhoneRead::OpenOnYourComputer { from_before: false }),
             "a shell tab is not read"
         );
         // In no sandbox.

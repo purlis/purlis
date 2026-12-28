@@ -457,6 +457,10 @@ const LET_GO_HELD: usize = 256;
 /// The most chats a conversation is followed back over ([`Chats::began_at`]).
 const MOST_GONE_ON_FROM: usize = 64;
 
+/// When a chat the person lets phones be shown whole counts from ([`Chats::began_at`]): later than any
+/// time before which something is unknown.
+const FROM_NO_TIME: u64 = u64::MAX;
+
 /// How long until a chat that was not found is looked for again ([`Chats::began_at`]).
 const ORIGIN_LOOKED_UP_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 
@@ -4117,10 +4121,19 @@ impl Chats {
     /// earliest of the chat's own start and that of each chat it goes on from, back to the one that
     /// resumed none (`Identity::resumed_from`). `None` where that cannot be told: a chat with no id,
     /// one whose arguments name a session, or one that goes on from a chat purlis keeps no record of.
+    /// [`FROM_NO_TIME`] where the person lets phones be shown it whole.
     pub fn began_at(&self, session: u32) -> Option<u64> {
         let (chat, how) = lock(&self.open)
             .get(&session)
             .map(|one| (one.chat.clone(), one.how.clone()))?;
+        if chat
+            .identity
+            .id
+            .as_deref()
+            .is_some_and(purlis_core::secrets::seen::is_shown_whole)
+        {
+            return Some(FROM_NO_TIME);
+        }
         let named = Reopened::Fresh(purlis_core::reopen::Fresh::SessionNamedByTheOperator);
         if how == named || names_a_session(&chat) {
             return None;
@@ -4146,13 +4159,29 @@ impl Chats {
         origin.began.map(|began| began.min(own))
     }
 
-    /// When the first of the chats the chat with id `from` goes on from began, itself among them:
+    /// **The person lets phones be shown chat `session` whole** (#10585), and each chat resumed from it,
+    /// whatever it goes on from: false, with nothing kept, where it is not the chat with id `id`.
+    pub fn show_on_phones_whole(&self, session: u32, id: &str) -> bool {
+        if self.id_of(session).as_deref() != Some(id) {
+            return false;
+        }
+        purlis_core::secrets::seen::show_whole(id);
+        // Those found before the person said so count what it goes on from.
+        lock(&self.origins).clear();
+        true
+    }
+
+    /// When the first of the chats the chat with id `from` goes on from began, itself among them, and
+    /// no further back than one the person lets phones be shown whole:
     /// `None` where one of them is not known, or named its session itself.
     fn origin_of(&self, from: &str) -> Option<u64> {
         let closed = purlis_core::chatrecords::every(&self.project);
         let mut at = from.to_owned();
-        let mut began = u64::MAX;
+        let mut began = FROM_NO_TIME;
         for _ in 0..MOST_GONE_ON_FROM {
+            if purlis_core::secrets::seen::is_shown_whole(&at) {
+                return Some(began);
+            }
             began = began.min(purlis_core::secrets::seen::began(&at)?);
             let chat = self.held_or_let_go(&at).or_else(|| {
                 purlis_core::chatrecords::of_id(&closed, &at).and_then(|record| record.chat.clone())

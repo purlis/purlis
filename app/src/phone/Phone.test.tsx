@@ -1321,6 +1321,33 @@ describe("what a chat made", () => {
     await reads("first");
   });
 
+  it("says how a chat from before is shown, offers no Try again, and draws its screen once it comes", async () => {
+    const { watch, says } = followed();
+    await openScreen({ screen: watch });
+
+    says({ is: "withheld", fromBefore: true });
+
+    await screen.findByText("This screen can't be shown here");
+    expect(
+      screen.getByText(/^This chat began before purlis was updated or restarted/),
+    ).toHaveTextContent("press Show on phones");
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    says(shows("first"));
+    await reads("first");
+    expect(watch).toHaveBeenCalledTimes(1);
+  });
+
+  it("says how the changes of a chat from before are shown", async () => {
+    const { user } = phone({
+      shown: SHOWN,
+      home: { changes: () => Promise.resolve({ masked: false, fromBefore: true }) },
+    });
+    await openChat(user, /^Footer links/);
+    await showTab(user, "Changes");
+    await screen.findByText("The list of changes can't be shown on a phone");
+    expect(screen.getByText(/press Show on phones/)).toBeInTheDocument();
+  });
+
   it("stops following a chat's screen when another part of the chat is shown, or its page is left", async () => {
     const { watch, says, open } = followed();
     const { user } = await openScreen({ screen: watch });

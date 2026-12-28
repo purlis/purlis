@@ -32,8 +32,21 @@ export const NotAnswered = ({ what, onAgain }: { what: string; onAgain: () => vo
   />
 );
 
+/** Why the home keeps a chat's screen and its other reads to itself where the chat began before what
+ *  it knows of the chat's secrets, and the way to them. */
+export const FROM_BEFORE =
+  "This chat began before purlis was updated or restarted, so a secret it showed then may not be masked. To see it here, open Settings on your computer, go to Phones and press Show on phones.";
+
 /** That `what` is read on the computer, and why. */
-export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLarge?: boolean }) {
+export function OnTheComputer({
+  what,
+  tooLarge = false,
+  fromBefore = false,
+}: {
+  what: string;
+  tooLarge?: boolean;
+  fromBefore?: boolean;
+}) {
   if (tooLarge)
     return (
       <EmptyState
@@ -48,7 +61,9 @@ export function OnTheComputer({ what, tooLarge = false }: { what: string; tooLar
       role="status"
       variant="panel"
       headline={`The ${what} can't be shown on a phone`}
-      body={`${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`}
+      body={
+        fromBefore ? FROM_BEFORE : `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`
+      }
     />
   );
 }
@@ -84,6 +99,9 @@ export function Reading<T>({
   if (got?.from !== read || got.tries !== tries) return <BeingRead what={what} />;
   if (got.read === undefined)
     return <NotAnswered what={what} onAgain={() => setTries((was) => was + 1)} />;
-  if (!got.read.masked) return <OnTheComputer what={what} tooLarge={got.read.tooLarge} />;
+  if (!got.read.masked)
+    return (
+      <OnTheComputer what={what} tooLarge={got.read.tooLarge} fromBefore={got.read.fromBefore} />
+    );
   return children(got.read.shown);
 }

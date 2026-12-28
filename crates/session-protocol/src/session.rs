@@ -894,9 +894,15 @@ use crate::view::{Limits, Views};
 /// ([`Command::TellHome`], [`DECIDES`]), and the host answers with what it holds that the window
 /// should too ([`Answer::HomeHolds`]). It answers a chat's question from them, a window there or
 /// not. A host before 1.130 is told nothing, and hands each question to the window as before.
+///
+/// 1.132 has a window say that a chat's screen, or a read of it, is on the computer because the chat
+/// began before what the window knows of its secrets (#10585, ADR 0138 as amended 2026-12-28):
+/// `from_before` in [`crate::phones::PhoneScreen::OpenOnYourComputer`] and
+/// [`crate::phones::PhoneRead::OpenOnYourComputer`]. An end before 1.132 passes over it, and its phone
+/// is told to open the chat on the computer, as before.
 pub const VERSION: Version = Version {
     major: 1,
-    minor: 130,
+    minor: 132,
 };
 
 /// The version that first stands down for a window of another build (#10478): none is asked of a

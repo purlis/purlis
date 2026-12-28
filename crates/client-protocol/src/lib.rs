@@ -54,8 +54,10 @@ pub const MAGIC: &[u8; 8] = b"\x89PCP\r\n\x1a\n";
 /// its conversations goes ([`Moved::ForgetConversations`]). 1.9 is passed over: another change
 /// held the number, and no home and no phone speaks it. 1.10 (ADR 0136 as amended 2026-12-26): what the home holds of this phone's approval key ([`Approves`]), a new key given
 /// to it and a key said to be gone ([`Doing::UseApprovalKey`], [`Doing::ApprovalKeyGone`]), and a
-/// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]).
-pub const VERSION: (u16, u16) = (1, 10);
+/// refusal that says what is wrong with the key ([`Outcome::NoApprovalKey`]). 1.11 (#10585): that a
+/// screen or a read is on the computer because its chat began before what the home knows of its
+/// secrets ([`ScreenShown::OpenOnYourComputer`], [`Reading::OpenOnYourComputer`]).
+pub const VERSION: (u16, u16) = (1, 11);
 
 /// The version whose home sends names, finished work and marks, and answers a read (#9913).
 pub const READS: (u16, u16) = (1, 2);
@@ -269,7 +271,13 @@ pub enum Reading {
     /// The thing, with every value purlis handed out and every credential-shaped stretch masked.
     Shown(ReadShown),
     /// Not sent: purlis could not be sure every secret in it is masked. Open it on the computer.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether that is because the chat began before what the home knows of its secrets (1.11,
+        /// #10585): the same read answers so until the person lets phones be shown the chat, at the
+        /// computer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_before: bool,
+    },
     /// Too large to send whole: open it on the computer.
     TooLarge {},
     /// The chat, or the run named, is there no more.
@@ -377,7 +385,13 @@ pub enum ScreenShown {
     },
     /// Not sent: purlis could not be sure every secret on it is masked, or no window is open to
     /// show it. Open it on the computer. A later one may be shown.
-    OpenOnYourComputer {},
+    OpenOnYourComputer {
+        /// Whether that is because the chat began before what the home knows of its secrets (1.11,
+        /// #10585). The watch goes on, and a screen comes once the person lets phones be shown the
+        /// chat, at the computer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        from_before: bool,
+    },
     /// Larger than is sent. A later one may be shown.
     TooLarge {},
     /// The chat, or the run named, is there no more: the watch is over.
@@ -403,7 +417,10 @@ impl std::fmt::Debug for ScreenShown {
                 .field("cursor", cursor)
                 .field("learned", learned)
                 .finish(),
-            Self::OpenOnYourComputer {} => f.write_str("OpenOnYourComputer"),
+            Self::OpenOnYourComputer { from_before } => f
+                .debug_struct("OpenOnYourComputer")
+                .field("from_before", from_before)
+                .finish(),
             Self::TooLarge {} => f.write_str("TooLarge"),
             Self::Gone {} => f.write_str("Gone"),
         }
@@ -677,7 +694,7 @@ impl FromHome {
             {
                 Self::ReadAnswer {
                     id,
-                    read: Box::new(Reading::OpenOnYourComputer {}),
+                    read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
                 }
             }
             Self::ReadAnswer { id, read }
@@ -686,7 +703,7 @@ impl FromHome {
             {
                 Self::ReadAnswer {
                     id,
-                    read: Box::new(Reading::OpenOnYourComputer {}),
+                    read: Box::new(Reading::OpenOnYourComputer { from_before: false }),
                 }
             }
             Self::ReadAnswer { id, read } if minor < FOLLOWS.1 => Self::ReadAnswer {

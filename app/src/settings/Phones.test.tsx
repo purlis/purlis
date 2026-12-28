@@ -6,7 +6,13 @@ import { cleanup, render, screen, waitFor, within } from "@testing-library/react
 import { userEvent } from "@testing-library/user-event";
 import { clearMocks, mockIPC } from "@tauri-apps/api/mocks";
 import App from "../App";
-import type { PhonePairingShown, PhoneRouteShown, PhoneShown, PhonesShown } from "../bindings";
+import type {
+  ChatFromBefore,
+  PhonePairingShown,
+  PhoneRouteShown,
+  PhoneShown,
+  PhonesShown,
+} from "../bindings";
 import { forgetThisLaunch } from "../regions";
 import { GLOBAL } from "../windowprefs";
 import { agoSaid, routeSaid } from "./phones";
@@ -70,6 +76,9 @@ let settled: { why: string; phones: PhoneShown[] } | undefined;
 let held: Promise<null> | undefined;
 
 let now: PhonesShown;
+/** The open chats a phone is shown the conversation of only, and what a press on one refuses with. */
+let older: ChatFromBefore[];
+let notShown: string | undefined;
 let sent: { cmd: string; args: Record<string, unknown> }[];
 /** What `confirm_phone` refuses with, if it does. */
 let wrong: string | undefined;
@@ -85,6 +94,8 @@ beforeEach(() => {
   sent = [];
   wrong = undefined;
   settled = undefined;
+  older = [];
+  notShown = undefined;
   mockIPC(
     (cmd, args) => {
       const a = (args ?? {}) as Record<string, unknown>;
@@ -94,6 +105,13 @@ beforeEach(() => {
       if (cmd === "this_machine") return { projects: [], dropped: [], forgetful: null };
       if (cmd === "update_channel") return "stable";
       if (cmd === "phones_shown") return structuredClone(now);
+      if (cmd === "chats_from_before") return structuredClone(older);
+      if (cmd === "show_chat_on_phones") {
+        sent.push({ cmd, args: a });
+        if (notShown !== undefined) throw notShown;
+        older = older.filter((one) => one.chat !== a.chat);
+        return null;
+      }
       if (cmd === "set_phone_route" && now.route !== null) {
         sent.push({ cmd, args: a });
         const network = now.route.networks.find((one) => one.id === a.network);
@@ -235,6 +253,57 @@ describe("You › This machine › Phones", () => {
 
     await waitFor(() => expect(sent).toEqual([{ cmd: "remove_phone", args: { device: "01JB" } }]));
     expect(await within(page).findByText("No phone is paired yet.")).toBeVisible();
+  });
+});
+
+describe("the chats from before what purlis knows of their secrets", () => {
+  const OLDER: ChatFromBefore[] = [
+    { plane: "/p/website", session: 3, chat: "c3", name: "Footer links", project: "website" },
+    { plane: "/p/website", session: 7, chat: "c7", name: "Release notes", project: "website" },
+  ];
+  const press = (page: HTMLElement, name: string) =>
+    within(page).findByRole("button", { name: `Show on phones: ${name}` });
+
+  it("says where there are none", async () => {
+    const page = await phonesPage();
+    expect(await within(page).findByText("Phones can be shown every open chat.")).toBeVisible();
+  });
+
+  it("lets phones be shown the one pressed and no other, and keeps the keyboard in the list", async () => {
+    older = OLDER;
+    const page = await phonesPage();
+    const first = await press(page, "Footer links");
+    expect(sent).toEqual([]);
+
+    await userEvent.click(first);
+
+    expect(await within(page).findByText("Phones are now shown Footer links.")).toBeVisible();
+    expect(sent).toEqual([
+      {
+        cmd: "show_chat_on_phones",
+        args: { plane: "/p/website", session: 3, chat: "c3" },
+      },
+    ]);
+    await waitFor(() =>
+      expect(
+        within(page).queryByRole("button", { name: "Show on phones: Footer links" }),
+      ).toBeNull(),
+    );
+    expect(await press(page, "Release notes")).toBeVisible();
+    expect(within(page).getByRole("group", { name: "Older chats" })).toHaveFocus();
+  });
+
+  it("says why a press did nothing", async () => {
+    older = OLDER;
+    notShown = "Nothing was changed: that chat has closed.";
+    const page = await phonesPage();
+
+    await userEvent.click(await press(page, "Release notes"));
+
+    expect(
+      await within(page).findByText("Nothing was changed: that chat has closed."),
+    ).toBeVisible();
+    expect(within(page).queryByText(/^Phones are now shown/)).toBeNull();
   });
 });
 

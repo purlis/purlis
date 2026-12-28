@@ -467,3 +467,7 @@
 {"reply":{"re":299,"ok":"done"}}
 {"call":{"id":300,"command":"tell_home","project":"01J9PRJCT00000000000000000","facts":{"chats":[],"gone":[7]}}}
 {"reply":{"re":300,"ok":{"home_holds":{"unattended":[3]}}}}
+{"call":{"id":302,"command":"phone_screen","watch":1,"screen":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":302,"ok":"done"}}
+{"call":{"id":303,"command":"phone_read","question":14,"read":{"open_on_your_computer":{"from_before":true}}}}
+{"reply":{"re":303,"ok":"done"}}

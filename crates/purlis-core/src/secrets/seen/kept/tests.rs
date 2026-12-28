@@ -1085,6 +1085,61 @@ fn a_chat_is_from_before_unless_the_app_saw_it_begin_whatever_time_its_id_has() 
 }
 
 #[test]
+fn a_chat_the_person_lets_phones_be_shown_whole_is_so_after_a_restart_until_more_is_unknown() {
+    if !crate::testrun::has_the_process_to_itself() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    // There is no file, so what came before this start is unknown.
+    let started = starts(dir.path());
+    let (said, not_said) = (crate::reopen::mint(), crate::reopen::mint());
+
+    show_whole(&said);
+
+    assert!(is_shown_whole(&said));
+    assert!(!is_shown_whole(&not_said));
+    // When it began is as it was: it is from before all the same.
+    assert_eq!(began(&said), Some(0));
+    quits();
+    starts(dir.path());
+    assert_eq!(unknown_before(), Some(started), "the file is whole");
+    assert!(is_shown_whole(&said));
+
+    // The file is gone, so the next start knows less than the person said it of.
+    quits();
+    std::fs::remove_file(dir.path().join(FILE)).unwrap();
+    starts(dir.path());
+    assert!(!is_shown_whole(&said));
+}
+
+#[test]
+fn what_the_person_said_of_a_chat_goes_as_more_becomes_unknown_and_needs_no_new_epoch() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut kept = read(dir.path());
+    writes(&mut kept);
+    kept.shows_whole("a chat".to_owned());
+    assert!(
+        kept.owed && !kept.behind,
+        "the file only says less without it"
+    );
+    writes(&mut kept);
+    assert!(read(dir.path()).shown_whole.contains("a chat"));
+
+    kept.is_unknown_before(STARTED + 5);
+
+    assert!(kept.shown_whole.is_empty());
+    writes(&mut kept);
+    assert!(read(dir.path()).shown_whole.is_empty());
+    // Where nothing is unknown there is nothing to say it of.
+    let mut whole = Kept {
+        unknown_before: None,
+        ..read(dir.path())
+    };
+    whole.shows_whole("a chat".to_owned());
+    assert!(whole.shown_whole.is_empty());
+}
+
+#[test]
 fn a_full_file_has_about_eleven_megabytes_and_says_that_more_was_known() {
     let dir = tempfile::tempdir().unwrap();
     // Each is of text that never repeats, so it is a digest for each byte.
