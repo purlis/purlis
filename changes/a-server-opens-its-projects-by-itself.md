@@ -1,6 +1,7 @@
 ### Added
 
-- **`purlis serve` can be the home of a project.** It opens the project as it starts and keeps it
-  open with no window, so a chat there is not ended 10 minutes after the last window goes. A project
-  you have not approved on that machine, or that does more than you approved, stays closed and says
-  why (part of #10618).
+- **`purlis serve` can be the home of a project.** It opens the project as it starts, with no
+  window, and a device can start a chat there without opening the project first. A project you have
+  not approved on that machine, or that does more than you approved, stays closed and says why. Where
+  two versions run side by side during an update, the older one stays the home until its last chat
+  has ended (part of #10618).
