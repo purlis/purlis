@@ -197,6 +197,8 @@ export interface Approval {
     | "not_set_up"
     | "off_for_purlis"
     | "none_here"
+    /** The phone says that it can't be used now, for no reason above. */
+    | "unavailable"
     /** The enrolled face or fingerprints changed, which ended the key. */
     | "key_gone"
     /** The computer holds no key of this phone's. */

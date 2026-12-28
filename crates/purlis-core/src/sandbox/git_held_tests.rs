@@ -229,3 +229,75 @@ fn every_wrapped_chat_records_the_project_roots_git_folder_as_held() {
         }
     }
 }
+
+/// A name that differs from a held one only by a letter Unicode's case folding takes for it (the
+/// long s, the Kelvin sign, a ligature) is that name on a disk that folds case (#10736), so the
+/// profile holds it: for Seatbelt on macOS, and as the Linux wrap reads the same rules.
+#[test]
+fn a_wrapped_chat_never_writes_a_later_code_name_spelled_with_a_letter_past_ascii() {
+    let project = Project::new();
+    let cwd = project.piece("a");
+    for harness in WRAPPED {
+        for os in [Os::MacOs, Os::Linux] {
+            let profile = profile_in(&project.started(harness, os), &cwd);
+            let profile = Profile::parse(&profile).expect("it reads");
+            let makes = |name: &str| {
+                profile.allows(&Op::File {
+                    what: FileOp::Create,
+                    path: &cwd.join("sub").join(name),
+                    kind: Kind::Regular,
+                })
+            };
+            for planted in PLANTED.iter().filter(|it| !it.path.contains("**")) {
+                let name = planted.path.replace('*', "local");
+                for spelled in crate::casefold::spelled_alike(&name) {
+                    assert!(!makes(&spelled), "{harness:?} on {os:?}: {spelled}");
+                }
+            }
+            // Several such letters in one name, beside letters in the other case.
+            for name in [
+                ".HU\u{17f}\u{212a}Y/pre-commit",
+                ".git/hoo\u{212a}\u{17f}/pre-commit",
+                ".con\u{fb01}g/MI\u{17f}E/con\u{fb01}g.toml",
+                ".claude/\u{17f}etting\u{17f}.json",
+            ] {
+                assert!(!makes(name), "{harness:?} on {os:?}: {name}");
+            }
+            // The dotless i is another letter on the disk, so its name is another name.
+            for name in ["m\u{131}se.toml", ".g\u{131}thooks/x", "mi\u{17f}t.toml"] {
+                assert!(makes(name), "{harness:?} on {os:?}: {name}");
+            }
+        }
+    }
+}
+
+/// A path held under every spelling may have letters past ASCII of its own: each is held in either
+/// case, and with its accent written whole or apart, as a disk that folds case takes them.
+#[test]
+fn a_held_path_with_letters_past_ascii_is_held_under_every_spelling_of_them() {
+    let rules = seatbelt::denial_rules(&Denial {
+        class: Class::LaterCode,
+        path: PathBuf::from("/p/Caf\u{e9} \u{3a3}\u{f8}/state"),
+        access: Access::Write,
+        named: None,
+        reach: Reach::AndBelow,
+        any_case: true,
+    })
+    .expect("rules");
+    let profile = format!("(version 1)\n(allow default)\n{}\n", rules.join("\n"));
+    for held in [
+        "/p/Caf\u{e9} \u{3a3}\u{f8}/state/x",
+        "/p/CAF\u{c9} \u{3c3}\u{d8}/STATE",
+        "/p/cafe\u{301} \u{3c2}\u{f8}/state",
+        "/p/CAFE\u{301} \u{3a3}\u{d8}/\u{fb06}ate/x",
+    ] {
+        assert!(!writes(&profile, Path::new(held)), "{held}");
+    }
+    for free in [
+        "/p/Cafe \u{3a3}\u{f8}/state/x",
+        "/p/Caf\u{e8} \u{3a3}\u{f8}/state",
+        "/p/Caf\u{e9} \u{3a3}o/state",
+    ] {
+        assert!(writes(&profile, Path::new(free)), "{free}");
+    }
+}

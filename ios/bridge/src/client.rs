@@ -272,6 +272,8 @@ struct Connection {
     heard_at: Instant,
     /// When its first view came, once it has.
     viewed_at: Option<Instant>,
+    /// Whether the home said on it what this phone approves with.
+    approves_told: bool,
     next: u64,
     /// Which action each id sent on it is.
     sent: HashMap<u64, String>,
@@ -477,6 +479,7 @@ impl Client {
             read: Vec::new(),
             heard_at: Instant::now(),
             viewed_at: None,
+            approves_told: false,
             next: 0,
             sent: HashMap::new(),
             watching: None,
@@ -1043,6 +1046,10 @@ impl State {
         let gives = |one: &Pending| matches!(one.act.doing, Doing::UseApprovalKey { .. });
         Going {
             reached: self.is_reached(),
+            told: self
+                .connection
+                .as_ref()
+                .is_some_and(|connection| connection.approves_told),
             giving: self.giving.is_some() || self.pending.iter().any(gives),
             acting: self.giving.is_some() || !self.pending.is_empty(),
         }
@@ -1526,6 +1533,7 @@ impl State {
                     step.events.push(ClientEvent::Forget);
                 }
                 self.view = Some(*snapshot);
+                self.approves_were_told();
                 self.viewed(now, step);
             }
             FromHome::Change(change) => {
@@ -1568,7 +1576,10 @@ impl State {
                     Moved::FinishedGone { chat } => view.finished.retain(|one| one.chat != chat),
                     Moved::Marks(marks) => view.marks = marks,
                     Moved::Projects(projects) => view.projects = projects,
-                    Moved::Approves(approves) => view.approves = Some(approves),
+                    Moved::Approves(approves) => {
+                        view.approves = Some(approves);
+                        self.approves_were_told();
+                    }
                 }
                 self.viewed(now, step);
             }
@@ -1657,6 +1668,13 @@ impl State {
                     screen: screen_for_the_page(*screen),
                 });
             }
+        }
+    }
+
+    /// The home said on the link open now what this phone approves with.
+    fn approves_were_told(&mut self) {
+        if let Some(connection) = self.connection.as_mut() {
+            connection.approves_told = true;
         }
     }
 

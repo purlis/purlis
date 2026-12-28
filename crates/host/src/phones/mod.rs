@@ -211,8 +211,13 @@ pub(crate) struct NewKey {
 impl NewKey {
     /// Whether it still waits at `now`.
     fn waits(&self, now: u64) -> bool {
-        now < self.given_at.saturating_add(NEW_KEY_WAITS_SECS)
+        still_waits(self.given_at, now)
     }
+}
+
+/// Whether a new key first given at `given_at` still waits at `now`.
+fn still_waits(given_at: u64, now: u64) -> bool {
+    now < given_at.saturating_add(NEW_KEY_WAITS_SECS)
 }
 
 /// **What a phone gave of new keys**, kept so that neither a restart nor a second giving of one
@@ -221,7 +226,8 @@ impl NewKey {
 pub(crate) struct Gave {
     /// When it gave its last keys, at most [`MOST_NEW_KEYS`].
     at: Vec<u64>,
-    /// When it first gave each key it gave, at most [`MOST_KEYS_SEEN`].
+    /// When it first gave each key it gave, by the key's hash. The record remembers the 16 first
+    /// given last ([`MOST_KEYS_SEEN`]), and drops the oldest for another.
     first: Vec<FirstGiven>,
 }
 
@@ -237,16 +243,22 @@ impl Gave {
         *self == Self::default()
     }
 
-    /// The key named `key` is given at `now`: when it was first, or why it is not taken.
+    /// The key named `key` is given at `now`: when it was first, or why it is not taken. One not
+    /// taken does not count to the phone's keys in the hour.
     fn one_more(&mut self, key: String, now: u64) -> Result<u64, &'static str> {
+        let first = self.first.iter().find(|one| one.key == key);
+        let first_at = first.map(|one| one.at);
+        if first_at.is_some_and(|at| !still_waits(at, now)) {
+            return Err(WAITED_TOO_LONG);
+        }
         // By the difference either way, so a clock set back holds no phone up for longer.
         self.at.retain(|at| at.abs_diff(now) < NEW_KEYS_WITHIN_SECS);
         if self.at.len() >= MOST_NEW_KEYS {
             return Err("this phone made too many new keys in an hour. Wait, and try again");
         }
         self.at.push(now);
-        if let Some(seen) = self.first.iter().find(|one| one.key == key) {
-            return Ok(seen.at);
+        if let Some(at) = first_at {
+            return Ok(at);
         }
         if self.first.len() >= MOST_KEYS_SEEN {
             self.first.remove(0);
@@ -730,16 +742,11 @@ impl Phones {
                     return false;
                 }
             };
-            let new = NewKey {
+            one.waiting = Some(NewKey {
                 key,
                 unlock,
                 given_at,
-            };
-            if new.waits(now) {
-                one.waiting = Some(new);
-            } else {
-                refused = Some(WAITED_TOO_LONG);
-            }
+            });
             true
         });
         Ok(match (held, refused) {

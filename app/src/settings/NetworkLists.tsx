@@ -359,7 +359,7 @@ export function AddPort({ plane, ids }: { plane: PlaneId; ids: RowIds }) {
         />
       </label>{" "}
       {/* An answer that grants (ADR 0097 §6). */}
-      <Button variant="grants" isDisabled={busy || typed.trim() === ""} onPress={add}>
+      <Button variant="grants" isDisabled={typed.trim() === ""} pending={busy} onPress={add}>
         Allow port
       </Button>
       <p className="granted-note">

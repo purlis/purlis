@@ -1421,7 +1421,7 @@ point asks it.
 | 45 | Session record shape: title ≤ 120 chars one line; body ≤ 32 KiB, exactly the five sections, no control chars, no secret-shaped text | crates/purlis-core/src/sessionrecord.rs:46, :49, :53, :249 (`check`) | `limits` |
 | 46 | Session records per chat: 30 in all, 5 per 10 min | crates/purlis-core/src/brokered.rs:1522, :1526, :1529; app/src-tauri/src/smartclose.rs:307 | `limits` |
 | 47 | Smart-close Notices per chat: 3 per 10 min, then log only | app/src-tauri/src/smartclose.rs:280, :283 | `limits` |
-| 48 | The MCP tool set every chat is handed (33 tools), acting only on the chat's own place; no tool takes a workspace/path | crates/purlis-core/src/chattools.rs:638 (`TOOLS`), :1378 (`call`) | `tools` |
+| 48 | The MCP tool set every chat is handed (34 tools), acting only on the chat's own place; no tool takes a workspace/path | crates/purlis-core/src/chattools.rs:638 (`TOOLS`), :1378 (`call`) | `tools` |
 | 49 | Which harnesses are handed purlis's MCP server, and how | crates/purlis-core/src/harness/claude.rs:990 (`--mcp-config`); crates/purlis-core/src/harness/codex.rs:230 (`-c mcp_servers`); crates/purlis-core/src/opencode.rs:366 (config `mcp`); crates/purlis-core/src/acp.rs:1212 (`session/new`) | `tools` |
 | 50 | Skill tools listed only where the project's skills reach this chat | crates/purlis-cli/src/mcp.rs:88, :92 | `skills` |
 | 51 | A skill grade's chat is served only the read-only tools (`PRE_ALLOWED`); any other call refused | crates/purlis-cli/src/mcp.rs:93, :109; crates/purlis-core/src/chattools.rs:334 (`GRADED_ARG`) | `fixed` |

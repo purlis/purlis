@@ -1,8 +1,8 @@
 ### Changed
 
 - **Your iPhone approves with Face ID or Touch ID only.** It asks for one of them each time you allow,
-  start or send something, or remove the pairing, and no longer offers the passcode. While neither can
-  be used the phone is reading only: it says why and what to do, and you can still deny and stop.
+  start or send something, or remove the pairing. While neither can be used the phone is reading
+  only: it says why and what to do, and you can still deny and stop.
 - **A phone you paired before makes one new key.** On the phone, choose Continue under *Approve with
   Face ID only*. Then press Use this key on your computer, in Settings, Phones. Until you do, the phone
   works as before for 30 days from when your computer first runs this version, and shows the last day.

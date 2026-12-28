@@ -73,6 +73,12 @@ final class Pairer {
         self.begins = begins
     }
 
+    /// The page's word for a pairing that ended as Face ID or Touch ID, which stands so, could not
+    /// be used: locked only where iOS says that it is.
+    nonisolated static func unusable(_ stands: BiometryStands) -> String {
+        stands == .locked ? "unlock_locked" : "unlock_unavailable"
+    }
+
     static let shared = Pairer(begins: { Linker.shared.pairingBegins() })
 
     /// Whether a pairing is under way: its key set is kept aside, and nothing else may use it.
@@ -120,7 +126,9 @@ final class Pairer {
         let found = biometrics.look()
         guard found.hasPasscode else { return .ended("no_passcode", said: nil) }
         // It comes back by itself, and a phone that paired without it would only read.
-        guard found.stands != .locked else { return .ended("unlock_locked", said: nil) }
+        if found.stands == .locked || found.stands == .unavailable {
+            return .ended(Self.unusable(found.stands), said: nil)
+        }
         let approves = found.stands == .ready
         let linkKey = keys.makeLinkKey()
         // Refused before the computer is asked for anything, so neither side has a new pairing.
@@ -417,7 +425,8 @@ final class Going {
         case .failure(let failure):
             switch failure as? Biometrics.Refused {
             case .declined: end(.ended("unlock_cancelled", said: nil))
-            case .unusable: end(.ended("unlock_locked", said: nil))
+            case .unusable:
+                end(.ended(Pairer.unusable(biometrics.look().stands), said: nil))
             case nil: end(.ended("keys_failed", said: nil))
             }
         }

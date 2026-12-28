@@ -26,6 +26,7 @@ struct Biometrics {
             case .notSetUp: return "not_set_up"
             case .offForPurlis: return "off_for_purlis"
             case .noneHere: return "none_here"
+            case .unavailable: return "unavailable"
             }
         }
 
@@ -67,8 +68,9 @@ struct Biometrics {
         case .biometryLockout: return .locked
         case .biometryNotEnrolled, .passcodeNotSet: return .notSetUp
         case .biometryNotAvailable: return .offForPurlis
-        // iOS gave a reason of the moment, as while the app is not in front.
-        default: return .ready
+        // A reason of the moment, as while the app is not in front, or one this app does not know:
+        // it is looked at again as the app comes to the front.
+        default: return .unavailable
         }
     }
 
@@ -83,8 +85,7 @@ struct Biometrics {
         } catch let error as LAError {
             throw refusal(error.code)
         }
-        // What signs with it may ask for nothing more: a key made before approval keys would take
-        // the passcode too.
+        // What signs with it asks for nothing more: the person gave Face ID or Touch ID already.
         context.interactionNotAllowed = true
         return context
     }

@@ -341,6 +341,28 @@ fn a_key_given_again_waits_from_when_it_was_first_given() {
     assert_eq!(waits_from(&phones), None);
 }
 
+#[test]
+fn a_key_that_waited_too_long_does_not_count_to_the_three_an_hour() {
+    let folder = tempfile::tempdir().unwrap();
+    let phones = Phones::kept_in(folder.path(), HOME, 10_000);
+    phones.add(phone().record()).unwrap();
+    let late = a_key(60);
+    given(&phones, &late, 10_000).unwrap();
+    let now = 10_000 + 7 * DAY;
+    phones.ends_what_ran_out(now);
+
+    for _ in 0..3 {
+        let why = given(&phones, &late, now).unwrap_err();
+        assert!(why.contains("waited too long"), "{why}");
+    }
+
+    for seed in 61..64 {
+        given(&phones, &a_key(seed), now).unwrap();
+    }
+    let why = given(&phones, &a_key(64), now).unwrap_err();
+    assert!(why.contains("too many new keys"), "{why}");
+}
+
 #[tokio::test]
 async fn a_waiting_key_is_kept_through_a_restart() {
     let home = Home::with(Vec::new()).await;
@@ -546,6 +568,8 @@ fn a_last_day_that_could_not_be_kept_lets_no_phone_in_and_is_not_given_anew() {
     );
 }
 
+/// This guards a record that only reading version 1 of the file builds: no pairing brings an old
+/// key now.
 #[test]
 fn a_phone_paired_again_with_an_old_key_keeps_the_earlier_last_day() {
     let old = |until| HeldKey::OldKey {

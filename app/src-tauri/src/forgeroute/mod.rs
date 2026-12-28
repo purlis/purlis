@@ -85,6 +85,7 @@ pub mod forwarded;
 pub mod pairings;
 pub mod probe;
 pub mod prod;
+pub mod vouching;
 
 // The routes in front of a stand-in forge, for the tests that drive a runner's path to them.
 #[cfg(test)]
@@ -329,6 +330,20 @@ pub trait Recorded: Send + Sync {
         _oid: &str,
     ) -> bool {
         false
+    }
+    /// **Records what `chat` says of the head `head`** (#10645), where `chat` may vouch for it:
+    /// judged here, from the app's own records read now, for *ready* and *not ready* alike.
+    /// `open` is the project's open chats. Any doubt records nothing, and says why and who can
+    /// act. None records anything by default.
+    fn vouch(
+        &self,
+        _project: &Path,
+        _open: &[purlis_core::reopen::Chat],
+        _chat: &str,
+        _head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        _verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), vouching::NotVouched> {
+        Err(vouching::NotVouched::HeadUnread)
     }
 }
 
@@ -980,6 +995,10 @@ struct Live {
     /// What the forge's own rules say of the run's branches (#9296), and which repos' rules its
     /// sign-in could not read.
     protection: Arc<protection::RunProtection>,
+    /// The repos the route serves, as its proxy knows them, and what asks their forge of a request
+    /// with this run's own credential: what a vouch reads a head with ([`vouching`], #10645).
+    allowed: Vec<AllowedRepo>,
+    lookup: Arc<dyn objects::NodeRepos>,
     /// When the start that made it began ([`Starter::began`]): a desktop route not yet committed
     /// is still that start's.
     began: Option<u64>,
@@ -1395,11 +1414,8 @@ impl ForgeRoutes {
         });
         // A GraphQL mutation that names a pull request by node id is tied to its repo by asking
         // the forge, with this run's own credential (`objects`).
-        let objects = objects::RunObjects::new(
-            ChatId::new(run),
-            repos.clone(),
-            (self.seams.lookup)(credentials.clone()),
-        );
+        let lookup = (self.seams.lookup)(credentials.clone());
+        let objects = objects::RunObjects::new(ChatId::new(run), repos.clone(), lookup.clone());
         // Whether the forge's own rules protect a branch, read before a push makes or moves it
         // (#9296), with this run's own credential, and kept briefly.
         let protection = Arc::new(protection::RunProtection::new(
@@ -1608,6 +1624,8 @@ impl ForgeRoutes {
                 relay,
                 repos: repo_view,
                 protection,
+                allowed: repos,
+                lookup,
                 began: under_way.starter.began,
             },
         );

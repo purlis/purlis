@@ -362,6 +362,18 @@ describe("a phone's new key", () => {
     expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull();
   });
 
+  it("is named in its row by the start of its hash", async () => {
+    const key = "3f9a12bc45de".padEnd(64, "0");
+    now = {
+      ...now,
+      route: ON,
+      phones: [{ ...WAITING, waiting_key: { key, with: "face_id", given_at: at(0, 5) } }],
+    };
+    const { row } = await inTheList();
+    expect(within(row).getByText("3f9a12bc45de")).toBeVisible();
+    expect(row).not.toHaveTextContent(key);
+  });
+
   it("shows only the button pressed at work, and takes no press on either until it is done", async () => {
     let done: (it: null) => void = () => undefined;
     held = new Promise((settle) => {
@@ -373,7 +385,7 @@ describe("a phone's new key", () => {
     const drop = within(row).getByRole("button", { name: "Don't use it for Sam's iPhone" });
     await userEvent.click(use);
     await waitFor(() => expect(use).toHaveAttribute("aria-busy", "true"));
-    expect(use.querySelector(".spinning")).not.toBeNull();
+    await waitFor(() => expect(use.querySelector(".spinning")).not.toBeNull());
     expect(drop).toHaveAttribute("aria-disabled", "true");
     expect(drop).not.toHaveAttribute("aria-busy");
     await userEvent.click(drop);
