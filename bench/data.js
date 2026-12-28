@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798426927914,
+  "lastUpdate": 1798428783952,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89712,6 +89712,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5819595,
             "unit": "ms",
             "extra": "median of 5 runs: 101.520, 101.558, 101.582, 101.975, 102.684 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "e713fcba5aeb854b6ce96bcfb7d4bfebe1831176",
+          "message": "Large bodies: pin the open-quote refusal, and hold build-slot stand-ins by a pipe (#10333) (#10814)\n\n* Pin an open-quote commit message in a project, and hold a stand-in by its pipe (#10333)\n\nWork in progress: neither test file has been compiled yet, and the open quote's counts are placeholders until its first run.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJAPSSCAQFY3G9BQNKC2P\nPurlis-Persona: steward\n\n* Pin what refuses a commit message as an open quote: its quotes, never its size (#10333)\n\nFills in the open quote's cold-read counts, and clears the build slot's own mark from the build-slot tests, three of which failed when run inside a slotted build.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code\nPurlis-Chat: 01MAPEJAPSSCAQFY3G9BQNKC2P\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T02:02:51Z",
+          "tree_id": "363c83dff04fb5b932eeb3708e02f8d327711013",
+          "url": "https://github.com/purlis/purlis/commit/e713fcba5aeb854b6ce96bcfb7d4bfebe1831176"
+        },
+        "date": 1798428759215,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.7122115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.691, 0.708, 0.712, 0.719, 0.724 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.737753500000004,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.365, 16.558, 16.738, 16.751, 16.754 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.449824,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.544, 101.295, 101.450, 102.186, 102.320 ms"
           }
         ]
       }
