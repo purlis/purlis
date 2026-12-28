@@ -355,6 +355,10 @@ function useWork({ pending = false, unavailable, onPress, ...rest }: ButtonProps
   };
   const held = pending || own;
   const working = useLasting(held);
+  // A button off beside the one at work fades no sooner than that one turns: after a fast press
+  // neither has moved.
+  const off = useLasting(unavailable === true);
+  const quiet = (held || unavailable === true) && !working && !off;
   return {
     working,
     props: {
@@ -362,9 +366,10 @@ function useWork({ pending = false, unavailable, onPress, ...rest }: ButtonProps
       onPress: onPress === undefined ? undefined : press,
       ...(held ? { "aria-busy": true } : {}),
       ...(working ? { isPending: true } : {}),
-      // Until it is shown, a held press is refused as an unavailable button's is, but not faded.
-      ...(held && !working ? { "aria-disabled": true, "data-held": "" } : {}),
-      ...(unavailable === true ? { "aria-disabled": true } : {}),
+      // Until it is shown, it takes no press, as an unavailable button takes none, and is drawn as
+      // it was.
+      ...(quiet ? { "data-held": "" } : {}),
+      ...(held || unavailable === true ? { "aria-disabled": true } : {}),
     },
   };
 }
@@ -429,8 +434,13 @@ function useDrawn(
         </>
       )}
       {iconOnly ? null : words}
-      {working && !phased ? (
-        <AriaProgressBar isIndeterminate aria-label={WORKING} className="sr-only" />
+      {working && (!phased || props["aria-label"] !== undefined) ? (
+        // A name of its own hides the words that say the work, so the mark's name says them.
+        <AriaProgressBar
+          isIndeterminate
+          aria-label={phased ? pendingSays : WORKING}
+          className="sr-only"
+        />
       ) : null}
       {iconOnly || shortcut === undefined || shortcut === "" ? null : (
         <Shortcut keys={shortcut} off={shortcutOff} />

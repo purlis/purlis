@@ -660,7 +660,7 @@ export function SetReviewPage({
                   <ButtonRow size="sm">
                     <Button
                       size="sm"
-                      isDisabled={busy}
+                      unavailable={busy}
                       onPress={() => {
                         const key = memberKey(one.member);
                         if (act === "turn-on") {
