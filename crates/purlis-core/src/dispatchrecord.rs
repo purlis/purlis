@@ -73,7 +73,7 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Asked, Lineage, TaskOn, WaitsFor, lineage_of, task_on};
+pub use lineage::{Asked, Lineage, Link, TaskOn, WaitsFor, lineage_of, link_on, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -2884,7 +2884,8 @@ pub fn lineage_merges_under(
 
 /// **Whether the parent chat `parent` of the project at `project` may take up `branch`, the
 /// branch its ended direct child `child` was cut**: [`ended_child_branch`] over the project's
-/// dispatch records, and only while lineage is allowed ([`task_on`]). **A record file that does
+/// dispatch records, where `parent` is above `child` ([`above`]: never a task the person gave from
+/// its tab), and only while lineage is allowed ([`task_on`]). **A record file that does
 /// not read as a record and names the child counts as the child still running** ([`unread`]), and
 /// so does one that cannot be opened, whatever it would have named. The production callers are the
 /// route's tip closure (`forgeroute`'s `own_tip`) and its `name_hold`.

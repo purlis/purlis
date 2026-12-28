@@ -112,6 +112,40 @@ fn one_load_tells_a_running_task_from_an_ended_one_and_from_none() {
     assert_eq!(on_the_cut_branch(&root), Some(TaskOn::Ended));
 }
 
+/// The ruling on B-01a: a task the person dispatched from a chat's tab is not that chat's, while
+/// it runs or once it has ended. Nor is one that another chat dispatched too.
+#[test]
+fn a_task_the_person_or_a_second_chat_gave_is_not_the_chats_on_its_branch() {
+    type Change = fn(&mut Opening);
+    let cases: [(&str, bool, Change); 2] = [
+        ("the person gave it", false, |task| {
+            task.asker.by_person = true;
+        }),
+        ("another chat gave it too", true, |task| {
+            task.asker.chat = builder(&id(9));
+        }),
+    ];
+    for (case, beside_its_own, change) in cases {
+        for ended in [false, true] {
+            let (_d, root) = project();
+            let mut changed = a_task_as_lineage_wants_it();
+            change(&mut changed);
+            let mut tasks = vec![changed];
+            if beside_its_own {
+                tasks.push(a_task_as_lineage_wants_it());
+            }
+            for task in tasks {
+                let record = open(&root, task, at("2026-11-24T09:00:00Z")).unwrap();
+                if ended {
+                    end_it(&root, &record);
+                }
+            }
+            assert_eq!(on_the_cut_branch(&root), None, "{case}, ended: {ended}");
+            assert!(!lineage_allows(&root, PARENT, CHILD, CUT), "{case}");
+        }
+    }
+}
+
 /// Checks that the loader answers whether chat 0 is above chat 2 as `expected`, over a store of
 /// `records`: with the tasks running, and with them ended and in the store's summary.
 pub(super) fn loaded_answers(records: &[Record], expected: bool, case: &str) {
