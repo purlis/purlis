@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798417639200,
+  "lastUpdate": 1798423965852,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89586,6 +89586,48 @@ window.BENCHMARK_DATA = {
             "value": 101.624158,
             "unit": "ms",
             "extra": "median of 5 runs: 101.228, 101.311, 101.624, 101.801, 102.891 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "8494077d35371243d481d677fc866eb83ac96a29",
+          "message": "The plane-root replay's fixture folder never spells git by chance (#10794)\n\nThe guard refuses a line it cannot split where its text may name git, and a recorded line holds the fixture folder's path. tempfile's random name spells git in some case about once in 7,000 runs, so planeroot-generated.jsonl.gz:1087 was refused where the recording lets it through, which failed merge group run 52124756024. The folder is now named by process id and time, and a TMPDIR that spells git is refused by name. No guard and no recorded answer changes.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T23:25:23Z",
+          "tree_id": "69e37b02c5a575ebb34948b05f007d6ac4f3f14e",
+          "url": "https://github.com/purlis/purlis/commit/8494077d35371243d481d677fc866eb83ac96a29"
+        },
+        "date": 1798423945963,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5566694999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.547, 0.554, 0.557, 0.559, 0.562 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3535025,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.317, 16.329, 16.354, 16.384, 16.571 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.3235895,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.256, 100.972, 101.324, 101.513, 102.480 ms"
           }
         ]
       }
