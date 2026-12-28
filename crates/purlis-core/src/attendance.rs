@@ -202,7 +202,7 @@ pub fn of_held(held: Option<Fact>) -> Attendance {
 
 /// **Whether a chat is attended**, for the chat's life: set at its start, moved only toward
 /// unattended.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Fact {
     attendance: Attendance,
     /// The mode purlis started a Claude Code chat in; `None` on any other harness, whose
@@ -218,7 +218,7 @@ pub struct Fact {
 /// **A Claude Code chat reported a mode purlis didn't set** (R-243, T1-44, #6435): the standing
 /// fault the window says in a Notice, never in Asks. Only Claude Code's armed hook is read for
 /// its mode, so no other harness has one (R-289).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ModeDiffers {
     /// The mode purlis started the chat in.
     pub set: ClaudeCodeMode,
@@ -305,6 +305,18 @@ impl Fact {
             reported: None,
             differed: None,
         }
+    }
+
+    /// **This fact, no more attended than `held` said of the same chat** (#10617): what the home
+    /// keeps where the window tells it of a chat it holds a fact for already. What `held` heard
+    /// that this one did not stays.
+    #[must_use]
+    pub fn no_more_attended_than(mut self, held: Self) -> Self {
+        if held.unattended() && !self.unattended() {
+            self.attendance = Attendance::Unattended;
+            self.differed = self.differed.or(held.differed);
+        }
+        self
     }
 
     /// Whether the chat is unattended.
