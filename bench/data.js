@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798477109765,
+  "lastUpdate": 1798478422124,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90762,6 +90762,48 @@ window.BENCHMARK_DATA = {
             "value": 102.201101,
             "unit": "ms",
             "extra": "median of 5 runs: 102.087, 102.109, 102.201, 102.237, 102.355 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "a41d42232483318cc9154580ada5cf63b6b8379c",
+          "message": "C1-03a: what the vouches for a head come to at a merge, not read by it yet (#10655) (#10851)\n\n* What a merge's vouches come to: the tests, over stubs (#10655)\n\nRed on purpose: nothing counts a vouch yet.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY8E93GGGY2DMPH71WBEEY1\nPurlis-Persona: steward\n\n* What the vouches for a head come to at a merge, not read by it yet (#10655)\n\nA not ready stands. A ready counts only at the commit, request and base merged, from a chat open\nnow that may still vouch. A merge reads each of its records once.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\nAssisted-by: claude-code:claude-opus-5-6\nPurlis-Chat: 01MAY8E93GGGY2DMPH71WBEEY1\nPurlis-Persona: steward\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T16:16:29Z",
+          "tree_id": "f4b482b9805debb93c6cb6f58a03f577ebdeba09",
+          "url": "https://github.com/purlis/purlis/commit/a41d42232483318cc9154580ada5cf63b6b8379c"
+        },
+        "date": 1798478402142,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.5197639999999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.518, 0.519, 0.520, 0.525, 0.530 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3025115,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.162, 16.261, 16.303, 16.412, 16.600 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.61213599999999,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.531, 101.084, 101.612, 102.229, 102.317 ms"
           }
         ]
       }
