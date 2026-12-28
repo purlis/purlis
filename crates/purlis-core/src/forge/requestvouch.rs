@@ -26,6 +26,8 @@ use std::time::Duration;
 
 use serde::{Deserialize, Deserializer, Serialize};
 
+use super::createdbranches::HeadToMerge;
+
 /// How long a [`record`] waits for another to finish.
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -162,8 +164,53 @@ pub fn vouched(
     Ok(latest)
 }
 
+/// **What the vouches for the head of one merge come to** ([`at_merge`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Vouched {
+    /// This chat said ready, by its lasting id, and no chat said not ready.
+    Ready(String),
+    /// This chat said not ready, by its lasting id, whatever any other said.
+    NotReady(String),
+    /// No vouch counts.
+    Nobody,
+    /// The record is there and can't be read.
+    Unread(Unread),
+}
+
+/// What the vouches for the head `head` come to.
+pub fn at_merge(
+    _config_root: &Path,
+    _project_id: Option<&str>,
+    _head: &HeadToMerge<'_>,
+    _counts: &dyn Fn(&str) -> bool,
+) -> Vouched {
+    Vouched::Nobody
+}
+
+/// How many times this thread has opened the record to read it, for a test that holds a merge to
+/// one, as [`super::createdbranches::reads`] counts the record of created branches.
+#[cfg(any(test, feature = "test-support"))]
+pub mod reads {
+    use std::cell::Cell;
+
+    thread_local! {
+        static READS: Cell<usize> = const { Cell::new(0) };
+    }
+
+    pub(super) fn one() {
+        READS.with(|reads| reads.set(reads.get() + 1));
+    }
+
+    /// The reads since the last call, and counting begins again.
+    pub fn taken() -> usize {
+        READS.with(|reads| reads.replace(0))
+    }
+}
+
 /// Every vouch the record holds, read from the file now. Empty where there is no record yet.
 fn every(config_root: &Path) -> Result<Vec<Vouch>, Unread> {
+    #[cfg(any(test, feature = "test-support"))]
+    reads::one();
     let path = file_in(config_root);
     match std::fs::read(&path) {
         Ok(bytes) => Ok(parsed(&path, &bytes)?.0),

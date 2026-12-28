@@ -627,15 +627,16 @@ impl Recorded for ConfirmedRecorded {
         project: &Path,
         chat: &str,
         head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
-    ) -> purlis_core::forge::createdbranches::Standing {
+    ) -> purlis_core::forge::createdbranches::AtMerge {
+        use purlis_core::forge::createdbranches::{AtMerge, merge_standing};
         let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project).ok();
-        purlis_core::forge::createdbranches::merge_standing(
+        AtMerge::unvouched(merge_standing(
             &self.config_root,
             project_id.as_deref(),
             chat,
             head,
             &|owner| purlis_core::dispatchrecord::link_on(project, chat, owner, head.branch),
-        )
+        ))
     }
 
     fn name_hold(
@@ -1242,7 +1243,7 @@ mod tests {
                 request: None,
                 base_ref: None,
             };
-            recorded.standing(&project, chat, &head)
+            recorded.standing(&project, chat, &head).standing
         };
         let not = |why| Standing::Not(Some(why));
         let own = || {
@@ -1352,7 +1353,7 @@ mod tests {
             request: None,
             base_ref: None,
         };
-        let running_tasks_tip = match recorded.standing(&project, ASKER, &head) {
+        let running_tasks_tip = match recorded.standing(&project, ASKER, &head).standing {
             Standing::RunningTask(tip) => Some(tip),
             Standing::Own(_) | Standing::Not(_) => None,
         };

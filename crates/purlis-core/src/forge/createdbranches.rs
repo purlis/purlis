@@ -780,6 +780,25 @@ pub enum Standing {
     Not(Option<NotOwned>),
 }
 
+/// **What the app's records say of one merge**, each record read once: how the chat stands to the
+/// head, and what the vouches for it come to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AtMerge {
+    pub standing: Standing,
+    /// **No merge is decided by this yet** (#10655): it is wired in with its refusals.
+    pub vouched: super::requestvouch::Vouched,
+}
+
+impl AtMerge {
+    /// Where the records say how the chat stands to the head, and no vouch counts.
+    pub fn unvouched(standing: Standing) -> Self {
+        Self {
+            standing,
+            vouched: super::requestvouch::Vouched::Nobody,
+        }
+    }
+}
+
 /// **How chat `chat` of the project `project_id` stands to the head `head` of a merge**, from one
 /// read of the record of created branches and at most one load of the dispatch records (#10639).
 /// `project_id` is `None` where it could not be read, and then no line is the chat's.
