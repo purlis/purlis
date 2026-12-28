@@ -1031,6 +1031,9 @@ pub enum Landed {
     /// purlis's note that this task, which the chat dispatched, waits on its request and its
     /// program stopped (#10641): a message to it starts it again.
     StoppedWaiting(u32),
+    /// purlis's note that the request this task, which the chat dispatched, waited on merged or
+    /// closed, so the task ends (#10650).
+    RequestEnded(u32),
     /// purlis's note of what became of a message this chat sent this task, which waited for room
     /// under a task limit (#10646).
     WentOut(u32),
@@ -1493,6 +1496,10 @@ pub fn nudge(landed: &[Landed]) -> String {
         Landed::StoppedWaiting(chat) => Some(*chat),
         _ => None,
     });
+    let over = chats(|one| match one {
+        Landed::RequestEnded(chat) => Some(*chat),
+        _ => None,
+    });
     let went_out = chats(|one| match one {
         Landed::WentOut(chat) => Some(*chat),
         _ => None,
@@ -1588,6 +1595,18 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match over.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes that the request a task this chat dispatched waited on has ended (chat \
+             {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes that the requests tasks this chat dispatched waited on have ended \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     match went_out.as_slice() {
         [] => {}
         [one] => said.push(format!(
@@ -1632,14 +1651,15 @@ pub fn nudge(landed: &[Landed]) -> String {
         + answered_for.len()
         + quiet.len()
         + stopped.len()
+        + over.len()
         + went_out.len()
         + waits.len()
         + disks.len()
         == 1;
-    // purlis's own note on a quiet, a stopped or a waiting task, on a queued message or on a task's
-    // disk, is purlis's words, and is not said to be quoted.
-    let own_notes = [&quiet, &stopped, &went_out, &waits, &disks];
-    let only_purlis_s = own_notes.iter().any(|notes| !notes.is_empty())
+    // purlis's own note on a quiet, a stopped or a waiting task, on a task's request, on a queued
+    // message or on a task's disk, is purlis's words, and is not said to be quoted.
+    let notes = [&quiet, &stopped, &over, &went_out, &waits, &disks];
+    let only_purlis_s = notes.iter().any(|one| !one.is_empty())
         && reports.is_empty()
         && ended.is_empty()
         && questions.is_empty()
@@ -1857,6 +1877,8 @@ impl Ledger {
                 | Landed::PersonAnswered
                 | Landed::PersonAnsweredFor(_)
                 | Landed::ReportOwed
+                // The task it is of closes as it is said.
+                | Landed::RequestEnded(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
                 Landed::Quiet(of)
@@ -1909,6 +1931,7 @@ impl Ledger {
                     | Landed::PersonAnsweredFor(of)
                     | Landed::Quiet(of)
                     | Landed::StoppedWaiting(of)
+                    | Landed::RequestEnded(of)
                     | Landed::WentOut(of)
                     | Landed::Wait(of)
                     | Landed::DiskFull(of)
@@ -2612,6 +2635,7 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::Quiet(_)
                 | Landed::StoppedWaiting(_)
+                | Landed::RequestEnded(_)
                 | Landed::WentOut(_)
                 | Landed::Wait(_)
                 | Landed::DiskFull(_)
@@ -2896,6 +2920,18 @@ impl Ledger {
         entry.later_turn = false;
         entry.bound_owed = false;
         true
+    }
+
+    /// **The request task `task` waited on merged or closed** (#10650): its program is to be
+    /// ended, at once where it is `asleep` or at rest, and where a turn of it is under way, as
+    /// that turn ends. Answers whether one is.
+    pub fn wait_over(&mut self, task: u32, seen: Seen, asleep: bool) -> bool {
+        let in_a_turn = !asleep && seen.heard && !seen.ended && !seen.turn_ended();
+        let entry = self.tasks.entry(task).or_default();
+        entry.end = Some(End::Reported);
+        entry.later_turn = in_a_turn;
+        entry.bound_owed = false;
+        in_a_turn
     }
 
     /// **Whether task `task`, waiting on its request, owes a report of a fix it was told**

@@ -532,6 +532,27 @@ pub(crate) fn reported_while_waiting(
     held.rows_changed();
 }
 
+/// **The wait of task chat `session` on its request is over** (#10650): its record ends with the
+/// last report it kept, or with `otherwise`, purlis's words, where it kept none
+/// ([`dispatchrecord::wait_over`]), and the window and an open Activity tab hear of it as of any
+/// report.
+pub(crate) fn wait_over(held: &Held, session: u32, otherwise: &str) {
+    let Some(record) = running_for(held, session) else {
+        return;
+    };
+    let (usage, now) = (spent(held, session), jiff::Timestamp::now());
+    match dispatchrecord::wait_over(held.root(), &record.id, otherwise, usage, now) {
+        Ok(true) => {
+            crate::activity::ended(held, &record.id);
+            forget_where_its_asker_is_gone(held, &record);
+        }
+        Ok(false) => {}
+        Err(why) => tracing::warn!("purlis: a dispatch's record was not closed ({why})"),
+    }
+    ended_in(held, session, &record);
+    held.rows_changed();
+}
+
 /// **The files task chat `session` changed are written on its record** (#1457), beside its
 /// report: `report.changed.files`, each a path inside the folder it worked in. They are what
 /// its Changes tab lists at this moment ([`crate::taskchanges::changes_of`]): for a task on a
@@ -854,7 +875,7 @@ pub(crate) fn tidy_opened(root: &Path, at_open: &purlis_core::dispatchplace::AtO
     }
 }
 
-fn running_for(held: &Held, session: u32) -> Option<Record> {
+pub(crate) fn running_for(held: &Held, session: u32) -> Option<Record> {
     dispatchrecord::running_for(held.root(), &chat_ref(held, session)?)
 }
 

@@ -281,6 +281,7 @@ pub mod report;
 pub mod repos;
 pub mod reposave;
 pub mod reposmodel;
+pub mod requestended;
 pub mod restartends;
 pub mod rested;
 pub mod retention;
