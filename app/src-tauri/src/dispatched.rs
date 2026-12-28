@@ -4425,9 +4425,7 @@ pub fn from_a_phone(
         };
     }
     if let Some(why) = takes_none_from_a_phone(held, chat) {
-        return AskOutcome::Refused {
-            why: why.to_owned(),
-        };
+        return AskOutcome::Refused { why };
     }
     // Kept as sent before the line that starts its turn is typed, so that turn finds it waiting.
     let (number, sent) = crate::turnfeed::from_a_phone(held, chat, text, action);
@@ -4467,46 +4465,56 @@ pub fn from_a_phone(
 /// 2026-12-26). Read from the keys followed on this computer, never from what the terminal shows.
 /// The chat itself takes the person's own line there all the same, which is what each refusal says
 /// to send.
-fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<&'static str> {
+fn takes_none_from_a_phone(held: &Held, chat: u32) -> Option<String> {
     if hibernated_or_in_flight(held, chat) {
         return Some(
             "this chat is hibernated, so nothing was sent. Resume it on your computer, then send \
-             it again",
+             it again"
+                .to_owned(),
         );
     }
     if held.stopping().in_its_last_turn(chat) {
-        return Some("this chat is being stopped, so nothing was sent");
+        return Some("this chat is being stopped, so nothing was sent".to_owned());
     }
     if seen(held, chat).ended {
         return Some(
             "this chat's program has ended, so nothing was sent. Start it again on your \
-             computer, then send it again",
+             computer, then send it again"
+                .to_owned(),
         );
     }
-    match held.closing().left_in_prompt(chat) {
-        InPrompt::Nothing => None,
-        InPrompt::Words => Some(
+    let (left, cause) = held.closing().left_in_prompt_and_why(chat);
+    let why = match left {
+        InPrompt::Nothing => return None,
+        InPrompt::Words => {
             "this chat has words not sent on your computer, so nothing was sent. Open the chat \
-             there and press Enter to send them or Backspace to delete them, then send it again",
-        ),
+             there and press Enter to send them or Backspace to delete them, then send it again"
+        }
         // Backspace takes back the person's own words, and never says that this went.
-        InPrompt::PutThere => Some(
+        InPrompt::PutThere => {
             "this chat has a prompt waiting to be sent on your computer, so nothing was sent. \
              Open the chat there and press Enter to send it or Ctrl+C to clear it, then send \
-             yours again",
-        ),
-        InPrompt::NotSeen => Some(
+             yours again"
+        }
+        InPrompt::NotSeen => {
             "after a restart purlis does not know what is typed in this chat on your computer, so \
-             nothing was sent. Open the chat there and send it a message, then send yours again",
-        ),
+             nothing was sent. Open the chat there and send it a message, then send yours again"
+        }
         // Only a line sent there, and its turn, make it known again.
-        InPrompt::NotKnown => Some(
-            "purlis can't tell whether this chat's prompt is empty on your computer, so nothing \
-             was sent. Open the chat there, finish what is open there and send it a message, \
-             then send yours again. If it is still refused, send one more there once the chat has \
-             been at rest for a minute",
-        ),
-    }
+        InPrompt::NotKnown => return Some(not_known(cause)),
+    };
+    Some(why.to_owned())
+}
+
+/// What a phone is told of a chat whose prompt is not known to be empty: why, and what makes it
+/// known. **Within the 200 characters the session host keeps of a refusal**, so what to do is
+/// never what is cut.
+pub(crate) fn not_known(cause: crate::smartclose::Unsure) -> String {
+    format!(
+        "Nothing was sent: the prompt may not be empty, as {}. {}.",
+        cause.said(),
+        cause.cleared_by()
+    )
 }
 
 /// How long a message from a phone waits for its chat's hook to take it: well inside the host's
@@ -4804,8 +4812,13 @@ fn heard_now(held: &Held, report: &Report) {
         report.chat,
         report.event == Event::Stop && report.agent.is_none(),
     );
-    // A helper's turn takes no line the person sent the chat.
-    if report.agent.is_none() {
+    // **A turn counts for the prompt only where the chat's own run began it**: a helper's takes no
+    // line the person sent the chat, and nor does one the board does not follow.
+    let speaker = purlis_core::hookwire::Speaker {
+        pid: report.pid,
+        conversation: report.conversation.clone(),
+    };
+    if report.agent.is_none() && held.hooks().board().spoken_by(report.chat, &speaker) {
         let now = std::time::Instant::now();
         match report.event {
             Event::UserPromptSubmit => held.closing().own_turn_began(report.chat, now),
