@@ -149,12 +149,17 @@ struct Home {
 }
 
 fn a_home() -> Home {
-    let (runs, channels, keeps) = (StandIns::default(), Channels::default(), Keeps::default());
+    let keeps = Keeps::default();
+    a_home_asking(keeps.clone(), keeps)
+}
+
+/// A home that asks `homes`, which keeps its projects in `keeps`.
+fn a_home_asking(homes: impl Homes, keeps: Keeps) -> Home {
+    let (runs, channels) = (StandIns::default(), Channels::default());
     let project = tempfile::tempdir().unwrap();
     let path = std::fs::canonicalize(project.path()).unwrap();
     Home {
-        hosting: Hosting::hearing_with(Echo, runs.clone(), channels.clone())
-            .being_home_with(keeps.clone()),
+        hosting: Hosting::hearing_with(Echo, runs.clone(), channels.clone()).being_home_with(homes),
         runs,
         channels,
         keeps,
@@ -356,4 +361,69 @@ async fn a_host_that_is_no_home_opens_nothing_at_one() {
     let device = home.linked().await;
     let why = home.opens(&device, None).await.unwrap_err();
     assert!(why.contains("is the home of no project"), "{why}");
+}
+
+/// Keeps, whose `open` has kept the project and then waits to be let on.
+struct KeptAndWaiting {
+    keeps: Keeps,
+    has_kept: tokio::sync::mpsc::UnboundedSender<()>,
+    goes_on: Mutex<std::sync::mpsc::Receiver<()>>,
+}
+
+impl Homes for KeptAndWaiting {
+    fn kept(&self) -> Result<Vec<AtHome>, String> {
+        self.keeps.kept()
+    }
+    fn open(&self, path: &Path, approving: Option<&str>) -> Result<AtHome, String> {
+        let opened = self.keeps.open(path, approving);
+        self.has_kept.send(()).unwrap();
+        self.goes_on.lock().unwrap().recv().unwrap();
+        opened
+    }
+    fn leave(&self, path: &Path) -> Result<bool, String> {
+        self.keeps.leave(path)
+    }
+}
+
+#[test]
+fn a_project_left_while_it_is_being_opened_is_not_held() {
+    // One thread for what blocks, so what is asked of it is done in the order it was asked: a
+    // leave let through while the project is being opened is done before the project is held.
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .max_blocking_threads(1)
+        .build()
+        .unwrap()
+        .block_on(async {
+            let (has_kept, mut kept) = tokio::sync::mpsc::unbounded_channel();
+            let (go_on, goes_on) = std::sync::mpsc::channel();
+            let keeps = Keeps::default();
+            let waiting = KeptAndWaiting {
+                keeps: keeps.clone(),
+                has_kept,
+                goes_on: Mutex::new(goes_on),
+            };
+            let home = a_home_asking(waiting, keeps);
+            assert_eq!(home.channels.open(), 0);
+            let device = home.linked().await;
+
+            let leaves = async {
+                kept.recv().await.unwrap();
+                let left = device.call(Command::LeaveHome {
+                    path: home.path.clone(),
+                });
+                let let_on = async {
+                    // Answered after the host has taken the leave, which came first.
+                    let _ = device.programs_of(PROJECT).await;
+                    go_on.send(()).unwrap();
+                };
+                tokio::join!(left, let_on).0
+            };
+            let (opened, left) = tokio::join!(home.opens(&device, Some(DIGEST)), leaves);
+
+            assert_eq!(opened.unwrap(), HomeStands::Open);
+            left.unwrap();
+            assert!(home.keeps.0.lock().unwrap().list.is_empty());
+            assert_eq!(home.channels.open(), 0, "off the list, so held no more");
+        });
 }
