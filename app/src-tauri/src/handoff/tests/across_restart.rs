@@ -232,6 +232,47 @@ fn a_task_the_host_still_runs_is_reattached_and_its_dispatch_stays_open() {
     );
 }
 
+/// #2226: the task's program ended while no window held the project, so its session host ended the
+/// task's dispatch as one that went without its report. The window that comes back is told of the
+/// same end, and the chat that asked reads one report of it, not two.
+#[test]
+fn a_task_that_ended_with_no_window_there_is_reported_once_to_the_chat_that_asked() {
+    let (plane, host, planes, _id, held, steward, task) = a_steward_and_a_working_task();
+    let at_quit = quits(&held);
+    let worker = record_of(&held, task).worker.chat;
+    let relaunched = Pretend::default();
+    relaunched.leaves_running(steward, None);
+    relaunched.leaves_running(task, None);
+    let planes_again = planes_on(&relaunched);
+    let settled = dispatchrecord::ended_unwatched(
+        held.root(),
+        worker.id.as_deref().expect("its id"),
+        task,
+        jiff::Timestamp::now(),
+    );
+    assert_eq!(settled, 1, "precondition: the host settled it");
+
+    let (_again, held, _opened) = reopens(
+        &plane,
+        (host.clone(), planes, held),
+        &planes_again,
+        Ok(at_quit),
+        Choice::ReopenAll,
+    );
+    relaunched.program_ends(task, KILLED());
+    eventually(|| {
+        held.chats()
+            .handed_from(task)
+            .is_none_or(|from| from.report != purlis_core::reopen::Owed::Due)
+            .then_some(())
+    })
+    .expect("the window takes the end in");
+
+    let told = waiting(&held, For::Chat(steward));
+    assert_eq!(told, vec![("check prod".to_owned(), true, false)]);
+    assert!(record_of(&held, task).undelivered.is_none());
+}
+
 #[test]
 fn a_task_brought_back_by_a_launch_is_as_old_as_its_dispatch_record_says() {
     // #1463: the ledger that says a task's age is in memory, and a relaunch empties it. The
