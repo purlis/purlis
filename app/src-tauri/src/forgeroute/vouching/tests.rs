@@ -960,8 +960,17 @@ const COMMENT: &str = "purlis: the chat `01K6R00T00000000000000000A` said this r
 /// R-072, R-073: a comment that fails, and the vouch given again to post it.
 #[test]
 fn a_comment_the_forge_did_not_take_is_posted_by_the_same_vouch_given_again() {
-    let routed = Routed::new();
-    routed.fails(vec![ForgeError::new("no".to_owned())]);
+    let fails = || {
+        let routed = Routed::new();
+        routed.fails(vec![ForgeError::new("no".to_owned())]);
+        routed
+    };
+    // The line is met once first: `logged` hears only a line no other test's thread meets first
+    // after it has begun to listen.
+    let warmed = fails();
+    logged(|| drop(warmed.vouches(3, REPO, &head_sha())));
+
+    let routed = fails();
     let mut said = Ok(String::new());
     let log = logged(|| said = routed.vouches(3, REPO, &head_sha()));
     assert_eq!(

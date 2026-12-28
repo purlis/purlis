@@ -311,10 +311,8 @@ fn append(path: &Path, vouch: &Vouch, line: &[u8]) -> Result<Recorded, NotRecord
         .iter()
         .rfind(|earlier| earlier.chat == vouch.chat && same_head(earlier, vouch))
         .is_some_and(|last| {
-            // Never yet: the tests come first (#10648).
-            last.at.is_empty()
-                && (last.verdict, last.request, &last.base_ref)
-                    == (vouch.verdict, vouch.request, &vouch.base_ref)
+            (last.verdict, last.request, &last.base_ref)
+                == (vouch.verdict, vouch.request, &vouch.base_ref)
         })
     {
         return Ok(Recorded::Stood);

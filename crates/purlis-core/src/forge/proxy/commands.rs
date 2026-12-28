@@ -318,13 +318,21 @@ pub(super) fn refused_on(kind: Kind, texts: &[&str]) -> Option<Refusal> {
 /// title is not the vouching chat's to mend.
 pub fn vouch_comment(comment: &Comment<'_>) -> Result<String, NotPostable> {
     let of = |text: &str| fault_of(text, comment.project);
+    if let Some(fault) = of(comment.summary) {
+        return Err(NotPostable::Summary(fault));
+    }
+    if let Some(fault) = comment.title.and_then(of) {
+        return Err(NotPostable::Title(fault));
+    }
     let owner = comment
         .owner
         .filter(|owner| of(owner).is_none())
         .unwrap_or(comment.owner_id);
     let whole = comment.drafted(owner);
-    // Not screened or worded yet: the tests come first (#10648).
-    Ok(whole.replacen("purlis: ", "", 1))
+    match unpostable(&whole, comment.project) {
+        Some(fault) => Err(NotPostable::Summary(fault)),
+        None => Ok(whole),
+    }
 }
 
 /// What keeps `text`, a part of a comment a chat wrote, out of it.

@@ -13,10 +13,10 @@ use crate::forge::runobjects::{LOOKUP_TIMEOUT, NodeRepos, request_for};
 use crate::forge::{Failure, ForgeError};
 
 /// How long posting one comment may take, every try and the waits between them together.
-pub const COMMENT_WITHIN: Duration = LOOKUP_TIMEOUT;
+pub const COMMENT_WITHIN: Duration = LOOKUP_TIMEOUT.saturating_mul(2);
 
 /// The most times one comment is sent.
-const TRIES: usize = 1;
+const TRIES: usize = 3;
 
 /// The wait before it is sent again.
 const PAUSE: Duration = Duration::from_millis(500);
@@ -55,7 +55,7 @@ pub fn posted(
         })
         .map_err(|why| NotPosted::Failed(why.to_string()))?;
     heard
-        .recv_timeout(within.saturating_mul(200))
+        .recv_timeout(within)
         .unwrap_or_else(|_| Err(NotPosted::Unanswered(format!("no answer in {within:?}"))))
 }
 
