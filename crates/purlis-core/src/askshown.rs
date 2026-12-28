@@ -314,3 +314,37 @@ fn risk_said(risk: Risk) -> Option<&'static str> {
         Risk::ProductionHost => Some("Acts on a production host"),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::harness::asks::Asks;
+    use crate::harness::hooked::Source;
+
+    #[test]
+    fn an_ask_says_who_asks_and_each_choice_is_drawn_inertly() {
+        let hooks = HookAsks::new(Arc::new(Asks::new()));
+        let now = Instant::now();
+        let payload = serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": "ls"},
+        });
+        let mut raised = hooks
+            .raise("3", Source::ClaudeCode, &payload, now)
+            .expect("held")
+            .raised;
+        raised.ask.options[0].label = "Allow\u{202E} once\nmore".into();
+
+        let chain = |chat: u32| vec!["plan".into(), format!("fix\u{202E} login {chat}")];
+        let shown = one(raised, false, &chain, &|_| false).expect("a chat of the project");
+
+        assert_eq!(shown.chain[0], "plan");
+        assert!(shown.chain[1].ends_with("login 3"), "{:?}", shown.chain);
+        for said in [&shown.chain[1], &shown.choices[0].label] {
+            assert!(!said.contains(['\u{202E}', '\n']), "{said}");
+        }
+    }
+}

@@ -268,7 +268,8 @@ async fn a_chats_ask_waits_with_no_window_and_the_answer_reaches_its_hook() {
     std::fs::write(papers.join("go-plain"), "").unwrap();
     let asked = an_ask(&client, &mut heard).await;
     let shown = &asked.asks[0].shown;
-    assert_eq!((shown.chat, shown.says.as_str()), (number, "npm test"));
+    assert_eq!(shown.chat, number);
+    assert_eq!(shown.says, "Run a command: npm test");
 
     // A window that opens and closes meanwhile leaves it waiting, and what it tells next holds.
     a_window_comes_and_goes(dir.path(), &project, async |window| {

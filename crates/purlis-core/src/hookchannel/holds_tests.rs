@@ -94,7 +94,8 @@ fn a_chats_ask_is_shown_and_the_answer_reaches_its_hook() {
 
     assert_eq!(moves.load(Ordering::SeqCst), 1);
     let shown = asks.shown();
-    assert_eq!((shown[0].chat, shown[0].says.as_str()), (CHAT, "npm test"));
+    assert_eq!(shown[0].chat, CHAT);
+    assert_eq!(shown[0].says, "Run a command: npm test");
     assert_eq!(shown[0].chain, ["ship it"]);
     let outcome = asks.answer(&to_carry(&asks, "allow", Scope::Approval));
     assert_eq!(outcome, AskOutcome::Done {});
