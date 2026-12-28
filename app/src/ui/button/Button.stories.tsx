@@ -7,8 +7,8 @@
  * WebKit (`docs/component-stories.md`).
  */
 import type { Meta, StoryObj } from "@storybook/react-vite";
-import { useState } from "react";
-import { expect, screen, waitFor } from "storybook/test";
+import { useState, type ReactNode } from "react";
+import { expect, screen, waitFor, within } from "storybook/test";
 import { Plus, RefreshCw, X } from "lucide-react";
 import { expectFocusInSight, untilFocused } from "../../stories.testkit";
 import { Form, TextField } from "../field/Field";
@@ -695,5 +695,79 @@ export const GainsAHintUnderTheKeyboard: Story = {
     await userEvent.keyboard(" ");
     await waitFor(() => expect(screen.queryByRole("tooltip")).toBeNull(), CLOSES);
     await untilFocused(() => wrap, "Gains a hint: the hint that goes leaves the keyboard there");
+  },
+};
+
+/**
+ * **At work** (#10789): each button at rest over the same button at work. The turning mark is in
+ * the icon's place, or over the words of a button with neither an icon nor words for its work,
+ * and no button is wider or taller for working. A button beside the one at work is off.
+ */
+const WORK: readonly { name: string; draw: (pending: boolean) => ReactNode }[] = [
+  {
+    name: "Its own words",
+    draw: (pending) => (
+      <Button variant="primary" pending={pending} pendingSays="Pushing…">
+        Push the branch
+      </Button>
+    ),
+  },
+  {
+    name: "Longer words for the work",
+    draw: (pending) => (
+      <Button pending={pending} pendingSays="Enqueueing…">
+        Enqueue
+      </Button>
+    ),
+  },
+  {
+    name: "An icon",
+    draw: (pending) => (
+      <Button icon={<Plus />} pending={pending}>
+        New chat
+      </Button>
+    ),
+  },
+  {
+    name: "A grant",
+    draw: (pending) => (
+      <Button variant="grants" pending={pending} pendingSays="Checking…">
+        Merge
+      </Button>
+    ),
+  },
+  { name: "Words alone", draw: (pending) => <Button pending={pending}>Save</Button> },
+  {
+    name: "An icon button",
+    draw: (pending) => <IconButton icon={<Plus />} aria-label="Add" pending={pending} />,
+  },
+  { name: "Off beside it", draw: (pending) => <Button unavailable={pending}>Cancel</Button> },
+];
+
+export const AtWork: Story = {
+  render: () => (
+    <div style={{ display: "grid", gap: "var(--space-3)", justifyItems: "start" }}>
+      {WORK.map(({ name, draw }) => (
+        <ButtonRow key={name} aria-label={name} role="group">
+          {draw(false)}
+          {draw(true)}
+        </ButtonRow>
+      ))}
+    </div>
+  ),
+  play: async ({ canvas, userEvent }) => {
+    for (const { name } of WORK) {
+      const [rest, work] = within(canvas.getByRole("group", { name })).getAllByRole("button");
+      const [one, other] = [rest.getBoundingClientRect(), work.getBoundingClientRect()];
+      await expect(Math.abs(one.width - other.width)).toBeLessThan(0.5);
+      await expect(Math.abs(one.height - other.height)).toBeLessThan(0.5);
+      await expect(work).toHaveAttribute("aria-disabled", "true");
+      // It keeps its stop in the tab sequence, so the keyboard is never dropped to the page.
+      await userEvent.tab();
+      await expect(rest).toHaveFocus();
+      await userEvent.tab();
+      await expect(work).toHaveFocus();
+      expectFocusInSight();
+    }
   },
 };

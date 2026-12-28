@@ -150,6 +150,91 @@ describe("what an ask shows", () => {
   });
 });
 
+/**
+ * **A press shows at once that it was taken** (#10789): until the core answers, the button pressed
+ * is busy, keeps the keyboard's focus, and sends nothing again.
+ */
+describe("a press that is still running (#10789)", () => {
+  /** A core whose `slow` command answers only when told to, after `before` quick answers. */
+  function slowCore(slow: string, before: readonly unknown[] = []) {
+    let calls = 0;
+    let refuse: (why: string) => void = () => undefined;
+    mockIPC((cmd) => {
+      if (cmd === "held_acts_waiting") return [CI_PUSH];
+      if (cmd !== slow) return undefined;
+      calls += 1;
+      if (calls <= before.length) return before[calls - 1];
+      return new Promise((_done, fail) => {
+        refuse = fail;
+      });
+    });
+    return { calls: () => calls, refuse: (why: string) => refuse(why) };
+  }
+  const once = { step: "asks-once-more", shown: CI_PUSH, nonce: "n" };
+  const busyButton = () => {
+    const busy = screen
+      .getAllByRole("button")
+      .filter((one) => one.getAttribute("aria-busy") === "true");
+    expect(busy).toHaveLength(1);
+    return busy[0];
+  };
+
+  it("the first press is busy, keeps the focus, and a second press sends nothing", async () => {
+    const user = userEvent.setup();
+    const core = slowCore("press_held_act");
+    render(<HeldActAsks plane={PLANE} />);
+    await user.click(await screen.findByRole("button", { name: "Push the branch" }));
+    const busy = busyButton();
+    // It only reads the forge again: nothing is pushed yet.
+    expect(busy).toHaveTextContent(/^Checking…$/);
+    expect(busy).toHaveAttribute("aria-disabled", "true");
+    expect(busy).toHaveFocus();
+    await user.click(busy);
+    await user.keyboard("{Enter}");
+    expect(core.calls()).toBe(1);
+  });
+
+  it("the press that pushes says Pushing…, and its card how long it has run once that is about 2 s", async () => {
+    const user = userEvent.setup();
+    const core = slowCore("press_held_act", [once]);
+    render(<HeldActAsks plane={PLANE} />);
+    await user.click(await screen.findByRole("button", { name: "Push the branch" }));
+    await user.click(await screen.findByRole("button", { name: "Yes, push the branch" }));
+    const busy = busyButton();
+    expect(busy).toHaveTextContent(/^Pushing…$/);
+    expect(screen.queryByText(/Working for/)).toBeNull();
+    expect(await screen.findByText(/^Working for \d+ s\.$/, {}, { timeout: 4_000 })).toBeTruthy();
+    // The button's own words never change with the time.
+    expect(busy).toHaveTextContent(/^Pushing…$/);
+    await user.click(busy);
+    expect(core.calls()).toBe(2);
+  });
+
+  it("a press that is refused says why, and can be pressed again", async () => {
+    const user = userEvent.setup();
+    const core = slowCore("press_held_act");
+    render(<HeldActAsks plane={PLANE} />);
+    await user.click(await screen.findByRole("button", { name: "Push the branch" }));
+    busyButton();
+    act(() => core.refuse("the forge did not answer"));
+    expect(await screen.findByText(/the forge did not answer/)).toBeTruthy();
+    const push = await screen.findByRole("button", { name: "Push the branch" });
+    await waitFor(() => expect(push).not.toHaveAttribute("aria-disabled", "true"));
+    expect(push).toHaveFocus();
+  });
+
+  it("Don't is busy itself while it is sent, and is sent once", async () => {
+    const user = userEvent.setup();
+    const core = slowCore("dont_held_act");
+    render(<HeldActAsks plane={PLANE} />);
+    const dont = await screen.findByRole("button", { name: "Don't" });
+    await user.click(dont);
+    expect(busyButton()).toBe(dont);
+    await user.click(dont);
+    expect(core.calls()).toBe(1);
+  });
+});
+
 /** The core, as a test stands it in: what it listed, and every command it was sent. */
 function core(listed: readonly HeldActShown[], answers: Record<string, unknown>) {
   const sent: { cmd: string; args: Record<string, unknown> }[] = [];
