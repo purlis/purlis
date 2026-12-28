@@ -333,6 +333,13 @@ never moves by itself; teammates in the same project each have their own. It bel
 _Avoid_: server, daemon, master, main device, home (for a runner's storage folder, in the same
 sentence as this one)
 
+**Decider** (of a home):
+What answers a chat's quick questions in its **home**, before any window is asked: whether it is
+attended, which policy it runs under, what its project needs, where everyone works and which chats
+there are. The binary that serves the **session host** gives it, and it is written once for all of
+them. It belongs to **Home** (ADR 0134, amended for #10617).
+_Avoid_: judge (that grades a skill), arbiter, policy engine
+
 **Client** (of a home):
 Anything that shows a home and asks it to act: the window, a paired phone, the person's own
 commands in a shell. It holds no truth of
@@ -1310,6 +1317,13 @@ or one command running long, named by its program. It goes to the asking chat an
 and to its pane when one shows it, and ends nothing. The times are settings (`quiet-note-minutes`,
 `one-command-note-minutes`).
 _Avoid_: heartbeat, timeout, stall (it ends nothing)
+
+**Full disk note** (on a task):
+purlis's note that the disk a running task's folder is on has fallen under the floor (15 GB free).
+purlis sends it to the asking chat itself, once a fall, because a task on a full disk may be unable
+to start any command, and shows it on the task's row and in its pane until the disk has room again
+([`docs/disk.md`](docs/disk.md), D-DISK-14).
+_Avoid_: progress note (the task sends those), low-disk notice (that is the person's, for a disk)
 
 **Activity** (of a chat):
 One timeline of what a chat and its tasks said to each other through purlis, and the tasks of

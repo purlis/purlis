@@ -12,6 +12,7 @@ import type {
   ChatCursor,
   Doing,
   FollowSaid,
+  KeyGiven,
   PageOf,
   Proof,
   Read,
@@ -82,6 +83,10 @@ export type PairingEnded =
   | "no_camera"
   | "no_passcode"
   | "unlock_cancelled"
+  /** Face ID or Touch ID is locked. */
+  | "unlock_locked"
+  /** The phone has neither set up, and the computer's purlis is too old to pair it so. */
+  | "home_needs_update"
   | "keys_failed"
   /** The phone has a pairing with this computer under another key, and keeps it. */
   | "other_key"
@@ -104,6 +109,12 @@ export type PairingSaid =
  *  listed. */
 export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined" | "failed";
 
+/** Whether the phone can approve once it is paired: which unlock it has, and how it stands. */
+export interface UnlockStands {
+  unlock: "face" | "touch";
+  stands: "ready" | "locked" | "not_set_up" | "off_for_purlis" | "none_here";
+}
+
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */
 export interface Pairing {
   /** The computers this phone is paired with, in the order they were paired. */
@@ -117,6 +128,8 @@ export interface Pairing {
   /** Removes this phone from the computer `home`, signed after the phone's unlock, and forgets
    *  it on this phone: its keys and what was kept of it. */
   unpair(home: string): Promise<Removed>;
+  /** How the phone's Face ID or Touch ID stands, asked before a code is scanned. */
+  stands(): Promise<UnlockStands>;
 }
 
 /** The native half's pairing. */
@@ -128,6 +141,7 @@ export const pairing: Pairing = {
     await ask({ ask: "pair_cancel" });
   },
   unpair: async (home) => ((await ask({ ask: "unpair", home })) as { computer: Removed }).computer,
+  stands: async () => (await ask({ ask: "unlock_stands" })) as UnlockStands,
 };
 
 /** Why the link will not come back by itself: the computer removed this phone, its keys are not
@@ -150,6 +164,8 @@ export interface LinkSaid {
   snapshot?: string;
   /** The answers this phone keeps for a day (#9765), as a JSON list. */
   answers?: string;
+  /** What this phone approves with there, or why it is reading only, in JSON. */
+  approval?: string;
   /** Goes up each time the conversations the page keeps are let go of, but the one it follows. */
   forgotten?: number;
 }
@@ -182,10 +198,18 @@ export interface Link {
     since: ChatCursor | undefined,
     told: (said: FollowSaid) => void,
   ): () => void;
+  /** Makes a new key for approvals and gives it to the computer, after the phone's unlock. */
+  changeKey(): Promise<KeyGiven>;
+  /** Opens purlis's page in the phone's Settings. */
+  openSettings(): Promise<void>;
 }
 
 /** The native half's live link. */
 export const link: Link = {
+  changeKey: async () => (await ask({ ask: "approval_step" })) as KeyGiven,
+  openSettings: async () => {
+    await ask({ ask: "open_settings" });
+  },
   follow: async (after) => (await ask({ ask: "home_follow", after })) as LinkSaid,
   unlock: async (doing) => (await ask({ ask: "home_unlock", doing })) as Unlocked,
   act: async (doing, proof) =>

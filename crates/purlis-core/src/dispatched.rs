@@ -1014,6 +1014,9 @@ pub enum Landed {
     /// purlis's note that this task, which the chat dispatched, waits on its request and its
     /// program stopped (#10641): a message to it starts it again.
     StoppedWaiting(u32),
+    /// purlis's note that the disk this task, which the chat dispatched, works on is almost full
+    /// (#9010).
+    DiskFull(u32),
     /// A message the person sent this chat from their paired phone (#9764).
     FromAPhone,
     /// The person's answer to an Ask of this chat's, given in the purlis window (#10092): a
@@ -1449,6 +1452,10 @@ pub fn nudge(landed: &[Landed]) -> String {
         Landed::StoppedWaiting(chat) => Some(*chat),
         _ => None,
     });
+    let disks = chats(|one| match one {
+        Landed::DiskFull(chat) => Some(*chat),
+        _ => None,
+    });
     // A task asked for its report (#1981): said after anything attached, in a sentence of its
     // own, since nothing is attached for it.
     let report_owed = landed.contains(&Landed::ReportOwed).then_some(REPORT_OWED);
@@ -1532,6 +1539,18 @@ pub fn nudge(landed: &[Landed]) -> String {
             many.join(", ")
         )),
     }
+    match disks.as_slice() {
+        [] => {}
+        [one] => said.push(format!(
+            "purlis notes that the disk a task this chat dispatched works on is almost full \
+             (chat {one})"
+        )),
+        many => said.push(format!(
+            "purlis notes that the disks tasks this chat dispatched work on are almost full \
+             (chats {})",
+            many.join(", ")
+        )),
+    }
     let one = reports.len()
         + ended.len()
         + questions.len()
@@ -1542,10 +1561,11 @@ pub fn nudge(landed: &[Landed]) -> String {
         + answered_for.len()
         + quiet.len()
         + stopped.len()
+        + disks.len()
         == 1;
-    // purlis's own note on a quiet or a stopped task is purlis's words, and is not said to be
-    // quoted.
-    let only_purlis_s = !(quiet.is_empty() && stopped.is_empty())
+    // purlis's own note on a quiet or a stopped task, or on a task's disk, is purlis's words,
+    // and is not said to be quoted.
+    let only_purlis_s = !(quiet.is_empty() && stopped.is_empty() && disks.is_empty())
         && reports.is_empty()
         && ended.is_empty()
         && questions.is_empty()
@@ -1658,6 +1678,21 @@ impl Ledger {
         }
     }
 
+    /// When task `task` was last heard from, and how it stands across the app's last restart:
+    /// what its liveness is read from, for its home to read it too (#10617).
+    pub fn heard_of(
+        &self,
+        task: u32,
+    ) -> (
+        crate::dispatchliveness::Heard,
+        crate::dispatchliveness::Restart,
+    ) {
+        self.tasks
+            .get(&task)
+            .map(|entry| (entry.lately, entry.restart))
+            .unwrap_or_default()
+    }
+
     /// Task `task`'s liveness at `now` (#3900), where `running` is what the board says of its
     /// program.
     pub fn liveness(
@@ -1750,7 +1785,9 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
-                Landed::Quiet(of) | Landed::StoppedWaiting(of) => *of != chat,
+                Landed::Quiet(of) | Landed::StoppedWaiting(of) | Landed::DiskFull(of) => {
+                    *of != chat
+                }
             });
         }
         self.gone.retain(|(_, gone)| gone.asker != chat);
@@ -1796,6 +1833,7 @@ impl Ledger {
                     | Landed::PersonAnsweredFor(of)
                     | Landed::Quiet(of)
                     | Landed::StoppedWaiting(of)
+                    | Landed::DiskFull(of)
                         if *of == old =>
                     {
                         *of = new;
@@ -2496,6 +2534,7 @@ impl Ledger {
                 | Landed::ReportOwed
                 | Landed::Quiet(_)
                 | Landed::StoppedWaiting(_)
+                | Landed::DiskFull(_)
                 | Landed::FromAPhone
                 | Landed::AskAnswered => true,
             });

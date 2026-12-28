@@ -7720,6 +7720,13 @@ nav.piece-files-head {
   overflow-wrap: anywhere;
 }
 
+/* A phone's new key under what it approves with (ADR 0136): its line, then the press. */
+.ui-phone-new-key {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+}
+
 /* **Where Settings is narrow** (R75): under 728 px of its pane (the prototype's 760 px window
    less its 16 px gutters, the width its tab had) the side column is a band over
    the page, its pages one sideways-scrolling row, and each row's label goes over its control,

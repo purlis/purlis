@@ -55,6 +55,8 @@ Build outputs are nearly all of it. They are also the one thing that can always 
   it was judged is set aside, and `purlis doctor` lists what was left (`doctor/removed.rs`).
 - Sizes, free space and low disk are measured (`measure.rs`, `measure/disks.rs`,
   `measure/volume.rs`). **The window does not draw the low-disk notice yet.**
+- A task's asking chat is told by purlis, once a fall, when the disk the task works on is under the
+  floor, and the task's row and pane say so (#9010, `taskdisk.rs`). It covers tasks on the Mac.
 - Heavy builds take a slot, so chats do not all build at once (`buildslots.rs`). Slots limit
   processors, not disk.
 - An optional shared compile cache on macOS (`sandbox/compile_cache.rs`).

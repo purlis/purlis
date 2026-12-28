@@ -20,7 +20,8 @@ use tungstenite::protocol::frame::FrameHeader;
 use tungstenite::protocol::frame::coding::{Control, Data, OpCode};
 
 use super::*;
-use crate::pairing::{Pairing, PairingEnded, PairingEvent};
+use crate::approval::Biometry;
+use crate::pairing::{BroughtKey, Pairing, PairingEnded, PairingEvent};
 use crate::websocket::Messages;
 
 const HOME: &str = "01J9HME0000000000000000000";
@@ -45,7 +46,7 @@ fn scanned(identity: &Identity) -> String {
 }
 
 fn pairing(identity: &Identity) -> Arc<Pairing> {
-    Pairing::new(scanned(identity), vec![5; 32]).unwrap()
+    Pairing::new(scanned(identity), vec![5; 32], None).unwrap()
 }
 
 /// The route's answer to the phone's request: upgraded, with the proof RFC 6455 asks for.
@@ -121,7 +122,18 @@ fn unhex(text: &str) -> Vec<u8> {
 
 /// **Plays the phone**: its pairing, its two keys, and the route's WebSocket around the home's
 /// end at `home`. What the pairing came to, in order.
-async fn phone(pairing: &Pairing, mut home: DuplexStream) -> Vec<PairingEvent> {
+async fn phone(pairing: &Pairing, home: DuplexStream) -> Vec<PairingEvent> {
+    phone_bringing(pairing, home, true).await
+}
+
+/// [`phone`], which brings an approval key where `approves`, and none where it is reading only. A
+/// phone that pairs again signs with the device key it had, `[3; 32]`.
+async fn phone_bringing(
+    pairing: &Pairing,
+    mut home: DuplexStream,
+    approves: bool,
+) -> Vec<PairingEvent> {
+    let old_device = SigningKey::from_slice(&[3; 32]).unwrap();
     let device = SigningKey::from_slice(&[1; 32]).unwrap();
     let signing = SigningKey::from_slice(&[2; 32]).unwrap();
     let mut seen = Vec::new();
@@ -139,17 +151,28 @@ async fn phone(pairing: &Pairing, mut home: DuplexStream) -> Vec<PairingEvent> {
                 PairingEvent::Sign {
                     device_bytes,
                     signing_bytes,
+                    replaces_bytes,
+                    ..
                 } => {
-                    send = pairing
-                        .introduce(
-                            public(&device),
-                            signed_by(&device, &device_bytes),
-                            public(&signing),
-                            signed_by(&signing, &signing_bytes),
-                            "Sam's iPhone".into(),
-                            "0.1.0".into(),
-                        )
-                        .unwrap();
+                    let introduced = pairing.introduce(
+                        public(&device),
+                        signed_by(&device, &device_bytes),
+                        approves.then(|| BroughtKey {
+                            key: public(&signing),
+                            signature: signed_by(&signing, &signing_bytes),
+                            biometry: Biometry::Touch,
+                        }),
+                        replaces_bytes.map(|bytes| signed_by(&old_device, &bytes)),
+                        "Sam's iPhone".into(),
+                        "0.1.0".into(),
+                    );
+                    match introduced {
+                        Ok(introduction) => send = introduction,
+                        Err(why) => {
+                            assert_eq!(why, BridgeError::HomeNeedsUpdate);
+                            return seen;
+                        }
+                    }
                 }
                 PairingEvent::Number { .. } => {}
                 PairingEvent::Paired { .. } | PairingEvent::Ended { .. } => return seen,
@@ -414,14 +437,14 @@ fn both_ends_make_the_same_number_of_a_handshake() {
 #[test]
 fn a_text_that_is_no_pairing_code_makes_no_pairing() {
     assert!(matches!(
-        Pairing::new("https://example.com/".into(), vec![5; 32]),
+        Pairing::new("https://example.com/".into(), vec![5; 32], None),
         Err(BridgeError::NotAPairingCode)
     ));
     assert!(!is_pairing_code("https://example.com/".into()));
     let identity = home_identity();
     assert!(is_pairing_code(scanned(&identity)));
     assert!(matches!(
-        Pairing::new(scanned(&identity), vec![5; 31]),
+        Pairing::new(scanned(&identity), vec![5; 31], None),
         Err(BridgeError::NotALinkKey)
     ));
 }
@@ -444,7 +467,7 @@ fn only_a_code_for_an_address_on_a_private_network_makes_a_pairing() {
             pairing_code_is_on_a_private_network(at(private)),
             "{private}"
         );
-        assert!(Pairing::new(at(private), vec![5; 32]).is_ok(), "{private}");
+        assert!(Pairing::new(at(private), vec![5; 32], None).is_ok(), "{private}");
     }
     for public in [
         "8.8.8.8",
@@ -460,7 +483,7 @@ fn only_a_code_for_an_address_on_a_private_network_makes_a_pairing() {
         );
         assert!(
             matches!(
-                Pairing::new(at(public), vec![5; 32]),
+                Pairing::new(at(public), vec![5; 32], None),
                 Err(BridgeError::NotOnAPrivateNetwork)
             ),
             "{public}"

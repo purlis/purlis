@@ -2832,3 +2832,44 @@ fn a_confined_chats_update_that_would_write_a_denied_file_does_not_start() {
     assert_eq!(run_git(&project.tree, &["rev-parse", "HEAD"]), before);
     assert!(!project.tree.join(".vscode").exists());
 }
+
+/// #10617: the project's home answers what it can, and asks the window only for what a window
+/// can say better.
+#[test]
+fn the_home_answers_before_the_window_and_for_it_where_none_is_there() {
+    let attended = |attended| Answer::Attended { attended };
+    let ask = |chat| {
+        Ask::Attendance(crate::hookwire::AttendanceAsk {
+            chat,
+            unattended: false,
+            claude_code_mode: None,
+        })
+    };
+    // Chat 1 is the home's to answer, chat 2 only where no window is there, chat 3 not at all.
+    let decides = || -> Decides {
+        Box::new(|ask, _| match ask.chat() {
+            1 => Some(Decision::Answered(Answer::Attended { attended: true })),
+            2 => Some(Decision::WithNoWindow(Answer::Attended { attended: false })),
+            _ => None,
+        })
+    };
+    for here in [true, false] {
+        let (window, holding) = (Arc::default(), Arc::default());
+        let there = Arc::new(std::sync::atomic::AtomicBool::new(here));
+        let (host, relaying, _tokens) = now_and_then_with(&window, &holding, &there);
+        relaying.deciding_with(decides());
+
+        assert_eq!((host.answer)(41, ask(1)), attended(true));
+        assert!(window.heard().is_empty(), "no window is asked");
+
+        let best = (host.answer)(42, ask(2));
+        let left = (host.answer)(43, ask(3));
+        if here {
+            assert_eq!(window.heard(), ["ask on 42", "ask on 43"]);
+            assert_ne!(best, attended(false), "the window's word, not the home's");
+        } else {
+            assert_eq!(best, attended(false));
+            assert!(matches!(left, Answer::No { .. }), "{left:?}");
+        }
+    }
+}

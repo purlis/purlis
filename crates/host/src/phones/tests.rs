@@ -82,6 +82,7 @@ impl Keys {
                 until: u64::MAX,
             },
             waiting: None,
+            gave: Gave::default(),
             paired_at: 5,
             last_seen: None,
         }
