@@ -209,6 +209,7 @@ It adds:
   this one.
 - **`build-essential` and `pkg-config`**, which purlis's crates' build scripts call, and
   **`curl`**.
+- **`unzip`**, which `tools/story-baselines-pull.mjs` unpacks a run's story pictures with.
 - **Node.js and npm**, at the major version `.nvmrc` names, from Node's own release, pinned by
   version and checked by SHA-256, as rustup-init is. The app (`app/`) installs with npm, from
   its `package-lock.json`. Corepack, which comes with Node, is removed, so no other package

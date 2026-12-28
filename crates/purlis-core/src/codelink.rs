@@ -1147,6 +1147,73 @@ fn heads_of(repo: &Path, path: &Path) -> Result<Vec<Ref>, Refused> {
         .collect())
 }
 
+/// **Brings what the bundle at `path` carries of `heads` into `repo`, with no ref moved**
+/// ([`FETCHES_WITH`]), and refuses it where one of them is no commit ([`only_commits`]). git
+/// itself refuses a file or a folder under `refs/heads/` alone, and only as it moves the ref.
+/// [`move_refs`] moves the refs after. `what` is what a failure says git could not do.
+fn bring_commits(repo: &Path, path: &Path, heads: &[&Ref], what: &str) -> Result<(), Refused> {
+    let path = text_of(path)?;
+    let mut args: Vec<&str> = FETCHES_WITH.to_vec();
+    args.extend([
+        "fetch",
+        "--quiet",
+        "--no-tags",
+        "--no-write-fetch-head",
+        "--no-recurse-submodules",
+        path.as_str(),
+    ]);
+    args.extend(heads.iter().map(|head| head.name.as_str()));
+    let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
+    if !ran.ok() {
+        return Err(git_failed(what, &ran));
+    }
+    only_commits(repo, heads)
+}
+
+/// Refused unless each of `heads`, which a bundle brought into `repo`, is itself a commit: a
+/// file, a folder or a tag is nothing a branch or a snapshot may stand at (#10490).
+fn only_commits(repo: &Path, heads: &[&Ref]) -> Result<(), Refused> {
+    let oids: Vec<&str> = heads.iter().map(|head| head.oid.as_str()).collect();
+    // One git where all are commits, which is every honest bundle; each apart only to name one.
+    if all_commits(repo, &oids) {
+        return Ok(());
+    }
+    match heads.iter().find(|head| !all_commits(repo, &[&head.oid])) {
+        Some(head) => Err(not_allowed(format!(
+            "the bundle carries `{}` at what is no commit, so nothing was taken from it",
+            head.name
+        ))),
+        None => Ok(()),
+    }
+}
+
+/// Moves each ref of `moves` to the commit beside it, all of them or none.
+fn move_refs(repo: &Path, moves: &[(String, &str)], what: &str) -> Result<(), Refused> {
+    if moves.is_empty() {
+        return Ok(());
+    }
+    // `-z`: a ref's name may hold a quote, which a line would have to escape. The empty last
+    // field is no old value to hold the ref to.
+    let asked: String = moves
+        .iter()
+        .map(|(name, oid)| format!("update {name}\0{oid}\0\0"))
+        .collect();
+    let ran = git::run_with_input(
+        repo,
+        &["update-ref", "-z", "--stdin"],
+        asked.into_bytes(),
+        git::READ,
+    )
+    .map_err(git_missing)?;
+    if ran.code == Some(0) {
+        return Ok(());
+    }
+    Err(Refused::Git(format!(
+        "git could not {what}: {}",
+        String::from_utf8_lossy(&ran.err).trim()
+    )))
+}
+
 /// **The runner takes `refs` into `repo`** (`take_code`): from the bundle at `bundle` where the
 /// desktop sent one, else from the commits `repo` holds with their history. Every ref named must be
 /// one [`carried`] takes, at a full commit name; a bundle may carry those refs and no other, each
@@ -1169,8 +1236,8 @@ pub fn receive(
 }
 
 /// [`receive`], recording `cut`, the commits the bundle carries without their parents, in the
-/// repository's `shallow` file before it is taken, and putting the file back as it was where the
-/// take is refused ([`shallow`]).
+/// repository's `shallow` file before it is taken, and taking those lines out again where the take
+/// is refused ([`shallow`]).
 fn receive_as(
     repo: &Path,
     bundle: Option<&Path>,
@@ -1221,42 +1288,27 @@ fn receive_as(
                     )));
                 }
             }
-            let path_held = path;
-            let path = path
-                .to_str()
-                .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
             let taken: Vec<&Ref> = heads
                 .iter()
                 .filter(|head| !checked_out.contains(&head.name))
                 .collect();
             if !taken.is_empty() {
                 // Its base is stood on only where something is fetched (review of #9526).
-                base_held(repo, path_held)?;
+                base_held(repo, path)?;
                 let recorded = shallow::record(repo, cut)?;
-                let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
-                args.extend(
-                    [
-                        "fetch",
-                        "--quiet",
-                        "--no-tags",
-                        "--no-write-fetch-head",
-                        "--no-recurse-submodules",
-                        path,
-                    ]
-                    .map(str::to_owned),
-                );
-                args.extend(taken.iter().map(|head| format!("+{0}:{0}", head.name)));
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let ran = git::run_network(repo, None, &args).map_err(git_missing);
-                let taken = ran.and_then(|ran| {
-                    if ran.ok() {
-                        Ok(())
-                    } else {
-                        Err(git_failed("take the bundle", &ran))
-                    }
+                let moved = bring_commits(repo, path, &taken, "take the bundle").and_then(|()| {
+                    // Read again: a long bundle leaves a chat the time to check a branch out,
+                    // and one it did is its own now.
+                    let checked_out = checked_out_in(repo)?;
+                    let moves: Vec<(String, &str)> = taken
+                        .iter()
+                        .filter(|head| !checked_out.contains(&head.name))
+                        .map(|head| (head.name.clone(), head.oid.as_str()))
+                        .collect();
+                    move_refs(repo, &moves, "take the bundle")
                 });
-                recorded.ended(repo, taken.is_ok());
-                taken?;
+                recorded.ended(repo, moved.is_ok());
+                moved?;
             }
             heads
         }
@@ -1561,38 +1613,18 @@ pub(crate) fn receive_forge(
             }
         }
         base_held(repo, path)?;
-        let text = path
-            .to_str()
-            .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
         // What the quarantine holds without its parents, recorded as cut first (#9929).
         let recorded = shallow::record(repo, cut)?;
-        let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
-        args.extend(
-            [
-                "fetch",
-                "--quiet",
-                "--no-tags",
-                "--no-write-fetch-head",
-                "--no-recurse-submodules",
-                text,
-            ]
-            .map(str::to_owned),
-        );
+        let mut moves: Vec<(String, &str)> = Vec::new();
         for (one, from) in refs {
             if heads.iter().any(|head| head.name == *from) {
-                args.push(format!("+{from}:{}", one.name));
+                moves.push((one.name.clone(), one.oid.as_str()));
                 carried_by_bundle.push(one.name.as_str());
             }
         }
-        let args: Vec<&str> = args.iter().map(String::as_str).collect();
-        let ran = git::run_network(repo, None, &args).map_err(git_missing);
-        let taken = ran.and_then(|ran| {
-            if ran.ok() {
-                Ok(())
-            } else {
-                Err(git_failed("take what the forge sent", &ran))
-            }
-        });
+        let what = "take what the forge sent";
+        let taken = bring_commits(repo, path, &heads.iter().collect::<Vec<_>>(), what)
+            .and_then(|()| move_refs(repo, &moves, what));
         recorded.ended(repo, taken.is_ok());
         taken?;
     }
@@ -1813,30 +1845,14 @@ fn take_back_as(
                     )));
                 }
             }
-            let path = path
-                .to_str()
-                .ok_or_else(|| Refused::Git("the bundle's path is not text".into()))?;
             if !carries.is_empty() {
-                let mut args: Vec<String> = FETCHES_WITH.iter().map(|s| (*s).to_owned()).collect();
-                args.extend(
-                    [
-                        "fetch",
-                        "--quiet",
-                        "--no-tags",
-                        "--no-write-fetch-head",
-                        "--no-recurse-submodules",
-                        path,
-                    ]
-                    .map(str::to_owned),
-                );
-                for one in &carries {
-                    args.push(format!("+{}:{}", one.name, remote(&one.name)?));
-                }
-                let args: Vec<&str> = args.iter().map(String::as_str).collect();
-                let ran = git::run_network(repo, None, &args).map_err(git_missing)?;
-                if !ran.ok() {
-                    return Err(git_failed("fetch the runner's branches", &ran));
-                }
+                let what = "fetch the runner's branches";
+                bring_commits(repo, path, &carries.iter().collect::<Vec<_>>(), what)?;
+                let moves: Vec<(String, &str)> = carries
+                    .iter()
+                    .map(|one| Ok((remote(&one.name)?, one.oid.as_str())))
+                    .collect::<Result<_, Refused>>()?;
+                move_refs(repo, &moves, what)?;
             }
             carries
         }
