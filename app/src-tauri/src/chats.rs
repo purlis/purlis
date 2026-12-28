@@ -9116,6 +9116,21 @@ impl Chats {
         tasks
     }
 
+    /// The tasks that wait on their request (#10636), by number, lowest first, each with the
+    /// request's number.
+    pub(crate) fn waiting_on_requests(&self) -> Vec<(u32, u64)> {
+        let mut waiting: Vec<_> = lock(&self.open)
+            .iter()
+            .filter_map(|(number, one)| {
+                let from = one.chat.from.as_ref()?;
+                let task = from.mode == purlis_core::reopen::Mode::Task;
+                Some((*number, from.report.request().filter(|_| task)?))
+            })
+            .collect();
+        waiting.sort_unstable();
+        waiting
+    }
+
     /// Whether the app is quitting or letting go of the project: the chats' programs are
     /// being ended by the app, and every chat is kept for the next launch.
     pub fn ending(&self) -> bool {

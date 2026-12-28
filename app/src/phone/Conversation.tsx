@@ -413,10 +413,12 @@ export function Conversation({
       {earlier !== undefined ? (
         <Button
           size="touch"
-          aria-disabled={older === "reading" || older === "ended" || undefined}
+          pending={older === "reading"}
+          pendingSays="Reading earlier messages…"
+          unavailable={older === "ended"}
           onPress={onOlder}
         >
-          {older === "reading" ? "Reading earlier messages…" : "Show earlier messages"}
+          Show earlier messages
         </Button>
       ) : fromStart ? (
         <About {...around} />

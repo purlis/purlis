@@ -110,6 +110,17 @@ struct Journey {
     recorded: Mutex<Vec<Stop>>,
     /// What each chat was told on its next turn, in order.
     told: Mutex<Vec<(u32, purlis_core::askoutcome::Outcome)>>,
+    /// How many of the next reads of the repo's lock the forge fails (#10785).
+    lock_fails: Mutex<u32>,
+    /// How many reads of which checks the base requires fail from now, as a broken connection does.
+    required_fails: Mutex<u32>,
+    /// Why the forge refuses to say which checks a base requires, where it does.
+    required_refused: Mutex<Option<String>>,
+    /// Whether only a commit status, of no known app, passed `gate`, whose rule names an app, and
+    /// the sign-in can bypass that rule.
+    status_alone: Mutex<bool>,
+    /// How many reads asked for the lock and for which checks the base requires.
+    rules_read: Mutex<u32>,
 }
 
 impl Journey {
@@ -147,6 +158,11 @@ impl Journey {
             ]),
             recorded: Mutex::default(),
             told: Mutex::default(),
+            lock_fails: Mutex::default(),
+            required_fails: Mutex::default(),
+            required_refused: Mutex::default(),
+            status_alone: Mutex::default(),
+            rules_read: Mutex::default(),
         }
     }
 
@@ -297,6 +313,102 @@ impl Journey {
         .map(|_| ())
     }
 
+    /// `main` requires `gate`, which passes `gate_takes` seconds into the pull request's CI. A
+    /// job no rule requires, `lint`, ends as `lint` says, `lint_takes` seconds in (#10785).
+    fn main_requires_gate(&self, gate_takes: u64, lint: fake_forge::Conclusion, lint_takes: u64) {
+        let takes = std::time::Duration::from_secs;
+        self.fake.rules().protect("main");
+        self.fake.rules().require_check("main", "gate");
+        self.fake.ci().on_push(
+            "parser",
+            fake_forge::Plan::new("CI")
+                .queued_for(takes(0))
+                .job(fake_forge::Job::new("lint", lint).takes(takes(lint_takes)))
+                .job(
+                    fake_forge::Job::new("gate", fake_forge::Conclusion::Success)
+                        .takes(takes(gate_takes)),
+                ),
+        );
+    }
+
+    fn wait(&self, secs: u64) {
+        self.fake
+            .clock()
+            .advance(std::time::Duration::from_secs(secs));
+    }
+
+    /// The pull request's row in Asks, as the window is sent it.
+    fn row(&self) -> Value {
+        serde_json::to_value(crate::asking::merge_hold(&self.holds.every()[0])).unwrap()
+    }
+
+    /// The answers the row offers, by id.
+    fn offers(&self) -> Vec<String> {
+        crate::asking::merge_hold(&self.holds.every()[0])
+            .options
+            .into_iter()
+            .map(|one| one.id)
+            .collect()
+    }
+
+    /// The person's yes to the question asked of `shown`, as the window sends it: with the
+    /// ruleset and the digest its row showed, and no other read.
+    fn says_yes_to(&self, shown: &mergehold::Waits) -> Result<(), String> {
+        let backend_of = |on: &OnForge| self.backend(on);
+        super::pressed_in(
+            self,
+            shown.session,
+            REPO,
+            u32::try_from(shown.key.number).unwrap(),
+            shown.key.head.as_str(),
+            shown.facts.ruleset.seen(),
+            &shown.facts.digest(shown.act),
+            &backend_of,
+        )
+        .map(|_| ())
+    }
+
+    /// **How many presses the person makes until request `number` is in the merge queue**
+    /// (#10785): Enqueue, then the yes to what it asks, then a few minutes pass with the app
+    /// watching the ask. Where it is not queued by then the person starts again, three times at
+    /// most. `between` happens once, between the first Enqueue and its yes. Beside the count is
+    /// every refusal the person read.
+    fn presses_until_queued(
+        &self,
+        number: u64,
+        head: &str,
+        between: impl FnOnce(&Self),
+    ) -> (Option<usize>, Vec<String>) {
+        let mut between = Some(between);
+        let mut presses = 0;
+        let mut refusals = Vec::new();
+        for _ in 0..3 {
+            presses += 1;
+            let asked = u32::try_from(number).unwrap();
+            if let Err(said) = super::reread(self, SESSION, REPO, asked, head, Reread::AsksOnceMore)
+            {
+                refusals.push(said);
+            } else {
+                let shown = self.holds.every().remove(0);
+                if let Some(between) = between.take() {
+                    between(self);
+                }
+                presses += 1;
+                if let Err(said) = self.says_yes_to(&shown) {
+                    refusals.push(said);
+                }
+            }
+            for _ in 0..4 {
+                if self.queued() == [number] {
+                    return (Some(presses), refusals);
+                }
+                self.wait(60);
+                super::watched_once(self);
+            }
+        }
+        (None, refusals)
+    }
+
     /// What the chat was told, in turn: every telling is of the journey's request.
     fn told(&self, number: u64) -> Vec<purlis_core::askoutcome::Answer> {
         self.told_to(SESSION, number)
@@ -368,14 +480,41 @@ impl Project for Journey {
         within: std::time::Duration,
         lock: TheLock,
     ) -> Result<mergehold::Read, String> {
-        mergehold::read_with(
+        let mut read = mergehold::read_with(
             Arc::from(self.backend(on)),
             &on.path,
             number,
             within,
             crate::sandboxing::now_secs(),
             lock,
-        )
+        )?;
+        let mut fails = self.lock_fails.lock().unwrap();
+        if lock == TheLock::Read && *fails > 0 {
+            *fails -= 1;
+            read.facts.ruleset = mergehold::Ruleset::NotYet("the forge did not answer".to_owned());
+            read.facts.gaps = String::new();
+        }
+        let mut fails = self.required_fails.lock().unwrap();
+        if lock == TheLock::Read && *fails > 0 {
+            *fails -= 1;
+            read.facts.required = purlis_core::forge::checks::Required::Unread;
+        }
+        if lock == TheLock::Read {
+            *self.rules_read.lock().unwrap() += 1;
+            if let Some(why) = self.required_refused.lock().unwrap().clone() {
+                read.facts.required = purlis_core::forge::checks::Required::Refused(why);
+            }
+            read.facts.skips_checks = Some(*self.status_alone.lock().unwrap());
+        }
+        if *self.status_alone.lock().unwrap() {
+            for check in &mut read.facts.checks.each {
+                check.app = None;
+            }
+            if let purlis_core::forge::checks::Required::Named(named) = &mut read.facts.required {
+                named.iter_mut().for_each(|one| one.app = Some(7));
+            }
+        }
+        Ok(read)
     }
     fn record(&self, _chat: u32, stop: Stop) {
         self.recorded.lock().unwrap().push(stop);
@@ -925,4 +1064,322 @@ fn a_queued_merge_tells_its_chat_queued_then_merged_with_the_merge_commit() {
         ],
         "told it merged, once"
     );
+}
+
+/// #10785: a request whose required check passed is queued by two presses, Enqueue and its yes,
+/// though a job no rule requires is red.
+#[test]
+fn a_request_whose_required_check_passed_is_queued_in_two_presses() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Failure, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |_| {});
+
+    assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10785: while a check the base requires still runs, Enqueue is not offered, and a press that
+/// comes all the same says what it waits for and queues nothing, then or later. Once the check
+/// passed the watch offers Enqueue again, and two presses queue the request.
+#[test]
+fn enqueue_waits_for_a_required_check_and_then_takes_two_presses() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(120, fake_forge::Conclusion::Failure, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    assert_eq!(journey.offers(), ["dont-merge"], "Enqueue is not offered");
+    let said = journey
+        .pressed_as_the_window(number, &head)
+        .expect_err("the required check still runs");
+    assert!(
+        said.to_lowercase().contains("waiting for required checks"),
+        "{said}"
+    );
+
+    journey.wait(120);
+    super::watched_once(&journey);
+    assert!(journey.queued().is_empty(), "no press lands later");
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |_| {});
+    assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10785: the ruleset really stops protecting main between Enqueue and its yes. The yes queues
+/// nothing and says what changed; the person is asked of what it shows now, and the yes to that
+/// queues the request.
+#[test]
+fn a_ruleset_lifted_before_the_yes_is_said_and_asked_of_again() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    journey.fake.rules().lift("main");
+
+    let said = journey
+        .says_yes_to(&shown)
+        .expect_err("the ruleset the row showed is gone");
+
+    assert!(said.contains("ruleset"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    let now = journey.holds.every().remove(0);
+    assert_eq!(now.facts.ruleset, mergehold::Ruleset::None);
+    assert_eq!(
+        now.asking.changed.as_deref(),
+        Some("a ruleset no longer protects its base")
+    );
+    assert!(
+        journey.says_yes_to(&now).is_err(),
+        "nobody was asked of it yet"
+    );
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    assert_eq!(journey.says_yes_to(&journey.holds.every()[0]), Ok(()));
+    assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: the forge failing one read of the repo's lock is no change of the ruleset. The
+/// ruleset protects main before and after, so the yes queues the request and asks nothing again.
+#[test]
+fn a_lock_read_that_fails_once_at_the_press_asks_nothing_again() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    assert_eq!(
+        journey.holds.every()[0].facts.ruleset,
+        mergehold::Ruleset::Protects,
+        "the ask shows a ruleset that protects main"
+    );
+
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |journey| {
+        *journey.lock_fails.lock().unwrap() = 1;
+    });
+
+    assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10785: the forge failing the lock's read twice, as the press asks it again itself, leaves
+/// nothing known to have changed: nothing is queued, the refusal says what could not be read, and
+/// the yes stands, so the same press again queues the request.
+#[test]
+fn a_lock_the_press_cannot_read_queues_nothing_and_keeps_the_yes() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    *journey.lock_fails.lock().unwrap() = 2;
+
+    let said = journey
+        .says_yes_to(&shown)
+        .expect_err("the lock was not read");
+
+    assert!(said.contains("could not read the rules"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    let now = journey.holds.every().remove(0);
+    assert_eq!(
+        now.asking.question, shown.asking.question,
+        "the same question"
+    );
+    assert_eq!(now.facts.ruleset, mergehold::Ruleset::Protects);
+    assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
+    assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: which checks the base requires is asked once more inside the press. Not read still,
+/// nothing is queued and Enqueue is not offered, in one sentence that says purlis asks again; its
+/// watch does, and Enqueue comes back with the yes as it stood.
+#[test]
+fn required_checks_the_press_cannot_read_are_read_by_the_watch_and_enqueue_comes_back() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    let offers = || {
+        crate::asking::merge_hold(&journey.holds.every().remove(0))
+            .options
+            .iter()
+            .any(|one| one.id == "merge")
+    };
+    *journey.required_fails.lock().unwrap() = 3;
+
+    let said = journey.says_yes_to(&shown).expect_err("not read, twice");
+
+    assert!(said.contains("asks the forge again by itself"), "{said}");
+    assert_eq!(*journey.required_fails.lock().unwrap(), 1, "asked twice");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+    assert!(!offers(), "Enqueue is not offered");
+    super::watched_once(&journey);
+    assert!(!offers(), "the watch's read failed too");
+    super::watched_once(&journey);
+    assert!(offers(), "read now");
+    assert_eq!(journey.says_yes_to(&shown), Ok(()), "the yes still stands");
+    assert_eq!(journey.queued(), [number]);
+}
+
+/// #10785: a forge that refuses to say which checks the base requires is asked once by the press
+/// and never by the watch: Enqueue is not offered, and what is said names why and what to do. Once
+/// it says, the chat that asks again has Enqueue offered.
+#[test]
+fn required_checks_the_forge_refuses_to_give_are_not_polled_for_and_the_row_says_what_to_do() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    *journey.required_refused.lock().unwrap() = Some("GitHub answered 403".to_owned());
+    let read = || *journey.rules_read.lock().unwrap();
+    let before = read();
+
+    let said = journey.says_yes_to(&shown).expect_err("it is not known");
+
+    assert!(
+        said.contains("GitHub answered 403. Merge it on the forge"),
+        "{said}"
+    );
+    assert_eq!(read(), before + 1, "asked once: again would say the same");
+    super::watched_once(&journey);
+    super::watched_once(&journey);
+    assert_eq!(read(), before + 1, "the watch does not ask");
+    assert_eq!(journey.offers(), ["dont-merge"]);
+    let facts = &journey.row()["answer"]["facts"];
+    assert_eq!(
+        facts["required_refused"],
+        "GitHub answered 403. Merge it on the forge, or put that right and have the chat ask again"
+    );
+    assert_eq!(facts["required_unread"], false);
+    assert!(journey.queued().is_empty(), "nothing was queued");
+
+    *journey.required_refused.lock().unwrap() = None;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    super::watched_once(&journey);
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+}
+
+/// #10785: where a commit status alone passed a required check whose rule names an app, and the
+/// sign-in can bypass that rule, Enqueue is not offered and a press that comes all the same queues
+/// nothing and says why. The app's own check passing offers it again.
+#[test]
+fn a_status_alone_queues_nothing_where_the_sign_in_can_bypass_the_rule() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    *journey.status_alone.lock().unwrap() = true;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    assert_eq!(journey.offers(), ["dont-merge"]);
+    let facts = &journey.row()["answer"]["facts"];
+    assert_eq!(facts["unconfirmed"], json!(["gate"]));
+    assert_eq!(facts["app_unchecked"], true);
+    let said = journey
+        .pressed_as_the_window(number, &head)
+        .expect_err("a chat can post a status itself");
+    assert!(said.contains("commit status"), "{said}");
+    assert!(journey.queued().is_empty(), "nothing was queued");
+
+    *journey.status_alone.lock().unwrap() = false;
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    assert_eq!(journey.offers(), ["merge", "dont-merge"]);
+    assert_eq!(journey.row()["answer"]["facts"]["app_unchecked"], false);
+}
+
+/// #10785: a job no rule requires that turns red between Enqueue and its yes was not on the row
+/// the person said yes to: nothing is queued, and the refusal names it.
+#[test]
+fn a_job_not_required_that_fails_before_the_yes_is_named_and_asked_of_again() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Failure, 90);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+    let asked = u32::try_from(number).unwrap();
+    super::reread(&journey, SESSION, REPO, asked, &head, Reread::AsksOnceMore).unwrap();
+    let shown = journey.holds.every().remove(0);
+    journey.wait(60);
+
+    let said = journey.says_yes_to(&shown).expect_err("lint failed since");
+
+    assert!(
+        said.starts_with("lint failed since you were asked"),
+        "{said}"
+    );
+    assert!(journey.queued().is_empty(), "nothing was queued");
+}
+
+/// #10785: a job no rule requires that passes between Enqueue and its yes, seen by the watch and
+/// then by the press, is not asked about: the yes queues the request.
+#[test]
+fn a_job_not_required_that_passes_before_the_yes_asks_nothing_again() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(30, fake_forge::Conclusion::Success, 90);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    let (presses, refusals) = journey.presses_until_queued(number, &head, |journey| {
+        journey.wait(60);
+        super::watched_once(journey);
+    });
+
+    assert_eq!(presses, Some(2), "{refusals:?}");
+}
+
+/// #10785: the row's word for the checks is that of the checks the base requires. A red job no
+/// rule requires is named on the row, and is never that word.
+#[test]
+fn a_red_job_no_rule_requires_is_named_and_is_never_the_checks_word() {
+    purlis_core::unsteered!();
+    let journey = Journey::new();
+    journey.main_requires_gate(120, fake_forge::Conclusion::Failure, 30);
+    let (number, head) = journey.a_pull_request();
+    journey.wait(60);
+    let (answer, _) = journey.enqueue(number, &head);
+    assert!(matches!(answer, Answer::MergeHeld { .. }), "{answer:?}");
+
+    let facts = journey.row()["answer"]["facts"].clone();
+
+    assert_eq!(facts["checks"], "RUNNING", "gate still runs: {facts:#}");
+    assert!(facts.to_string().contains("\"lint\""), "{facts:#}");
 }

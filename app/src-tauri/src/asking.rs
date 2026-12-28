@@ -54,6 +54,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+pub use purlis_core::askshown::chain;
+pub(crate) use purlis_core::askshown::said_inertly;
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
 use purlis_core::harness::hooked::HookAsks;
 use purlis_core::harness::model::{Action, ChoiceKind};
@@ -285,8 +287,38 @@ pub struct MergeShown {
     /// The branch it merges into: the ask's key's.
     pub base: String,
     /// The checks at its head, as one of the five words: `PASSED`, `FAILED`, `RUNNING`, `NOT
-    /// RUN` or `UNKNOWN`.
+    /// RUN` or `UNKNOWN`. Of the checks its base requires alone where `by_required` (#10785).
     pub checks: String,
+    /// **Whether `checks` is the word of the checks its base requires** (#10785). Where the forge
+    /// names none, it is every check's.
+    pub by_required: bool,
+    /// **Whether which checks its base requires is not known now** (#10785): the row offers no
+    /// press until purlis, which asks the forge again by itself, has read them.
+    pub required_unread: bool,
+    /// **Why which checks its base requires can't be read as things stand, and what to do**
+    /// (#10785), written out inertly: the row offers no press, and purlis does not ask by itself
+    /// again.
+    pub required_refused: Option<String>,
+    /// The required checks still running or not reported, by name, written out inertly: while
+    /// there is one, the row offers no press.
+    pub waiting: Vec<String>,
+    /// The required checks that failed, by name, written out inertly.
+    pub failed: Vec<String>,
+    /// The required checks passed by a status that does not say which app posted it, where the
+    /// rule names one (#10785), by name, written out inertly: GitHub confirms the app, unless
+    /// `app_unchecked`.
+    pub unconfirmed: Vec<String>,
+    /// **Whether GitHub would not confirm the app of those** (#10785): the sign-in purlis uses can
+    /// bypass the rule, so the row offers no press.
+    pub app_unchecked: bool,
+    /// The checks that failed and are not required, by name, written out inertly: never the
+    /// verdict.
+    pub other_red: Vec<String>,
+    /// **What changed since the person was asked** (#10785), in one line of purlis's.
+    pub changed: Option<String>,
+    /// **Which question the ask puts** (#10785): another number where a fact changed that the
+    /// person is asked of again. An open confirmation holds while it is the same.
+    pub question: u32,
     /// When the forge was read for these, in seconds since 1970: "Checks PASSED as of 14:02".
     pub read_at: u32,
     /// Whether a ruleset protects the base, as purlis read it: whether the repo's lock covers
@@ -384,6 +416,8 @@ impl MergeShown {
         lock_changed: bool,
     ) -> Self {
         use purlis_core::mergehold::{Look, Ruleset};
+        let judged = facts.judged();
+        let named = |names: &[String]| names.iter().map(|name| said_inertly(name)).collect();
         let (look, approved_by, since_viewed) = match look {
             Look::Viewed => (LookShown::Viewed, None, None),
             Look::Approved { by } => (LookShown::Approved, Some(said_inertly(&by)), None),
@@ -393,7 +427,17 @@ impl MergeShown {
             title: said_inertly(&facts.title),
             author: said_inertly(&facts.author),
             base: base.to_owned(),
-            checks: facts.checks.ci.word().to_owned(),
+            checks: judged.ci.word().to_owned(),
+            by_required: judged.by_required,
+            required_unread: facts.required == purlis_core::forge::checks::Required::Unread,
+            required_refused: facts.required.stands().as_deref().map(said_in_full),
+            waiting: named(&judged.waiting),
+            failed: named(&judged.failed),
+            unconfirmed: named(&judged.unconfirmed),
+            app_unchecked: !facts.status_alone().is_empty(),
+            other_red: named(&judged.other_red),
+            changed: None,
+            question: 0,
             read_at: u32::try_from(facts.read_at).unwrap_or(u32::MAX),
             ruleset: facts.ruleset.seen().into(),
             ruleset_why: match &facts.ruleset {
@@ -407,6 +451,24 @@ impl MergeShown {
             pushed_here,
             digest: facts.digest(act),
             unaccepted: false,
+        }
+    }
+
+    /// What the row of the ask `waits` shows.
+    pub fn of_ask(waits: &purlis_core::mergehold::Waits) -> Self {
+        Self {
+            required_unread: waits.required_unread(),
+            changed: waits.asking.changed.as_deref().map(said_inertly),
+            question: u32::try_from(waits.asking.question).unwrap_or(u32::MAX),
+            unaccepted: waits.unaccepted,
+            ..Self::of(
+                &waits.facts,
+                waits.key.base.as_str(),
+                waits.look.clone(),
+                waits.pushed_here,
+                waits.act,
+                waits.lock_changed(),
+            )
         }
     }
 }
@@ -952,7 +1014,7 @@ pub enum AnswerPath {
         repo: String,
         number: u32,
         head: String,
-        facts: MergeShown,
+        facts: Box<MergeShown>,
         /// **What is running, while a press of the ask is at the forge** (#9156), in purlis's
         /// words: the window says them, and its Merge or Enqueue and Don't merge are off.
         performing: Option<String>,
@@ -1114,20 +1176,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
     let session = raised.chat.parse().ok()?;
     let ask = raised.ask;
     let writes = crate::askwrites::of(&ask);
-    let said = ask.summary.as_str();
-    let says = if said.is_empty() {
-        match &ask.action {
-            Action::Command { line } => format!("Run {line}"),
-            Action::Edit { path } => format!("Change {path}"),
-            Action::Tool { name, .. } => format!("Use {name}"),
-            Action::Elicit { .. } => "Asks you for values".to_owned(),
-            Action::Question { .. } => "Asks you a question".to_owned(),
-            Action::Unsaid => "Asks for your permission".to_owned(),
-        }
-    } else {
-        said.to_owned()
-    };
-    let says = said_inertly(&says);
+    let says = purlis_core::askshown::says(&ask);
     let lines = lines_of(&ask, &says);
     Some(Shown {
         session,
@@ -1728,16 +1777,6 @@ pub fn sandbox_host(
     })
 }
 
-/// **What an ask says, drawn safely** (#1688, I-1): one line, every credential shape masked, and
-/// every character that draws as nothing (one that turns the text around, or hides what
-/// follows) written out as its escape, so a folder's or a chat's name cannot make the line read
-/// as something else, in the Inbox or on a pane.
-pub(crate) fn said_inertly(says: &str) -> String {
-    purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
-        .as_str()
-        .to_owned()
-}
-
 /// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
 fn said_in_full(says: &str) -> String {
     purlis_core::dispatchrecord::masked(&purlis_core::dispatchgrant::inert(says)).replace('\n', " ")
@@ -2302,39 +2341,34 @@ fn merge_key(session: u32, key: &purlis_core::mergehold::MergeKey) -> String {
 pub fn merge_hold(waits: &purlis_core::mergehold::Waits) -> Shown {
     use purlis_core::mergehold::LandAs;
     let key = &waits.key;
+    let press = Offered {
+        id: MERGE.to_owned(),
+        label: waits.act.button().to_owned(),
+        allows: true,
+        preselected: None,
+        scope: None,
+        confirm: None,
+    };
+    // No press while a check its base requires has not passed yet, or which it requires is not
+    // known (#10785): the forge refuses the first, and purlis can't tell of the second. Nor where
+    // a status alone passed one and the forge would not check whose it is.
+    let offered = waits.held_back().is_none().then_some(press);
     Shown {
         session: waits.session,
         ask: merge_key(waits.session, key),
         // The chat's 403 names the ask by these same words (#9728).
         says: said_inertly(&purlis_core::heldact::said::merge_row(waits.act, key)),
-        options: vec![
-            Offered {
-                id: MERGE.to_owned(),
-                label: waits.act.button().to_owned(),
-                allows: true,
-                preselected: None,
-                scope: None,
-                confirm: None,
-            },
-            refuses(DONT_MERGE, "Don't merge"),
-        ],
+        options: offered
+            .into_iter()
+            .chain([refuses(DONT_MERGE, "Don't merge")])
+            .collect(),
         source: AskSource::MergeHold,
         chain: Vec::new(),
         answer: AnswerPath::MergeHold {
             repo: key.repo.as_str().to_owned(),
             number: u32::try_from(key.number).unwrap_or(u32::MAX),
             head: key.head.as_str().to_owned(),
-            facts: MergeShown {
-                unaccepted: waits.unaccepted,
-                ..MergeShown::of(
-                    &waits.facts,
-                    key.base.as_str(),
-                    waits.look.clone(),
-                    waits.pushed_here,
-                    waits.act,
-                    waits.lock_changed(),
-                )
-            },
+            facts: Box::new(MergeShown::of_ask(waits)),
             performing: waits.performing.map(|running| {
                 match running.act {
                     LandAs::Merge => "Merging now. Waiting for the forge's answer.",
@@ -4834,39 +4868,6 @@ pub fn pool_setup_ready(root: &std::path::Path, config: &std::path::Path) -> Opt
         secret: None,
         run: None,
     })
-}
-
-/// How far up who-asked-whom a chain is followed: far past any depth a dispatch is allowed.
-const MOST_CHAIN: usize = 64;
-
-/// **Who is asking, as a chain of names** (I-9): the session first, chat `session` last, by
-/// `asker_of`, the app's own record of who asked whom, and `name_of`. A link that loops ends it.
-pub fn chain(
-    session: u32,
-    name_of: &dyn Fn(u32) -> Option<String>,
-    asker_of: &dyn Fn(u32) -> Option<u32>,
-) -> Vec<String> {
-    let named = |chat: u32| {
-        name_of(chat).map_or_else(
-            || format!("chat {chat}"),
-            |name| purlis_core::dispatchgrant::inert(&name),
-        )
-    };
-    let mut names = vec![named(session)];
-    let mut seen = vec![session];
-    let mut at = session;
-    for _ in 0..MOST_CHAIN {
-        match asker_of(at) {
-            Some(asker) if !seen.contains(&asker) => {
-                seen.push(asker);
-                names.push(named(asker));
-                at = asker;
-            }
-            _ => break,
-        }
-    }
-    names.reverse();
-    names
 }
 
 /// Until when chat `session`'s proxy holds a connection to `host`, given when its ask began

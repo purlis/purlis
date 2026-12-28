@@ -126,7 +126,7 @@ describe("TryStep", () => {
     expect(
       lines.getByText(/You're signed in to your forge/).closest("li")?.textContent,
     ).not.toMatch(/Running/);
-    const busy = screen.getByRole("button", { name: "Starting a test chat" });
+    const busy = await screen.findByRole("button", { name: "Starting a test chat" });
     expect(busy.hasAttribute("disabled") || busy.getAttribute("aria-disabled") === "true").toBe(
       true,
     );

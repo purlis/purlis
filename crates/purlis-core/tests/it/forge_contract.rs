@@ -77,6 +77,7 @@ pub(crate) const CASES: &[&str] = &[
     "landing_at",
     "ruleset_protects",
     "forge_protects_branch",
+    "required_checks",
     "lock_facts",
     "reviews",
     "changes",
@@ -685,6 +686,38 @@ mod cases {
         spent(&over);
     }
 
+    /// The checks a request into the default branch must pass (#10785): GitHub's, of the branch's
+    /// rulesets and of its classic protection, each with the app its rule names; GitLab names
+    /// none, so it says so and asks nothing.
+    pub fn required_checks(kind: &str, how: How) {
+        use purlis_core::forge::checks::{Required, RequiredCheck};
+        let Some(over) = over(kind, "required_checks", how) else {
+            return;
+        };
+        let read = over
+            .backend
+            .required_checks(&over.caller, &over.scene.path("api"), "main");
+        if kind == "gitlab" {
+            assert_eq!(read, Ok(Required::Unnamed));
+        } else if let How::Live = how {
+            // The fixture's rules are whoever set them: a list, which may be empty, is the answer.
+            assert!(matches!(read, Ok(Required::Named(_))), "{read:?}");
+        } else {
+            let one = |name: &str, app| RequiredCheck {
+                name: name.to_owned(),
+                app,
+            };
+            assert_eq!(
+                read,
+                Ok(Required::Named(vec![
+                    one("gate", Some(15368)),
+                    one("web", None)
+                ]))
+            );
+        }
+        spent(&over);
+    }
+
     /// GitHub lists a request's reviews with who wrote each, what kind of account, its state and
     /// the commit it reviewed; GitLab's are not read yet (T1-41), so it says so and asks nothing.
     pub fn reviews(kind: &str, how: How) {
@@ -1219,6 +1252,7 @@ mod cases {
                 ci: Ci::Passed,
                 why: None,
                 failed: Vec::new(),
+                each: Vec::new(),
             }
         );
         spent(&over);
@@ -2115,6 +2149,12 @@ macro_rules! contract {
             fn forge_protects_branch_says_the_forges_own_rules_keep_the_branch() {
                 purlis_core::unsteered!();
                 super::cases::forge_protects_branch(stringify!($forge), super::How::$how);
+            }
+            #[test]
+            $(#[$attr])?
+            fn required_checks_names_what_a_request_into_the_branch_must_pass() {
+                purlis_core::unsteered!();
+                super::cases::required_checks(stringify!($forge), super::How::$how);
             }
             #[test]
             $(#[$attr])?

@@ -221,7 +221,7 @@ export function SignInsStep({
           <Action
             does={step.next.does}
             main={step.next.label}
-            busy={recording}
+            pressing={recording}
             onMain={() => {
               setRecording(true);
               setSaid(undefined);
@@ -450,10 +450,11 @@ export function SignInsStep({
                       {hit.older_runner === "move" && (
                         <Button
                           variant="primary"
-                          isDisabled={moving}
+                          pending={moving}
+                          pendingSays="Replacing…"
                           onPress={() => setMovingAsked(true)}
                         >
-                          {moving ? "Replacing…" : "Replace the runner…"}
+                          Replace the runner…
                         </Button>
                       )}
                       <Button variant="ghost" onPress={() => tick(row.name, false)}>
@@ -513,7 +514,7 @@ export function SignInsStep({
                 ? "Save and continue"
                 : "Continue"
         }
-        busy={recording}
+        pressing={recording}
         onMain={() => void go()}
       >
         {skipButton}

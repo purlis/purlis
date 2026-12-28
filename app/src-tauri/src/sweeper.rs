@@ -370,6 +370,7 @@ fn starting(
         let ask: crate::mergeseen::Asks = match &hands.seen {
             Some(seen) => {
                 let held = Arc::downgrade(held);
+                let waiting = Arc::new(crate::requestends::OfAProject(held.clone()));
                 handing = Some(seen.handing(
                     &root,
                     Arc::new(move |trigger, scope| {
@@ -380,12 +381,23 @@ fn starting(
                     // The cache its runs read: the one a list's match forgets in.
                     Arc::clone(&cache),
                 ));
+                if let Some(token) = handing {
+                    seen.waited_by(&root, token, waiting);
+                }
                 seen.asks(root.clone())
             }
             None => Arc::new(|ws: &str, repo: &str, branch: &str| {
                 purlis_core::finished::Forges::unasked()(ws, repo, branch)
             }),
         };
+        // The clones its tasks wait on requests of are read with no window shown (#10650).
+        if let (Some(watches), Some(token)) = (&hands.watches, holding) {
+            let (watches, plane) = (Arc::clone(watches), root.clone());
+            crate::requestends::follow(
+                held,
+                Arc::new(move |clones| watches.waiting(&plane, token, clones)),
+            );
+        }
         let status = hands.status.clone().map(|inner| {
             Arc::new(TellingStatus {
                 inner,
