@@ -47,32 +47,8 @@ import { useStepUnderWay } from "./useStepUnderWay";
 import { RaiseLimit } from "./RaiseLimit";
 import type { Offered, Shown, StartStep } from "./bindings";
 import { SecretAskNotice, type SecretAskGiven } from "./SecretAskNotice";
+import { againSaid, typedIn } from "./secretAskSaid";
 import type { VaultEntries } from "./VaultEntryPicker";
-
-/** Whether a Secret ask's answer read a value typed in its box, which the box gives up as it is
- *  read: a picked entry, an empty box or a decline read none (#5670 review). */
-export function typedIn(given: SecretAskGiven): boolean {
-  return given.typed !== undefined && given.typed !== "";
-}
-
-/** What to press after an answer that did not go through: the same answer again, with the value
- *  typed again where its box gave it up as it was read (#5670 review, #5902). */
-export function againSaid(typed: boolean, label: string): string {
-  return typed ? `Type the value again and press ${label}.` : `Press ${label} again.`;
-}
-
-/** What the picker's Secret ask says of a refused answer (#5902): the refusal, and, where it read
- *  a value typed, which its box gave up, to type it again, after the refusal's own mark. Never
- *  after Not now (`keep`), which stores nothing. */
-export function refusedSaid(
-  refused: string,
-  typed: boolean,
-  option: { id: string; label: string },
-): string {
-  if (!typed || option.id === "keep") return refused;
-  const ended = /[.?!]$/.test(refused) ? refused : `${refused}.`;
-  return `${ended} ${againSaid(true, option.label)}`;
-}
 
 /** **Whether the picker's Secret ask's answer goes unsent** (#5902): with no ask, or while one is
  *  answered, nothing is sent and nothing said, so `unsent`, never `refused`, which would have the

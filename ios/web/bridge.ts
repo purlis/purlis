@@ -85,6 +85,8 @@ export type PairingEnded =
   | "unlock_cancelled"
   /** Face ID or Touch ID is locked. */
   | "unlock_locked"
+  /** Face ID or Touch ID can't be used now, for another reason. */
+  | "unlock_unavailable"
   /** The phone has neither set up, and the computer's purlis is too old to pair it so. */
   | "home_needs_update"
   | "keys_failed"
@@ -112,7 +114,7 @@ export type Removed = "removed" | "not_reached" | "unconfirmed" | "declined" | "
 /** Whether the phone can approve once it is paired: which unlock it has, and how it stands. */
 export interface UnlockStands {
   unlock: "face" | "touch";
-  stands: "ready" | "locked" | "not_set_up" | "off_for_purlis" | "none_here";
+  stands: "ready" | "locked" | "not_set_up" | "off_for_purlis" | "none_here" | "unavailable";
 }
 
 /** **What the page may ask of pairing** (#9911). Every key stays in the native half. */

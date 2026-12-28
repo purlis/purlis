@@ -575,3 +575,111 @@ fn after_a_restart_the_steward_still_merges_its_running_tasks_request() {
     assert_eq!(world.let_through(world.steward).len(), 1);
     world.the_forge_was_asked_only_what_it_knows();
 }
+
+impl Lineage {
+    /// Chat `chat` calls `vouch` for `request` at `sha`: what it is told, or refused with.
+    fn vouches(&self, chat: u32, request: &Opened, sha: &str) -> Result<String, String> {
+        let ask = Ask::Vouch(Box::new(purlis_core::hookwire::VouchAsk {
+            chat,
+            repo: "acme/app".to_owned(),
+            request: request.number,
+            sha: sha.to_owned(),
+            verdict: purlis_core::forge::requestvouch::Verdict::Ready,
+            summary: "Read it through.".to_owned(),
+        }));
+        let tickets = Tickets::default();
+        match answer(&self.held, &self.id, &tickets, 1, ask, &|_| {}) {
+            Answer::Said { lines, code: 0 } => Ok(format!("{lines:?}")),
+            Answer::No { why } => Err(why),
+            other => panic!("said or refused, not {other:?}"),
+        }
+    }
+
+    /// The lasting ids of the chats whose vouches are recorded for `request`'s head.
+    fn vouched_by(&self, request: &Opened) -> Vec<String> {
+        purlis_core::forge::requestvouch::vouched(
+            &self.dir.path().join("config"),
+            &purlis_core::scaffold::planefile::id_to_hold_by(self.held.root()).expect("its id"),
+            "github.com",
+            crate::forgeroute::stand_in::REPO_ID,
+            &request.branch,
+            &request.head,
+        )
+        .expect("the record reads")
+        .into_iter()
+        .map(|vouch| {
+            assert_eq!(
+                (vouch.request, vouch.base_ref.as_str()),
+                (request.number, "main")
+            );
+            vouch.chat
+        })
+        .collect()
+    }
+
+    fn lasting_id(&self, chat: u32) -> String {
+        self.held.chats().logged_id_of(chat).expect("its id")
+    }
+}
+
+#[test]
+fn a_steward_and_a_chat_of_another_lineage_vouch_for_a_tasks_head_and_its_own_lineage_does_not() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+    let beside = world.dispatches("add the lexer");
+    let clone = world.held.root().join("workspaces/alpha").join(CLONE);
+    let another = a_chat_as(&world.held, &world.plane.root, Some("steward"), &clone);
+
+    // A commit that is not the head now, though the chat may vouch.
+    let stale = world
+        .vouches(world.steward, &request, &"0".repeat(40))
+        .expect_err("not the head");
+    assert!(
+        stale.contains(&format!("is `{}` now", &request.head[..12])),
+        "{stale}"
+    );
+    let own = world
+        .vouches(task, &request, &request.head)
+        .expect_err("it pushed it");
+    assert!(own.contains("This chat pushed to"), "{own}");
+    let sibling = world
+        .vouches(beside, &request, &request.head)
+        .expect_err("the same asking chat");
+    assert!(sibling.contains("in the same lineage"), "{sibling}");
+    assert_eq!(world.vouched_by(&request), Vec::<String>::new());
+
+    for chat in [world.steward, another] {
+        world
+            .vouches(chat, &request, &request.head)
+            .unwrap_or_else(|why| panic!("chat {chat} may vouch: {why}"));
+    }
+    assert_eq!(
+        world.vouched_by(&request),
+        [world.lasting_id(world.steward), world.lasting_id(another)]
+    );
+    world.the_forge_was_asked_only_what_it_knows();
+}
+
+/// Whatever the app's own record says of where the chat runs, a line heard over a pool's link is
+/// a runner's or a native host's.
+#[test]
+fn a_vouch_heard_from_a_pool_is_refused() {
+    let world = Lineage::new(merges_in(Mode::Log));
+    let task = world.dispatches("add the parser");
+    let request = world.opens_a_request(task, "parser.rs");
+
+    let said = crate::hooks::heard_from(Some("builds".to_owned()), || {
+        world.vouches(world.steward, &request, &request.head)
+    });
+
+    assert_eq!(
+        said,
+        Err(
+            "This chat runs on a runner or a native host, so it can't vouch. A chat that runs on \
+             the computer purlis's window is on can."
+                .to_owned()
+        )
+    );
+    assert_eq!(world.vouched_by(&request), Vec::<String>::new());
+}

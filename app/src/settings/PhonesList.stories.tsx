@@ -27,10 +27,13 @@ const phone = (device: string, name: string, more: Partial<PhoneShown>): PhoneSh
   ...more,
 });
 
+/** The hash that names a phone's new key, as long as the host gives it. */
+const hash = (start: string) => start.padEnd(64, "0");
+
 const OLD = { with: "old_key" as const, until: day(1, 25) };
 const SAMS = phone("1", "Sam's iPhone", {
   approves: OLD,
-  waiting_key: { key: "aa", with: "face_id", given_at: day(1, 4, 14, 5) },
+  waiting_key: { key: hash("3f9a12bc45de"), with: "face_id", given_at: day(1, 4, 14, 5) },
 });
 
 let phones: PhoneShown[] = [];
@@ -107,7 +110,8 @@ export const NewKeyWaits: Story = {
 export const KeyChanged: Story = {
   beforeEach: () => {
     phones = [SAMS];
-    later = [{ ...SAMS, waiting_key: { key: "bb", with: "face_id", given_at: day(1, 4, 14, 20) } }];
+    const key = hash("b81c07e6d2f4");
+    later = [{ ...SAMS, waiting_key: { key, with: "face_id", given_at: day(1, 4, 14, 20) } }];
   },
   play: async ({ canvasElement }) => {
     const canvas = within(canvasElement);

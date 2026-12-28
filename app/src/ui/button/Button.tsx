@@ -49,13 +49,16 @@
  * - **At work** (#10789): `pending` draws a turning mark in the icon's place, keeps the button's
  *   size and the keyboard's focus, takes no press, and is announced, as React Aria's `isPending`
  *   does. An `onPress` that returns a promise is pending by itself until that settles, a refusal
- *   included. `pendingSays` is what it says meanwhile ("Pushing…"), its room kept at rest. The
- *   buttons beside it are `unavailable`: off for now, and never dropping the focus.
+ *   included. The press is held at once, but the mark, the words and what is heard wait
+ *   {@link SHOWN_AFTER_MS}, so a fast act does not flash. `pendingSays` is what it says meanwhile
+ *   ("Pushing…"), its room kept at rest. The buttons beside it are `unavailable`: off for now, and
+ *   never dropping the focus.
  */
 import {
   Children,
   createContext,
   useContext,
+  useEffect,
   useRef,
   useState,
   type ComponentPropsWithRef,
@@ -263,6 +266,24 @@ function GrantsLock() {
 /** What a screen reader hears of a button at work whose words do not say so. */
 export const WORKING = "Working…";
 
+/** How long a press is at work before the button shows and says it: a faster one is over first. */
+export const SHOWN_AFTER_MS = 150;
+
+/** Whether `working` has lasted long enough to be shown. One drawn already at work shows it at
+ *  once, since no press of it is there to flash. */
+function useLasting(working: boolean): boolean {
+  const [lasted, setLasted] = useState(working);
+  useEffect(() => {
+    if (!working) return;
+    const shown = setTimeout(() => setLasted(true), SHOWN_AFTER_MS);
+    return () => {
+      clearTimeout(shown);
+      setLasted(false);
+    };
+  }, [working]);
+  return working && lasted;
+}
+
 /** The mark of a button at work, in its icon's place, or over its words where it has no icon. */
 function Turning({ over = false }: { over?: boolean }) {
   return (
@@ -332,13 +353,17 @@ function useWork({ pending = false, unavailable, onPress, ...rest }: ButtonProps
       setOwn(false);
     });
   };
-  const working = pending || own;
+  const held = pending || own;
+  const working = useLasting(held);
   return {
     working,
     props: {
       ...rest,
       onPress: onPress === undefined ? undefined : press,
-      ...(working ? { isPending: true, "aria-busy": true } : {}),
+      ...(held ? { "aria-busy": true } : {}),
+      ...(working ? { isPending: true } : {}),
+      // Until it is shown, a held press is refused as an unavailable button's is, but not faded.
+      ...(held && !working ? { "aria-disabled": true, "data-held": "" } : {}),
       ...(unavailable === true ? { "aria-disabled": true } : {}),
     },
   };

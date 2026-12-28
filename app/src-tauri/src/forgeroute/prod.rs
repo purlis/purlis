@@ -31,6 +31,7 @@ use purlis_core::forge::proxy::{
     ForgeProxy, Kind,
 };
 
+use super::vouching::NotVouched;
 use super::{Bound, Gate, LeftOut, Listener, Recorded, Repos, forge_host};
 
 /// The clones of the project at `project`: the checkouts the person's chats work in.
@@ -380,6 +381,74 @@ impl ConfirmedRecorded {
     }
 }
 
+impl ConfirmedRecorded {
+    /// **Whether `chat` may vouch for the head `head`**, request `request`'s, in the project of
+    /// stable id `project_id` (#10645): it is above the head owner, or in another lineage. The
+    /// head owner is the chat whose push through the route stands for the branch, so a branch the
+    /// person's Allow stands for has none.
+    ///
+    /// Above is by the dispatch records alone, up to [`ABOVE_MAX_HOPS`] whatever the project's
+    /// policy says of how far a merge may reach. Another lineage is by [`lineageroot::read`] of
+    /// both chats, never by the root a chat's own record names: that one may name a chat purlis
+    /// does not know for a root. **Any record that does not read is a refusal.**
+    ///
+    /// [`ABOVE_MAX_HOPS`]: purlis_core::dispatchrecord::ABOVE_MAX_HOPS
+    /// [`lineageroot::read`]: purlis_core::lineageroot::read
+    fn may_vouch(
+        &self,
+        project: &Path,
+        project_id: &str,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        request: u64,
+    ) -> Result<(), NotVouched> {
+        use purlis_core::dispatchrecord::{ABOVE_MAX_HOPS, lineage_of};
+        use purlis_core::forge::createdbranches::{Via, pushers};
+        let pushed = pushers(&self.config_root, head.host, head.repo_id, head.branch)
+            .map_err(NotVouched::PushesUnread)?;
+        if pushed.has(chat) {
+            return Err(NotVouched::PushedIt {
+                branch: head.branch.to_owned(),
+                request,
+            });
+        }
+        let owner = pushed
+            .owner
+            .filter(|owner| owner.via == Some(Via::Route))
+            .ok_or(NotVouched::NoHeadOwner { request })?;
+        if owner.project != project_id {
+            return Err(NotVouched::AnotherProjects { request });
+        }
+        let owners = lineage_of(project, &owner.chat, ABOVE_MAX_HOPS);
+        let its_own = lineage_of(project, chat, ABOVE_MAX_HOPS);
+        if !owners.reads() || !its_own.reads() {
+            return Err(NotVouched::DispatchesUnread);
+        }
+        if owners.above(chat) {
+            return Ok(());
+        }
+        if its_own.above(&owner.chat) {
+            return Err(NotVouched::BelowTheHeadOwner { request });
+        }
+        let root = |id: &str| purlis_core::lineageroot::read(project, open, id);
+        let (its_root, owners_root) = (root(chat), root(&owner.chat));
+        if its_root.is_some() && owners_root.is_some() && its_root != owners_root {
+            return Ok(());
+        }
+        let resumed_from = open
+            .iter()
+            .find(|one| one.identity.id.as_deref() == Some(chat))
+            .and_then(|one| one.identity.resumed_from.clone());
+        Err(match (its_root, owners_root, resumed_from) {
+            (Some(_), None, _) => NotVouched::OwnersLineageUnknown { request },
+            (_, _, Some(from)) => NotVouched::Resumed { from },
+            (None, _, None) => NotVouched::LineageUnknown { request },
+            (Some(_), Some(_), None) => NotVouched::SameLineage { request },
+        })
+    }
+}
+
 /// **Why no account serves a confirmed repo** to a chat of the project.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum NotServing {
@@ -565,7 +634,7 @@ impl Recorded for ConfirmedRecorded {
             project_id.as_deref(),
             chat,
             head,
-            &|owner| purlis_core::dispatchrecord::task_on(project, chat, owner, head.branch),
+            &|owner| purlis_core::dispatchrecord::link_on(project, chat, owner, head.branch),
         )
     }
 
@@ -624,6 +693,40 @@ impl Recorded for ConfirmedRecorded {
             .any(|(_, clone)| {
                 purlis_core::piececlaim::holds_branch_at(project, chat, &clone, branch, oid)
             })
+    }
+
+    fn vouch(
+        &self,
+        project: &Path,
+        open: &[purlis_core::reopen::Chat],
+        chat: &str,
+        head: &purlis_core::forge::createdbranches::HeadToMerge<'_>,
+        verdict: purlis_core::forge::requestvouch::Verdict,
+    ) -> Result<(), NotVouched> {
+        use purlis_core::forge::requestvouch::{Vouch, record};
+        let Some((request, base)) = head
+            .request
+            .zip(head.base_ref.filter(|base| !base.is_empty()))
+        else {
+            // A vouch is for one request into one base: without either it is for nothing.
+            return Err(NotVouched::HeadUnread);
+        };
+        let project_id = purlis_core::scaffold::planefile::id_to_hold_by(project)
+            .map_err(|_| NotVouched::ProjectIdUnread)?;
+        self.may_vouch(project, &project_id, open, chat, head, request)?;
+        let vouch = Vouch {
+            project_id,
+            host: head.host.to_owned(),
+            repo_id: head.repo_id,
+            branch: head.branch.to_owned(),
+            sha: head.sha.to_ascii_lowercase(),
+            request,
+            base_ref: base.to_owned(),
+            chat: chat.to_owned(),
+            verdict,
+            at: jiff::Timestamp::now().to_string(),
+        };
+        record(&self.config_root, &vouch).map_err(NotVouched::NotRecorded)
     }
 
     fn own_branches(&self, project: &Path, chat: &str, host: &str, repo_id: u64) -> Vec<String> {
@@ -1156,12 +1259,17 @@ mod tests {
             Standing::RunningTask("1".repeat(40))
         );
         assert_eq!(stands("child", "task/work", "1"), own(), "its own push");
-        for (chat, branch) in [("parent", "task/other"), ("stranger", "task/work")] {
-            assert_eq!(
-                stands(chat, branch, "1"),
-                not(NotOwned::DoesNotCount),
-                "{chat} {branch}"
-            );
+        let not_cut = NotOwned::NotCut {
+            branch: "task/other".to_owned(),
+        };
+        let not_above = NotOwned::NotAbove {
+            owner: Some("a chat".to_owned()),
+        };
+        for (chat, branch, why) in [
+            ("parent", "task/other", not_cut),
+            ("stranger", "task/work", not_above),
+        ] {
+            assert_eq!(stands(chat, branch, "1"), not(why), "{chat} {branch}");
             assert_eq!(
                 stands(chat, branch, "2"),
                 not(NotOwned::MovedSince),

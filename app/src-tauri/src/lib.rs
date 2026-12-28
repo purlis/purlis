@@ -4506,12 +4506,25 @@ pub fn serve_as_a_login_item_if_asked() -> Option<i32> {
 /// it: the window, or the service manager.
 #[cfg(unix)]
 fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
-    {
-        // The core's warnings raised in this host go to its standard error, which the window
-        // reads into its own log (#2745): this process installs no log of its own.
-        purlis_core::applog::install_for_a_terminal();
+    // The core's warnings raised in this host go to its standard error, which the window
+    // reads into its own log (#2745): this process installs no log of its own.
+    purlis_core::applog::install_for_a_terminal();
+    hosting_in(
+        place,
         // The event log, opened as the host first holds a project (#2003).
-        let kept = purlis_core::hookchannel::EventLog::on_this_machine();
+        purlis_core::hookchannel::EventLog::on_this_machine(),
+        purlis_core::machine::config_root(),
+    )
+}
+
+/// [`hosting_here`], with its event log `kept` and what this machine keeps read in `config`.
+#[cfg(unix)]
+fn hosting_in(
+    place: &purlis_host::Place,
+    kept: purlis_core::hookchannel::EventLog,
+    config: Option<PathBuf>,
+) -> purlis_host::Hosting {
+    {
         let hosting = purlis_host::Hosting::kept(
             &place.credentials,
             sessionhost::Composes::shipped(),
@@ -4529,7 +4542,7 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
             hostsaving::as_the_window,
         ));
         // `purlis stop --all` is heard with no window there (#2190).
-        let hosting = match purlis_core::machine::config_root() {
+        let hosting = match config {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
             Some(config) => keeping_phones(hosting, &config)
                 .heeding(purlis_core::halt::OnDisk(config.clone()))

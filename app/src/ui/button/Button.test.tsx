@@ -7,7 +7,7 @@
  * browser (`Button.stories.tsx`).
  */
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { act, cleanup, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { userEvent } from "@testing-library/user-event";
 import { Plus } from "lucide-react";
 import { useState, type FormEvent } from "react";
@@ -22,6 +22,7 @@ import {
   ButtonRow,
   IconButton,
   ToggleButton,
+  SHOWN_AFTER_MS,
   WORKING,
   type ButtonVariant,
 } from "./Button";
@@ -823,7 +824,7 @@ describe("a button at work", () => {
     await user.click(button);
     expect(button).toHaveAttribute("aria-disabled", "true");
     expect(button).toHaveAttribute("aria-busy", "true");
-    expect(button.querySelector(".spinning")).not.toBeNull();
+    await waitFor(() => expect(button.querySelector(".spinning")).not.toBeNull());
     expect(button).not.toBeDisabled();
     expect(button).toHaveFocus();
     await user.click(button);
@@ -834,6 +835,41 @@ describe("a button at work", () => {
     expect(button.querySelector(".spinning")).toBeNull();
     await user.click(button);
     expect(press).toHaveBeenCalledTimes(2);
+  });
+
+  it("holds a press at once, and shows and says it only once it has lasted (#10789)", () => {
+    vi.useFakeTimers();
+    try {
+      const pressed = vi.fn();
+      const save = (pending: boolean) => (
+        <Button onPress={pressed} pending={pending} pendingSays="Saving…">
+          Save
+        </Button>
+      );
+      const { rerender } = render(save(false));
+      const button = screen.getByRole("button");
+      rerender(save(true));
+      // Held, and drawn as it was: neither faded nor turning.
+      expect(button).toHaveAttribute("aria-disabled", "true");
+      expect(button).toHaveAttribute("aria-busy", "true");
+      expect(button).not.toHaveAttribute("data-disabled");
+      expect(button.querySelector(".spinning")).toBeNull();
+      expect(button).toHaveAccessibleName("Save");
+      fireEvent.click(button);
+      expect(pressed).not.toHaveBeenCalled();
+      act(() => void vi.advanceTimersByTime(SHOWN_AFTER_MS - 1));
+      expect(button).toHaveAccessibleName("Save");
+      act(() => void vi.advanceTimersByTime(1));
+      expect(button).toHaveAccessibleName("Saving…");
+      expect(button.querySelector(".spinning")).not.toBeNull();
+      // Over, it is itself again, and the next press waits anew.
+      rerender(save(false));
+      expect(button).toHaveAccessibleName("Save");
+      rerender(save(true));
+      expect(button).toHaveAccessibleName("Save");
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("is drawn in its own colours, not faded as an unavailable one is", async () => {
@@ -859,7 +895,7 @@ describe("a button at work", () => {
     expect(screen.getByRole("button")).not.toHaveAttribute("aria-busy");
   });
 
-  it("is pending while its owner says so, and says that it works", () => {
+  it("is pending while its owner says so, and says that it works", async () => {
     const pressed = vi.fn();
     const { rerender } = render(<Button onPress={pressed}>Save</Button>);
     rerender(
@@ -869,12 +905,12 @@ describe("a button at work", () => {
     );
     const button = screen.getByRole("button", { name: /^Save/ });
     expect(button).toHaveTextContent(/^Save$/);
-    expect(within(button).getByRole("progressbar", { name: WORKING })).toBeTruthy();
+    expect(await within(button).findByRole("progressbar", { name: WORKING })).toBeTruthy();
     fireEvent.click(button);
     expect(pressed).not.toHaveBeenCalled();
   });
 
-  it("says what is under way in its own words, and is never named by the words it keeps room for", () => {
+  it("says what is under way in its own words, and is never named by the words it keeps room for", async () => {
     const { rerender } = render(<Button pendingSays="Pushing…">Push the branch</Button>);
     const button = screen.getByRole("button", { name: "Push the branch" });
     expect(button).toHaveTextContent(/^Push the branch$/);
@@ -885,7 +921,7 @@ describe("a button at work", () => {
         Push the branch
       </Button>,
     );
-    expect(button).toHaveAccessibleName("Pushing…");
+    await waitFor(() => expect(button).toHaveAccessibleName("Pushing…"));
     expect(button).toHaveTextContent(/^Pushing…$/);
     expect(button.querySelector('[data-text="Push the branch"]')).not.toBeNull();
   });

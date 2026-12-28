@@ -821,15 +821,8 @@ pub fn runs_here(path: &str) -> bool {
         ".goosehints",
         ".aider.conf.yml",
     ];
-    // As a file system that ignores case reads the name: up and down again, so a letter it
-    // opens as an ASCII one (the long s, the Kelvin sign) is that one here.
-    // Down first, for the capital sharp s, which opens as `ss`.
-    let lower: String = path
-        .chars()
-        .flat_map(char::to_lowercase)
-        .flat_map(char::to_uppercase)
-        .flat_map(char::to_lowercase)
-        .collect();
+    // As a file system that ignores case reads the name.
+    let lower = crate::casefold::folded(path);
     let name = lower.rsplit('/').next().unwrap_or(&lower);
     let parts: Vec<&str> = lower.split('/').collect();
     let is_mises = crate::sandbox::MISE_CONFIGS.iter().any(|config| {
