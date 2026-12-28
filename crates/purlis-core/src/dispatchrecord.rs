@@ -73,7 +73,7 @@ pub mod askers;
 pub(crate) mod ended;
 mod lineage;
 pub use ended::{Ledger, SUMMARY_NAME, ledger, running};
-pub use lineage::{Lineage, Link, TaskOn, lineage_of, link_on, task_on};
+pub use lineage::{Dispatches, Lineage, Link, TaskOn, lineage_of, link_on, task_on};
 
 /// The record's version: a file of another is listed by nobody and left as it is.
 pub const VERSION: u32 = 1;
@@ -1799,17 +1799,27 @@ pub fn kept_open(root: &Path, id: &str) -> io::Result<bool> {
 /// **The report of task `id` reached no chat** (#1513): the chat that asked had gone, and the
 /// report was kept in `kept` for its workspace, or for nobody where `kept` is none. `false`
 /// for a record that is not there, is not a task's, or says so already: the first word is
-/// the one kept. A name that is not one a kept report has is not written.
+/// the one kept. **But a record that says it with no name is given `kept`** (#2226): its session
+/// host marked it owed before any copy was kept, and a copy no record names is never taken back.
+/// A name that is not one a kept report has is not written.
 pub fn kept_undelivered(root: &Path, id: &str, kept: Option<&str>) -> io::Result<bool> {
     let kept = kept.filter(|name| crate::handback::a_kept_name(name));
     change(root, id, |record| {
-        if record.mode != Mode::Task || record.undelivered.is_some() {
+        if record.mode != Mode::Task {
             return false;
         }
-        record.undelivered = Some(Undelivered {
-            kept: kept.map(str::to_owned),
-            rest: Default::default(),
-        });
+        match record.undelivered.as_mut() {
+            Some(owed) if owed.kept.is_none() && kept.is_some() => {
+                owed.kept = kept.map(str::to_owned);
+            }
+            Some(_) => return false,
+            None => {
+                record.undelivered = Some(Undelivered {
+                    kept: kept.map(str::to_owned),
+                    rest: Default::default(),
+                });
+            }
+        }
         true
     })
 }

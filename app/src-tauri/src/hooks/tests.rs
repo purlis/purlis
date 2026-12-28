@@ -4487,3 +4487,59 @@ fn a_credentials_kind_from_the_hook_never_offers_a_grant_whatever_the_path() {
         );
     }
 }
+
+/// #10619: once this window's link to its host ends, a chat of this machine asks in its home, so
+/// what was answered here of an ask that timed out answers no request after it. A runner's chat
+/// has its asks in a window alone, and a pool's link that ends changes nothing for any.
+#[test]
+fn an_answer_kept_for_a_chats_same_request_goes_as_the_link_to_its_host_ends() {
+    use purlis_core::harness::asks::{Admitted, Answerer};
+    use purlis_core::harness::hooked::Source;
+    use std::time::Instant;
+    const ON_A_RUNNER: u32 = 7;
+    let person = Answerer::admitted(Admitted::LocalUi).expect("the window answers");
+    let asks_to_run = |command: &str| {
+        serde_json::json!({
+            "hook_event_name": "PermissionRequest",
+            "tool_name": "Bash",
+            "tool_input": {"command": command},
+        })
+    };
+    for kept in ["allow", "deny"] {
+        let (hooks, here, builds) = routed_hearing();
+        here.linked(1);
+        builds.linked(2);
+        let raise = |chat: u32, command: &str| {
+            hooks
+                .asks()
+                .raise(
+                    &chat.to_string(),
+                    Source::ClaudeCode,
+                    &asks_to_run(command),
+                    Instant::now(),
+                )
+                .expect("raised")
+        };
+        for chat in [3, 4, ON_A_RUNNER] {
+            let held = raise(chat, "npm test");
+            hooks.asks().lapse(&held.raised.id, Instant::now());
+            hooks
+                .answer(chat, &held.raised.id.to_string(), kept, person)
+                .expect("kept");
+        }
+
+        builds.unlinked(2);
+        let still = raise(4, "npm test").answered.try_recv();
+        assert_eq!(still.expect("kept").id, kept, "a pool's link ended");
+        let lapsed = raise(3, "npm run lint").raised.id;
+        hooks.asks().lapse(&lapsed, Instant::now());
+
+        here.unlinked(1);
+
+        assert!(hooks.asks().lapsed(Instant::now()).is_empty());
+        let again = raise(3, "npm test");
+        assert!(again.answered.try_recv().is_err(), "asked again: {kept}");
+        let on_a_runner = raise(ON_A_RUNNER, "npm test").answered.try_recv();
+        assert_eq!(on_a_runner.expect("kept").id, kept);
+    }
+}

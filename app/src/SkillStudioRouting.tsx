@@ -175,7 +175,8 @@ export function RoutingFacts({
             <span data-testid="skill-routing-router">{shown}</span>{" "}
             <Button
               size="sm"
-              isDisabled={by === null || busy}
+              isDisabled={by === null}
+              unavailable={busy}
               tooltip={
                 by === null
                   ? "A router is chosen for a workspace or a persona: pick one in Whose chats."
@@ -229,7 +230,7 @@ export function RoutingFacts({
           {hidden > 0 && onMakeRoom !== undefined && (
             <span data-testid="skill-routing-over">
               <span className="honest">{` ${overSaid(hidden)}`}</span>{" "}
-              <Button size="sm" isDisabled={busy} onPress={onMakeRoom}>
+              <Button size="sm" unavailable={busy} onPress={onMakeRoom}>
                 Make room…
               </Button>
             </span>

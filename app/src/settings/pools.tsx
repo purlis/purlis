@@ -1304,7 +1304,7 @@ function RemoveButton({
     <Button
       size="sm"
       variant="danger"
-      aria-label={removing ? `Removing pool ${name}` : `Remove pool ${name}`}
+      aria-label={`Remove pool ${name}`}
       pending={removing}
       pendingSays="Removing pool…"
       onPress={onAsk}

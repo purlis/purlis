@@ -255,6 +255,173 @@ fn a_message_from_a_phone_the_chat_never_took_is_not_kept_as_sent() {
     assert_eq!(kept(&held, chat), []);
 }
 
+/// #10601: a phone's message checks the prompt at the moment it is typed.
+#[test]
+fn a_message_from_a_phone_checks_the_prompt_as_its_line_is_typed() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    a_pane_sends(&held, chat, b"abc");
+    held.in_its_lane(chat, || {});
+
+    let why = std::thread::scope(|scope| {
+        let sending = held.in_its_lane(chat, || {
+            host.refuses_next_input("the session host did not answer");
+            a_pane_sends(&held, chat, b"\x1b[I");
+            a_pane_sends(&held, chat, b"\x7f\x7f\x7f");
+            let sending =
+                scope.spawn(|| crate::dispatched::from_a_phone(&held, chat, "go on".into(), None));
+            let started = std::time::Instant::now();
+            while held.waits_in_its_lane(chat) < 3 {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "its line never waited"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            sending
+        });
+        match sending.join().expect("answered") {
+            AskOutcome::Refused { why } => why,
+            other => panic!("its prompt is not known: {other:?}"),
+        }
+    });
+
+    assert_eq!(why, crate::dispatched::not_known(Unsure::NotDelivered));
+    assert_eq!(host.typed(chat), [b"abc".to_vec()]);
+    assert_eq!(kept(&held, chat), [], "nothing is kept as waiting");
+    assert!(
+        !held.tasks().ledger().background_turn(chat, false),
+        "no line of purlis's is about to begin a turn"
+    );
+}
+
+/// From another thread, as a pane's keys come from the window's: `bytes` join the back of chat
+/// `chat`'s lane.
+fn a_pane_sends(held: &Arc<Held>, chat: u32, bytes: &[u8]) {
+    std::thread::scope(|scope| {
+        scope.spawn(|| held.queue_operator_input(chat, bytes.to_vec()));
+    });
+}
+
+/// What a phone is told of a message to chat `chat`, with `meanwhile` done once purlis's line for it
+/// waits in the chat's lane.
+fn told_with_its_line_waiting(held: &Held, chat: u32, meanwhile: impl FnOnce()) -> AskOutcome {
+    std::thread::scope(|scope| {
+        let sending = held.in_its_lane(chat, || {
+            let sending =
+                scope.spawn(|| crate::dispatched::from_a_phone(held, chat, "go on".into(), None));
+            let started = std::time::Instant::now();
+            while held.waits_in_its_lane(chat) == 0 {
+                assert!(
+                    started.elapsed() < Duration::from_secs(10),
+                    "its line never waited"
+                );
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            meanwhile();
+            sending
+        });
+        sending.join().expect("answered")
+    })
+}
+
+#[test]
+fn a_message_from_a_phone_read_by_a_turn_begun_while_its_line_waited_is_said_to_be_sent() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    let came_to = told_with_its_line_waiting(&held, chat, || {
+        a_pane_sends(&held, chat, b"mine\r");
+        reports_event(&held, chat, Event::UserPromptSubmit);
+        let read = crate::turnfeed::read_from_person(&held, chat);
+        assert_eq!(read.len(), 1, "the message is there to read");
+    });
+
+    assert!(matches!(came_to, AskOutcome::Done {}), "{came_to:?}");
+    assert_eq!(
+        kept(&held, chat),
+        [from_the_phone("go on", Delivery::Delivered)]
+    );
+    held.in_its_lane(chat, || {});
+    assert_eq!(host.typed(chat), [b"mine\r".to_vec()]);
+}
+
+#[test]
+fn a_phone_is_told_that_its_chat_is_being_typed_in() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    let came_to = told_with_its_line_waiting(&held, chat, || {
+        a_pane_sends(&held, chat, b"a");
+        a_pane_sends(&held, chat, b"\x7f");
+    });
+
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("keys are on their way: {came_to:?}");
+    };
+    assert_eq!(
+        why,
+        "this chat is being typed in on your computer, so nothing was sent. Send it again in a \
+         moment"
+    );
+    assert_eq!(kept(&held, chat), [], "nothing is kept as waiting");
+    held.in_its_lane(chat, || {});
+    assert_eq!(host.typed(chat), [b"a".to_vec(), b"\x7f".to_vec()]);
+}
+
+#[test]
+fn a_phone_is_told_that_its_chat_s_program_ended_while_its_line_waited() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+
+    let came_to = told_with_its_line_waiting(&held, chat, || host.program_ends(chat, KILLED()));
+
+    let AskOutcome::Refused { why } = came_to else {
+        panic!("its program has ended: {came_to:?}");
+    };
+    assert_eq!(
+        why,
+        "this chat's program has ended, so nothing was sent. Start it again on your computer, \
+         then send it again"
+    );
+    assert_eq!(host.typed(chat), Vec::<Vec<u8>>::new());
+}
+
+#[test]
+fn a_line_for_a_phone_s_message_says_at_once_that_the_prompt_holds_words() {
+    let plane = a_plane_with_personas();
+    let host = Pretend::default();
+    let (planes, id, chat) = a_steward_chat(&host, &plane);
+    let held = planes.held(&id).expect("held");
+    rests(&held, chat);
+    // Typed once the message is kept, and before its line is taken up.
+    let _kept = crate::turnfeed::from_a_phone(&held, chat, "go on".to_owned(), None);
+    held.operator_input(chat, b"half a thought").expect("typed");
+
+    let told = crate::dispatched::told(&held, chat);
+
+    assert!(
+        matches!(
+            told,
+            Err(crate::smartclose::NotEmpty::Holds(InPrompt::Words, _))
+        ),
+        "{told:?}"
+    );
+    assert_eq!(host.typed(chat), [b"half a thought".to_vec()]);
+}
+
 /// Waits until purlis's line is typed into chat `chat`.
 fn until_typed(held: &Held, chat: u32) {
     let started = std::time::Instant::now();

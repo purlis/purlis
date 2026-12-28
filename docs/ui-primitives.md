@@ -465,8 +465,9 @@ no list of roles or classes to let one through.
   read.
 - **A button says its press is at work** (#10789) by `pending`, on React Aria's `isPending`: a
   turning mark in the icon's place, the same size, the focus kept, no second press, and the change
-  announced. The press is held at once; the mark, the words and the announcement wait 150 ms, so a
-  fast act does not flash. An `onPress` that returns its promise is pending by itself until that settles; an
+  announced. The press is held at once; the mark, the words and the announcement wait 150 ms, and
+  so does the fading of the buttons off beside it, so a fast act flashes nothing. A button with an
+  `aria-label` of its own says `pendingSays` after that name. An `onPress` that returns its promise is pending by itself until that settles; an
   owner that keeps a flag of its own passes it. `pendingSays` is what it says meanwhile, true of
   what is under way ("Checking…" while a request is only read again, "Pushing…" once it is sent):
   never a result the core has not given. Only the button pressed is `pending`; those beside it are

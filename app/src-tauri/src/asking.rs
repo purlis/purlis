@@ -54,6 +54,8 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Instant;
 
+pub use purlis_core::askshown::chain;
+pub(crate) use purlis_core::askshown::said_inertly;
 use purlis_core::harness::asks::{Admitted, Answerer, Raised};
 use purlis_core::harness::hooked::HookAsks;
 use purlis_core::harness::model::{Action, ChoiceKind};
@@ -1174,20 +1176,7 @@ pub fn permission(raised: Raised) -> Option<Shown> {
     let session = raised.chat.parse().ok()?;
     let ask = raised.ask;
     let writes = crate::askwrites::of(&ask);
-    let said = ask.summary.as_str();
-    let says = if said.is_empty() {
-        match &ask.action {
-            Action::Command { line } => format!("Run {line}"),
-            Action::Edit { path } => format!("Change {path}"),
-            Action::Tool { name, .. } => format!("Use {name}"),
-            Action::Elicit { .. } => "Asks you for values".to_owned(),
-            Action::Question { .. } => "Asks you a question".to_owned(),
-            Action::Unsaid => "Asks for your permission".to_owned(),
-        }
-    } else {
-        said.to_owned()
-    };
-    let says = said_inertly(&says);
+    let says = purlis_core::askshown::says(&ask);
     let lines = lines_of(&ask, &says);
     Some(Shown {
         session,
@@ -1786,16 +1775,6 @@ pub fn sandbox_host(
         secret: None,
         run: None,
     })
-}
-
-/// **What an ask says, drawn safely** (#1688, I-1): one line, every credential shape masked, and
-/// every character that draws as nothing (one that turns the text around, or hides what
-/// follows) written out as its escape, so a folder's or a chat's name cannot make the line read
-/// as something else, in the Inbox or on a pane.
-pub(crate) fn said_inertly(says: &str) -> String {
-    purlis_core::harness::model::Summary::of(&purlis_core::dispatchgrant::inert(says))
-        .as_str()
-        .to_owned()
 }
 
 /// [`said_inertly`] with nothing cut, for what the person reads before they grant it.
@@ -4889,39 +4868,6 @@ pub fn pool_setup_ready(root: &std::path::Path, config: &std::path::Path) -> Opt
         secret: None,
         run: None,
     })
-}
-
-/// How far up who-asked-whom a chain is followed: far past any depth a dispatch is allowed.
-const MOST_CHAIN: usize = 64;
-
-/// **Who is asking, as a chain of names** (I-9): the session first, chat `session` last, by
-/// `asker_of`, the app's own record of who asked whom, and `name_of`. A link that loops ends it.
-pub fn chain(
-    session: u32,
-    name_of: &dyn Fn(u32) -> Option<String>,
-    asker_of: &dyn Fn(u32) -> Option<u32>,
-) -> Vec<String> {
-    let named = |chat: u32| {
-        name_of(chat).map_or_else(
-            || format!("chat {chat}"),
-            |name| purlis_core::dispatchgrant::inert(&name),
-        )
-    };
-    let mut names = vec![named(session)];
-    let mut seen = vec![session];
-    let mut at = session;
-    for _ in 0..MOST_CHAIN {
-        match asker_of(at) {
-            Some(asker) if !seen.contains(&asker) => {
-                seen.push(asker);
-                names.push(named(asker));
-                at = asker;
-            }
-            _ => break,
-        }
-    }
-    names.reverse();
-    names
 }
 
 /// Until when chat `session`'s proxy holds a connection to `host`, given when its ask began

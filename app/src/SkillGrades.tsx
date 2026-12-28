@@ -242,7 +242,7 @@ function ChecksDraft({
   const unread = kinds.find((one) => one.checks === undefined);
   const answer = (act: () => Promise<{ status: "ok" } | { status: "error"; error: string }>) => {
     setBusy(true);
-    void act()
+    return act()
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
       .then((answered) => {
         setBusy(false);
@@ -289,7 +289,8 @@ function ChecksDraft({
         {!draft.stale && (
           <Button
             variant="primary"
-            isDisabled={busy || unread !== undefined}
+            isDisabled={unread !== undefined}
+            unavailable={busy}
             tooltip={
               unread === undefined
                 ? undefined
@@ -303,7 +304,7 @@ function ChecksDraft({
         {/* A redo is for a draft whose files changed under it, as on Drafts (S9). */}
         {draft.stale && (
           <Button
-            isDisabled={busy}
+            unavailable={busy}
             onPress={() =>
               askSkillChat({
                 plane,
@@ -322,7 +323,7 @@ function ChecksDraft({
         )}
         <Button
           variant="ghost"
-          isDisabled={busy}
+          unavailable={busy}
           onPress={() => answer(() => commands.skillDraftReject(plane, draft.id))}
         >
           Discard
@@ -462,7 +463,7 @@ export function GradesTab({
     if (testsFile === undefined || !("open" in testsFile)) return;
     const open = testsFile.open;
     setWriting(true);
-    void commands
+    return commands
       .skillTriggerTestsStart(plane, level, name)
       .catch((err: unknown) => ({ status: "error" as const, error: String(err) }))
       .then((answered) => {
@@ -639,7 +640,8 @@ export function GradesTab({
                   </Button>
                   <Button
                     variant="link"
-                    isDisabled={held !== undefined || writing}
+                    isDisabled={held !== undefined}
+                    pending={writing}
                     tooltip={held}
                     onPress={byHand}
                   >
