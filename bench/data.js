@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798409231759,
+  "lastUpdate": 1798417639200,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89544,6 +89544,48 @@ window.BENCHMARK_DATA = {
             "value": 101.5290225,
             "unit": "ms",
             "extra": "median of 5 runs: 101.388, 101.489, 101.529, 101.928, 102.543 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1959a0e42744d5f988572f2ea675eb907e10f85b",
+          "message": "Lock field-offset 0.3.8: 0.3.6 was yanked and fails the advisories check (#10815)\n\nOnly field-offset moves. 0.3.8 drops its rustc_version build dependency.\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-27T22:56:36Z",
+          "tree_id": "38b3099966aed5a6c2d91d813f317433c7e18fa1",
+          "url": "https://github.com/purlis/purlis/commit/1959a0e42744d5f988572f2ea675eb907e10f85b"
+        },
+        "date": 1798417619262,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.366178,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.361, 0.364, 0.366, 0.379, 0.386 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.3705785,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.309, 16.354, 16.371, 16.387, 16.748 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.624158,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.228, 101.311, 101.624, 101.801, 102.891 ms"
           }
         ]
       }
