@@ -1344,7 +1344,7 @@ describe("what a chat made", () => {
     const { user } = phone({ shown: SHOWN, home: { changes: () => Promise.resolve(read) } });
     await openChat(user, /^Footer links/);
     await showTab(user, "Changes");
-    await screen.findByText("The list of changes can't be shown on a phone");
+    await screen.findByText("The list of changes can't be shown here");
     expect(screen.getByText(/press Show on phones/)).toBeInTheDocument();
 
     // The person pressed it meanwhile, at the computer.

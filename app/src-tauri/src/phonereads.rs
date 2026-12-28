@@ -1833,6 +1833,7 @@ mod tests {
     fn a_chat_resumed_from_one_the_person_shows_whole_is_shown_whole_too() {
         let (_dir, held, lead, task) = two_chats();
         answered(&held, lead, "The build is fixed.");
+        answered(&held, task, "The build is fixed.");
         let resumed = held.chats().id_of(task).expect("it has an id");
         // It goes on from a chat purlis keeps no record of.
         let first = "01K5XWB3QZ0000000000000000";

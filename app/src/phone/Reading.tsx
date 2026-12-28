@@ -66,7 +66,7 @@ export function OnTheComputer({
     <EmptyState
       role="status"
       variant="panel"
-      headline={`The ${what} can't be shown on a phone`}
+      headline={`The ${what} can't be shown ${fromBefore ? "here" : "on a phone"}`}
       body={
         fromBefore ? FROM_BEFORE : `${MAY_HOLD_A_SECRET} Open the chat on your computer to read it.`
       }
