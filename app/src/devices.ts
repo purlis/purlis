@@ -131,6 +131,7 @@ const UNANSWERED: RunnerAsked = {
   holds: { open: [], browsers_open: [], chats: 0, browsers: 0 },
   ran_this_week: null,
   held: false,
+  not_carried: [],
 };
 
 /** Asks runner `one` how it is, or waits on the ask of it in flight; at most {@link answerWithinMs}. */

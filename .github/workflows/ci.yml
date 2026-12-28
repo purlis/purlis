@@ -158,6 +158,14 @@ env:
   # by itself after 62 minutes was tried again and took 66 s. 99 in 100 checkouts end inside 135 s,
   # so 150 rarely cuts a healthy one short, and then costs it a retry. `stories.yml` and `docs.yml`
   # set the same.
+  #
+  # **A checkout step has 5 minutes, and a second step tries once more (#10780).** The limit above
+  # did not end every stall: on 2026-12-27 a story shard's fetch said nothing for 29 minutes, until
+  # the job's own limit. So the first checkout has `timeout-minutes` and `continue-on-error`, and
+  # the step after it is the same checkout, run only when the first one's outcome is `failure`,
+  # which is what a step over its limit ends as. No action of this repository can hold the pair:
+  # it is not on the runner before the checkout. `tools/checkout-stall.test.mjs` holds every
+  # workflow a merge can wait on to this, and each job's own limit to room for both tries.
   GIT_HTTP_LOW_SPEED_LIMIT: "100000"
   GIT_HTTP_LOW_SPEED_TIME: "150"
 
@@ -171,7 +179,7 @@ jobs:
   changes:
     name: what this change touches
     runs-on: ubuntu-24.04
-    timeout-minutes: 5
+    timeout-minutes: 12
     outputs:
       rust: ${{ steps.scope.outputs.rust }}
       web: ${{ steps.scope.outputs.web }}
@@ -188,8 +196,18 @@ jobs:
       pool-setup: ${{ steps.scope.outputs.pool-setup }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent: what the change is.
+          fetch-depth: 2
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
           persist-credentials: false
       - name: The scopes this change needs
@@ -247,12 +265,24 @@ jobs:
     runs-on: ubuntu-24.04
     # Each read of GitHub's API is tried for about three minutes (`RETRY_SECONDS`) before the job
     # names the outage in an error: room for one read's whole wait and the rest's answers.
-    timeout-minutes: 10
+    timeout-minutes: 15
     permissions:
       actions: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            tools
+            .github/workflows
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           sparse-checkout: |
@@ -303,23 +333,16 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # **Swap for the build's one large compile** (#7200). Compiling `purlis_app_lib`'s tests is
-      # one rustc of 12.1 to 12.4 GB (measured on all four parts, 2026-11-20, with and without
-      # debug info: dropping the debug info changed nothing), and the machine peaks at 14.1 to
-      # 15.4 of the runner's 16.0 GB with the image's 4 GB of swap beside it. A part that
-      # overlaps it with another large compile ran out and the runner shut down (exit 143, "the
-      # runner has received a shutdown signal"). 12 GB of swap on the runner's temporary disk
-      # turns that into a slower build, not a dead runner; a build that fits never touches it.
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # Kept from before the split as a margin: the 12 GB compile is `rust-build-app`'s now, and
-      # this build does not meet it. Costs a second.
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
-          free -m
+      # this build does not meet it.
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -416,22 +439,14 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # **Swap for the build's one large compile** (#7200). Compiling `purlis_app_lib`'s tests is
-      # one rustc of 12.1 to 12.4 GB (measured on all four parts, 2026-11-20, with and without
-      # debug info: dropping the debug info changed nothing), and the machine peaks at 14.1 to
-      # 15.4 of the runner's 16.0 GB with the image's 4 GB of swap beside it. A part that
-      # overlaps it with another large compile ran out and the runner shut down (exit 143, "the
-      # runner has received a shutdown signal"). 12 GB of swap on the runner's temporary disk
-      # turns that into a slower build, not a dead runner; a build that fits never touches it.
-      # The compile this is for is this job's alone since the split.
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
-          free -m
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -534,6 +549,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # purlis's own Linux sandbox (#1040) needs Landlock ABI 6 (Linux 6.12), and its tests run
       # in this job and never skip. The runner's kernel and its Landlock, as a notice on the run,
       # so a red sandbox test is read against them without the job's log. A report: it never
@@ -782,6 +804,13 @@ jobs:
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # purlis's own Linux sandbox (#1040) needs Landlock ABI 6 (Linux 6.12), and its tests run
       # in this job and never skip. The runner's kernel and its Landlock, as a notice on the run,
       # so a red sandbox test is read against them without the job's log. A report: it never
@@ -895,14 +924,14 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # `rust-build-app`'s, for the same one large rustc of `purlis_app_lib`'s tests (#7200).
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -969,6 +998,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # `rust-app`'s: the start tests need bubblewrap and socat (ADR 0067 §1).
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
@@ -1055,6 +1091,13 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: git-lfs
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1095,6 +1138,13 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1171,6 +1221,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -1221,6 +1280,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies, and the linker
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1250,15 +1316,14 @@ jobs:
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # `rust-build-app`'s, for the same one large rustc of `purlis_app_lib`'s tests (#7200).
-      - name: Swap, 12 GB, on the temporary disk
-        run: |
-          sudo swapoff -a
-          sudo fallocate -l 12G /mnt/purlis-swap
-          sudo chmod 600 /mnt/purlis-swap
-          sudo mkswap /mnt/purlis-swap
-          sudo swapon /mnt/purlis-swap
-          free -m
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1295,6 +1360,13 @@ jobs:
     timeout-minutes: 90
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
@@ -1364,9 +1436,18 @@ jobs:
       PURLIS_PARITY: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # Every commit: what the change is (the base's tip, or the commit before a push), and
           # purlis's whole history, which the whole first send's matrix sends (#9340, D9.4).
+          fetch-depth: 0
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 0
       - name: The commit this change is measured against
         id: base
@@ -1388,6 +1469,8 @@ jobs:
           else
             echo "::notice::nothing of the host, the protocol, the sandbox or the browsers has changed; the parity suite is not run against Docker"
           fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 11
@@ -1533,6 +1616,15 @@ jobs:
       run: ${{ steps.scope.outputs.run }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -1554,6 +1646,8 @@ jobs:
           else
             echo "::notice::nothing of the pools or the SSH route has changed; the parity suite is not run against Docker on another machine"
           fi
+      - if: steps.scope.outputs.run == 'true'
+        uses: ./.github/actions/build-swap
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         if: steps.scope.outputs.run == 'true'
         timeout-minutes: 11
@@ -1613,6 +1707,13 @@ jobs:
       FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
         uses: ./.github/actions/linux-packages
@@ -1794,8 +1895,17 @@ jobs:
       FROM_ARCHIVE: --extract-to . --extract-overwrite --workspace-remap .
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # purlis's whole history, which the whole first send's remote cells send (#9340).
+          fetch-depth: 0
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 0
       - name: Tauri's Linux build dependencies, and the sandbox's programs
         timeout-minutes: 11
@@ -2006,6 +2116,13 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Nothing Rust reads has changed
         if: needs.changes.outputs.rust == 'false'
         run: echo "::notice::nothing Rust reads has changed; the licences and advisories are not checked"
@@ -2067,6 +2184,13 @@ jobs:
         working-directory: app
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .nvmrc
@@ -2153,9 +2277,18 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent, the base branch's tip: main
           # as it is now, which is what the change is measured against.
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - name: The commit this change is measured against
         id: base
@@ -2257,6 +2390,13 @@ jobs:
       cancel-in-progress: false
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: host-bench
@@ -2341,9 +2481,18 @@ jobs:
       checks: read
     steps: &app-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
         with:
           # The pull request's merge commit and its first parent, main as it is now: the cold
           # start below is measured against main's build of it (#1866).
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
           fetch-depth: 2
       - name: Nothing the app is built from has changed
         if: needs.changes.outputs.app == 'false'
@@ -2601,6 +2750,13 @@ jobs:
             echo "::warning::the image runs Fedora $got, but docs/platforms.md says Fedora $FEDORA: update the row and this job"
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           package-manager-cache: false
@@ -2734,6 +2890,13 @@ jobs:
       CARGO_BUILD_JOBS: 1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       # J1 and the usage smoke, in whichever part holds them, fail on CI on any other gh.
       - uses: ./.github/actions/pinned-gh
@@ -2788,6 +2951,15 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          persist-credentials: false
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -2827,6 +2999,15 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -2885,6 +3066,15 @@ jobs:
       TESTS: -p studio-probe -p purlis-core -p purlis-cli --lib --test it --test a_studio_extension_is_confined
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -3020,6 +3210,15 @@ jobs:
         kind: [plain, vite, next, dial-plain, dial-express, dial-vite, dial-refused]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+        with:
+          fetch-depth: 2
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
       - name: The commit this change is measured against
@@ -3066,6 +3265,13 @@ jobs:
       RUSTFLAGS: -D warnings -C link-arg=-fuse-ld=mold
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # On every change: the whole-tree guards below link with mold too (`RUSTFLAGS` above), so a
       # change that leaves Rust out of scope needs the linker as much as the replay does.
       - name: The linker
@@ -3203,6 +3409,13 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps: &scenario-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # bubblewrap and socat: Claude Code's Linux sandbox runs through them, and a project
       # purlis makes runs its chats sandboxed (ADR 0067 §1).
       # Cached and bounded, as the `rust` job's (#1477): this is the step that took 1,285 s on
@@ -3913,6 +4126,13 @@ jobs:
       RUSTFLAGS: ""
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: checkout
+        timeout-minutes: 5
+        continue-on-error: true
+      - name: The checkout again, if the first one stalled or failed
+        if: steps.checkout.outcome == 'failure'
+        timeout-minutes: 5
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: ./.github/actions/rust-toolchain
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:

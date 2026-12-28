@@ -1244,6 +1244,7 @@ const DEVICE_ANSWERS = {
   holds: { open: [], browsers_open: [], chats: 2, browsers: 1 },
   ran_this_week: 7200,
   held: false,
+  not_carried: [],
 };
 
 /** A runner's answer in each other state a Devices row draws. */

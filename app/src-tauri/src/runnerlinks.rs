@@ -75,7 +75,7 @@ impl Machine {
     pub fn here(config: &Path) -> Result<Machine, String> {
         Ok(Machine {
             config: config.to_path_buf(),
-            docker: docker()?,
+            docker: docker()?.recording_pulls_in(config),
             keyring: Arc::from(purlis_core::linkkey::this_builds_keyring(config)),
         })
     }

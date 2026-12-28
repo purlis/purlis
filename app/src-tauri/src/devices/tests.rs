@@ -1074,3 +1074,55 @@ fn harmless_parameters_addresses_digests_and_image_names_show_as_they_are() {
         assert_eq!(shown_safely(said), said);
     }
 }
+
+/// **A held runner's Notice names the chats by why** (#10753): one no project knows is counted, and
+/// a name is shown safely.
+#[cfg(unix)]
+#[test]
+fn the_chats_not_carried_are_named_by_why() {
+    use purlis_core::dockerpool::{LeftConversation, NotCopied};
+    let left = |id: Option<&str>, profile: Option<&str>, why| LeftConversation {
+        id: id.map(str::to_owned),
+        profile: profile.map(str::to_owned),
+        why,
+    };
+    let names = BTreeMap::from([
+        ("one".to_owned(), "Fix the login".to_owned()),
+        ("two".to_owned(), "Do\u{202e}cs".to_owned()),
+    ]);
+    let mut not_carried = purlis_core::pools::NotCarried {
+        rule: None,
+        left: vec![
+            left(Some("one"), None, NotCopied::Opencode),
+            left(None, None, NotCopied::Opencode),
+            left(Some("two"), Some("work"), NotCopied::NoProfile),
+            left(Some("three"), Some("work"), NotCopied::NoProfile),
+        ],
+    };
+
+    let said = not_carried_said(&not_carried, &names);
+    assert_eq!(
+        said,
+        [
+            NotCarriedChats {
+                why: NotCarriedWhy::Opencode,
+                chats: vec!["Fix the login".to_owned()],
+                unnamed: 0,
+            },
+            NotCarriedChats {
+                why: NotCarriedWhy::NoProfile {
+                    profile: Some("work".to_owned()),
+                },
+                chats: vec![shown_safely("Do\u{202e}cs")],
+                unnamed: 1,
+            },
+        ]
+    );
+
+    // A rule keeps all of them, whatever the read said of each.
+    not_carried.rule = Some(purlis_core::pools::NoCarry::AnotherUser);
+    let said = not_carried_said(&not_carried, &names);
+    assert_eq!(said.len(), 1);
+    assert_eq!(said[0].why, NotCarriedWhy::AnotherUser);
+    assert_eq!((said[0].chats.len(), said[0].unnamed), (2, 1));
+}

@@ -260,6 +260,7 @@ pub mod proseguard;
 pub mod provenance;
 pub mod prune;
 pub mod publishproject;
+pub mod pulledimages;
 pub mod pushasks;
 pub mod pyjson;
 pub mod pypath;
@@ -296,6 +297,7 @@ pub mod runnerhours;
 #[cfg(unix)]
 pub mod runnerimage;
 pub mod runnerinstall;
+pub mod runnerlines;
 #[cfg(unix)]
 pub mod runnerlink;
 pub mod runnermemory;
