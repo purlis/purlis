@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798444163217,
+  "lastUpdate": 1798448732136,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -90174,6 +90174,48 @@ window.BENCHMARK_DATA = {
             "value": 101.3994895,
             "unit": "ms",
             "extra": "median of 5 runs: 100.330, 100.917, 101.399, 101.790, 101.862 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "1f02bbc83a57e4b39124354bd931b0ffa80f37ec",
+          "message": "Held file names are matched with full Unicode case folding (replaces #10809) (#10832)\n\n* Held file names are matched with full Unicode case folding (#10736)\n\nThe work of #10809 on today's main. Claude Code's globs on macOS are now\nwhole held names only, a few for each, written once, with a test that caps\na chat's rules in paths and in bytes.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* Format the names a chat at the floor holds (#10736)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* A test's sample checkout is not named as the repository's address (#10736)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T08:06:42Z",
+          "tree_id": "721369970b3c91ec405e8e5fe98a52d8cd45b624",
+          "url": "https://github.com/purlis/purlis/commit/1f02bbc83a57e4b39124354bd931b0ffa80f37ec"
+        },
+        "date": 1798448711556,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.551524,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.540, 0.548, 0.552, 0.558, 0.566 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.205877,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.091, 16.153, 16.206, 16.391, 16.887 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 100.7516415,
+            "unit": "ms",
+            "extra": "median of 5 runs: 100.032, 100.538, 100.752, 100.854, 101.271 ms"
           }
         ]
       }
