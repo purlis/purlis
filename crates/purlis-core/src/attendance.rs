@@ -325,7 +325,7 @@ impl Fact {
     }
 
     /// Lowers the fact by a line's bypass bit and the mode it said, as [`Self::heard`] does.
-    fn lowered_by(&mut self, unattended: bool, said: Option<ClaudeCodeMode>) {
+    pub(crate) fn lowered_by(&mut self, unattended: bool, said: Option<ClaudeCodeMode>) {
         if self.set.is_some() && unattended {
             self.attendance = Attendance::Unattended;
         }
