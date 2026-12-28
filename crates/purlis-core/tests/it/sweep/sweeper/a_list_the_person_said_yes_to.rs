@@ -681,41 +681,52 @@ fn a_branch_whose_fate_flipped_refuses_with_the_new_list() {
     assert_eq!(applied.removed.len(), 2, "{applied:?}");
 }
 
-/// **The removal keeps to what was agreed** (R-314), whatever it finds itself: a branch shown as
-/// kept is kept though its commits reached its base, and a folder on another branch than the
-/// list showed stays.
-#[test]
-fn a_removal_keeps_what_the_person_did_not_agree_to() {
-    purlis_core::unsteered!();
-    let bench = bench(&["kept-branch", "switched"], &[]);
+/// The removal itself of `piece`, which stands on its own branch, as the person agreed to it.
+fn removed_as_agreed(bench: &Bench, piece: &str, to: AgreedTo) -> Swept {
     let f = &bench.f;
+    assert_eq!(bench.shown(&[piece]).goes.len(), 1, "it is finished");
     let steps = OnTheBench {
         plane: f.plane.canonicalize().unwrap(),
         state: state_of(&bench.state),
         world: Arc::clone(&bench.world),
         cache: RequestCache::empty(),
     };
-    git(&place(f, "switched"), &["checkout", "-q", "-b", "another"]);
-    let agreed_to = |branch: &str, fate| {
-        let folder = Folder {
-            ws: f.ws.clone(),
-            repo: f.repo.clone(),
-            piece: branch.to_owned(),
-        };
-        let branch = Some(branch.to_owned());
-        (folder, AgreedTo { branch, fate })
+    let folder = Folder {
+        ws: f.ws.clone(),
+        repo: f.repo.clone(),
+        piece: piece.to_owned(),
     };
-    let agreed: Agreed = [
-        agreed_to("kept-branch", BranchFate::Kept),
-        agreed_to("switched", BranchFate::Deleted),
-    ]
-    .into();
-    let swept = steps.remove(&agreed, &Limiter::new(1), &|| false, &|_| {});
-    let removed: Vec<_> = swept.removed.iter().map(|line| &*line.piece).collect();
-    assert_eq!(removed, ["kept-branch"], "{swept:?}");
-    assert!(bench.has_branch("kept-branch"));
-    assert!(bench.there("switched"));
-    assert!(bench.has_branch("another"));
+    let agreed: Agreed = [(folder, to)].into();
+    steps.remove(&agreed, &Limiter::new(1), &|| false, &|_| {})
+}
+
+/// **The removal keeps to what was agreed** (R-191), whatever it finds itself: a folder on
+/// another branch than the list showed stays. It is finished, so nothing else keeps it.
+#[test]
+fn a_removal_keeps_a_folder_on_another_branch_than_the_list_showed() {
+    purlis_core::unsteered!();
+    let bench = bench(&["one"], &[]);
+    let shown_on = AgreedTo {
+        branch: Some("another".to_owned()),
+        fate: BranchFate::Deleted,
+    };
+    let swept = removed_as_agreed(&bench, "one", shown_on);
+    assert!(swept.removed.is_empty(), "{swept:?}");
+    assert!(bench.there("one") && bench.has_branch("one"));
+}
+
+/// And a branch shown as kept is kept, though its commits reached its base (R-314).
+#[test]
+fn a_removal_keeps_a_branch_the_list_showed_as_kept() {
+    purlis_core::unsteered!();
+    let bench = bench(&["one"], &[]);
+    let shown_kept = AgreedTo {
+        branch: Some("one".to_owned()),
+        fate: BranchFate::Kept,
+    };
+    let swept = removed_as_agreed(&bench, "one", shown_kept);
+    assert_eq!(swept.removed.len(), 1, "{swept:?}");
+    assert!(!bench.there("one") && bench.has_branch("one"));
 }
 
 /// Nothing deletes a left-behind branch before phase 3's B1.4, so the yes says it is kept.

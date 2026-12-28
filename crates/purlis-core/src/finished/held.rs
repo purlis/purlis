@@ -76,7 +76,7 @@ pub(crate) fn held(
         if open
             .stand_at
             .iter()
-            .any(|cwd| real(cwd).starts_with(folder.join("elsewhere")))
+            .any(|cwd| real(cwd).starts_with(&folder))
         {
             let by = match &claim {
                 Some(Hold::Chat { number, title, .. }) => said(title.as_deref(), *number),

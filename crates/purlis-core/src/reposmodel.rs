@@ -750,7 +750,7 @@ impl Failures {
         Self {
             count: 0,
             last: why,
-            retrying: true,
+            retrying: false,
         }
     }
 }

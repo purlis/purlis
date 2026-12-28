@@ -99,7 +99,7 @@ impl Asked<'_> {
         self.agreed.is_none_or(|agreed| {
             agreed
                 .get(folder)
-                .is_some_and(|to| to.branch.is_some() == branch.is_some())
+                .is_some_and(|to| to.branch.as_deref() == branch)
         })
     }
 }

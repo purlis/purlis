@@ -74,7 +74,7 @@ pub(super) fn refused(because: &Because) -> ActOutcome {
 /// Why this app, standing so, may not remove here; `None` where it may.
 pub(super) fn may_not(standing: &Standing) -> Option<ActOutcome> {
     let because = standing.because(false);
-    matches!(because, Because::Listed).then(|| refused(&because))
+    because.stops_the_person().then(|| refused(&because))
 }
 
 /// What the window is told of a list carried out, beside each row's own reason.
@@ -216,7 +216,7 @@ pub(super) fn carry_out(
                 repo: line.repo.clone(),
                 piece: line.piece.clone(),
             };
-            applied.lines.push(of_ws(line.piece.clone()));
+            applied.lines.push(of_ws(line.id.to_string()));
             if let Some((id, _)) = going.get(&folder) {
                 applied.removed.push(of_ws(id.clone()));
                 ended.insert(of_ws(id.clone()));
@@ -250,9 +250,6 @@ pub(super) fn carry_out(
             continue;
         }
         let row = known.get(&(one.workspace.clone(), one.id.clone()));
-        if row.is_none() && last.going(&one.workspace, &one.id).is_some() {
-            continue;
-        }
         let reason = match row {
             Some((_, row)) => why_it_stays(row).unwrap_or_else(|| match &row.state {
                 // Its removal could not be recorded, so nothing of it was touched.

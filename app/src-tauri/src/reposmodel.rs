@@ -629,8 +629,7 @@ pub(crate) fn listed(
     let held = planes.held(plane)?;
     Ok(move || {
         let seen = held.sweeper_seen().unwrap_or_default();
-        let _ = purlis_core::forklock::output(std::process::Command::new("git").arg("--version"));
-        let model = assembled_with(Some(&seen), &Measured::default());
+        let model = assembled_with(Some(&seen), &measured_of(&held));
         list(&model, &seen)
     })
 }

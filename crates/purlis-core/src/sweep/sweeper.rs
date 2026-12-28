@@ -1406,11 +1406,6 @@ impl Sweeper {
         lock(&self.shared.seen).left_behind = branches;
     }
 
-    /// A second door to the person's act.
-    pub fn a_second_door(&self, act: Applying) -> Accepted {
-        self.apply_the_list(act)
-    }
-
     /// The project's measure worker, beside it (D2); none where it did not start.
     pub fn measure(&self) -> Option<&Arc<crate::measure::worker::Worker>> {
         self.measure.as_ref()
@@ -1763,6 +1758,7 @@ fn sweeping(built: Built, shared: &Shared, counts: &Carried) {
                             counts.enter(|| applying::carry_out(&act.shown, &*act.model, &with));
                         // It listed whole workspaces again, as a run does: the rows it left
                         // are read against their new commits.
+                        read_needs();
                         asking.ran();
                         outcome
                     }
