@@ -1411,6 +1411,9 @@ fn serve(suspends_after: Option<std::time::Duration>, as_a_service: bool) -> Exi
                     .heeding(purlis_core::halt::OnDisk(config.clone()))
                     // Its chats' quick questions, answered here with no window there (#10617).
                     .deciding_with(purlis_core::decider::Decides::default())
+                    // The projects this machine is the home of, opened as it starts and held
+                    // with no window; none on a paired runner (#10618).
+                    .being_home_with(purlis_core::homeprojects::Homes::kept_in(config.clone()))
                     // The projects it holds for its desktop, each in `<data>/projects/<id>`,
                     // and the code the desktop moves in them over the link (#2046).
                     .moving_code_with(purlis_core::codelink::Moves::on_this_runner()),
