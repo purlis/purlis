@@ -106,6 +106,27 @@ pub struct Followed {
     /// Whether a turn ended with a line sent since the last one still to be taken
     /// ([`Self::own_turn_ended`]).
     said_not_taken: bool,
+    /// The prompts and ends heard of the chat's own turns, for one heard late.
+    turns: Turns,
+}
+
+/// **Which of a chat's own turns ended with no beginning heard**, which is what a prompt heard late
+/// may pay for ([`Followed::prompt_heard_late`]). A prompt may be heard before the end of the turn
+/// before its own, and several may share one turn, so those heard while a turn runs are together
+/// the beginning of the turn after it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct Turns {
+    /// Whether a turn runs whose beginning was heard.
+    running: bool,
+    /// Whether a prompt was heard while it runs.
+    next_begun: bool,
+    /// How many ended with no beginning heard, and a line sent before that no turn had taken.
+    not_begun: usize,
+    /// How many prompts were made up from what a turn did ([`Followed::own_turn_made_up`]) and
+    /// never heard themselves.
+    made_up: usize,
+    /// Whether the next prompt told of is made up ([`Followed::next_prompt_is_made_up`]).
+    next_is_made_up: bool,
 }
 
 impl Followed {
@@ -198,12 +219,62 @@ impl Followed {
             self.sent = 0;
             self.purlis_sent = 0;
             self.may_take_no_line = false;
+            // A prompt still to be heard was one of a line let go of here.
+            self.turns = Turns::default();
         }
     }
 
-    /// A turn of the chat's own began, which takes one line sent before it: purlis's first, so one
-    /// of the person's is never let go of early. None where the turn may be one no line began.
+    /// A turn of the chat's own began, as its prompt said when it was sent.
     pub fn own_turn_began(&mut self) {
+        if std::mem::take(&mut self.turns.next_is_made_up) {
+            return self.own_turn_made_up();
+        }
+        if self.turns.running {
+            if self.turns.made_up > 0 {
+                // The prompt that was made up, heard after all: it took its line then.
+                self.turns.made_up -= 1;
+                return;
+            }
+            self.turns.next_begun = true;
+        }
+        self.turns.running = true;
+        self.takes_a_line();
+    }
+
+    /// The prompt [`Self::own_turn_began`] is told of next is one made up
+    /// ([`Self::own_turn_made_up`]): said apart, where it comes the way a heard one does.
+    pub fn next_prompt_is_made_up(&mut self) {
+        self.turns.next_is_made_up = true;
+    }
+
+    /// A turn of the chat's own began whose prompt was not heard, as a tool it started says
+    /// (#8904). That prompt may still be heard, and takes no second line. **Nothing where a turn
+    /// runs already**: its prompt was heard before the end of the turn before it.
+    pub fn own_turn_made_up(&mut self) {
+        if self.turns.running {
+            return;
+        }
+        self.turns.made_up = self.turns.made_up.saturating_add(1);
+        self.turns.running = true;
+        self.takes_a_line();
+    }
+
+    /// **A prompt of the chat's own was heard late**, from what its hook kept because nobody took
+    /// it in time. It pays for the oldest turn that ended with no beginning heard, and for nothing
+    /// where there is none: whose turn it was is then not known, and the lines sent stay as they
+    /// are.
+    pub fn prompt_heard_late(&mut self) {
+        if self.turns.made_up > 0 {
+            self.turns.made_up -= 1;
+        } else if self.turns.not_begun > 0 {
+            self.turns.not_begun -= 1;
+            self.takes_a_line();
+        }
+    }
+
+    /// A turn takes one line sent before it: purlis's first, so one of the person's is never let
+    /// go of early. None where the turn may be one no line began.
+    fn takes_a_line(&mut self) {
         if std::mem::take(&mut self.may_take_no_line) {
             return;
         }
@@ -212,11 +283,19 @@ impl Followed {
         } else {
             self.sent = self.sent.saturating_sub(1);
         }
+        // No more turns are owed a prompt than lines are still to be taken.
+        let to_take = self.sent.saturating_add(self.purlis_sent);
+        self.turns.not_begun = self.turns.not_begun.min(to_take);
     }
 
     /// A turn of the chat's own ended. Answers [`Unsure::NotTakenYet`] the first time one ends
     /// with a line still to be taken and nothing else the matter: its turn was not heard to begin.
     pub fn own_turn_ended(&mut self) -> Option<Unsure> {
+        if self.turns.running {
+            self.turns.running = std::mem::take(&mut self.turns.next_begun);
+        } else if self.turns.not_begun < self.sent.saturating_add(self.purlis_sent) {
+            self.turns.not_begun += 1;
+        }
         let not_taken = self.sent > 0 && self.lost.is_none();
         let first = not_taken && !std::mem::replace(&mut self.said_not_taken, not_taken);
         first.then_some(Unsure::NotTakenYet)
@@ -312,11 +391,13 @@ impl Followed {
                 0x7f | 0x08 => self.line.backspace(),
                 0x03 => {
                     // Deliberate: outside a chat at rest it may stop the turn and leave the words
-                    // in the prompt, so only a prompt already known to be empty stays known.
+                    // in the prompt, so only a prompt already known to be empty stays known. A turn
+                    // whose prompt was heard before the end of the one before it runs in a chat
+                    // that reads as at rest.
                     let holds_words = self.put_there || self.line != Line::default();
                     if self.line == Line::Unknown {
                         self.lose(Unsure::NotFollowed);
-                    } else if !chat_is.at_rest() && holds_words {
+                    } else if (!chat_is.at_rest() || self.turns.running) && holds_words {
                         self.lose(Unsure::StoppedWithWords);
                     }
                     self.put_there = false;
@@ -590,6 +671,139 @@ mod tests {
         line.follow(b"go on\r");
         line.own_turn_began();
         assert_eq!(line.left(), InPrompt::NotKnown, "two lines, one turn");
+    }
+
+    #[test]
+    fn a_prompt_heard_late_pays_for_the_turn_that_ended_with_no_beginning() {
+        let mut line = Followed::default();
+        line.follow(b"go on\r");
+        line.own_turn_ended();
+        assert_eq!(line.left(), InPrompt::NotKnown);
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_prompt_heard_late_pays_for_nothing_while_no_such_turn_has_ended() {
+        let mut line = Followed::default();
+        line.follow(b"go on\r");
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::NotKnown, "its turn has not ended");
+
+        // A turn whose beginning was heard, and a line sent after it.
+        let mut line = Followed::default();
+        line.follow(b"go on\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        line.follow(b"and on\r");
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::NotKnown, "the newer line's is due");
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_line_a_heard_prompt_took_leaves_no_turn_for_a_late_one_to_pay_for() {
+        let mut line = Followed::default();
+        line.follow(b"go on\r");
+        // The end of the turn before it, said twice.
+        line.own_turn_ended();
+        line.own_turn_began();
+        line.own_turn_ended();
+        line.follow(b"and on\r");
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::NotKnown);
+    }
+
+    #[test]
+    fn a_prompt_heard_before_the_end_of_the_turn_before_it_begins_its_own_turn() {
+        let mut line = Followed::default();
+        line.own_turn_began();
+        // Two lines sent in it, whose prompts are heard before it ends, and share the turn after.
+        line.follow_while(ChatIs::InATurn, b"one\r");
+        line.follow_while(ChatIs::InATurn, b"two\r");
+        line.own_turn_began();
+        line.own_turn_began();
+        line.own_turn_ended();
+        line.own_turn_ended();
+        assert_eq!(line.turns, Turns::default(), "both turns had a beginning");
+
+        line.follow(b"three\r");
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::NotKnown, "nothing is due to it");
+    }
+
+    /// A chat in the turn of a line whose prompt was heard before the end of the turn before it.
+    fn in_the_turn_of_a_line_sent_in_the_one_before() -> Followed {
+        let mut line = Followed::default();
+        line.own_turn_began();
+        line.follow_while(ChatIs::InATurn, b"one\r");
+        line.own_turn_began();
+        line.own_turn_ended();
+        line
+    }
+
+    #[test]
+    fn a_tool_in_a_turn_whose_prompt_was_heard_takes_no_line_sent_since() {
+        let mut line = in_the_turn_of_a_line_sent_in_the_one_before();
+        line.follow(b"two\r");
+        line.own_turn_made_up();
+        assert_eq!(line.left(), InPrompt::NotKnown, "its own prompt is due");
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn ctrl_c_in_a_turn_whose_prompt_was_heard_early_empties_no_words() {
+        let mut line = Followed::default();
+        line.own_turn_began();
+        line.own_turn_began();
+        line.own_turn_ended();
+        line.follow(b"half a thought\x03");
+        assert_eq!(line.left(), InPrompt::NotKnown);
+
+        let mut line = Followed::default();
+        line.own_turn_began();
+        line.own_turn_ended();
+        line.follow(b"half a thought\x03");
+        assert_eq!(line.left(), InPrompt::Nothing, "at rest");
+    }
+
+    #[test]
+    fn a_prompt_made_up_takes_the_line_and_the_prompt_itself_takes_no_second_one() {
+        for heard_in_the_turn in [true, false] {
+            let mut line = Followed::default();
+            line.follow(b"go on\r");
+            line.own_turn_made_up();
+            assert_eq!(line.left(), InPrompt::Nothing);
+            if heard_in_the_turn {
+                line.own_turn_began();
+                line.own_turn_ended();
+                line.follow(b"and on\r");
+            } else {
+                line.own_turn_ended();
+                line.follow(b"and on\r");
+                line.own_turn_ended();
+                line.prompt_heard_late();
+            }
+            assert_eq!(line.left(), InPrompt::NotKnown, "{heard_in_the_turn}");
+        }
+    }
+
+    #[test]
+    fn a_prompt_heard_late_of_a_line_let_go_of_takes_no_newer_line() {
+        let start = Instant::now();
+        let within = Duration::from_secs(1);
+        let mut line = Followed::default();
+        line.follow(b"go on\r");
+        line.moved(start);
+        line.own_turn_ended();
+        line.lapse(start + within, within);
+        line.follow(b"and on\r");
+        line.prompt_heard_late();
+        assert_eq!(line.left(), InPrompt::NotKnown);
+        line.own_turn_began();
+        assert_eq!(line.left(), InPrompt::Nothing);
     }
 
     #[test]

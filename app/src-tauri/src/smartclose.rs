@@ -449,6 +449,22 @@ impl Closing {
         }
     }
 
+    /// What is heard next of chat `session` as its prompt is one the app made up (#8904).
+    pub fn next_prompt_is_made_up(&self, session: u32) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.next_prompt_is_made_up();
+        }
+    }
+
+    /// A prompt of chat `session`'s own was heard late, at `at`
+    /// ([`line::Followed::prompt_heard_late`]).
+    pub fn prompt_heard_late(&self, session: u32, at: Instant) {
+        if let Some(line) = self.lines().get_mut(&session) {
+            line.prompt_heard_late();
+            line.moved(at);
+        }
+    }
+
     /// A turn of chat `session`'s own ended at `at`: a line sent during it may begin the next.
     pub fn own_turn_ended(&self, session: u32, at: Instant) {
         let not_taken = self.lines().get_mut(&session).and_then(|line| {

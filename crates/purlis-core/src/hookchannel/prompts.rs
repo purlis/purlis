@@ -23,8 +23,8 @@ use std::time::Instant;
 use purlis_session_protocol::session::Whose;
 
 use crate::dispatched::A_LINE_IS_TAKEN_WITHIN;
-use crate::hookwire::Speaker;
 use crate::hookwire::relay::Heard;
+use crate::hookwire::{Doing, PromptHeardLate, Speaker};
 use crate::promptline::{ChatIs, Followed};
 use crate::state::{Board, Event, State};
 
@@ -122,8 +122,10 @@ impl Prompts {
     /// The channel heard `heard` of chat `number`. **A turn counts only where the chat's own run
     /// said it**, by `board`, and never a helper's.
     pub(super) fn heard(&self, number: u32, heard: &Heard, at: Instant, board: &Board) {
-        let Heard::Report(report) = heard else {
-            return;
+        let report = match heard {
+            Heard::Report(report) => report,
+            Heard::Doing(said) => return self.a_tool_began(number, said, at, board),
+            _ => return,
         };
         let speaker = Speaker {
             pid: report.pid,
@@ -143,11 +145,42 @@ impl Prompts {
                 kept.in_a_turn = true;
             }
             Event::Stop | Event::StopFailure => {
+                kept.line.own_turn_ended();
                 kept.line.moved(at);
                 kept.in_a_turn = false;
             }
             Event::SessionStart | Event::SessionEnd => kept.in_a_turn = false,
             Event::Notification | Event::SubagentStop => {}
+        }
+    }
+
+    /// **A tool of the chat's own began outside a turn**: its turn's prompt was not heard, as the
+    /// window reads the same line (#8904), and the turn begins here.
+    fn a_tool_began(&self, number: u32, said: &Doing, at: Instant, board: &Board) {
+        if said.agent.is_some()
+            || said.helpers_unnamed
+            || !said.doing.starts_a_tool_of_its_own()
+            || !board.spoken_by(number, &said.speaker)
+            || board.waits_on_its_prompt(number)
+        {
+            return;
+        }
+        if let Some(kept) = self.kept().get_mut(&number)
+            && !kept.in_a_turn
+        {
+            kept.line.own_turn_made_up();
+            kept.line.moved(at);
+            kept.in_a_turn = true;
+        }
+    }
+
+    /// `late` was drained from what its chat's hooks kept, heard by nobody in time.
+    pub(super) fn heard_late(&self, late: &PromptHeardLate, at: Instant, board: &Board) {
+        if board.spoken_by(late.chat, &late.speaker)
+            && let Some(kept) = self.kept().get_mut(&late.chat)
+        {
+            kept.line.prompt_heard_late();
+            kept.line.moved(at);
         }
     }
 
@@ -288,6 +321,58 @@ mod tests {
         typed(&prompts, &board, Some(Whose::Person), b"go on\r");
         // The turn it is sent in ends, and another begins: whose it is, is not known.
         prompts.heard(CHAT, &begins, Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
+    }
+
+    /// The prompt of chat 7's own that process `pid`'s hook kept, drained.
+    fn late(pid: u32) -> PromptHeardLate {
+        let Heard::Report(report) = report(Event::UserPromptSubmit, pid, None) else {
+            unreachable!("a report")
+        };
+        PromptHeardLate::said_by(&report).expect("a prompt of its own")
+    }
+
+    #[test]
+    fn a_prompt_heard_late_clears_the_line_whose_turn_ended_with_no_beginning() {
+        let (prompts, mut board) = at_rest();
+        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        says(&prompts, &mut board, Event::Stop);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
+        prompts.heard_late(&late(ITS_PID + 1), Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::NotKnown, "another run's");
+        prompts.heard_late(&late(ITS_PID), Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
+    }
+
+    #[test]
+    fn a_tool_begun_outside_a_turn_clears_the_line_and_its_late_prompt_clears_no_other() {
+        let (prompts, mut board) = at_rest();
+        let tool = |pid, agent: Option<&str>| {
+            Heard::Doing(Doing {
+                chat: CHAT,
+                doing: crate::doing::Said::Began {
+                    kind: crate::doing::Kind::Command,
+                    name: None,
+                },
+                agent: agent.map(str::to_owned),
+                helpers_unnamed: false,
+                speaker: Speaker {
+                    pid: Some(pid),
+                    conversation: Conversation::Named("its-own".to_owned()),
+                },
+            })
+        };
+        typed(&prompts, &board, Some(Whose::Person), b"go on\r");
+        for other in [tool(ITS_PID + 1, None), tool(ITS_PID, Some("a-helper"))] {
+            prompts.heard(CHAT, &other, Instant::now(), &board);
+            assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
+        }
+        prompts.heard(CHAT, &tool(ITS_PID, None), Instant::now(), &board);
+        assert_eq!(prompts.left(CHAT), InPrompt::Nothing);
+        says(&prompts, &mut board, Event::Stop);
+
+        typed(&prompts, &board, Some(Whose::Person), b"and on\r");
+        prompts.heard_late(&late(ITS_PID), Instant::now(), &board);
         assert_eq!(prompts.left(CHAT), InPrompt::NotKnown);
     }
 

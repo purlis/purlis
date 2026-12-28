@@ -3375,6 +3375,32 @@ pub struct UndeclaredProgram {
     pub values: Vec<HandOver>,
 }
 
+/// **The session host drained a prompt of a chat's own that nobody heard in time** (#10601): what
+/// the window's own copy of the chat's prompt is told by, and no more. It moves no board and is
+/// recorded as nothing: the event log has the prompt already.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct PromptHeardLate {
+    /// The app's number for the chat.
+    pub chat: u32,
+    /// The harness run the prompt's hook ran under, judged against the run the chat adopted.
+    #[serde(default)]
+    pub speaker: Speaker,
+}
+
+impl PromptHeardLate {
+    /// The one drained `report` says, where it is a prompt of the chat's own and no helper's.
+    pub fn said_by(report: &Report) -> Option<Self> {
+        let prompt = report.event == crate::state::Event::UserPromptSubmit;
+        (prompt && report.agent.is_none()).then(|| Self {
+            chat: report.chat,
+            speaker: Speaker {
+                pid: report.pid,
+                conversation: report.conversation.clone(),
+            },
+        })
+    }
+}
+
 /// **A runner's host says a process was ended for want of memory** (#10429): what the window shows
 /// of it, on the pane of chat `chat`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

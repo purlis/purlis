@@ -30,6 +30,7 @@ use purlis_session_protocol::session;
 
 use crate::eventlog::{Entry, Recorder};
 use crate::files::Reader;
+use crate::hookwire::PromptHeardLate;
 use crate::hookwire::relay::{Keeping, Relaying};
 use crate::state::kept::ByTheRecord;
 
@@ -225,13 +226,26 @@ impl EventLog {
 fn into_the_log<'a>(
     log: &'a Mutex<Recorder>,
     root: &'a Path,
+    late: &'a dyn Fn(PromptHeardLate),
 ) -> impl FnMut(crate::hookwire::spool::Drained) -> std::io::Result<()> + 'a {
+    use crate::hookwire::spool::{Drained, Spooled};
     move |item| {
+        let prompt = match &item {
+            Drained::Line {
+                line: Spooled::Report(report),
+                ..
+            } => PromptHeardLate::said_by(report),
+            _ => None,
+        };
         let (event, durable) = {
             let mut log = log.lock().unwrap_or_else(PoisonError::into_inner);
             (log.spooled(root, item), log.durable())
         };
-        durable.through(event?.seq)
+        durable.through(event?.seq)?;
+        if let Some(prompt) = prompt {
+            late(prompt);
+        }
+        Ok(())
     }
 }
 
@@ -366,7 +380,7 @@ pub fn spool_ended(socket: &Path, root: &Path, log: Option<&Mutex<Recorder>>, ch
     use crate::hookwire::spool;
     let dir = spool::dir_for(socket);
     let ended = match log {
-        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root)),
+        Some(log) => spool::end_chat(&dir, chat, &mut into_the_log(log, root, &|_| {})),
         None => spool::forget_chat(&dir, chat),
     };
     if let Err(why) = ended {
@@ -455,13 +469,21 @@ pub fn watching_spools(after: Duration, drain: impl Fn(u32) + Send + 'static) ->
 }
 
 /// Chat `chat`'s spool in `dir`, of the project at `root`, drained into `log` while the host
-/// runs, where it holds a line ([`watching_spools`]).
-pub fn drain_while_running(dir: &Path, root: &Path, log: &Mutex<Recorder>, chat: u32) {
+/// runs, where it holds a line ([`watching_spools`]). `late` is told each prompt of the chat's own
+/// among them, once it is recorded (#10601): a copy of a line that was heard is not one, since the
+/// drain hands on none of those.
+pub fn drain_while_running(
+    dir: &Path,
+    root: &Path,
+    log: &Mutex<Recorder>,
+    chat: u32,
+    late: &dyn Fn(PromptHeardLate),
+) {
     use crate::hookwire::spool;
     if !spool::holds_lines(dir, chat) {
         return;
     }
-    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root)) {
+    if let Err(why) = spool::drain_running(dir, chat, &mut into_the_log(log, root, late)) {
         tracing::warn!(
             "purlis: chat {chat}'s hook spool was not drained while it runs ({why}); it is \
              drained at the next look, at its end or at the next open"
@@ -1067,8 +1089,12 @@ impl purlis_host::Hear for HookChannels {
         for one in &ran_on {
             one.reports_again(path, &tokens, &board);
         }
+        let prompts = Arc::new(prompts::Prompts::default());
+        // Where the window is told of a prompt heard late, once the relay is there (#10601).
+        let tells: Arc<std::sync::OnceLock<std::sync::Weak<Relaying>>> = Arc::default();
         // A chat's spool drained while it runs (#952), set off by its lines.
         let spooled = {
+            let (prompts, board, tells) = (Arc::clone(&prompts), board.clone(), Arc::clone(&tells));
             let (dir, root, log) = (
                 crate::hookwire::spool::dir_for(&socket),
                 path.to_path_buf(),
@@ -1076,7 +1102,12 @@ impl purlis_host::Hear for HookChannels {
             );
             watching_spools(self.spools_after, move |chat| {
                 if let Some(recorder) = log.recorder() {
-                    drain_while_running(&dir, &root, &recorder, chat);
+                    drain_while_running(&dir, &root, &recorder, chat, &|late| {
+                        prompts.heard_late(&late, std::time::Instant::now(), &board.board());
+                        if let Some(relaying) = tells.get().and_then(std::sync::Weak::upgrade) {
+                            relaying.tell_prompt_late(late);
+                        }
+                    });
                 }
             })
         };
@@ -1085,7 +1116,6 @@ impl purlis_host::Hear for HookChannels {
             .clone()
             .map(|reader| Arc::new(HostedTurns::new(path.to_path_buf(), reader)));
         let begun = Arc::new(TurnsBegun::default());
-        let prompts = Arc::new(prompts::Prompts::default());
         let looks = self.looks_at_folders.then(|| {
             Arc::new(Looks {
                 root: path.to_path_buf(),
@@ -1136,6 +1166,7 @@ impl purlis_host::Hear for HookChannels {
                 },
             },
         );
+        tells.set(Arc::downgrade(&relaying)).ok();
         relaying.deciding_with(decides::asked_of(Arc::clone(&decider), board.clone()));
         // A permission ask no window takes waits here (#10619).
         let holds = holds::HomeAsks::new(path, log.clone(), board.clone(), Arc::clone(&decider));

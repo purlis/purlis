@@ -5983,6 +5983,28 @@ impl Planes {
                 }
             })
         });
+        // What the chat's prompt is known to hold is told of a prompt no hook was heard to say as it
+        // was sent (#10601). Weak for the handoff's reason.
+        held.hooks.when_prompt_unheard({
+            let held = Arc::downgrade(&held);
+            Arc::new(move |unheard| {
+                let Some(held) = held.upgrade() else {
+                    return;
+                };
+                match unheard {
+                    crate::hooks::PromptUnheard::MadeUp { chat } => {
+                        held.closing.next_prompt_is_made_up(chat);
+                    }
+                    crate::hooks::PromptUnheard::Late(late) => {
+                        let its_own = held.hooks.board().spoken_by(late.chat, &late.speaker);
+                        if its_own {
+                            held.closing
+                                .prompt_heard_late(late.chat, std::time::Instant::now());
+                        }
+                    }
+                }
+            })
+        });
         // A commit a runner made for a chat comes home with the chat still open (#9796). Weak
         // for the handoff's reason. Noted at once, and asked for on a thread of its own: this is
         // the link's thread, which an open chat's lock may be waiting on.

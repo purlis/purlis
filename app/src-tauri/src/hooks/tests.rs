@@ -3848,6 +3848,28 @@ fn exec_through(
     all
 }
 
+/// A prompt the session host drained late (#10601) is heard only from the host its chat runs on.
+#[test]
+fn a_prompt_heard_late_is_told_from_the_host_its_chat_is_on_alone() {
+    use purlis_core::hookwire::{PromptHeardLate, Speaker, relay::Heard};
+    let (hooks, here, builds) = routed_hearing();
+    let told: Arc<Mutex<Vec<PromptUnheard>>> = Arc::default();
+    hooks.when_prompt_unheard({
+        let told = Arc::clone(&told);
+        Arc::new(move |unheard| told.lock().unwrap().push(unheard))
+    });
+    let late = PromptHeardLate {
+        chat: 7,
+        speaker: Speaker::default(),
+    };
+
+    here.take(1, 1, Heard::PromptLate(late.clone()), Arc::new(|_| {}));
+    assert!(told.lock().unwrap().is_empty(), "chat 7 is not this host's");
+
+    builds.take(2, 1, Heard::PromptLate(late.clone()), Arc::new(|_| {}));
+    assert_eq!(*told.lock().unwrap(), [PromptUnheard::Late(late)]);
+}
+
 /// A runner's host says the commit it made for a chat of its own (#9796), and no other host says
 /// one of it.
 #[test]
