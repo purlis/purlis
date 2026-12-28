@@ -107,6 +107,11 @@ fn an_asker_handed_its_host_s_word_is_told_once_and_a_wait_takes_that_word_back(
             if matches!(&**answered, Answered::Waited { what: Waited::Reported { .. }, .. })),
         "{said:?}"
     );
+    // The waiting command has it, and says so: only that takes the file.
+    assert_eq!(
+        asks(&held, &id, steward, What::Read { of: task }),
+        Answer::Task(Box::new(Answered::Noted))
+    );
     assert_eq!(waiting(&held, For::Chat(steward)), Vec::new());
     assert_eq!(host.typed(steward).len(), before + 1, "one line");
 }
