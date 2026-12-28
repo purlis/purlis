@@ -699,7 +699,7 @@ fn a_wrapped_chat_writes_a_granted_folder_with_every_denial_after_it() {
         // spelling.
         assert!(
             profile.contains(&format!(
-                "(deny file-write* file-link (regex \"^{}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN][fF][iI][gG](/.*)?$\"))",
+                "(deny file-write* file-link (regex \"^{}/(.*/)?\\\\.[gG][iI][tT]/[cC][oO][nN]([fF][iI]|ﬁ)[gG](/.*)?$\"))",
                 crate::sandbox::seatbelt::escaped(&cache.display().to_string())
                     .replace('\\', "\\\\")
             )),
@@ -1222,4 +1222,22 @@ fn a_denial_class_keeps_a_held_folder_from_being_lifted() {
         lift(&m.path("home/.config/gh"), &ground),
         Err(Refused::Never(_))
     ));
+}
+
+/// A manifest is one by each name a disk that folds case takes for it.
+#[test]
+fn a_folder_named_as_a_manifest_is_one_under_every_spelling() {
+    for manifest in crate::sandbox::MANIFESTS {
+        assert!(names_a_manifest(&PathBuf::from("/x").join(manifest)));
+        assert!(names_a_manifest(
+            &PathBuf::from("/x").join(manifest.to_uppercase())
+        ));
+        for spelled in crate::casefold::spelled_alike(manifest) {
+            assert!(
+                names_a_manifest(&PathBuf::from("/x").join(&spelled).join("y")),
+                "{spelled}"
+            );
+        }
+    }
+    assert!(!names_a_manifest(&PathBuf::from("/x/purlis.toml.md")));
 }
