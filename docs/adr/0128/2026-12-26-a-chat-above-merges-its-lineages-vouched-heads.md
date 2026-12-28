@@ -7,8 +7,9 @@ request](../0090/2026-12-26-a-task-waits-on-its-request.md) and ADR 0125's [merg
 a pressed loosening](../0125/2026-12-26-merging-further-down-is-a-pressed-loosening.md).
 
 **Not built yet, except as said here.** The record of vouches (#10501), the parsing of the key
-(#10502) and the rule that a chat can't write it (#10506) are in. The rest comes with the issue
-named beside it, and [`docs/policy.md`](../../policy.md#merges-by-lineage) says which parts run.
+(#10502), the rule that a chat can't write it (#10506) and the lineage a resumed or reopened chat
+keeps (#10640) are in. The rest comes with the issue named beside it, and
+[`docs/policy.md`](../../policy.md#merges-by-lineage) says which parts run.
 
 **It replaces:**
 

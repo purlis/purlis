@@ -6,8 +6,9 @@ by the person's rulings of 2026-12-25 for the merge-lineage effort (#10500). It 
 [a chat above merges its lineage's vouched
 heads](../0128/2026-12-26-a-chat-above-merges-its-lineages-vouched-heads.md).
 
-**Not built yet.** #10636, #10641, #10646, #10649, #10650, #10652, #10653 and #10654 build the
-parts, and nothing waits until #10659. Until then a task ends at its report, as before.
+**Not in force yet.** The waiting state (#10636) and its hibernation (#10641) are in. #10646,
+#10649, #10650, #10652, #10653 and #10654 build the other parts, and nothing waits until #10659.
+Until then a task ends at its report, as before.
 
 **It replaces, for a task whose request is open:** item 1 of 2026-10-08 ("a task ends at its
 report") and "a task that had reported when the app quit is not started again". The "reported, still

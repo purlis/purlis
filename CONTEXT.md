@@ -1334,7 +1334,8 @@ the chats those dispatched. Messages between chats travel only along it, and eve
 raises shows it. Chat A is **above** chat B when A is B's asking chat, or the asking chat of a chat
 above B, along tasks and never handoffs, in one project, workspace and persona, within a fixed
 number of **steps**; B is then **below** A. One step is one dispatch. A chat started by Resume or
-Reopen will keep the lineage of the chat it came from (not built yet, #10640).
+Reopen keeps the lineage of the chat it came from; where purlis can't read that, its lineage is
+unknown (#10640).
 _Avoid_: tree, family, parent (for an asking chat: a parent run is a harness's child run's),
 ancestor, descendant, child, caller, hop (say step)
 
