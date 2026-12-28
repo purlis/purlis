@@ -248,7 +248,7 @@ fn the_case_measurement_applies_the_rules_purlis_writes() {
         );
         checked += 1;
     }
-    assert_eq!(checked, 5, "every cased rule of the script is checked");
+    assert_eq!(checked, 7, "every cased rule of the script is checked");
 }
 
 /// #10320: a chat writes beside `registry/src`, so it may swap that folder for a link to its own
