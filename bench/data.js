@@ -1,5 +1,5 @@
 window.BENCHMARK_DATA = {
-  "lastUpdate": 1798424509471,
+  "lastUpdate": 1798426927914,
   "repoUrl": "https://github.com/purlis/purlis",
   "entries": {
     "session layer (ubuntu-24.04)": [
@@ -89670,6 +89670,48 @@ window.BENCHMARK_DATA = {
             "value": 102.043994,
             "unit": "ms",
             "extra": "median of 5 runs: 100.882, 101.133, 102.044, 102.097, 102.510 ms"
+          }
+        ]
+      },
+      {
+        "commit": {
+          "author": {
+            "email": "aaron.yor@gmail.com",
+            "name": "Aaron Yordanyan",
+            "username": "diazoxide"
+          },
+          "committer": {
+            "email": "noreply@github.com",
+            "name": "GitHub",
+            "username": "web-flow"
+          },
+          "distinct": false,
+          "id": "c1c18b9aa439c122a2f6ce52a455e18304fcf0eb",
+          "message": "purlis tells the asking chat when a task's disk is almost full (#9010) (#10812)\n\n* purlis tells the asking chat when a task's disk is almost full (#9010)\n\nA task on a full disk may be unable to start any command, so it cannot say it is blocked.\nThe app now reads the disk of each running task's folder every 30 seconds. When it falls under\nthe floor, purlis itself tells the chat that asked, once a fall, and the task's row and pane say\nso until the disk has room again. It is no message of the task's, so a full queue does not stop\nit. A task on a pool is left to #10756.\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The full disk note's rule, look, Notice, row mark and tests (#9010)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n* The full disk note's story pictures, from the PR's own stories run (#9010)\n\nCo-Authored-By: Claude Opus 5.6 <noreply@anthropic.com>\n\n---------\n\nCo-authored-by: Claude Opus 5.6 <noreply@anthropic.com>",
+          "timestamp": "2026-12-28T01:50:09Z",
+          "tree_id": "5ffdd0a37671e414aa51d699c26e8503420c58f1",
+          "url": "https://github.com/purlis/purlis/commit/c1c18b9aa439c122a2f6ce52a455e18304fcf0eb"
+        },
+        "date": 1798426910372,
+        "tool": "customSmallerIsBetter",
+        "benches": [
+          {
+            "name": "keystroke under ten flooding panes",
+            "value": 0.566287,
+            "unit": "ms",
+            "extra": "median of 5 runs: 0.554, 0.556, 0.566, 0.573, 0.589 ms"
+          },
+          {
+            "name": "2 MB burst, asked to drawn",
+            "value": 16.244735999999996,
+            "unit": "ms",
+            "extra": "median of 5 runs: 16.140, 16.239, 16.245, 16.333, 16.400 ms"
+          },
+          {
+            "name": "13 MB burst, asked to drawn",
+            "value": 101.5819595,
+            "unit": "ms",
+            "extra": "median of 5 runs: 101.520, 101.558, 101.582, 101.975, 102.684 ms"
           }
         ]
       }
