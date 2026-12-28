@@ -843,6 +843,7 @@ pub fn remove_older(
     if removed.forgotten {
         forget_waiting_on(&machine.config, kept.pool(), runner);
     }
+    unused_images_go(&machine.config, &docker);
     Ok(OlderRemoval::Removed {
         left: crate::dockerpools::left_said(removed.left()),
     })
