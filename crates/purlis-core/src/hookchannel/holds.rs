@@ -212,6 +212,11 @@ impl HomeAsks {
         let now = Instant::now();
         let unknown = |chat| self.unknown(chat);
         if let Err(outcome) = crate::askshown::may_carry(&self.hooks, now, answer, &unknown) {
+            // Nothing moves as the home's trust in its masks runs out by itself: whoever was shown
+            // the ask whole is shown it again as it is now.
+            if self.unknown(answer.chat) {
+                tell(&self.moved);
+            }
             return outcome;
         }
         let Ok(id) = answer.ask.parse() else {
