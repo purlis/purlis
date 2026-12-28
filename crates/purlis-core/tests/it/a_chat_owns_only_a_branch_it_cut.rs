@@ -1679,6 +1679,8 @@ impl purlis_core::forge::proxy::ObjectRepo for DeletingHead {
             branch: self.0.to_owned(),
             oid: "1".repeat(40),
             deletes_on_merge: Some(true),
+            number: Some(1),
+            base_ref: Some("main".to_owned()),
         })
     }
 }

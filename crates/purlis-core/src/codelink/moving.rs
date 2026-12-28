@@ -991,6 +991,8 @@ fn fetch_incoming(repo: &Path, bundle: Option<&Path>, named: &[Ref]) -> Result<(
     if !ran.ok() {
         return Err(git_failed("take the work's bundle", &ran));
     }
+    // What came stands under `INCOMING` alone, which the caller drops, so nothing else moved.
+    super::only_commits(repo, &carries.iter().collect::<Vec<_>>())?;
     let not_sent: Vec<&Ref> = named.iter().filter(|one| !carries.contains(one)).collect();
     super::history_held(repo, &not_sent)
 }

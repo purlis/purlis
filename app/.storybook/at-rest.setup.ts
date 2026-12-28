@@ -3,7 +3,7 @@
 
 /**
  * **Every story starts with the page's input at rest**, whatever the story before it did. The
- * stories of a file run one after another on one page, and two things stay on it from one to the
+ * stories of a file run one after another on one page, and three things stay on it from one to the
  * next. Before each story, in this order:
  *
  * **The engine's pointer is out of the way** (#5063). The pointer stays where it last was. As a
@@ -24,7 +24,12 @@
  * keyboard path leaves, so most stories started from it already. `src/InputModality.stories.tsx`
  * holds this to it.
  *
- * **The order is the point**, and why this is one hook and not a file for each: moving the pointer
+ * **Nothing is still being announced** (#10789). React Aria keeps an announcement on the page for
+ * seven seconds, and a button at work is announced by reference to itself (`aria-labelledby`). The
+ * next story has taken that button away, so axe found a label that names nothing in a story that
+ * announced nothing. A story's own announcements are still checked.
+ *
+ * **The order is the point**, and why the first two are one hook and not a file for each: moving the pointer
  * is an input too, and React Aria takes it as the modality's. Moved after the modality is set, every
  * story would start from a pointer's, and a focused control draw no ring.
  *
@@ -33,6 +38,7 @@
  * jest-dom's matcher types across the program (#4098).
  */
 import { setInteractionModality } from "react-aria";
+import { clearAnnouncer } from "react-aria/private/live-announcer/LiveAnnouncer";
 import { beforeEach } from "vitest";
 import { userEvent } from "vitest/browser";
 import { ENGINE_KEYS_GLOBAL, ENGINE_PRESS_GLOBAL } from "../src/stories.testkit";
@@ -49,4 +55,6 @@ beforeEach(async () => {
     force: true,
   });
   setInteractionModality("keyboard");
+  clearAnnouncer("assertive");
+  clearAnnouncer("polite");
 });

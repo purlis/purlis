@@ -141,7 +141,7 @@ export function KeyStep({ approval, ways }: { approval?: Approval; ways?: Approv
           <p role="status" className="phone-line ui-text-secondary">
             {isMaking ? `Use ${name} to make the new key.` : said}
           </p>
-          <Button size="touch" variant="primary" aria-busy={isMaking || undefined} onPress={make}>
+          <Button size="touch" variant="primary" pending={isMaking} onPress={make}>
             Continue
           </Button>
         </>

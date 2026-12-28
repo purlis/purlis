@@ -160,6 +160,7 @@ mod harnessdecls;
 mod harnessicon;
 mod heard;
 mod hibernation;
+mod homefacts;
 mod homepush;
 mod hooks;
 mod host;
@@ -327,6 +328,7 @@ mod tabwindows;
 mod taskblocks;
 mod taskbrief;
 mod taskchanges;
+mod taskdisk;
 mod tasksused;
 mod themedrafts;
 mod themegallery;
@@ -4519,7 +4521,11 @@ fn hosting_here(place: &purlis_host::Place) -> purlis_host::Hosting {
         .saving_with(hostsaving::InTheHost)
         // Said to each window that links, which may be of another build (#10478).
         .built_as(ownbuild::here())
-        .making_way();
+        .making_way()
+        // Its chats' quick questions are answered here, a window there or not (#10617).
+        .deciding_with(purlis_core::decider::Decides::as_the_app(
+            hostsaving::as_the_window,
+        ));
         // `purlis stop --all` is heard with no window there (#2190).
         let hosting = match purlis_core::machine::config_root() {
             // A window's link is relayed to a pool's runner this machine keeps (#2679).
@@ -5987,6 +5993,8 @@ pub fn run() {
             // The clock that holds tasks at work to a session's tokens and a task's time
             // (#1512).
             overlimit::keep_looking(app.handle().clone());
+            // The disks its running tasks work on, told of when almost full (#9010).
+            taskdisk::keep_looking(app.handle().clone());
 
             // Last, and never fatal. A tray is somewhere to put the window; the sessions
             // are the work. A desktop with no system tray at all — some Linux sessions, and

@@ -277,13 +277,7 @@ impl<'a> Outcomes<'a> {
         // **A task the person ended says which way** (#1488), by the app's own fact and never
         // its report's word: `stopped_by_person` or `closed_by_person`. Every other end is its
         // record's outcome word, as it was.
-        Some(match dispatchrecord::Finished::of(newest) {
-            Some(
-                how @ (dispatchrecord::Finished::StoppedByThePerson
-                | dispatchrecord::Finished::ClosedByThePerson),
-            ) => how.key(),
-            _ => newest.report.as_ref()?.outcome.word(),
-        })
+        dispatchrecord::outcome_word(newest)
     }
 }
 
@@ -340,6 +334,16 @@ pub(crate) fn note(held: &Held, session: u32, event: Event) {
 /// the message is left for its reader, with the app's own record of which chat is the task: no
 /// line names a record.
 pub(crate) fn message(held: &Held, task: u32, said: &purlis_core::dispatchtalk::Message) {
+    use purlis_core::dispatchtalk::Kind;
+    // A record's kinds each name one of its two chats, and an older purlis reads no other: one
+    // from a chat above them is a follow-up, said to be that chat's (#10646).
+    if said.kind == Kind::FromAbove {
+        let text = format!(
+            "From '{}', a chat above the one that asked. It said: {}",
+            said.from, said.text
+        );
+        return kept(held, task, Kind::FollowUp, None, &text, None);
+    }
     kept(held, task, said.kind, None, &said.text, None);
 }
 

@@ -480,6 +480,20 @@ impl EnginePin {
         }
     }
 
+    /// **The engine in one line, to compare** ([`crate::pulledimages`]): a Docker's id; a Podman's
+    /// socket and store, with the host key `at` of the machine it is on where that is another one,
+    /// since two machines' Podmans often have the same two paths.
+    #[must_use]
+    pub fn keyed(&self, at: Option<&HostKey>) -> String {
+        match self {
+            EnginePin::Docker(id) => id.clone(),
+            EnginePin::Podman { socket, graph_root } => {
+                let at = at.map_or(String::new(), |key| format!(" {}", key.spelled()));
+                format!("podman {socket} {graph_root}{at}")
+            }
+        }
+    }
+
     /// Whether the engine is a Podman, reached with Podman's own client.
     #[must_use]
     pub fn is_podman(&self) -> bool {

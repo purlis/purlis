@@ -118,8 +118,10 @@ fn a_proposed_merge_lineage_reaches_a_waiting_row_and_no_acceptance() {
     git(&root, &["init", "-q"]);
     git(&root, &["add", "purlis.toml"]);
     git(&root, &["commit", "-q", "-m", "p"]);
-    let waiting =
-        || crate::policypress::state_of_standing(purlis_core::enforcement::standing(&root)).waiting;
+    let waiting = || {
+        let standing = purlis_core::enforcement::standing(&root);
+        purlis_core::prerequisites::told::state_of_standing(standing).waiting
+    };
     let accepted_none = || {
         !purlis_core::enforcement::accepted(&root).merge_lineage()
             && !matches!(

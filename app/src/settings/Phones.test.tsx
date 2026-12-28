@@ -66,6 +66,8 @@ const PHONE: PhoneShown = {
 };
 /** What `settle_phone_key` refuses with, if it does, and what the phones are from then on. */
 let settled: { why: string; phones: PhoneShown[] } | undefined;
+/** What `settle_phone_key` waits on before it answers, if it does. */
+let held: Promise<null> | undefined;
 
 let now: PhonesShown;
 let sent: { cmd: string; args: Record<string, unknown> }[];
@@ -79,6 +81,7 @@ beforeEach(() => {
     theme: { path: "", found: false, document: null, trouble: null },
   };
   now = { phones: [], route: OFF, pairing: null };
+  held = undefined;
   sent = [];
   wrong = undefined;
   settled = undefined;
@@ -124,7 +127,7 @@ beforeEach(() => {
             waiting_key: null,
           })),
         };
-        return null;
+        return held ?? null;
       }
       if (cmd === "pair_phone") {
         sent.push({ cmd, args: {} });
@@ -300,6 +303,29 @@ describe("a phone's new key", () => {
     const { row } = await inTheList();
     expect(within(row).getByText("3f9a12bc45de")).toBeVisible();
     expect(row).not.toHaveTextContent(key);
+  });
+
+  it("shows only the button pressed at work, and takes no press on either until it is done", async () => {
+    let done: (it: null) => void = () => undefined;
+    held = new Promise((settle) => {
+      done = settle;
+    });
+    now = { ...now, route: ON, phones: [WAITING] };
+    const { page, row } = await inTheList();
+    const use = within(row).getByRole("button", { name: "Use this key for Sam's iPhone" });
+    const drop = within(row).getByRole("button", { name: "Don't use it for Sam's iPhone" });
+    await userEvent.click(use);
+    await waitFor(() => expect(use).toHaveAttribute("aria-busy", "true"));
+    expect(use.querySelector(".spinning")).not.toBeNull();
+    expect(drop).toHaveAttribute("aria-disabled", "true");
+    expect(drop).not.toHaveAttribute("aria-busy");
+    await userEvent.click(drop);
+    await userEvent.click(use);
+    expect(sent).toHaveLength(1);
+    done(null);
+    await waitFor(() =>
+      expect(within(page).queryByRole("group", { name: "New key from Sam's iPhone" })).toBeNull(),
+    );
   });
 
   it("is dropped by Don't use it, and the phone approves as it did", async () => {

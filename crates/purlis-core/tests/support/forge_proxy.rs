@@ -87,6 +87,8 @@ pub struct ObjectsWithHeads {
     /// A branch's tip as the forge says it, keyed `owner/repo:branch`: a workflow dispatch's
     /// lookup (#8381). A branch not listed is one the forge could not say the tip of.
     pub branches: HashMap<String, String>,
+    /// Each pull request's number, keyed as `heads`. All merge into `main`.
+    pub numbers: HashMap<String, u64>,
     /// Whether the forge deletes a pull request's head once merged, keyed as `heads` (#7848). A
     /// pull request not listed is one the forge did not say of.
     pub deletes: HashMap<String, bool>,
@@ -115,6 +117,8 @@ impl ObjectsWithHeads {
     ) -> Self {
         self.objects.0.insert(id.into(), repo.into());
         let head = (head_repo.to_string(), branch.to_string(), oid.to_string());
+        self.numbers.insert(id.into(), number);
+        self.numbers.insert(format!("{repo}#{number}"), number);
         self.heads.insert(id.into(), head.clone());
         self.heads.insert(format!("{repo}#{number}"), head);
         self
@@ -169,6 +173,8 @@ impl ObjectRepo for ObjectsWithHeads {
             branch: branch.clone(),
             oid: oid.clone(),
             deletes_on_merge: self.deletes.get(&key).copied(),
+            number: self.numbers.get(&key).copied(),
+            base_ref: Some("main".into()),
         })
     }
 

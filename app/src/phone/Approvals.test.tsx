@@ -186,7 +186,10 @@ describe("the step to a new key", () => {
     const { user } = phone(OFFERED, SHOWN, out);
     await user.click(screen.getByRole("button", { name: "Continue" }));
     expect(screen.getByText("Use Face ID to make the new key.")).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Continue" }));
+    const work = screen.getByRole("button", { name: /^Continue/ });
+    expect(work).toHaveAttribute("aria-busy", "true");
+    expect(work.querySelector(".spinning")).not.toBeNull();
+    await user.click(work);
     expect(out.changeKey).toHaveBeenCalledTimes(1);
   });
 
