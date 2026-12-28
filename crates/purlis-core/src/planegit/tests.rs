@@ -265,6 +265,7 @@ fn a_save_never_commits_a_levels_local_skills_even_where_nothing_ignores_them() 
     }
     assert!(
         !changed_paths(&fixture.root)
+            .unwrap()
             .iter()
             .any(|path| path.contains("skills.local")),
         "the standing does not count them as unsaved either"
@@ -2996,7 +2997,7 @@ fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_abort_
 
         assert_eq!(resolve::abort(&fixture.root), resolve::Settled::Aborted);
 
-        let seen = changed_paths(&fixture.root);
+        let seen = changed_paths(&fixture.root).unwrap();
         assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
     }
 }
@@ -5423,6 +5424,52 @@ mod held_back {
         }
     }
 
+    /// The same where git cannot say what is unsaved, at whichever look it fails: nothing is
+    /// replayed on a guess, and nothing is put back.
+    #[test]
+    fn a_push_retry_that_cannot_read_what_is_unsaved_writes_over_nothing() {
+        for failing in 0..4 {
+            let scene = Scene::new(&[("held.md", b"before\n")]);
+            scene.theirs("theirs", |dir| {
+                std::fs::write(dir.join("held.md"), "theirs\n").unwrap();
+                std::fs::write(dir.join("theirs.md"), "theirs\n").unwrap();
+            });
+            write(&scene.fixture, "held.md", SECRET);
+            write(&scene.fixture, "mine.md", "mine\n");
+            let looks = std::cell::Cell::new(0);
+
+            let (_, said) = with_status(
+                move |_| {
+                    looks.set(looks.get() + 1);
+                    looks.get() == failing + 1
+                },
+                || scene.fixture.just_save(),
+            );
+
+            assert_eq!(scene.at("held.md"), SECRET.as_bytes(), "{failing}: {said}");
+            assert_eq!(
+                ask(&scene.fixture.root, &["show", "HEAD:mine.md"]),
+                "mine\n",
+                "{failing}: {said}"
+            );
+            assert!(!scene.fixture.root.join("theirs.md").exists(), "{said}");
+        }
+    }
+
+    /// A status that failed is no clean project: it says so, and nothing is said to be saved.
+    #[test]
+    fn a_project_whose_status_cannot_be_read_is_blocked_and_never_saved() {
+        let fixture = Fixture::plane();
+        write(&fixture, "mine.md", "mine\n");
+
+        let seen = with_status(|_| true, || standing(&fixture.root));
+
+        assert_eq!(seen.stage, Stage::Blocked);
+        let why = seen.blocked.expect("why");
+        assert!(why.contains("could not say what is unsaved"), "{why}");
+        assert_eq!(standing(&fixture.root).stage, Stage::Changed);
+    }
+
     #[test]
     fn the_others_are_committed_and_pushed_and_the_flagged_one_stays_on_disk_unstaged() {
         let (fixture, bare) = published();
@@ -7270,6 +7317,34 @@ thread_local! {
     /// stages, before it stages it.
     pub(super) static BEFORE_THE_ADD: std::cell::RefCell<Option<Then>> =
         const { std::cell::RefCell::new(None) };
+}
+
+/// Whether a status of a repository fails, asked each time one is about to run.
+type Fails = Box<dyn Fn(&Path) -> bool>;
+
+thread_local! {
+    static STATUS_FAILS: std::cell::RefCell<Option<Fails>> =
+        const { std::cell::RefCell::new(None) };
+}
+
+pub(super) fn status_fails(root: &Path) -> bool {
+    STATUS_FAILS.with(|fails| fails.borrow().as_ref().is_some_and(|fails| fails(root)))
+}
+
+/// `run`, with each status failing where `fails` says so.
+pub(super) fn with_status<T>(
+    fails: impl Fn(&Path) -> bool + 'static,
+    run: impl FnOnce() -> T,
+) -> T {
+    struct Clear;
+    impl Drop for Clear {
+        fn drop(&mut self) {
+            STATUS_FAILS.with(|fails| fails.borrow_mut().take());
+        }
+    }
+    STATUS_FAILS.with(|held| *held.borrow_mut() = Some(Box::new(fails)));
+    let _clear = Clear;
+    run()
 }
 
 pub(super) type Point = std::thread::LocalKey<std::cell::RefCell<Option<Then>>>;

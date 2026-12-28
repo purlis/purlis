@@ -74,7 +74,7 @@ pub(crate) struct Held {
 }
 
 /// The NUL-separated paths `args` prints in `root`, or what git said where it could not.
-fn listed(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
+pub(crate) fn listed(root: &Path, args: &[&str]) -> Result<Vec<String>, String> {
     let run = git::run(root, args, git::READ).map_err(|e| e.to_string())?;
     if !run.ok() {
         return Err(super::tail(&run));

@@ -603,6 +603,6 @@ fn an_unsaved_file_made_in_the_second_the_index_was_written_is_seen_after_contin
     );
 
     assert_eq!(read(&two.mine, "theirs.md"), "theirs\n");
-    let seen = crate::planegit::changed_paths(&two.mine);
+    let seen = crate::planegit::changed_paths(&two.mine).unwrap();
     assert!(seen.contains(&"notes/unsaved.md".to_owned()), "{seen:?}");
 }
