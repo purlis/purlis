@@ -210,6 +210,15 @@ pub(super) struct Plan {
     pub(super) marked: BTreeMap<String, String>,
 }
 
+/// Which side of a merge is the remote's, where one side's word stands over the other's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Remote {
+    /// The side merged in: a target brought into this machine's commits.
+    Theirs,
+    /// The side merged into: this machine's commits replayed onto the remote's, one by one.
+    Ours,
+}
+
 /// A file purlis generates, whole or in part.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 enum Generated {
@@ -351,7 +360,7 @@ pub(super) fn refusal_if_usage(run: &git::Run) -> Option<String> {
 /// Work out the merge of HEAD and `theirs`, from `base` where it is given and from where the two
 /// histories meet otherwise: nothing in the plane changes (objects aside).
 pub(super) fn plan(root: &Path, theirs: &str, base: Option<&str>) -> Result<Plan, String> {
-    plan_between(root, "HEAD", theirs, base)
+    plan_between(root, "HEAD", theirs, base, Remote::Theirs)
 }
 
 /// [`plan`], of `ours` in place of HEAD: a merge of two commits, neither of them the root's.
@@ -360,6 +369,7 @@ pub(super) fn plan_between(
     ours: &str,
     theirs: &str,
     base: Option<&str>,
+    remote: Remote,
 ) -> Result<Plan, String> {
     // `merge-tree --merge-base=` is git 2.40's and Apple's git is 2.39 (#7627), so a given base is
     // made the merge base in the form every git with `--write-tree` (2.38) knows: each side's tree
@@ -431,7 +441,7 @@ pub(super) fn plan_between(
         }
         // The scan's allowlist, a set of entries, under whichever of its names a side has.
         if crate::scanallow::is_the_file(path) {
-            allowlist_merged(root, &mut plan, &base, theirs);
+            allowlist_merged(root, &mut plan, &base, theirs, remote);
             continue;
         }
         match generated(path) {
@@ -529,7 +539,7 @@ fn settings_merged(root: &Path, plan: &mut Plan, path: &str, base: &str, theirs:
 /// [`crate::scanallow::merged`]): settled under the newest name either side gives it, so a side
 /// that moved it and one that added to it both keep what they did. Never the person's to settle by
 /// hand: a resolve folder is written by chats, and what this file lets through is not.
-fn allowlist_merged(root: &Path, plan: &mut Plan, base: &str, theirs: &str) {
+fn allowlist_merged(root: &Path, plan: &mut Plan, base: &str, theirs: &str, remote: Remote) {
     let at = |rev: &str| {
         crate::scanallow::spellings().find_map(|name| Some((name, blob(root, rev, name)?)))
     };
@@ -540,7 +550,11 @@ fn allowlist_merged(root: &Path, plan: &mut Plan, base: &str, theirs: &str) {
             .unwrap_or_default()
     };
     let (old, mine, new) = (at(base), at(&plan.ours), at(theirs));
-    let merged = crate::scanallow::merged(&text(&old), &text(&mine), &text(&new));
+    let (local, remotes) = match remote {
+        Remote::Theirs => (&mine, &new),
+        Remote::Ours => (&new, &mine),
+    };
+    let merged = crate::scanallow::merged(&text(&old), &text(local), &text(remotes));
     let has = |side: &Option<(&'static str, String)>, name: &str| {
         side.as_ref().is_some_and(|(at, _)| *at == name)
     };

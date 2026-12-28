@@ -1661,6 +1661,8 @@ struct Unsaved {
     paths: Vec<String>,
     /// Whether any of them is a file git tracks (any entry but `??`).
     tracked: bool,
+    /// Whether any of them is a file git does not track.
+    untracked: bool,
 }
 
 /// [`changed_paths`], and what kind of file they are.
@@ -1703,7 +1705,7 @@ fn status_of(root: &Path) -> Result<Unsaved, String> {
         });
     }
     let mut out = Vec::new();
-    let mut tracked = false;
+    let (mut tracked, mut untracked) = (false, false);
     let mut entries = run.out.split('\0');
     while let Some(entry) = entries.next() {
         if entry.len() < 4 {
@@ -1717,13 +1719,16 @@ fn status_of(root: &Path) -> Result<Unsaved, String> {
         if kept_out(path) {
             continue;
         }
-        tracked |= !status.starts_with("??");
+        let new = status.starts_with("??");
+        untracked |= new;
+        tracked |= !new;
         out.push(path.to_string());
     }
     out.sort();
     Ok(Unsaved {
         paths: out,
         tracked,
+        untracked,
     })
 }
 
@@ -1978,16 +1983,43 @@ fn fetched_for_the_retry(root: &Path, helper: &str, https: &str, branch: &str) -
 /// write over unsaved work: a target brought in, a request that merged, and Resolve. Untimed: a
 /// reset checks out a tree, and a killed one leaves it half-written.
 ///
-/// Each may run with files nobody has saved, a held one among them, so git's untracked cache is
-/// built again after it ([`remember_the_folders_again`]). The other ways commits come in need
-/// none of this: a fetch's fast-forward and the window's Update move only a project with nothing
-/// unsaved, and a save's own retry ends in the save, which builds it again where it holds a file.
+/// Each may run with files nobody has saved, a held one among them, so where any is untracked git's
+/// untracked cache is built again after it ([`remember_the_folders_again`]). The other ways commits
+/// come in need none of this: a fetch's fast-forward and the window's Update move only a project
+/// with nothing unsaved, and a save's own retry ends in the save, which builds it again where it
+/// holds a new file.
 fn move_keeping(root: &Path, onto: &str) -> Result<git::Run, git::GitUnavailable> {
+    let untracked = any_untracked(root);
     let moved = git::run_untimed(root, &["reset", "-q", "--keep", onto])?;
-    if moved.ok() {
+    if untracked && moved.ok() {
         remember_the_folders_again(root);
     }
     Ok(moved)
+}
+
+/// Whether `root` has an untracked file nobody has saved, asked before a step that writes the
+/// index: only what git remembers of the untracked files of a folder can go wrong by one. Where git
+/// cannot say, there may be.
+fn any_untracked(root: &Path) -> bool {
+    status_of(root).map_or(true, |unsaved| unsaved.untracked)
+}
+
+/// Whether any file of `held` is on disk and untracked. Where git cannot say, there may be.
+fn any_held_untracked(root: &Path, held: &[HeldFile]) -> bool {
+    let here: Vec<&str> = held
+        .iter()
+        .map(|one| one.path.as_str())
+        .filter(|path| std::fs::symlink_metadata(root.join(path)).is_ok())
+        .collect();
+    here.chunks(256).any(|part| {
+        let specs: Vec<String> = part.iter().map(|path| literally(path)).collect();
+        let mut args = vec!["ls-files", "-z", "--"];
+        args.extend(specs.iter().map(String::as_str));
+        ondisk::listed(root, &args).map_or(true, |tracked| {
+            part.iter()
+                .any(|path| !tracked.iter().any(|one| one == path))
+        })
+    })
 }
 
 /// Drops git's untracked cache at `root` and builds it again, with one full scan of the folders:
@@ -3002,14 +3034,19 @@ fn in_an_artifact(path: &str) -> bool {
 /// or `binary` as git judges it. Memory, refs and artifacts are read whatever they are.
 ///
 /// Text in UTF-16 is read as the text it is, **and as written too**: a byte-order mark in front of
-/// other text, or text of two kinds in one file, hides nothing.
+/// other text, or text of two kinds in one file, hides nothing. What still holds a NUL once it is
+/// read so is no text (UTF-32, or a binary whose first bytes are a mark's): a binary like any other.
 fn found_in(path: &str, bytes: &[u8]) -> Result<Sightings, &'static str> {
     let whole = memory_or_ref(path) || in_an_artifact(path);
     if !whole && bytes.len() > SCAN_LIMIT {
         return Err("over 10 MiB");
     }
     let wide = utf16(bytes);
-    if !whole && wide.is_none() && bytes.iter().take(BINARY_PROBE).any(|b| *b == 0) {
+    let binary = match &wide {
+        Some(text) => text.contains('\0'),
+        None => bytes.iter().take(BINARY_PROBE).any(|b| *b == 0),
+    };
+    if !whole && binary {
         return Err("binary");
     }
     let as_written = secrets_in(path, &String::from_utf8_lossy(bytes));
@@ -3067,17 +3104,26 @@ struct OnDiskRead {
 
 /// What the working-tree file at `path` holds that looks like a credential, every one of them,
 /// before the allowlist is asked ([`not_allowed`]). Outside memory and refs only a regular file
-/// within [`SCAN_LIMIT`] is read, so a link to a device or a huge export never stalls the
-/// standing.
+/// within [`SCAN_LIMIT`] is read, and of a link the path it holds, never what it leads to, so a link
+/// to a device or a huge export never stalls the standing.
 fn read_on_disk(root: &Path, path: &str) -> OnDiskRead {
     let file = root.join(path);
     if !memory_or_ref(path) {
-        let Some(meta) = std::fs::symlink_metadata(&file)
-            .ok()
-            .filter(std::fs::Metadata::is_file)
-        else {
+        let Ok(meta) = std::fs::symlink_metadata(&file) else {
             return OnDiskRead::default();
         };
+        // What is committed for a link is the path it holds.
+        if meta.file_type().is_symlink() {
+            return OnDiskRead {
+                found: std::fs::read_link(&file)
+                    .map(|to| secrets_in(path, &to.to_string_lossy()))
+                    .unwrap_or_default(),
+                unread: false,
+            };
+        }
+        if !meta.is_file() {
+            return OnDiskRead::default();
+        }
         if !in_an_artifact(path) && usize::try_from(meta.len()).is_ok_and(|len| len > SCAN_LIMIT) {
             return OnDiskRead {
                 unread: true,
@@ -3700,15 +3746,19 @@ fn save_staging(
         attempt.outcome = "skipped";
         0
     } else {
+        // A save of named files looks at no other, so it cannot say that nothing else is held.
+        let beside = matches!(staging, Staging::Named(_)) && any_untracked(request.root);
         let code = commit_push(request, &plane, staging, trigger, &mut attempt, say);
         // One held back once it was staged is remembered as one held before it was.
         if let Some(held) = &attempt.held {
             heldbefore::also(request.root, held);
         }
-        // A file held back stays untracked, so what git remembers of its folder has to be right.
-        // A save of named files looks at no other, so it cannot say that nothing else is held.
-        if matches!(staging, Staging::Named(_))
-            || attempt.held.as_ref().is_some_and(|held| !held.is_empty())
+        // A new file held back stays untracked, so what git remembers of its folder has to be right.
+        if beside
+            || attempt
+                .held
+                .as_ref()
+                .is_some_and(|held| any_held_untracked(request.root, held))
         {
             git::forget_untracked_cache(request.root, git::Tuning::here());
         }
@@ -4180,6 +4230,26 @@ fn commit_push(
         return 1;
     }
 
+    // The push reads what a commit says as well as what it holds, so a message it would refuse for
+    // a key is refused before there is a commit. A guess is not: the push lets one through.
+    if let Some(found) = request.message.and_then(|text| {
+        secrets_in("", text)
+            .iter()
+            .find(|one| one.certainty == secretshape::Certainty::Definite)
+            .map(|one| one.kind)
+    }) {
+        say(Say::Fail(
+            format!("Not saved: the message holds what looks like a secret ({found}).").into(),
+        ));
+        say(Say::Info(
+            "  Nothing was staged or committed. Take it out of the message, then save again."
+                .into(),
+        ));
+        attempt.outcome = "blocked";
+        attempt.detail = "the message holds what looks like a secret".into();
+        return 1;
+    }
+
     // What is held back is known before anything is staged (ADR 0141), so git is never handed it:
     // no ending of this save leaves a held file staged, or its text in the object store.
     let earlier = match staged_names(root) {
@@ -4626,13 +4696,18 @@ fn guarded(
             continue;
         }
         // What is committed for a link outside memory and refs is the link, a path and no
-        // text of its target, and a directory is a nested repository's gitlink, a commit id:
-        // neither has a blob of text to scan. A memory or ref link goes on to be held back.
+        // text of its target: that path is what is read. A directory is a nested repository's
+        // gitlink, a commit id, with no blob to scan. A memory or ref link goes on to be held back.
         if !memory_or_ref(path)
-            && std::fs::symlink_metadata(root.join(path))
-                .is_ok_and(|found| found.file_type().is_symlink() || found.is_dir())
+            && let Ok(found) = std::fs::symlink_metadata(root.join(path))
         {
-            continue;
+            if found.is_dir() {
+                continue;
+            }
+            if found.file_type().is_symlink() {
+                to_read.push(path);
+                continue;
+            }
         }
         if let Some(why) = not_read(root, path) {
             flagged.push(HeldFile::whole(path, why));

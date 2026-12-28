@@ -5802,6 +5802,30 @@ mod held_back {
         }
     }
 
+    /// Building git's memory of the folders again reads every one of them, so it is done only where
+    /// an untracked file is left unsaved.
+    #[test]
+    fn a_save_that_leaves_no_new_file_behind_keeps_what_git_remembers_of_the_folders() {
+        let fixture = committing();
+        write(&fixture, "held.md", "before\n");
+        assert_eq!(fixture.just_save().0, 0);
+        let rebuilt = || {
+            crate::worktree::git::tally::asked(&fixture.root)
+                .iter()
+                .filter(|args| args.iter().any(|arg| arg == "--no-untracked-cache"))
+                .count()
+        };
+        let before = rebuilt();
+
+        write(&fixture, "held.md", SECRET);
+        write(&fixture, "other.md", "more\n");
+        let (code, said) = fixture.just_save();
+
+        assert_eq!(code, 0, "{said}");
+        assert_eq!(held_paths(&fixture), ["held.md"]);
+        assert_eq!(rebuilt(), before, "a tracked file is held, and none is new");
+    }
+
     /// A short note whose text changed more than it stayed: known by its text inside the new one, by
     /// being the only one of its file name, or by its workspace's folder being gone.
     #[test]
@@ -5994,7 +6018,6 @@ mod held_back {
             with([0xfe, 0xff], big(SECRET)),
             // Not UTF-16 at all, whatever its first bytes say.
             with([0xff, 0xfe], SECRET.as_bytes().to_vec()),
-            with([0xfe, 0xff], [SECRET.as_bytes(), b"\0\0"].concat()),
         ] {
             let fixture = Fixture::plane();
             let (code, said) = fixture.save_with("notes.txt", &bytes);
@@ -6008,6 +6031,81 @@ mod held_back {
         let (code, said) = fixture.save_with("a.bin", b"\x89PNG\0\0\x01\x02 words");
         assert_eq!(code, 0, "{said}");
         assert!(said.contains("a.bin (binary)"), "{said}");
+    }
+
+    /// What starts as UTF-16 does and is not: named as unread, and read in memory all the same.
+    #[test]
+    fn what_is_not_text_once_read_as_utf_16_is_named_as_unread() {
+        let mut utf_32 = vec![0xff, 0xfe, 0, 0];
+        utf_32.extend(SECRET.chars().flat_map(|c| u32::from(c).to_le_bytes()));
+        let marked = [b"\xff\xfe\0\0\x01\0".as_slice(), SECRET.as_bytes()].concat();
+        for bytes in [&utf_32, &marked] {
+            let fixture = committing();
+            let (code, said) = fixture.save_with("a.bin", bytes);
+            assert_eq!(code, 0, "{said}");
+            assert!(said.contains("a.bin (binary)"), "{said}");
+        }
+        let fixture = committing();
+        let (code, said) = fixture.save_with("workspaces/w/memory/a.md", &marked);
+        assert_eq!(code, 1, "{said}");
+    }
+
+    /// The push reads the path a link holds, so a save holds the link back for it.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_whose_own_path_holds_a_key_is_held_back() {
+        let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
+        for staged in [false, true] {
+            let fixture = committing();
+            std::os::unix::fs::symlink(format!("elsewhere/{token}"), fixture.root.join("link"))
+                .unwrap();
+            std::os::unix::fs::symlink("other.md", fixture.root.join("fine")).unwrap();
+            write(&fixture, "other.md", "more\n");
+            if staged {
+                run(&fixture.root, &["add", "link"]);
+            }
+
+            let (code, said) = fixture.just_save();
+
+            assert_eq!(code, 0, "{said}");
+            assert_eq!(held_paths(&fixture), ["link"], "{said}");
+            assert_eq!(ask(&fixture.root, &["ls-files", "link"]), "", "{said}");
+            assert_eq!(ask(&fixture.root, &["show", "HEAD:fine"]), "other.md");
+            assert!(!said.contains(&token), "{said}");
+            assert!(!stores(&fixture.root, &token), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_message_that_holds_a_key_is_refused_before_anything_is_staged() {
+        let fixture = committing();
+        write(&fixture, "other.md", "more\n");
+        let before = fixture.head();
+        let token = ["ghp", "_0123456789abcdefABCDEFghij"].concat();
+        let message = format!("deploy with {token}");
+        let mut said = String::new();
+
+        let code = super::super::save_as(
+            &Request {
+                root: &fixture.root,
+                message: Some(&message),
+                sign: false,
+                no_push: true,
+                cwd: &fixture.root,
+                provenance: None,
+                for_a_chat: false,
+            },
+            Trigger::Cli,
+            &mut |line| said.push_str(&format!("{line}\n")),
+        );
+
+        assert_eq!(code, 1, "{said}");
+        assert!(said.contains("the message holds"), "{said}");
+        assert!(!said.contains(&token), "{said}");
+        assert_eq!(fixture.head(), before);
+        assert_eq!(fixture.staged(), "");
+        let last = journal(&fixture.root).pop().expect("journalled");
+        assert!(!last.to_string().contains(&token), "{last}");
     }
 
     /// A held file that can no longer be read as text stays held until it is settled.
@@ -6262,6 +6360,25 @@ mod held_back {
             crate::autosave::AtQuit::Nothing
         );
         assert!(journal(&fixture.root).is_empty(), "no save was tried");
+    }
+
+    /// The same where the file gained its value once the app had begun to quit.
+    #[test]
+    fn quitting_reports_a_file_held_back_as_it_is_staged_as_held_and_not_refused() {
+        let fixture = committing();
+        write(&fixture, "late.md", "# the deploy\n");
+        assert_eq!(standing(&fixture.root).changed, ["late.md"], "the premise");
+
+        let quit = doing_at(
+            &BEFORE_THE_ADD,
+            |root| std::fs::write(root.join("late.md"), SECRET).unwrap(),
+            || crate::autosave::at_quit(&fixture.root, Duration::from_secs(5)),
+        );
+
+        assert_eq!(quit, crate::autosave::AtQuit::Held);
+        assert_eq!(held_paths(&fixture), ["late.md"]);
+        let last = journal(&fixture.root).pop().expect("journalled");
+        assert_eq!(last["outcome"], "held", "{last}");
     }
 
     /// Holding a file back cannot take a credential out of a commit already made.

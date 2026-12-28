@@ -449,7 +449,13 @@ fn recovered(
     }
     // 2. Where the step was going.
     let base = (!stop.merge).then_some(stop.base.as_str());
-    let going = super::bringin::plan_between(root, &stop.orig_head, &stop.onto, base)?;
+    let going = super::bringin::plan_between(
+        root,
+        &stop.orig_head,
+        &stop.onto,
+        base,
+        super::bringin::Remote::Theirs,
+    )?;
     if !going.person.is_empty() {
         return Ok(Err(Recovered::Conflict(going.person)));
     }
@@ -467,7 +473,13 @@ fn recovered(
         sign,
     )?;
     // 3. What was written since the stop, onto that.
-    let merged = super::bringin::plan_between(root, &carried, &snapshot, Some(&stop.stop_head))?;
+    let merged = super::bringin::plan_between(
+        root,
+        &carried,
+        &snapshot,
+        Some(&stop.stop_head),
+        super::bringin::Remote::Ours,
+    )?;
     if !merged.person.is_empty() {
         return Ok(Err(Recovered::Conflict(merged.person)));
     }

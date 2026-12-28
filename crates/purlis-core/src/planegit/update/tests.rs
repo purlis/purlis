@@ -529,6 +529,40 @@ fn a_replay_git_stops_part_way_is_no_conflict_and_is_put_back_exactly_as_it_was(
     assert!(project.is_clean());
 }
 
+/// A replay merges this machine's commits onto the remote's, the other way round from a merge, and
+/// the remote's `[builtin]` stands all the same.
+#[test]
+fn a_replay_keeps_the_remotes_own_part_of_the_allowlist_where_both_changed_it() {
+    let name = crate::scanallow::NEW_FILE;
+    let entry = |value: &str| {
+        crate::scanallow::with_entry(None, "a.md", &crate::scanallow::fingerprint(value))
+    };
+    let project = Project::new();
+    project.remote_commits(|dir| {
+        let text = format!("[builtin]\nenabled = false\n\n{}", entry("theirs"));
+        std::fs::write(dir.join(name), text).unwrap();
+    });
+    let mine = format!("[builtin]\nenabled = true\n\n{}", entry("mine"));
+    project.commits(name, &mine);
+
+    let rebased = rebase_onto(
+        &project.root,
+        "refs/remotes/origin/main",
+        false,
+        Duration::from_secs(60),
+    );
+
+    assert_eq!(rebased, Rebased::Replayed);
+    let text = std::fs::read_to_string(project.root.join(name)).unwrap();
+    assert!(text.contains("enabled = false"), "{text}");
+    for value in ["mine", "theirs"] {
+        assert!(
+            text.contains(&crate::scanallow::fingerprint(value)),
+            "{value}: {text}"
+        );
+    }
+}
+
 #[test]
 fn nothing_is_put_back_while_git_cannot_say_what_is_unsaved() {
     let project = Project::new();

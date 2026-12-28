@@ -246,11 +246,16 @@ pub(crate) fn hold_back(root: &Path, paths: &[&str]) -> Result<Unstaged, String>
             why: Why::Changed,
         })
         .collect();
-    let on_disk =
-        |path: &str| std::fs::symlink_metadata(root.join(path)).is_ok_and(|found| found.is_file());
+    let kind = |path: &str| {
+        std::fs::symlink_metadata(root.join(path))
+            .ok()
+            .map(|found| (found.is_file(), found.file_type().is_symlink()))
+    };
+    let on_disk = |path: &str| matches!(kind(path), Some((true, _) | (_, true)));
+    // A file whose place a link took is not on disk any more, nor a link whose place a file took.
     let (blobs, only_copies): (Vec<_>, Vec<_>) = staged_rows(root, &held)
         .into_iter()
-        .partition(|(path, _)| on_disk(path));
+        .partition(|(path, _, link)| kind(path) == Some((!link, *link)));
     let other_than_disk: Vec<String> = differing_from_disk(root, &held)
         .into_iter()
         .filter(|path| on_disk(path))
@@ -269,11 +274,14 @@ pub(crate) fn hold_back(root: &Path, paths: &[&str]) -> Result<Unstaged, String>
             shown::readable(still, shown::DISPLAY_LIMIT)
         ));
     }
-    let mut blobs: Vec<String> = blobs.into_iter().map(|(_, sha)| sha).collect();
-    blobs.retain(|sha| !only_copies.iter().any(|(_, kept)| kept == sha));
+    let mut blobs: Vec<String> = blobs.into_iter().map(|(_, sha, _)| sha).collect();
+    blobs.retain(|sha| !only_copies.iter().any(|(_, kept, _)| kept == sha));
     forget(root, &blobs);
     Ok(Unstaged {
-        only_copies,
+        only_copies: only_copies
+            .into_iter()
+            .map(|(path, sha, _)| (path, sha))
+            .collect(),
         other_than_disk,
     })
 }
@@ -617,15 +625,15 @@ pub(crate) fn add_checked(
 fn staged_blobs(root: &Path, held: &[Held]) -> Vec<String> {
     let mut blobs: Vec<String> = staged_rows(root, held)
         .into_iter()
-        .map(|(_, sha)| sha)
+        .map(|(_, sha, _)| sha)
         .collect();
     blobs.sort();
     blobs.dedup();
     blobs
 }
 
-/// [`staged_blobs`], each with its path.
-fn staged_rows(root: &Path, held: &[Held]) -> Vec<(String, String)> {
+/// [`staged_blobs`], each with its path, and whether it is a link's.
+fn staged_rows(root: &Path, held: &[Held]) -> Vec<(String, String, bool)> {
     let mut rows_of = Vec::new();
     for part in held.chunks(UNSTAGED_AT_ONCE) {
         let specs: Vec<String> = part.iter().map(|one| super::literally(&one.path)).collect();
@@ -639,7 +647,8 @@ fn staged_rows(root: &Path, held: &[Held]) -> Vec<(String, String)> {
             let mut fields = meta.split(' ');
             let mode = fields.next()?;
             let sha = fields.next()?;
-            (mode != "160000" && object_id(sha)).then(|| (path.to_owned(), sha.to_owned()))
+            (mode != "160000" && object_id(sha))
+                .then(|| (path.to_owned(), sha.to_owned(), mode == "120000"))
         }));
     }
     rows_of

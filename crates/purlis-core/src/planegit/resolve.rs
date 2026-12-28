@@ -73,6 +73,7 @@ pub fn abort(root: &Path) -> Settled {
     }
     let rebase = rebase_in_progress(root);
     let stop = if rebase { "replay" } else { "stopped merge" };
+    let untracked = super::any_untracked(root);
     // One step that puts a stop away, allowed at the root (#5824 F2).
     let aborted = if rebase {
         git::run_untimed(root, &["rebase", "--abort"])
@@ -89,7 +90,9 @@ pub fn abort(root: &Path) -> Settled {
         ));
     }
     // git put the project back over whatever is unsaved, a held file among it.
-    super::remember_the_folders_again(root);
+    if untracked {
+        super::remember_the_folders_again(root);
+    }
     super::touch(root);
     Settled::Aborted
 }
