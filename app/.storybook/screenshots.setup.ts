@@ -176,25 +176,6 @@ async function picture(context: TestContext): Promise<void> {
   try {
     await expect.element(page.elementLocator(frame)).toMatchScreenshot(pictureOf(story.id, cell));
   } catch (missed) {
-    // TEMPORARY PROBE (#10789): what keeps a story from standing still. Removed before landing.
-    if (/stable|in time/.test(String(missed))) {
-      const at: string[] = [];
-      let was = "";
-      for (let n = 0; n < 6; n++) {
-        const from = performance.now();
-        const shot = await page.elementLocator(frame).screenshot({ base64: true, save: false });
-        const now = typeof shot === "string" ? shot : shot.base64;
-        const moving = document.getAnimations().map((one) => {
-          const target = (one.effect as KeyframeEffect | null)?.target;
-          return `${one.playState}@${target?.closest("button,p")?.textContent?.slice(0, 20)}`;
-        });
-        at.push(
-          `${Math.round(performance.now() - from)}ms same=${now === was} len=${now.length} ${JSON.stringify(boxOf(frame))} ${moving.join("|")} focus=${document.activeElement?.outerHTML.slice(0, 160)}`,
-        );
-        was = now;
-      }
-      throw new Error(`PROBE\n${at.join("\n")}`, { cause: missed });
-    }
     const said = SIZE_MISS.exec(missed instanceof Error ? missed.message : String(missed));
     if (said)
       context.task.meta.pictureMiss = {

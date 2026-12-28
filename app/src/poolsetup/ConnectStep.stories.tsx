@@ -16,7 +16,7 @@ import type {
   PoolSetupShown,
   PoolSetupStep,
 } from "../bindings";
-import { expectFocusInSight, picturedWhole } from "../stories.testkit";
+import { expectFocusInSight, picturedWhole, untilAtWork } from "../stories.testkit";
 import { ConnectStep } from "./ConnectStep";
 import { NOTHING_CHOSEN } from "./PoolStep";
 
@@ -287,6 +287,7 @@ export const CheckingDocker: Story = {
     const canvas = within(canvasElement);
     await userEvent.click(canvas.getByRole("button", { name: "Trust this machine" }));
     await expect(await canvas.findByText(/Checking Docker on build-box/)).toBeVisible();
+    await untilAtWork(() => canvas.getByRole("button", { name: /^Trust this machine/ }));
   },
 };
 
